@@ -560,3 +560,45 @@ func TestElPreviewPintaDosNotas(t *testing.T) {
 		t.Errorf("tras el hot swap la sesión pinta %v y se esperaba %v", filas, esperadas)
 	}
 }
+
+// TestLaListaVaciaPublicaElTextoCapturadoSinNodo falsa la brecha de ApkShare: un ListView con un
+// adaptador que aún no entregó filas mide cero y la escritura de un TextView con id ajeno al layout
+// («Cargando paquetes. . .») se descarta. El texto capturado tiene que publicarse como contenido de
+// la lista, sin inventar filas de paquete ni textos, y la lista tiene que medir algo más que cero.
+func TestLaListaVaciaPublicaElTextoCapturadoSinNodo(t *testing.T) {
+	lista := &nodoVista{Tipo: "ListView", ID: "id/apps", IDRef: "0x7f020006", Visible: true,
+		declAncho: medidaMatch, declAlto: medidaWrap, layoutGravity: -1}
+	// el índice del árbol trae las tres formas del id del ListView, como en expandeListas
+	porID := map[string]*nodoVista{
+		"id/apps": lista, "0x7f020006": lista, "2130837510": lista,
+	}
+	capturas := []capturaTexto{
+		{Origen: "TextView.setText", ID: "id/apps", IDRef: "0x7f020006", Texto: "no es huérfana"},
+		{Origen: "TextView.setText", ID: "id/label", IDRef: "0x7f020007", Texto: "Cargando paquetes. . ."},
+		{Origen: "TextView.setText", ID: "id/vacio", IDRef: "0x7f02000a", Texto: ""},
+		{Origen: "println", ID: "id/consola", IDRef: "0x7f02000b", Texto: "no es una vista"},
+	}
+	publicaTextoDeListaVacia(lista, capturas, porID)
+	if len(lista.Hijos) != 1 {
+		t.Fatalf("la lista vacía publicó %d hijos, se esperaba 1", len(lista.Hijos))
+	}
+	mensaje := lista.Hijos[0]
+	if mensaje.ID != "id/label" || mensaje.IDRef != "0x7f020007" {
+		t.Errorf("el nodo es %s/%s, se esperaba id/label/0x7f020007", mensaje.ID, mensaje.IDRef)
+	}
+	if mensaje.Texto != "Cargando paquetes. . ." || mensaje.TextoDinamico != "Cargando paquetes. . ." {
+		t.Errorf("el nodo trae %q/%q, se esperaba el texto capturado", mensaje.Texto, mensaje.TextoDinamico)
+	}
+	raiz := &nodoVista{Tipo: "LinearLayout", Visible: true, declAncho: medidaMatch,
+		declAlto: medidaMatch, orientacion: "vertical", Hijos: []*nodoVista{lista}}
+	coloca(raiz, 0, 0, 360, 640)
+	if lista.Rect.Alto <= 0 {
+		t.Errorf("la lista vacía mide alto %d, se esperaba mayor que cero", lista.Rect.Alto)
+	}
+	if mensaje.Rect.Alto <= 0 {
+		t.Errorf("el mensaje mide alto %d, se esperaba mayor que cero", mensaje.Rect.Alto)
+	}
+	if mensaje.Rect.Y < lista.Rect.Y {
+		t.Errorf("el mensaje está en y=%d por encima de la lista en y=%d", mensaje.Rect.Y, lista.Rect.Y)
+	}
+}

@@ -1585,6 +1585,12 @@ func expandeListas(raiz *nodoVista, ejecucion *resultadoEjecucion, tabla *tablaR
 		for _, fila := range lista.Filas {
 			n.Hijos = append(n.Hijos, nodoDeFila(fila, tabla, zr))
 		}
+		// Si el adaptador todavía no entregó filas, la lista no se queda vacía a ciegas: la ejecución
+		// pudo escribir un mensaje (el de carga de un diálogo inflado en código) sobre una vista que
+		// el layout no contiene. Ese texto real pasa a ser el contenido de la lista vacía.
+		if len(lista.Filas) == 0 {
+			publicaTextoDeListaVacia(n, ejecucion.Capturas, porID)
+		}
 		// el ListView apila sus filas: sin orientación, la medida caería al apilado de un
 		// FrameLayout y las tres filas quedarían una encima de otra
 		if n.orientacion == "" {
@@ -1614,6 +1620,47 @@ func expandeListas(raiz *nodoVista, ejecucion *resultadoEjecucion, tabla *tablaR
 			}
 		}
 	}
+}
+
+// publicaTextoDeListaVacia deja de descartar las escrituras de texto que la ejecución hizo sobre
+// vistas que el layout no contiene (por ejemplo el mensaje de carga de un diálogo inflado en código)
+// cuando una lista se quedó sin filas: ese texto pasa a ser el contenido visible de la lista vacía.
+// No se inventa ninguna fila de paquete ni ningún texto: solo se publica lo que la app escribió de
+// verdad, con su id resuelto, y la lista mide el alto del mensaje en vez del cero que medía vacía.
+func publicaTextoDeListaVacia(n *nodoVista, capturas []capturaTexto, porID map[string]*nodoVista) {
+	if n == nil {
+		return
+	}
+	for _, c := range capturas {
+		if c.Texto == "" || (c.Origen != "TextView.setText" && c.Origen != "TextView.append" &&
+			c.Origen != "usuario.escribir") {
+			continue
+		}
+		if capturaTieneNodo(c, porID) {
+			continue
+		}
+		n.Hijos = append(n.Hijos, &nodoVista{
+			Tipo: "TextView", ID: c.ID, IDRef: c.IDRef,
+			Texto: c.Texto, TextoDinamico: c.Texto,
+			Visible: true, declAncho: medidaMatch, declAlto: medidaWrap, layoutGravity: -1,
+		})
+	}
+}
+
+// capturaTieneNodo dice si la vista de una captura ya existe en el layout. El id puede venir como
+// `id/nombre`, como `0x7f020007` o en decimal, y `expandeListas` indexa las tres formas del nodo.
+func capturaTieneNodo(c capturaTexto, porID map[string]*nodoVista) bool {
+	if c.IDRef != "" {
+		if _, ok := porID[strings.ToLower(c.IDRef)]; ok {
+			return true
+		}
+		if id, err := strconv.ParseUint(strings.TrimPrefix(strings.ToLower(c.IDRef), "0x"), 16, 32); err == nil {
+			if _, ok := porID[fmt.Sprintf("%d", id)]; ok {
+				return true
+			}
+		}
+	}
+	return c.ID != "" && porID[c.ID] != nil
 }
 
 // visibilidadMedidaDeVista lee lo que la ejecución dejó sobre una vista añadida a un contenedor.
