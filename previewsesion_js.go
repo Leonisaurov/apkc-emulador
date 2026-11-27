@@ -56,13 +56,10 @@ func previewSesion() {
 		fmt.Fprintln(os.Stderr, "preview --sesion:", motivo)
 		os.Exit(2)
 	}
-	// La ROM ya está en la máquina viva: conceder aquí es exactamente lo que hace `--permiso`
-	// en el comando de una pasada, antes de que la app lea `checkSelfPermission` en `onCreate`.
-	if rom := s.m.romActiva(); rom != nil {
-		for _, permiso := range permisos {
-			rom.concedidos[permiso] = true
-		}
-	}
+	// La ROM ya está en la máquina viva: el ARGV de arranque trae la lista COMPLETA, así que
+	// sustituye a la anterior aunque llegue vacía. Conceder A y luego arrancar sin permisos tiene
+	// que denegar A; usar la misma primitiva que la orden viva evita acumular concesiones.
+	aplicaPermisos(s.m.romActiva(), permisos)
 	s.salir = os.Exit
 	s.publica = func(id any, codigo int) {
 		js.Global().Call("postMessage", map[string]any{

@@ -424,6 +424,19 @@ func (s *sesionPreview) modeloConResultado() (*modeloVista, error) {
 	return modelo, nil
 }
 
+// aplicaPermisos fija la lista COMPLETA de permisos concedidos en la ROM viva: sustituye el mapa,
+// de modo que lo que no aparece en la lista queda denegado, y lo crea si aún es nil. La orden viva
+// y el arranque de la sesión comparten esta primitiva; la diferencia está solo en cuándo se llama.
+func aplicaPermisos(rom *romDalvik, permisos []string) {
+	if rom == nil {
+		return
+	}
+	rom.concedidos = map[string]bool{}
+	for _, permiso := range permisos {
+		rom.concedidos[permiso] = true
+	}
+}
+
 // ejecutaOrden es puro: parsea SOLO el argv de la orden, la aplica, escribe UNA línea JSON y
 // publica el fin de orden una sola vez, después de la línea para que consola.volcar() la vea.
 // Nunca llama a salir: el wrapper es el único que puede hacerlo.
@@ -456,12 +469,7 @@ func (s *sesionPreview) ejecutaOrden(id any, argv []string, escribir func(string
 	// interfaz es la completa, así que sustituye a la anterior: conceder y denegar son la misma
 	// decisión, no dos listas que se acumulan. Sin `--permiso` se conserva lo ya concedido.
 	if err == nil && len(o.permisos) > 0 {
-		if rom := s.m.romActiva(); rom != nil {
-			rom.concedidos = map[string]bool{}
-			for _, permiso := range o.permisos {
-				rom.concedidos[permiso] = true
-			}
-		}
+		aplicaPermisos(s.m.romActiva(), o.permisos)
 	}
 	if err != nil {
 		s.actualizaRes()

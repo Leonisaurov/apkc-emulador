@@ -806,3 +806,50 @@ func TestLaSesionAvanzaElRelojConLaOrden(t *testing.T) {
 		t.Errorf("pulso = %q y se esperaba «pulso 1»", got)
 	}
 }
+
+// La denegación al arrancar la sesión se mide sobre la primitiva compartida: el wrapper wasm
+// (previewsesion_js.go) y la orden viva (previewsesion.go) llaman a aplicaPermisos con la lista
+// completa. Aquí se falsifica el defecto que rechazó el crítico: escribir sobre el mapa sin
+// reemplazarlo hacía que un permiso concedido antes sobreviviera a un arranque sin --permiso.
+
+// TestArranqueSinPermisosDeniegaLoConcedidoAntes cubre las tres decisiones del arranque: conceder A,
+// arrancar sin permisos (A queda denegado) y arrancar con A (A queda concedido).
+func TestArranqueSinPermisosDeniegaLoConcedidoAntes(t *testing.T) {
+	rom, err := cargaRom("", nil, "")
+	if err != nil {
+		t.Fatalf("cargaRom: %v", err)
+	}
+	const a = "android.permission.BLUETOOTH_CONNECT"
+
+	aplicaPermisos(rom, []string{a})
+	if !rom.concedido(a) {
+		t.Fatal("A no quedó concedido al aplicar la lista que lo contiene")
+	}
+
+	aplicaPermisos(rom, nil)
+	if rom.concedido(a) {
+		t.Fatalf("A sigue concedido tras arrancar sin permisos: mapa=%v", rom.concedidos)
+	}
+	if _, sigue := rom.concedidos[a]; sigue {
+		t.Fatalf("la clave de A sigue en el mapa tras el arranque sin permisos: %v", rom.concedidos)
+	}
+
+	aplicaPermisos(rom, []string{a})
+	if !rom.concedido(a) {
+		t.Fatal("A no quedó concedido al arrancar con A en la lista")
+	}
+}
+
+// TestArranqueCreaElMapaSiEsNil exige que la escritura no panic cuando la ROM aún no trae mapa.
+func TestArranqueCreaElMapaSiEsNil(t *testing.T) {
+	rom, err := cargaRom("", nil, "")
+	if err != nil {
+		t.Fatalf("cargaRom: %v", err)
+	}
+	rom.concedidos = nil
+	const a = "android.permission.BLUETOOTH_CONNECT"
+	aplicaPermisos(rom, []string{a})
+	if !rom.concedido(a) {
+		t.Fatalf("con el mapa nil, A no quedó concedido: %v", rom.concedidos)
+	}
+}
