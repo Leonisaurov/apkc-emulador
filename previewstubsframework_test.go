@@ -4052,3 +4052,132 @@ func TestRedWispFalloDeLecturaNoInventaRespuesta(t *testing.T) {
 		t.Errorf("la intención no se registró tras el fallo de lectura: %v", m.peticionesRed)
 	}
 }
+
+// TestComposeSetContentPublicaTexto es el criterio falsable de la Fase F sobre la APK medida: el
+// `setContent` del dex debe arrancar la composición y `Text` debe publicar un texto que ya venía en
+// `resources.arsc`, sin caer en la pantalla falsa `res/A1.xml`. Sin APK no hay medición: falla.
+func TestComposeSetContentPublicaTexto(t *testing.T) {
+	// Otras pruebas dejan el registro global de servicios marcado como cargado con un zip sintético.
+	// Sin este aislamiento la vista previa no relee META-INF/services de esta APK y la cadena de
+	// logging de Compose corta con un Enumeration nulo; el texto no llega a publicarse.
+	aíslaLosServiciosDelPreview(t)
+	ruta := os.Getenv("APK_FDROID")
+	if ruta == "" {
+		t.Fatal("falta APK_FDROID: la prueba de Compose exige la APK medida")
+	}
+	datos, err := os.ReadFile(ruta)
+	if err != nil {
+		t.Fatalf("no se pudo leer la APK %s: %v", ruta, err)
+	}
+	modelo, err := modeloVistaDeAPKCon(datos, "", true)
+	if err != nil {
+		t.Fatalf("el preview de la APK de Compose falló: %v", err)
+	}
+	if modelo.Ejecucion != nil {
+		t.Logf("sonda: pasos=%d error=%q avisos=%v", modelo.Ejecucion.Pasos,
+			modelo.Ejecucion.Error, modelo.Ejecucion.Avisos)
+	}
+	if !strings.HasPrefix(modelo.Layout, "compose:") || modelo.Layout == "res/A1.xml" {
+		t.Fatalf("layout=%q; se esperaba compose: y NO res/A1.xml", modelo.Layout)
+	}
+	if modelo.Ejecucion == nil {
+		t.Fatal("el modelo no trae ejecución: no se puede comprobar el error")
+	}
+	if modelo.Ejecucion.Error != "" {
+		t.Fatalf("ejecucion.error=%q; se esperaba vacío", modelo.Ejecucion.Error)
+	}
+	var texto string
+	for _, aviso := range modelo.Ejecucion.Avisos {
+		if strings.HasPrefix(aviso, "compose:Text:") {
+			valor := strings.TrimPrefix(aviso, "compose:Text:")
+			if valor != "" {
+				texto = valor
+				break
+			}
+		}
+	}
+	if texto == "" {
+		t.Fatalf("sin aviso compose:Text:<texto>; avisos=%v", modelo.Ejecucion.Avisos)
+	}
+	zr, err := zip.NewReader(bytes.NewReader(datos), int64(len(datos)))
+	if err != nil {
+		t.Fatalf("la APK no es un zip: %v", err)
+	}
+	arsc, err := entradaDeZip(zr, "resources.arsc")
+	if err != nil {
+		t.Fatalf("la APK no trae resources.arsc: %v", err)
+	}
+	enTabla := bytes.Contains(arsc, []byte(texto))
+	if !enTabla {
+		// aapt2 también guarda el pool de cadenas en UTF-16: comprobar las dos codificaciones
+		utf16 := make([]byte, 0, len(texto)*2)
+		for _, r := range texto {
+			utf16 = append(utf16, byte(r), byte(r>>8))
+		}
+		enTabla = bytes.Contains(arsc, utf16)
+	}
+	if !enTabla {
+		t.Fatalf("el texto publicado %q no aparece en resources.arsc", texto)
+	}
+	encontrado := false
+	var recorre func(*nodoVista)
+	recorre = func(n *nodoVista) {
+		if n == nil {
+			return
+		}
+		if n.Texto == texto {
+			encontrado = true
+		}
+		for _, h := range n.Hijos {
+			recorre(h)
+		}
+	}
+	recorre(modelo.Raiz)
+	if !encontrado {
+		t.Fatalf("ningún nodo lleva el texto publicado %q; nodos=%d", texto, modelo.Nodos)
+	}
+	t.Logf("compose: layout=%q error=%q aviso=%q nodos=%d", modelo.Layout,
+		modelo.Ejecucion.Error, "compose:Text:"+texto, modelo.Nodos)
+}
+
+// TestAtomicUpdaterSinGuard falsifica los dos criterios que la auditoría añadió al modelo atómico,
+// sin APK ni dex real: (1) `get` sobre un campo nunca escrito devuelve nil por `valorAtomico`, no
+// el cero de `valorCero` ni el error genérico de `leeCampo`; (2) `compareAndSet` con
+// `act.clase != f.owner` escribe en la clave del field_id del dex, de modo que un `iget-object`
+// posterior sobre el mismo objeto y campo lea exactamente lo que CAS escribió. El tipo del campo
+// es primitivo a propósito: así el primer criterio distingue nil del int32 que devolvía `valorCero`.
+func TestAtomicUpdaterSinGuard(t *testing.T) {
+	m := maquinaDeStubs()
+	f := dexField{owner: "Lframework/Base;", name: "estado", typeOf: "I"}
+	m.prog = &programaDalvik{
+		dex:    &dexFile{fields: []dexField{f}},
+		clases: map[string]*claseDalvik{},
+	}
+	objetivo := objDe("Lapp/Hijo;")
+	act := &actualizadorAtomico{clase: "Lapp/Hijo;", tipo: f.typeOf, campo: f.name}
+	updater := &objetoDalvik{
+		clase:        "Ljava/util/concurrent/atomic/AtomicReferenceFieldUpdater;",
+		campos:       map[string]any{},
+		actualizador: act,
+	}
+	candidatos := []string{"Ljava/util/concurrent/atomic/AtomicReferenceFieldUpdater;"}
+
+	if v := m.valorAtomico(objetivo, act); v != nil {
+		t.Fatalf("valorAtomico sobre campo nunca escrito = %v (%T); se esperaba nil", v, v)
+	}
+	if v, ok, err := m.intentaAtomico(candidatos, "get", "(Ljava/lang/Object;)Ljava/lang/Object;",
+		[]any{objetivo}, updater); err != nil || !ok || v != nil {
+		t.Fatalf("get sobre campo nunca escrito: v=%v (%T) ok=%v err=%v; se esperaba nil", v, v, ok, err)
+	}
+
+	// `act.clase` (Lapp/Hijo;) no es `f.owner` (Lframework/Base;): la clave del dex manda.
+	valor := int32(7)
+	if v, ok, err := m.intentaAtomico(candidatos, "compareAndSet",
+		"(Ljava/lang/Object;Ljava/lang/Object;Ljava/lang/Object;)Z",
+		[]any{objetivo, nil, valor}, updater); err != nil || !ok || v != true {
+		t.Fatalf("compareAndSet: v=%v ok=%v err=%v; se esperaba true", v, ok, err)
+	}
+	if v, err := m.leeCampo(m.prog.dex, 0, objetivo, false); err != nil || v != valor {
+		t.Fatalf("iget-object tras compareAndSet: v=%v (%T) err=%v; se esperaba %v", v, v, err, valor)
+	}
+}

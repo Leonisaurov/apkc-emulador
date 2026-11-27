@@ -1307,6 +1307,14 @@ func modeloVistaDeAPKConOpciones(datos []byte, o opcionesPreview) (*modeloVista,
 				capa := modelo.Ejecucion.Dialogos[len(modelo.Ejecucion.Dialogos)-1]
 				modelo.Dialogo = &capa
 			}
+			// La composición manda sobre el layout: si el dex pidió `setContent` y publicó texto,
+			// la pantalla es la que dibujaron los composables, no el XML de la actividad.
+			if modelo.Ejecucion != nil && modelo.Ejecucion.maquina != nil {
+				if comp := modelo.Ejecucion.maquina.composicionDe(); comp.activa && len(comp.emitidos) > 0 {
+					publicaCompose(modelo, nombreActividad, comp)
+					return modelo, nil
+				}
+			}
 		}
 	}
 
@@ -2366,6 +2374,22 @@ func iconoDelManifiesto(arbol *elementoLeido, ctx *contextoVista, zr *zip.Reader
 func raizSinLayout(etiqueta string) *nodoVista {
 	return &nodoVista{Tipo: "FrameLayout", Texto: etiqueta, Visible: true,
 		declAncho: medidaMatch, declAlto: medidaMatch, layoutGravity: -1}
+}
+
+// publicaCompose vuelca en el modelo la composición que nació de un `setContent` del dex. No elige
+// ni escribe ningún texto: cada nodo lleva uno de los que el composable `Text` emitió ya resuelto
+// desde `resources.arsc`. El prefijo `compose:` sustituye al layout XML que la actividad no pidió.
+func publicaCompose(m *modeloVista, actividad string, comp *composicionActiva) {
+	m.Layout = "compose:" + actividad
+	raiz := &nodoVista{Tipo: "Column", Visible: true,
+		declAncho: medidaMatch, declAlto: medidaMatch, layoutGravity: -1}
+	for _, texto := range comp.emitidos {
+		raiz.Hijos = append(raiz.Hijos, &nodoVista{Tipo: "Text", Texto: texto, Visible: true,
+			declAncho: medidaWrap, declAlto: medidaWrap, layoutGravity: -1})
+	}
+	coloca(raiz, 0, 0, dpPantallaAncho, dpPantallaAlto)
+	m.Raiz = raiz
+	m.Nodos = contarNodos(raiz)
 }
 
 // avisoSinLayoutDevuelve los avisos con el centinela de esta familia, sin repetirlo.

@@ -2198,6 +2198,30 @@ func TestAndIntLit16LeeLosNibblesDeD8(t *testing.T) {
 	}
 }
 
+// TestAndIntLit16ConByteDentroDelMarcoLeeLosNibbles: que el byte alto quepa en el marco no
+// convierte los dos nibbles de un 22s de d8 en un único registro. Con 53 registros, `d51d 0001`
+// es `and-int/lit16 v13, v1, #256`; leer el byte completo como v29 daba el cero sembrado ahí y
+// devolvía 0 en vez de 256. No nombra la APK donde se midió: falsifica la primitiva del dex.
+func TestAndIntLit16ConByteDentroDelMarcoLeeLosNibbles(t *testing.T) {
+	d := &dexFile{}
+	insns := []uint16{
+		0x0113, 0x0100, // const/16 v1, #256
+		0x1d13, 0x0000, // const/16 v29, #0 (el byte 0x1d cabe en 53 registros)
+		0x1dd5, 0x0100, // and-int/lit16 v13, v1, #256 (0x1d = 1<<4 | 13)
+		0x0d0f,         // return v13
+	}
+	met := &metodoDalvik{nombre: "and16Marco", retorno: "I", proto: "()I", dex: d,
+		item: &codeItem{registersSize: 53, insnsSize: uint32(len(insns)), insns: insns}}
+	m := nuevaMaquina(&programaDalvik{dex: d, clases: map[string]*claseDalvik{}}, nil)
+	v, err := m.ejecutaCuerpo("Lcom/ejemplo/A;", met, nil, nil)
+	if err != nil {
+		t.Fatalf("el método con and-int/lit16 en marco ancho falló: %v", err)
+	}
+	if v != int32(256) {
+		t.Errorf("and-int/lit16 dio %v y se esperaba 256", v)
+	}
+}
+
 // TestAndIntLit8LeeElRegistroDeUnByte falsifica el opcode 0xdd con un registro fuente mayor que
 // 15: el formato 22b guarda ese registro en el byte bajo de la segunda palabra y leer solo un
 // nibble daba v1 (vacío) en vez de v33. 222 & -128 = 128.

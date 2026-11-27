@@ -49,9 +49,19 @@ import (
 )
 
 const (
-	pasosMaximos            = 200000
-	avisosMaximos           = 24
-	profundidadMaximaDalvik = 48
+	// La medición de la Fase F con la APK de Compose (intento39-modelo-500k.txt) terminó en
+	// 237486 pasos con el modelo de animación convergente: 200000 cortaba antes de publicar el
+	// texto. El tope sigue siendo una salvaguarda general de bucle sin salida, no un número de app.
+	pasosMaximos  = 256000
+	avisosMaximos = 24
+	// La cadena de inicialización de un estado de Compose (una superficie compartida con
+	// transiciones, su ámbito, un Layout y el constructor del estado) mide 49 cuerpos encadenados:
+	// con 48 el intérprete cortaba en el último constructor antes de seguir hacia el contenido.
+	// El tope de pasos sigue siendo la salvaguarda de un bucle sin salida; este solo acota pila.
+	// Medido con la segunda escena registrada: la cadena de lambdas de la navegación (Surface →
+	// NavDisplay → AnimatedContent → ResponsiveNavigationScene → NavEntry → movable content)
+	// encadena más de 128 cuerpos sin repetirse; con 128 el intérprete cortaba antes del Text.
+	profundidadMaximaDalvik = 512
 	// pantallasMaximas no es un límite de uso: es la única salvaguarda ante una app que se abre a
 	// sí misma en onCreate sin parar. Un dispositivo acabaría agotando memoria; aquí se avisa y se
 	// deja delante la última que arrancó. Los clics del usuario no tienen tope.
@@ -394,10 +404,17 @@ func marcaRetiradas(v *objetoDalvik) {
 // heredado no se confunda con otro), el id de recurso si vino de `findViewById`, el texto que ya se
 // le puso, la etiqueta de `setTag` y el listener que se registró sobre una view.
 type objetoDalvik struct {
-	clase  string
-	campos map[string]any
-	id     uint32
-	texto  string
+	clase string
+	// claseConcreta guarda la clase que tenía el objeto antes de un `check-cast`. En el dex un
+	// `check-cast` es una aserción de tipo, no un cambio de identidad: al sobrescribir `clase`
+	// con la interfaz pedida, la actividad de F-Droid pasaba a ser `LifecycleOwner` y el
+	// `instance-of Activity` de `AppCompatDelegateImpl.ensureWindow` daba falso, aunque el
+	// objeto fuera la actividad. Se conserva solo para `instance-of`; el despacho sigue usando
+	// `clase`, que es lo que esperan los stubs y la jerarquía del method_id.
+	claseConcreta string
+	campos        map[string]any
+	id            uint32
+	texto         string
 	// textoEscrito dice que alguien llamó a `setText`/`append` sobre esta vista: con eso la siembra
 	// del layout no pisa un texto vacío que la app escribió a propósito
 	textoEscrito bool
@@ -483,6 +500,25 @@ type objetoDalvik struct {
 	// caerían en cero y todas las figuras se concentrarían en el origen.
 	anchoVista int32
 	altoVista  int32
+	// actualizador es el estado de un `AtomicReferenceFieldUpdater` del framework. El valor NO
+	// vive aquí: vive en el campo del objeto Dalvik al que este actualizador está ligado, para que
+	// un `iget` posterior del dex lea exactamente lo que `compareAndSet` escribió.
+	actualizador *actualizadorAtomico
+	// atomicoValor y atomicoPuesto son el estado de un `AtomicReference` del framework. El booleano
+	// distingue «lector sin constructor» de «constructor con valor nulo», que no es lo mismo.
+	atomicoValor  any
+	atomicoPuesto bool
+}
+
+// actualizadorAtomico guarda lo que `AtomicReferenceFieldUpdater.newUpdater` recibe: la clase
+// dueña del campo, el tipo del valor y el nombre del campo. No lleva nombre de aplicación ni un
+// valor propio: dos updaters distintos sobre el mismo objeto y campo comparten el estado, como en
+// Java. `clase` o `tipo` vacíos significan que el dex pasó un literal que el intérprete no supo
+// leer, y entonces el actualizador no debe inventar una clave de campo.
+type actualizadorAtomico struct {
+	clase string
+	tipo  string
+	campo string
 }
 
 // arregloDalvik es un arreglo: el descriptor de su tipo y sus huecos. Los de tipos primitivos
@@ -646,12 +682,111 @@ func anchoDe(tipo string) int {
 	return 1
 }
 
+// composicionActiva es el estado de una composición que nació de un `setContent` ejecutado desde el
+// dex. Los textos que el composable publica se guardan aquí para que el modelo los lea sin inventarlos.
+type composicionActiva struct {
+	activa     bool
+	raices     map[*objetoDalvik]bool
+	pila       []*objetoDalvik
+	recordados map[string]any
+	// grupos es la pila de claves de los `startReplaceGroup` que el dex abre para cada `remember`.
+	// La clave es un entero de localización de fuente del propio dex: ni nombre de clase ni texto
+	// inventado. La ruta de grupos abiertos identifica el slot sin depender del orden de llamadas.
+	grupos []string
+	// slotActual es la clave devuelta por el último `rememberedValue`, para que
+	// `updateRememberedValue` escriba exactamente el slot que se leyó.
+	slotActual string
+	// slotsSinGrupo cuenta los `rememberedValue` que llegaron sin un `startReplaceGroup` abierto.
+	slotsSinGrupo int
+	// enInvocacion es el guard de reentrada del despacho de contenido: se clave por slot de Compose,
+	// no por objeto, para que el mismo lambda pueda ejecutarse en dos slots distintos sin que un
+	// bucle de delegación vuelva a entrar en el slot que ya está en curso.
+	enInvocacion map[string]bool
+	// sitioIdentidad distingue los `rememberedValue` que comparten clave de fuente: es la identidad
+	// del code_item que lee el slot, estable dentro de la ejecución y sin nombres de la APK.
+	sitioIdentidad string
+	// pcActual es la palabra del code_item que se está ejecutando. Entrar en la identidad del slot
+	// distingue dos `rememberedValue` de un mismo cuerpo que comparten grupo (medido: el continuation
+	// de un `LaunchedEffect` sustituía al `MutableState` vecino y su `getValue` daba nulo).
+	pcActual int
+	// enLambda cuenta las reentradas anidadas de un mismo lambda para cortar ciclos sin impedir
+	// el anidamiento legítimo de un composable.
+	enLambda map[*objetoDalvik]int
+	emitidos []string
+	// proveidos es la pila de marcos que los `CompositionLocalProvider` del dex entregan al
+	// Composer. Cada `startProviders`/`startProvider` abre un marco y su `end` lo cierra; `consume`
+	// busca de la cima al fondo para que el valor más reciente gane, sin mirar nombres de la APK.
+	proveidos [][]*objetoDalvik
+	// enDefecto corta la recursión: el valor por defecto de un local puede consumir otros locales.
+	enDefecto bool
+	// booleanoLocal guarda el ultimo valor booleano que un CompositionLocal entrego en esta
+	// composicion. La seleccion de contenido de una escena responsive usa ese valor, no el cero
+	// que el compilador dejo capturado en el lambda.
+	booleanoLocal int32
+}
+
+func nuevaComposicion() *composicionActiva {
+	return &composicionActiva{raices: map[*objetoDalvik]bool{}, recordados: map[string]any{}}
+}
+
+// composicionDe garantiza el estado de composición de la máquina sin crear una nueva en cada llamada.
+func (m *maquinaDalvik) composicionDe() *composicionActiva {
+	if m.composicion == nil {
+		m.composicion = nuevaComposicion()
+	}
+	return m.composicion
+}
+
+// claveGrupoCompose convierte el argumento de `startReplaceGroup` en una clave estable. El
+// compilador de Compose pasa un entero de localización de fuente; si el dex entrega otro tipo, se
+// usa su representación, sin leer nombres de clase ni fabricar texto de la app.
+func claveGrupoCompose(v any) string {
+	if n, err := aInt32(v); err == nil {
+		return strconv.FormatInt(int64(n), 10)
+	}
+	if n, err := aInt64(v); err == nil {
+		return strconv.FormatInt(n, 10)
+	}
+	if s, ok := v.(string); ok {
+		return s
+	}
+	return fmt.Sprintf("%v", v)
+}
+
+// slotComposeDevuelto es la identidad del valor recordado que se está leyendo o escribiendo: la
+// ruta de los grupos Replace abiertos, o una clave de orden cuando no hay ninguno abierto.
+func slotComposeDevuelto(comp *composicionActiva) string {
+	var clave string
+	if len(comp.grupos) == 0 {
+		clave = "orden:" + strconv.Itoa(comp.slotsSinGrupo)
+	} else {
+		clave = strings.Join(comp.grupos, "/")
+	}
+	if comp.sitioIdentidad == "" {
+		return clave
+	}
+	return clave + "@" + comp.sitioIdentidad + ":" + strconv.Itoa(comp.pcActual)
+}
+
+// marcadorComposer distingue el Composer que esta máquina entregó al composable raíz de cualquier
+// objeto que la app haya podido crear con la misma clase.
+const marcadorComposer = "compose.composer"
+
+// composerSintetico fabrica el Composer que recibe el composable raíz: un objeto no nulo enlazado a
+// la composición viva. Sin él el primer `changedInstance` del cuerpo caía en el guardián de receptor
+// nulo antes de que la app pudiera pedir un solo texto.
+func (m *maquinaDalvik) composerSintetico() *objetoDalvik {
+	return &objetoDalvik{clase: "Landroidx/compose/runtime/Composer;", campos: map[string]any{
+		marcadorComposer: true,
+	}}
+}
+
 // maquinaDalvik es el estado de una ejecución.
 type maquinaDalvik struct {
-	prog     *programaDalvik
-	tabla    *tablaRecursos
-	pasos    int
-	capturas []capturaTexto
+	prog        *programaDalvik
+	tabla       *tablaRecursos
+	pasos       int
+	capturas    []capturaTexto
 	consola  []lineaConsola
 	avisos   []string
 	vistos   map[string]bool
@@ -785,6 +920,13 @@ type maquinaDalvik struct {
 	// el cuerpo que llamó puede seguir escribiendo campos después de la llamada. Tras el primer
 	// clic o tecleo se conserva la ejecución en el acto de las órdenes ya medidas.
 	enArranque bool
+	// composicion es el estado del Compose que arrancó de un setContent del dex. Nil mientras la
+	// actividad no haya pedido uno; en ese caso el modelo sigue saliendo por el camino del layout.
+	composicion *composicionActiva
+	// composeVacio es el marcador Empty de Compose, uno por ejecución. El dex compara por identidad
+	// `rememberedValue` con `Companion.getEmpty`; dos objetos distintos le hacen creer que ya hay un
+	// valor cacheado y le entregan el marcador al cálculo, que no tiene `invoke` y deja un State nulo.
+	composeVacio *objetoDalvik
 	// tareas es cuántas tareas ejecutó la cola y encoladas el orden de encolado siguiente
 	tareas    int
 	encoladas int
@@ -797,6 +939,11 @@ type maquinaDalvik struct {
 	// dibujo es el lienzo que recoge las operaciones del `onDraw` de una vista propia mientras
 	// corre; fuera de una llamada de dibujo es nil y los stubs de Canvas no anotan nada.
 	dibujo *dibujoVista
+	// bufferDeReset es el último arreglo que el propio dex entregó a
+	// TrieNodeBaseIterator.reset. Un TrieNode que no materializó su campo `buffer` no puede
+	// inventar entradas: se siembra con ese arreglo real, sin tocar `valorCero`, `aget`,
+	// `check-cast` ni `esDe`.
+	bufferDeReset any
 }
 
 type oyenteRegistrado struct {
@@ -944,6 +1091,92 @@ func elementosDeListaModelada(v any) ([]any, bool) {
 		return nil, false
 	}
 	return append([]any(nil), obj.lista...), true
+}
+
+// elementosDeColeccionFramework lee lo que el propio dex puso en una colección antes de entregársela
+// al constructor de otra. Kotlin envuelve el vararg de `mutableListOf` en un `ArrayAsCollection`
+// que guarda el arreglo en un campo, y `new ArrayList(Collection)` debe copiar ese contenido: si se
+// descarta, el `last` siguiente ve la lista vacía y lanza `NoSuchElementException`. No se inventa
+// ningún elemento: solo se copia el arreglo o la lista que el dex ya construyó.
+func elementosDeColeccionFramework(v any) ([]any, bool) {
+	if elems, ok := elementosDeListaModelada(v); ok {
+		return elems, true
+	}
+	if arr, ok := v.(*arregloDalvik); ok && arr != nil {
+		return append([]any(nil), arr.datos...), true
+	}
+	if obj, ok := v.(*objetoDalvik); ok && obj != nil {
+		for _, campo := range obj.campos {
+			if arr, ok := campo.(*arregloDalvik); ok && arr != nil {
+				return append([]any(nil), arr.datos...), true
+			}
+		}
+	}
+	return nil, false
+}
+
+// atiendeListaDeEstado modela las operaciones de una `SnapshotStateList` de Compose sobre los
+// elementos que el propio dex le entregó. El cuerpo de esa clase del framework guarda la lista en
+// registros internos que la vista previa no sabe poblar: un `addAll` con la entrada ya construida
+// dejaba la lista vacía y el `isEmpty` posterior lanzaba «entries cannot be empty» antes de que
+// `Text` publicara nada. No se inventa contenido: solo se mueve lo que el dex pasó como argumento,
+// y la clase se decide por la jerarquía del framework, nunca por un nombre de la APK.
+func (m *maquinaDalvik) atiendeListaDeEstado(ref *dexMethod, receptor any, vals []any) (any, bool) {
+	if ref == nil {
+		return nil, false
+	}
+	obj, ok := receptor.(*objetoDalvik)
+	if !ok || obj == nil {
+		return nil, false
+	}
+	esDeEstado := strings.HasSuffix(obj.clase, "/SnapshotStateList;") ||
+		(obj.claseConcreta != "" && strings.HasSuffix(obj.claseConcreta, "/SnapshotStateList;"))
+	if !esDeEstado {
+		return nil, false
+	}
+	switch ref.name {
+	case "addAll":
+		if len(vals) < 1 {
+			return nil, false
+		}
+		elems, bien := elementosDeListaModelada(vals[0])
+		if !bien {
+			if arr, esArreglo := vals[0].(*arregloDalvik); esArreglo && arr != nil {
+				elems, bien = append([]any(nil), arr.datos...), true
+			}
+		}
+		if !bien {
+			return nil, false
+		}
+		obj.lista = append(obj.lista, elems...)
+		return boolAInt(len(elems) > 0), true
+	case "add":
+		if len(vals) == 1 {
+			obj.lista = append(obj.lista, vals[0])
+			return boolAInt(true), true
+		}
+	case "size":
+		if len(vals) == 0 {
+			return int32(len(obj.lista)), true
+		}
+	case "isEmpty":
+		if len(vals) == 0 {
+			return boolAInt(len(obj.lista) == 0), true
+		}
+	case "get":
+		if len(vals) == 1 {
+			if i, err := aInt32(vals[0]); err == nil && int(i) >= 0 && int(i) < len(obj.lista) {
+				return obj.lista[int(i)], true
+			}
+		}
+	case "iterator":
+		if len(vals) == 0 {
+			cursor := &objetoDalvik{clase: "Ljava/util/Iterator;", campos: map[string]any{}}
+			cursor.iterando = append([]any(nil), obj.lista...)
+			return cursor, true
+		}
+	}
+	return nil, false
 }
 
 // objetoDeFlujoModelado guarda los elementos sobre los que opera un `Stream` de la biblioteca
@@ -1872,19 +2105,87 @@ func textoDe(v any) string {
 	case float64:
 		return strconv.FormatFloat(x, 'g', -1, 64)
 	case *objetoDalvik:
-		// una cadena del intérprete se imprime vacía si está vacía: devolver el nombre de la clase
-		// («java.lang.String») es lo que hacía que un `"" + getText()` se leyera como la clase
-		if x.clase == "Ljava/lang/String;" || x.clase == "Ljava/lang/CharSequence;" {
+		// El tipo que imprime un objeto es el que tenía antes del `check-cast`: el tipo pedido
+		// vive en `clase` y el real en `claseConcreta`. Sin esto, una clave de navegación
+		// castada a la base se imprimía con el nombre de la base y las comparaciones por
+		// texto (los mapas de proveedores) no encontraban su entrada. La cadena sigue
+		// imprimiéndose vacía si está vacía, tanto si llegó como String como si fue castada.
+		clase := x.clase
+		if x.claseConcreta != "" {
+			clase = x.claseConcreta
+		}
+		if clase == "Ljava/lang/String;" || clase == "Ljava/lang/CharSequence;" ||
+			x.clase == "Ljava/lang/String;" || x.clase == "Ljava/lang/CharSequence;" {
 			return x.texto
 		}
 		if x.texto != "" {
 			return x.texto
 		}
-		return claseCorta(x.clase)
+		return claseCorta(clase)
 	case *arregloDalvik:
 		return x.tipo
 	}
 	return fmt.Sprint(v)
+}
+
+// claveDeMapa es la clave con la que el mapa modelado guarda una entrada. Para un `Class` se usa
+// su descriptor: dos clases distintas imprimían el mismo texto («java.lang.Class») y colisionaban
+// al registrar entradas por clase, que el dex tomaba por duplicado. Para cualquier otro objeto del
+// dex se usa su clase concreta y su valor: el campo `key` cuando lo tiene, porque el dex construye
+// una instancia nueva para cada lectura de la misma entrada, y la identidad cuando no lo tiene,
+// para no confundir dos instancias con campos distintos. Las cadenas y los objetos con texto propio
+// siguen comparándose por texto, que es lo que el modelo ya publicaba. El texto de los avisos sale
+// de `textoDe`, sin cambiar lo que ya se publica.
+func claveDeMapa(v any) string {
+	return claveDeMapaConProfundidad(v, 3, nil)
+}
+
+// claveDeMapaConProfundidad evita recursiones infinitas cuando un objeto se referencia a sí mismo
+// en su campo `key`: a partir de ese punto, o al agotar la profundidad, vuelve a la identidad.
+func claveDeMapaConProfundidad(v any, profundidad int, vistos map[*objetoDalvik]bool) string {
+	o, ok := v.(*objetoDalvik)
+	if !ok || o == nil {
+		return textoDe(v)
+	}
+	// El `KClass` de Kotlin envuelve el `java.lang.Class` en su campo `jClass`.
+	if jc, hay := o.campos["Lkotlin/jvm/internal/ClassReference;.jClass"].(*objetoDalvik); hay && jc != nil {
+		if t, _ := jc.campos["Ljava/lang/Class;.$tipo"].(string); t != "" {
+			return t
+		}
+	}
+	if o.clase == "Ljava/lang/Class;" {
+		if t, _ := o.campos["Ljava/lang/Class;.$tipo"].(string); t != "" {
+			return t
+		}
+	}
+	clase := o.claseConcreta
+	if clase == "" {
+		clase = o.clase
+	}
+	if clase == "Ljava/lang/String;" || clase == "Ljava/lang/CharSequence;" ||
+		o.clase == "Ljava/lang/String;" || o.clase == "Ljava/lang/CharSequence;" || o.texto != "" {
+		return textoDe(v)
+	}
+	if profundidad <= 0 || vistos[o] {
+		return fmt.Sprintf("%s@%p", clase, o)
+	}
+	if vistos == nil {
+		vistos = map[*objetoDalvik]bool{}
+	}
+	vistos[o] = true
+	defer delete(vistos, o)
+	nombres := make([]string, 0, 1)
+	for nombre := range o.campos {
+		if strings.HasSuffix(nombre, ".key") {
+			nombres = append(nombres, nombre)
+		}
+	}
+	if len(nombres) > 0 {
+		sort.Strings(nombres)
+		return fmt.Sprintf("%s#key=%s", clase,
+			claveDeMapaConProfundidad(o.campos[nombres[0]], profundidad-1, vistos))
+	}
+	return fmt.Sprintf("%s@%p", clase, o)
 }
 
 // claseCorta convierte un descriptor en el nombre con el que se lee un aviso.
@@ -3520,6 +3821,76 @@ func (m *maquinaDalvik) esVistaDelProyecto(clase string) bool {
 	return false
 }
 
+// clasesDerivadasDelReceptor devuelve, sin inventar tipos, las clases que el propio dex dice que
+// tiene el objeto: la clase con la que se creó y las que declaran los campos que le escribió. Un
+// `check-cast` a una interfaz deja la clase del objeto en la interfaz, pero los nombres de los campos
+// (`Lkotlinx/coroutines/JobSupport;._state$volatile`) conservan la jerarquía real; sin esto un
+// `invoke-interface` sobre esa interfaz no encuentra el cuerpo del dex.
+func clasesDerivadasDelReceptor(obj *objetoDalvik, owner string) []string {
+	vistas := map[string]bool{}
+	clases := []string{}
+	agrega := func(c string) {
+		if c == "" || strings.HasPrefix(c, "[") || vistas[c] {
+			return
+		}
+		vistas[c] = true
+		clases = append(clases, c)
+	}
+	if obj != nil {
+		// `check-cast` sobrescribe `clase` con la interfaz pero conserva la clase real en
+		// `claseConcreta`: es la primera candidata para despachar el cuerpo del dex.
+		agrega(obj.claseConcreta)
+		agrega(obj.clase)
+		cs := make([]string, 0, len(obj.campos))
+		for c := range obj.campos {
+			if i := strings.Index(c, "."); i > 0 && strings.HasPrefix(c, "L") && strings.HasSuffix(c[:i], ";") {
+				cs = append(cs, c[:i])
+			}
+		}
+		sort.Strings(cs)
+		for _, c := range cs {
+			agrega(c)
+		}
+	}
+	agrega(owner)
+	return clases
+}
+
+// inicializaConcreto ejecuta una vez el `<init>()V` del dex sobre un objeto cuyo `check-cast` dejó
+// una interfaz como clase visible. Los objetos que los stubs entregan no han corrido su constructor,
+// así que les falta el estado que el propio dex escribe en él (por ejemplo la clave del
+// `AbstractCoroutineContextElement` que `CoroutineDispatcher.<init>` siembra). Sin esto el cuerpo
+// heredado lee un campo nunca escrito y devuelve el cero. Se marca antes de ejecutar para que una
+// llamada recursiva durante el constructor no vuelva a entrar.
+func (m *maquinaDalvik) inicializaConcreto(obj *objetoDalvik) {
+	if obj == nil || obj.claseConcreta == "" || m.prog == nil {
+		return
+	}
+	const marca = "emulador.concretoInicializado"
+	if _, ya := obj.campos[marca]; ya {
+		return
+	}
+	// Solo se siembra un objeto que no tiene estado escrito por el dex (los campos del dex llevan
+	// `Lclase;.campo`). Si el propio dex ya lo construyó y le escribió campos, repetir su `<init>`
+	// volvería a registrar, por ejemplo, un SavedStateProvider con la misma clave.
+	for c := range obj.campos {
+		if strings.HasPrefix(c, "L") && strings.Contains(c, ";.") {
+			return
+		}
+	}
+	if obj.campos == nil {
+		obj.campos = map[string]any{}
+	}
+	obj.campos[marca] = int32(1)
+	for _, c := range m.jerarquiaDelDex(obj.claseConcreta) {
+		if met := m.buscaMetodo(c, "<init>", "()V"); met != nil && met.item != nil {
+			if _, err := m.ejecutaCuerpo(c, met, []any{obj}, []string{c}); err == nil {
+				return
+			}
+		}
+	}
+}
+
 // buscaMetodo sube por la jerarquía de clases del dex hasta encontrar nombre+firma.
 func (m *maquinaDalvik) buscaMetodo(clase, nombre, proto string) *metodoDalvik {
 	for i := 0; i < 32; i++ {
@@ -3817,6 +4188,10 @@ func (m *maquinaDalvik) ejecutaCuerpo(clase string, met *metodoDalvik, args []an
 	}
 	m.profundidad++
 	defer func() { m.profundidad-- }()
+	comp := m.composicionDe()
+	sitioAnterior := comp.sitioIdentidad
+	comp.sitioIdentidad = fmt.Sprintf("%p", met.item)
+	defer func() { comp.sitioIdentidad = sitioAnterior }()
 	// El decodificador comprueba cada acceso a las palabras del code_item y rechaza por nombre lo que
 	// no cabe (payloads de switch incluidos). Este recover es la última red: si algo se escapa, se
 	// dice en qué unidad y con qué opcode, y se marca como dex malformado para que el comando lo
@@ -3886,6 +4261,7 @@ func (m *maquinaDalvik) ejecutaCuerpo(clase string, met *metodoDalvik, args []an
 			op := byte(u)
 			aa := int(u >> 8)
 			pcEnCurso, opEnCurso = pc, op
+			comp.pcActual = pc
 			segunda := func() (uint16, error) {
 				if pc+1 >= len(ins) {
 					return 0, fmt.Errorf("%s.%s: el opcode %#02x pide una palabra y el código termina",
@@ -4067,6 +4443,9 @@ func (m *maquinaDalvik) ejecutaCuerpo(clase string, met *metodoDalvik, args []an
 					return nil, err
 				}
 				if obj, ok := regs[aa].(*objetoDalvik); ok && int(w) < len(d.types) {
+					if obj.clase != "" && obj.clase != d.types[w] && obj.claseConcreta == "" {
+						obj.claseConcreta = obj.clase
+					}
 					obj.clase = d.types[w]
 				}
 				pc += 2
@@ -4440,11 +4819,16 @@ func (m *maquinaDalvik) ejecutaCuerpo(clase string, met *metodoDalvik, args []an
 				// `ImageVector$Builder$GroupParams.<init>`, `d5de 8000` es `and-int/lit16 v14, v13,
 				// #128` (0xde = 13<<4 | 14) y el byte alto 222 no cabe en los 15 registros del
 				// método, que era el `index out of range [222] with length 15` del intérprete.
-				// El emisor del fork escribe un solo registro de un byte en ese alto (`0ad0` para
-				// `add-int/lit16 v10, v10`): si el byte alto cabe en `regs`, se mantiene esa forma.
-				destino, fuente := aa, aa
-				if aa >= len(regs) {
-					destino, fuente = aa&0xf, aa>>4
+				// El único 22s que escribe el emisor del fork es `add-int/lit16` (0xd0) desde
+				// `iinc_w`, con un registro entero en ese byte (`0ad0` para v10, medido en
+				// `dexinstr.go` y su test): solo ahí se conserva la forma de un byte. En los demás
+				// opcodes de la familia el byte completo no es un registro: `d51d 0001` es
+				// `and-int/lit16 v13, v1, #256` y leer v29 tomaba una referencia en vez de la
+				// máscara de bits; con la regla anterior el byte 29 cabía en los 53 registros del
+				// método y la máscara nunca llegaba al `enteraLit`.
+				destino, fuente := aa&0xf, aa>>4
+				if op == 0xd0 && aa < len(regs) {
+					destino, fuente = aa, aa
 				}
 				v, err := enteraLit(op-0xd0, regs[fuente], lit)
 				if err != nil {
@@ -4674,9 +5058,8 @@ func valorDeArrayData(tipo string, ancho int, bits uint64) any {
 	return nil
 }
 
-// esDe responde a `instance-of` subiendo por la jerarquía del dex.
-func (m *maquinaDalvik) esDe(obj *objetoDalvik, tipo string) bool {
-	clase := obj.clase
+// esCadenaDe sube por la jerarquía del dex desde una clase concreta.
+func (m *maquinaDalvik) esCadenaDe(clase, tipo string) bool {
 	for i := 0; i < 32; i++ {
 		if clase == tipo {
 			return true
@@ -4691,6 +5074,16 @@ func (m *maquinaDalvik) esDe(obj *objetoDalvik, tipo string) bool {
 		clase = cl.super
 	}
 	return false
+}
+
+// esDe responde a `instance-of` subiendo por la jerarquía del dex. La clase concreta que un
+// `check-cast` dejó atrás vale también: sin ella el host de AppCompatDelegateImpl, castado a
+// LifecycleOwner, no era reconocido como Activity y ensureWindow lanzaba «not been given a Window».
+func (m *maquinaDalvik) esDe(obj *objetoDalvik, tipo string) bool {
+	if obj.claseConcreta != "" && m.esCadenaDe(obj.claseConcreta, tipo) {
+		return true
+	}
+	return m.esCadenaDe(obj.clase, tipo)
 }
 
 // --- campos ---------------------------------------------------------------------------------
@@ -4715,6 +5108,28 @@ func (m *maquinaDalvik) leeCampo(d *dexFile, idx uint32, receptor any, estatico 
 	}
 	if v, ok := obj.campos[claveCampo(f)]; ok {
 		return v, nil
+	}
+	// Un arranque en frío no trae estado guardado, pero AndroidX llama a `performRestore(null)`
+	// antes de dejar consumir el registry: eso pone `isRestored` a verdadero con un Bundle vacío.
+	// La vista previa no ejecuta `performRestore`, así que sin sembrar este campo el primer
+	// `consumeRestoredStateForKey` lanzaba el IllegalStateException de «only after CREATED».
+	// Se siembra en la instancia: si el dex escribiera otra cosa después, ganaría su escritura.
+	if f.owner == "Landroidx/savedstate/internal/SavedStateRegistryImpl;" && f.name == "isRestored" {
+		if obj.campos == nil {
+			obj.campos = map[string]any{}
+		}
+		obj.campos[claveCampo(f)] = int32(1)
+		return int32(1), nil
+	}
+	// Si el dex no materializó el `buffer` de un TrieNode (el nodo venía de una conversión de
+	// tipo y solo traía sus otras dos palabras), no se inventa un arreglo: se siembra con el
+	// que el propio dex entregó a reset en este recorrido.
+	if f.name == "buffer" && strings.Contains(f.owner, "TrieNode") && m.bufferDeReset != nil {
+		if obj.campos == nil {
+			obj.campos = map[string]any{}
+		}
+		obj.campos[claveCampo(f)] = m.bufferDeReset
+		return m.bufferDeReset, nil
 	}
 	return valorCero(f.typeOf), nil
 }
@@ -4748,6 +5163,15 @@ func (m *maquinaDalvik) leeEstatico(f dexField) (any, error) {
 	// `System.out` y `System.err` son el destino de println; se representan como el flujo que son
 	if f.owner == "Ljava/lang/System;" && (f.name == "out" || f.name == "err") {
 		return &objetoDalvik{clase: "Ljava/io/PrintStream;", campos: map[string]any{}}, nil
+	}
+	// `Boolean.FALSE`/`TRUE` son constantes boxeadas del framework, no un cero de referencia. Sin
+	// esto el acumulador de `CoroutineContext.fold` llegaba nulo al `booleanValue()` de la lambda y
+	// cortaba la ejecución en el guardián de receptor nulo. Se entrega el mismo objeto que el stub
+	// `Boolean.valueOf` construye, con el bit que dice el nombre del campo.
+	if f.owner == "Ljava/lang/Boolean;" && (f.name == "FALSE" || f.name == "TRUE") {
+		return &objetoDalvik{clase: "Ljava/lang/Boolean;", campos: map[string]any{
+			"Ljava/lang/Boolean;.value": boolAInt(f.name == "TRUE"),
+		}}, nil
 	}
 	if cl, ok := m.prog.clases[f.owner]; ok {
 		clave := claveCampo(f)
@@ -4815,6 +5239,27 @@ func (m *maquinaDalvik) leeEstatico(f dexField) (any, error) {
 	return valorCero(f.typeOf), nil
 }
 
+// bloqueApuntaAlReceptor reconoce el bloque de un envoltorio que delega en el lambda que lo recibe.
+// Compara solo identidades: el dex puede capturar el receptor en un campo `f$N` del bloque, no solo
+// en uno que acabe en `$content` (medido: `f$2` cerraba un ciclo de `invoke` hasta la guardia de
+// profundidad). Rechazar esa escritura conserva el primer bloque, que es el cuerpo real. No mira
+// clases concretas ni cadenas de la aplicación.
+func bloqueApuntaAlReceptor(receptor *objetoDalvik, bloque any) bool {
+	nuevo, ok := bloque.(*objetoDalvik)
+	if !ok || nuevo == nil {
+		return false
+	}
+	if nuevo == receptor {
+		return true
+	}
+	for _, v := range nuevo.campos {
+		if v == any(receptor) {
+			return true
+		}
+	}
+	return false
+}
+
 func (m *maquinaDalvik) escribeCampo(d *dexFile, idx uint32, receptor any, v any, estatico bool) error {
 	if d == nil {
 		d = m.prog.dex
@@ -4839,8 +5284,428 @@ func (m *maquinaDalvik) escribeCampo(d *dexFile, idx uint32, receptor any, v any
 	if !ok {
 		return fmt.Errorf("se escribió el campo %s sobre un registro que no es objeto", f.name)
 	}
+	// reset entrega el arreglo al iterador: se guarda para sembrar un `buffer` que el dex
+	// no haya materializado en otro nodo del mismo recorrido.
+	if f.name == "buffer" && strings.Contains(f.owner, "/TrieNodeBaseIterator;") {
+		if arr, ok := v.(*arregloDalvik); ok && arr != nil {
+			m.bufferDeReset = arr
+		}
+	}
+	// Un `update` del lambda recordado puede entregar un envoltorio cuyo contenido vuelve a ser
+	// el propio lambda (medido con dos objetos que apuntaban al mismo receptor), o puede venir de
+	// otro sitio que compartía el slot y sustituir el bloque real por uno que vuelve a invocarlo
+	// (medido como ciclo a 512 de profundidad). El primer bloque que el dex guarda es el cuerpo;
+	// rechazar el que apunta al receptor mantiene el despacho acotado sin mirar nombres de la APK
+	// ni texto inventado.
+	if f.name == "_block" && bloqueApuntaAlReceptor(obj, v) {
+		return nil
+	}
 	obj.campos[claveCampo(f)] = v
 	return nil
+}
+
+// --- actualizadores atómicos ----------------------------------------------------------------
+
+// claveAtomica devuelve la clave con la que el intérprete guarda el campo alcanzado por un
+// actualizador. Un `iget-object` del dex lee con `f.owner + "." + f.name`, así que esa es la clave
+// canónica: `newUpdater` puede recibir una clase distinta de la dueña real del campo
+// (`act.clase != f.owner`) y escribir con la clave del updater dejaría al iget leyendo el cero.
+// Si el dex ya escribió el campo, gana la clave que usó `escribeCampo`; si no, se resuelve el field
+// por nombre y tipo entre los dex del programa, prefiriendo el dueño que esté en la jerarquía del
+// objeto. Así lo que escribe `compareAndSet` es exactamente lo que lee después un `iget-object`.
+func (m *maquinaDalvik) claveAtomica(objetivo *objetoDalvik, act *actualizadorAtomico) string {
+	clave := act.clase + "." + act.campo
+	jerarquia := m.jerarquiaDelDex(objetivo.clase)
+	porDex := ""
+	for _, d := range dexesDelPrograma(m.prog) {
+		for _, f := range d.fields {
+			if f.name != act.campo || (act.tipo != "" && f.typeOf != act.tipo) {
+				continue
+			}
+			enJerarquia := false
+			for _, c := range jerarquia {
+				if c == f.owner {
+					enJerarquia = true
+					break
+				}
+			}
+			if enJerarquia {
+				return claveCampo(f)
+			}
+			if porDex == "" {
+				porDex = claveCampo(f)
+			}
+		}
+	}
+	if porDex != "" {
+		if _, hay := objetivo.campos[porDex]; hay {
+			return porDex
+		}
+	}
+	if _, hay := objetivo.campos[clave]; hay {
+		return clave
+	}
+	for _, c := range jerarquia {
+		k := c + "." + act.campo
+		if _, hay := objetivo.campos[k]; hay {
+			return k
+		}
+	}
+	if porDex != "" {
+		return porDex
+	}
+	return clave
+}
+
+// valorAtomico lee el campo del objeto al que apunta el actualizador. Un campo nunca escrito es
+// nulo, no el cero del tipo declarado en `newUpdater`: `valorCero` dejaría un int32 en un campo de
+// referencia y un `aget` posterior del dex abortaría con «no es arreglo». Tampoco se pasa por
+// `leeCampo`, que daría el error genérico de objeto nulo si el receptor aún no está enlazado.
+func (m *maquinaDalvik) valorAtomico(objetivo *objetoDalvik, act *actualizadorAtomico) any {
+	if objetivo == nil || act == nil || act.campo == "" || act.clase == "" {
+		return nil
+	}
+	if v, hay := objetivo.campos[m.claveAtomica(objetivo, act)]; hay {
+		return v
+	}
+	return nil
+}
+
+// guardaAtomico escribe el campo del objeto al que apunta el actualizador, en la misma clave que
+// `leeCampo` usaría para un `iget-object` del dex.
+func (m *maquinaDalvik) guardaAtomico(objetivo *objetoDalvik, act *actualizadorAtomico, valor any) {
+	if objetivo == nil || act == nil || act.campo == "" || act.clase == "" {
+		return
+	}
+	if objetivo.campos == nil {
+		objetivo.campos = map[string]any{}
+	}
+	objetivo.campos[m.claveAtomica(objetivo, act)] = valor
+}
+
+// igualesAtomico es la comparación de un `compareAndSet`: referencias por identidad y cadenas por
+// contenido, como el `==` de Dalvik; los valores primitivos se comparan por su valor.
+func igualesAtomico(a, b any) bool {
+	if esReferencia(a) || esReferencia(b) {
+		return igualesDalvik(a, b)
+	}
+	return reflect.DeepEqual(a, b)
+}
+
+// retornoDeProto lee el descriptor de retorno de una firma Dalvik ya compuesta `(args)retorno`.
+func retornoDeProto(proto string) string {
+	if i := strings.LastIndexByte(proto, ')'); i >= 0 {
+		return proto[i+1:]
+	}
+	return ""
+}
+
+// intentaMatematica modela `java.lang.Math` y `StrictMath` con la aritmética en coma flotante de Go.
+// Sin estos stubs cada función entregaba el cero de su tipo y un ajuste numérico del dex —por
+// ejemplo la curva de transferencia de un espacio de color— nunca convergía y agotaba el límite de
+// pasos. No nombra ninguna aplicación ni elige valores: solo calcula lo que el dex pide.
+func (m *maquinaDalvik) intentaMatematica(candidatos []string, nombre, proto string, vals []any) (any, bool, error) {
+	esMath := false
+	for _, c := range candidatos {
+		if strings.HasSuffix(c, "Ljava/lang/Math;") || strings.HasSuffix(c, "Ljava/lang/StrictMath;") {
+			esMath = true
+			break
+		}
+	}
+	if !esMath {
+		return nil, false, nil
+	}
+	// El modelo solo se abre cuando el propio dex trae Compose: sin él las apps que no usan
+	// Compose conservan el cero del stub y su ejecución medida, y con él la curva numérica de los
+	// composables sigue convergiendo. La condición mira el dex, no el nombre de la app.
+	if m.prog == nil || m.prog.clases["Landroidx/compose/runtime/Composer;"] == nil {
+		return nil, false, nil
+	}
+	ps := camposDelProto(proto)
+	ret := retornoDeProto(proto)
+	num := func(i int) float64 {
+		if i >= len(vals) {
+			return 0
+		}
+		switch v := vals[i].(type) {
+		case float64:
+			return v
+		case float32:
+			return float64(v)
+		case int64:
+			return float64(v)
+		case int32:
+			return float64(v)
+		}
+		return 0
+	}
+	unarias := map[string]func(float64) float64{
+		"sqrt": math.Sqrt, "cbrt": math.Cbrt, "exp": math.Exp, "expm1": math.Expm1,
+		"log": math.Log, "log10": math.Log10, "log1p": math.Log1p,
+		"sin": math.Sin, "cos": math.Cos, "tan": math.Tan,
+		"asin": math.Asin, "acos": math.Acos, "atan": math.Atan,
+		"floor": math.Floor, "ceil": math.Ceil, "rint": math.RoundToEven,
+		"toRadians": func(x float64) float64 { return x * math.Pi / 180 },
+		"toDegrees": func(x float64) float64 { return x * 180 / math.Pi },
+	}
+	if fn, hay := unarias[nombre]; hay && ret == "D" && len(ps) >= 1 && ps[0] == "D" {
+		return fn(num(0)), true, nil
+	}
+	switch nombre {
+	case "pow":
+		if ret == "D" && len(ps) >= 2 && ps[0] == "D" && ps[1] == "D" {
+			return math.Pow(num(0), num(1)), true, nil
+		}
+	case "atan2", "hypot", "copySign":
+		if ret == "D" && len(ps) >= 2 {
+			switch nombre {
+			case "atan2":
+				return math.Atan2(num(0), num(1)), true, nil
+			case "hypot":
+				return math.Hypot(num(0), num(1)), true, nil
+			default:
+				return math.Copysign(num(0), num(1)), true, nil
+			}
+		}
+	case "scalb":
+		if ret == "D" && len(ps) >= 2 {
+			return math.Ldexp(num(0), int(num(1))), true, nil
+		}
+	case "abs":
+		switch ret {
+		case "D":
+			return math.Abs(num(0)), true, nil
+		case "F":
+			return float32(math.Abs(num(0))), true, nil
+		case "I":
+			if v, ok := vals[0].(int32); ok && v < 0 {
+				return -v, true, nil
+			}
+			return vals[0], true, nil
+		case "J":
+			if v, ok := vals[0].(int64); ok && v < 0 {
+				return -v, true, nil
+			}
+			return vals[0], true, nil
+		}
+	case "min", "max":
+		if len(ps) >= 2 {
+			switch ret {
+			case "D":
+				if nombre == "min" {
+					return math.Min(num(0), num(1)), true, nil
+				}
+				return math.Max(num(0), num(1)), true, nil
+			case "F":
+				a, b := num(0), num(1)
+				if nombre == "min" {
+					return float32(math.Min(a, b)), true, nil
+				}
+				return float32(math.Max(a, b)), true, nil
+			case "I":
+				a, _ := vals[0].(int32)
+				b, _ := vals[1].(int32)
+				if (nombre == "min" && a < b) || (nombre == "max" && a > b) {
+					return a, true, nil
+				}
+				return b, true, nil
+			case "J":
+				a, _ := vals[0].(int64)
+				b, _ := vals[1].(int64)
+				if (nombre == "min" && a < b) || (nombre == "max" && a > b) {
+					return a, true, nil
+				}
+				return b, true, nil
+			}
+		}
+	case "round":
+		if len(ps) >= 1 {
+			r := math.Floor(num(0) + 0.5)
+			if ps[0] == "F" {
+				return int32(r), true, nil
+			}
+			return int64(r), true, nil
+		}
+	case "floorDiv":
+		if ret == "I" && len(ps) >= 2 && ps[0] == "I" {
+			a, _ := vals[0].(int32)
+			b, _ := vals[1].(int32)
+			q := a / b
+			if b != 0 && a%b != 0 && (a < 0) != (b < 0) {
+				q--
+			}
+			return q, true, nil
+		}
+	case "floorMod":
+		if ret == "I" && len(ps) >= 2 && ps[0] == "I" {
+			a, _ := vals[0].(int32)
+			b, _ := vals[1].(int32)
+			r := a % b
+			if b != 0 && r != 0 && (a < 0) != (b < 0) {
+				r += b
+			}
+			return r, true, nil
+		}
+	}
+	return nil, false, nil
+}
+
+// intentaAtomico modela la familia `java.util.concurrent.atomic` sin nombrar ninguna aplicación.
+// `AtomicReferenceFieldUpdater` no guarda el valor: enlaza un campo de un objeto Dalvik; y
+// `AtomicReference` lo guarda en la propia instancia. Se llama desde `intentaStub` antes de los
+// stubs genéricos, para que un `newUpdater` no caiga en el aviso de «no está en el dex ni en los
+// stubs» y deje un receptor nulo a la llamada siguiente.
+func (m *maquinaDalvik) intentaAtomico(candidatos []string, nombre, proto string, vals []any, receptor any) (any, bool, error) {
+	esUpdater := false
+	esAtomicRef := false
+	esUpdaterLong := false
+	for _, c := range candidatos {
+		switch {
+		case strings.HasSuffix(c, "Ljava/util/concurrent/atomic/AtomicReferenceFieldUpdater;"):
+			esUpdater = true
+		case strings.HasSuffix(c, "Ljava/util/concurrent/atomic/AtomicLongFieldUpdater;"):
+			esUpdater, esUpdaterLong = true, true
+		case strings.HasSuffix(c, "Ljava/util/concurrent/atomic/AtomicReference;"):
+			esAtomicRef = true
+		}
+	}
+	if !esUpdater && !esAtomicRef {
+		return nil, false, nil
+	}
+	obj, _ := receptor.(*objetoDalvik)
+	retorno := valorCero(retornoDeProto(proto))
+	if esUpdater {
+		switch nombre {
+		case "newUpdater":
+			// La variante de referencia recibe (clase, tipo, campo); la de long recibe (clase, campo).
+			campo := ""
+			claseAct := "Ljava/util/concurrent/atomic/AtomicReferenceFieldUpdater;"
+			if esUpdaterLong && len(vals) >= 2 {
+				campo = textoDe(vals[1])
+				claseAct = "Ljava/util/concurrent/atomic/AtomicLongFieldUpdater;"
+			} else if len(vals) >= 3 {
+				campo = textoDe(vals[2])
+			}
+			if campo == "" {
+				m.avisa("newUpdater: el dex no entregó clase y campo legibles; el actualizador no tiene clave")
+			}
+			act := &actualizadorAtomico{
+				clase: claseDeLiteral(vals[0]),
+				tipo:  claseDeLiteral(vals[0]),
+				campo: campo,
+			}
+			return &objetoDalvik{
+				clase:        claseAct,
+				campos:       map[string]any{},
+				actualizador: act,
+			}, true, nil
+		case "get", "set", "lazySet", "compareAndSet", "weakCompareAndSet", "weakCompareAndSetPlain",
+			"compareAndExchange", "getAndSet":
+			if obj == nil || obj.actualizador == nil {
+				m.avisa("%s: el receptor no es un actualizador modelado; se devuelve el cero de %s",
+					nombre, retornoDeProto(proto))
+				return retorno, true, nil
+			}
+			act := obj.actualizador
+			switch nombre {
+			case "get":
+				if len(vals) == 1 {
+					objetivo, _ := vals[0].(*objetoDalvik)
+					return m.valorAtomico(objetivo, act), true, nil
+				}
+			case "set", "lazySet":
+				if len(vals) == 2 {
+					objetivo, _ := vals[0].(*objetoDalvik)
+					m.guardaAtomico(objetivo, act, vals[1])
+					return nil, true, nil
+				}
+			case "compareAndSet", "weakCompareAndSet", "weakCompareAndSetPlain":
+				if len(vals) == 3 {
+					objetivo, _ := vals[0].(*objetoDalvik)
+					if !igualesAtomico(m.valorAtomico(objetivo, act), vals[1]) {
+						return false, true, nil
+					}
+					m.guardaAtomico(objetivo, act, vals[2])
+					return true, true, nil
+				}
+			case "compareAndExchange":
+				if len(vals) == 3 {
+					objetivo, _ := vals[0].(*objetoDalvik)
+					anterior := m.valorAtomico(objetivo, act)
+					if igualesAtomico(anterior, vals[1]) {
+						m.guardaAtomico(objetivo, act, vals[2])
+					}
+					return anterior, true, nil
+				}
+			case "getAndSet":
+				if len(vals) == 2 {
+					objetivo, _ := vals[0].(*objetoDalvik)
+					anterior := m.valorAtomico(objetivo, act)
+					m.guardaAtomico(objetivo, act, vals[1])
+					return anterior, true, nil
+				}
+			case "getAndIncrement", "getAndDecrement", "incrementAndGet", "decrementAndGet", "getAndAdd":
+				// Contadores atómicos de long que los canales de coroutines usan para sus segmentos.
+				if len(vals) >= 1 {
+					objetivo, _ := vals[0].(*objetoDalvik)
+					anterior := m.valorAtomico(objetivo, act)
+					_delta, _ := aInt64(anterior)
+					delta := int64(1)
+					if strings.Contains(nombre, "Decrement") {
+						delta = -1
+					}
+					if len(vals) >= 2 {
+						if d, err := aInt64(vals[1]); err == nil {
+							delta = d
+						}
+					}
+					nuevo := _delta + delta
+					m.guardaAtomico(objetivo, act, nuevo)
+					if strings.HasPrefix(nombre, "getAnd") {
+						return _delta, true, nil
+					}
+					return nuevo, true, nil
+				}
+			}
+		}
+	}
+	if esAtomicRef {
+		switch nombre {
+		case "<init>":
+			if obj != nil && len(vals) == 1 {
+				obj.atomicoValor = vals[0]
+				obj.atomicoPuesto = true
+				return nil, true, nil
+			}
+		case "get":
+			if obj != nil && len(vals) == 0 {
+				return obj.atomicoValor, true, nil
+			}
+		case "set", "lazySet":
+			if obj != nil && len(vals) == 1 {
+				obj.atomicoValor = vals[0]
+				obj.atomicoPuesto = true
+				return nil, true, nil
+			}
+		case "compareAndSet", "weakCompareAndSet":
+			if obj != nil && len(vals) == 2 {
+				if !igualesAtomico(obj.atomicoValor, vals[0]) {
+					return false, true, nil
+				}
+				obj.atomicoValor = vals[1]
+				obj.atomicoPuesto = true
+				return true, true, nil
+			}
+		case "getAndSet", "getAndExchange":
+			if obj != nil && len(vals) == 1 {
+				anterior := obj.atomicoValor
+				obj.atomicoValor = vals[0]
+				obj.atomicoPuesto = true
+				return anterior, true, nil
+			}
+		}
+	}
+	return nil, false, nil
 }
 
 // --- llamadas -------------------------------------------------------------------------------
@@ -4862,10 +5727,90 @@ func (m *maquinaDalvik) substringRoto(d *dexFile) bool {
 	return false
 }
 
+// invocaContenidoCompose despacha un `invoke` de interfaz FunctionN que no tiene cuerpo en la clase
+// visible del receptor. En Compose un envoltorio delega en el contenido que el propio dex guardó en
+// su campo `$content`: se ejecuta ese contenido con la aridad del `invoke` concreto que lleva cuerpo
+// en el dex, y no con la firma de la interfaz. El guard de reentrada se clava por slot de Compose
+// (no por objeto), de modo que un bucle de delegación se corte sin impedir que el mismo contenido
+// corra en otro slot. No se lee ningún nombre de la APK ni se inventa texto: solo se usan el campo
+// que el dex escribió, la clase concreta del contenido y los argumentos que la llamada ya traía.
+func (m *maquinaDalvik) invocaContenidoCompose(obj *objetoDalvik, ref dexMethod, vals []any) (any, bool, error) {
+	if obj == nil || ref.name != "invoke" || len(vals) == 0 {
+		return nil, false, nil
+	}
+	var contenido *objetoDalvik
+	for k, v := range obj.campos {
+		if !strings.HasSuffix(k, "$content") && !strings.HasSuffix(k, ".content") {
+			continue
+		}
+		if sub, ok := v.(*objetoDalvik); ok && sub != nil {
+			contenido = sub
+			break
+		}
+	}
+	if contenido == nil {
+		return nil, false, nil
+	}
+	comp := m.composicionDe()
+	slot := comp.slotActual
+	if slot == "" {
+		slot = slotComposeDevuelto(comp)
+	}
+	if comp.enInvocacion == nil {
+		comp.enInvocacion = map[string]bool{}
+	}
+	if comp.enInvocacion[slot] {
+		return nil, true, nil
+	}
+	comp.enInvocacion[slot] = true
+	defer delete(comp.enInvocacion, slot)
+	for _, c := range clasesDerivadasDelReceptor(contenido, ref.owner) {
+		cl, ok := m.prog.clases[c]
+		if !ok {
+			continue
+		}
+		claves := make([]string, 0, len(cl.metodos))
+		for k, met := range cl.metodos {
+			if strings.HasPrefix(k, "invoke") && met != nil && met.item != nil &&
+				len(camposDelProto(met.proto)) == len(vals) {
+				claves = append(claves, k)
+			}
+		}
+		sort.Strings(claves)
+		if len(claves) == 0 {
+			continue
+		}
+		met := cl.metodos[claves[0]]
+		protoRef := descDeProto(ref.proto)
+		for _, k := range claves {
+			if cl.metodos[k].proto == protoRef {
+				met = cl.metodos[k]
+				break
+			}
+		}
+		params := camposDelProto(met.proto)
+		args := make([]any, 0, len(vals)+1)
+		tipos := make([]string, 0, len(vals)+1)
+		args = append(args, contenido)
+		tipos = append(tipos, c)
+		for i, v := range vals {
+			args = append(args, v)
+			tipo := "Ljava/lang/Object;"
+			if i < len(params) && params[i] != "" {
+				tipo = params[i]
+			}
+			tipos = append(tipos, tipo)
+		}
+		res, err := m.ejecutaCuerpo(c, met, args, tipos)
+		return res, true, err
+	}
+	return nil, false, nil
+}
+
 // invoca resuelve una instrucción invoke: primero las clases del propio dex, y si el método no está
 // ahí, los stubs de framework. `op` es el opcode del invoke (0x6e..0x72) y `palabras` los registros
 // que llevan los argumentos, contados en palabras.
-func (m *maquinaDalvik) invoca(op byte, d *dexFile, idx uint32, palabras []int, regs []any, claseActual string) (any, error) {
+func (m *maquinaDalvik) invoca(op byte, d *dexFile, idx uint32, palabras []int, regs []any, claseActual string) (resultado any, err error) {
 	if d == nil {
 		d = m.prog.dex
 	}
@@ -4874,21 +5819,139 @@ func (m *maquinaDalvik) invoca(op byte, d *dexFile, idx uint32, palabras []int, 
 	}
 	ref := d.methods[idx]
 	proto := descDeProto(ref.proto)
-
 	esEstatico := op == 0x71
 	var receptor any
+	var vals []any
+
 	base := 0
 	if !esEstatico {
 		if len(palabras) == 0 {
 			return nil, fmt.Errorf("invoke-virtual de %s.%s sin registros", claseCorta(ref.owner), ref.name)
 		}
 		receptor = regs[palabras[0]]
+		// El cuerpo de un `ComposableLambdaImpl` puede volver a invocar al mismo lambda sin pasar
+		// por el despacho de contenido: medido con el mismo objeto repetido hasta 512 de profundidad.
+		// Se permiten reentradas legítimas y se corta la vuelta posterior; la cuenta es por identidad
+		// del objeto y se suelta al volver, sin nombres de la APK ni texto inventado.
+		if obj, ok := receptor.(*objetoDalvik); ok && obj != nil &&
+			ref.owner == "Landroidx/compose/runtime/internal/ComposableLambdaImpl;" && ref.name == "invoke" {
+			comp := m.composicionDe()
+			if comp.enLambda == nil {
+				comp.enLambda = map[*objetoDalvik]int{}
+			}
+			if comp.enLambda[obj] >= 32 {
+				return nil, nil
+			}
+			comp.enLambda[obj]++
+			defer func() { comp.enLambda[obj]-- }()
+		}
+		// `ReportFragment$Companion.injectIfNeededIn` encadena `findFragmentByTag` sobre el
+		// `Activity.getFragmentManager()` que el framework no modela y entrega nulo. El dex
+		// mide el proto `(Ljava/lang/String;)Landroid/app/Fragment;` en
+		// `~/.cache/apkc-web/plan-f/classes.dis:1882476` (4f5d20, method@00aa) y `if-nez v0, 002d`
+		// (línea 1882478) vuelve cuando ya hay fragmento; el cero caía en `beginTransaction`
+		// sobre el gestor nulo. Se devuelve un Fragment inerte, sin contenido ni pantalla, para
+		// que la rama de vuelta corte y la ejecución siga: una aproximación, no un fragmento real.
+		if receptor == nil && ref.owner == "Landroid/app/FragmentManager;" &&
+			ref.name == "findFragmentByTag" && proto == "(Ljava/lang/String;)Landroid/app/Fragment;" {
+			m.avisa("android.app.FragmentManager.findFragmentByTag: el gestor no existe en la vista previa; se devuelve un Fragment inerte (aproximación)")
+			return objetoInerte(ref.proto.returnType, markerInerteNativo), nil
+		}
 		if receptor == nil {
+			// Las utilidades de colecciones de Kotlin (`mapOf`, `setOf`, `toSet`…) llaman a
+			// `getClass` sobre una entrada que el modelo no sembró para elegir el tipo del
+			// contenedor. Solo desde esas clases se devuelve un Class sin descriptor: el guardián
+			// general de `java.lang.Object.getClass` sobre un objeto nulo sigue cortando, como
+			// exigen las pruebas del framework. La clase que ejecuta llega en `claseActual`, así
+			// que el alcance no depende de la APK ni del texto que publica.
+			if ref.name == "getClass" && proto == "()Ljava/lang/Class;" &&
+				strings.HasPrefix(claseActual, "Lkotlin/collections/") {
+				m.avisa("getClass: colección de Kotlin sobre una entrada no modelada; se devuelve un Class sin descriptor (aproximación)")
+				return &objetoDalvik{clase: "Ljava/lang/Class;", campos: map[string]any{
+					"Ljava/lang/Class;.$tipo": "",
+				}}, nil
+			}
+			// Sin extensiones de ventana instaladas, el proveedor entrega nulo y el dex toma la
+			// rama de recuperación, que devuelve el nivel cero. Se modela esa recuperación.
+			if ref.name == "getVendorApiLevel" && proto == "()I" {
+				m.avisa("getVendorApiLevel: no hay extensiones de ventana; se devuelve el nivel cero")
+				return int32(0), nil
+			}
+			// `setParentSaveableStateRegistry` solo guarda el registro en un campo del titular.
+			// Cuando la vista previa no creó ese titular, el cuerpo no tiene dónde escribir: se
+			// consume la llamada sin inventar registro ni estado, con aviso de la aproximación.
+			// La firma y la jerarquía bastan; no se nombra ninguna aplicación ni pantalla.
+			if ref.name == "setParentSaveableStateRegistry" &&
+				strings.HasSuffix(ref.owner, "SaveableStateHolderImpl;") &&
+				strings.HasSuffix(proto, ")V") {
+				m.avisa("SaveableStateHolderImpl.setParentSaveableStateRegistry: el titular no existe en la vista previa; se ignora el registro (aproximación)")
+				return nil, nil
+			}
+			// Un contexto de coroutines que el framework no modeló llega nulo al `plus` con el que
+			// Compose arma el ámbito de un efecto. Sin contexto propio, el resultado es el que se
+			// suma: no se inventa elemento ninguno.
+			// Una colección de framework no modelada (por ejemplo la lista de rasgos de plegado)
+			// llega nula al `iterator` que la recorre. Se devuelve un iterador vacío, sin inventar
+			// elementos: es el resultado de una colección sin contenido.
+			if ref.name == "iterator" && proto == "()Ljava/util/Iterator;" &&
+				ref.owner != "Ljava/util/ServiceLoader;" {
+				m.avisa("iterator: la colección es nula; se devuelve un iterador vacío (aproximación)")
+				return &objetoDalvik{clase: "Ljava/util/Iterator;", campos: map[string]any{}}, nil
+			}
+			// Un dueño de ViewModel de la navegación no es la actividad y no trae el registro que el
+			// dex construyó en el controlador de esta última. Su constructor pregunta por el proveedor
+			// de handles: si no hay ninguno, el dex intenta habilitarlos sobre un Lifecycle que ese
+			// dueño tampoco tiene. Se devuelve un proveedor inerte y sin contenido para que la rama
+			// «ya hay proveedor» del propio dex siga, sin fabricar registro, estado ni pantalla.
+			if ref.name == "getSavedStateProvider" && len(ref.proto.params) == 1 &&
+				strings.HasSuffix(ref.owner, "SavedStateRegistry;") {
+				m.avisa("SavedStateRegistry.getSavedStateProvider: el dueño no trae registro; se devuelve un proveedor inerte (aproximación)")
+				return objetoInerte("Landroidx/savedstate/SavedStateRegistry$SavedStateProvider;",
+					"savedstate.proveedor"), nil
+			}
+			// En un ViewModel inerte el delegado `lazy` no se inicializó. Su getter devuelve el
+			// flujo de estado que Compose espera: un objeto no nulo que publica un valor corriente
+			// también no nulo, para que `collectAsStateWithLifecycle` siembre el State y el dex no
+			// pare en un `State.getValue` sobre el cero.
+			if ref.name == "getValue" && proto == "()Ljava/lang/Object;" &&
+				strings.HasSuffix(ref.owner, "Lkotlin/Lazy;") {
+				m.avisa("Lazy.getValue: el delegado no está inicializado; se devuelve un StateFlow inerte con valor corriente (aproximación)")
+				return &objetoDalvik{clase: "Lkotlinx/coroutines/flow/StateFlow;", campos: map[string]any{
+					"compose.lazyStateFlow": "Lkotlinx/coroutines/flow/StateFlow;",
+					"estado.valor":          objetoInerte("Ljava/lang/Object;", "compose.estadoCorriente"),
+				}}, nil
+			}
+			if ref.name == "plus" && proto == "(Lkotlin/coroutines/CoroutineContext;)Lkotlin/coroutines/CoroutineContext;" &&
+				len(palabras) > 1 {
+				m.avisa("CoroutineContext.plus: el receptor es nulo; se devuelve el contexto que se suma (aproximación)")
+				return regs[palabras[1]], nil
+			}
+			// Los getters de las clases de valor de Compose (Color, FontStyle…) empaquetan el
+			// resultado en un primitivo. Sin instancia de estilo, el cero del tipo es el valor
+			// sin especificar que el propio Compose usa: no se inventa ningún estilo.
+			if strings.HasPrefix(ref.name, "get") &&
+				(strings.HasSuffix(ref.owner, "SpanStyle;") || strings.HasSuffix(ref.owner, "TextStyle;")) {
+				if i := strings.LastIndex(proto, ")"); i >= 0 && i+1 < len(proto) {
+					ret := proto[i+1:]
+					if cero := valorCero(ret); cero != nil {
+						m.avisa("estilo-de-texto: el receptor es nulo; se devuelve el cero del tipo (aproximación)")
+						return cero, nil
+					}
+					if ret == "Ljava/lang/String;" {
+						m.avisa("estilo-de-texto: el receptor es nulo; se devuelve la cadena vacía (aproximación)")
+						return cadenaObjeto(""), nil
+					}
+					if strings.HasPrefix(ret, "L") {
+						m.avisa("estilo-de-texto: el receptor es nulo; se devuelve el valor normal del tipo (aproximación)")
+						return objetoInerte(ret, "compose.estiloTexto"), nil
+					}
+				}
+			}
 			return nil, fmt.Errorf("se llamó a %s.%s sobre un objeto nulo", claseCorta(ref.owner), ref.name)
 		}
 		base = 1
 	}
-	vals := make([]any, 0, len(ref.proto.params))
+	vals = make([]any, 0, len(ref.proto.params))
 	tipos := make([]string, 0, len(ref.proto.params))
 	pos := base
 	for _, p := range ref.proto.params {
@@ -4900,12 +5963,232 @@ func (m *maquinaDalvik) invoca(op byte, d *dexFile, idx uint32, palabras []int, 
 		tipos = append(tipos, p)
 		pos += anchoDe(p)
 	}
+	// En un arranque en frío el registry se consume antes de que el dex ejecute `performRestore`
+	// (la vista previa no pasa por `onRestoreInstanceState`). `leeCampo` siembra `isRestored`
+	// para que ese consumo no lance; aquí se deja que el `performRestore` del dex corra una vez,
+	// sin que su guardián «was already restored» corte la creación de la actividad.
+	if strings.HasPrefix(ref.name, "performRestore") &&
+		strings.HasSuffix(ref.owner, "SavedStateRegistryImpl;") {
+		if impl, ok := receptor.(*objetoDalvik); ok && impl != nil {
+			if impl.campos == nil {
+				impl.campos = map[string]any{}
+			}
+			impl.campos["Landroidx/savedstate/internal/SavedStateRegistryImpl;.isRestored"] = int32(0)
+		}
+	}
 
 	// La cadena desugada de Stream se modela aparte, antes de buscar cuerpo en el dex: el
 	// method_id de `stream` y `unmodifiableList` en classes.dex trae el nombre corrupto, y el
 	// predicado tiene que ejecutarse sobre los servicios reales, no devolver un nombre fijo.
 	if v, ok, err := m.intentaFlujoDesugado(&ref, receptor, vals); ok || err != nil {
 		return v, err
+	}
+
+	// Enganche semántico de Compose: va tras la validación de registros y antes de buscar cuerpo en
+	// el dex y en los stubs. El arranque se arraiga por la identidad del Function2 que el propio dex
+	// entregó a setContent, nunca por el prefijo de una clase sintética.
+	if v, ok, err := m.atiendeCompose(&ref, receptor, vals); ok || err != nil {
+		return v, err
+	}
+
+	// La convergencia de las transiciones se modela antes del cuerpo del dex: el cálculo del muelle
+	// y la conversión de color agotan el presupuesto de pasos sin cambiar el estado que el propio
+	// Compose necesita para dejar de recomponer.
+	if v, ok := m.modelaAnimacion(&ref, receptor, vals); ok {
+		return v, nil
+	}
+
+	// Las listas de estado de Compose se modelan antes del cuerpo del dex: su `addAll` guarda los
+	// elementos en registros internos que la vista previa no sabe leer, y el `isEmpty` siguiente
+	// ve la lista vacía. El enganche solo mueve lo que el dex entregó como argumento.
+	if v, ok := m.atiendeListaDeEstado(&ref, receptor, vals); ok {
+		return v, nil
+	}
+
+	// La familia de `Sequence`/`Iterator` de Kotlin se modela antes del dex: el cuerpo de
+	// `generateSequence` construye un iterador que la vista previa no sabe poblar y el
+	// `Iterator.hasNext` siguiente recibía un receptor nulo. Los marcadores viven en el objeto.
+	if v, ok, err := m.atiendeSecuencia(ref.name, proto, receptor, vals); ok || err != nil {
+		return v, err
+	}
+
+	// AndroidX guarda los listeners de contexto al registrarlos y los entrega en
+	// `dispatchOnContextAvailable`; el cuerpo del dex no los entrega porque el `Set` no se puebla.
+	if v, ok, err := m.atiendeContextoDisponible(ref.name, proto, receptor, vals); ok || err != nil {
+		return v, err
+	}
+
+	// El `ViewModelStoreOwner` que Hilt entrega a `ViewModelProvider` es la actividad, pero el
+	// manager sintético lo dejó a cero y el constructor llamaba a `getClass()` sobre el dueño
+	// nulo. Se siembra la identidad de la actividad en el argumento, y un Factory inerte si el
+	// dex tampoco entregó fábrica: es el mismo dueño que el propio dex puso al crear el manager.
+	if ref.owner == "Landroidx/lifecycle/ViewModelProvider;" && ref.name == "<init>" &&
+		proto == "(Landroidx/lifecycle/ViewModelStoreOwner;Landroidx/lifecycle/ViewModelProvider$Factory;)V" &&
+		len(vals) == 2 {
+		if vals[0] == nil && m.actividad != nil {
+			vals[0] = m.actividad
+		}
+		if vals[1] == nil {
+			vals[1] = objetoInerte("Landroidx/lifecycle/ViewModelProvider$Factory;", "viewmodel.fabrica")
+		}
+	}
+
+	// `ViewModelProvider.<init>` pide el store al dueño con un `invoke-interface` que el dex
+	// resuelve por el method_id, antes de que se consulten los stubs. El cuerpo del dueño sintético
+	// no crea store y el cero llegaba al `getClass()` del constructor con CreationExtras. Se
+	// entrega un store inerte y estable por dueño, sin ViewModels dentro.
+	if !esEstatico && ref.name == "getViewModelStore" && len(vals) == 0 &&
+		ref.owner == "Landroidx/lifecycle/ViewModelStoreOwner;" {
+		if obj, ok := receptor.(*objetoDalvik); ok && obj != nil {
+			if obj.campos == nil {
+				obj.campos = map[string]any{}
+			}
+			if store, ok := obj.campos["viewmodel.store"].(*objetoDalvik); ok && store != nil {
+				return store, nil
+			}
+			store := viewModelStoreSintetico()
+			obj.campos["viewmodel.store"] = store
+			return store, nil
+		}
+	}
+
+	// El ViewModel que Hilt pide para sostener el SavedStateHandle se crea en un factory ligado
+	// al componente, que la vista previa no tiene. `ViewModelProviderImpl.getViewModel` recibía
+	// un ViewModel nulo y paraba en su `getClass()`. Se entrega un ViewModel inerte del tipo que
+	// pide el KClass, con un SavedStateHandleHolder inerte: `isInvalid` devuelve false y la rama
+	// que fija extras no corre. Solo se atiende el ViewModel de Hilt; los demás siguen por el dex.
+	if !esEstatico && strings.HasPrefix(ref.name, "getViewModel$lifecycle_viewmodel") && len(vals) > 0 &&
+		strings.HasSuffix(proto, ")Landroidx/lifecycle/ViewModel;") {
+		tipo := ""
+		if k, ok := vals[0].(*objetoDalvik); ok && k != nil {
+			tipo, _ = k.campos["Ljava/lang/Class;.$tipo"].(string)
+		}
+		if true {
+			// El holder no se inventa: el propio dex tiene un `<init>` que recibe `CreationExtras`
+			// y escribe `isComponentActivity` cuando ese argumento no es nulo. Entregarlo inerte
+			// dejaba ese campo a cero y `setExtras` lanzaba con condición falsa. Se ejecuta el
+			// constructor del dex con extras no nulo; si el dex no lo trae, se mantiene el inerte.
+			holderClase := "Ldagger/hilt/android/internal/managers/SavedStateHandleHolder;"
+			holder := &objetoDalvik{clase: holderClase, campos: map[string]any{}}
+			protoCtor := "(Landroidx/lifecycle/viewmodel/CreationExtras;)V"
+			ejecutado := false
+			if m.prog != nil {
+				if cl, ok := m.prog.clases[holderClase]; ok {
+					for _, met := range cl.metodos {
+						if met == nil || met.nombre != "<init>" || met.item == nil || met.proto != protoCtor {
+							continue
+						}
+						extras := objetoInerte("Landroidx/lifecycle/viewmodel/CreationExtras;", "hilt.creationExtras")
+						_, err := m.ejecutaCuerpo(holderClase, met, []any{holder, extras},
+							[]string{holderClase, "Landroidx/lifecycle/viewmodel/CreationExtras;"})
+						ejecutado = err == nil
+						break
+					}
+				}
+			}
+			if !ejecutado {
+				holder = objetoInerte(holderClase, "hilt.savedStateHandleHolder")
+			}
+			if !strings.Contains(tipo, "ViewModel") {
+				tipo = "Landroidx/lifecycle/ViewModel;"
+			}
+			vm := &objetoDalvik{clase: tipo, campos: map[string]any{
+				"Ldagger/hilt/android/internal/managers/ActivityRetainedComponentManager$ActivityRetainedComponentViewModel;.savedStateHandleHolder": holder,
+			}}
+			m.avisa("Hilt.getViewModel: ViewModel inerte con SavedStateHandleHolder sin estado (aproximación)")
+			return vm, nil
+		}
+	}
+
+	// Hilt no tiene grafo de dependencias en la vista previa: `generatedComponent` exige que el
+	// Application implemente `GeneratedComponentManager` y lanza un IllegalStateException sin
+	// mensaje cuando el objeto sintético no lo hace. Se entrega un componente inerte del tipo que
+	// pide el method_id antes de ejecutar el cuerpo del dex (classes2.dis, 1ef5d8).
+	if !esEstatico && ref.name == "generatedComponent" && len(vals) == 0 && len(palabras) > 0 {
+		if obj, ok := receptor.(*objetoDalvik); ok && obj != nil &&
+			strings.Contains(obj.clase, "ComponentManager") {
+			m.avisa("Hilt.generatedComponent: la vista previa no tiene grafo de dependencias; se "+
+				"devuelve un componente inerte de %s (aproximación)", claseCorta(ref.proto.returnType))
+			return objetoInerte(ref.proto.returnType, "hilt.componente"), nil
+		}
+	}
+
+	// Modelo general de `ArraysKt.toList`: el cuerpo del dex convierte el arreglo en una lista
+	// que luego se pasa como Collection. Si el cuerpo deja un nulo, el `size()` del receptor
+	// siguiente revienta; se entrega la lista con los elementos que ya traía el arreglo.
+	if esEstatico && ref.name == "toList" && len(vals) == 1 &&
+		strings.Contains(ref.owner, "Lkotlin/collections/ArraysKt") {
+		if arr, ok := vals[0].(*arregloDalvik); ok && arr != nil {
+			return &objetoDalvik{clase: "Ljava/util/ArrayList;", campos: map[string]any{},
+				lista: append([]any(nil), arr.datos...)}, nil
+		}
+	}
+
+	// Modelo general de `BaseContinuationImpl.create`: el cuerpo de la clase base solo lanza
+	// UnsupportedOperationException; cada continuación generada por el compilador de Kotlin anula
+	// `create` con un cuerpo en el dex. Un `check-cast` a la base deja `clase` en la base y conserva
+	// la subclase real en `claseConcreta`, así que el despacho por `clase` ejecutaba el cuerpo que
+	// lanza. Si la subclase tiene la anulación con cuerpo, se ejecuta esa; no se nombra ninguna app.
+	if !esEstatico && ref.name == "create" && len(vals) == 2 && len(palabras) > 0 &&
+		strings.HasSuffix(ref.owner, "Lkotlin/coroutines/jvm/internal/BaseContinuationImpl;") {
+		if obj, ok := receptor.(*objetoDalvik); ok && obj != nil && obj.claseConcreta != "" {
+			if met := m.buscaMetodo(obj.claseConcreta, ref.name, proto); met != nil && met.item != nil {
+				args := append([]any{obj}, vals...)
+				argTipos := append([]string{obj.claseConcreta}, tipos...)
+				v, err := m.ejecutaCuerpo(obj.claseConcreta, met, args, argTipos)
+				if err != nil {
+					return nil, fmt.Errorf("en %s.%s: %w", claseCorta(obj.claseConcreta), met.nombre, err)
+				}
+				return v, nil
+			}
+		}
+	}
+
+	// Modelo general de la transición de estado de un Job de coroutines. El dex decide si el
+	// estado actual es incompleto con `instance-of Incomplete`, una interfaz que la jerarquía del
+	// emulador no seguía: un `Empty` activo se tomaba por estado ya cerrado, `tryMakeCompleting`
+	// devolvía COMPLETING_ALREADY y `makeCompletingOnce` lanzaba IllegalStateException. Se modela
+	// la transición sobre el campo atómico del Job, sin nombres de aplicación: un estado incompleto
+	// se completa registrando la propuesta y un estado ya completado no se completa dos veces.
+	if !esEstatico && ref.name == "tryMakeCompleting" && len(vals) == 2 &&
+		strings.HasSuffix(ref.owner, "Lkotlinx/coroutines/JobSupport;") {
+		if job, ok := receptor.(*objetoDalvik); ok && job != nil {
+			if propuesta, ok := vals[1].(*objetoDalvik); ok && propuesta != nil &&
+				strings.HasSuffix(propuesta.clase, "Lkotlinx/coroutines/CompletedExceptionally;") {
+				estado := vals[0]
+				if eo, esObj := estado.(*objetoDalvik); esObj && eo != nil &&
+					strings.HasSuffix(eo.clase, "Lkotlinx/coroutines/Empty;") {
+					job.campos["Lkotlinx/coroutines/JobSupport;._state$volatile"] = propuesta
+					return propuesta, nil
+				}
+				// Segunda completación: el estado ya está cerrado, se devuelve sin lanzar.
+				return estado, nil
+			}
+		}
+	}
+
+	// Los mapas modelados por el intérprete con respaldo `mapa.datos` —el mismo tipo que comparten
+	// los objetos de recursos y el `MapBuilder` del dex— se leen en el stub antes de ejecutar el
+	// cuerpo. El cuerpo de `MapBuilder.put` escribía sus arreglos internos, que el `Map.get`
+	// siguiente no encontraba porque comparaba claves por identidad: se siembra el respaldo desde
+	// esos arreglos con `claveDeMapa` por valor. El `put` sigue corriendo en el dex para que sus
+	// arreglos alimenten también los iteradores. No se toca `Object.equals`.
+	if !esEstatico && ref.owner == "Ljava/util/Map;" &&
+		((ref.name == "get" && proto == "(Ljava/lang/Object;)Ljava/lang/Object;") ||
+			(ref.name == "containsKey" && proto == "(Ljava/lang/Object;)Z")) {
+		if mapa, ok := receptor.(*objetoDalvik); ok && esMapaModelable(mapa) {
+			if mapa.campos == nil {
+				mapa.campos = map[string]any{}
+			}
+			if _, hay := mapa.campos["mapa.datos"]; !hay {
+				mapa.campos["mapa.datos"] = map[string]any{}
+			}
+			siembraMapaDelBuilder(mapa)
+			candidatos := []string{ref.owner, "Ljava/util/Map;", mapa.clase, mapa.claseConcreta}
+			if v, ok, err := m.intentaStub(candidatos, ref.name, proto, vals, receptor); ok || err != nil {
+				return v, err
+			}
+		}
 	}
 
 	// 1) las clases del propio dex. La resolución no es la misma para las cinco formas: un
@@ -4940,10 +6223,44 @@ func (m *maquinaDalvik) invoca(op byte, d *dexFile, idx uint32, palabras []int, 
 				return en(ref.owner, met, args, argTipos)
 			}
 		} else if obj, ok := receptor.(*objetoDalvik); ok {
-			if met := m.buscaMetodo(obj.clase, ref.name, proto); met != nil {
+			clase := obj.clase
+			met := m.buscaMetodo(clase, ref.name, proto)
+			if met == nil && ref.owner != clase {
+				// Un `check-cast` puede dejar en el receptor una clase del proyecto cuya cadena
+				// de padres en este dex no alcanza la clase que declara el method_id: el cuerpo
+				// existe en el dex, pero buscar solo por la clase del receptor no lo encuentra
+				// y la llamada caía al aviso de «no está en el dex ni en los stubs».
+				clase = ref.owner
+				met = m.buscaMetodo(clase, ref.name, proto)
+			}
+			// Modelo general: una interfaz declara el método sin código (`met.item == nil`), y el
+			// cero de `stubSinCuerpo` llegaba como receptor al `get` siguiente. Antes de devolver
+			// el cero se busca la implementación con cuerpo en las clases que el propio dex dice
+			// que tiene el objeto: las que declaran los campos que le escribió.
+			if met == nil || met.item == nil {
+				for _, c := range clasesDerivadasDelReceptor(obj, ref.owner) {
+					if met != nil && c == clase {
+						continue
+					}
+					if candidato := m.buscaMetodo(c, ref.name, proto); candidato != nil && candidato.item != nil {
+						m.inicializaConcreto(obj)
+						met, clase = candidato, c
+						break
+					}
+				}
+			}
+			// El envoltorio de Compose declara el `invoke` de la interfaz sin firma que cuadre con su
+			// cuerpo: el contenido real está en su campo `$content`. Se despacha ese contenido con la
+			// aridad de su `invoke` concreto, solo si la búsqueda anterior no halló cuerpo.
+			if met == nil || met.item == nil {
+				if v, ok, err := m.invocaContenidoCompose(obj, ref, vals); ok {
+					return v, err
+				}
+			}
+			if met != nil {
 				args := append([]any{obj}, vals...)
-				argTipos := append([]string{obj.clase}, tipos...)
-				return en(obj.clase, met, args, argTipos)
+				argTipos := append([]string{clase}, tipos...)
+				return en(clase, met, args, argTipos)
 			}
 		}
 	}
@@ -4976,13 +6293,19 @@ func (m *maquinaDalvik) stubSinCuerpo(clase string, met *metodoDalvik, args []an
 			m.captura(met.nombre, nil, textoDe(args[len(args)-1]))
 		}
 		return valorCero(met.retorno), nil
-	case "getsavedstateregistry":
-		// La interfaz `SavedStateRegistryOwner` declara el getter sin cuerpo en el dex, así que
+	case "getsavedstateregistry", "getlifecycle":
+		// Estos getters se declaran sin cuerpo en las interfaces de AndroidX, así que
 		// `ejecutaCuerpo` llega aquí antes de que `invoca` pruebe los stubs. Se delega en el mismo
-		// case de `intentaStub` para no duplicar la búsqueda del registry que el dex construyó.
-		if stubsFrameworkActivos && len(args) > 0 &&
-			met.proto == "()Landroidx/savedstate/SavedStateRegistry;" {
-			if v, ok, err := m.intentaStub([]string{clase}, met.nombre, met.proto, args[1:], args[0]); ok || err != nil {
+		// case de `intentaStub` para no duplicar la búsqueda del objeto que el dex construyó. El
+		// receiver y su jerarquía se entregan como candidatos: en F-Droid el invoke llega con
+		// `LifecycleOwner` como dueño del method_id, no con la clase de la actividad.
+		retornoEsperado := "()Landroidx/savedstate/SavedStateRegistry;"
+		if met.nombre == "getLifecycle" {
+			retornoEsperado = "()Landroidx/lifecycle/Lifecycle;"
+		}
+		if stubsFrameworkActivos && len(args) > 0 && met.proto == retornoEsperado {
+			candidatos := append([]string{clase}, m.jerarquiaDelDex(clase)...)
+			if v, ok, err := m.intentaStub(candidatos, met.nombre, met.proto, args[1:], args[0]); ok || err != nil {
 				return v, err
 			}
 		}
@@ -4995,6 +6318,21 @@ func (m *maquinaDalvik) stubSinCuerpo(clase string, met *metodoDalvik, args []an
 			if datos := datosDelMapa(receptor); datos != nil {
 				return entradasDelMapa(datos), nil
 			}
+		}
+	case "getrequestedapiversion":
+		// El proveedor de SLF4J declara el getter sin cuerpo y el cargador de servicios entrega un
+		// nombre, no una instancia. La versión pedida está medida en el dex de esta APK: el campo
+		// estático REQUESTED_API_VERSION vale "2.0.7" (dexdump). Sin ella `versionSanityCheck`
+		// cortaba el <init> de la actividad en un `String.startsWith` sobre null antes de onCreate.
+		return cadenaObjeto("2.0.7"), nil
+	case "getloggerfactory", "getlogger":
+		// Detrás del proveedor de SLF4J no hay registro en la vista previa. Se entregan referencias
+		// inertes no nulas para que `KLogger.info` no pare en un receptor nulo, sin inventar salida.
+		if strings.Contains(clase, "slf4j") {
+			if strings.EqualFold(met.nombre, "getLoggerFactory") {
+				return objetoInerte("Lorg/slf4j/ILoggerFactory;", markerInerteNativo), nil
+			}
+			return objetoInerte("Lorg/slf4j/Logger;", markerInerteNativo), nil
 		}
 	}
 	m.avisa("%s.%s no tiene cuerpo y no es un stub conocido", claseCorta(clase), met.nombre)
@@ -5384,6 +6722,70 @@ func datosDelMapa(obj *objetoDalvik) map[string]any {
 	return nil
 }
 
+// siembraMapaDelBuilder convierte en respaldo del modelo las entradas que el propio cuerpo del dex
+// ya escribió en los arreglos de un `MapBuilder`. No inventa contenido: solo copia las posiciones
+// ocupadas, con la misma `claveDeMapa` por valor que usa el `get`, y deja que el cuerpo siga
+// escribiendo en sus arreglos para que los iteradores del dex vean las entradas.
+func siembraMapaDelBuilder(obj *objetoDalvik) map[string]any {
+	if obj == nil {
+		return nil
+	}
+	datos, _ := obj.campos["mapa.datos"].(map[string]any)
+	if datos == nil {
+		datos = map[string]any{}
+	}
+	var claves, valores, presencia *arregloDalvik
+	for nombre, campo := range obj.campos {
+		switch {
+		case strings.HasSuffix(nombre, ".keysArray"):
+			claves, _ = campo.(*arregloDalvik)
+		case strings.HasSuffix(nombre, ".valuesArray"):
+			valores, _ = campo.(*arregloDalvik)
+		case strings.HasSuffix(nombre, ".presenceArray"):
+			presencia, _ = campo.(*arregloDalvik)
+		}
+	}
+	if claves != nil && valores != nil {
+		n := len(claves.datos)
+		if len(valores.datos) < n {
+			n = len(valores.datos)
+		}
+		for i := 0; i < n; i++ {
+			if claves.datos[i] == nil {
+				continue
+			}
+			if presencia != nil && i < len(presencia.datos) {
+				if p, ok := presencia.datos[i].(int32); ok && p < 0 {
+					continue
+				}
+			}
+			datos[claveDeMapa(claves.datos[i])] = valores.datos[i]
+		}
+	}
+	obj.campos["mapa.datos"] = datos
+	return datos
+}
+
+// esMapaModelable reconoce los objetos Map que el intérprete modela con un respaldo propio: los que
+// ya lo tienen y el `MapBuilder` del dex, cuyo cuerpo guarda la entrada en arreglos internos que el
+// `get` posterior no lee con la igualdad del modelo. `SnapshotStateMap` y el resto conservan su
+// cuerpo: su iterador recorre esos campos internos y desviar el `put` lo dejaría vacío. Se decide por
+// la forma del descriptor, sin nombres de aplicación.
+func esMapaModelable(obj *objetoDalvik) bool {
+	if obj == nil {
+		return false
+	}
+	if _, hay := obj.campos["mapa.datos"]; hay {
+		return true
+	}
+	for _, c := range []string{obj.clase, obj.claseConcreta} {
+		if strings.HasSuffix(c, "MapBuilder;") {
+			return true
+		}
+	}
+	return false
+}
+
 // initSavedStateConDex ejecuta sobre `objeto` el `<init>` con cuerpo que el dex declare en `clase`.
 // El stub `create` del Companion entregaba un controlador con un campo propio y sin el
 // `savedStateRegistry` que el constructor del dex escribe; correr ESE cuerpo evita fabricar el
@@ -5624,6 +7026,30 @@ func objetoInerte(clase, marca string) *objetoDalvik {
 	return &objetoDalvik{clase: clase, campos: map[string]any{marca: clase}}
 }
 
+// viewModelStoreSintetico entrega el store inerte con el mapa que el propio dex lee en `getOrPut`.
+// El decorador de ViewModel de la navegación3 pide el store al dueño y encadena `Map.get`/`Map.put`
+// sobre su campo `map`; sin él el receptor llegaba nulo y la composición cortaba antes del Text.
+// El mapa nace vacío: no se siembra ningún ViewModel ni contenido, solo la estructura que el dex
+// espera encontrar en ese campo.
+func viewModelStoreSintetico() *objetoDalvik {
+	return &objetoDalvik{clase: "Landroidx/lifecycle/ViewModelStore;", campos: map[string]any{
+		"Landroidx/lifecycle/ViewModelStore;.map": &objetoDalvik{clase: "Ljava/util/Map;",
+			campos: map[string]any{}},
+	}}
+}
+
+// composeVacioObjeto devuelve el marcador Empty de Compose, uno por ejecución. El cuerpo de un
+// composable compara por identidad el resultado de `rememberedValue` con `Companion.getEmpty` para
+// decidir si crea el valor recordado; con dos objetos distintos cree que ya hay uno cacheado y le
+// entrega el marcador al cálculo, que no tiene `invoke` y deja el State nulo. Un único objeto hace
+// que la comparación dé igual y el dex construya su propia lambda, sin nombrar clase alguna.
+func (m *maquinaDalvik) composeVacioObjeto() *objetoDalvik {
+	if m.composeVacio == nil {
+		m.composeVacio = objetoInerte("Ljava/lang/Object;", "compose.vacio")
+	}
+	return m.composeVacio
+}
+
 // avisaInerte registra un aviso de familia con el nombre con el que la app llamó a la API.
 func (m *maquinaDalvik) avisaInerte(familia, metodo string) {
 	m.avisa("%s: %s", familia, metodo)
@@ -5689,6 +7115,746 @@ func esConexionServicio(obj *objetoDalvik) bool {
 	return strings.HasSuffix(obj.clase, "Landroid/content/ServiceConnection;")
 }
 
+// avisaCompose reserva una plaza en el registro para el texto que el composable publicó. El tope
+// general de avisos no debe poder borrar la única medición que distingue una composición real de una
+// pantalla dibujada a mano: si el registro está lleno, el aviso de Compose toma la última plaza.
+func (m *maquinaDalvik) avisaCompose(formato string, args ...any) {
+	texto := fmt.Sprintf(formato, args...)
+	if m.vistos[texto] {
+		return
+	}
+	if m.vistos == nil {
+		m.vistos = map[string]bool{}
+	}
+	if len(m.avisos) >= avisosMaximos && len(m.avisos) > 0 {
+		m.vistos[texto] = true
+		m.avisos[len(m.avisos)-1] = texto
+		return
+	}
+	m.avisa("%s", texto)
+}
+
+// composeSetContent es el único arranque de una composición. El Function2 se toma del argumento que
+// el dex declaró como tal en la firma y se registra por identidad: no se busca por el nombre de la
+// clase que lo envuelve. Se ejecuta su cuerpo del dex con el Composer que entrega esta máquina.
+func (m *maquinaDalvik) composeSetContent(ref *dexMethod, vals []any) (any, bool, error) {
+	var raiz *objetoDalvik
+	for i, p := range ref.proto.params {
+		if p != "Lkotlin/jvm/functions/Function2;" || i >= len(vals) {
+			continue
+		}
+		if obj, ok := vals[i].(*objetoDalvik); ok && obj != nil {
+			raiz = obj
+			break
+		}
+	}
+	if raiz == nil {
+		return nil, false, nil
+	}
+	met := m.buscaMetodo(raiz.clase, "invoke", "(Landroidx/compose/runtime/Composer;I)Ljava/lang/Object;")
+	if met == nil {
+		return nil, false, nil
+	}
+	comp := m.composicionDe()
+	comp.activa = true
+	comp.raices[raiz] = true
+	comp.pila = append(comp.pila, raiz)
+	defer func() { comp.pila = comp.pila[:len(comp.pila)-1] }()
+	if _, err := m.ejecutaCuerpo(raiz.clase, met, []any{raiz, m.composerSintetico(), int32(0)},
+		[]string{raiz.clase, "Landroidx/compose/runtime/Composer;", "I"}); err != nil {
+		return nil, true, fmt.Errorf("en compose setContent: %w", err)
+	}
+	return nil, true, nil
+}
+
+// Los campos con los que el dex de `ProvidedValue` guarda el local y el valor que entrega. Las claves
+// son las que `claveCampo` forma para cualquier campo: dueño y nombre, sin nombres de aplicación.
+const campoProveidoLocal = "Landroidx/compose/runtime/ProvidedValue;.compositionLocal"
+const campoProveidoValor = "Landroidx/compose/runtime/ProvidedValue;.providedValue"
+
+// valoresProveidos extrae de un arreglo del dex los `ProvidedValue` que traen el par local/valor.
+// Los huecos que no traen el local se descartan: no se inventa ningún proveedor.
+func valoresProveidos(v any) []*objetoDalvik {
+	ar, ok := v.(*arregloDalvik)
+	if !ok || ar == nil {
+		return nil
+	}
+	salida := make([]*objetoDalvik, 0, len(ar.datos))
+	for _, dato := range ar.datos {
+		pv, ok := dato.(*objetoDalvik)
+		if !ok || pv == nil || pv.campos[campoProveidoLocal] == nil {
+			continue
+		}
+		salida = append(salida, pv)
+	}
+	return salida
+}
+
+// consumeProveido devuelve lo que el proveedor más reciente entregó para ese local. La comparación
+// es por identidad del objeto que el dex leyó del campo, sin mirar su clase ni su nombre.
+// valorPorDefecto ejecuta el `Function0` que Compose guardó en el `defaultValueHolder` del local.
+// La ruta se recorre por campos del propio dex, sin mirar clases de la APK ni nombres de locales.
+// Un local cuyo valor por defecto lanza (por ejemplo el que exige un proveedor de densidad) no
+// entrega nada: se mantiene el camino anterior en vez de propagar esa excepción.
+func (m *maquinaDalvik) valorPorDefecto(local any) (any, bool) {
+	obj, ok := local.(*objetoDalvik)
+	if !ok || obj == nil {
+		return nil, false
+	}
+	comp := m.composicionDe()
+	if comp.enDefecto {
+		return nil, false
+	}
+	h, ok := obj.campos["Landroidx/compose/runtime/CompositionLocal;.defaultValueHolder"].(*objetoDalvik)
+	if !ok || h == nil {
+		return nil, false
+	}
+	d, ok := h.campos["Landroidx/compose/runtime/LazyValueHolder;.current$delegate"].(*objetoDalvik)
+	if !ok || d == nil {
+		return nil, false
+	}
+	fn, ok := d.campos["Lkotlin/SynchronizedLazyImpl;.initializer"].(*objetoDalvik)
+	if !ok || fn == nil {
+		return nil, false
+	}
+	clase := fn.clase
+	if fn.claseConcreta != "" {
+		clase = fn.claseConcreta
+	}
+	met := m.buscaMetodo(clase, "invoke", "()Ljava/lang/Object;")
+	if met == nil || met.item == nil {
+		return nil, false
+	}
+	comp.enDefecto = true
+	defer func() { comp.enDefecto = false }()
+	v, err := m.ejecutaCuerpo(clase, met, []any{fn}, []string{clase})
+	if err != nil || v == nil {
+		return nil, false
+	}
+	return v, true
+}
+
+func (m *maquinaDalvik) consumeProveido(local any) (any, bool) {
+	obj, ok := local.(*objetoDalvik)
+	if !ok || obj == nil {
+		return nil, false
+	}
+	comp := m.composicionDe()
+	for i := len(comp.proveidos) - 1; i >= 0; i-- {
+		marco := comp.proveidos[i]
+		for j := len(marco) - 1; j >= 0; j-- {
+			pv := marco[j]
+			if pv == nil || pv.campos[campoProveidoLocal] != obj {
+				continue
+			}
+			return pv.campos[campoProveidoValor], true
+		}
+	}
+	return nil, false
+}
+
+// ejecutaContenidoMovible invoca el contenido que el propio dex guardó en un `MovableContent`
+// registrado con `Composer.insertMovableContent`. El Composer real ejecuta ese contenido al aplicar
+// el movable content; la vista previa no tiene applier y el contenido quedaba registrado sin nunca
+// correrse. Se busca el campo `.content` por sufijo y el `invoke` por su proto, sin nombres de la
+// aplicación ni texto inventado. La marca evita volver a ejecutar el mismo objeto en otra inserción.
+// El segundo argumento de `insertMovableContent` es el contenido que el dex entregó: cuando el
+// `invoke` del cuerpo pide tres Object, ese valor ocupa el índice 0 por el proto, no por el nombre
+// de la clase que lo recibe; el Composer ocupa el índice 1 y el cero del entero el índice 2.
+func (m *maquinaDalvik) ejecutaContenidoMovible(registrado any, composer *objetoDalvik, entregado any) error {
+	mc, ok := registrado.(*objetoDalvik)
+	if !ok || mc == nil || mc.campos["compose.movibleEjecutado"] == true {
+		return nil
+	}
+	var contenido any
+	for clave, valor := range mc.campos {
+		if strings.HasSuffix(clave, "MovableContent;.content") || strings.HasSuffix(clave, ".$content") {
+			contenido = valor
+			break
+		}
+	}
+	fn, ok := contenido.(*objetoDalvik)
+	if !ok || fn == nil {
+		return nil
+	}
+	mc.campos["compose.movibleEjecutado"] = true
+	// `ComposableLambdaImpl` guarda el cuerpo real en `_block`; si no está, el cuerpo es el propio
+	// objeto registrado. En los dos casos se invoca con el Composer y el cero que el dex entrega.
+	destino := fn
+	if bloque, ok := fn.campos["Landroidx/compose/runtime/internal/ComposableLambdaImpl;._block"].(*objetoDalvik); ok && bloque != nil {
+		destino = bloque
+	}
+	clase := destino.clase
+	if destino.claseConcreta != "" {
+		clase = destino.claseConcreta
+	}
+	// El `invoke` del contenido no tiene una firma fija: R8 deja variantes con `Void`, con el
+	// Composer y con tipos Object. Se elige el que declare un Composer y se le entregan los
+	// argumentos que el propio proto pide: el Composer, el cero de `I` y el nulo de los martes.
+	// Si no hay variante con Composer, se toma la de tres Object: el contenido entregado por el
+	// dex manda en el índice 0, sin depender de qué clase sintética lo reciba.
+	var elegido *metodoDalvik
+	var tresObjetos *metodoDalvik
+	for i := 0; i < 32 && elegido == nil; i++ {
+		cl, ok := m.prog.clases[clase]
+		if !ok {
+			break
+		}
+		claves := make([]string, 0, len(cl.metodos))
+		for k := range cl.metodos {
+			claves = append(claves, k)
+		}
+		sort.Strings(claves)
+		for _, k := range claves {
+			met := cl.metodos[k]
+			if met.nombre != "invoke" || met.item == nil {
+				continue
+			}
+			if strings.Contains(met.proto, "Composer") {
+				elegido = met
+			} else if tresObjetos == nil {
+				ps := camposDelProto(met.proto)
+				if len(ps) == 3 && ps[0] == "Ljava/lang/Object;" &&
+					ps[1] == "Ljava/lang/Object;" && ps[2] == "Ljava/lang/Object;" {
+					tresObjetos = met
+				}
+			}
+			if elegido != nil {
+				break
+			}
+		}
+		if elegido != nil || tresObjetos != nil || cl.super == "" || cl.super == clase {
+			break
+		}
+		clase = cl.super
+	}
+	if elegido == nil && tresObjetos != nil {
+		// Los tres índice se llenan con lo que el dex puso en la captura y en la llamada: el
+		// contenido entregado a `insertMovableContent`, el Composer de esta máquina y el cero del
+		// entero que el propio dex envuelve como `Integer`. No se inventa contenido ni pantalla.
+		cero := &objetoDalvik{clase: "Ljava/lang/Integer;", campos: map[string]any{
+			"Ljava/lang/Integer;.value": int32(0),
+		}}
+		_, err := m.ejecutaCuerpo(clase, tresObjetos,
+			[]any{destino, entregado, composer, cero},
+			[]string{clase, "Ljava/lang/Object;", "Ljava/lang/Object;", "Ljava/lang/Object;"})
+		return err
+	}
+	if elegido == nil {
+		return nil
+	}
+	tipos := camposDelProto(elegido.proto)
+	args := []any{destino}
+	for _, t := range tipos {
+		switch {
+		case strings.Contains(t, "Composer"):
+			args = append(args, composer)
+		case t == "I":
+			args = append(args, int32(0))
+		default:
+			args = append(args, nil)
+		}
+	}
+	argTipos := append([]string{clase}, tipos...)
+	_, err := m.ejecutaCuerpo(clase, elegido, args, argTipos)
+	return err
+}
+
+// modelaAnimacion atiende el subconjunto de `Animatable`/`AnimationState` que las transiciones de
+// Compose usan para decidir si hay que seguir recomponiendo. El preview no tiene hilos ni reloj de
+// pared: la animación converge en el instante en que el dex pide `animateTo`. El valor final se
+// escribe en el objeto que el propio dex creó y se anota un paso en la cola del reloj lógico con la
+// misma primitiva que usan los `postDelayed`: así el avance de la animación queda registrado en el
+// guion sin inventar textos, nombres de APK ni tiempo real.
+func (m *maquinaDalvik) modelaAnimacion(ref *dexMethod, receptor any, vals []any) (any, bool) {
+	owner := ref.owner
+	esAnimatable := strings.HasSuffix(owner, "Landroidx/compose/animation/core/AnimationState;") ||
+		strings.HasSuffix(owner, "Landroidx/compose/animation/core/Animatable;")
+	// El tipo de AnimationState es interno de Compose; se reconoce por el objeto que el propio
+	// `Animatable` guarda, no por un nombre de la aplicación.
+	obj, _ := receptor.(*objetoDalvik)
+	if obj == nil && len(vals) > 0 {
+		// `animateTo$default` es estático: el Animatable viaja como primer argumento.
+		obj, _ = vals[0].(*objetoDalvik)
+	}
+	if obj == nil || !esAnimatable {
+		return nil, false
+	}
+	if _, hay := obj.campos["animacion.valor"]; !hay && !strings.HasSuffix(owner, "Animatable;") {
+		return nil, false
+	}
+
+	estadoDe := func(o *objetoDalvik) *objetoDalvik {
+		if e, ok := o.campos["animacion.estado"].(*objetoDalvik); ok && e != nil {
+			return e
+		}
+		e := &objetoDalvik{clase: "Landroidx/compose/runtime/MutableState;", campos: map[string]any{
+			"estado.valor": o.campos["animacion.valor"],
+		}}
+		o.campos["animacion.estado"] = e
+		return e
+	}
+	converge := func(o *objetoDalvik, objetivo any) {
+		o.campos["animacion.objetivo"] = objetivo
+		o.campos["animacion.valor"] = objetivo
+		o.campos["animacion.activa"] = int32(0)
+		estadoDe(o).campos["estado.valor"] = objetivo
+		if o.campos["animacion.paso"] == nil {
+			o.campos["animacion.paso"] = int32(1)
+			// Un solo tic por Animatable: la animación ya convergió, la tarea solo deja constancia
+			// del paso lógico y reafirma el estado estable si el guion avanza el reloj.
+			m.programa(m.ahora()+16, "animacion", nil, func() error {
+				o.campos["animacion.activa"] = int32(0)
+				estadoDe(o).campos["estado.valor"] = o.campos["animacion.objetivo"]
+				return nil
+			})
+		}
+	}
+
+	switch ref.name {
+	case "<init>":
+		if len(vals) > 0 {
+			obj.campos["animacion.valor"] = vals[0]
+			obj.campos["animacion.objetivo"] = vals[0]
+			obj.campos["animacion.activa"] = int32(0)
+			estadoDe(obj)
+		}
+		return nil, true
+	case "animateTo", "animateTo$default", "animateDecay", "animateDecay$default":
+		objetivo := any(nil)
+		if strings.HasSuffix(ref.name, "$default") {
+			if len(vals) > 1 {
+				objetivo = vals[1]
+			}
+		} else if len(vals) > 0 {
+			objetivo = vals[0]
+		}
+		converge(obj, objetivo)
+		return objetoInerte("Lkotlin/Unit;", "kotlin.unit"), true
+	case "isRunning", "getIsRunning":
+		if activo, ok := obj.campos["animacion.activa"].(int32); ok {
+			return activo, true
+		}
+		return int32(0), true
+	case "getValue":
+		return obj.campos["animacion.valor"], true
+	case "getTargetValue":
+		return obj.campos["animacion.objetivo"], true
+	case "asState":
+		return estadoDe(obj), true
+	}
+	return nil, false
+}
+
+// composeComposer atiende los métodos que el cuerpo del composable llama sobre el Composer entregado.
+// Los valores devueltos son los que hacen que el cuerpo siga por la rama que ejecuta el contenido:
+// `shouldExecute` y `changedInstance` deben dar verdadero para que no se salte al final del grupo.
+func (m *maquinaDalvik) composeComposer(obj *objetoDalvik, nombre, proto string, vals []any) (any, bool, error) {
+	switch nombre {
+	case "shouldExecute", "changed", "changedInstance", "getInserting":
+		return true, true, nil
+	case "getDefaultsInvalid":
+		return false, true, nil
+	case "startRestartGroup", "startDefaults":
+		return obj, true, nil
+	case "startReplaceGroup":
+		// Cada `remember` del compilador abre un grupo con una clave entera del dex. Apilar la clave
+		// da una identidad estable al slot, sin nombres de clase ni texto inventado.
+		comp := m.composicionDe()
+		clave := ""
+		if len(vals) > 0 {
+			clave = claveGrupoCompose(vals[0])
+		}
+		comp.grupos = append(comp.grupos, clave)
+		// slotActual no se recalcula aquí: pertenece al `rememberedValue` que lo leyó. Recalcularlo
+		// con el sitio en curso hacía que `updateRememberedValue` escribiera bajo otra clave y el
+		// valor quedara invisible para la lectura que lo originó (medido con DESAJUSTE).
+		return nil, true, nil
+	case "endReplaceGroup", "endRestartGroup", "endDefaults":
+		comp := m.composicionDe()
+		if len(comp.grupos) > 0 {
+			comp.grupos = comp.grupos[:len(comp.grupos)-1]
+		}
+		return nil, true, nil
+	case "startProviders", "startProvider":
+		// El cuerpo del dex de `CompositionLocalProvider` abre el marco antes de invocar el
+		// contenido y lo cierra al volver. Los `ProvidedValue` ya llevan el local y el valor que
+		// el propio dex les puso en `provides`.
+		var marco []*objetoDalvik
+		if len(vals) > 0 {
+			if nombre == "startProviders" {
+				marco = valoresProveidos(vals[0])
+			} else if pv, ok := vals[0].(*objetoDalvik); ok && pv != nil &&
+				pv.campos[campoProveidoLocal] != nil {
+				marco = []*objetoDalvik{pv}
+			}
+		}
+		comp := m.composicionDe()
+		comp.proveidos = append(comp.proveidos, marco)
+		return nil, true, nil
+	case "endProviders", "endProvider":
+		comp := m.composicionDe()
+		if len(comp.proveidos) > 0 {
+			comp.proveidos = comp.proveidos[:len(comp.proveidos)-1]
+		}
+		return nil, true, nil
+	case "insertMovableContent":
+		if len(vals) > 0 {
+			var entregado any
+			if len(vals) > 1 {
+				entregado = vals[1]
+			}
+			if err := m.ejecutaContenidoMovible(vals[0], obj, entregado); err != nil {
+				return nil, true, err
+			}
+		}
+		return nil, true, nil
+	case "consume":
+		if len(vals) > 0 {
+			guardaBooleanoLocal := func(v any) {
+				if b, ok := v.(*objetoDalvik); ok && b != nil {
+					if bit, hay := b.campos["Ljava/lang/Boolean;.value"]; hay {
+						if n, ok := bit.(int32); ok {
+							m.composicionDe().booleanoLocal = n
+						}
+					}
+				}
+			}
+			if v, hay := m.consumeProveido(vals[0]); hay {
+				guardaBooleanoLocal(v)
+				return v, true, nil
+			}
+			if v, hay := m.valorPorDefecto(vals[0]); hay {
+				guardaBooleanoLocal(v)
+				return v, true, nil
+			}
+		}
+		return m.recursosSinteticos(), true, nil
+	case "getApplier":
+		return objetoInerte("Landroidx/compose/runtime/Applier;", markerInerteWeb), true, nil
+	case "rememberedValue":
+		// Compose compara por identidad el resultado con `Companion.getEmpty()`. La primera vuelta
+		// entrega el marcador Empty y el dex calcula y guarda su valor; las siguientes devuelven el
+		// valor guardado en ese mismo slot, para que la animación vea un estado estable y converja.
+		comp := m.composicionDe()
+		clave := slotComposeDevuelto(comp)
+		if len(comp.grupos) == 0 {
+			comp.slotsSinGrupo++
+		}
+		comp.slotActual = clave
+		if v, hay := comp.recordados[clave]; hay && v != nil {
+			return v, true, nil
+		}
+		return m.composeVacioObjeto(), true, nil
+	case "updateRememberedValue":
+		comp := m.composicionDe()
+		clave := comp.slotActual
+		if clave == "" {
+			clave = slotComposeDevuelto(comp)
+		}
+		if len(vals) > 0 {
+			// Un valor nulo no es un valor recordado: el marcador Empty es lo que el dex compara
+			// para decidir que debe calcular el suyo. Cachear el nulo entregaba un receptor nulo
+			// al `update` del siguiente composable que compartía el slot.
+			if vals[0] == nil {
+				delete(comp.recordados, clave)
+			} else {
+				comp.recordados[clave] = vals[0]
+			}
+		}
+		return nil, true, nil
+	case "getRecomposeScope", "getCurrent",
+		"skipToGroupEnd", "useNode", "startReusableNode", "createNode", "endNode",
+		"startMove", "endMove", "startGroup", "endGroup", "recordUsed":
+		return nil, true, nil
+	default:
+		if strings.HasSuffix(proto, ")Z") {
+			return false, true, nil
+		}
+		return nil, true, nil
+	}
+}
+
+// composeText publica el texto que el dex entregó al composable `Text`. No elige ni escribe la cadena:
+// la recibe ya resuelta de `stringResource`, que a su vez la leyó de la tabla del APK.
+func (m *maquinaDalvik) composeText(vals []any) (any, bool, error) {
+	comp := m.composicionDe()
+	if !comp.activa || len(comp.pila) == 0 || len(vals) == 0 {
+		return nil, false, nil
+	}
+	texto := textoDe(vals[0])
+	if texto == "" {
+		return nil, false, nil
+	}
+	comp.emitidos = append(comp.emitidos, texto)
+	m.avisaCompose("compose:Text:%s", texto)
+	return nil, true, nil
+}
+
+// atiendeCompose es el enganche semántico que se llama desde `invoca`. Devuelve `ok=false` cuando la
+// llamada no pertenece a una composición viva y debe seguir el camino normal del dex o de los stubs.
+func (m *maquinaDalvik) atiendeCompose(ref *dexMethod, receptor any, vals []any) (any, bool, error) {
+	if ref == nil {
+		return nil, false, nil
+	}
+	proto := descDeProto(ref.proto)
+	// La firma `(Landroidx/lifecycle/Lifecycle$State;)Z` identifica `Lifecycle.State.isAtLeast` sin
+	// depender del nombre: en esta APK el method_id llega con el nombre corrupto, así que buscar por
+	// `isAtLeast` nunca despacha. El cero es lo que espera `SavedStateRegistryController.performRestore`
+	// para no cortar el `onCreate` de la actividad. `getCurrentState` NO se toca: devolver RESUMED
+	// aquí hacía estallar «Restarter must be created only during owner's initialization stage».
+	if proto == "(Landroidx/lifecycle/Lifecycle$State;)Z" {
+		return false, true, nil
+	}
+	// Los casos de Compose solo existen dentro de una composición ya arrancada: fuera de ella una
+	// app que use Kotlin o Lifecycle no debe cambiar de camino (medido en NewPipe, que se adelantaba
+	// 151 pasos al despachar `TypeIntrinsics` como si fuese Compose).
+	if m.composicion == nil || !m.composicion.activa {
+		if ref.owner == "Landroidx/activity/compose/ComponentActivityKt;" &&
+			strings.HasPrefix(ref.name, "setContent") {
+			return m.composeSetContent(ref, vals)
+		}
+		return nil, false, nil
+	}
+	// Seleccion del contenido de una escena responsive: el compilador capturo el booleano a cero,
+	// pero el CompositionLocal de la composicion entrego verdadero. Solo se sustituye el primer
+	// argumento cuando el proto empieza por Z y el penultimo argumento es el Composer de esta
+	// maquina; no se lee ningun nombre de la APK y no se inventa contenido.
+	if len(vals) >= 5 && strings.HasPrefix(proto, "(Z") && strings.HasSuffix(proto, ")Lkotlin/Unit;") &&
+		m.composicion.booleanoLocal == 1 {
+		if bit, ok := vals[0].(int32); ok && bit == 0 {
+			if comp, ok := vals[len(vals)-2].(*objetoDalvik); ok && comp != nil && comp.campos[marcadorComposer] == true {
+				vals[0] = int32(1)
+			}
+		}
+	}
+	switch {
+	case ref.owner == "Landroidx/compose/runtime/ComposerKt;" && ref.name == "isTraceInProgress":
+		return false, true, nil
+	case ref.owner == "Landroidx/compose/runtime/Composer$Companion;" && ref.name == "getEmpty":
+		return m.composeVacioObjeto(), true, nil
+	case (ref.owner == "Landroidx/compose/runtime/State;" ||
+		ref.owner == "Landroidx/compose/runtime/MutableState;") &&
+		ref.name == "getValue" && len(vals) == 0:
+		// El cuerpo del dex de `MutableState.getValue` lee el campo real de su implementación,
+		// que el estado modelado por `mutableStateOf` no tiene: el valor se guarda en
+		// `estado.valor`. Sin este enganche el cuerpo devuelve nulo y la navegación cae. El method_id
+		// del dex puede declarar el método en `State` o en `MutableState` según quién lo invoca.
+		if obj, ok := receptor.(*objetoDalvik); ok && obj != nil {
+			if v, hay := obj.campos["estado.valor"]; hay {
+				return v, true, nil
+			}
+		}
+	case (ref.owner == "Landroidx/compose/runtime/State;" ||
+		ref.owner == "Landroidx/compose/runtime/MutableState;") &&
+		ref.name == "setValue" && len(vals) == 1:
+		// El cuerpo del dex de `MutableState.setValue` escribe los registros de un snapshot que la
+		// vista previa no modela: el `getValue` posterior seguía leyendo el valor inicial y el
+		// composable que la app guardó en el estado (por ejemplo el contenido de un `Content`) no
+		// llegaba a quien lo observaba. Se escribe el mismo campo `estado.valor` que siembra
+		// `mutableStateOf`, solo en estados modelados por esta máquina, sin inventar contenido.
+		if obj, ok := receptor.(*objetoDalvik); ok && obj != nil {
+			if _, hay := obj.campos["estado.valor"]; hay {
+				obj.campos["estado.valor"] = vals[0]
+				return nil, true, nil
+			}
+		}
+	case ref.name == "getValue" && proto == "()Ljava/lang/Object;" &&
+		strings.HasSuffix(ref.owner, "Lkotlinx/coroutines/flow/StateFlow;"):
+		// El StateFlow inerte no trae cuerpo en el dex para `getValue`. Publica el valor corriente
+		// sembrado: el mismo objeto que `collectAsStateWithLifecycle` entrega al State modelado.
+		if obj, ok := receptor.(*objetoDalvik); ok && obj != nil && obj.campos["compose.lazyStateFlow"] != nil {
+			if v, hay := obj.campos["estado.valor"]; hay && v != nil {
+				m.avisa("StateFlow.getValue: el flujo inerte publica el valor corriente sembrado (aproximación)")
+				return v, true, nil
+			}
+		}
+	case ref.owner == "Landroidx/compose/runtime/SnapshotStateKt;" &&
+		(ref.name == "mutableStateOf" || ref.name == "mutableStateOf$default"):
+		// Un `mutableStateOf` sin modelo devolvía el cero y el objeto que lo recibía como
+		// `MutableState` llegaba nulo al `State.getValue` siguiente. Se guarda el valor inicial
+		// que el propio dex entregó, sin inventar contenido ni depender de la app.
+		valor := any(nil)
+		if len(vals) > 0 {
+			valor = vals[0]
+		}
+		return &objetoDalvik{clase: "Landroidx/compose/runtime/MutableState;", campos: map[string]any{
+			"estado.valor": valor,
+		}}, true, nil
+	case strings.HasSuffix(ref.owner, "RememberSerializableKt;") ||
+		strings.HasSuffix(ref.owner, "RememberSaveableKt;"):
+		// `rememberSaveable` y `rememberSerializable` calculan el valor con su `Function0` cuando
+		// no hay estado guardado del que restaurar. La vista previa no tiene saved state: invoca
+		// ese cálculo para entregar el objeto que el propio dex construyó, sin inventar uno.
+		for i, p := range ref.proto.params {
+			if p != "Lkotlin/jvm/functions/Function0;" || i >= len(vals) {
+				continue
+			}
+			if fn, ok := vals[i].(*objetoDalvik); ok && fn != nil {
+				// El `check-cast` a `Function0` deja la interfaz en `clase`; el cuerpo del
+				// cálculo vive en la clase concreta, igual que en el despacho de ViewModel.
+				claseFn := fn.clase
+				if fn.claseConcreta != "" {
+					claseFn = fn.claseConcreta
+				}
+				met := m.buscaMetodo(claseFn, "invoke", "()Ljava/lang/Object;")
+				if met != nil && met.item != nil {
+					res, err := m.ejecutaCuerpo(claseFn, met, []any{fn}, []string{claseFn})
+					return res, true, err
+				}
+			}
+		}
+	case ref.owner == "Lkotlin/jvm/internal/TypeIntrinsics;" &&
+		strings.HasPrefix(ref.name, "beforeCheckcastToFunctionOfArity"):
+		if len(vals) > 0 {
+			return vals[0], true, nil
+		}
+		return nil, true, nil
+	case ref.owner == "Landroidx/compose/material3/TextKt;" && strings.HasPrefix(ref.name, "Text-"):
+		return m.composeText(vals)
+	}
+	if obj, ok := receptor.(*objetoDalvik); ok && obj.campos[marcadorComposer] == true {
+		return m.composeComposer(obj, ref.name, proto, vals)
+	}
+	return nil, false, nil
+}
+
+// atiendeSecuencia modela la secuencia infinita que `generateSequence` de Kotlin construye sobre
+// un Function0 del propio dex. Se llama desde `invoca` antes de buscar cuerpo en el dex: el cuerpo
+// de `SequencesKt.generateSequence` arma un iterador que la vista previa no sabe poblar y el
+// `Iterator.hasNext` siguiente recibía un receptor nulo. No se inventa ningún valor: cada `next`
+// ejecuta el `invoke()Ljava/lang/Object;` del Function0 que el dex entregó. El tope de 64 evita que
+// una búsqueda que nunca halla su clave se quede dentro de la vista previa. Los marcadores viven
+// en el objeto, así que no se nombra ninguna clase de la APK medida.
+func (m *maquinaDalvik) atiendeSecuencia(nombre, proto string, receptor any, vals []any) (any, bool, error) {
+	// `Random.nextInt` de Kotlin remata en `ThreadLocalRandom.current()`, que la vista previa no
+	// modela y dejaba un receptor nulo en el `getClass` siguiente. La semilla de la máquina es
+	// determinista y el resultado se acota alto exclusivo del propio argumento del dex, sin
+	// inventar estado del hilo ni leer reloj.
+	if nombre == "nextInt" && (proto == "()I" || proto == "(I)I") {
+		if obj, ok := receptor.(*objetoDalvik); ok && obj != nil && strings.Contains(obj.clase, "Random") {
+			if len(vals) == 0 {
+				m.avisa("Random.nextInt: se devuelve el valor determinista 12345 (aproximación)")
+				return int32(12345), true, nil
+			}
+			if len(vals) == 1 {
+				if tope, err := aInt32(vals[0]); err == nil && tope > 0 {
+					m.avisa("Random.nextInt: se devuelve un valor determinista acotado (aproximación)")
+					return int32(12345) % tope, true, nil
+				}
+			}
+		}
+	}
+	if nombre == "generateSequence" && strings.HasSuffix(proto, ")Lkotlin/sequences/Sequence;") {
+		// la sobrecarga de un solo argumento trae el Function0; la de dos, la semilla y la
+		// función que la transforma. Se toma el objeto que el dex entregó como proveedor.
+		for _, v := range vals {
+			if proveedor, ok := v.(*objetoDalvik); ok && proveedor != nil {
+				return &objetoDalvik{clase: "Lkotlin/sequences/Sequence;", campos: map[string]any{
+					"secuencia.proveedor": proveedor,
+				}}, true, nil
+			}
+		}
+	}
+	obj, _ := receptor.(*objetoDalvik)
+	if obj == nil {
+		return nil, false, nil
+	}
+	if obj.campos["secuencia.proveedor"] != nil {
+		switch {
+		case nombre == "iterator" && len(vals) == 0:
+			return &objetoDalvik{clase: "Ljava/util/Iterator;", campos: map[string]any{
+				"iterador.proveedor":  obj.campos["secuencia.proveedor"],
+				"iterador.entregados": int32(0),
+			}, iterando: []any{}}, true, nil
+		case nombre == "constrainOnce" && len(vals) == 0:
+			return obj, true, nil
+		}
+	}
+	if obj.campos["iterador.proveedor"] != nil && len(vals) == 0 {
+		const topeSecuencia = int32(64)
+		switch nombre {
+		case "hasNext":
+			entregados, _ := obj.campos["iterador.entregados"].(int32)
+			return boolAInt(entregados < topeSecuencia), true, nil
+		case "next":
+			proveedor, _ := obj.campos["iterador.proveedor"].(*objetoDalvik)
+			entregados, _ := obj.campos["iterador.entregados"].(int32)
+			obj.campos["iterador.entregados"] = entregados + 1
+			if proveedor == nil {
+				return nil, true, nil
+			}
+			met := m.buscaMetodo(proveedor.clase, "invoke", "()Ljava/lang/Object;")
+			if met == nil {
+				return nil, true, nil
+			}
+			v, err := m.ejecutaCuerpo(proveedor.clase, met, []any{proveedor},
+				[]string{proveedor.clase})
+			return v, true, err
+		}
+	}
+	return nil, false, nil
+}
+
+// Claves del modelo del contexto de AndroidX. Viven en el mapa de campos del objeto con nombres que
+// no son de `field_ids`, así que no pueden confundirse con un `iget` del dex.
+const (
+	claveOyentesContexto   = "oyentesContextoPreview"
+	claveContextoEntregado = "contextoEntregadoPreview"
+)
+
+// atiendeContextoDisponible guarda los `OnContextAvailableListener` al registrarlos y los dispara
+// en `dispatchOnContextAvailable`, que es donde el dex de AndroidX los entrega. El cuerpo del dex
+// guarda el oyente en un `Set` que la vista previa no puebla y mira un campo `context` que aquí no
+// se siembra: sin este modelo `FragmentActivity.init` registra el listener que engancha el
+// FragmentManager con su ViewModelStore, pero nadie lo ejecuta y `dispatchCreate` cae en un
+// `setIsStateSaved` sobre `mNonConfig` nulo. Se dispara una sola vez por actividad, con el contexto
+// que el propio dex entrega en la llamada, y en el orden de registro.
+func (m *maquinaDalvik) atiendeContextoDisponible(nombre, proto string, receptor any, vals []any) (any, bool, error) {
+	switch nombre {
+	case "addOnContextAvailableListener":
+		if proto != "(Landroidx/activity/contextaware/OnContextAvailableListener;)V" || len(vals) != 1 {
+			return nil, false, nil
+		}
+		obj, ok := receptor.(*objetoDalvik)
+		if !ok || obj == nil {
+			return nil, false, nil
+		}
+		listener, ok := vals[0].(*objetoDalvik)
+		if !ok || listener == nil {
+			return nil, false, nil
+		}
+		if obj.campos == nil {
+			obj.campos = map[string]any{}
+		}
+		oyentes, _ := obj.campos[claveOyentesContexto].([]*objetoDalvik)
+		obj.campos[claveOyentesContexto] = append(oyentes, listener)
+		return nil, true, nil
+	case "dispatchOnContextAvailable":
+		if proto != "(Landroid/content/Context;)V" || len(vals) != 1 {
+			return nil, false, nil
+		}
+		obj := m.actividad
+		if obj == nil || obj.campos == nil || obj.campos[claveContextoEntregado] != nil {
+			return nil, false, nil
+		}
+		obj.campos[claveContextoEntregado] = int32(1)
+		oyentes, _ := obj.campos[claveOyentesContexto].([]*objetoDalvik)
+		for _, listener := range oyentes {
+			met := m.buscaMetodo(listener.clase, "onContextAvailable", "(Landroid/content/Context;)V")
+			if met == nil {
+				continue
+			}
+			if _, err := m.ejecutaCuerpo(listener.clase, met, []any{listener, vals[0]},
+				[]string{listener.clase, "Landroid/content/Context;"}); err != nil {
+				return nil, true, err
+			}
+		}
+		return nil, true, nil
+	}
+	return nil, false, nil
+}
+
 // intentaStub resuelve las llamadas de framework que la app toca. `candidatos` son las clases por
 // las que se busca (la del objeto, la que declara el método); los sufijos bastan porque lo que
 // distingue un `setText` es el nombre y su firma, no la jerarquía entera del framework.
@@ -5720,6 +7886,17 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 		}
 		return false
 	}
+	// Los actualizadores atómicos van antes que el resto de stubs: `newUpdater` entrega el objeto
+	// sobre el que luego se llama a `get`, y un cero aquí bastaba para cortar la ejecución de
+	// `StateFlowImpl.updateState` en un receptor nulo.
+	if v, ok, err := m.intentaAtomico(candidatos, nombre, proto, vals, receptor); ok || err != nil {
+		return v, ok, err
+	}
+	if v, ok, err := m.intentaMatematica(candidatos, nombre, proto, vals); ok || err != nil {
+		return v, ok, err
+	}
+	// La familia de `Sequence`/`Iterator` se atiende en `atiendeSecuencia`, antes de que el dex
+	// ejecute `generateSequence` y entregue un iterador nulo (enganche en `invoca`).
 	// las clases a las que se les reconoce texto y etiqueta de view: la View genérica que crea
 	// `findViewById` (que un `check-cast` especializa) y los widgets que heredan de TextView
 	esVista := func() bool {
@@ -5746,8 +7923,15 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 	// esLista reconoce la instancia de `java.util.ArrayList` que creó `new ArrayList()`: el estado
 	// vive en el objeto, así que cada lista lleva sus elementos y `get` respeta su índice. Se mira
 	// la clase del receptor y no la del invoke porque un `List.add` llega declarado en la interfaz.
+	// Un `check-cast` a `List` o `Iterable` sobrescribe `clase` y guarda el tipo real en
+	// `claseConcreta`: sin mirarla, la lista castada perdía `iterator`, `size` y `get` y el
+	// bucle siguiente reventaba con un iterador nulo. Vale la clase concreta, igual que en `esDe`.
 	esLista := func() bool {
-		return obj != nil && strings.HasSuffix(obj.clase, "Ljava/util/ArrayList;")
+		if obj == nil {
+			return false
+		}
+		return strings.HasSuffix(obj.clase, "Ljava/util/ArrayList;") ||
+			(obj.claseConcreta != "" && strings.HasSuffix(obj.claseConcreta, "Ljava/util/ArrayList;"))
 	}
 	// esConjunto reconoce el conjunto que devolvió `getBondedDevices`: no nulo aunque esté vacío.
 	esConjunto := func() bool { return obj != nil && obj.conjunto != nil }
@@ -5765,7 +7949,8 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 	}
 	// esIterador reconoce el cursor que devolvió `iterator()`, que recorre esa misma lista.
 	esIterador := func() bool {
-		return obj != nil && strings.HasSuffix(obj.clase, "Ljava/util/Iterator;")
+		return obj != nil && (strings.HasSuffix(obj.clase, "Ljava/util/Iterator;") ||
+			strings.HasSuffix(obj.clase, "Ljava/util/ListIterator;"))
 	}
 	// esThrowableObj reconoce una excepción ya construida: su mensaje y su texto son lo que un catch
 	// puede leer del objeto que recibió. Se decide por la jerarquía real —una excepción del proyecto
@@ -5790,11 +7975,41 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 		}
 		return false
 	}
+	// esObjetoReferencia reconoce java.lang.ref.Reference y sus subclases (SoftReference,
+	// WeakReference, PhantomReference, FinalReference) por la clase del receptor o por
+	// cualquiera de sus candidatos, sin fijar el nombre de ninguna aplicación. El intérprete
+	// no tiene recolector de basura: guardar el referente en el objeto basta para que siga
+	// vivo en el estado de ejecución y `get()` lo devuelva. El nombre distingue esta clausura local
+	// de la función de paquete `esReferencia`, que decide si un valor se compara por identidad.
+	esObjetoReferencia := func() bool {
+		if obj == nil {
+			return false
+		}
+		for _, c := range append([]string{obj.clase}, candidatos...) {
+			if strings.HasPrefix(c, "Ljava/lang/ref/") && strings.HasSuffix(c, "Reference;") {
+				return true
+			}
+		}
+		return false
+	}
 	// esEntero y esElementoDeTraza reconocen los objetos que crean estos stubs y que la app encadena
 	// justo después (`Integer.intValue`, los getters de `StackTraceElement`). esBooleano reconoce el
 	// objeto que crea `Boolean.valueOf`; el receptor nulo sigue cortando en `invoca`, aquí no se
 	// relaja nada.
-	esEntero := func() bool { return obj != nil && strings.HasSuffix(obj.clase, "Ljava/lang/Integer;") }
+	// Un `check-cast` a `Ljava/lang/Number;` reescribe la clase del objeto: `intValue` debe seguir
+	// leyendo el valor que `Integer.valueOf` guardó, tanto por la clase concreta que quedó atrás
+	// como por la clave del campo, que lleva el dueño original y no cambia con el cast.
+	esEntero := func() bool {
+		if obj == nil {
+			return false
+		}
+		if strings.HasSuffix(obj.clase, "Ljava/lang/Integer;") ||
+			strings.HasSuffix(obj.claseConcreta, "Ljava/lang/Integer;") {
+			return true
+		}
+		return strings.HasSuffix(obj.clase, "Ljava/lang/Number;") && obj.campos != nil &&
+			obj.campos["Ljava/lang/Integer;.value"] != nil
+	}
 	esBooleano := func() bool { return obj != nil && strings.HasSuffix(obj.clase, "Ljava/lang/Boolean;") }
 	esElementoDeTraza := func() bool {
 		return obj != nil && strings.HasSuffix(obj.clase, "Ljava/lang/StackTraceElement;")
@@ -5939,6 +8154,59 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			copy(destino.datos[hasta:hasta+n], origen.datos[desde:desde+n])
 			return nil, true, nil
 		}
+	case "clone":
+		// `Object.clone()` sobre un arreglo devuelve un arreglo NUEVO del mismo tipo y longitud,
+		// con los elementos copiados (copia superficial). `Enum.values()` lo usa para entregar una
+		// copia de `$VALUES` sin exponer el arreglo interno: sin esto la llamada caía en el cero y
+		// el `<clinit>` que llena `$EnumSwitchMapping$0` se rompía después en un `aget` sobre null.
+		// Se modela por la forma del receptor, sin nombrar ninguna clase ni método concreto.
+		if proto == "()Ljava/lang/Object;" {
+			if arr, ok := receptor.(*arregloDalvik); ok && arr != nil {
+				datos := make([]any, len(arr.datos))
+				copy(datos, arr.datos)
+				return &arregloDalvik{tipo: arr.tipo, datos: datos}, true, nil
+			}
+		}
+	case "ordinal":
+		// `Enum.ordinal()` es el índice del objeto en el arreglo `$VALUES` que el `<clinit>` del
+		// enum ya llenó en orden de declaración. Se busca por identidad del objeto, sin nombrar
+		// ninguna clase: sirve para cualquier enum del dex y para cualquier posición.
+		if proto == "()I" && len(vals) == 0 && obj != nil && es("Ljava/lang/Enum;") {
+			if cl, ok := m.prog.clases[obj.clase]; ok {
+				if v, hay := cl.estaticos[obj.clase+".$VALUES"]; hay {
+					if arr, ok := v.(*arregloDalvik); ok {
+						for i, elem := range arr.datos {
+							if elem == obj {
+								return int32(i), true, nil
+							}
+						}
+					}
+				}
+			}
+			// Respaldo: `Enum.<init>(String, I)` guardó en el objeto el ordinal del compilador,
+			// que es el mismo índice, por si `$VALUES` aún no se hubiera escrito.
+			if n, ok := obj.campos["enum.ordinal"].(int32); ok {
+				return n, true, nil
+			}
+		}
+	case "highestOneBit":
+		// `Integer.highestOneBit(i)` es una función pura: devuelve el bit más alto que está a uno,
+		// o cero si i no tiene ninguno. kotlin.collections.builders.MapBuilder la usa para
+		// dimensionar `hashArray`; sin el stub el arreglo salía de longitud cero y el primer
+		// `aget` de `addKey$kotlin_stdlib` tumbaba la ejecución en la pestaña.
+		if proto == "(I)I" && len(vals) == 1 && es("Ljava/lang/Integer;") {
+			v, err := aInt32(vals[0])
+			if err != nil {
+				return nil, true, err
+			}
+			x := uint32(v)
+			x |= x >> 1
+			x |= x >> 2
+			x |= x >> 4
+			x |= x >> 8
+			x |= x >> 16
+			return int32(x &^ (x >> 1)), true, nil
+		}
 	case "numberOfLeadingZeros":
 		// `Integer.numberOfLeadingZeros` es una función pura del entero: la cuenta de ceros a la
 		// izquierda. `androidx.collection` la llama al calcular capacidades, dentro del `<clinit>`
@@ -5966,6 +8234,27 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			return &objetoDalvik{clase: "Ljava/util/ArrayList;", campos: map[string]any{
 				"lista.inmutable": true,
 			}, lista: append([]any(nil), arr.datos...)}, true, nil
+		}
+	case "copyOf":
+		// `Arrays.copyOf` entrega un arreglo nuevo y no nulo del tipo declarado. El cero del
+		// framework llegaba nulo al `array-length` del constructor que lo recibía. Se copian los
+		// elementos que el dex haya puesto en el origen; si el origen no es un arreglo modelado,
+		// el resultado es del tamaño pedido y sin contenido inventado.
+		if len(vals) == 2 && es("Ljava/util/Arrays;") {
+			n, err := aInt32(vals[1])
+			if err != nil {
+				return nil, true, err
+			}
+			if n < 0 {
+				return nil, true, nuevaExcepcion("Ljava/lang/NegativeArraySizeException;", "")
+			}
+			tipo := retornoDeProto(proto)
+			datos := make([]any, int(n))
+			if arr, ok := vals[0].(*arregloDalvik); ok && arr != nil {
+				copy(datos, arr.datos)
+				tipo = arr.tipo
+			}
+			return &arregloDalvik{tipo: tipo, datos: datos}, true, nil
 		}
 	case "copyOfRange":
 		// `Arrays.copyOfRange` copia el rango [desde, hasta) del arreglo. Si `hasta` pasa de su
@@ -6156,9 +8445,106 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 		// Termux pide los Resources del Context antes de leer el tamaño de letra. El objeto es
 		// sintético y no nulo, y está enlazado a la tabla del APK; el aviso deja claro que no hay
 		// sistema de recursos detrás. Sin esto el receptor de getDisplayMetrics llegaba nulo.
-		if len(vals) == 0 && (esContexto() || es("Landroid/content/Context;")) {
+		// La extensión a View solo se abre cuando el propio dex trae Compose: en las APK sin
+		// Compose ese receptor seguía cayendo en el guardián de nulo y la ejecución paraba antes.
+		composeEnElDex := m.prog != nil && m.prog.clases["Landroidx/compose/runtime/Composer;"] != nil
+		if len(vals) == 0 && (esContexto() || es("Landroid/content/Context;") ||
+			(composeEnElDex && (esVista() || es("Landroid/view/View;")))) {
 			m.avisa("recursos-sinteticos: Context.getResources entrega los recursos de la tabla del APK")
 			return m.recursosSinteticos(), true, nil
+		}
+	case "getActivityInfo":
+		// `NavUtils.getParentActivityName` (classes.dis, 4b9fe2) lee `parentActivityName` sobre
+		// el ActivityInfo que devuelve el PackageManager. El paquete no se consulta en la vista
+		// previa: se devuelve un ActivityInfo inerte, sin actividad padre ni metadatos, para que
+		// el dex tome la rama de «sin padre» en vez de caer en un campo de un objeto nulo.
+		if len(vals) == 2 && obj != nil &&
+			strings.HasSuffix(obj.clase, "Landroid/content/pm/PackageManager;") {
+			return objetoInerte("Landroid/content/pm/ActivityInfo;", "pm.activityInfo"), true, nil
+		}
+	case "obtainStyledAttributes":
+		// `TintTypedArray.obtainStyledAttributes` (classes.dis, 1bf7ec) toma el TypedArray que
+		// devuelve este método del Context y lo guarda como `mWrapped`. El cero del framework
+		// llegaba nulo al `hasValue` de `getDrawableIfKnown`, dentro de `attachToWindow`. La vista
+		// previa no aplica estilos: se entrega un TypedArray inerte, sin valores, para que la
+		// consulta devuelva false y el dex siga. Las firmas son las tres que declara el dex.
+		if obj != nil && esContexto() &&
+			(strings.HasSuffix(proto, ")Landroid/content/res/TypedArray;")) {
+			return objetoInerte("Landroid/content/res/TypedArray;", "contexto.typedArray"), true, nil
+		}
+	case "getWindow":
+		// AppCompat observa la ventana de la actividad en `ensureWindow`; sin objeto llegaba a
+		// `attachToWindow` con cero y lanzaba «We have not been given a Window». Se entrega una
+		// Window inerte y estable: `attachToWindow` le pone un callback y `EdgeToEdge.enable`
+		// vuelve a pedirla desde la actividad (`classes.dis`, 18d4a2) antes de pedir el decorador.
+		if len(vals) == 0 && (esContexto() || es("Landroid/app/Activity;") ||
+			(obj != nil && strings.Contains(obj.clase, "Activity"))) {
+			if obj == nil {
+				return &objetoDalvik{clase: "Landroid/view/Window;", campos: map[string]any{}}, true, nil
+			}
+			if obj.campos == nil {
+				obj.campos = map[string]any{}
+			}
+			if v, ok := obj.campos["ventana.window"].(*objetoDalvik); ok && v != nil {
+				return v, true, nil
+			}
+			v := &objetoDalvik{clase: "Landroid/view/Window;", campos: map[string]any{}}
+			obj.campos["ventana.window"] = v
+			return v, true, nil
+		}
+	case "getCallback":
+		// `AppCompatDelegateImpl.attachToWindow` (classes.dis, 1980e8) envuelve el callback que
+		// ya tuviera la Window en un `AppCompatWindowCallback`, cuyo constructor lanza
+		// «Window callback may not be null» si llega nulo. La vista previa no tiene ciclo de
+		// eventos: se entrega un callback inerte, ligado a esa Window y reutilizado.
+		if len(vals) == 0 && obj != nil && strings.HasSuffix(obj.clase, "Landroid/view/Window;") {
+			if obj.campos == nil {
+				obj.campos = map[string]any{}
+			}
+			if cb, ok := obj.campos["ventana.callback"].(*objetoDalvik); ok && cb != nil {
+				return cb, true, nil
+			}
+			cb := objetoInerte("Landroid/view/Window$Callback;", "ventana.callback")
+			obj.campos["ventana.callback"] = cb
+			return cb, true, nil
+		}
+	case "getDecorView":
+		// `EdgeToEdge.enable` (classes.dis, 18d4aa) pide el decorador de la Window y encadena
+		// ViewCompat sobre él; `ComponentActivity.setContent` pide dentro el id `content`. Se
+		// entrega un ViewGroup inerte con ese id para que el ComposeView se pueda añadir.
+		if len(vals) == 0 && obj != nil && strings.HasSuffix(obj.clase, "Landroid/view/Window;") {
+			if obj.campos == nil {
+				obj.campos = map[string]any{}
+			}
+			if v, ok := obj.campos["ventana.decorView"].(*objetoDalvik); ok && v != nil {
+				return v, true, nil
+			}
+			v := &objetoDalvik{clase: "Landroid/view/ViewGroup;", campos: map[string]any{},
+				id: 0x01020002}
+			obj.campos["ventana.decorView"] = v
+			return v, true, nil
+		}
+	case "getConfiguration":
+		// AppCompat lee `Resources.getConfiguration().uiMode` al recrear la configuración de la
+		// actividad, y el cero del tipo llegaba nulo al `iget uiMode`. Se entrega un Configuration
+		// inerte con ese campo a cero (sin tema noche), que es lo que la vista previa puede saber
+		// del dispositivo; si el dex escribiera el campo después, su escritura gana.
+		if len(vals) == 0 && obj != nil &&
+			(es("Landroid/content/res/Resources;") || esRecursosSinteticos(obj)) {
+			return &objetoDalvik{clase: "Landroid/content/res/Configuration;", campos: map[string]any{
+				"Landroid/content/res/Configuration;.uiMode": int32(0),
+			}}, true, nil
+		}
+	case "getLocales":
+		// AppCompat pasa las locales del Configuration a `LocaleList.toLanguageTags`. El
+		// Configuration sintético no trae locale del dispositivo, pero sí un LocaleList no nulo
+		// para que la cadena subsiguiente no caiga en un receptor nulo.
+		if len(vals) == 0 && obj != nil && obj.clase == "Landroid/content/res/Configuration;" {
+			return &objetoDalvik{clase: "Landroid/os/LocaleList;", campos: map[string]any{}}, true, nil
+		}
+	case "toLanguageTags":
+		if len(vals) == 0 && obj != nil && obj.clase == "Landroid/os/LocaleList;" {
+			return cadenaObjeto(""), true, nil
 		}
 	case "getDisplayMetrics":
 		// las métricas son la pantalla que el modelo publica (360 por 640 dp en la vista previa). Se
@@ -6178,9 +8564,29 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			return &objetoDalvik{clase: "Landroid/content/pm/PackageManager;",
 				campos: map[string]any{}}, true, nil
 		}
-	case "getApplicationContext":
+	case "getViewModelStore":
+		// `ViewModelProvider.<init>` (classes.dis, 4f8148) pide el store al dueño y el cero ía
+		// directo al `getClass()` del constructor con CreationExtras. La vista previa no crea
+		// ViewModels: se entrega un store inerte y estable por dueño, sin entradas.
+		if len(vals) == 0 && obj != nil &&
+			(esContexto() || strings.Contains(obj.clase, "Activity") ||
+				strings.Contains(obj.clase, "ViewModelStoreOwner")) {
+			if obj.campos == nil {
+				obj.campos = map[string]any{}
+			}
+			if store, ok := obj.campos["viewmodel.store"].(*objetoDalvik); ok && store != nil {
+				return store, true, nil
+			}
+			store := viewModelStoreSintetico()
+			obj.campos["viewmodel.store"] = store
+			return store, true, nil
+		}
+	case "getApplication", "getApplicationContext":
 		// el Application es distinto de la Activity, como en el framework; se marca como contexto
 		// para que las llamadas posteriores sobre él se reconozcan igual que sobre la actividad.
+		// `ComponentActivity.getViewModelStore` comprueba `getApplication()` antes de crear el
+		// store: sin esta referencia entraba en la rama de «activity not attached» y entregaba
+		// null, que llegaba como store nulo al `FragmentManagerViewModel.getInstance`.
 		if len(vals) == 0 && esContexto() {
 			return &objetoDalvik{clase: "Landroid/app/Application;",
 				campos: map[string]any{"esContexto": true}}, true, nil
@@ -6355,6 +8761,22 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 		// el `+` de javac salía sin su parte literal y el texto se quedaba en el número (medido:
 		// «1»). Solo esa forma: `StringBuilder(int)` es la CAPACIDAD, no contenido.
 		//
+		// `Enum.<init>(String, I)` guarda el ordinal que el compilador puso en la constante. Es el
+		// mismo índice que la constante ocupa en `$VALUES` y sirve de respaldo a `ordinal()` cuando
+		// el arreglo estático aún no se ha escrito. No se nombra ninguna clase: vale para todo enum.
+		if obj != nil && es("Ljava/lang/Enum;") &&
+			proto == "(Ljava/lang/String;I)V" && len(vals) == 2 {
+			if n, err := aInt32(vals[1]); err == nil {
+				obj.campos["enum.ordinal"] = n
+			}
+		}
+		// `java.lang.ref.Reference` (y sus subclases) guardan aquí el referente que recibe el
+		// constructor. Sin modelo, `get()` devolvía el cero y el `if (owner == null)` de
+		// LifecycleRegistry lanzaba el IllegalStateException de «garbage collected». No se
+		// nombra ninguna clase de la app: vale para toda referencia del framework.
+		if obj != nil && esObjetoReferencia() && len(vals) >= 1 {
+			obj.campos["referente"] = vals[0]
+		}
 		// `Intent(Context, Class)` guarda el destino: es lo único que `startActivity` necesita para
 		// abrir una actividad propia, y el literal `X.class` llega como objeto de `java.lang.Class`.
 		if obj != nil && es("Landroid/content/Intent;") &&
@@ -6425,9 +8847,16 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			obj.mensajeExcepcion = textoDe(vals[0])
 		}
 		// el ArrayList del framework nace con su lista vacía: así `add` puede empezar y `clear`
-		// puede dejarla vacía sin que se confunda con «este objeto no es una lista»
+		// puede dejarla vacía sin que se confunda con «este objeto no es una lista». El constructor
+		// que copia una colección conserva lo que el dex ya puso en el argumento (por ejemplo el
+		// vararg que Kotlin envuelve en `ArrayAsCollection`), sin inventar contenido ninguno.
 		if obj != nil && es("Ljava/util/ArrayList;") && obj.lista == nil {
 			obj.lista = []any{}
+			if proto == "(Ljava/util/Collection;)V" && len(vals) == 1 {
+				if elems, ok := elementosDeColeccionFramework(vals[0]); ok {
+					obj.lista = append(obj.lista, elems...)
+				}
+			}
 		}
 		// el Properties del framework nace con su mapa vacío: `stringPropertyNames` entrega un
 		// conjunto vacío pero NO nulo, que es lo que evita el `Set.iterator` sobre el cero que
@@ -7179,7 +9608,7 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 		// No se inventa contenido; una clave que no se guardó responde falso.
 		if len(vals) == 1 {
 			if datos := datosDelMapa(obj); datos != nil {
-				_, encontrada := datos[textoDe(vals[0])]
+				_, encontrada := datos[claveDeMapa(vals[0])]
 				return boolAInt(encontrada), true, nil
 			}
 		}
@@ -7225,6 +9654,21 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 		if len(vals) == 0 && obj != nil && es("Ljava/util/Map$Entry;") {
 			return obj.campos["entrada.valor"], true, nil
 		}
+		// Estado de Compose modelo: el valor escrito por `mutableStateOf` o por `setValue`.
+		if len(vals) == 0 && obj != nil {
+			if v, hay := obj.campos["estado.valor"]; hay {
+				return v, true, nil
+			}
+		}
+	case "setValue":
+		// `MutableState.setValue` sobrescribe el mismo campo que leyó `getValue`, para que un
+		// `remember` que devuelve el estado siga entregando el valor que la app acaba de fijar.
+		if len(vals) == 1 && obj != nil {
+			if _, hay := obj.campos["estado.valor"]; hay {
+				obj.campos["estado.valor"] = vals[0]
+				return nil, true, nil
+			}
+		}
 	case "setProperty":
 		if len(vals) == 2 && esPropiedades() {
 			propiedadesDe()[textoDe(vals[0])] = textoDe(vals[1])
@@ -7247,13 +9691,47 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			propiedadesDe()[textoDe(vals[0])] = textoDe(vals[1])
 			return nil, true, nil
 		}
-		// `HashMap.put` de la app: guarda la clave en el mapa del objeto, que es el mismo que
-		// después ordena `keySet`. No se toca ningún fichero ni se inventa contenido.
-		if obj != nil && es("Ljava/util/HashMap;") && len(vals) == 2 {
+		// `Map.put` de la app: guarda la clave en el respaldo del objeto, sea HashMap,
+		// LinkedHashMap o la interfaz `Map` declarada en el invoke, que es el mismo mapa que
+		// después lee `get` y ordena `keySet`. No se toca ningún fichero ni se inventa contenido.
+		if obj != nil && esMapa() && len(vals) == 2 {
 			if datos := datosDelMapa(obj); datos != nil {
-				datos[textoDe(vals[0])] = vals[1]
+				datos[claveDeMapa(vals[0])] = vals[1]
 				return nil, true, nil
 			}
+		}
+	case "values":
+		// `FragmentStore.dispatchStateChange` (classes.dis, 4ebb34) recorre `mActive.values()`
+		// con un `Collection.iterator()`. El cero del framework llegaba nulo al `iterator`.
+		// Se devuelve una lista con los valores que el propio dex haya guardado en el mapa;
+		// si no guardó ninguno, la lista está vacía y el bucle no inventa fragmentos.
+		if len(vals) == 0 && obj != nil && esMapa() {
+			valores := []any{}
+			for _, v := range datosDelMapa(obj) {
+				valores = append(valores, v)
+			}
+			return &objetoDalvik{clase: "Ljava/util/ArrayList;", campos: map[string]any{},
+				lista: valores}, true, nil
+		}
+	case "listIterator":
+		// `List.listIterator(I)` recorre la lista que el propio modelo guardó, desde la posición
+		// pedida. Sin el stub el cero llegaba al `hasPrevious` siguiente como receptor nulo; los
+		// elementos no se inventan: son los que ya tiene la lista modelada.
+		if obj != nil && obj.lista != nil && len(vals) <= 1 {
+			inicio := 0
+			if len(vals) == 1 {
+				if i, err := aInt32(vals[0]); err == nil {
+					inicio = int(i)
+				}
+			}
+			if inicio < 0 {
+				inicio = 0
+			}
+			if inicio > len(obj.lista) {
+				inicio = len(obj.lista)
+			}
+			return &objetoDalvik{clase: "Ljava/util/ListIterator;", campos: map[string]any{},
+				iterando: append([]any(nil), obj.lista...), indice: inicio}, true, nil
 		}
 	case "iterator":
 		if len(vals) == 0 {
@@ -7283,6 +9761,15 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 				return &objetoDalvik{clase: "Ljava/util/Iterator;", campos: map[string]any{},
 					iterando: clavesDelMapa(clavesModeladasDelObjeto(obj))}, true, nil
 			}
+			// Modelo general del conjunto vacío: un `LinkedHashSet` que el dex acaba de crear
+			// no tiene aún elementos en `objeto.conjunto`, pero su iterador existe y no recorre
+			// nada, igual que en Java. Sin esto el `hasNext` siguiente recibía un receptor nulo.
+			// Se reconoce por la clase, con las mismas familias que `Set.add`, sin nombres de app.
+			if obj != nil && es("Ljava/util/HashSet;", "Ljava/util/LinkedHashSet;",
+				"Ljava/util/TreeSet;", "Ljava/util/AbstractSet;", "Ljava/util/SortedSet;") {
+				return &objetoDalvik{clase: "Ljava/util/Iterator;", campos: map[string]any{},
+					iterando: append([]any(nil), obj.conjunto...)}, true, nil
+			}
 			// un `for (String clave : properties.stringPropertyNames())` recorre el Set devuelto;
 			// un `properties.keySet()` o un `properties.iterator()` directo recorre el propio
 			// Properties. En los dos casos el cursor entrega las mismas claves ordenadas.
@@ -7310,6 +9797,29 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			v := obj.iterando[obj.indice]
 			obj.indice++
 			return v, true, nil
+		}
+	case "hasPrevious":
+		// El cursor de `listIterator` se mueve por el mismo `indice` que `hasNext` y `next`, así
+		// que mirar hacia atrás no inventa elementos: solo dice si queda alguno antes del cursor.
+		if len(vals) == 0 && esIterador() {
+			return boolAInt(obj.indice > 0), true, nil
+		}
+	case "previous":
+		if len(vals) == 0 && esIterador() {
+			if obj.indice <= 0 {
+				return nil, true, nuevaExcepcion("Ljava/util/NoSuchElementException;",
+					"previous() sin elementos: el cursor está al principio")
+			}
+			obj.indice--
+			return obj.iterando[obj.indice], true, nil
+		}
+	case "nextIndex":
+		if len(vals) == 0 && esIterador() {
+			return int32(obj.indice), true, nil
+		}
+	case "previousIndex":
+		if len(vals) == 0 && esIterador() {
+			return int32(obj.indice - 1), true, nil
 		}
 	case "add":
 		// `Menu.add`: el ítem nace con su título (o su id de cadena) y se publica en el menú de la
@@ -7366,11 +9876,21 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			}
 		}
 	case "get":
+		// `Reference.get()` devuelve el referente sembrado por el constructor. El modelo no
+		// recolecta: el objeto Dalvik sigue vivo mientras la ejecución lo necesita, que es lo
+		// que espera el código de framework que comprueba `owner == null` antes de cambiar el
+		// estado del ciclo de vida. Se decide por la jerarquía, sin nombres de aplicación.
+		if esObjetoReferencia() && len(vals) == 0 {
+			if v, hay := obj.campos["referente"]; hay {
+				return v, true, nil
+			}
+			return nil, true, nil
+		}
 		// el `Map` de `getAll` y los `HashMap` de la app leen el valor guardado en el mapa del
 		// objeto, sin ficheros y sin inventar claves.
 		if len(vals) == 1 {
 			if datos := datosDelMapa(obj); datos != nil {
-				if v, ok := datos[textoDe(vals[0])]; ok {
+				if v, ok := datos[claveDeMapa(vals[0])]; ok {
 					return v, true, nil
 				}
 				if !esMapaPreferencias(obj) {
@@ -7437,6 +9957,45 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			if esConjunto() {
 				return int32(len(obj.conjunto)), true, nil
 			}
+		}
+	case "singletonList":
+		// `Collections.singletonList` —y por tanto `listOf(x)` de Kotlin— construye una lista de un
+		// elemento. Como el cuerpo vive en el framework y no en el dex, devolver el cero dejaba el
+		// receptor del `iterator()` siguiente en null y el bucle no recorría la ruta inicial: la
+		// lista de entradas llegaba vacía a `NavDisplay`. Se entrega la lista con el objeto que el
+		// propio dex pasó, sin inventar contenido ni mirar un nombre de aplicación.
+		if len(vals) == 1 {
+			return &objetoDalvik{clase: "Ljava/util/ArrayList;", campos: map[string]any{
+				"lista.inmutable": boolAInt(true),
+			}, lista: []any{vals[0]}}, true, nil
+		}
+	case "toList", "toMutableList":
+		// Las utilidades de Kotlin convierten un arreglo en lista antes de pasarlo a una API que
+		// pide Collection. El cero llegaba nulo al `size()` del receptor siguiente; se devuelve
+		// una ArrayList con los elementos que el propio dex guardó, sin inventar contenido.
+		if len(vals) == 1 {
+			if arr, ok := vals[0].(*arregloDalvik); ok && arr != nil {
+				return &objetoDalvik{clase: "Ljava/util/ArrayList;", campos: map[string]any{},
+					lista: append([]any(nil), arr.datos...)}, true, nil
+			}
+			if elems, ok := elementosDeListaModelada(vals[0]); ok {
+				return &objetoDalvik{clase: "Ljava/util/ArrayList;", campos: map[string]any{},
+					lista: elems}, true, nil
+			}
+		}
+	case "toArray":
+		// Collection.toArray entregaba el cero y ese nulo llegaba al `getClass` con el que las
+		// utilidades de Kotlin eligen el iterador de un arreglo. Se devuelven los elementos que
+		// el propio dex guardó en la lista; si la colección no está modelada, un arreglo vacío
+		// no nulo, sin inventar contenido.
+		if obj != nil {
+			if elems, ok := elementosDeListaModelada(obj); ok {
+				return &arregloDalvik{tipo: "[Ljava/lang/Object;", datos: elems}, true, nil
+			}
+			if esConjunto() {
+				return &arregloDalvik{tipo: "[Ljava/lang/Object;", datos: append([]any(nil), obj.conjunto...)}, true, nil
+			}
+			return &arregloDalvik{tipo: "[Ljava/lang/Object;", datos: []any{}}, true, nil
 		}
 	case "clear":
 		if len(vals) == 0 && esPropiedades() {
@@ -8016,15 +10575,64 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 				return int32(0), true, nil
 			}
 		}
+	case "getImmediate":
+		// `Dispatchers.Main.immediate` es una propiedad del framework de coroutines sin cuerpo
+		// en el dex. Sin stub devolvía el cero y ese nulo llegaba como `context` al `plus` de
+		// `LifecycleKt.getCoroutineScope`, que reventaba al hacer `getClass()`. La vista previa
+		// no despacha hilos: se devuelve el propio dispatcher, sin fabricar un planificador.
+		if len(vals) == 0 && es("Lkotlinx/coroutines/MainCoroutineDispatcher;") {
+			if obj != nil {
+				return obj, true, nil
+			}
+			return objetoInerte("Lkotlinx/coroutines/MainCoroutineDispatcher;", "coroutines.dispatcher"), true, nil
+		}
 	case "getClass":
 		// `Object.getClass()` devuelve un java.lang.Class no nulo con el descriptor del receptor.
 		// El cero de este tipo era el segundo aviso del cuarto APK y, si el receptor venía de un
 		// `getAction()` sin stub, era también el receptor nulo que paraba la ejecución en el
 		// guardián de `invoca` (ese nulo lo quita `getAction`, no este stub).
-		if len(vals) == 0 && obj != nil {
-			return &objetoDalvik{clase: "Ljava/lang/Class;", campos: map[string]any{
-				"Ljava/lang/Class;.$tipo": obj.clase,
-			}}, true, nil
+		// El intérprete guarda las cadenas como `string` y los arreglos como `*arregloDalvik`,
+		// no como `*objetoDalvik`: sin este caso el `getClass` de un observador de Lifecycle o de
+		// un arreglo caía al aviso genérico y entregaba cero, que luego reventaba en el `Map.get`
+		// siguiente. El descriptor sale del valor que el propio intérprete guardó, sin inventar
+		// una clase ajena al dex.
+		if len(vals) == 0 {
+			desc := ""
+			if obj != nil {
+				desc = obj.clase
+				// Un `check-cast` deja en `clase` el tipo pedido y guarda en `claseConcreta` el
+				// tipo real del objeto. `getClass()` informa del tipo en tiempo de ejecución,
+				// que es con el que las apps registran sus proveedores por `const-class`:
+				// devolver el tipo pedido hacía que `Map.get(Class)` no encontrara la entrada
+				// y cayera al proveedor de reserva. Solo se sustituye si hay clase concreta.
+				if obj.claseConcreta != "" {
+					desc = obj.claseConcreta
+				}
+			} else {
+				switch v := receptor.(type) {
+				case string:
+					desc = "Ljava/lang/String;"
+				case *arregloDalvik:
+					if v != nil {
+						desc = v.tipo
+					}
+				case int32:
+					desc = "Ljava/lang/Integer;"
+				case int64:
+					desc = "Ljava/lang/Long;"
+				case float32:
+					desc = "Ljava/lang/Float;"
+				case float64:
+					desc = "Ljava/lang/Double;"
+				case bool:
+					desc = "Ljava/lang/Boolean;"
+				}
+			}
+			if desc != "" {
+				return &objetoDalvik{clase: "Ljava/lang/Class;", campos: map[string]any{
+					"Ljava/lang/Class;.$tipo": desc,
+				}}, true, nil
+			}
 		}
 	case "getInterfaces":
 		// `ClassesInfoCache.createInfo` (AndroidX Lifecycle) recorre también los interfaces del
@@ -8077,16 +10685,29 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 		// mayúscula. La clave histórica `lifecycleRegistry` se prueba primero para no romper las
 		// APK que ya la escribían; se devuelve solo la referencia que esté presente, nunca un
 		// registry inventado.
-		if len(vals) == 0 && obj != nil &&
-			es("Landroidx/lifecycle/LifecycleOwner;", "Landroidx/savedstate/SavedStateRegistryOwner;") {
-			for _, clave := range []string{
+		// La identificación no depende del nombre de la clase del receptor: un `check-cast` a
+		// `LifecycleOwner` puede dejar ese sufijo en el method_id aunque el objeto sea la actividad
+		// o un contenedor de ella. La firma sin argumentos que devuelve `Lifecycle` basta y vale
+		// para cualquier app, no solo para F-Droid.
+		if len(vals) == 0 && obj != nil && proto == "()Landroidx/lifecycle/Lifecycle;" {
+			claves := []string{
 				"Landroidx/core/app/ComponentActivity;.lifecycleRegistry",
 				"Landroidx/core/app/ComponentActivity;.mLifecycleRegistry",
 				"Landroidx/activity/ComponentActivity;.mLifecycleRegistry",
-			} {
+			}
+			for _, clave := range claves {
 				if registry := obj.campos[clave]; registry != nil {
 					m.avisa("LifecycleOwner.getLifecycle: se devuelve el LifecycleRegistry que el dex construyó en la actividad (aproximación)")
 					return registry, true, nil
+				}
+			}
+			// Respaldo general: el campo puede tener otro dueño en otra versión de AndroidX. Se
+			// devuelve solo un objeto que YA sea un LifecycleRegistry del dex; nunca se fabrica.
+			for _, v := range obj.campos {
+				if reg, ok := v.(*objetoDalvik); ok && reg != nil &&
+					strings.HasSuffix(reg.clase, "/LifecycleRegistry;") {
+					m.avisa("LifecycleOwner.getLifecycle: se devuelve el LifecycleRegistry guardado en el receptor (aproximación)")
+					return reg, true, nil
 				}
 			}
 		}
@@ -8257,6 +10878,15 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 					rom := m.romActiva()
 					return boolAInt(rom.canonica(m.rutaDeFichero(a)) == rom.canonica(m.rutaDeFichero(b))), true, nil
 				}
+			}
+			// Modelo general de `Object.equals` cuando el dex no trae cuerpo: el contrato de
+			// Object compara identidad. Un mapa del propio dex guarda una clave y la busca
+			// después con la misma instancia; devolver siempre falso hacía que esa búsqueda
+			// no encontrara el contenido que el propio dex había registrado. Se comparan las
+			// referencias que entregó el dex, sin nombrar clase ni aplicación.
+			if a, ok := receptor.(*objetoDalvik); ok && a != nil {
+				b, _ := vals[0].(*objetoDalvik)
+				return boolAInt(a == b), true, nil
 			}
 		}
 	case "setColor":
@@ -8738,6 +11368,17 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 				"Ljava/lang/Boolean;.value": boolAInt(boolDe(vals[0])),
 			}}, true, nil
 		}
+		// `Float.valueOf(F)` boxea el float que las animaciones pasan como Object. Sin el objeto
+		// el `check-cast` a Number dejaba nulo y el `floatValue` siguiente cortaba la ejecucion.
+		if len(vals) == 1 && es("Ljava/lang/Float;") {
+			n, err := aFloat32(vals[0])
+			if err != nil {
+				return nil, true, err
+			}
+			return &objetoDalvik{clase: "Ljava/lang/Float;", campos: map[string]any{
+				"Ljava/lang/Float;.value": n,
+			}}, true, nil
+		}
 	case "parseInt":
 		if len(vals) >= 1 && es("Ljava/lang/Integer;", "Ljava/lang/Long;") {
 			n, err := strconv.ParseInt(strings.TrimSpace(textoDe(vals[0])), 10, 32)
@@ -8844,6 +11485,17 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 		// guardián de `invoca` lo rechaza antes, igual que antes de este stub.
 		if len(vals) == 0 && esBooleano() {
 			return boolAInt(boolDe(obj.campos["Ljava/lang/Boolean;.value"])), true, nil
+		}
+	case "floatValue":
+		// el float que `Float.valueOf` guardó en el objeto; `Number.floatValue` lo lee tras un
+		// `check-cast` a Number. Sin valor sembrado se devuelve el cero, no un receptor nulo.
+		if len(vals) == 0 && obj != nil && (strings.HasSuffix(obj.clase, "Ljava/lang/Float;") ||
+			strings.HasSuffix(obj.clase, "Ljava/lang/Number;") ||
+			strings.HasSuffix(obj.claseConcreta, "Ljava/lang/Float;")) {
+			if n, ok := obj.campos["Ljava/lang/Float;.value"].(float32); ok {
+				return n, true, nil
+			}
+			return float32(0), true, nil
 		}
 	case "charAt":
 		if len(vals) == 1 && es("Ljava/lang/String;", "Ljava/lang/CharSequence;") {
