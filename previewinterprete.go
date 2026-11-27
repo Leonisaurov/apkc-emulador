@@ -6306,10 +6306,16 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 		// sobre un árbol ROM en memoria, fijo, con un único almacenamiento.
 		if obj != nil && es("Ljava/io/File;") && proto == "(Ljava/lang/String;)V" && len(vals) == 1 {
 			ruta := textoDe(vals[0])
-			// `System.getenv` sigue devolviendo la cadena vacía, pero un File construido sin ruta
-			// se siembra en la raíz del único almacenamiento de la ROM. Así la app que pregunta por
-			// el almacenamiento externo recibe una ruta del modelo, no una del FS del aparato.
-			if ruta == "" {
+			// El gestor deriva el almacenamiento de `System.getenv("EXTERNAL_STORAGE")` seguido de
+			// `getClass()`. Ese `getClass` no se resuelve y devuelve el cero de `Ljava/lang/Class;`
+			// (nil), que `textoDe` imprime como «null»: el File se quedaba con esa ruta en vez de la
+			// del modelo. Sembrar la ruta de la ROM activa cuando el argumento no es una cadena útil
+			// corrige el origen del path sin fijar nombres de app ni leer el FS del aparato.
+			classResidual := false
+			if c, ok := vals[0].(*objetoDalvik); ok && c.clase == "Ljava/lang/Class;" {
+				classResidual = true
+			}
+			if ruta == "" || vals[0] == nil || classResidual {
 				if rom := m.romActiva(); rom != nil {
 					ruta = rom.almacen
 				}

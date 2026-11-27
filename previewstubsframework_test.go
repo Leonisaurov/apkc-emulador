@@ -35,6 +35,47 @@ func objDe(clase string) *objetoDalvik {
 	return &objetoDalvik{clase: clase, campos: map[string]any{}}
 }
 
+// TestFileConClaseResidualUsaElAlmacenDeLaRom falsifica el origen del path del gestor: el dex
+// encadena `System.getenv("EXTERNAL_STORAGE")` con un `getClass` sin stub, cuyo cero (`nil`) llegaba
+// al constructor de File y se imprimía como «null». Tanto el nil como un Class residual deben
+// sembrarse en la ruta de la ROM activa; una cadena real, en cambio, se conserva.
+func TestFileConClaseResidualUsaElAlmacenDeLaRom(t *testing.T) {
+	rom, err := cargaRom("", nil, "")
+	if err != nil {
+		t.Fatalf("cargaRom: %v", err)
+	}
+	rom.almacen = "/storage/emulated/0"
+	m := maquinaDeStubs()
+	m.prog = &programaDalvik{clases: map[string]*claseDalvik{}}
+	m.rom = rom
+
+	casos := []struct {
+		nombre string
+		valor  any
+	}{
+		{"getClass sin resolver", nil},
+		{"Class residual", &objetoDalvik{clase: "Ljava/lang/Class;", campos: map[string]any{}}},
+	}
+	for _, c := range casos {
+		f := objDe("Ljava/io/File;")
+		if _, ok, err := m.intentaStub([]string{"Ljava/io/File;"}, "<init>", "(Ljava/lang/String;)V", []any{c.valor}, f); err != nil || !ok {
+			t.Errorf("%s: ok=%v err=%v", c.nombre, ok, err)
+			continue
+		}
+		if ruta := f.campos["file.ruta"]; ruta != rom.almacen {
+			t.Errorf("%s: la ruta es %v y se esperaba %s", c.nombre, ruta, rom.almacen)
+		}
+	}
+
+	f := objDe("Ljava/io/File;")
+	if _, ok, err := m.intentaStub([]string{"Ljava/io/File;"}, "<init>", "(Ljava/lang/String;)V", []any{cadenaObjeto("/sdcard/Download")}, f); err != nil || !ok {
+		t.Fatalf("cadena real: ok=%v err=%v", ok, err)
+	}
+	if ruta := f.campos["file.ruta"]; ruta != "/sdcard/Download" {
+		t.Errorf("una cadena real se sobreescribió con %v", ruta)
+	}
+}
+
 // TestStubsDelFrameworkDeApkShare comprueba, uno a uno, que cada método de la cadena devuelve un
 // objeto no nulo (o el propio builder) y que no cae en el aviso de stub ausente.
 func TestStubsDelFrameworkDeApkShare(t *testing.T) {
