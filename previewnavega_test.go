@@ -916,3 +916,102 @@ func TestElModeloPliegaUnIncludeDelLayoutReal(t *testing.T) {
 		t.Errorf("la jerarquía incluida no llegó al modelo: %+v", plegado.Hijos)
 	}
 }
+
+// Nota: el plegado actual no traslada lo que la etiqueta `<include>` declara encima del layout citado
+// más que el `android:id`. `android:visibility` y los parámetros `android:layout_width` y
+// `android:layout_height` del include se descartan: manda lo que declare la raíz del fichero
+// incluido. Este test documenta ese comportamiento para que no se confunda con un caso cerrado;
+// si el plegado pasa a respetar las sustituciones del inflado, hay que cambiarlo con él.
+func TestElPlegadoDelIncludeDescartaVisibilidadYParametros(t *testing.T) {
+	incluido, err := escribeAXML(documentoAXML{
+		ns:   []declaracionNS{{prefijo: "android", uri: uriAndroid}},
+		utf8: true,
+		raiz: &elementoEscribir{
+			nombre: "LinearLayout",
+			attrs: []atributoEscribir{
+				{ns: "android", nombre: "layout_width", id: idAttrLayoutWidth, tipo: tipoEnteroDec, datos: 200},
+				{ns: "android", nombre: "layout_height", id: idAttrLayoutHeight, tipo: tipoEnteroDec, datos: 40},
+			},
+			hijos: []*elementoEscribir{{
+				nombre: "TextView",
+				attrs: []atributoEscribir{
+					{ns: "android", nombre: "text", id: 0x0101014f, tipo: tipoCadena, texto: "Dentro del layout incluido"},
+				},
+			}},
+		},
+	})
+	if err != nil {
+		t.Fatalf("el layout incluido: %v", err)
+	}
+	principal, err := escribeAXML(documentoAXML{
+		ns:   []declaracionNS{{prefijo: "android", uri: uriAndroid}},
+		utf8: true,
+		raiz: &elementoEscribir{
+			nombre: "LinearLayout",
+			attrs: []atributoEscribir{
+				{ns: "android", nombre: "orientation", id: 0x010100c4, tipo: tipoEnteroDec, datos: 1},
+			},
+			hijos: []*elementoEscribir{
+				{
+					nombre: "include",
+					attrs: []atributoEscribir{
+						{nombre: "layout", tipo: tipoReferencia, datos: 0x7f0b0000},
+						{ns: "android", nombre: "layout_width", id: idAttrLayoutWidth, tipo: tipoEnteroDec, datos: 20},
+						{ns: "android", nombre: "layout_height", id: idAttrLayoutHeight, tipo: tipoEnteroDec, datos: 8},
+						{ns: "android", nombre: "visibility", id: idVistaVisibility, tipo: tipoEnteroDec, datos: 8},
+					},
+				},
+				{
+					nombre: "TextView",
+					attrs: []atributoEscribir{
+						{ns: "android", nombre: "layout_width", id: idAttrLayoutWidth, tipo: tipoEnteroDec, datos: 0xffffffff},
+						{ns: "android", nombre: "layout_height", id: idAttrLayoutHeight, tipo: tipoEnteroDec, datos: 40},
+						{ns: "android", nombre: "text", id: 0x0101014f, tipo: tipoCadena, texto: "Después del include"},
+					},
+				},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("el layout principal: %v", err)
+	}
+	datos := zipDeEntradas(t, map[string][]byte{"res/layout/incluido.xml": incluido})
+	zr, err := zip.NewReader(bytes.NewReader(datos), int64(len(datos)))
+	if err != nil {
+		t.Fatalf("el zip: %v", err)
+	}
+	tabla := &tablaRecursos{
+		idPaquete: 0x7f,
+		global:    tablaCadenas{cadenas: []string{"res/layout/incluido.xml"}},
+		claves:    []string{"incluido"},
+		bloques: []bloqueTipo{{id: 0x0b, nombre: "layout", config: make([]byte, 8),
+			entradas: []entradaRecurso{{clave: 0, valor: valor{tipo: tipoCadena, datos: 0}}}}},
+	}
+	axml, err := leeAXML(principal)
+	if err != nil {
+		t.Fatalf("leer el principal: %v", err)
+	}
+	ctx := &contextoVista{axml: axml, tabla: tabla}
+	arbol, err := ctx.arbol()
+	if err != nil {
+		t.Fatalf("el árbol: %v", err)
+	}
+	raiz := expandeIncludes(ctx.nodoDe(arbol), zr, tabla, map[uint32]bool{})
+	if len(raiz.Hijos) != 2 {
+		t.Fatalf("la raíz tiene %d hijos y se esperaban 2", len(raiz.Hijos))
+	}
+	plegado, hermano := raiz.Hijos[0], raiz.Hijos[1]
+	coloca(raiz, 0, 0, dpPantallaAncho, dpPantallaAlto)
+	if plegado.Ancho != "200dp" || plegado.Alto != "40dp" {
+		t.Errorf("el plegado tomó %s x %s del include en vez de 200dp x 40dp del layout citado", plegado.Ancho, plegado.Alto)
+	}
+	if plegado.Visibilidad != "" || !plegado.Visible {
+		t.Errorf("el visibility=gone del include se conservó: visibilidad=%q visible=%t", plegado.Visibilidad, plegado.Visible)
+	}
+	if plegado.Rect != (rectVista{X: 0, Y: 0, Ancho: 200, Alto: 40}) {
+		t.Errorf("el plegado se colocó en %+v: se esperaba {0 0 200 40} del layout incluido", plegado.Rect)
+	}
+	if hermano.Rect.Y != 40 {
+		t.Errorf("el hermano empieza en y=%d: el gone descartado dejó al plegado ocupando 40 dp", hermano.Rect.Y)
+	}
+}
