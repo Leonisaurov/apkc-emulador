@@ -408,6 +408,9 @@ func (s *sesionPreview) modeloConResultado() (*modeloVista, error) {
 	cargaImagenes(raiz, zr, tabla)
 	coloca(raiz, 0, 0, dpPantallaAncho, dpPantallaAlto)
 	anotaTextoDinamico(raiz, s.res)
+	// La sesión reconstruye el modelo en cada orden; sin esta anotación la visibilidad que la
+	// ejecución dejó con setVisibility no llega al árbol y todos los paneles parecen mostrados.
+	anotaVisibilidad(raiz, s.res)
 	anotaOyentes(raiz, s.res)
 	anotaEstados(raiz, s.res)
 	pintaVistasPropias(raiz, s.res, s.paquete)
