@@ -1693,18 +1693,60 @@ func (m *maquinaDalvik) vista(id uint32) *objetoDalvik {
 	return v
 }
 
+// buscaVistaPorId recorre el árbol de vistas que la ejecución tiene bajo `v`, como hace
+// `View.findViewById`: el id no tiene por qué estar en el mapa inmediato del receptor. Una vista
+// creada en código y añadida con `addView` se registra en el contenedor al que se añadió, no en la
+// actividad que pregunta; sin este recorrido `findViewById` inventaba una vista nueva con ese id y
+// `removeView`/`setVisibility` caían sobre ella, dejando en el modelo la vista real que la app sí
+// retiró. El conjunto de vistos evita ciclos entre contenedores que se referencian entre sí.
+func buscaVistaPorId(v *objetoDalvik, id uint32, vistos map[*objetoDalvik]bool) *objetoDalvik {
+	if v == nil || vistos[v] {
+		return nil
+	}
+	vistos[v] = true
+	if v.id == id {
+		return v
+	}
+	for _, h := range v.vistas {
+		if encontrada := buscaVistaPorId(h, id, vistos); encontrada != nil {
+			return encontrada
+		}
+	}
+	for _, h := range v.hijosCodigo {
+		if encontrada := buscaVistaPorId(h, id, vistos); encontrada != nil {
+			return encontrada
+		}
+	}
+	return nil
+}
+
 // vistaDeInstancia devuelve la vista con ese id DENTRO de una vista inflada: es lo que hace
 // `fila.findViewById(R.id.nombre)` en el `getView`, donde cada fila tiene sus propias vistas y no
-// las comparte con las demás ni con la pantalla.
+// las comparte con las demás ni con la pantalla. La búsqueda baja por los hijos antes de inventar
+// una vista: los ids sintéticos que la app pone con `setId` a un TextView creado en código viven en
+// el LinearLayout al que se añadió, no en el mapa de la actividad.
 func (m *maquinaDalvik) vistaDeInstancia(padre *objetoDalvik, id uint32) *objetoDalvik {
-	if padre == nil || padre.vistas == nil {
-		return m.vista(id)
-	}
 	if id == 0 {
 		return &objetoDalvik{clase: "Landroid/view/View;", campos: map[string]any{}}
 	}
-	if v := padre.vistas[id]; v != nil {
-		return v
+	vistos := map[*objetoDalvik]bool{}
+	if padre != nil && padre.vistas != nil {
+		if v := buscaVistaPorId(padre, id, vistos); v != nil {
+			return v
+		}
+	} else {
+		// La actividad inflada no guarda sus hijos en `vistas`: el `findViewById` de una actividad
+		// baja por el árbol de la ventana. Las vistas que la app creó en código están en los
+		// contenedores que `addView` registró; buscarlas aquí evita fabricar una vista con el mismo
+		// id y dejar sin retirar la auténtica (los rótulos transitorios del gestor).
+		for _, hijos := range m.contenedores {
+			for _, hijo := range hijos {
+				if v := buscaVistaPorId(hijo, id, vistos); v != nil {
+					return v
+				}
+			}
+		}
+		return m.vista(id)
 	}
 	v := &objetoDalvik{clase: "Landroid/view/View;", campos: map[string]any{}, id: id}
 	padre.vistas[id] = v

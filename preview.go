@@ -130,8 +130,10 @@ const (
 	idAtributoBarraApp = 0x7f010003 // topbarbg
 )
 
-// pixelesDeImagenMaximos es el máximo que se vuelca de un PNG: una imagen mayor se recorta para que
-// el JSON no crezca sin límite; el tamaño intrínseco se conserva siempre.
+// pixelesDeImagenMaximos es la rejilla máxima que se vuelca de un PNG. Una imagen mayor NO se
+// recorta: se muestrea a esa rejilla conservando el dibujo completo. Recortar las primeras filas
+// dejaba solo una franja del drawable y el pintor veía rayas donde el aparato pinta una carpeta.
+// El tamaño intrínseco declarado se conserva siempre para que la densidad fije su medida en dp.
 const pixelesDeImagenMaximos = 64 * 64
 
 // Los trozos de android:gravity que se aplican, con los valores de Gravity del framework: los tres
@@ -3277,15 +3279,39 @@ func imagenDeRecurso(zr *zip.Reader, tabla *tablaRecursos, id uint32) (*imagenVi
 	if tipo, clave, hayNombre := tabla.nombreDeId(id); hayNombre {
 		img.Nombre = tipo + "/" + clave
 	}
-	volcados := 0
-	for y := limites.Min.Y; y < limites.Max.Y && volcados < pixelesDeImagenMaximos; y++ {
-		for x := limites.Min.X; x < limites.Max.X && volcados < pixelesDeImagenMaximos; x++ {
-			r, g, b, a := decodificada.At(x, y).RGBA()
-			img.Pixeles = append(img.Pixeles, fmt.Sprintf("#%02x%02x%02x%02x", r>>8, g>>8, b>>8, a>>8))
-			volcados++
+	// La rejilla de salida conserva la relación de aspecto y cabe en el tope. Se deriva de la raíz
+	// del cociente y se ajusta hacia abajo hasta que el producto no exceda el límite. Es muestreo,
+	// no recorte: cada píxel de salida toma el centro de su celda en el bitmap original.
+	anchoSalida, altoSalida := ancho, alto
+	if ancho*alto > pixelesDeImagenMaximos {
+		factor := math.Sqrt(float64(pixelesDeImagenMaximos) / float64(ancho*alto))
+		anchoSalida = int(math.Max(1, math.Floor(float64(ancho)*factor)))
+		altoSalida = int(math.Max(1, math.Floor(float64(alto)*factor)))
+		for anchoSalida*altoSalida > pixelesDeImagenMaximos && altoSalida > 1 {
+			altoSalida--
 		}
 	}
-	img.Recortada = volcados < ancho*alto
+	for y := 0; y < altoSalida; y++ {
+		for x := 0; x < anchoSalida; x++ {
+			pixX := limites.Min.X + int(math.Round((float64(x)+0.5)*float64(ancho)/float64(anchoSalida)-0.5))
+			pixY := limites.Min.Y + int(math.Round((float64(y)+0.5)*float64(alto)/float64(altoSalida)-0.5))
+			if pixX < limites.Min.X {
+				pixX = limites.Min.X
+			}
+			if pixX >= limites.Max.X {
+				pixX = limites.Max.X - 1
+			}
+			if pixY < limites.Min.Y {
+				pixY = limites.Min.Y
+			}
+			if pixY >= limites.Max.Y {
+				pixY = limites.Max.Y - 1
+			}
+			r, g, b, a := decodificada.At(pixX, pixY).RGBA()
+			img.Pixeles = append(img.Pixeles, fmt.Sprintf("#%02x%02x%02x%02x", r>>8, g>>8, b>>8, a>>8))
+		}
+	}
+	img.Recortada = false
 	// el tamaño intrínseco se lleva a dp con la densidad del modelo y la del bloque elegido. En los
 	// APK ofuscados la ruta no lleva calificador (`res/yE.png`): la densidad está en el config.
 	densidad := densidadDeBloque(bl, ruta)
