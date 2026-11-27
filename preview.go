@@ -178,6 +178,19 @@ type imagenVista struct {
 	Alto      int      `json:"alto"`
 	Pixeles   []string `json:"pixeles,omitempty"`
 	Recortada bool     `json:"recortada,omitempty"`
+	// Nombre es `drawable/x` o `mipmap/x` leído del resources.arsc del APK. Viaja para que el
+	// consumidor sepa qué recurso real se decodificó, sin adivinarlo por la ruta del zip.
+	Nombre string `json:"nombre,omitempty"`
+}
+
+// recursoImagenVista es un drawable o mipmap real del APK: su id y su nombre salen del
+// resources.arsc, su densidad de la configuración elegida y sus píxeles del fichero comprimido. No
+// se inventa ninguno: si el manifiesto no declara icono o la tabla no lo resuelve, el campo se omite.
+type recursoImagenVista struct {
+	Recurso  string       `json:"recurso"`
+	Nombre   string       `json:"nombre,omitempty"`
+	Densidad int          `json:"densidad"`
+	Imagen   *imagenVista `json:"imagen,omitempty"`
 }
 
 // nodoVista es una view del modelo: su tipo, su identificador resuelto, el texto resuelto, lo que
@@ -301,7 +314,11 @@ type modeloVista struct {
 	// mensaje y botones. Es el mismo dato que `ejecucion.dialogos`, en la forma que el consumidor
 	// necesita para pintarlo sobre la actividad.
 	Dialogo *dialogoVista `json:"dialogo,omitempty"`
-	Raiz    *nodoVista    `json:"raiz"`
+	// Icono es el drawable o mipmap que `<application android:icon>` declara, resuelto contra la
+	// tabla de recursos del APK con la densidad del modelo. Es un dato de la app, no una pantalla
+	// inventada: sobrevive incluso cuando la actividad no tiene layout XML.
+	Icono *recursoImagenVista `json:"icono,omitempty"`
+	Raiz  *nodoVista          `json:"raiz"`
 }
 
 // elementoLeido es un elemento del árbol del AXML con sus atributos ya resueltos a cadenas del
@@ -1252,6 +1269,7 @@ func modeloVistaDeAPKConOpciones(datos []byte, o opcionesPreview) (*modeloVista,
 	etiquetaApp := etiquetaDeLaApp(arbolManifiesto, ctxManifiesto)
 	coloresTema := ctxManifiesto.coloresDelTema(
 		temaDelManifiesto(arbolManifiesto, nombreActividad, modelo.Paquete, ctxManifiesto))
+	modelo.Icono = iconoDelManifiesto(arbolManifiesto, ctxManifiesto, zr)
 
 	// Fase 2: la actividad se ejecuta antes de elegir el layout, porque el `setContentView` dice cuál
 	// es. La actividad puede vivir en cualquier `classesN.dex`, así que se carga el conjunto completo.
@@ -1332,6 +1350,9 @@ func modeloVistaDeAPKConOpciones(datos []byte, o opcionesPreview) (*modeloVista,
 	// Los `<include>` se pliegan antes de medir: el modelo y el contador de nodos deben ver la
 	// jerarquía real del APK, no un hueco con el nombre de la etiqueta.
 	raiz = expandeIncludes(raiz, zr, tabla, map[uint32]bool{})
+	// los drawables que la app puso en código se anotan antes de decodificar: el tamaño del PNG es
+	// el contenido del ImageView y tiene que estar listo para medir
+	anotaRecursos(raiz, modelo.Ejecucion)
 	// las imágenes se decodifican antes de medir: el tamaño del PNG es el contenido del ImageView
 	cargaImagenes(raiz, zr, tabla)
 	coloca(raiz, 0, 0, dpPantallaAncho, dpPantallaAlto)
@@ -1590,6 +1611,31 @@ func anotaEstados(n *nodoVista, ejecucion *resultadoEjecucion) {
 	}
 }
 
+// anotaRecursos copia al árbol el drawable que la app puso con `setImageResource` sobre una vista
+// con id. El match es por id de recurso, como el de los textos, las marcas y la visibilidad. Solo
+// escribe cuando hubo llamada: lo que declaró el `android:src` del layout se conserva si la app no
+// tocó la vista. El id se guarda también como `srcRef` para que `cargaImagenes` traiga los píxeles
+// reales del APK en vez de dejar el marcador del pintor.
+func anotaRecursos(n *nodoVista, ejecucion *resultadoEjecucion) {
+	if n == nil || ejecucion == nil {
+		return
+	}
+	for _, r := range ejecucion.Recursos {
+		if r.IDRef == "" || r.IDRef != n.IDRef {
+			continue
+		}
+		id, err := strconv.ParseUint(strings.TrimPrefix(strings.ToLower(r.Recurso), "0x"), 16, 32)
+		if err != nil {
+			continue
+		}
+		n.Recurso = r.Recurso
+		n.srcRef = uint32(id)
+	}
+	for _, h := range n.Hijos {
+		anotaRecursos(h, ejecucion)
+	}
+}
+
 // anotaOyentes marca en el árbol las vistas que responden a un clic. El emparejamiento es por id de
 // recurso: es lo que comparten el layout y el `findViewById` del `OnClickListener`.
 func anotaOyentes(n *nodoVista, ejecucion *resultadoEjecucion) {
@@ -1676,8 +1722,11 @@ func expandeListas(raiz *nodoVista, ejecucion *resultadoEjecucion, tabla *tablaR
 				if !visibilidadMedidaDeVista(hijo, ejecucion.maquina) {
 					continue
 				}
-				filas = append(filas, nodoDeFila(filaPintada{Tipo: claseCorta(hijo.clase),
-					Texto: textoDeFilaCodigo(hijo)}, tabla, zr))
+				fila := filaPintada{Tipo: claseCorta(hijo.clase), Texto: textoDeFilaCodigo(hijo)}
+				// el drawable lo puso la app con `setImageResource` dentro de esta fila: se busca
+				// por identidad, como en las filas del adaptador, para no deducirlo del texto.
+				fila.RecursoID = drawableDeVista(ejecucion.maquina, hijo)
+				filas = append(filas, nodoDeFila(fila, tabla, zr))
 			}
 			n.Hijos = filas
 			if n.orientacion == "" {
@@ -1855,28 +1904,39 @@ func recursoDeFila(nombre string, tabla *tablaRecursos) string {
 // ese getView escribió en sus vistas con id. Sin layout (una vista creada en código) el nodo es la
 // vista tal cual: su tipo, su texto y el drawable que le corresponde por la extensión del nombre.
 func nodoDeFila(fila filaPintada, tabla *tablaRecursos, zr *zip.Reader) *nodoVista {
+	var n *nodoVista
 	if fila.LayoutID != 0 && tabla != nil && zr != nil {
 		if ruta, err := rutaDeLayoutPorId(tabla, fila.LayoutID); err == nil {
 			if datos, err := entradaDeZip(zr, ruta); err == nil {
 				if axml, err := leeAXML(datos); err == nil {
 					ctx := &contextoVista{axml: axml, tabla: tabla}
 					if arbol, err := ctx.arbol(); err == nil {
-						if n := ctx.nodoDe(arbol); n != nil {
+						n = ctx.nodoDe(arbol)
+						if n != nil {
 							// en una lista, una fila ocupa el ancho del padre y solo pide el alto
 							// que necesita: sin medidas declaradas, es lo que haría el ListView
 							if n.declAncho == medidaWrap {
 								n.declAncho = medidaMatch
 							}
 							aplicaTextosDeFila(n, fila.Textos)
-							return n
 						}
 					}
 				}
 			}
 		}
 	}
-	return &nodoVista{Tipo: fila.Tipo, Texto: fila.Texto, Recurso: recursoDeFila(fila.Texto, tabla),
-		Visible: true, declAncho: medidaMatch, declAlto: medidaWrap, layoutGravity: -1}
+	if n == nil {
+		n = &nodoVista{Tipo: fila.Tipo, Texto: fila.Texto, Recurso: recursoDeFila(fila.Texto, tabla),
+			Visible: true, declAncho: medidaMatch, declAlto: medidaWrap, layoutGravity: -1}
+	}
+	// El id que la app puso con `setImageResource` manda sobre la deducción por extensión: es lo
+	// que pidió el framework y lo que el resources.arsc del APK puede resolver sin inventar nada.
+	if fila.RecursoID != 0 {
+		n.Recurso = fmt.Sprintf("%#08x", fila.RecursoID)
+		n.srcRef = fila.RecursoID
+	}
+	cargaImagenes(n, zr, tabla)
+	return n
 }
 
 // aplicaTextosDeFila copia a cada nodo el texto que el getView escribió en la vista de su id. Es el
@@ -2264,6 +2324,39 @@ func etiquetaDeLaApp(arbol *elementoLeido, ctx *contextoVista) string {
 		return ""
 	}
 	return ctx.textoDeEtiqueta(v)
+}
+
+// iconoDelManifiesto resuelve `android:icon` de `<application>` contra el resources.arsc del APK.
+// El id se lee del valor compilado, la variante se elige por densidad y los píxeles se decodifican
+// del zip. Sin manifiesto, sin referencia o sin entrada real no se publica nada: no se dibuja un
+// icono inventado para rellenar la ficha.
+func iconoDelManifiesto(arbol *elementoLeido, ctx *contextoVista, zr *zip.Reader) *recursoImagenVista {
+	if arbol == nil || ctx == nil || ctx.tabla == nil || zr == nil {
+		return nil
+	}
+	app := arbol.hijo("application")
+	if app == nil {
+		return nil
+	}
+	v, ok := app.atributo(uriDeRecursos, "icon")
+	if !ok || v.tipo != tipoReferencia {
+		return nil
+	}
+	id := v.datos
+	bl, _, encontrada := entradaDeIdPorDensidad(ctx.tabla, id, dpiPantalla)
+	if !encontrada || (bl.nombre != "drawable" && bl.nombre != "mipmap") {
+		return nil
+	}
+	img, _, _ := imagenDeRecurso(zr, ctx.tabla, id)
+	if img == nil {
+		return nil
+	}
+	salida := &recursoImagenVista{Recurso: fmt.Sprintf("%#08x", id),
+		Densidad: densidadDeBloque(bl, ""), Imagen: img}
+	if tipo, clave, hayNombre := ctx.tabla.nombreDeId(id); hayNombre {
+		salida.Nombre = tipo + "/" + clave
+	}
+	return salida
 }
 
 // raizSinLayout es el marco que se publica cuando la actividad no tiene layout XML: lleva la
@@ -3127,6 +3220,15 @@ func cargaImagenes(n *nodoVista, zr *zip.Reader, tabla *tablaRecursos) {
 			n.Imagen = img
 			n.imagenAncho, n.imagenAlto = ancho, alto
 		}
+	} else if n.Recurso != "" {
+		// un `setImageResource` o una fila del adaptador traen el id en hexadecimal y no un
+		// `android:src` del AXML. Se resuelve igual contra el APK para no dejar el marcador.
+		if id, err := strconv.ParseUint(strings.TrimPrefix(strings.ToLower(n.Recurso), "0x"), 16, 32); err == nil {
+			if img, ancho, alto := imagenDeRecurso(zr, tabla, uint32(id)); img != nil {
+				n.Imagen = img
+				n.imagenAncho, n.imagenAlto = ancho, alto
+			}
+		}
 	}
 	// un `android:background="@drawable/x"` XML: `<shape>` con `<solid android:color>` se publica
 	// como el color de relleno. Es lo que el preview puede dibujar de un drawable XML; un
@@ -3147,7 +3249,7 @@ func imagenDeRecurso(zr *zip.Reader, tabla *tablaRecursos, id uint32) (*imagenVi
 	if tabla == nil {
 		return nil, 0, 0
 	}
-	bl, e, ok := tabla.entradaDeId(id)
+	bl, e, ok := entradaDeIdPorDensidad(tabla, id, dpiPantalla)
 	if !ok || e.ausente || e.compleja || e.valor.tipo != tipoCadena {
 		return nil, 0, 0
 	}
@@ -3172,6 +3274,9 @@ func imagenDeRecurso(zr *zip.Reader, tabla *tablaRecursos, id uint32) (*imagenVi
 		return nil, 0, 0
 	}
 	img := &imagenVista{Ancho: ancho, Alto: alto}
+	if tipo, clave, hayNombre := tabla.nombreDeId(id); hayNombre {
+		img.Nombre = tipo + "/" + clave
+	}
 	volcados := 0
 	for y := limites.Min.Y; y < limites.Max.Y && volcados < pixelesDeImagenMaximos; y++ {
 		for x := limites.Min.X; x < limites.Max.X && volcados < pixelesDeImagenMaximos; x++ {
@@ -3181,8 +3286,9 @@ func imagenDeRecurso(zr *zip.Reader, tabla *tablaRecursos, id uint32) (*imagenVi
 		}
 	}
 	img.Recortada = volcados < ancho*alto
-	// el tamaño intrínseco se lleva a dp con la densidad del modelo y la del calificador de la ruta
-	densidad := densidadDeRuta(ruta)
+	// el tamaño intrínseco se lleva a dp con la densidad del modelo y la del bloque elegido. En los
+	// APK ofuscados la ruta no lleva calificador (`res/yE.png`): la densidad está en el config.
+	densidad := densidadDeBloque(bl, ruta)
 	anchoDp := int(math.Round(float64(ancho) * dpiPantalla / float64(densidad)))
 	altoDp := int(math.Round(float64(alto) * dpiPantalla / float64(densidad)))
 	if anchoDp < 1 {
@@ -3203,7 +3309,7 @@ func fondoDeDrawableXML(zr *zip.Reader, tabla *tablaRecursos, id uint32) string 
 	if tabla == nil {
 		return ""
 	}
-	bl, e, ok := tabla.entradaDeId(id)
+	bl, e, ok := entradaDeIdPorDensidad(tabla, id, dpiPantalla)
 	if !ok || e.ausente || e.compleja || e.valor.tipo != tipoCadena {
 		return ""
 	}
@@ -3247,6 +3353,83 @@ func fondoDeDrawableXML(zr *zip.Reader, tabla *tablaRecursos, id uint32) string 
 		return ""
 	}
 	return andar(arbol)
+}
+
+// densidadDeConfig lee el campo `density` del ResTable_config de 64 bytes (offset 14, dos bytes en
+// little endian). Cero es la configuración base, que Android trata como mdpi; 0xffff es nodpi o
+// anydpi, que no escalan. En los APK ofuscados la ruta del zip no lleva calificador y esta es la
+// única forma de saber con qué densidad se publicó el drawable.
+func densidadDeConfig(config []byte) int {
+	if len(config) < 16 {
+		return 0
+	}
+	return int(config[14]) | int(config[15])<<8
+}
+
+// bloquePorDensidad elige el bloque de un tipo que mejor cuadra con los dpi del modelo. Prefiere la
+// coincidencia exacta; si no la hay, toma la densidad superior más cercana (Android reduce un
+// drawable más denso) y, si no hay ninguna superior, la inferior más cercana. Los bloques
+// nodpi/anydpi quedan de reserva: son los que no escalan, no la variante de este teléfono.
+func bloquePorDensidad(tabla *tablaRecursos, tipo byte, dpi int) *bloqueTipo {
+	var superior, inferior, anydpi *bloqueTipo
+	distSuperior, distInferior := int(^uint(0)>>1), int(^uint(0)>>1)
+	for i := range tabla.bloques {
+		bl := &tabla.bloques[i]
+		if bl.id != tipo {
+			continue
+		}
+		d := densidadDeConfig(bl.config)
+		if d == 0xffff {
+			if anydpi == nil {
+				anydpi = bl
+			}
+			continue
+		}
+		if d == 0 {
+			d = 160
+		}
+		if d >= dpi {
+			if d-dpi < distSuperior {
+				superior, distSuperior = bl, d-dpi
+			}
+		} else if dpi-d < distInferior {
+			inferior, distInferior = bl, dpi-d
+		}
+	}
+	if superior != nil {
+		return superior
+	}
+	if inferior != nil {
+		return inferior
+	}
+	return anydpi
+}
+
+// entradaDeIdPorDensidad resuelve un id de drawable/mipmap contra el bloque que corresponde a la
+// densidad del modelo, en vez de quedarse con el primero que devuelve la tabla. Un mismo id existe
+// en varios bloques y el que elija decide qué PNG se decodifica y a qué tamaño se escala.
+func entradaDeIdPorDensidad(tabla *tablaRecursos, id uint32, dpi int) (bloqueTipo, entradaRecurso, bool) {
+	if tabla == nil || id>>24 != tabla.idPaquete&0xff {
+		return bloqueTipo{}, entradaRecurso{}, false
+	}
+	bl := bloquePorDensidad(tabla, byte((id>>16)&0xff), dpi)
+	if bl == nil {
+		return bloqueTipo{}, entradaRecurso{}, false
+	}
+	indice := int(id & 0xffff)
+	if indice < 0 || indice >= len(bl.entradas) {
+		return bloqueTipo{}, entradaRecurso{}, false
+	}
+	return *bl, bl.entradas[indice], true
+}
+
+// densidadDeBloque prefiere la densidad declarada en el config; cuando es base o nodpi/anydpi cae al
+// calificador de la ruta, que es lo que los APK sin ofuscar escriben (`drawable-xhdpi/x.png`).
+func densidadDeBloque(bl bloqueTipo, ruta string) int {
+	if d := densidadDeConfig(bl.config); d != 0 && d != 0xffff {
+		return d
+	}
+	return densidadDeRuta(ruta)
 }
 
 // densidadDeRuta lee el calificador de densidad de `res/drawable-xhdpi/x.png`; sin calificador (o

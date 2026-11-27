@@ -318,6 +318,7 @@ func (s *sesionPreview) actualizaRes() {
 	res.Oyentes = m.oyentesDeVista()
 	res.Marcas = m.marcasDeVista()
 	res.Pistas = m.pistasDeVista()
+	res.Recursos = m.recursosDeVista()
 	res.Pasos = m.pasos
 	res.Interacciones = m.interaccion
 	res.Tareas = m.tareas
@@ -383,7 +384,7 @@ func (s *sesionPreview) modeloConResultado() (*modeloVista, error) {
 		raiz := raizSinLayout(etiquetaDeLaApkEnZip(zr, tabla))
 		coloca(raiz, 0, 0, dpPantallaAncho, dpPantallaAlto)
 		return &modeloVista{Aproximado: true, Paquete: s.paquete,
-			Pantalla: rectVista{Ancho: dpPantallaAncho, Alto: dpPantallaAlto},
+			Pantalla:  rectVista{Ancho: dpPantallaAncho, Alto: dpPantallaAlto},
 			Actividad: actividad, Layout: "", Raiz: raiz, Ejecucion: &copia,
 			Nodos: contarNodos(raiz)}, nil
 	}

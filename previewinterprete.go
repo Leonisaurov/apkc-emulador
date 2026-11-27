@@ -59,6 +59,9 @@ const (
 	// filasMaximas acota las filas que se piden al adaptador de un ListView: una lista de cientos
 	// de elementos no es lo que esta fase pinta, y el recorte se avisa en vez de callarse.
 	filasMaximas = 50
+	// recursosPublicadosMaximos acota los drawables que se publican en `ejecucion.recursos`: una
+	// lista larga no puede convertir el JSON en un volcado de cada fila que pintó la app.
+	recursosPublicadosMaximos = 64
 	// tareasMaximas no es un tope de uso: es la salvaguarda de la cola del reloj lógico ante una
 	// tarea que se reprograma a sí misma sin mover el instante, que encadenaría tareas sin fin. Es
 	// alta a propósito —100000 tareas cubren un `--avanzar` de un día con un tic por segundo— y, si
@@ -138,6 +141,17 @@ type pistaVista struct {
 	Pista string `json:"pista"`
 }
 
+// recursoVista es el drawable que la app puso con `ImageView.setImageResource(I)V` sobre una vista.
+// El id y su nombre salen del resources.arsc del APK: no se elige por el nombre de la app ni por el
+// texto de la fila, sino por lo que la app pidió al framework. IDRef se omite en las vistas creadas
+// en código, que no tienen id con el que emparejarse.
+type recursoVista struct {
+	ID      string `json:"id,omitempty"`
+	IDRef   string `json:"idRef,omitempty"`
+	Recurso string `json:"recurso"`
+	Nombre  string `json:"nombre,omitempty"`
+}
+
 // lineaConsola es una línea de la consola de la app: una llamada a `print`/`println` o a `Log.*`.
 // `secuencia` es el orden de emisión dentro de la ejecución (1, 2, 3…) y es lo único que se puede
 // medir sin reloj: la hora de verdad no es determinista y no se finge.
@@ -199,9 +213,12 @@ type oyenteVista struct {
 // `ListView`, y por eso la medida sale del layout que la app devuelve y no de uno inventado.
 type filaPintada struct {
 	LayoutID uint32
-	Tipo     string
-	Texto    string
-	Textos   map[uint32]string
+	// RecursoID es el drawable que el getView puso con `setImageResource` en la vista devuelta o
+	// en alguna de sus hijas. Cero cuando la app no pidió ninguna imagen.
+	RecursoID uint32
+	Tipo      string
+	Texto     string
+	Textos    map[uint32]string
 }
 
 // listaPintada es una lista del modelo con sus filas ya ejecutadas, en el orden del adaptador.
@@ -245,10 +262,11 @@ type resultadoEjecucion struct {
 	Pulsaciones   []string       `json:"pulsaciones,omitempty"`
 	// Escrituras es el guion de `--escribir` entregado, en orden; Marcas y Pistas son el estado que
 	// dejó en las vistas que lo declaran o lo tocaron, para que el modelo y el render lo enseñen.
-	Escrituras []string     `json:"escrituras,omitempty"`
-	Marcas     []marcaVista `json:"marcas,omitempty"`
-	Pistas     []pistaVista `json:"pistas,omitempty"`
-	Avisos     []string     `json:"avisos,omitempty"`
+	Escrituras []string       `json:"escrituras,omitempty"`
+	Marcas     []marcaVista   `json:"marcas,omitempty"`
+	Pistas     []pistaVista   `json:"pistas,omitempty"`
+	Recursos   []recursoVista `json:"recursos,omitempty"`
+	Avisos     []string       `json:"avisos,omitempty"`
 	// PeticionesRed son las intenciones de red que la app registró. Sin ninguna llamada de red el
 	// campo se omite, para no añadir ruido a los JSON que el banco ya compara.
 	PeticionesRed []intencionRedWisp `json:"peticiones_red,omitempty"`
@@ -681,6 +699,11 @@ type maquinaDalvik struct {
 	tiposVista map[uint32]string
 	marcas     map[uint32]bool
 	pistas     map[uint32]string
+	// recursos guarda el último drawable que la app puso en cada vista con `setImageResource`, por
+	// identidad de objeto. Dos filas del mismo layout son vistas distintas y pueden pedir drawables
+	// distintos: la clave es el puntero, no el id de recurso, para no confundirlas ni perder una
+	// ImageView creada en código, que no tiene id con el que emparejarla.
+	recursos map[*objetoDalvik]uint32
 	// marcasConocidas son las vistas cuyo estado se sabe (lo declaró el layout o alguien las tocó):
 	// las únicas que el resultado publica
 	marcasConocidas map[uint32]bool
@@ -1091,6 +1114,7 @@ func nuevaMaquina(p *programaDalvik, tabla *tablaRecursos) *maquinaDalvik {
 	return &maquinaDalvik{prog: p, tabla: tabla, vistos: map[string]bool{},
 		vistas: map[uint32]*objetoDalvik{}, almacen: nuevoAlmacenPreferencias(),
 		tiposVista: map[uint32]string{}, marcas: map[uint32]bool{}, pistas: map[uint32]string{},
+		recursos:        map[*objetoDalvik]uint32{},
 		marcasConocidas: map[uint32]bool{}, gruposRadio: map[uint32][]uint32{},
 		grupoDe: map[uint32]uint32{}, reloj: &reloj}
 }
@@ -1586,6 +1610,49 @@ func (m *maquinaDalvik) pistasDeVista() []pistaVista {
 	return salida
 }
 
+// recursosDeVista publica los drawables que la app puso con `setImageResource`. La clave del mapa es
+// la vista, no su id: así dos filas con el mismo id pero drawables distintos publican los dos, y una
+// ImageView creada en código, que no tiene id, también cuenta. El orden es determinista (id de vista
+// y drawable), se omiten las entradas repetidas y el tope evita volcar una lista larga en el JSON.
+// El nombre `drawable/x` se lee de la tabla del APK; sin tabla solo viaja el id hexadecimal.
+func (m *maquinaDalvik) recursosDeVista() []recursoVista {
+	type par struct {
+		vista    *objetoDalvik
+		drawable uint32
+	}
+	pares := make([]par, 0, len(m.recursos))
+	for v, d := range m.recursos {
+		pares = append(pares, par{v, d})
+	}
+	sort.Slice(pares, func(i, j int) bool {
+		if pares[i].vista.id != pares[j].vista.id {
+			return pares[i].vista.id < pares[j].vista.id
+		}
+		return pares[i].drawable < pares[j].drawable
+	})
+	salida := make([]recursoVista, 0, len(pares))
+	for _, p := range pares {
+		entrada := recursoVista{Recurso: fmt.Sprintf("%#08x", p.drawable)}
+		if p.vista.id != 0 {
+			entrada.IDRef = fmt.Sprintf("%#08x", p.vista.id)
+			if tipo, clave, ok := m.nombreDeID(p.vista.id); ok {
+				entrada.ID = tipo + "/" + clave
+			}
+		}
+		if tipo, clave, ok := m.nombreDeID(p.drawable); ok {
+			entrada.Nombre = tipo + "/" + clave
+		}
+		if len(salida) > 0 && salida[len(salida)-1] == entrada {
+			continue
+		}
+		if len(salida) >= recursosPublicadosMaximos {
+			break
+		}
+		salida = append(salida, entrada)
+	}
+	return salida
+}
+
 // nombreDeID traduce un id de recurso a su tipo y su clave con la tabla del apk; sin tabla no hay
 // nombre que dar y el resultado se queda con el número.
 func (m *maquinaDalvik) nombreDeID(id uint32) (string, string, bool) {
@@ -2010,6 +2077,7 @@ func ejecutaOnCreateConEventosConRom(dxs []*dexFile, tabla *tablaRecursos, activ
 			res.Avisos = m.avisos
 			res.Marcas = m.marcasDeVista()
 			res.Pistas = m.pistasDeVista()
+			res.Recursos = m.recursosDeVista()
 			res.Ciclo = m.ciclo
 			res.maquina = m
 			return res, m.layoutID, nil
@@ -2246,6 +2314,7 @@ func ejecutaOnCreateConEventosConRom(dxs []*dexFile, tabla *tablaRecursos, activ
 	res.Oyentes = m.oyentesDeVista()
 	res.Marcas = m.marcasDeVista()
 	res.Pistas = m.pistasDeVista()
+	res.Recursos = m.recursosDeVista()
 	for _, x := range todas {
 		res.Pasos += x.pasos
 		res.Interacciones += x.interaccion
@@ -2915,18 +2984,60 @@ func (m *maquinaDalvik) elementoDelAdaptador(adaptador any, posicion int, lista 
 	return nil, fmt.Errorf("%s no tiene getView para la fila %d", claseCorta(obj.clase), posicion)
 }
 
+// drawableDeVista busca por identidad de objeto el drawable que la app puso con `setImageResource`
+// en esta vista o en las que lleva colgadas. El proveedor de una fila puede poner la imagen en una
+// ImageView interior, creada en código y sin id, no en la vista que devolvió getView ni en un hijo
+// con id del layout: por eso se recorren también los `hijosCodigo`. Los ids se visitan en orden para
+// que dos filas con el mismo layout dejen siempre el mismo drawable.
+func drawableDeVista(m *maquinaDalvik, v *objetoDalvik) uint32 {
+	if m == nil || v == nil {
+		return 0
+	}
+	encontrado := m.recursos[v]
+	if len(v.vistas) > 0 {
+		ids := make([]uint32, 0, len(v.vistas))
+		for id := range v.vistas {
+			ids = append(ids, id)
+		}
+		sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
+		for _, id := range ids {
+			if sub := v.vistas[id]; sub != nil {
+				if subID := drawableDeVista(m, sub); subID != 0 {
+					encontrado = subID
+				}
+			}
+		}
+	}
+	for _, h := range v.hijosCodigo {
+		if subID := drawableDeVista(m, h); subID != 0 {
+			encontrado = subID
+		}
+	}
+	return encontrado
+}
+
 // filaPintadaDe traduce la vista que devolvió getView a lo que el modelo necesita: el layout del
 // que salió (si la infló), los textos que escribió en sus vistas con id, o el tipo y el texto de
 // una vista creada en código. La medida la hace el modelo con ese layout, no con una tabla fija.
-func filaPintadaDe(v any) filaPintada {
+// La máquina aporta el drawable que la app puso en la vista o en alguna de sus hijas: se busca por
+// identidad de objeto, no por id de recurso, para que dos filas del mismo layout no compartan imagen.
+func filaPintadaDe(v any, m *maquinaDalvik) filaPintada {
 	obj, ok := v.(*objetoDalvik)
 	if !ok || obj == nil {
 		return filaPintada{Tipo: "View"}
 	}
-	f := filaPintada{LayoutID: obj.layoutID}
+	f := filaPintada{LayoutID: obj.layoutID, RecursoID: drawableDeVista(m, obj)}
 	if len(obj.vistas) > 0 {
 		f.Textos = map[uint32]string{}
-		for id, sub := range obj.vistas {
+		// el orden de un mapa no es el de la fila: se recorren los ids en orden para que los textos
+		// y el drawable dejen siempre el mismo resultado.
+		ids := make([]uint32, 0, len(obj.vistas))
+		for id := range obj.vistas {
+			ids = append(ids, id)
+		}
+		sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
+		for _, id := range ids {
+			sub := obj.vistas[id]
 			if sub != nil && (sub.textoEscrito || sub.texto != "") {
 				f.Textos[id] = sub.texto
 			}
@@ -2982,7 +3093,7 @@ func (m *maquinaDalvik) listasPintadas() []listaPintada {
 				m.avisa("el getView(%d) de la lista %#08x falló: %v", i, lista.id, err)
 				break
 			}
-			l.Filas = append(l.Filas, filaPintadaDe(v))
+			l.Filas = append(l.Filas, filaPintadaDe(v, m))
 		}
 		salida = append(salida, l)
 	}
@@ -7338,6 +7449,22 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 	case "toggle":
 		if len(vals) == 0 && obj != nil && esMarcable() {
 			m.marcaVista(obj, !obj.marcado)
+			return nil, true, nil
+		}
+	case "setImageResource":
+		// El drawable que la app puso en un ImageView: se guarda por identidad de vista y se publica
+		// con su nombre del resources.arsc. No se deduce del texto de la fila ni del paquete de la
+		// app, y dos filas con el mismo id no comparten imagen.
+		if len(vals) == 1 && obj != nil && (es("Landroid/widget/ImageView;") ||
+			strings.HasSuffix(obj.clase, "ImageView;")) {
+			n, err := aInt32(vals[0])
+			if err != nil {
+				return nil, true, err
+			}
+			if m.recursos == nil {
+				m.recursos = map[*objetoDalvik]uint32{}
+			}
+			m.recursos[obj] = uint32(n)
 			return nil, true, nil
 		}
 	case "setHint":

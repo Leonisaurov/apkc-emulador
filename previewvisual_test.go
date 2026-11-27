@@ -20,6 +20,8 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -473,5 +475,119 @@ func TestTemaColoresPropiosDelGestor(t *testing.T) {
 	}
 	if boton := barra.Hijos[0]; boton.Fondo != "#5f5f5f" {
 		t.Errorf("el buttonBackground no llegó al Button: %q", boton.Fondo)
+	}
+}
+
+// apkRealDeFidelidad lee una de las tres APK reales con las que se midió la fidelidad de los iconos.
+// Sin el fichero la prueba se salta en vez de fingir un sustituto: el aserto es sobre esa APK.
+func apkRealDeFidelidad(t *testing.T, nombre string) []byte {
+	t.Helper()
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Skipf("sin directorio de usuario: %v", err)
+	}
+	ruta := filepath.Join(home, "Downloads", nombre)
+	datos, err := os.ReadFile(ruta)
+	if err != nil {
+		t.Skipf("sin la APK real %s: %v", ruta, err)
+	}
+	return datos
+}
+
+// compruebaIconoReal verifica el icono del manifiesto y su imagen decodificada contra el APK: el id,
+// el nombre del resources.arsc, la densidad elegida y el nombre que viaja en los píxeles.
+func compruebaIconoReal(t *testing.T, m *modeloVista, id, nombre string) {
+	t.Helper()
+	if m.Icono == nil {
+		t.Fatal("la app no publica el icono real del manifiesto")
+	}
+	if m.Icono.Recurso != id || m.Icono.Nombre != nombre || m.Icono.Densidad != 160 {
+		t.Errorf("icono: recurso %q, nombre %q, densidad %d; esperados %q, %q, 160",
+			m.Icono.Recurso, m.Icono.Nombre, m.Icono.Densidad, id, nombre)
+	}
+	if m.Icono.Imagen == nil || m.Icono.Imagen.Nombre != nombre {
+		t.Errorf("imagen.nombre del icono: %+v, esperado %q", m.Icono.Imagen, nombre)
+	}
+}
+
+// TestFidelidadIconosGestor comprueba que los ids capturados en ejecución llegan a las dos filas del
+// gestor: antes se deducían por la extensión del texto (`file` → 0x7f020002) y el `setImageResource`
+// real de la segunda fila (0x7f020005, `unknown`) se perdía. El emparejamiento es por identidad de
+// objeto, dentro de la ImageView que el proveedor colgó de cada fila.
+func TestFidelidadIconosGestor(t *testing.T) {
+	apk := apkRealDeFidelidad(t, "com.martinmimigames.simplefileexplorer_20.apk")
+	guion := []eventoUsuario{
+		{Tipo: ordenPulsarTipo, Dato: "id/menu_quick_switch"},
+		{Tipo: ordenPulsarTipo, Dato: "id/drive_list:0"},
+		{Tipo: ordenPulsarTipo, Dato: "id/list:4"},
+	}
+	m, err := modeloVistaDeAPKConOpciones(apk, opcionesPreview{
+		permisos: []string{"android.permission.READ_EXTERNAL_STORAGE"}, guion: guion})
+	if err != nil {
+		t.Fatalf("el preview del gestor falló: %v", err)
+	}
+	compruebaIconoReal(t, m, "0x7f020003", "drawable/folder")
+
+	recursos := m.Ejecucion.Recursos
+	if len(recursos) != 2 {
+		t.Fatalf("los drawables capturados en ejecución son %d, esperados 2: %+v", len(recursos), recursos)
+	}
+	for i, esperado := range [][2]string{{"0x7f020003", "drawable/folder"}, {"0x7f020005", "drawable/unknown"}} {
+		if recursos[i].Recurso != esperado[0] || recursos[i].Nombre != esperado[1] {
+			t.Errorf("recurso %d: %+v, esperado %q/%q", i, recursos[i], esperado[0], esperado[1])
+		}
+	}
+
+	var filas []*nodoVista
+	var recorre func(*nodoVista)
+	recorre = func(n *nodoVista) {
+		if n == nil {
+			return
+		}
+		if n.ID == "id/list" {
+			filas = n.Hijos
+		}
+		for _, h := range n.Hijos {
+			recorre(h)
+		}
+	}
+	recorre(m.Raiz)
+	if len(filas) != 2 {
+		t.Fatalf("el gestor no pinta dos filas: %d", len(filas))
+	}
+	for i, esperado := range [][2]string{{"0x7f020003", "drawable/folder"}, {"0x7f020005", "drawable/unknown"}} {
+		if filas[i].Recurso != esperado[0] {
+			t.Errorf("fila %d: recurso %q, esperado %q (no deducido del texto)", i, filas[i].Recurso, esperado[0])
+		}
+		if filas[i].Imagen == nil || filas[i].Imagen.Nombre != esperado[1] {
+			t.Errorf("fila %d: imagen.nombre %+v, esperado %q", i, filas[i].Imagen, esperado[1])
+		}
+	}
+}
+
+// TestFidelidadIconosTermux y TestFidelidadIconosNewPipe comprueban que el mipmap del manifiesto se
+// resuelve por densidad y se decodifica del APK, y que el mapa por identidad no inventa drawables en
+// apps que no llaman a setImageResource.
+func TestFidelidadIconosTermux(t *testing.T) {
+	apk := apkRealDeFidelidad(t, "termux-app_v0.118.3+github-debug_x86_64.apk")
+	m, err := modeloVistaDeAPKConOpciones(apk, opcionesPreview{})
+	if err != nil {
+		t.Fatalf("el preview de Termux falló: %v", err)
+	}
+	compruebaIconoReal(t, m, "0x7f0d0000", "mipmap/ic_launcher")
+	if len(m.Ejecucion.Recursos) != 0 {
+		t.Errorf("Termux publicó drawables que no pidió: %+v", m.Ejecucion.Recursos)
+	}
+}
+
+func TestFidelidadIconosNewPipe(t *testing.T) {
+	apk := apkRealDeFidelidad(t, "org.schabi.newpipe_1017.apk")
+	m, err := modeloVistaDeAPKConOpciones(apk, opcionesPreview{})
+	if err != nil {
+		t.Fatalf("el preview de NewPipe falló: %v", err)
+	}
+	compruebaIconoReal(t, m, "0x7f100000", "mipmap/ic_launcher")
+	if len(m.Ejecucion.Recursos) != 0 {
+		t.Errorf("NewPipe publicó drawables que no pidió: %+v", m.Ejecucion.Recursos)
 	}
 }
