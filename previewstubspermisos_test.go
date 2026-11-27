@@ -3,11 +3,13 @@ package main
 // Los dos avisos que destaparon las APK de `chatbt` y `lienzo`, medidos sobre el binario 46a9a792:
 // `checkSelfPermission` devolvía el cero de I sin que nadie lo dijera, e `invalidate` el cero de V.
 // Ahora la ROM tiene un solo usuario y deniega por defecto: `checkSelfPermission` devuelve
-// PERMISSION_DENIED (-1) salvo que la sesión conceda el permiso con `--permiso`. Aquí se comprueba
-// ese valor, que `requestPermissions` solo registra la petición sin cambiar nada, y que `invalidate`
-// no deja huella: el modelo dibuja el `onDraw` una sola vez al construir la pantalla, con una
-// instancia nueva, así que programar un redibujado sería inventar un efecto que no se puede medir.
-// La falsificación apaga los stubs y exige que el aviso aparezca por la vía real de `invoca`.
+// PERMISSION_DENIED (-1) salvo que la sesión conceda el permiso con `--permiso`. `requestPermissions`
+// publica la petición en los avisos y entrega el resultado al `onRequestPermissionsResult` de la
+// actividad con ese mismo estado, sin abrir diálogo ni conceder nada por su cuenta. La radio
+// Bluetooth también lee la ROM: sin permiso no se anuncia como encendida. `invalidate` no deja
+// huella: el modelo dibuja el `onDraw` una sola vez al construir la pantalla, con una instancia
+// nueva, así que programar un redibujado sería inventar un efecto que no se puede medir. La
+// falsificación apaga los stubs y exige que el aviso aparezca por la vía real de `invoca`.
 
 import (
 	"strings"
@@ -100,35 +102,221 @@ func TestPermisosCheckSelfPermissionConBandera(t *testing.T) {
 	}
 }
 
-// TestPermisosRequestPermissionsSoloRegistra exige que pedir permisos deje el aviso honesto y no
-// cambie el estado: no hay diálogo del sistema ni concesión real.
-func TestPermisosRequestPermissionsSoloRegistra(t *testing.T) {
-	m, actividad, _ := maquinaDePermisos()
-	pedidos := &arregloDalvik{tipo: "[Ljava/lang/String;", datos: []any{
-		cadenaObjeto("android.permission.READ_EXTERNAL_STORAGE"),
-	}}
+const (
+	permisoConectar = "android.permission.BLUETOOTH_CONNECT"
+	permisoEscanear = "android.permission.BLUETOOTH_SCAN"
+)
+
+// pidePermisos arm a la llamada tal como llega al stub: el arreglo de nombres, el código de petición
+// y la actividad que la hizo.
+func pidePermisos(t *testing.T, m *maquinaDalvik, actividad *objetoDalvik, permisos ...string) {
+	t.Helper()
+	pedidos := &arregloDalvik{tipo: "[Ljava/lang/String;", datos: make([]any, 0, len(permisos))}
+	for _, p := range permisos {
+		pedidos.datos = append(pedidos.datos, cadenaObjeto(p))
+	}
 	codigo := &arregloDalvik{tipo: "[I", datos: []any{int32(7)}}
-	v, ok, err := m.intentaStub([]string{"Lcom/hola/chatbt/MainActivity;"},
-		"requestPermissions", "([Ljava/lang/String;[I)V", []any{pedidos, codigo}, actividad)
+	v, ok, err := m.intentaStub([]string{actividad.clase}, "requestPermissions",
+		"([Ljava/lang/String;[I)V", []any{pedidos, codigo}, actividad)
 	if err != nil || !ok {
 		t.Fatalf("requestPermissions: v=%v ok=%v err=%v", v, ok, err)
 	}
 	if v != nil {
 		t.Errorf("requestPermissions devolvió %v y se esperaba el cero de V", v)
 	}
+}
+
+// compruebaResultados exige los códigos de concesión que Android entrega al callback: cero para
+// concedido y -1 para denegado.
+func compruebaResultados(t *testing.T, p peticionPermisosGuardada, esperados ...int32) {
+	t.Helper()
+	if p.codigo != 7 {
+		t.Errorf("el código de petición es %d y se esperaba 7", p.codigo)
+	}
+	if len(p.resultados) != len(esperados) {
+		t.Fatalf("la petición trae %d resultados y se esperaban %d: %v", len(p.resultados),
+			len(esperados), p.resultados)
+	}
+	for i, esperado := range esperados {
+		if p.resultados[i] != esperado {
+			t.Errorf("resultado %d es %d y se esperaba %d", i, p.resultados[i], esperado)
+		}
+	}
+}
+
+// fuentePermisosBluetooth pide los dos permisos al arrancar y pinta el estado que le entrega el
+// callback. Sin permiso la respuesta es la denegación; con los dos concedidos el adaptador se
+// enciende, no tiene vínculos y el descubrimiento se acepta.
+const fuentePermisosBluetooth = `package com.hola.reloj;
+
+import android.app.*;
+import android.bluetooth.BluetoothAdapter;
+import android.os.*;
+import android.widget.*;
+import java.util.*;
+
+public class Casos extends Activity {
+    TextView total;
+
+    public void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        setContentView(R.layout.main);
+        total = (TextView) findViewById(R.id.total);
+        pintar("sin respuesta");
+        String[] cuales = new String[] { "android.permission.BLUETOOTH_CONNECT", "android.permission.BLUETOOTH_SCAN" };
+        requestPermissions(cuales, 7);
+    }
+
+    public void onRequestPermissionsResult(int codigo, String[] permisos, int[] resultados) {
+        super.onRequestPermissionsResult(codigo, permisos, resultados);
+        if (resultados.length > 0) {
+            if (resultados[0] == 0) {
+                preparar();
+                return;
+            }
+        }
+        pintar("denegado");
+    }
+
+    private void preparar() {
+        BluetoothAdapter adaptador = BluetoothAdapter.getDefaultAdapter();
+        if (adaptador == null) {
+            pintar("sin adaptador");
+            return;
+        }
+        if (adaptador.isEnabled() == false) {
+            pintar("apagado");
+            return;
+        }
+        Set enlazados = adaptador.getBondedDevices();
+        int cuantos = 0;
+        if (enlazados != null) {
+            cuantos = enlazados.size();
+        }
+        String texto = "listo · " + cuantos + " vínculos";
+        if (adaptador.startDiscovery() == true) {
+            texto = texto + " · buscando";
+        }
+        pintar(texto);
+    }
+
+    private void pintar(String texto) {
+        total.setText(texto);
+    }
+}
+`
+
+// TestPermisosYBluetooth cierra F1: la petición se publica y queda pendiente con los resultados de
+// la ROM, el callback de la actividad recibe la concesión o denegación de `--permiso`, y la radio no
+// se dice lista sin permiso. La última parte corre una APK con el recorrido completo, sin inventar
+// consentimiento ni abrir diálogo.
+func TestPermisosYBluetooth(t *testing.T) {
+	// Sin bandera, la petición se anota y sus resultados son PERMISSION_DENIDOS; la ROM sigue igual.
+	m, actividad, _ := maquinaDePermisos()
+	pidePermisos(t, m, actividad, permisoConectar, permisoEscanear)
+	if len(m.peticionesPermisos) != 1 {
+		t.Fatalf("quedaron %d peticiones y se esperaba 1", len(m.peticionesPermisos))
+	}
+	pendiente := m.peticionesPermisos[0]
+	compruebaResultados(t, pendiente, -1, -1)
+	if pendiente.entregada {
+		t.Error("la actividad no declara el callback, pero la petición se marcó como entregada")
+	}
+	if len(pendiente.permisos) != 2 || pendiente.permisos[1] != permisoEscanear {
+		t.Errorf("el rastro no nombra los permisos pedidos: %+v", pendiente.permisos)
+	}
 	avisos := strings.Join(m.avisos, "\n")
-	if !strings.Contains(avisos, "el emulador registra la petición y devuelve la denegación por defecto del modelo") {
-		t.Errorf("requestPermissions no dejó el aviso del modelo: %v", m.avisos)
+	for _, esperado := range []string{"permisos-peticion", permisoConectar, permisoEscanear,
+		"sin diálogo del sistema"} {
+		if !strings.Contains(avisos, esperado) {
+			t.Errorf("el aviso no contiene %q: %s", esperado, avisos)
+		}
 	}
-	if !strings.Contains(avisos, "no hay diálogo del sistema ni cambio de permisos reales") {
-		t.Errorf("el aviso no dice que no hay diálogo del sistema: %v", m.avisos)
+	if m.romActiva().concedido(permisoConectar) {
+		t.Error("requestPermissions concedió el permiso sin bandera")
 	}
-	if !strings.Contains(avisos, "android.permission.READ_EXTERNAL_STORAGE") {
-		t.Errorf("el aviso no nombra el permiso pedido: %v", m.avisos)
+
+	// Con `--permiso` los resultados son PERMISSION_GRANTED, pero la concesión ya estaba en la ROM:
+	// la llamada no la inventa ni la amplía a otros permisos.
+	concedida, actividadCon, _ := maquinaDePermisos()
+	rom, err := cargaRom("", []string{permisoConectar, permisoEscanear}, "")
+	if err != nil {
+		t.Fatalf("cargar la ROM con Bluetooth concedido: %v", err)
 	}
-	if m.romActiva().concedido("android.permission.READ_EXTERNAL_STORAGE") {
-		t.Error("requestPermissions concedió el permiso: el modelo no puede cambiar permisos reales")
+	concedida.rom = rom
+	pidePermisos(t, concedida, actividadCon, permisoConectar, permisoEscanear)
+	compruebaResultados(t, concedida.peticionesPermisos[0], 0, 0)
+	if rom.concedido("android.permission.READ_EXTERNAL_STORAGE") {
+		t.Error("requestPermissions concedió un permiso que nadie pidió")
 	}
+
+	// El adaptador nace apagado sin permiso; con CONNECT se enciende y sus vínculos son cero. El
+	// descubrimiento exige además SCAN.
+	radio, _, _ := maquinaDePermisos()
+	v, ok, err := radio.intentaStub([]string{"Landroid/bluetooth/BluetoothAdapter;"},
+		"getDefaultAdapter", "()Landroid/bluetooth/BluetoothAdapter;", nil, nil)
+	if err != nil || !ok {
+		t.Fatalf("getDefaultAdapter sin permiso: v=%v ok=%v err=%v", v, ok, err)
+	}
+	adaptador, esObjeto := v.(*objetoDalvik)
+	if !esObjeto || adaptador.bluetoothActivo {
+		t.Errorf("el adaptador sin permiso no es un objeto apagado: %v", v)
+	}
+	radio.rom = rom
+	v, _, _ = radio.intentaStub([]string{"Landroid/bluetooth/BluetoothAdapter;"},
+		"getDefaultAdapter", "()Landroid/bluetooth/BluetoothAdapter;", nil, nil)
+	adaptador, esObjeto = v.(*objetoDalvik)
+	if !esObjeto || !adaptador.bluetoothActivo {
+		t.Errorf("el adaptador con permiso no está encendido: %v", v)
+	}
+	v, _, _ = radio.intentaStub([]string{"Landroid/bluetooth/BluetoothAdapter;"},
+		"getBondedDevices", "()Ljava/util/Set;", nil, adaptador)
+	vinculos, esConjunto := v.(*objetoDalvik)
+	if !esConjunto || len(vinculos.conjunto) != 0 {
+		t.Errorf("los vínculos no son un conjunto vacío: %v", v)
+	}
+	v, _, _ = radio.intentaStub([]string{"Landroid/bluetooth/BluetoothAdapter;"},
+		"startDiscovery", "()Z", nil, adaptador)
+	if v != int32(1) {
+		t.Errorf("startDiscovery con SCAN devolvió %v y se esperaba verdadero", v)
+	}
+	soloConnect, err := cargaRom("", []string{permisoConectar}, "")
+	if err != nil {
+		t.Fatalf("cargar la ROM sin SCAN: %v", err)
+	}
+	radio.rom = soloConnect
+	v, _, _ = radio.intentaStub([]string{"Landroid/bluetooth/BluetoothAdapter;"},
+		"startDiscovery", "()Z", nil, adaptador)
+	if v != int32(0) {
+		t.Errorf("startDiscovery sin SCAN devolvió %v y se esperaba falso", v)
+	}
+
+	// La APK entera comprueba que el texto final solo puede venir del callback: sin bandera queda
+	// la denegación; con las dos banderas, «listo · 0 vínculos · buscando».
+	apk := apkConFuentes(t, fuenteJava{nombre: "Casos.java", contenido: fuentePermisosBluetooth})
+	denegada, err := modeloVistaDeAPKConOpciones(apk, opcionesPreview{})
+	if err != nil {
+		t.Fatalf("la APK sin permiso no se ejecuta: %v", err)
+	}
+	if got := textoDeNodo(t, denegada, idTotal); got != "denegado" {
+		t.Errorf("sin permiso se pintó %q y se esperaba «denegado»; avisos %v", got,
+			denegada.Ejecucion.Avisos)
+	}
+	if avisos := strings.Join(denegada.Ejecucion.Avisos, "\n"); !strings.Contains(avisos,
+		"permisos-peticion") || !strings.Contains(avisos, permisoEscanear) {
+		t.Errorf("la ejecución sin permiso no publicó la petición: %v", denegada.Ejecucion.Avisos)
+	}
+	sinAvisoDeStub(t, denegada)
+	concedidaVista, err := modeloVistaDeAPKConOpciones(apk, opcionesPreview{permisos: []string{
+		permisoConectar, permisoEscanear}})
+	if err != nil {
+		t.Fatalf("la APK con permiso no se ejecuta: %v", err)
+	}
+	if got := textoDeNodo(t, concedidaVista, idTotal); got != "listo · 0 vínculos · buscando" {
+		t.Errorf("con permiso se pintó %q y se esperaba «listo · 0 vínculos · buscando»; avisos %v",
+			got, concedidaVista.Ejecucion.Avisos)
+	}
+	sinAvisoDeStub(t, concedidaVista)
 }
 
 // TestStubInvalidateSinHuella exige que `invalidate` se acepte sin captura, sin contador y sin

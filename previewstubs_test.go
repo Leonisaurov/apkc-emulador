@@ -4,8 +4,9 @@ package main
 // monotónico y la cancelación de tareas de un Handler.
 //
 // Las cuatro APIs se emulan con estado por instancia y reloj lógico, sin red ni dispositivo: el
-// ArrayList guarda sus elementos, el adaptador de Bluetooth se modela encendido y con cero equipos
-// vinculados, `SystemClock.elapsedRealtime` lee el reloj de la vista previa y `removeCallbacks`
+// ArrayList guarda sus elementos, el adaptador de Bluetooth se enciende solo con el permiso de la
+// sesión y no tiene equipos vinculados, `SystemClock.elapsedRealtime` lee el reloj de la vista
+// previa y `removeCallbacks`
 // retira de la cola las tareas del mismo Runnable. Cada prueba comprueba que la llamada NO cae en
 // el aviso de «no está en el dex ni en los stubs» y que dos ejecuciones del mismo guion dan el
 // mismo JSON.
@@ -120,11 +121,21 @@ func TestHilosElGuardianSigueCortandoAntesDelStub(t *testing.T) {
 // no pueden depender de nada de fuera del guion.
 func mismaEjecucion(t *testing.T, apk []byte, eventos []eventoUsuario) {
 	t.Helper()
-	primera, err := modeloVistaDeAPKConEventos(apk, "", true, eventos)
+	mismaEjecucionCon(t, apk, eventos, opcionesPreview{})
+}
+
+// mismaEjecucionCon es la misma comprobación con las opciones de la sesión, para las pruebas que
+// conceden permisos con `--permiso`.
+func mismaEjecucionCon(t *testing.T, apk []byte, eventos []eventoUsuario, o opcionesPreview) {
+	t.Helper()
+	o.layout = ""
+	o.sinEjecutar = false
+	o.guion = eventos
+	primera, err := modeloVistaDeAPKConOpciones(apk, o)
 	if err != nil {
 		t.Fatalf("la primera ejecución falló: %v", err)
 	}
-	segunda, err := modeloVistaDeAPKConEventos(apk, "", true, eventos)
+	segunda, err := modeloVistaDeAPKConOpciones(apk, o)
 	if err != nil {
 		t.Fatalf("la segunda ejecución falló: %v", err)
 	}
@@ -282,11 +293,13 @@ public class Casos extends Activity {
 }
 `
 
-// TestElAdaptadorDeBluetoothModelaSuEstado: `getDefaultAdapter` no es nulo, `isEnabled` dice que sí,
-// `getBondedDevices` rinde un conjunto vacío y `startDiscovery` devuelve true sin abrir nada.
+// TestElAdaptadorDeBluetoothModelaSuEstado: con los permisos concedidos `getDefaultAdapter` no es
+// nulo, `isEnabled` dice que sí, `getBondedDevices` rinde un conjunto vacío y `startDiscovery`
+// devuelve true sin abrir nada. Sin permiso el adaptador nace apagado, como exige la ROM.
 func TestPreviewElAdaptadorDeBluetoothModelaSuEstado(t *testing.T) {
 	apk := apkConFuentes(t, fuenteJava{nombre: "Casos.java", contenido: fuenteBluetooth})
-	m, err := modeloVistaDeAPKConEventos(apk, "", true, nil)
+	opciones := opcionesPreview{permisos: []string{permisoConectar, permisoEscanear}}
+	m, err := modeloVistaDeAPKConOpciones(apk, opciones)
 	if err != nil {
 		t.Fatalf("el apk no se ejecuta: %v", err)
 	}
@@ -295,7 +308,17 @@ func TestPreviewElAdaptadorDeBluetoothModelaSuEstado(t *testing.T) {
 			"avisos %v", got, m.Ejecucion.Avisos)
 	}
 	sinAvisoDeStub(t, m)
-	mismaEjecucion(t, apk, nil)
+	mismaEjecucionCon(t, apk, nil, opciones)
+
+	sinPermiso, err := modeloVistaDeAPKConOpciones(apk, opcionesPreview{})
+	if err != nil {
+		t.Fatalf("el apk sin permisos no se ejecuta: %v", err)
+	}
+	if got := textoDeNodo(t, sinPermiso, idTotal); got != "apagado" {
+		t.Errorf("sin permiso se pintó %q y se esperaba «apagado»; avisos %v", got,
+			sinPermiso.Ejecucion.Avisos)
+	}
+	sinAvisoDeStub(t, sinPermiso)
 }
 
 // fuenteCancela postea el mismo Runnable dos veces y lo retira con `removeCallbacks`: el primer
@@ -552,7 +575,8 @@ func TestPreviewRechazaBluetoothSinRadio(t *testing.T) {
 
 	// y las dos que android-34 deja invocar sobre el adaptador, dentro de una app de verdad
 	apk := apkConFuentes(t, fuenteJava{nombre: "Casos.java", contenido: fuenteBluetoothSinRadio})
-	vista, err := modeloVistaDeAPKConEventos(apk, "", true, nil)
+	opciones := opcionesPreview{permisos: []string{permisoConectar}}
+	vista, err := modeloVistaDeAPKConOpciones(apk, opciones)
 	if err != nil {
 		t.Fatalf("el apk no se ejecuta: %v", err)
 	}
@@ -564,7 +588,7 @@ func TestPreviewRechazaBluetoothSinRadio(t *testing.T) {
 		t.Errorf("la app no recibió el motivo de la frontera: %v", vista.Ejecucion.Avisos)
 	}
 	sinAvisoDeStub(t, vista)
-	mismaEjecucion(t, apk, nil)
+	mismaEjecucionCon(t, apk, nil, opciones)
 }
 
 // fuenteListaFueraDeRango pide el índice 9 de una lista de dos dentro de un try: la excepción que
@@ -992,8 +1016,7 @@ func TestBindServiceNoAtiendeReceptorNulo(t *testing.T) {
 	}
 	if v, ok, err := m.intentaStub([]string{"Landroid/content/ServiceConnection;"},
 		"onServiceConnected", "(Landroid/content/ComponentName;Landroid/os/IBinder;)V",
-		[]any{objDe("Landroid/content/ComponentName;"), objDe("Landroid/os/IBinder;")}, nil);
-		ok || err != nil || v != nil {
+		[]any{objDe("Landroid/content/ComponentName;"), objDe("Landroid/os/IBinder;")}, nil); ok || err != nil || v != nil {
 		t.Errorf("onServiceConnected sobre un receptor nulo: v=%v ok=%v err=%v", v, ok, err)
 	}
 }

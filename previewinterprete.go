@@ -492,8 +492,9 @@ type objetoDalvik struct {
 	// instancia y no se lee del disco, porque la vista previa no abre ficheros de la app. Se distingue
 	// de «sin propiedades» por no ser nulo: `clear` lo deja vacío, no nulo.
 	propiedades map[string]string
-	// bluetoothActivo es el estado del adaptador de `getDefaultAdapter`: se modela encendido para
-	// que la UI de la app pueda recorrer su camino completo sin un dispositivo.
+	// bluetoothActivo es el estado del adaptador de `getDefaultAdapter`. Lo fija la sesión: sin
+	// BLUETOOTH_CONNECT concedido el adaptador está apagado, para que la app no anuncie una radio
+	// encendida que la vista previa no tiene.
 	bluetoothActivo bool
 	// lo que un `Paint` lleva para el dibujo de una vista propia: color, grosor y tamaño del texto.
 	// Se guarda en el objeto del framework porque un onDraw puede tener varios Paint a la vez.
@@ -789,13 +790,16 @@ func (m *maquinaDalvik) composerSintetico() *objetoDalvik {
 
 // maquinaDalvik es el estado de una ejecución.
 type maquinaDalvik struct {
-	prog        *programaDalvik
-	tabla       *tablaRecursos
-	pasos       int
-	capturas    []capturaTexto
+	prog     *programaDalvik
+	tabla    *tablaRecursos
+	pasos    int
+	capturas []capturaTexto
 	consola  []lineaConsola
 	avisos   []string
-	vistos   map[string]bool
+	// peticionesPermisos son las peticiones de permisos que la app hizo en esta ejecución, en orden.
+	// Cada una se anota al pedirse y se marca como entregada cuando su callback termina.
+	peticionesPermisos []peticionPermisosGuardada
+	vistos             map[string]bool
 	// peticionesRed es el registro de intenciones de esta ejecución. Se publica al final y no abre
 	// nada: es la frontera entre «la app pidió esto» y «la página decidió entregarlo».
 	peticionesRed []intencionRedWisp
@@ -1007,6 +1011,16 @@ func (a *almacenPreferencias) volcado() map[string]map[string]any {
 	return salida
 }
 
+// peticionPermisosGuardada es el rastro de un `requestPermissions` que la app hizo. La petición
+// queda pendiente desde que se registra y se entrega al callback de la actividad con los resultados
+// que ya tiene la ROM: solo `--permiso` concede, la llamada nunca cambia el consentimiento.
+type peticionPermisosGuardada struct {
+	codigo     int32
+	permisos   []string
+	resultados []int32
+	entregada  bool
+}
+
 // oyenteItemRegistrado es un `AdapterView.OnItemClickListener` sobre una lista: el clic llega con
 // la posición de la fila, que es lo que el `OnClickListener` de una vista no puede dar.
 type oyenteItemRegistrado struct {
@@ -1026,6 +1040,55 @@ func (m *maquinaDalvik) romActiva() *romDalvik {
 		}
 	}
 	return m.rom
+}
+
+// bluetoothConectado es la única fuente del estado de la radio: la ROM de la sesión. El permiso
+// heredado de versiones anteriores a Android 12 también habilita las APIs clásicas; sin ninguno de
+// los dos, la vista previa no finge un adaptador encendido.
+func (m *maquinaDalvik) bluetoothConectado() bool {
+	rom := m.romActiva()
+	return rom.concedido("android.permission.BLUETOOTH_CONNECT") ||
+		rom.concedido("android.permission.BLUETOOTH")
+}
+
+// entregaPermisosRespuesta llama al `onRequestPermissionsResult` que la actividad declare en el dex
+// con los permisos pedidos y los resultados ya resueltos. No hay diálogo ni hilo que espere: la
+// respuesta se entrega en el mismo recorrido de `requestPermissions`, con el estado que la sesión
+// traía. Si la actividad no implementa el callback, la petición queda registrada pero sin entregar.
+func (m *maquinaDalvik) entregaPermisosRespuesta(actividad *objetoDalvik, codigo int32,
+	pedidos []string, resultados []int32) {
+	if len(m.peticionesPermisos) == 0 {
+		return
+	}
+	pendiente := &m.peticionesPermisos[len(m.peticionesPermisos)-1]
+	if m.prog == nil || actividad == nil {
+		m.avisa("permisos-respuesta: no hay actividad con la que entregar onRequestPermissionsResult")
+		return
+	}
+	met := m.buscaMetodo(actividad.clase, "onRequestPermissionsResult", "(I[Ljava/lang/String;[I)V")
+	if met == nil {
+		m.avisa("permisos-respuesta: %s no declara onRequestPermissionsResult", claseCorta(actividad.clase))
+		return
+	}
+	nombres := &arregloDalvik{tipo: "[Ljava/lang/String;", datos: make([]any, 0, len(pedidos))}
+	for _, p := range pedidos {
+		nombres.datos = append(nombres.datos, cadenaObjeto(p))
+	}
+	valores := &arregloDalvik{tipo: "[I", datos: make([]any, 0, len(resultados))}
+	for _, r := range resultados {
+		valores.datos = append(valores.datos, r)
+	}
+	// El callback corre como cualquier otro método del dex: su `super` lo atiende el stub inerte
+	// de Activity y su cuerpo decide qué pinta la app con la concesión o denegación recibida.
+	_, err := m.ejecutaCuerpo(actividad.clase, met,
+		[]any{actividad, codigo, nombres, valores},
+		[]string{actividad.clase, "I", "[Ljava/lang/String;", "[I"})
+	if err != nil {
+		m.avisa("permisos-respuesta: onRequestPermissionsResult de %s falló: %v",
+			claseCorta(actividad.clase), err)
+		return
+	}
+	pendiente.entregada = true
 }
 
 // rutaDeFichero lee la ruta sembrada en el constructor de java.io.File. Está vacía solo si nadie
@@ -8703,18 +8766,39 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			return int32(-1), true, nil
 		}
 	case "requestPermissions":
-		// El emulador registra la petición y devuelve la denegación por defecto del modelo; no hay
-		// diálogo del sistema ni cambio de permisos reales. La petición se anota en `Avisos` y no
-		// crea un campo JSON nuevo.
-		if len(vals) >= 1 && obj != nil && esContexto() {
+		// La petición se publica en los avisos y queda registrada como pendiente. No hay diálogo del
+		// sistema, pero sí hay respuesta: se llama al `onRequestPermissionsResult` de la actividad
+		// con lo que la ROM ya concedió. La llamada nunca concede nada por sí misma.
+		if len(vals) >= 2 && obj != nil && esContexto() {
 			pedidos := []string{}
 			if arr, ok := vals[0].(*arregloDalvik); ok {
 				for _, p := range arr.datos {
 					pedidos = append(pedidos, textoDe(p))
 				}
 			}
-			m.avisa("el emulador registra la petición y devuelve la denegación por defecto del modelo; "+
-				"no hay diálogo del sistema ni cambio de permisos reales: %s", strings.Join(pedidos, ", "))
+			var codigo int32
+			if arr, ok := vals[1].(*arregloDalvik); ok && len(arr.datos) > 0 {
+				if c, ok := arr.datos[0].(int32); ok {
+					codigo = c
+				}
+			}
+			resultados := make([]int32, 0, len(pedidos))
+			for _, p := range pedidos {
+				if m.romActiva().concedido(p) {
+					resultados = append(resultados, 0)
+				} else {
+					resultados = append(resultados, -1)
+				}
+			}
+			m.avisa("permisos-peticion: requestPermissions pide %s; sin diálogo del sistema, la respuesta "+
+				"se entrega a onRequestPermissionsResult según --permiso (0 concedido, -1 denegado)",
+				strings.Join(pedidos, ", "))
+			copia := append([]string(nil), pedidos...)
+			copiaResultados := append([]int32(nil), resultados...)
+			m.peticionesPermisos = append(m.peticionesPermisos, peticionPermisosGuardada{
+				codigo: codigo, permisos: copia, resultados: copiaResultados,
+			})
+			m.entregaPermisosRespuesta(obj, codigo, pedidos, resultados)
 			return nil, true, nil
 		}
 	case "getInstalledPackages":
@@ -8982,7 +9066,8 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			return obj, true, nil
 		}
 	case "onCreate", "onStart", "onResume", "onPause", "onStop", "onDestroy", "onRestart",
-		"onSaveInstanceState", "onRestoreInstanceState", "onPostCreate", "onPostResume":
+		"onSaveInstanceState", "onRestoreInstanceState", "onPostCreate", "onPostResume",
+		"onRequestPermissionsResult":
 		if es("Landroid/app/Activity;", "Landroid/app/ListActivity;", "Landroid/app/ActivityGroup;") {
 			return nil, true, nil
 		}
@@ -9575,11 +9660,17 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			return m.ahora(), true, nil
 		}
 	case "getDefaultAdapter":
-		// el adaptador de Bluetooth se modela presente y encendido, con cero equipos vinculados: es
-		// lo que la UI puede enseñar sin un dispositivo. La radio no existe aquí.
+		// El adaptador existe como objeto para que la app pueda recorrer su camino, pero solo está
+		// encendido cuando la sesión concedió BLUETOOTH_CONNECT. Sin permiso no se anuncia una radio
+		// lista que la vista previa no tiene; los vínculos siguen siendo cero porque no hay aparato.
 		if len(vals) == 0 && es("Landroid/bluetooth/BluetoothAdapter;") {
+			conectado := m.bluetoothConectado()
+			if !conectado {
+				m.avisa("bluetooth-permiso: getDefaultAdapter entrega un adaptador apagado sin " +
+					"BLUETOOTH_CONNECT concedido; no hay radio real")
+			}
 			return &objetoDalvik{clase: "Landroid/bluetooth/BluetoothAdapter;",
-				campos: map[string]any{}, bluetoothActivo: true}, true, nil
+				campos: map[string]any{}, bluetoothActivo: conectado}, true, nil
 		}
 	case "isEnabled":
 		if len(vals) == 0 && obj != nil && es("Landroid/view/MenuItem;") {
@@ -9613,9 +9704,14 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			return nil, true, nil
 		}
 	case "startDiscovery":
-		// el descubrimiento se acepta y devuelve true, pero no entrega resultados: no hay receptor
-		// ni radio. Es la frontera documentada de `chatbt`.
+		// El descubrimiento solo se acepta con BLUETOOTH_SCAN concedido; sin él se deniega como en
+		// Android 12+. Aun concedido no entrega resultados: no hay receptor ni radio. Es la
+		// frontera documentada de `chatbt`.
 		if len(vals) == 0 && obj != nil && es("Landroid/bluetooth/BluetoothAdapter;") {
+			if !m.romActiva().concedido("android.permission.BLUETOOTH_SCAN") {
+				m.avisa("bluetooth-permiso: startDiscovery devuelve falso sin BLUETOOTH_SCAN concedido")
+				return boolAInt(false), true, nil
+			}
 			return boolAInt(true), true, nil
 		}
 	case "createRfcommSocketToServiceRecord", "listenUsingRfcommWithServiceRecord", "getRemoteDevice":
