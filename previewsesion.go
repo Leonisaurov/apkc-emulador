@@ -452,6 +452,17 @@ func (s *sesionPreview) ejecutaOrden(id any, argv []string, escribir func(string
 		// al final del guion: si el dex o cualquier orden anterior falla, no se sustituye el apk
 		o.guion = append(o.guion, eventoUsuario{Tipo: ordenIntercambiarRecursosTipo, Dex: recursos})
 	}
+	// Una orden viva también puede fijar los permisos de la sesión. La lista que entrega la
+	// interfaz es la completa, así que sustituye a la anterior: conceder y denegar son la misma
+	// decisión, no dos listas que se acumulan. Sin `--permiso` se conserva lo ya concedido.
+	if err == nil && len(o.permisos) > 0 {
+		if rom := s.m.romActiva(); rom != nil {
+			rom.concedidos = map[string]bool{}
+			for _, permiso := range o.permisos {
+				rom.concedidos[permiso] = true
+			}
+		}
+	}
 	if err != nil {
 		s.actualizaRes()
 		s.res.Error = err.Error()

@@ -26,6 +26,12 @@ func previewSesion() {
 	set := flag.NewFlagSet("preview --sesion", flag.ContinueOnError)
 	set.SetOutput(os.Stderr)
 	idFlag := set.String("sesion", "", "id de la sesión viva del hospedador")
+	// Los permisos concedidos viajan en el ARGV de arranque, igual que en el `preview` de una
+	// pasada: el hospedador copia la línea clásica aquí y quita solo `--locale`. Sin registrar
+	// la bandera, el FlagSet de la sesión rechazaría el arranque con un flag desconocido.
+	permisos := []string{}
+	set.Var(listaDePermisos{destino: &permisos}, "permiso",
+		"permiso concedido a la sesión (repetible); la denegación es el valor por defecto")
 	var motivo string
 	if err := set.Parse(os.Args[2:]); err != nil {
 		motivo = err.Error()
@@ -49,6 +55,13 @@ func previewSesion() {
 	if motivo != "" {
 		fmt.Fprintln(os.Stderr, "preview --sesion:", motivo)
 		os.Exit(2)
+	}
+	// La ROM ya está en la máquina viva: conceder aquí es exactamente lo que hace `--permiso`
+	// en el comando de una pasada, antes de que la app lea `checkSelfPermission` en `onCreate`.
+	if rom := s.m.romActiva(); rom != nil {
+		for _, permiso := range permisos {
+			rom.concedidos[permiso] = true
+		}
 	}
 	s.salir = os.Exit
 	s.publica = func(id any, codigo int) {
