@@ -774,6 +774,17 @@ type maquinaDalvik struct {
 	// cola son las tareas diferidas que esta pantalla posteó. Al cubrir una actividad sus tareas
 	// dejan de correr, como el Handler de una pantalla que ya no está delante.
 	cola []tareaReloj
+	// uiDiferidos es una pila de los Runnable que `Activity.runOnUiThread` posteó dentro de cada
+	// cuerpo en ejecución. En el aparato ese método no corre el Runnable en el acto cuando lo llama
+	// un hilo de trabajo: lo deja en la cola del hilo de la interfaz, que lo despacha cuando el cuerpo
+	// que lo posteó termina. Aquí no hay hilos, pero sí un orden: el cuerpo termina antes de que el
+	// Runnable corra, de modo que los `iput` que hizo después de la llamada ya están visibles.
+	uiDiferidos [][]*objetoDalvik
+	// enArranque distingue el drenaje inicial —onCreate y lo que posteó sin retraso— del guion de
+	// órdenes del usuario. Solo durante el arranque se postea `runOnUiThread`: es el tramo en que
+	// el cuerpo que llamó puede seguir escribiendo campos después de la llamada. Tras el primer
+	// clic o tecleo se conserva la ejecución en el acto de las órdenes ya medidas.
+	enArranque bool
 	// tareas es cuántas tareas ejecutó la cola y encoladas el orden de encolado siguiente
 	tareas    int
 	encoladas int
@@ -1116,7 +1127,7 @@ func nuevaMaquina(p *programaDalvik, tabla *tablaRecursos) *maquinaDalvik {
 		tiposVista: map[uint32]string{}, marcas: map[uint32]bool{}, pistas: map[uint32]string{},
 		recursos:        map[*objetoDalvik]uint32{},
 		marcasConocidas: map[uint32]bool{}, gruposRadio: map[uint32][]uint32{},
-		grupoDe: map[uint32]uint32{}, reloj: &reloj}
+		grupoDe: map[uint32]uint32{}, reloj: &reloj, enArranque: true}
 }
 
 // ahora lee el reloj lógico en milisegundos. Sin reloj (una máquina armada a mano en una prueba) el
@@ -2203,6 +2214,11 @@ func ejecutaOnCreateConEventosConRom(dxs []*dexFile, tabla *tablaRecursos, activ
 		}
 		// lo que la app posteó en el arranque sin retraso corre antes de cualquier orden
 		drena(m.ahora())
+		// el arranque terminó: desde aquí las órdenes del guion vuelven a correr `runOnUiThread` en
+		// el acto, que es el comportamiento medido por los clics hasta ahora.
+		for _, maq := range todas {
+			maq.enArranque = false
+		}
 		// base del delta del hot swap: el dex del método que se va a sustituir, que en un apk con
 		// varios dex puede no ser el primero. Se recalcula en cada orden porque el swap anterior
 		// ya instaló su propio dex en el método.
@@ -3732,6 +3748,20 @@ func (m *maquinaDalvik) ejecutaCuerpo(clase string, met *metodoDalvik, args []an
 	if met.item == nil {
 		return m.stubSinCuerpo(clase, met, args)
 	}
+	// Cada cuerpo abre su propia bandeja de Runnables posteados con `runOnUiThread`. Al cerrar el
+	// cuerpo se despachan en el orden en que se postearon, antes de volver al llamador. Es la cola
+	// del hilo de la interfaz sin hilos: lo que la app escribió en el cuerpo después de la llamada ya
+	// está puesto cuando el Runnable lee esos campos.
+	m.uiDiferidos = append(m.uiDiferidos, nil)
+	defer func() {
+		pencolados := m.uiDiferidos[len(m.uiDiferidos)-1]
+		m.uiDiferidos = m.uiDiferidos[:len(m.uiDiferidos)-1]
+		for _, r := range pencolados {
+			if err := m.ejecutaRunnable(r, "runOnUiThread"); err != nil {
+				m.avisa("el Runnable posteado con runOnUiThread falló: %v", err)
+			}
+		}
+	}()
 	// El code_item se interpreta contra el dex del que salió: tras un hot swap la sesión viva tiene
 	// métodos de dos ficheros y sus índices no se mezclan.
 	d := met.dex
@@ -7383,14 +7413,23 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			return nil, true, nil
 		}
 	case "runOnUiThread":
-		// `Activity.runOnUiThread` desde el hilo de la interfaz corre en el acto, y aquí no hay otro
-		// hilo: la ejecución es inmediata, sin pasar por la cola
+		// Durante el arranque `Activity.runOnUiThread` no corre el Runnable donde se llama: lo
+		// postea al hilo de la interfaz, que lo despacha cuando el cuerpo que lo posteó termina.
+		// Aquí no hay hilos, pero el cuerpo sí se cierra antes de despachar, así que los `iput` que
+		// la app hizo después de la llamada ya están visibles cuando el Runnable lee esos campos.
+		// Pasado el arranque se mantiene la ejecución en el acto de las órdenes ya medidas. No se
+		// mira el nombre de la app ni el del campo: vale para cualquier Runnable del dex.
 		if len(vals) == 1 && obj != nil && obj == m.actividad {
 			r, ok := vals[0].(*objetoDalvik)
 			if !ok {
 				return nil, true, fmt.Errorf("runOnUiThread con un Runnable que no es un objeto del dex")
 			}
-			if err := m.ejecutaRunnable(r, nombre); err != nil {
+			if len(m.uiDiferidos) == 0 {
+				return nil, true, fmt.Errorf("runOnUiThread fuera de un cuerpo del dex: no hay cola donde postear")
+			}
+			if m.enArranque {
+				m.uiDiferidos[len(m.uiDiferidos)-1] = append(m.uiDiferidos[len(m.uiDiferidos)-1], r)
+			} else if err := m.ejecutaRunnable(r, nombre); err != nil {
 				return nil, true, err
 			}
 			return nil, true, nil

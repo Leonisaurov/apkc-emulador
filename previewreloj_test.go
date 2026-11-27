@@ -429,9 +429,9 @@ func textoDeNodo(t *testing.T, m *modeloVista, idRef string) string {
 }
 
 // TestElPreviewAvanzaElRelojLogico es el criterio de aceptación de E6: el contador que se
-// reprograma cada 1000 ms vale 3 tras `--avanzar 3000`; `runOnUiThread` corre en el acto y las tres
-// fases del AsyncTask dejan su huella en orden; y el mismo guion, dos veces seguidas, da el mismo
-// JSON.
+// reprograma cada 1000 ms vale 3 tras `--avanzar 3000`; `runOnUiThread` se postea y corre al cerrar
+// el cuerpo que lo llamó, antes de publicar el modelo, y las tres fases del AsyncTask dejan su
+// huella en orden; y el mismo guion, dos veces seguidas, da el mismo JSON.
 func TestElPreviewAvanzaElRelojLogico(t *testing.T) {
 	apk := apkDelReloj(t)
 
@@ -448,7 +448,8 @@ func TestElPreviewAvanzaElRelojLogico(t *testing.T) {
 			"arranque (el tic espera a los 1000 ms y runOnUiThread no pasa por la cola)",
 			reposo.Ejecucion.Reloj, reposo.Ejecucion.Tareas)
 	}
-	// runOnUiThread corre en el acto, como en el aparato cuando se llama desde el hilo de la interfaz
+	// runOnUiThread se postea y corre al cerrar el cuerpo de onCreate, sin pasar por la cola del
+	// reloj, así que el texto ya está cuando se publica el modelo
 	if got := textoDeNodo(t, reposo, idUI); got != "ya" {
 		t.Errorf("runOnUiThread dejó %q y se esperaba «ya»", got)
 	}
@@ -750,5 +751,48 @@ func TestElRetrasoNegativoNoRetrocedeElReloj(t *testing.T) {
 	}
 	if got := textoDeNodo(t, completo, idTotal); got != "2" {
 		t.Errorf("a los 2000 ms el contador vale %q y se esperaba «2»", got)
+	}
+}
+
+// fuentePuestoTrasElCuerpo postea un Runnable que lee un campo que la app escribe DESPUÉS de la
+// llamada. En el aparato `runOnUiThread` no corre en el acto: deja el Runnable en la cola del hilo
+// de la interfaz, que lo despacha cuando el cuerpo que lo posteó termina, y por eso el Runnable ve
+// el valor ya escrito. Sin el posteo el modelo decía «null».
+const fuentePuestoTrasElCuerpo = `package com.hola.reloj;
+
+import android.app.*;
+import android.os.*;
+import android.widget.*;
+
+public class Casos extends Activity {
+    TextView ui;
+    String ruta;
+
+    public void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        setContentView(R.layout.main);
+        ui = (TextView) findViewById(R.id.ui);
+        runOnUiThread(new Runnable() {
+            public void run() {
+                ui.setText(ruta);
+            }
+        });
+        ruta = "/storage/emulated/0";
+    }
+}
+`
+
+// TestRunOnUiThreadPosteaHastaElCierreDelCuerpo falsifica el posteo: el Runnable se queda en la
+// bandeja del cuerpo que lo llamó y no corre hasta que ese cuerpo termina, de modo que ve el `iput`
+// que la app hizo después de la llamada. No hay nombre de app ni de campo en el mecanismo.
+func TestRunOnUiThreadPosteaHastaElCierreDelCuerpo(t *testing.T) {
+	apk := apkConFuentes(t, fuenteJava{nombre: "Casos.java", contenido: fuentePuestoTrasElCuerpo})
+	m, err := modeloVistaDeAPK(apk, "")
+	if err != nil {
+		t.Fatalf("el apk con el posteo no se lee: %v", err)
+	}
+	if got := textoDeNodo(t, m, idUI); got != "/storage/emulated/0" {
+		t.Errorf("el Runnable posteado leyó %q y se esperaba la ruta escrita tras la llamada; avisos %v",
+			got, m.Ejecucion.Avisos)
 	}
 }
