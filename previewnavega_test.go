@@ -841,3 +841,78 @@ func TestRutaDelLayoutDelExploradorSimple(t *testing.T) {
 		t.Errorf("por id de setContentView se eligió %q (err %v) y se esperaba res/R5.xml", ruta, err)
 	}
 }
+
+// TestElModeloPliegaUnIncludeDelLayoutReal falsifica el plegado genérico: un `<include>` con un
+// `layout` escrito como referencia se sustituye por la raíz del AXML que la tabla señala, con la
+// jerarquía, los ids y el texto de ese fichero; el id del include gana sobre el de la raíz incluida.
+// No hay nombre de app ni ruta fija: la referencia se resuelve contra la tabla y el zip del apk.
+func TestElModeloPliegaUnIncludeDelLayoutReal(t *testing.T) {
+	incluido, err := escribeAXML(documentoAXML{
+		ns:   []declaracionNS{{prefijo: "android", uri: uriAndroid}},
+		utf8: true,
+		raiz: &elementoEscribir{
+			nombre: "LinearLayout",
+			attrs: []atributoEscribir{
+				{ns: "android", nombre: "id", id: 0x010100d0, tipo: tipoReferencia, datos: 0x7f050001},
+			},
+			hijos: []*elementoEscribir{{
+				nombre: "TextView",
+				attrs: []atributoEscribir{
+					{ns: "android", nombre: "text", id: 0x0101014f, tipo: tipoCadena, texto: "Texto del layout incluido"},
+				},
+			}},
+		},
+	})
+	if err != nil {
+		t.Fatalf("el layout incluido: %v", err)
+	}
+	principal, err := escribeAXML(documentoAXML{
+		ns:   []declaracionNS{{prefijo: "android", uri: uriAndroid}},
+		utf8: true,
+		raiz: &elementoEscribir{nombre: "FrameLayout", hijos: []*elementoEscribir{{
+			nombre: "include",
+			attrs: []atributoEscribir{
+				{nombre: "layout", tipo: tipoReferencia, datos: 0x7f0b0000},
+				{ns: "android", nombre: "id", id: 0x010100d0, tipo: tipoReferencia, datos: 0x7f050009},
+			},
+		}}},
+	})
+	if err != nil {
+		t.Fatalf("el layout principal: %v", err)
+	}
+	datos := zipDeEntradas(t, map[string][]byte{"res/layout/incluido.xml": incluido})
+	zr, err := zip.NewReader(bytes.NewReader(datos), int64(len(datos)))
+	if err != nil {
+		t.Fatalf("el zip: %v", err)
+	}
+	tabla := &tablaRecursos{
+		idPaquete: 0x7f,
+		global:    tablaCadenas{cadenas: []string{"res/layout/incluido.xml"}},
+		claves:    []string{"incluido"},
+		bloques: []bloqueTipo{{id: 0x0b, nombre: "layout", config: make([]byte, 8),
+			entradas: []entradaRecurso{{clave: 0, valor: valor{tipo: tipoCadena, datos: 0}}}}},
+	}
+	axml, err := leeAXML(principal)
+	if err != nil {
+		t.Fatalf("leer el principal: %v", err)
+	}
+	ctx := &contextoVista{axml: axml, tabla: tabla}
+	arbol, err := ctx.arbol()
+	if err != nil {
+		t.Fatalf("el árbol: %v", err)
+	}
+	raiz := expandeIncludes(ctx.nodoDe(arbol), zr, tabla, map[uint32]bool{})
+	if len(raiz.Hijos) != 1 {
+		t.Fatalf("la raíz tiene %d hijos y se esperaba 1", len(raiz.Hijos))
+	}
+	plegado := raiz.Hijos[0]
+	if plegado.Tipo != "LinearLayout" {
+		t.Errorf("el include se plegó como %q y se esperaba LinearLayout", plegado.Tipo)
+	}
+	if plegado.ID == "" || plegado.IDRef != "0x7f050009" {
+		t.Errorf("el include perdió su identidad: id=%q idRef=%q", plegado.ID, plegado.IDRef)
+	}
+	if len(plegado.Hijos) != 1 || plegado.Hijos[0].Texto != "Texto del layout incluido" {
+		t.Errorf("la jerarquía incluida no llegó al modelo: %+v", plegado.Hijos)
+	}
+}

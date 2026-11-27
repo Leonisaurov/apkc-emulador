@@ -245,9 +245,13 @@ type nodoVista struct {
 	visibilidad   int    // vistaVisible, vistaInvisible o vistaGone
 	tamTextoDp    int    // android:textSize ya en dp, o 0 cuando no se declara
 	srcRef        uint32 // el id de `android:src` si es una referencia, o 0
-	imagenAncho   int    // el tamaño intrínseco del PNG ya en dp
-	imagenAlto    int
-	fondoRef      uint32 // el id de `android:background` si es una referencia, o 0
+	// incluyeID guarda el `layout="@layout/x"` de un `<include>` para plegar el AXML citado una vez
+	// que el modelo tiene el zip y la tabla a mano. No se resuelve aquí: el pool de cadenas del
+	// layout incluido es distinto del del layout que lo llama.
+	incluyeID   uint32
+	imagenAncho int // el tamaño intrínseco del PNG ya en dp
+	imagenAlto  int
+	fondoRef    uint32 // el id de `android:background` si es una referencia, o 0
 	// regDerecha, regIzquierda, regAbajo y regArriba son las cuatro reglas que atan esta vista a un
 	// hermano; regPadreDer y regCentroPadre las que la atan al padre. Se guardan sin exponer en el
 	// JSON: son la entrada de la colocación, no un dato nuevo del modelo. Cada destino lleva su texto
@@ -1325,6 +1329,9 @@ func modeloVistaDeAPKConOpciones(datos []byte, o opcionesPreview) (*modeloVista,
 	if raiz == nil {
 		return nil, fmt.Errorf("el layout %s no tiene raíz", rutaLayout)
 	}
+	// Los `<include>` se pliegan antes de medir: el modelo y el contador de nodos deben ver la
+	// jerarquía real del APK, no un hueco con el nombre de la etiqueta.
+	raiz = expandeIncludes(raiz, zr, tabla, map[uint32]bool{})
 	// las imágenes se decodifican antes de medir: el tamaño del PNG es el contenido del ImageView
 	cargaImagenes(raiz, zr, tabla)
 	coloca(raiz, 0, 0, dpPantallaAncho, dpPantallaAlto)
@@ -2448,6 +2455,11 @@ func (c *contextoVista) nodoDe(e *elementoLeido) *nodoVista {
 		n.ID = c.texto(id)
 		n.IDRef = fmt.Sprintf("%#08x", id.datos)
 	}
+	if e.nombre == "include" {
+		if ref, ok := e.atributo("", "layout"); ok && ref.tipo == tipoReferencia {
+			n.incluyeID = ref.datos
+		}
+	}
 	// Solo se leen las seis reglas que se resuelven: las cuatro relativas a un hermano y las dos
 	// relativas al padre. El resto de `layout_*` se deja estar: no se inventa una posición para él.
 	for _, regla := range []struct {
@@ -2601,6 +2613,53 @@ func (c *contextoVista) nodoDe(e *elementoLeido) *nodoVista {
 		}
 	}
 	return n
+}
+
+// expandeIncludes sustituye cada nodo de un `<include layout="@layout/x">` por la raíz del layout
+// real que cita, leído del propio APK con el lector de AXML que ya usa el modelo. Así la jerarquía,
+// los ids y los textos publicados salen de los recursos del paquete, sin nombres de app fijos ni
+// ficheros inventados. El `android:id` del include gana sobre el de la raíz incluida, como en el
+// inflado; el resto de lo que declara la raíz incluida se conserva. Un ciclo se corta: el include se
+// deja sin plegar y el modelo sigue siendo finito.
+func expandeIncludes(n *nodoVista, zr *zip.Reader, tabla *tablaRecursos, vistos map[uint32]bool) *nodoVista {
+	if n == nil {
+		return nil
+	}
+	for i, h := range n.Hijos {
+		n.Hijos[i] = expandeIncludes(h, zr, tabla, vistos)
+	}
+	if n.incluyeID == 0 || zr == nil || tabla == nil || vistos[n.incluyeID] {
+		return n
+	}
+	ruta, err := rutaDeLayoutPorId(tabla, n.incluyeID)
+	if err != nil || ruta == "" {
+		return n
+	}
+	datos, err := entradaDeZip(zr, ruta)
+	if err != nil {
+		return n
+	}
+	axml, err := leeAXML(datos)
+	if err != nil {
+		return n
+	}
+	ctx := &contextoVista{axml: axml, tabla: tabla}
+	arbol, err := ctx.arbol()
+	if err != nil {
+		return n
+	}
+	raiz := ctx.nodoDe(arbol)
+	if raiz == nil {
+		return n
+	}
+	vistos[n.incluyeID] = true
+	raiz = expandeIncludes(raiz, zr, tabla, vistos)
+	delete(vistos, n.incluyeID)
+	if n.ID != "" {
+		raiz.ID = n.ID
+		raiz.IDRef = n.IDRef
+	}
+	return raiz
 }
 
 // ladosDe lee un relleno o un margen completo: la forma corta (padding, layout_margin) y las de un
