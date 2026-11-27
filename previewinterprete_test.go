@@ -2401,3 +2401,91 @@ func TestReferenciaProfundidadMaximaConservaElError(t *testing.T) {
 		t.Errorf("getString dio ok=%v err=%v; se esperaba %q", ok, err, quiero)
 	}
 }
+
+// TestGetSelectedServiceEjecutaElPredicadoDelDex reproduce la cadena con la que
+// ServiceHelper.getSelectedService pide un servicio en NewPipe:
+// `ServiceList.SERVICES.stream().filter(lambda).findFirst().orElseThrow(...)`. El predicado es un
+// cuerpo del dex (con el method_id corrupto `>;)I`, como en classes.dex) que compara el id del
+// servicio con el objetivo capturado. La prueba captura el objeto que sale de la cadena y cambia
+// el objetivo: si el resultado viniera de un nombre fijo o de una lista sin filtrar, el segundo
+// caso no podría devolver el tercer servicio. Sin APK, sin ROM y sin pantalla inventada.
+func TestGetSelectedServiceEjecutaElPredicadoDelDex(t *testing.T) {
+	const claseFiltro = "Lprueba/FiltroServicio;"
+	const claseServicio = "Lprueba/Servicio;"
+	d := &dexFile{fields: []dexField{
+		{owner: claseFiltro, typeOf: "I", name: "objetivo"},
+		{owner: claseServicio, typeOf: "I", name: "id"},
+	}}
+	// v3 es `this` y v4 el elemento (registersSize 5, insSize 2). El cuerpo lee el objetivo del
+	// predicado y el id del servicio, y devuelve 1 solo si son iguales.
+	cuerpo := []uint16{
+		0x3052, 0x0000, // iget v0, v3, Filtro.objetivo:I
+		0x4152, 0x0001, // iget v1, v4, Servicio.id:I
+		0x1032, 0x0004, // if-eq v0, v1, +4 -> la unidad 8
+		0x0212,         // const/4 v0, #0
+		0x0228,         // goto +2 -> la unidad 9
+		0x1212,         // const/4 v0, #1
+		0x020f,         // return v0
+	}
+	met := &metodoDalvik{nombre: "test", proto: "(Ljava/lang/Object;)Z", retorno: "Z", dex: d,
+		item: &codeItem{registersSize: 5, insSize: 2,
+			insnsSize: uint32(len(cuerpo)), insns: cuerpo}}
+	m := nuevaMaquina(&programaDalvik{dex: d, clases: map[string]*claseDalvik{
+		claseFiltro: {nombre: claseFiltro, super: "Ljava/lang/Object;",
+			metodos: map[string]*metodoDalvik{">;)I(Ljava/lang/Object;)Z": met}},
+	}}, nil)
+
+	refStream := dexMethod{owner: "Lj$/util/Collection$-EL;", name: ", radius=",
+		proto: dexProto{params: []string{"Ljava/util/Collection;"}, returnType: "Lj$/util/stream/Stream;"}}
+	refFiltro := dexMethod{owner: "Lj$/util/stream/Stream;", name: "filter",
+		proto: dexProto{params: []string{"Ljava/util/function/Predicate;"}, returnType: "Lj$/util/stream/Stream;"}}
+	refPrimero := dexMethod{owner: "Lj$/util/stream/Stream;", name: "findFirst",
+		proto: dexProto{returnType: "Lj$/util/Optional;"}}
+	refOpcional := dexMethod{owner: "Lj$/util/Optional;", name: "orElseThrow",
+		proto: dexProto{params: []string{"Ljava/util/function/Supplier;"}, returnType: "Ljava/lang/Object;"}}
+
+	nuevoServicio := func(id int32) *objetoDalvik {
+		return &objetoDalvik{clase: claseServicio, campos: map[string]any{claseServicio + ".id": id}}
+	}
+	uno, dos, tres := nuevoServicio(1), nuevoServicio(2), nuevoServicio(3)
+	servicios := &objetoDalvik{clase: "Ljava/util/ArrayList;", campos: map[string]any{},
+		lista: []any{uno, dos, tres}}
+	predicado := &objetoDalvik{clase: claseFiltro,
+		campos: map[string]any{claseFiltro + ".objetivo": int32(2)}}
+
+	selecciona := func(objetivo int32) (any, error) {
+		predicado.campos[claseFiltro+".objetivo"] = objetivo
+		flujo, ok, err := m.intentaFlujoDesugado(&refStream, nil, []any{servicios})
+		if err != nil || !ok {
+			t.Fatalf("stream: ok=%v err=%v", ok, err)
+		}
+		filtrado, ok, err := m.intentaFlujoDesugado(&refFiltro, flujo, []any{predicado})
+		if err != nil || !ok {
+			t.Fatalf("filter: ok=%v err=%v", ok, err)
+		}
+		opcional, ok, err := m.intentaFlujoDesugado(&refPrimero, filtrado, nil)
+		if err != nil || !ok {
+			t.Fatalf("findFirst: ok=%v err=%v", ok, err)
+		}
+		valor, ok, err := m.intentaFlujoDesugado(&refOpcional, opcional, []any{nil})
+		if !ok {
+			t.Fatalf("orElseThrow no fue modelado para el objetivo %d", objetivo)
+		}
+		return valor, err
+	}
+
+	valor, err := selecciona(2)
+	if err != nil || valor != dos {
+		t.Fatalf("objetivo 2: getSelectedService devolvió %p con err=%v; se esperaba el servicio %p del dex",
+			valor, err, dos)
+	}
+	valor, err = selecciona(3)
+	if err != nil || valor != tres {
+		t.Fatalf("objetivo 3: getSelectedService devolvió %p con err=%v; se esperaba el servicio %p del dex",
+			valor, err, tres)
+	}
+	valor, err = selecciona(9)
+	if err == nil || valor != nil {
+		t.Fatalf("objetivo 9: getSelectedService inventó %p con err=%v; no hay servicio con ese id", valor, err)
+	}
+}

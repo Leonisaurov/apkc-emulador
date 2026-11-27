@@ -864,6 +864,162 @@ func (m *maquinaDalvik) aceptaHijoFiltro(filtro any, ruta string) bool {
 	return true
 }
 
+// elementosDeListaModelada devuelve los elementos de la lista que el propio emulador construyó con
+// `ArrayList.add`. Si el valor no es esa lista, no se inventa una colección: el llamador deja que la
+// llamada siga por el camino general y avise de lo que no supo resolver.
+func elementosDeListaModelada(v any) ([]any, bool) {
+	obj, ok := v.(*objetoDalvik)
+	if !ok || obj == nil || obj.lista == nil {
+		return nil, false
+	}
+	return append([]any(nil), obj.lista...), true
+}
+
+// objetoDeFlujoModelado guarda los elementos sobre los que opera un `Stream` de la biblioteca
+// desugada. No es una vista ni un nodo del layout: solo transporta la colección real del dex.
+func objetoDeFlujoModelado(elementos []any) *objetoDalvik {
+	return &objetoDalvik{clase: "Lj$/util/stream/Stream;", campos: map[string]any{
+		"flujo.elementos": append([]any(nil), elementos...),
+	}}
+}
+
+func elementosDeFlujoModelado(obj *objetoDalvik) ([]any, bool) {
+	if obj == nil {
+		return nil, false
+	}
+	v, hay := obj.campos["flujo.elementos"]
+	if !hay {
+		return nil, false
+	}
+	elementos, ok := v.([]any)
+	return elementos, ok
+}
+
+// metodoDeBibliotecaDesugada busca el cuerpo de un método por su firma. El method_id de estas
+// clases en `classes.dex` de NewPipe trae el nombre corrupto (`, radius=`, `Bt2020`, `>;)I`), así
+// que el nombre canónico se prueba primero y, si no está, se elige el único método de ESA clase con
+// esa firma y cuerpo. No se cruza con otras clases ni se ejecuta nada sin cuerpo.
+func (m *maquinaDalvik) metodoDeBibliotecaDesugada(clase, nombre, proto string) *metodoDalvik {
+	if met := m.buscaMetodo(clase, nombre, proto); met != nil && met.item != nil {
+		return met
+	}
+	cl, ok := m.prog.clases[clase]
+	if !ok {
+		return nil
+	}
+	claves := make([]string, 0, len(cl.metodos))
+	for clave, met := range cl.metodos {
+		if met != nil && met.item != nil && strings.HasSuffix(clave, proto) {
+			claves = append(claves, clave)
+		}
+	}
+	sort.Strings(claves)
+	if len(claves) != 1 {
+		return nil
+	}
+	return cl.metodos[claves[0]]
+}
+
+// intentaFlujoDesugado modela, solo en la vista previa, los cinco métodos de `j$/util` que forman
+// la cadena `ServiceList.SERVICES.stream().filter(...).findFirst().orElseThrow(...)`. El receptor o
+// el argumento tiene que ser un objeto que el emulador ya construyó: si no lo es, devuelve `false`
+// y la llamada sigue por los stubs y el aviso de siempre. El predicado es un objeto del dex y su
+// `test` se ejecuta con `ejecutaCuerpo`, igual que `aceptaHijoFiltro`: ningún servicio se elige por
+// su nombre y no se fabrica un nodo ni una pantalla.
+func (m *maquinaDalvik) intentaFlujoDesugado(ref *dexMethod, receptor any, vals []any) (any, bool, error) {
+	proto := descDeProto(ref.proto)
+	owner := ref.owner
+	const protoLista = "(Ljava/util/List;)Ljava/util/List;"
+	const protoStream = "(Ljava/util/Collection;)Lj$/util/stream/Stream;"
+	const protoFiltro = "(Ljava/util/function/Predicate;)Lj$/util/stream/Stream;"
+	const protoPrimero = "()Lj$/util/Optional;"
+	const protoOpcional = "(Ljava/util/function/Supplier;)Ljava/lang/Object;"
+
+	if owner == "Lj$/util/DesugarCollections;" && proto == protoLista && len(vals) == 1 {
+		if _, ok := elementosDeListaModelada(vals[0]); ok {
+			return vals[0], true, nil
+		}
+		return nil, false, nil
+	}
+	if owner == "Lj$/util/Collection$-EL;" && proto == protoStream && len(vals) == 1 {
+		if elementos, ok := elementosDeListaModelada(vals[0]); ok {
+			return objetoDeFlujoModelado(elementos), true, nil
+		}
+		return nil, false, nil
+	}
+	if owner == "Lj$/util/stream/Stream;" && proto == protoFiltro && len(vals) == 1 {
+		obj, ok := receptor.(*objetoDalvik)
+		elementos, hay := elementosDeFlujoModelado(obj)
+		if !ok || !hay {
+			return nil, false, nil
+		}
+		pred, esPred := vals[0].(*objetoDalvik)
+		if !esPred || pred == nil {
+			return nil, false, nil
+		}
+		met := m.metodoDeBibliotecaDesugada(pred.clase, "test", "(Ljava/lang/Object;)Z")
+		if met == nil {
+			m.avisa("Stream.filter: el predicado %s no tiene test con cuerpo en el dex; se conservan los elementos (aproximación)",
+				claseCorta(pred.clase))
+			return objetoDeFlujoModelado(elementos), true, nil
+		}
+		filtrados := make([]any, 0, len(elementos))
+		for _, elemento := range elementos {
+			res, err := m.ejecutaCuerpo(pred.clase, met,
+				[]any{pred, elemento}, []string{pred.clase, "Ljava/lang/Object;"})
+			if err != nil {
+				m.avisa("Stream.filter: %s.test no se pudo ejecutar; se conservan los elementos (aproximación)",
+					claseCorta(pred.clase))
+				return objetoDeFlujoModelado(elementos), true, nil
+			}
+			v, err := aInt32(res)
+			if err != nil || v == 0 {
+				continue
+			}
+			filtrados = append(filtrados, elemento)
+		}
+		return objetoDeFlujoModelado(filtrados), true, nil
+	}
+	if owner == "Lj$/util/stream/Stream;" && proto == protoPrimero {
+		obj, ok := receptor.(*objetoDalvik)
+		elementos, hay := elementosDeFlujoModelado(obj)
+		if !ok || !hay {
+			return nil, false, nil
+		}
+		var primero any
+		if len(elementos) > 0 {
+			primero = elementos[0]
+		}
+		return &objetoDalvik{clase: "Lj$/util/Optional;", campos: map[string]any{
+			"opcional.valor": primero,
+		}}, true, nil
+	}
+	if owner == "Lj$/util/Optional;" && proto == protoOpcional {
+		obj, ok := receptor.(*objetoDalvik)
+		if !ok || obj == nil {
+			return nil, false, nil
+		}
+		valor, hay := obj.campos["opcional.valor"]
+		if !hay {
+			return nil, false, nil
+		}
+		if valor != nil {
+			return valor, true, nil
+		}
+		// Sin valor no se devuelve un objeto inventado: se deja que el `Supplier` del propio dex
+		// construya la excepción, como hace orElseThrow.
+		if sup, ok := vals[0].(*objetoDalvik); ok && sup != nil {
+			if met := m.metodoDeBibliotecaDesugada(sup.clase, "get", "()Ljava/lang/Object;"); met != nil {
+				if _, err := m.ejecutaCuerpo(sup.clase, met, []any{sup}, []string{sup.clase}); err != nil {
+					return nil, true, err
+				}
+			}
+		}
+		return nil, true, nuevaExcepcion("Ljava/util/NoSuchElementException;", "No value present")
+	}
+	return nil, false, nil
+}
+
 // avisoDenegado deja constancia de que la ROM cerró el paso. El texto no incluye la ruta para que
 // cien ficheros denegados no llenen el JSON de avisos repetidos.
 func (m *maquinaDalvik) avisoDenegado(operacion, permiso, ruta string) {
@@ -4510,6 +4666,13 @@ func (m *maquinaDalvik) invoca(op byte, d *dexFile, idx uint32, palabras []int, 
 		vals = append(vals, regs[palabras[pos]])
 		tipos = append(tipos, p)
 		pos += anchoDe(p)
+	}
+
+	// La cadena desugada de Stream se modela aparte, antes de buscar cuerpo en el dex: el
+	// method_id de `stream` y `unmodifiableList` en classes.dex trae el nombre corrupto, y el
+	// predicado tiene que ejecutarse sobre los servicios reales, no devolver un nombre fijo.
+	if v, ok, err := m.intentaFlujoDesugado(&ref, receptor, vals); ok || err != nil {
+		return v, err
 	}
 
 	// 1) las clases del propio dex. La resolución no es la misma para las cinco formas: un
