@@ -705,6 +705,10 @@ type maquinaDalvik struct {
 	tiposVista map[uint32]string
 	marcas     map[uint32]bool
 	pistas     map[uint32]string
+	// visibilidadesDeLayout es lo que el AXML declara con android:visibility. El inflado entrega la
+	// vista con ese estado puesto, así que isShown() debe verla oculta antes de que la app la
+	// cambie: sin esto un panel declarado gone parecía mostrado y el primer clic lo cerraba.
+	visibilidadesDeLayout map[uint32]int
 	// recursos guarda el último drawable que la app puso en cada vista con `setImageResource`, por
 	// identidad de objeto. Dos filas del mismo layout son vistas distintas y pueden pedir drawables
 	// distintos: la clave es el puntero, no el id de recurso, para no confundirlas ni perder una
@@ -1692,11 +1696,28 @@ func (m *maquinaDalvik) vista(id uint32) *objetoDalvik {
 	v := &objetoDalvik{clase: "Landroid/view/View;", campos: map[string]any{}, id: id,
 		texto: m.textosDeLayout[id], marcado: m.marcas[id], marcadoPuesto: m.marcasConocidas[id],
 		pista: m.pistas[id]}
+	m.siembraVisibilidad(v)
 	if m.vistas == nil {
 		m.vistas = map[uint32]*objetoDalvik{}
 	}
 	m.vistas[id] = v
 	return v
+}
+
+// siembraVisibilidad pone en la vista el estado que el layout declaró antes de que la app
+// ejecute una sola instrucción. La semilla va en el campo que el propio View consulta con
+// isShown(), tanto para la vista que sale del mapa por id como para la que `findViewById`
+// encontró colgada de un contenedor: sin ella un panel declarado gone parecía abierto y el
+// primer clic lo cerraba en vez de abrirlo. No sobrescribe lo que la app ya escribió.
+func (m *maquinaDalvik) siembraVisibilidad(v *objetoDalvik) {
+	if v == nil || v.id == 0 {
+		return
+	}
+	if bits, declarada := m.visibilidadesDeLayout[v.id]; declarada {
+		if _, puesta := v.campos["vista.visibilidad"]; !puesta {
+			v.campos["vista.visibilidad"] = int32(bits)
+		}
+	}
 }
 
 // buscaVistaPorId recorre el árbol de vistas que la ejecución tiene bajo `v`, como hace
@@ -1738,6 +1759,7 @@ func (m *maquinaDalvik) vistaDeInstancia(padre *objetoDalvik, id uint32) *objeto
 	vistos := map[*objetoDalvik]bool{}
 	if padre != nil && padre.vistas != nil {
 		if v := buscaVistaPorId(padre, id, vistos); v != nil {
+			m.siembraVisibilidad(v)
 			return v
 		}
 	} else {
@@ -1748,6 +1770,7 @@ func (m *maquinaDalvik) vistaDeInstancia(padre *objetoDalvik, id uint32) *objeto
 		for _, hijos := range m.contenedores {
 			for _, hijo := range hijos {
 				if v := buscaVistaPorId(hijo, id, vistos); v != nil {
+					m.siembraVisibilidad(v)
 					return v
 				}
 			}
@@ -1755,6 +1778,7 @@ func (m *maquinaDalvik) vistaDeInstancia(padre *objetoDalvik, id uint32) *objeto
 		return m.vista(id)
 	}
 	v := &objetoDalvik{clase: "Landroid/view/View;", campos: map[string]any{}, id: id}
+	m.siembraVisibilidad(v)
 	padre.vistas[id] = v
 	return v
 }
@@ -6772,9 +6796,14 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			return nil, true, nil
 		}
 	case "isShown":
-		// Una vista recién añadida a un contenedor que está en pantalla se ve: devolver el cero
-		// aquí hacía que la app saltara el pintado de la fila y el modelo se quedara vacío.
+		// Una vista recién añadida a un contenedor que está en pantalla se ve. Pero una vista que el
+		// AXML declaró gone/invisible —o a la que la app llamó setVisibility— no se ve: responder
+		// siempre que sí hacía que un botón que alterna un panel creyera que ya estaba abierto y lo
+		// cerrara en el primer toque. El estado sale del campo que el propio View guarda.
 		if len(vals) == 0 && obj != nil && (es("Landroid/view/View;") || esVista()) {
+			if bits, ok := bitsDeVisibilidad(obj.campos["vista.visibilidad"]); ok && bits != vistaVisible {
+				return int32(0), true, nil
+			}
 			return int32(1), true, nil
 		}
 	case "addRule":

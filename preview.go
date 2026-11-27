@@ -1423,6 +1423,9 @@ func preparaVistasDelLayout(m *maquinaDalvik, zr *zip.Reader, tabla *tablaRecurs
 		return
 	}
 	textos := map[uint32]string{}
+	if m.visibilidadesDeLayout == nil {
+		m.visibilidadesDeLayout = map[uint32]int{}
+	}
 	var recorre func(*elementoLeido)
 	recorre = func(e *elementoLeido) {
 		// los hijos primero: el orden en que se enlazan no cambia el resultado, pero deja el registro
@@ -1438,6 +1441,11 @@ func preparaVistasDelLayout(m *maquinaDalvik, zr *zip.Reader, tabla *tablaRecurs
 				if resuelto := ctx.texto(texto); resuelto != "" {
 					textos[id.datos] = resuelto
 				}
+			}
+			// El inflado deja `android:visibility` puesto en la vista antes de onCreate. Lo que el
+			// AXML declara es estado medido, no un nombre de app: es lo que isShown() consultará.
+			if vis, ok := e.atributo(uriDeRecursos, "visibility"); ok {
+				m.visibilidadesDeLayout[id.datos] = visibilidadDeTexto(ctx.texto(vis))
 			}
 		}
 		valor, ok := e.atributo(uriDeRecursos, "onClick")
@@ -1550,6 +1558,32 @@ func anotaTextoDinamico(n *nodoVista, ejecucion *resultadoEjecucion) {
 	}
 }
 
+// vistaDeEjecucionPorID localiza la vista real con ese id en el árbol que dejó la ejecución:
+// baja por los hijos que la app añadió a contenedores con el mismo recorrido que findViewById,
+// después por las vistas conocidas y por último mira el mapa plano. `setVisibility` escribe sobre
+// la instancia que la app encontró, que puede estar colgada de un contenedor y no ser la del mapa:
+// consultar solo el mapa dejaba el modelo con el estado anterior. El conjunto de vistos evita
+// ciclos entre contenedores que se referencian entre sí.
+func vistaDeEjecucionPorID(m *maquinaDalvik, id uint32) *objetoDalvik {
+	if m == nil {
+		return nil
+	}
+	vistos := map[*objetoDalvik]bool{}
+	for _, hijos := range m.contenedores {
+		for _, hijo := range hijos {
+			if v := buscaVistaPorId(hijo, id, vistos); v != nil {
+				return v
+			}
+		}
+	}
+	for _, raiz := range m.vistas {
+		if v := buscaVistaPorId(raiz, id, vistos); v != nil {
+			return v
+		}
+	}
+	return m.vistas[id]
+}
+
 // anotaVisibilidad copia al árbol la visibilidad que la app dejó con View.setVisibility sobre una
 // vista con id. El match es por id de recurso, como el de los textos y los oyentes. Solo escribe
 // cuando hubo llamada: lo que declaró el layout se conserva si la app no tocó la vista. Un `gone`
@@ -1560,7 +1594,7 @@ func anotaVisibilidad(n *nodoVista, ejecucion *resultadoEjecucion) {
 	}
 	if n.IDRef != "" {
 		if id, err := strconv.ParseUint(strings.TrimPrefix(strings.ToLower(n.IDRef), "0x"), 16, 32); err == nil {
-			if vista := ejecucion.maquina.vistas[uint32(id)]; vista != nil {
+			if vista := vistaDeEjecucionPorID(ejecucion.maquina, uint32(id)); vista != nil {
 				if bits, ok := bitsDeVisibilidad(vista.campos["vista.visibilidad"]); ok {
 					n.visibilidad = bits
 					n.Visibilidad = nombreDeVisibilidad(bits)
@@ -3702,11 +3736,14 @@ func especDeHijo(esp espec, relleno, margenes, decl int) espec {
 	case decl >= 0:
 		return espec{tam: decl, limita: true, exacto: true}
 	case decl == medidaMatch:
-		// un match_parent sin techo del padre mide su contenido, como el UNSPECIFIED del framework
+		// getChildMeasureSpec distingue EXACTLY de AT_MOST: un match_parent bajo un padre AT_MOST
+		// recibe AT_MOST (mide su contenido recortado), no EXACTLY. Forzar exacto aquí era lo que
+		// hacía que los botones de un panel wrap_content ocuparan toda la pantalla: el panel medía
+		// el ancho del padre, se anclaba a la derecha con ese ancho y sus filas tapaban la lista.
 		if !esp.limita {
 			return espec{limita: false}
 		}
-		return espec{tam: disponible, limita: true, exacto: true}
+		return espec{tam: disponible, limita: true, exacto: esp.exacto}
 	}
 	if esp.limita {
 		return espec{tam: disponible, limita: true}
@@ -3724,7 +3761,16 @@ func tamanoPropio(decl int, esp espec, contenido int) int {
 	case decl >= 0:
 		return decl
 	case decl == medidaMatch:
-		if esp.limita {
+		// Con EXACTLY el padre fija la medida. Con AT_MOST el framework resuelve el contenido al
+		// techo del padre: es la segunda pasada de un LinearLayout wrap_content la que luego da a
+		// sus hijos match_parent el ancho definitivo del panel ya medido.
+		if esp.exacto {
+			return esp.tam
+		}
+		if contenido < 0 {
+			contenido = 0
+		}
+		if esp.limita && contenido > esp.tam {
 			return esp.tam
 		}
 		return contenido
@@ -3909,6 +3955,19 @@ func (n *nodoVista) medirLineal(vertical bool, espAncho, espAlto espec) {
 	}
 	n.medAncho = tamanoPropio(n.declAncho, espAncho, contenidoAncho+padAncho)
 	n.medAlto = tamanoPropio(n.declAlto, espAlto, contenidoAlto+padAlto)
+	// Segunda pasada: un match_parent se remide contra el tamaño ya decidido del contenedor, como
+	// hace LinearLayout tras onMeasure. Sin ella las filas de un panel wrap_content conservarían su
+	// ancho de contenido y dejarían un hueco a la derecha en vez de llenar el panel.
+	for _, h := range n.Hijos {
+		// Un hijo con peso ya recibió su medida exacta en el reparto de arriba: remedirlo lo
+		// devolvería a su `0dp` declarado y perdería el hueco que le tocó.
+		if h.estaGone() || h.Peso > 0 || (h.declAncho != medidaMatch && h.declAlto != medidaMatch) {
+			continue
+		}
+		espA := especDeHijo(espec{tam: n.medAncho, limita: true, exacto: true}, padAncho, h.margen.horizontal(), h.declAncho)
+		espH := especDeHijo(espec{tam: n.medAlto, limita: true, exacto: true}, padAlto, h.margen.vertical(), h.declAlto)
+		h.medir(espA, espH)
+	}
 }
 
 // medirApilado es el camino de FrameLayout y del resto de contenedores que no son lineales: todos
