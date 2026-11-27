@@ -1032,6 +1032,40 @@ func TestLastIndexOfCuentaLaUltimaUnidad(t *testing.T) {
 	}
 }
 
+// TestHashCodeDelConmutadorDeMime cierra el eslabón que dejó abierto la captura de iconos del gestor:
+// `FileProvider.b` entrega `text/plain`, la app troza por «/» y conmuta por el `hashCode` del primer
+// trozo. Sin `String.hashCode()` el conmutador caía en el comodín y `leeme.txt` recibía `unknown`
+// aunque el arsc publique `file`. Los valores son los del JDK, no los de una app concreta.
+func TestHashCodeDelConmutadorDeMime(t *testing.T) {
+	m := nuevaMaquina(&programaDalvik{}, nil)
+	casos := []struct {
+		cadena   string
+		esperado int32
+	}{
+		{"text", 3556653},        // rama `file` del gestor
+		{"image", 100313435},     // rama `picture`
+		{"video", 112202875},     // rama `video`
+		{"audio", 93166550},      // rama `audio`
+		{"application", 1554253136}, // rama `archive`/comodín
+	}
+	for _, caso := range casos {
+		v, ok, err := m.intentaStub([]string{"Ljava/lang/String;"}, "hashCode", "()I",
+			nil, cadenaObjeto(caso.cadena))
+		if err != nil || !ok {
+			t.Fatalf("hashCode(%q): ok=%v err=%v", caso.cadena, ok, err)
+		}
+		obtenido, esEntero := v.(int32)
+		if !esEntero || obtenido != caso.esperado {
+			t.Errorf("hashCode(%q) dio %v (%T) y se esperaba %d", caso.cadena, v, v, caso.esperado)
+		}
+	}
+	// con el valor del JDK el sparse-switch de la app entra en la rama de texto, no en el comodín
+	v, _, _ := m.intentaStub([]string{"Ljava/lang/String;"}, "hashCode", "()I", nil, cadenaObjeto("text"))
+	if v != int32(3556653) {
+		t.Fatalf("el conmutador de MIME no reconocería text/plain: hash=%v", v)
+	}
+}
+
 // maquinaContenedorConOyente arma un contenedor con dos botones añadidos por código, sin id, y un
 // único OnClickListener registrado sobre el segundo. El cuerpo del onClick escribe una cadena fija en
 // la vista que recibe, para poder comprobar qué hijo se llevó el clic sin inventar un modelo.

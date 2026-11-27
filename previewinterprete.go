@@ -8141,6 +8141,22 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 				return boolAInt(len(obj.conjunto) == 0), true, nil
 			}
 		}
+	case "hashCode":
+		// `String.hashCode()` mezcla sus unidades de 16 bits con la base 31 y desborda en un int
+		// de 32 bits, igual que el JDK. La app del gestor conmuta por él el tipo MIME de cada
+		// fichero (`FileProvider.b` → `split("/")` → `hashCode` → `sparse-switch`): sin este
+		// método el conmutador caía siempre en el comodín y `leeme.txt` recibía el drawable
+		// `unknown` en vez del `file` que el propio resources.arsc del APK publica. Es una
+		// primitiva del framework, no un valor fijado por nombre de app.
+		if len(vals) == 0 && es("Ljava/lang/String;", "Ljava/lang/CharSequence;") {
+			if s, ok := cadenaDe(receptor); ok {
+				var h uint32
+				for _, u := range unidadesDeCadena(s) {
+					h = h*31 + uint32(u)
+				}
+				return int32(h), true, nil
+			}
+		}
 	case "equals":
 		// el `equals` de String compara contenido; con cualquier otra cosa (o con null) es falso,
 		// que es lo que dice su contrato

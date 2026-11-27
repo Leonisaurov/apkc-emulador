@@ -511,9 +511,11 @@ func compruebaIconoReal(t *testing.T, m *modeloVista, id, nombre string) {
 }
 
 // TestFidelidadIconosGestor comprueba que los ids capturados en ejecución llegan a las dos filas del
-// gestor: antes se deducían por la extensión del texto (`file` → 0x7f020002) y el `setImageResource`
-// real de la segunda fila (0x7f020005, `unknown`) se perdía. El emparejamiento es por identidad de
-// objeto, dentro de la ImageView que el proveedor colgó de cada fila.
+// gestor: `setImageResource` gana sobre la deducción por extensión, y en la APK real la segunda fila
+// pide `file` (0x7f020002), no `unknown`. El valor erróneo venía de que `String.hashCode()` no estaba
+// en los stubs: el `sparse-switch` con el que la app elige el tipo MIME caía en el comodín. El
+// emparejamiento es por identidad de objeto, dentro de la ImageView que el proveedor colgó de cada
+// fila.
 func TestFidelidadIconosGestor(t *testing.T) {
 	apk := apkRealDeFidelidad(t, "com.martinmimigames.simplefileexplorer_20.apk")
 	guion := []eventoUsuario{
@@ -532,7 +534,7 @@ func TestFidelidadIconosGestor(t *testing.T) {
 	if len(recursos) != 2 {
 		t.Fatalf("los drawables capturados en ejecución son %d, esperados 2: %+v", len(recursos), recursos)
 	}
-	for i, esperado := range [][2]string{{"0x7f020003", "drawable/folder"}, {"0x7f020005", "drawable/unknown"}} {
+	for i, esperado := range [][2]string{{"0x7f020002", "drawable/file"}, {"0x7f020003", "drawable/folder"}} {
 		if recursos[i].Recurso != esperado[0] || recursos[i].Nombre != esperado[1] {
 			t.Errorf("recurso %d: %+v, esperado %q/%q", i, recursos[i], esperado[0], esperado[1])
 		}
@@ -555,7 +557,8 @@ func TestFidelidadIconosGestor(t *testing.T) {
 	if len(filas) != 2 {
 		t.Fatalf("el gestor no pinta dos filas: %d", len(filas))
 	}
-	for i, esperado := range [][2]string{{"0x7f020003", "drawable/folder"}, {"0x7f020005", "drawable/unknown"}} {
+	// las filas van en orden de lista (fotos, leeme.txt), no en el orden de id de `recursos`
+	for i, esperado := range [][2]string{{"0x7f020003", "drawable/folder"}, {"0x7f020002", "drawable/file"}} {
 		if filas[i].Recurso != esperado[0] {
 			t.Errorf("fila %d: recurso %q, esperado %q (no deducido del texto)", i, filas[i].Recurso, esperado[0])
 		}
