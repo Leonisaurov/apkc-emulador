@@ -78,6 +78,12 @@ const (
 	// se alcanza, se avisa y el reloj no llega al destino: se queda en el instante de la última
 	// tarea ejecutada, porque publicar una hora que no corrió sería mentir.
 	tareasMaximas = 100000
+	// sdkDelModelo es el nivel mínimo que la propia app considera «suficiente» para seguir el tema
+	// del sistema (umbral 8 en su classes.dex). Build.VERSION.SDK_INT no está en el dex; sin modelo
+	// su lectura valía cero y el gestor elegía el tema oscuro por defecto en vez del del aparato.
+	// Se fija en ese umbral y no más alto para no abrir las demás ramas por API que el preview no
+	// modela (11, 16, 19, 26…): es el cambio general más pequeño que respeta el valor por defecto.
+	sdkDelModelo = 8
 )
 
 // mimePorExtension es el subconjunto de la tabla de Android que una app consulta al decidir el
@@ -834,6 +840,10 @@ type maquinaDalvik struct {
 	tiposVista map[uint32]string
 	marcas     map[uint32]bool
 	pistas     map[uint32]string
+	// visibilidadesDeLayout es lo que el AXML declara con android:visibility. El inflado entrega la
+	// vista con ese estado puesto, así que isShown() debe verla oculta antes de que la app la
+	// cambie: sin esto un panel declarado gone parecía mostrado y el primer clic lo cerraba.
+	visibilidadesDeLayout map[uint32]int
 	// recursos guarda el último drawable que la app puso en cada vista con `setImageResource`, por
 	// identidad de objeto. Dos filas del mismo layout son vistas distintas y pueden pedir drawables
 	// distintos: la clave es el puntero, no el id de recurso, para no confundirlas ni perder una
@@ -1919,11 +1929,28 @@ func (m *maquinaDalvik) vista(id uint32) *objetoDalvik {
 	v := &objetoDalvik{clase: "Landroid/view/View;", campos: map[string]any{}, id: id,
 		texto: m.textosDeLayout[id], marcado: m.marcas[id], marcadoPuesto: m.marcasConocidas[id],
 		pista: m.pistas[id]}
+	m.siembraVisibilidad(v)
 	if m.vistas == nil {
 		m.vistas = map[uint32]*objetoDalvik{}
 	}
 	m.vistas[id] = v
 	return v
+}
+
+// siembraVisibilidad pone en la vista el estado que el layout declaró antes de que la app
+// ejecute una sola instrucción. La semilla va en el campo que el propio View consulta con
+// isShown(), tanto para la vista que sale del mapa por id como para la que `findViewById`
+// encontró colgada de un contenedor: sin ella un panel declarado gone parecía abierto y el
+// primer clic lo cerraba en vez de abrirlo. No sobrescribe lo que la app ya escribió.
+func (m *maquinaDalvik) siembraVisibilidad(v *objetoDalvik) {
+	if v == nil || v.id == 0 {
+		return
+	}
+	if bits, declarada := m.visibilidadesDeLayout[v.id]; declarada {
+		if _, puesta := v.campos["vista.visibilidad"]; !puesta {
+			v.campos["vista.visibilidad"] = int32(bits)
+		}
+	}
 }
 
 // buscaVistaPorId recorre el árbol de vistas que la ejecución tiene bajo `v`, como hace
@@ -1965,6 +1992,7 @@ func (m *maquinaDalvik) vistaDeInstancia(padre *objetoDalvik, id uint32) *objeto
 	vistos := map[*objetoDalvik]bool{}
 	if padre != nil && padre.vistas != nil {
 		if v := buscaVistaPorId(padre, id, vistos); v != nil {
+			m.siembraVisibilidad(v)
 			return v
 		}
 	} else {
@@ -1975,6 +2003,7 @@ func (m *maquinaDalvik) vistaDeInstancia(padre *objetoDalvik, id uint32) *objeto
 		for _, hijos := range m.contenedores {
 			for _, hijo := range hijos {
 				if v := buscaVistaPorId(hijo, id, vistos); v != nil {
+					m.siembraVisibilidad(v)
 					return v
 				}
 			}
@@ -1982,6 +2011,7 @@ func (m *maquinaDalvik) vistaDeInstancia(padre *objetoDalvik, id uint32) *objeto
 		return m.vista(id)
 	}
 	v := &objetoDalvik{clase: "Landroid/view/View;", campos: map[string]any{}, id: id}
+	m.siembraVisibilidad(v)
 	padre.vistas[id] = v
 	return v
 }
@@ -5172,6 +5202,15 @@ func (m *maquinaDalvik) leeEstatico(f dexField) (any, error) {
 		return &objetoDalvik{clase: "Ljava/lang/Boolean;", campos: map[string]any{
 			"Ljava/lang/Boolean;.value": boolAInt(f.name == "TRUE"),
 		}}, nil
+	}
+	// `Build.VERSION.SDK_INT` es un estático del framework, no del dex de la app: sin modelo su
+	// lectura daba cero y una app que elige su tema por API (como el gestor, con el umbral 8)
+	// calculaba un valor por defecto distinto del del aparato. Se modela con el mínimo nivel que
+	// la propia app considera suficiente y se avisa: no se inventa ninguna cadena de tema.
+	if f.owner == "Landroid/os/Build$VERSION;" && f.name == "SDK_INT" {
+		m.avisa("aproximación-estática: Build.VERSION.SDK_INT se modela como %d (umbral de la app)",
+			sdkDelModelo)
+		return int32(sdkDelModelo), nil
 	}
 	if cl, ok := m.prog.clases[f.owner]; ok {
 		clave := claveCampo(f)
@@ -8524,17 +8563,6 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			obj.campos["ventana.decorView"] = v
 			return v, true, nil
 		}
-	case "getConfiguration":
-		// AppCompat lee `Resources.getConfiguration().uiMode` al recrear la configuración de la
-		// actividad, y el cero del tipo llegaba nulo al `iget uiMode`. Se entrega un Configuration
-		// inerte con ese campo a cero (sin tema noche), que es lo que la vista previa puede saber
-		// del dispositivo; si el dex escribiera el campo después, su escritura gana.
-		if len(vals) == 0 && obj != nil &&
-			(es("Landroid/content/res/Resources;") || esRecursosSinteticos(obj)) {
-			return &objetoDalvik{clase: "Landroid/content/res/Configuration;", campos: map[string]any{
-				"Landroid/content/res/Configuration;.uiMode": int32(0),
-			}}, true, nil
-		}
 	case "getLocales":
 		// AppCompat pasa las locales del Configuration a `LocaleList.toLanguageTags`. El
 		// Configuration sintético no trae locale del dispositivo, pero sí un LocaleList no nulo
@@ -8545,6 +8573,17 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 	case "toLanguageTags":
 		if len(vals) == 0 && obj != nil && obj.clase == "Landroid/os/LocaleList;" {
 			return cadenaObjeto(""), true, nil
+		}
+	case "getConfiguration":
+		// Una app que decide su tema por API pide la configuración tras elegir «seguir al sistema»
+		// (`uiMode & 48`). Sin este objeto el `iget uiMode` siguiente llegaba a un receptor nulo y
+		// cortaba la ejecución. Se entrega una configuración no nula con el modo noche del aparato
+		// que muestra el oráculo, y se avisa: no se elige ninguna cadena ni color nuevo aquí.
+		if len(vals) == 0 && (es("Landroid/content/res/Resources;") || esRecursosSinteticos(obj)) {
+			m.avisa("configuracion-sintetica: Resources.getConfiguration entrega uiMode de noche del aparato")
+			return &objetoDalvik{clase: "Landroid/content/res/Configuration;", campos: map[string]any{
+				"Landroid/content/res/Configuration;.uiMode": int32(32), // UI_MODE_NIGHT_YES
+			}}, true, nil
 		}
 	case "getDisplayMetrics":
 		// las métricas son la pantalla que el modelo publica (360 por 640 dp en la vista previa). Se
@@ -9175,9 +9214,14 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			return nil, true, nil
 		}
 	case "isShown":
-		// Una vista recién añadida a un contenedor que está en pantalla se ve: devolver el cero
-		// aquí hacía que la app saltara el pintado de la fila y el modelo se quedara vacío.
+		// Una vista recién añadida a un contenedor que está en pantalla se ve. Pero una vista que el
+		// AXML declaró gone/invisible —o a la que la app llamó setVisibility— no se ve: responder
+		// siempre que sí hacía que un botón que alterna un panel creyera que ya estaba abierto y lo
+		// cerrara en el primer toque. El estado sale del campo que el propio View guarda.
 		if len(vals) == 0 && obj != nil && (es("Landroid/view/View;") || esVista()) {
+			if bits, ok := bitsDeVisibilidad(obj.campos["vista.visibilidad"]); ok && bits != vistaVisible {
+				return int32(0), true, nil
+			}
 			return int32(1), true, nil
 		}
 	case "addRule":

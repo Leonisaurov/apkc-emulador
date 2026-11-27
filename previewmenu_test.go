@@ -7,6 +7,7 @@ package main
 // (regla 2: sin binarios versionados).
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -239,6 +240,55 @@ func TestElPreviewRechazaUnItemOcultoYFueraDeRango(t *testing.T) {
 		}); err == nil {
 			t.Errorf("--menu-item %q no dio error y debería", pedido)
 		}
+	}
+}
+
+// TestPanelContenedorVisibleBajoATMost falsifica el camino que la pestaña recorre de verdad: la
+// vista sobre la que la app llama setVisibility NO está en el mapa plano de la máquina, sino
+// colgada de un contenedor; y el panel declara match_parent bajo un padre AT_MOST. Dos fallos
+// distintos se cubren a la vez: si anotaVisibilidad no baja al contenedor, el panel sigue gone y
+// no se mide; si match_parent se trata como EXACTLY, el panel ocupa los 360 dp del padre en vez de
+// los 80 dp de su contenido. Los ids son sintéticos y no hay literales de ninguna app.
+func TestPanelContenedorVisibleBajoATMost(t *testing.T) {
+	const idVista = uint32(0x12340001)
+	const idContenedor = uint32(0x12340002)
+	m := nuevaMaquina(&programaDalvik{}, nil)
+	contenedor := &objetoDalvik{clase: "Landroid/view/ViewGroup;", id: idContenedor,
+		campos: map[string]any{}, vistas: map[uint32]*objetoDalvik{}}
+	vista := &objetoDalvik{clase: "Landroid/view/View;", id: idVista, campos: map[string]any{}}
+	contenedor.vistas[idVista] = vista
+	contenedor.hijosCodigo = []*objetoDalvik{vista}
+	m.contenedores = map[uint32][]*objetoDalvik{idContenedor: {contenedor, vista}}
+
+	// la app pide VISIBLE sobre la instancia que findViewById encontró en el contenedor
+	if _, ok, err := m.intentaStub([]string{"Landroid/view/View;"}, "setVisibility", "(I)V",
+		[]any{int32(vistaVisible)}, vista); !ok || err != nil {
+		t.Fatalf("setVisibility no se aceptó: ok=%v err=%v", ok, err)
+	}
+	if bits, ok := bitsDeVisibilidad(vista.campos["vista.visibilidad"]); !ok || bits != vistaVisible {
+		t.Fatalf("setVisibility no guardó visible en la vista del contenedor: %v", vista.campos)
+	}
+
+	raiz := &nodoVista{Tipo: "LinearLayout", Visible: true,
+		declAncho: medidaMatch, declAlto: medidaMatch, orientacion: "horizontal"}
+	panel := &nodoVista{Tipo: "LinearLayout", IDRef: fmt.Sprintf("0x%08x", idVista),
+		Visible: false, visibilidad: vistaGone, declAncho: medidaMatch, declAlto: medidaWrap,
+		orientacion: "vertical", Hijos: []*nodoVista{{Tipo: "Button", Visible: true,
+			declAncho: 80, declAlto: 48}}}
+	raiz.Hijos = []*nodoVista{panel}
+
+	anotaVisibilidad(raiz, &resultadoEjecucion{maquina: m})
+	if !panel.Visible || panel.visibilidad != vistaVisible {
+		t.Fatalf("el panel sigue oculto tras setVisibility: visible=%v visibilidad=%d",
+			panel.Visible, panel.visibilidad)
+	}
+
+	// 360 dp de techo con EXACTLY falso: es el AT_MOST que LinearLayout pasa a un match_parent
+	raiz.medir(espec{tam: 360, limita: true, exacto: false},
+		espec{tam: 640, limita: true, exacto: true})
+	if panel.medAncho != 80 || panel.medAlto != 48 {
+		t.Errorf("el panel mide %dx%d; se esperaba 80x48 de su contenido, no 360 del techo",
+			panel.medAncho, panel.medAlto)
 	}
 }
 

@@ -405,13 +405,32 @@ func (s *sesionPreview) modeloConResultado() (*modeloVista, error) {
 	if raiz == nil {
 		return nil, fmt.Errorf("el layout %s no tiene raíz", ruta)
 	}
+	// La reconstrucción de la sesión tiene que aplicar las mismas transformaciones que el camino
+	// de una sola pasada: sin ellas el modelo vivo pierde los `<include>`, los drawables puestos
+	// por código, la visibilidad escrita por la app y los colores del tema del manifiesto.
+	raiz = expandeIncludes(raiz, zr, tabla, map[uint32]bool{})
+	anotaRecursos(raiz, s.res)
 	cargaImagenes(raiz, zr, tabla)
 	coloca(raiz, 0, 0, dpPantallaAncho, dpPantallaAlto)
 	anotaTextoDinamico(raiz, s.res)
+	anotaVisibilidad(raiz, s.res)
 	anotaOyentes(raiz, s.res)
 	anotaEstados(raiz, s.res)
 	pintaVistasPropias(raiz, s.res, s.paquete)
 	expandeListas(raiz, s.res, tabla, zr)
+	// El tema se aplica después de expandir las listas para que sus filas hereden el color del
+	// texto. Se lee del manifiesto de la APK que tenga la sesión en este momento (el hot swap de
+	// recursos puede haberla sustituido), igual que en el camino de una sola pasada.
+	if manifiesto, err := entradaDeZip(zr, "AndroidManifest.xml"); err == nil {
+		if axmlManifiesto, err := leeAXML(manifiesto); err == nil {
+			ctxManifiesto := &contextoVista{axml: axmlManifiesto, tabla: tabla}
+			if arbolManifiesto, err := ctxManifiesto.arbol(); err == nil {
+				coloresTema := ctxManifiesto.coloresDelTema(
+					temaDelManifiesto(arbolManifiesto, actividad, s.paquete, ctxManifiesto))
+				aplicaColoresDelTema(raiz, coloresTema, true)
+			}
+		}
+	}
 	coloca(raiz, 0, 0, dpPantallaAncho, dpPantallaAlto)
 	modelo := &modeloVista{Aproximado: true, Paquete: s.paquete,
 		Pantalla:  rectVista{Ancho: dpPantallaAncho, Alto: dpPantallaAlto},
