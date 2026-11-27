@@ -124,10 +124,10 @@ const (
 	// `apkanalyzer manifest print` (tema 0x7f050000) y `aapt2 dump resources` sobre ese APK:
 	// background=#ff2c2c2c, buttonBackground=#ff5f5f5f, foreground=#ffededed y
 	// topbarbg=#ff3c3c3c. Se buscan por id, no por nombre, como el resto de atributos del tema.
-	idAtributoFondoApp  = 0x7f010000 // background
-	idAtributoBotonApp  = 0x7f010001 // buttonBackground
-	idAtributoTextoApp  = 0x7f010002 // foreground
-	idAtributoBarraApp  = 0x7f010003 // topbarbg
+	idAtributoFondoApp = 0x7f010000 // background
+	idAtributoBotonApp = 0x7f010001 // buttonBackground
+	idAtributoTextoApp = 0x7f010002 // foreground
+	idAtributoBarraApp = 0x7f010003 // topbarbg
 )
 
 // pixelesDeImagenMaximos es el máximo que se vuelca de un PNG: una imagen mayor se recorta para que
@@ -412,8 +412,8 @@ type romEntrada struct {
 
 // romJSON es el formato versionable de rom.json.
 type romJSON struct {
-	Version        int          `json:"version"`
-	Usuario        string       `json:"usuario"`
+	Version        int    `json:"version"`
+	Usuario        string `json:"usuario"`
 	Almacenamiento struct {
 		Ruta  string   `json:"ruta"`
 		Alias []string `json:"alias"`
@@ -451,8 +451,66 @@ type romDalvik struct {
 }
 
 type romAlias struct {
-	alias     string
-	canonico  string
+	alias    string
+	canonico string
+}
+
+// lectorRed es la capa de lectura del entorno. El campo de la máquina permite falsar un fallo de
+// lectura sin importar paquetes de red en el intérprete; con el campo a nil se lee el entorno real.
+type lectorRed func(clave string) (string, bool, error)
+
+func leeEntornoRed(clave string) (string, bool, error) {
+	valor, existe := os.LookupEnv(clave)
+	return valor, existe, nil
+}
+
+// cargaRespuestasRed lee APKC_RED_RESPUESTAS del entorno del hospedador (`go.env` en wasm) una sola
+// vez por ejecución. Vive en la capa de comandos, no en el intérprete: es la frontera con el exterior
+// y el intérprete sigue sin importar procesos ni red. Acepta una lista de respuestas o un mapa
+// indexado por URL. Una entrada sin URL se descarta: el intérprete no adjudica una respuesta a una
+// petición que no la declaró.
+func (m *maquinaDalvik) cargaRespuestasRed() {
+	if m.redCargada {
+		return
+	}
+	m.redCargada = true
+	lee := m.leeRed
+	if lee == nil {
+		lee = leeEntornoRed
+	}
+	crudo, existe, errLectura := lee("APKC_RED_RESPUESTAS")
+	if errLectura != nil {
+		// Hubo lectura pero falló: no se inventa un éxito. Se marca la entrada como presente para
+		// que la familia 5 avise de la respuesta ausente y devuelva cero en vez del 200 viejo.
+		m.redConEntrada = true
+		m.avisa("red-respuestas-no-legibles: %v", errLectura)
+		return
+	}
+	if !existe || strings.TrimSpace(crudo) == "" {
+		return
+	}
+	m.redConEntrada = true
+	m.respuestasRed = map[string]respuestaRedWisp{}
+	var lista []respuestaRedWisp
+	if err := json.Unmarshal([]byte(crudo), &lista); err == nil {
+		for _, r := range lista {
+			if r.URL != "" {
+				m.respuestasRed[r.URL] = r
+			}
+		}
+		return
+	}
+	porURL := map[string]respuestaRedWisp{}
+	if err := json.Unmarshal([]byte(crudo), &porURL); err != nil {
+		m.avisa("red-respuestas-no-legibles: %v", err)
+		return
+	}
+	for url, r := range porURL {
+		if r.URL == "" {
+			r.URL = url
+		}
+		m.respuestasRed[url] = r
+	}
 }
 
 // cargaRom convierte el JSON en el árbol en memoria. `ruta` vacía toma la ROM sembrada; con permisos

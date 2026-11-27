@@ -210,6 +210,27 @@ type listaPintada struct {
 	Filas []filaPintada
 }
 
+// intencionRedWisp es lo que la app pidió sin que el intérprete abra nada: método, URL y clase del
+// objeto que la pidió. Viaja en el JSON para que la página pueda pedir consentimiento; si la app no
+// tocó ninguna API de red, la lista está vacía y el campo no aparece.
+type intencionRedWisp struct {
+	Metodo string `json:"metodo"`
+	URL    string `json:"url"`
+	Clase  string `json:"clase"`
+}
+
+// respuestaRedWisp es la respuesta que la Fase III entrega en una SEGUNDA ejecución, mediante
+// `go.env` (`APKC_RED_RESPUESTAS`). El intérprete no la obtiene por sí mismo: solo la lee y la
+// devuelve. `estado` es una etiqueta informativa; `codigo`, `cabeceras` y `cuerpo` son los bytes
+// reales que vio el transporte de la página.
+type respuestaRedWisp struct {
+	URL       string            `json:"url"`
+	Estado    string            `json:"estado"`
+	Codigo    int               `json:"codigo"`
+	Cabeceras map[string]string `json:"cabeceras"`
+	Cuerpo    string            `json:"cuerpo"`
+}
+
 // resultadoEjecucion viaja dentro del modelo de la vista. `error` no tumba el comando: un layout sin
 // intérprete sigue siendo útil, y el consumidor tiene que poder distinguir «no hay clases.dex» de
 // «el onCreate falló».
@@ -228,7 +249,10 @@ type resultadoEjecucion struct {
 	Marcas     []marcaVista `json:"marcas,omitempty"`
 	Pistas     []pistaVista `json:"pistas,omitempty"`
 	Avisos     []string     `json:"avisos,omitempty"`
-	Error      string       `json:"error,omitempty"`
+	// PeticionesRed son las intenciones de red que la app registró. Sin ninguna llamada de red el
+	// campo se omite, para no añadir ruido a los JSON que el banco ya compara.
+	PeticionesRed []intencionRedWisp `json:"peticiones_red,omitempty"`
+	Error         string             `json:"error,omitempty"`
 	// Pantallas es el recorrido de actividades que la ejecución abrió, en orden, con la actual al
 	// final: es la prueba de que `startActivity` y `finish()` movieron la app de pantalla.
 	Pantallas []string `json:"pantallas,omitempty"`
@@ -613,6 +637,19 @@ type maquinaDalvik struct {
 	consola  []lineaConsola
 	avisos   []string
 	vistos   map[string]bool
+	// peticionesRed es el registro de intenciones de esta ejecución. Se publica al final y no abre
+	// nada: es la frontera entre «la app pidió esto» y «la página decidió entregarlo».
+	peticionesRed []intencionRedWisp
+	// respuestasRed son las respuestas reales que la página entregó por `go.env`, indexadas por URL.
+	respuestasRed map[string]respuestaRedWisp
+	// redCargada evita releer el entorno en cada uno de los nueve métodos de la familia 5.
+	redCargada bool
+	// redConEntrada distingue «la página no dio ninguna respuesta» (seguimos con el valor de siempre)
+	// de «dio respuestas pero no para esta URL» (no se inventa el 200: se devuelve 0 y se avisa).
+	redConEntrada bool
+	// leeRed es el punto de inyección de la capa de lectura del entorno, en preview.go. Con nil se
+	// usa el entorno real; una prueba puede hacerlo fallar sin traer red al intérprete.
+	leeRed lectorRed
 	// avisosRecortados cuenta los avisos distintos que NO cupieron en `avisosMaximos`. El modelo
 	// publica al final un marcador sintético con este número: sin él, un registro recortado
 	// parecería completo y una aproximación podría confundirse con una ejecución cubierta.
@@ -1931,6 +1968,7 @@ func ejecutaOnCreateConEventosConRom(dxs []*dexFile, tabla *tablaRecursos, activ
 		return res, 0, nil
 	}
 	m := nuevaMaquina(prog, tabla)
+	m.cargaRespuestasRed()
 	m.declaradas = declaradas
 	m.rom = rom
 	ciclo := []string{}
@@ -2216,6 +2254,18 @@ func ejecutaOnCreateConEventosConRom(dxs []*dexFile, tabla *tablaRecursos, activ
 		for _, a := range x.avisos {
 			if !contieneTexto(res.Avisos, a) {
 				res.Avisos = append(res.Avisos, a)
+			}
+		}
+		for _, p := range x.peticionesRed {
+			vista := false
+			for _, q := range res.PeticionesRed {
+				if p == q {
+					vista = true
+					break
+				}
+			}
+			if !vista {
+				res.PeticionesRed = append(res.PeticionesRed, p)
 			}
 		}
 	}
@@ -5582,8 +5632,10 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			strings.HasSuffix(obj.clase, "Landroid/content/Context;")
 	}
 	// Familia 5: las dos APIs de red que la app puede tocar se atienden sin abrir conexión. No hay
-	// transporte, socket ni llamada al navegador detrás: cada método entrega un valor vacío
-	// determinista y deja un aviso `red-sin-peticion: <metodo>` en el registro de la ejecución.
+	// transporte, socket ni llamada al navegador detrás: cada método deja el aviso de siempre
+	// `red-sin-peticion: <metodo>` y, además, registra la intención (método, URL y clase) para que
+	// la página sepa qué pedir. Sin entorno entregado el valor sigue siendo el de siempre; con
+	// entorno presente pero sin respuesta para esa URL se avisa y no se inventa el 200.
 	esConexionHTTP := func() bool {
 		for _, c := range candidatos {
 			if strings.HasSuffix(c, "URLConnection;") {
@@ -5620,7 +5672,30 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 	objetoVacio := func(clase string) *objetoDalvik {
 		return &objetoDalvik{clase: clase, campos: map[string]any{}}
 	}
-	sinRed := func() { m.avisa("red-sin-peticion: %s", nombre) }
+	// sinRed registra la intención y devuelve la respuesta real solo si la página la entregó. No
+	// crea conexión ni rellena cuerpo: lo único que hace con la URL es leer lo que `new URL(String)`
+	// guardó en el objeto. El aviso original se mantiene en todos los casos: es la frontera honesta.
+	sinRed := func(obj *objetoDalvik) *respuestaRedWisp {
+		m.cargaRespuestasRed()
+		url, clase := "", ""
+		if obj != nil {
+			clase = obj.clase
+			if capturada, ok := obj.campos["red.url"].(string); ok {
+				url = capturada
+			}
+		}
+		m.peticionesRed = append(m.peticionesRed, intencionRedWisp{Metodo: nombre, URL: url, Clase: clase})
+		m.avisa("red-sin-peticion: %s", nombre)
+		if !m.redConEntrada {
+			return nil
+		}
+		r, ok := m.respuestasRed[url]
+		if !ok {
+			m.avisa("red-sin-respuesta: %s %s", nombre, url)
+			return nil
+		}
+		return &r
+	}
 	// esWebView reconoce la vista, sus clientes y sus ajustes: todos son objetos del framework sin
 	// motor de navegador detrás en la vista previa.
 	esWebView := func() bool {
@@ -6108,6 +6183,12 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 		if obj != nil && es("Landroid/content/Intent;") && proto == "(Ljava/lang/String;)V" &&
 			len(vals) == 1 {
 			obj.campos["intent.accion"] = textoDe(vals[0])
+		}
+		// `new URL(String)` guarda la dirección que la app pidió, sin resolverla ni abrirla. Es el
+		// único sitio donde se captura la URL: sin ella la intención no podría decir qué recurso se
+		// pidió. El objeto de conexión la recibe en `openConnection` (más abajo).
+		if obj != nil && es("Ljava/net/URL;") && proto == "(Ljava/lang/String;)V" && len(vals) == 1 {
+			obj.campos["red.url"] = textoDe(vals[0])
 		}
 		// `new File(String path)` guarda la ruta sembrada en el objeto. Lo que se evalúa es el árbol
 		// ROM, no el FS del aparato ni el del navegador: la semántica de `java.io.File` se evalúa
@@ -7200,7 +7281,7 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 	case "execute":
 		if esOkHttp() {
 			// Call.execute() devuelve una Response sin contenido: ni socket ni lectura de red.
-			sinRed()
+			sinRed(obj)
 			return objetoVacio("Lokhttp3/Response;"), true, nil
 		}
 		if len(vals) == 1 && obj != nil && es("Landroid/os/AsyncTask;") {
@@ -8550,47 +8631,74 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			}
 			return int32(unidades[i]), true, nil
 		}
+	case "openConnection":
+		if obj != nil && es("Ljava/net/URL;") {
+			// Un objeto inerte de conexión con la URL sembrada: no hay socket ni resolvedor, solo
+			// el paso de la intención desde el constructor hasta la familia 5.
+			conn := objetoVacio("Ljava/net/URLConnection;")
+			if url, ok := obj.campos["red.url"].(string); ok {
+				conn.campos["red.url"] = url
+			}
+			return conn, true, nil
+		}
 	case "connect":
 		if esConexionHTTP() && obj != nil {
-			sinRed()
+			sinRed(obj)
 			return nil, true, nil
 		}
 	case "disconnect":
 		if esConexionHTTP() && obj != nil {
-			sinRed()
+			sinRed(obj)
 			return nil, true, nil
 		}
 	case "getResponseCode":
 		if esConexionHTTP() && obj != nil {
-			sinRed()
+			if r := sinRed(obj); r != nil {
+				return int32(r.Codigo), true, nil
+			}
+			// Con entorno entregado pero sin respuesta para esta URL, cero: el 200 de antes era
+			// inventado y una app podía creer que la petición había salido bien.
+			if m.redConEntrada {
+				return int32(0), true, nil
+			}
 			return int32(200), true, nil
 		}
 	case "getHeaderField":
 		if esConexionHTTP() && obj != nil {
-			sinRed()
+			if r := sinRed(obj); r != nil && len(vals) > 0 {
+				return cadenaObjeto(r.Cabeceras[textoDe(vals[0])]), true, nil
+			}
 			return cadenaObjeto(""), true, nil
 		}
 	case "getInputStream":
 		if esConexionHTTP() && obj != nil {
-			sinRed()
-			// El cuerpo es vacío: el objeto existe para que la app no pare en un receptor nulo,
-			// pero no trae bytes inventados ni cabeceras que no vinieron de ninguna respuesta.
+			// El objeto existe para que la app no pare en un receptor nulo. Sus bytes son los de la
+			// respuesta que entregó la página, o ninguno; nunca un cuerpo fabricado aquí.
+			cuerpo, lista := "", []any{}
+			if r := sinRed(obj); r != nil {
+				cuerpo = r.Cuerpo
+				for i := 0; i < len(cuerpo); i++ {
+					lista = append(lista, byte(cuerpo[i]))
+				}
+			}
 			return &objetoDalvik{clase: "Ljava/io/ByteArrayInputStream;",
-				campos: map[string]any{"red.cuerpo": ""}, lista: []any{}}, true, nil
+				campos: map[string]any{"red.cuerpo": cuerpo}, lista: lista}, true, nil
 		}
 	case "newCall":
 		if esOkHttp() {
-			sinRed()
+			sinRed(obj)
 			return objetoVacio("Lokhttp3/Call;"), true, nil
 		}
 	case "body":
 		if esOkHttp() && obj != nil {
-			sinRed()
+			sinRed(obj)
 			return objetoVacio("Lokhttp3/ResponseBody;"), true, nil
 		}
 	case "string":
 		if esOkHttp() && obj != nil {
-			sinRed()
+			if r := sinRed(obj); r != nil {
+				return cadenaObjeto(r.Cuerpo), true, nil
+			}
 			return cadenaObjeto(""), true, nil
 		}
 	}

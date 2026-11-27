@@ -3800,3 +3800,214 @@ func TestAccesibilidadReceptorNuloSigueCortando(t *testing.T) {
 		t.Errorf("el error fue %q y se esperaba %q", err, esperado)
 	}
 }
+
+// --- WISP, fase II: la red se registra, no se abre --------------------------------------------
+
+// redWispMaquinaConUrl arma la máquina, siembra la URL en `new URL(String)` y entrega la conexión
+// inerte que `openConnection` crea, con la URL ya propagada. Devuelve los dos objetos para que cada
+// prueba elija el método de la familia 5 que necesita falsar.
+func redWispMaquinaConUrl(t *testing.T, direccion string) (*maquinaDalvik, *objetoDalvik, *objetoDalvik) {
+	t.Helper()
+	m := maquinaDeStubs()
+	// `intentaStub` consulta la jerarquía del dex al reconocer un objeto: sin este programa vacío
+	// `esThrowableDe` desreferencia un prog nulo antes de llegar al constructor de la URL.
+	m.prog = &programaDalvik{clases: map[string]*claseDalvik{}}
+	url := objDe("Ljava/net/URL;")
+	if _, ok, err := m.intentaStub([]string{"Ljava/net/URL;"}, "<init>", "(Ljava/lang/String;)V",
+		[]any{cadenaObjeto(direccion)}, url); err != nil || !ok {
+		t.Fatalf("URL(String) no se registró: ok=%v err=%v", ok, err)
+	}
+	conn, ok, err := m.intentaStub([]string{"Ljava/net/URL;"}, "openConnection", "()Ljava/net/URLConnection;",
+		nil, url)
+	if err != nil || !ok {
+		t.Fatalf("openConnection no entregó conexión: ok=%v err=%v", ok, err)
+	}
+	return m, url, conn.(*objetoDalvik)
+}
+
+// TestRedWispIntencionSinConsentimiento entrega un entorno con una respuesta para OTRA url. La
+// intención se registra con su URL, el aviso original sigue ahí, aparece el de sin respuesta y el
+// código es cero: el 200 viejo era un éxito inventado.
+func TestRedWispIntencionSinConsentimiento(t *testing.T) {
+	const direccion = "https://ejemplo.invalid/datos"
+	t.Setenv("APKC_RED_RESPUESTAS", `[{"url":"https://otra.invalid/x","estado":"entregada",`+
+		`"codigo":204,"cabeceras":{},"cuerpo":"otro"}]`)
+
+	usado := false
+	anterior := http.DefaultTransport
+	http.DefaultTransport = transportProhibido{usado: &usado}
+	defer func() { http.DefaultTransport = anterior }()
+
+	m, url, conn := redWispMaquinaConUrl(t, direccion)
+	if url.campos["red.url"] != direccion {
+		t.Fatalf("la URL capturada es %v y se esperaba %q", url.campos["red.url"], direccion)
+	}
+	v, ok, err := m.intentaStub([]string{"Ljava/net/HttpURLConnection;"}, "getResponseCode", "()I",
+		nil, conn)
+	if err != nil || !ok {
+		t.Fatalf("getResponseCode: ok=%v err=%v", ok, err)
+	}
+	if v != int32(0) {
+		t.Errorf("getResponseCode devolvió %v sin respuesta para esa URL; se esperaba 0", v)
+	}
+
+	espera := intencionRedWisp{Metodo: "getResponseCode", URL: direccion, Clase: "Ljava/net/URLConnection;"}
+	if len(m.peticionesRed) != 1 || m.peticionesRed[0] != espera {
+		t.Errorf("intenciones=%v; se esperaba solo %v", m.peticionesRed, espera)
+	}
+	if !contieneTexto(m.avisos, "red-sin-peticion: getResponseCode") {
+		t.Errorf("desapareció el aviso original; avisos=%v", m.avisos)
+	}
+	if !contieneTexto(m.avisos, "red-sin-respuesta: getResponseCode "+direccion) {
+		t.Errorf("no se avisó de la respuesta ausente; avisos=%v", m.avisos)
+	}
+	if usado {
+		t.Error("se intentó una petición de red: el transporte prohibido fue invocado")
+	}
+}
+
+// TestRedWispEntregaCuerpoReal entrega una respuesta por go.env y comprueba que el intérprete
+// devuelve su código, su cabecera y sus bytes, sin fabricar ninguno.
+func TestRedWispEntregaCuerpoReal(t *testing.T) {
+	const direccion = "https://ejemplo.invalid/datos"
+	const cuerpo = "cuerpo real entregado por la página"
+	t.Setenv("APKC_RED_RESPUESTAS", fmt.Sprintf(`[{"url":%q,"estado":"entregada","codigo":201,`+
+		`"cabeceras":{"Content-Type":"text/plain"},"cuerpo":%q}]`, direccion, cuerpo))
+
+	usado := false
+	anterior := http.DefaultTransport
+	http.DefaultTransport = transportProhibido{usado: &usado}
+	defer func() { http.DefaultTransport = anterior }()
+
+	m, _, conn := redWispMaquinaConUrl(t, direccion)
+	codigo, ok, err := m.intentaStub([]string{"Ljava/net/HttpURLConnection;"}, "getResponseCode", "()I",
+		nil, conn)
+	if err != nil || !ok || codigo != int32(201) {
+		t.Fatalf("getResponseCode: v=%v ok=%v err=%v; se esperaba 201", codigo, ok, err)
+	}
+	cabecera, ok, err := m.intentaStub([]string{"Ljava/net/URLConnection;"}, "getHeaderField",
+		"(Ljava/lang/String;)Ljava/lang/String;", []any{cadenaObjeto("Content-Type")}, conn)
+	if err != nil || !ok {
+		t.Fatalf("getHeaderField: ok=%v err=%v", ok, err)
+	}
+	esperaCadenaDeStub(t, cabecera, "text/plain")
+
+	cuerpoObj, ok, err := m.intentaStub([]string{"Ljava/net/HttpURLConnection;"}, "getInputStream",
+		"()Ljava/io/InputStream;", nil, conn)
+	if err != nil || !ok {
+		t.Fatalf("getInputStream: ok=%v err=%v", ok, err)
+	}
+	flujo := cuerpoObj.(*objetoDalvik)
+	if flujo.campos["red.cuerpo"] != cuerpo {
+		t.Errorf("el cuerpo entregado es %v y se esperaba %q", flujo.campos["red.cuerpo"], cuerpo)
+	}
+	bytes := make([]byte, 0, len(flujo.lista))
+	for _, b := range flujo.lista {
+		bytes = append(bytes, b.(byte))
+	}
+	if string(bytes) != cuerpo {
+		t.Errorf("los bytes del flujo son %q y se esperaban %q", string(bytes), cuerpo)
+	}
+
+	// La otra familia de la API (okhttp3) lee el mismo cuerpo desde la respuesta.
+	cuerpoOk := objDe("Lokhttp3/ResponseBody;")
+	cuerpoOk.campos["red.url"] = direccion
+	texto, ok, err := m.intentaStub([]string{"Lokhttp3/ResponseBody;"}, "string", "()Ljava/lang/String;",
+		nil, cuerpoOk)
+	if err != nil || !ok {
+		t.Fatalf("okhttp string: ok=%v err=%v", ok, err)
+	}
+	esperaCadenaDeStub(t, texto, cuerpo)
+
+	for _, p := range m.peticionesRed {
+		if p.URL != direccion {
+			t.Errorf("la intención %v no lleva la URL capturada %q", p, direccion)
+		}
+	}
+	if len(m.peticionesRed) != 4 {
+		t.Errorf("se registraron %d intenciones y se esperaban 4: %v", len(m.peticionesRed), m.peticionesRed)
+	}
+	for _, aviso := range m.avisos {
+		if strings.HasPrefix(aviso, "red-sin-respuesta:") {
+			t.Errorf("hubo aviso de respuesta ausente con respuesta entregada: %s", aviso)
+		}
+	}
+	if usado {
+		t.Error("se intentó una petición de red: el transporte prohibido fue invocado")
+	}
+}
+
+// TestRedSinVariableMantieneComportamientoLegado falsifica la rama en que el hospedador no entregó
+// APKC_RED_RESPUESTAS: el 200 de siempre se conserva y no se inventa el aviso de respuesta ausente,
+// pero la intención sí se registra. No usa t.Setenv: deja la variable ausente a propósito y restaura
+// cualquier valor previo al terminar, para no depender del entorno de quien corra la suite.
+func TestRedSinVariableMantieneComportamientoLegado(t *testing.T) {
+	const direccion = "https://ejemplo.invalid/legado"
+	anterior, habia := os.LookupEnv("APKC_RED_RESPUESTAS")
+	if err := os.Unsetenv("APKC_RED_RESPUESTAS"); err != nil {
+		t.Fatalf("no se pudo dejar la variable ausente: %v", err)
+	}
+	defer func() {
+		if habia {
+			_ = os.Setenv("APKC_RED_RESPUESTAS", anterior)
+		} else {
+			_ = os.Unsetenv("APKC_RED_RESPUESTAS")
+		}
+	}()
+
+	m, _, conn := redWispMaquinaConUrl(t, direccion)
+	v, ok, err := m.intentaStub([]string{"Ljava/net/HttpURLConnection;"}, "getResponseCode", "()I",
+		nil, conn)
+	if err != nil || !ok {
+		t.Fatalf("getResponseCode: ok=%v err=%v", ok, err)
+	}
+	if v != int32(200) {
+		t.Errorf("getResponseCode devolvió %v sin variable de entorno; se esperaba el 200 legado", v)
+	}
+	if !contieneTexto(m.avisos, "red-sin-peticion: getResponseCode") {
+		t.Errorf("desapareció el aviso de siempre; avisos=%v", m.avisos)
+	}
+	for _, aviso := range m.avisos {
+		if strings.HasPrefix(aviso, "red-sin-respuesta:") {
+			t.Errorf("se avisó de respuesta ausente sin entorno entregado: %s", aviso)
+		}
+	}
+	espera := intencionRedWisp{Metodo: "getResponseCode", URL: direccion, Clase: "Ljava/net/URLConnection;"}
+	if len(m.peticionesRed) != 1 || m.peticionesRed[0] != espera {
+		t.Errorf("intenciones=%v; se esperaba solo %v", m.peticionesRed, espera)
+	}
+}
+
+// TestRedWispFalloDeLecturaNoInventaRespuesta inyecta un error en la capa de lectura del entorno
+// (`leeRed`, en preview.go) sin importar paquetes de red en el intérprete. La lectura fallida deja
+// constancia, avisa de la respuesta ausente y devuelve cero: es la falsación de la rama que el guard
+// de `http.DefaultTransport` no puede alcanzar, porque el intérprete nunca llama a ese transporte.
+func TestRedWispFalloDeLecturaNoInventaRespuesta(t *testing.T) {
+	const direccion = "https://ejemplo.invalid/lectura-rota"
+	m, _, conn := redWispMaquinaConUrl(t, direccion)
+	m.leeRed = func(clave string) (string, bool, error) {
+		if clave != "APKC_RED_RESPUESTAS" {
+			t.Errorf("se pidió la clave %q y se esperaba APKC_RED_RESPUESTAS", clave)
+		}
+		return "", false, errors.New("el hospedador no pudo entregar el entorno")
+	}
+
+	v, ok, err := m.intentaStub([]string{"Ljava/net/HttpURLConnection;"}, "getResponseCode", "()I",
+		nil, conn)
+	if err != nil || !ok {
+		t.Fatalf("getResponseCode: ok=%v err=%v", ok, err)
+	}
+	if v != int32(0) {
+		t.Errorf("getResponseCode devolvió %v tras un fallo de lectura; se esperaba 0", v)
+	}
+	for _, aviso := range []string{"red-sin-peticion: getResponseCode",
+		"red-sin-respuesta: getResponseCode " + direccion,
+		"red-respuestas-no-legibles: el hospedador no pudo entregar el entorno"} {
+		if !contieneTexto(m.avisos, aviso) {
+			t.Errorf("falta el aviso %q; avisos=%v", aviso, m.avisos)
+		}
+	}
+	if len(m.peticionesRed) != 1 || m.peticionesRed[0].URL != direccion {
+		t.Errorf("la intención no se registró tras el fallo de lectura: %v", m.peticionesRed)
+	}
+}
