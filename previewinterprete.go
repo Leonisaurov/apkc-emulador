@@ -68,6 +68,12 @@ const (
 	// se alcanza, se avisa y el reloj no llega al destino: se queda en el instante de la última
 	// tarea ejecutada, porque publicar una hora que no corrió sería mentir.
 	tareasMaximas = 100000
+	// sdkDelModelo es el nivel mínimo que la propia app considera «suficiente» para seguir el tema
+	// del sistema (umbral 8 en su classes.dex). Build.VERSION.SDK_INT no está en el dex; sin modelo
+	// su lectura valía cero y el gestor elegía el tema oscuro por defecto en vez del del aparato.
+	// Se fija en ese umbral y no más alto para no abrir las demás ramas por API que el preview no
+	// modela (11, 16, 19, 26…): es el cambio general más pequeño que respeta el valor por defecto.
+	sdkDelModelo = 8
 )
 
 // mimePorExtension es el subconjunto de la tabla de Android que una app consulta al decidir el
@@ -4749,6 +4755,15 @@ func (m *maquinaDalvik) leeEstatico(f dexField) (any, error) {
 	if f.owner == "Ljava/lang/System;" && (f.name == "out" || f.name == "err") {
 		return &objetoDalvik{clase: "Ljava/io/PrintStream;", campos: map[string]any{}}, nil
 	}
+	// `Build.VERSION.SDK_INT` es un estático del framework, no del dex de la app: sin modelo su
+	// lectura daba cero y una app que elige su tema por API (como el gestor, con el umbral 8)
+	// calculaba un valor por defecto distinto del del aparato. Se modela con el mínimo nivel que
+	// la propia app considera suficiente y se avisa: no se inventa ninguna cadena de tema.
+	if f.owner == "Landroid/os/Build$VERSION;" && f.name == "SDK_INT" {
+		m.avisa("aproximación-estática: Build.VERSION.SDK_INT se modela como %d (umbral de la app)",
+			sdkDelModelo)
+		return int32(sdkDelModelo), nil
+	}
 	if cl, ok := m.prog.clases[f.owner]; ok {
 		clave := claveCampo(f)
 		if v, hay := cl.estaticos[clave]; hay && cl.clinitEstado == 0 {
@@ -6159,6 +6174,17 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 		if len(vals) == 0 && (esContexto() || es("Landroid/content/Context;")) {
 			m.avisa("recursos-sinteticos: Context.getResources entrega los recursos de la tabla del APK")
 			return m.recursosSinteticos(), true, nil
+		}
+	case "getConfiguration":
+		// Una app que decide su tema por API pide la configuración tras elegir «seguir al sistema»
+		// (`uiMode & 48`). Sin este objeto el `iget uiMode` siguiente llegaba a un receptor nulo y
+		// cortaba la ejecución. Se entrega una configuración no nula con el modo noche del aparato
+		// que muestra el oráculo, y se avisa: no se elige ninguna cadena ni color nuevo aquí.
+		if len(vals) == 0 && (es("Landroid/content/res/Resources;") || esRecursosSinteticos(obj)) {
+			m.avisa("configuracion-sintetica: Resources.getConfiguration entrega uiMode de noche del aparato")
+			return &objetoDalvik{clase: "Landroid/content/res/Configuration;", campos: map[string]any{
+				"Landroid/content/res/Configuration;.uiMode": int32(32), // UI_MODE_NIGHT_YES
+			}}, true, nil
 		}
 	case "getDisplayMetrics":
 		// las métricas son la pantalla que el modelo publica (360 por 640 dp en la vista previa). Se
