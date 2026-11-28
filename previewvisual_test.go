@@ -521,7 +521,7 @@ func TestFidelidadIconosGestor(t *testing.T) {
 	guion := []eventoUsuario{
 		{Tipo: ordenPulsarTipo, Dato: "id/menu_quick_switch"},
 		{Tipo: ordenPulsarTipo, Dato: "id/drive_list:0"},
-		{Tipo: ordenPulsarTipo, Dato: "id/list:4"},
+		{Tipo: ordenPulsarTipo, Dato: "id/list:0"},
 	}
 	m, err := modeloVistaDeAPKConOpciones(apk, opcionesPreview{
 		permisos: []string{"android.permission.READ_EXTERNAL_STORAGE"}, guion: guion})
