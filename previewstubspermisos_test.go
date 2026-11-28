@@ -319,6 +319,189 @@ func TestPermisosYBluetooth(t *testing.T) {
 	sinAvisoDeStub(t, concedidaVista)
 }
 
+// fuentePermisosConGuard replica el guard de `chatbt`: comprueba `checkSelfPermission` y solo pide
+// los permisos si están denegados. Sin la simulación del diálogo, la rama concedida del callback es
+// inalcanzable cuando la sesión trae `--permiso`.
+const fuentePermisosConGuard = `package com.hola.reloj;
+
+import android.app.*;
+import android.bluetooth.BluetoothAdapter;
+import android.os.*;
+import android.widget.*;
+import java.util.*;
+
+public class Casos extends Activity {
+    TextView total;
+
+    public void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        setContentView(R.layout.main);
+        total = (TextView) findViewById(R.id.total);
+        pintar("sin respuesta");
+        String[] cuales = new String[] { "android.permission.BLUETOOTH_CONNECT", "android.permission.BLUETOOTH_SCAN" };
+        if (checkSelfPermission("android.permission.BLUETOOTH_CONNECT") == 0) {
+            preparar();
+        } else {
+            requestPermissions(cuales, 7);
+        }
+    }
+
+    public void onRequestPermissionsResult(int codigo, String[] permisos, int[] resultados) {
+        super.onRequestPermissionsResult(codigo, permisos, resultados);
+        if (resultados.length > 0) {
+            if (resultados[0] == 0) {
+                preparar();
+                return;
+            }
+        }
+        pintar("denegado");
+    }
+
+    private void preparar() {
+        BluetoothAdapter adaptador = BluetoothAdapter.getDefaultAdapter();
+        if (adaptador == null) {
+            pintar("sin bluetooth");
+            return;
+        }
+        if (adaptador.isEnabled() == false) {
+            pintar("sin bluetooth");
+            return;
+        }
+        Set enlazados = adaptador.getBondedDevices();
+        int cuantos = 0;
+        if (enlazados != null) {
+            cuantos = enlazados.size();
+        }
+        String texto = "listo · " + cuantos + " vínculos";
+        if (adaptador.startDiscovery() == true) {
+            texto = texto + " · buscando";
+        }
+        pintar(texto);
+    }
+
+    private void pintar(String texto) {
+        total.setText(texto);
+    }
+}
+`
+
+// TestConcesionTrasPeticionConGuard falsa el guard real: con `--permiso` y sin la orden, la app va
+// directa a `preparar()` y no publica petición; con la orden, `checkSelfPermission` ve la denegación
+// previa al diálogo, la petición se publica y el callback recibe `resultados[0] = 0` de la ROM. Sin
+// `--permiso`, la orden no concede nada y la respuesta sigue siendo la denegación.
+func TestConcesionTrasPeticionConGuard(t *testing.T) {
+	apk := apkConFuentes(t, fuenteJava{nombre: "Casos.java", contenido: fuentePermisosConGuard})
+	conPermiso := opcionesPreview{permisos: []string{permisoConectar, permisoEscanear}}
+	sinOrden, err := modeloVistaDeAPKConOpciones(apk, conPermiso)
+	if err != nil {
+		t.Fatalf("la APK con permiso sin orden no se ejecuta: %v", err)
+	}
+	if avisos := strings.Join(sinOrden.Ejecucion.Avisos, "\n"); strings.Contains(avisos, "permisos-peticion") {
+		t.Errorf("sin la orden no debía publicarse la petición: %s", avisos)
+	}
+
+	conOrden, err := modeloVistaDeAPKConOpciones(apk, opcionesPreview{
+		permisos: []string{permisoConectar, permisoEscanear},
+		guion:    []eventoUsuario{{Tipo: ordenConcederTrasPeticionTipo}},
+	})
+	if err != nil {
+		t.Fatalf("la APK con permiso y orden no se ejecuta: %v", err)
+	}
+	avisos := strings.Join(conOrden.Ejecucion.Avisos, "\n")
+	for _, esperado := range []string{"permisos-peticion", permisoConectar, permisoEscanear,
+		"permisos-consentimiento"} {
+		if !strings.Contains(avisos, esperado) {
+			t.Errorf("la ejecución con orden no publicó %q: %s", esperado, avisos)
+		}
+	}
+	if got := textoDeNodo(t, conOrden, idTotal); got != "listo · 0 vínculos · buscando" {
+		t.Errorf("con orden se pintó %q y se esperaba el texto del callback; avisos %s", got, avisos)
+	}
+	sinAvisoDeStub(t, conOrden)
+
+	denegada, err := modeloVistaDeAPKConOpciones(apk, opcionesPreview{
+		guion: []eventoUsuario{{Tipo: ordenConcederTrasPeticionTipo}},
+	})
+	if err != nil {
+		t.Fatalf("la APK sin permiso con orden no se ejecuta: %v", err)
+	}
+	if got := textoDeNodo(t, denegada, idTotal); got != "denegado" {
+		t.Errorf("la orden sin --permiso pintó %q y se esperaba «denegado»", got)
+	}
+
+	// La vía directa comprueba el estado a cada lado de la petición y el resultado entregado.
+	m, actividad, _ := maquinaDePermisos()
+	rom, err := cargaRom("", []string{permisoConectar, permisoEscanear}, "")
+	if err != nil {
+		t.Fatalf("cargar la ROM que concede: %v", err)
+	}
+	m.rom = rom
+	m.concederTrasPeticion = true
+	permiso := cadenaObjeto(permisoConectar)
+	antes, ok, err := m.intentaStub([]string{actividad.clase}, "checkSelfPermission",
+		"(Ljava/lang/String;)I", []any{permiso}, actividad)
+	if err != nil || !ok || antes != int32(-1) {
+		t.Errorf("checkSelfPermission antes de la petición: v=%v ok=%v err=%v", antes, ok, err)
+	}
+	pidePermisos(t, m, actividad, permisoConectar, permisoEscanear)
+	compruebaResultados(t, m.peticionesPermisos[0], 0, 0)
+	despues, _, _ := m.intentaStub([]string{actividad.clase}, "checkSelfPermission",
+		"(Ljava/lang/String;)I", []any{permiso}, actividad)
+	if despues != int32(0) {
+		t.Errorf("checkSelfPermission tras la petición devolvió %v y se esperaba 0", despues)
+	}
+}
+
+// TestShouldShowRationale exige el stub sobre Activity y sobre las dos formas estáticas de AndroidX,
+// con verdadero para el permiso denegado y falso para el concedido, sin aviso de stub ausente ni
+// siquiera por la vía real de `invoca`.
+func TestShouldShowRationale(t *testing.T) {
+	m, actividad, vista := maquinaDePermisos()
+	permiso := cadenaObjeto(permisoConectar)
+	racional, ok, err := m.intentaStub([]string{actividad.clase}, "shouldShowRequestPermissionRationale",
+		"(Ljava/lang/String;)Z", []any{permiso}, actividad)
+	if err != nil || !ok || racional != int32(1) {
+		t.Fatalf("rationale sobre la actividad: v=%v ok=%v err=%v", racional, ok, err)
+	}
+	racional, ok, err = m.intentaStub([]string{"Landroidx/core/app/ActivityCompat;"},
+		"shouldShowRequestPermissionRationale", "(Landroid/app/Activity;Ljava/lang/String;)Z",
+		[]any{actividad, permiso}, nil)
+	if err != nil || !ok || racional != int32(1) {
+		t.Fatalf("rationale de ActivityCompat: v=%v ok=%v err=%v", racional, ok, err)
+	}
+	racional, ok, err = m.intentaStub([]string{"Landroidx/core/content/ContextCompat;"},
+		"shouldShowRequestPermissionRationale", "(Landroid/content/Context;Ljava/lang/String;)Z",
+		[]any{actividad, permiso}, nil)
+	if err != nil || !ok || racional != int32(1) {
+		t.Fatalf("rationale de ContextCompat: v=%v ok=%v err=%v", racional, ok, err)
+	}
+
+	caso := casoPermiso{nombre: "shouldShowRequestPermissionRationale", proto: "(Ljava/lang/String;)Z",
+		retorno: "Z", owner: actividad.clase, params: []string{"Ljava/lang/String;"},
+		palabras: []int{0, 1}, esperadoConStub: int32(1),
+		regs: func(actividad, _ *objetoDalvik) []any {
+			return []any{actividad, cadenaObjeto(permisoConectar)}
+		}}
+	porInvoca, err := invocaCasoDePermiso(m, actividad, vista, caso)
+	if err != nil || porInvoca != int32(1) {
+		t.Fatalf("rationale por invoca: v=%v err=%v", porInvoca, err)
+	}
+	if avisos := strings.Join(m.avisos, "\n"); strings.Contains(avisos, "no está en el dex ni en los stubs") {
+		t.Errorf("rationale cayó en el aviso de stub ausente: %s", avisos)
+	}
+
+	rom, err := cargaRom("", []string{permisoConectar}, "")
+	if err != nil {
+		t.Fatalf("cargar la ROM con el permiso concedido: %v", err)
+	}
+	m.rom = rom
+	racional, ok, err = m.intentaStub([]string{actividad.clase}, "shouldShowRequestPermissionRationale",
+		"(Ljava/lang/String;)Z", []any{permiso}, actividad)
+	if err != nil || !ok || racional != int32(0) {
+		t.Fatalf("rationale concedido: v=%v ok=%v err=%v", racional, ok, err)
+	}
+}
+
 // TestStubInvalidateSinHuella exige que `invalidate` se acepte sin captura, sin contador y sin
 // aviso: el intérprete no tiene ciclo de dibujo y no debe fingir uno.
 func TestStubInvalidateSinHuella(t *testing.T) {

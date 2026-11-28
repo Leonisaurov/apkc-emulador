@@ -1137,6 +1137,61 @@ func TestPulsarHijoContenedorSinId(t *testing.T) {
 	}
 }
 
+// TestPulsarFilaVisibleConHijosRetirados falsa el desfase del gestor con `test_files/` sembrado: el
+// contenedor conserva dos hijos retirados por refrescos anteriores, así que el modelo publica cinco
+// filas visibles pero `m.contenedores` guarda siete. El índice de `--pulsar id/list:N` tiene que contar
+// solo las visibles, como hace `expandeListas`: la cuarta abre `test_files`, no `Android`, y la
+// quinta ya no existe. Los nombres son los que la ROM sembrada pinta en esas filas.
+func TestPulsarFilaVisibleConHijosRetirados(t *testing.T) {
+	d := &dexFile{
+		strings: []string{"CLICK"},
+		methods: []dexMethod{{owner: "Landroid/widget/Button;",
+			proto: dexProto{params: []string{"Ljava/lang/CharSequence;"}, returnType: "V"}, name: "setText"}},
+	}
+	const claseOyente = "Loyente/FilaVisible;"
+	met := &metodoDalvik{nombre: "onClick", proto: "(Landroid/view/View;)V", retorno: "V", dex: d,
+		item: &codeItem{registersSize: 3, insSize: 2, insnsSize: 6,
+			insns: []uint16{0x001a, 0x0000, 0x206e, 0x0000, 0x0002, 0x000e}}}
+	p := &programaDalvik{dex: d, clases: map[string]*claseDalvik{
+		claseOyente: {nombre: claseOyente, super: "Ljava/lang/Object;",
+			metodos: map[string]*metodoDalvik{
+				"onClick(Landroid/view/View;)V": met,
+			}},
+	}}
+	m := nuevaMaquina(p, nil)
+	const id = uint32(0x7f030001) // id/drive_list del gestor de archivos
+	// los dos primeros hijos son restos retirados; las cinco filas publicadas empiezan en el tercero
+	nombres := []string{"Music", "Android", "Download", "Documents", "Music", "test_files", "Android"}
+	oyente := &objetoDalvik{clase: claseOyente, campos: map[string]any{}}
+	hijos := make([]*objetoDalvik, 0, len(nombres))
+	for i, nombre := range nombres {
+		hijo := &objetoDalvik{clase: "Landroid/widget/Button;", campos: map[string]any{},
+			texto: nombre}
+		if i < 2 {
+			hijo.campos["vista.retirada"] = true
+		}
+		hijos = append(hijos, hijo)
+		m.oyentes = append(m.oyentes, oyenteRegistrado{oyente: oyente, vista: hijo})
+	}
+	m.contenedores = map[uint32][]*objetoDalvik{id: hijos}
+
+	visibles := []string{"Download", "Documents", "Music", "test_files", "Android"}
+	for i, nombre := range visibles {
+		if !m.pulsaHijoContenedor(id, i) {
+			t.Fatalf("no se pudo pulsar la fila visible %d (%s)", i+1, nombre)
+		}
+		destino := hijos[i+2]
+		if destino.texto != "CLICK" {
+			t.Errorf("la fila visible %d (%s) no recibió el clic; se escribió en %q",
+				i+1, nombre, destino.texto)
+		}
+		destino.texto = nombre
+	}
+	if m.pulsaHijoContenedor(id, len(visibles)) {
+		t.Error("se pulsó una sexta fila visible que no existe")
+	}
+}
+
 // TestRomVolcadoEsReleible cubre la persistencia opcional sin escribir en disco: el volcado tiene
 // que volver a cargarse con el mismo almacenamiento y los mismos nodos.
 func TestRomVolcadoEsReleible(t *testing.T) {

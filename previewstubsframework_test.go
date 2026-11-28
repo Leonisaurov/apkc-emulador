@@ -243,10 +243,10 @@ func TestElEjecutorEncolaElRunnable(t *testing.T) {
 	}
 }
 
-// TestLaListaDePaquetesEsVaciaPeroNoNula: sin sistema de paquetes, `getInstalledPackages` devuelve
-// una lista vacía y su `iterator()` un iterador sin elementos, para que el bucle de la app termine
-// sin un receptor nulo.
-func TestLaListaDePaquetesEsVaciaPeroNoNula(t *testing.T) {
+// TestLaListaDePaquetesSembrados: la ROM por defecto entrega las seis apps del oráculo del cell,
+// no una lista vacía, y su `iterator()` recorre las seis sin receptor nulo. Es la fuente con la que
+// ApkShare llena su adaptador desde el `for (PackageInfo info : pm.getInstalledPackages(...))`.
+func TestLaListaDePaquetesSembrados(t *testing.T) {
 	m := maquinaDeStubs()
 	pm := objDe("Landroid/content/pm/PackageManager;")
 	lista, ok, err := m.intentaStub([]string{"Landroid/content/pm/PackageManager;"},
@@ -254,17 +254,33 @@ func TestLaListaDePaquetesEsVaciaPeroNoNula(t *testing.T) {
 	if err != nil || !ok || lista == nil {
 		t.Fatalf("getInstalledPackages: v=%v ok=%v err=%v", lista, ok, err)
 	}
+	arreglo, esLista := lista.(*objetoDalvik)
+	if !esLista || len(arreglo.lista) != len(appsSembradas) {
+		t.Fatalf("la lista trae %v y se esperaban %d paquetes sembrados", lista, len(appsSembradas))
+	}
 	it, ok, err := m.intentaStub([]string{"Ljava/util/List;"}, "iterator", "()Ljava/util/Iterator;",
 		nil, lista)
 	if err != nil || !ok || it == nil {
 		t.Fatalf("iterator: v=%v ok=%v err=%v", it, ok, err)
 	}
-	v, ok, err := m.intentaStub([]string{"Ljava/util/Iterator;"}, "hasNext", "()Z", nil, it)
-	if err != nil || !ok {
-		t.Fatalf("hasNext: ok=%v err=%v", ok, err)
+	cuenta := 0
+	for {
+		v, ok, err := m.intentaStub([]string{"Ljava/util/Iterator;"}, "hasNext", "()Z", nil, it)
+		if err != nil || !ok {
+			t.Fatalf("hasNext: ok=%v err=%v", ok, err)
+		}
+		if v != int32(1) {
+			break
+		}
+		siguiente, ok, err := m.intentaStub([]string{"Ljava/util/Iterator;"}, "next",
+			"()Ljava/lang/Object;", nil, it)
+		if err != nil || !ok || siguiente == nil {
+			t.Fatalf("next: v=%v ok=%v err=%v", siguiente, ok, err)
+		}
+		cuenta++
 	}
-	if v != int32(0) {
-		t.Errorf("hasNext devolvió %v y la lista está vacía", v)
+	if cuenta != len(appsSembradas) {
+		t.Errorf("el iterador entregó %d paquetes y se esperaban %d", cuenta, len(appsSembradas))
 	}
 }
 
@@ -4179,5 +4195,73 @@ func TestAtomicUpdaterSinGuard(t *testing.T) {
 	}
 	if v, err := m.leeCampo(m.prog.dex, 0, objetivo, false); err != nil || v != valor {
 		t.Fatalf("iget-object tras compareAndSet: v=%v (%T) err=%v; se esperaba %v", v, v, err, valor)
+	}
+}
+
+// TestAppsSembradasDelPackageManager comprueba las seis filas sembradas y las llamadas que ApkShare
+// hace sobre cada `PackageInfo`: `getApplicationLabel`, `loadIcon`, `getPackageArchiveInfo` y
+// `setImageDrawable`, todas resueltas por stubs y ninguna con el aviso de stub ausente. Los nombres
+// y etiquetas son contenido literal del oráculo del cell, no se traducen ni se acentúan.
+func TestAppsSembradasDelPackageManager(t *testing.T) {
+	m := maquinaDeStubs()
+	pm := objDe("Landroid/content/pm/PackageManager;")
+	v, ok, err := m.intentaStub([]string{"Landroid/content/pm/PackageManager;"},
+		"getInstalledPackages", "(I)Ljava/util/List;", []any{int32(0)}, pm)
+	if err != nil || !ok || v == nil {
+		t.Fatalf("getInstalledPackages: v=%v ok=%v err=%v", v, ok, err)
+	}
+	lista, esLista := v.(*objetoDalvik)
+	if !esLista || len(lista.lista) != 6 {
+		t.Fatalf("la ROM sembró %d apps y se esperaban seis", len(lista.lista))
+	}
+	esperadas := []string{
+		"com.android.cts.priv.ctsshim", "System UWB Resources", "Corner cutout",
+		"Ad Privacy", "Double cutout", "Phone and Messaging Storage",
+	}
+	for i, etiqueta := range esperadas {
+		paquete, bien := lista.lista[i].(*objetoDalvik)
+		if !bien {
+			t.Fatalf("la fila %d no es un PackageInfo: %v", i, lista.lista[i])
+		}
+		nombre, _ := paquete.campos["Landroid/content/pm/PackageInfo;.packageName"].(*objetoDalvik)
+		if nombre == nil || nombre.texto != appsSembradas[i].paquete {
+			t.Errorf("la fila %d trae el paquete %v y se esperaba %q", i, nombre,
+				appsSembradas[i].paquete)
+		}
+		info, _ := paquete.campos["Landroid/content/pm/PackageInfo;.applicationInfo"].(*objetoDalvik)
+		if info == nil {
+			t.Fatalf("la fila %d no trae ApplicationInfo", i)
+		}
+		rotulo, ok, err := m.intentaStub([]string{"Landroid/content/pm/PackageManager;"},
+			"getApplicationLabel", "(Landroid/content/pm/ApplicationInfo;)Ljava/lang/CharSequence;",
+			[]any{info}, pm)
+		if err != nil || !ok || textoDe(rotulo) != etiqueta {
+			t.Errorf("la etiqueta de la fila %d es %v (ok=%v, err=%v) y se esperaba %q",
+				i, rotulo, ok, err, etiqueta)
+		}
+		icono, ok, err := m.intentaStub([]string{"Landroid/content/pm/ApplicationInfo;"},
+			"loadIcon", "(Landroid/content/pm/PackageManager;)Landroid/graphics/drawable/Drawable;",
+			[]any{pm}, info)
+		if err != nil || !ok || icono == nil {
+			t.Errorf("loadIcon de la fila %d: v=%v ok=%v err=%v", i, icono, ok, err)
+		}
+	}
+	archivo, ok, err := m.intentaStub([]string{"Landroid/content/pm/PackageManager;"},
+		"getPackageArchiveInfo", "(Ljava/lang/String;I)Landroid/content/pm/PackageInfo;",
+		[]any{cadenaObjeto("/data/app/com.android.cts.priv.ctsshim/base.apk"), int32(0)}, pm)
+	if err != nil || !ok || archivo == nil {
+		t.Errorf("getPackageArchiveInfo: v=%v ok=%v err=%v", archivo, ok, err)
+	} else if info, es := archivo.(*objetoDalvik); !es ||
+		info.campos["Landroid/content/pm/PackageInfo;.applicationInfo"] == nil {
+		t.Errorf("getPackageArchiveInfo no trae ApplicationInfo: %v", archivo)
+	}
+	v, ok, err = m.intentaStub([]string{"Landroid/widget/ImageView;"}, "setImageDrawable",
+		"(Landroid/graphics/drawable/Drawable;)V", []any{nil},
+		objDe("Landroid/widget/ImageView;"))
+	if err != nil || !ok || v != nil {
+		t.Errorf("setImageDrawable: v=%v ok=%v err=%v", v, ok, err)
+	}
+	if avisos := strings.Join(m.avisos, "\n"); strings.Contains(avisos, "no está en el dex ni en los stubs") {
+		t.Errorf("alguna API de apps cayó en el aviso de stub ausente: %s", avisos)
 	}
 }

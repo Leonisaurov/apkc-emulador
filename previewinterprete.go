@@ -40,6 +40,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"os"
 	"reflect"
 	"regexp"
 	"sort"
@@ -99,12 +100,22 @@ var mimePorExtension = map[string]string{
 	"mp4": "video/mp4", "webm": "video/webm",
 }
 
+// ordenConcederTrasPeticionTipo es la orden explícita que simula el diálogo de permisos: la ROM ya
+// trae el permiso concedido por `--permiso`, pero `checkSelfPermission` lo ve denegado hasta que la
+// app lo pide; entonces el callback recibe la concesión. No concede nada por su cuenta: sin
+// `--permiso` la respuesta sigue siendo la denegación de la ROM.
+const ordenConcederTrasPeticionTipo = "conceder-tras-peticion"
+
+// claveConcederTrasPeticion es la puerta del hospedador (la pestaña o el comando) para pedir la
+// misma política cuando no hay un guion de órdenes: basta con que la variable esté definida.
+const claveConcederTrasPeticion = "APKC_CONCEDER_TRAS_PETICION"
+
 // eventoUsuario es una orden de entrada del guion —un clic, un texto tecleado, una marca o un
 // avance del reloj lógico— con el nombre del flag que la pidió. Se entregan en el orden de la línea
 // de comandos, dentro de la misma ejecución, así que cada una ve el estado que dejó la anterior.
 type eventoUsuario struct {
 	// Tipo es el flag que la pidió: "pulsar", "escribir", "marcar", "desmarcar", "recrear",
-	// "avanzar", "menu", "menu-item" o "intercambiar".
+	// "avanzar", "menu", "menu-item", "intercambiar" o "conceder-tras-peticion".
 	Tipo string
 	// Dato lleva el id de la vista, el texto pegado tras el primer «/» de «escribir», los
 	// milisegundos de «avanzar» o la forma escrita del intercambio; en «recrear» va vacío.
@@ -799,6 +810,14 @@ type maquinaDalvik struct {
 	// peticionesPermisos son las peticiones de permisos que la app hizo en esta ejecución, en orden.
 	// Cada una se anota al pedirse y se marca como entregada cuando su callback termina.
 	peticionesPermisos []peticionPermisosGuardada
+	// concederTrasPeticion simula el diálogo del sistema: los permisos que la ROM concede se ven
+	// denegados en el primer `checkSelfPermission` y se resuelven al pedirlos, para que la rama
+	// «concedido» del callback sea alcanzable. Lo pide una orden del guion o el hospedador; por
+	// defecto está apagado y la ROM se lee como antes.
+	concederTrasPeticion bool
+	// permisosResueltos reúne los permisos cuya petición ya pasó por `requestPermissions` en esta
+	// sesión. Solo allí deja de aplicarse la denegación simulada.
+	permisosResueltos map[string]bool
 	vistos             map[string]bool
 	// peticionesRed es el registro de intenciones de esta ejecución. Se publica al final y no abre
 	// nada: es la frontera entre «la app pidió esto» y «la página decidió entregarlo».
@@ -1021,6 +1040,50 @@ type peticionPermisosGuardada struct {
 	entregada  bool
 }
 
+// appInstaladaSembrada es una fila del PackageManager de la ROM: el paquete y la etiqueta visible
+// que el oráculo del cell enseñó en ApkShare. La etiqueta es contenido literal del oráculo.
+type appInstaladaSembrada struct {
+	paquete  string
+	etiqueta string
+}
+
+// appsSembradas son las seis apps de la ROM por defecto del emulador, en el orden del oráculo.
+var appsSembradas = []appInstaladaSembrada{
+	{"com.android.cts.priv.ctsshim", "com.android.cts.priv.ctsshim"},
+	{"com.android.uwb.resources", "System UWB Resources"},
+	{"com.android.cornercutout", "Corner cutout"},
+	{"com.android.adprivacy", "Ad Privacy"},
+	{"com.android.doublecutout", "Double cutout"},
+	{"com.google.android.telephony.storage", "Phone and Messaging Storage"},
+}
+
+// paqueteSembrado arma el `PackageInfo` y su `ApplicationInfo` con las claves de campo que el dex
+// lee por `iget`: el paquete, la etiqueta y una ruta con forma de apk, sin tocar ningún fichero.
+func paqueteSembrado(app appInstaladaSembrada) *objetoDalvik {
+	ruta := "/data/app/" + app.paquete + "/base.apk"
+	info := &objetoDalvik{clase: "Landroid/content/pm/ApplicationInfo;", campos: map[string]any{
+		"app.etiqueta": app.etiqueta,
+		"Landroid/content/pm/ApplicationInfo;.packageName":    cadenaObjeto(app.paquete),
+		"Landroid/content/pm/ApplicationInfo;.sourceDir":      cadenaObjeto(ruta),
+		"Landroid/content/pm/ApplicationInfo;.publicSourceDir": cadenaObjeto(ruta),
+	}}
+	return &objetoDalvik{clase: "Landroid/content/pm/PackageInfo;", campos: map[string]any{
+		"Landroid/content/pm/PackageInfo;.packageName":    cadenaObjeto(app.paquete),
+		"Landroid/content/pm/PackageInfo;.applicationInfo": info,
+		"Landroid/content/pm/PackageInfo;.sourceDir":      cadenaObjeto(ruta),
+	}}
+}
+
+// etiquetaDeAplicacion lee la etiqueta sembrada de un `ApplicationInfo` sin confundir un receptor
+// nulo con una etiqueta vacía: en ese caso no hay texto que publicar.
+func etiquetaDeAplicacion(info *objetoDalvik) string {
+	if info == nil {
+		return ""
+	}
+	etiqueta, _ := info.campos["app.etiqueta"].(string)
+	return etiqueta
+}
+
 // oyenteItemRegistrado es un `AdapterView.OnItemClickListener` sobre una lista: el clic llega con
 // la posición de la fila, que es lo que el `OnClickListener` de una vista no puede dar.
 type oyenteItemRegistrado struct {
@@ -1040,6 +1103,40 @@ func (m *maquinaDalvik) romActiva() *romDalvik {
 		}
 	}
 	return m.rom
+}
+
+// quiereConcesionTrasPeticion lee las dos puertas explícitas del consentimiento simulado: la orden
+// del guion y la variable del hospedador. Sin ninguna de las dos no se finge un diálogo ni se cambia
+// el estado de la ROM.
+func quiereConcesionTrasPeticion(eventos []eventoUsuario) bool {
+	if _, definida := os.LookupEnv(claveConcederTrasPeticion); definida {
+		return true
+	}
+	for _, e := range eventos {
+		if e.Tipo == ordenConcederTrasPeticionTipo {
+			return true
+		}
+	}
+	return false
+}
+
+// permisoEnEspera dice si el permiso está todavía en la fase «el usuario no lo ha concedido» de la
+// simulación. Solo cuenta mientras no se haya pedido: una vez resuelta la petición, la ROM vuelve a
+// ser la única fuente, como en el aparato tras cerrar el diálogo.
+func (m *maquinaDalvik) permisoEnEspera(permiso string) bool {
+	return m != nil && m.concederTrasPeticion && !m.permisosResueltos[permiso]
+}
+
+// resuelvePermisos marca los permisos pedidos como ya respondidos. Se llama al publicar la petición,
+// antes de entregar el callback, para que un `checkSelfPermission` dentro del propio callback lea el
+// estado definitivo de la ROM.
+func (m *maquinaDalvik) resuelvePermisos(permisos []string) {
+	if m.permisosResueltos == nil {
+		m.permisosResueltos = map[string]bool{}
+	}
+	for _, p := range permisos {
+		m.permisosResueltos[p] = true
+	}
 }
 
 // bluetoothConectado es la única fuente del estado de la radio: la ROM de la sesión. El permiso
@@ -1429,6 +1526,7 @@ func paqueteDeLaApp(m *maquinaDalvik) string {
 func nuevaMaquina(p *programaDalvik, tabla *tablaRecursos) *maquinaDalvik {
 	reloj := int64(0)
 	return &maquinaDalvik{prog: p, tabla: tabla, vistos: map[string]bool{},
+		permisosResueltos: map[string]bool{},
 		vistas: map[uint32]*objetoDalvik{}, almacen: nuevoAlmacenPreferencias(),
 		tiposVista: map[uint32]string{}, marcas: map[uint32]bool{}, pistas: map[uint32]string{},
 		recursos:        map[*objetoDalvik]uint32{},
@@ -2485,6 +2583,9 @@ func ejecutaOnCreateConEventosConRom(dxs []*dexFile, tabla *tablaRecursos, activ
 	m.cargaRespuestasRed()
 	m.declaradas = declaradas
 	m.rom = rom
+	// la política de consentimiento se fija antes de abrir la actividad: `chatbt` comprueba el
+	// permiso en `onCreate`, así que una orden entregada después del arranque llegaría tarde.
+	m.concederTrasPeticion = quiereConcesionTrasPeticion(eventos)
 	ciclo := []string{}
 	m.registro = &ciclo
 	clase, conMain := eligeClaseLanzadora(prog, actividad)
@@ -2660,6 +2761,11 @@ func ejecutaOnCreateConEventosConRom(dxs []*dexFile, tabla *tablaRecursos, activ
 		// ya instaló su propio dex en el método.
 		base := prog.dex
 		for _, orden := range eventos {
+			if orden.Tipo == ordenConcederTrasPeticionTipo {
+				// ya se aplicó antes de `onCreate`; la orden no toca la pantalla ni el consentimiento
+				// en este punto, para que el mismo guion sirva con una petición en el arranque.
+				continue
+			}
 			if orden.Tipo == ordenIntercambiarTipo {
 				// el hot swap del guion: el dex nuevo entra en la tabla de despacho de la sesión
 				// viva, sin recrear la actividad ni sus objetos. Va donde se escribió, así que un
@@ -3285,12 +3391,23 @@ func (m *maquinaDalvik) pulsaFila(id uint32, posicion int) bool {
 // listener y lo añade a `id/drive_list` sin id: la posición de `id/contenedor:N` se resuelve contra
 // el orden de `addView`, que es el mismo en que el modelo publica las filas. Devuelve falso si no hay
 // ese hijo o si el hijo no registró listener, para no inventar una pulsación donde no hay destinatario.
+// El índice se cuenta sobre los hijos VISIBLES, con el mismo `visibilidadMedidaDeVista` que usa
+// `expandeListas` para publicar el modelo: contar los retirados desplazaba dos filas el clic y abría
+// `Music` o `Android` en vez de `test_files`.
 func (m *maquinaDalvik) pulsaHijoContenedor(id uint32, posicion int) bool {
-	hijos := m.contenedores[id]
-	if posicion < 0 || posicion >= len(hijos) {
+	if posicion < 0 {
 		return false
 	}
-	hijo := hijos[posicion]
+	visibles := make([]*objetoDalvik, 0, len(m.contenedores[id]))
+	for _, hijo := range m.contenedores[id] {
+		if visibilidadMedidaDeVista(hijo, m) {
+			visibles = append(visibles, hijo)
+		}
+	}
+	if posicion >= len(visibles) {
+		return false
+	}
+	hijo := visibles[posicion]
 	for i := len(m.oyentes) - 1; i >= 0; i-- {
 		reg := m.oyentes[i]
 		if reg.vista != hijo {
@@ -7969,8 +8086,11 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			"currentThread", "getThread", "getStackTrace", "uptimeMillis",
 			"getLifecycle", "getSavedStateRegistry", "getObserverConstructorType", "setView", "setCancelable",
 			"checkSelfPermission", "invalidate", "loadLibrary", "load", "Builder",
+			"getApplicationLabel", "loadLabel", "loadIcon", "getPackageArchiveInfo", "setImageDrawable",
+			"toLowerCase", "toUpperCase", "contains",
 			"newSimpleInstance", "build", "getSettings", "loadUrl", "loadData",
 			"loadDataWithBaseURL", "evaluateJavascript", "requestPermissions",
+			"shouldShowRequestPermissionRationale",
 			"exists", "isDirectory", "isFile", "canRead", "canWrite", "length",
 			"listFiles", "list", "getAbsolutePath", "getName", "getParent",
 			"mkdir", "mkdirs", "createNewFile", "delete", "renameTo",
@@ -8758,12 +8878,29 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 		// La ROM tiene un solo usuario y deniega por defecto: PERMISSION_DENIED es -1 en Android y
 		// PERMISSION_GRANTED es cero. Solo `--permiso` concede, y ni así se salta el límite de
 		// prefijos de `accesoPermitido`. Se atiende la llamada sobre la actividad (Context) y la
-		// estática de ContextCompat.
+		// estática de ContextCompat. Con el consentimiento simulado, un permiso aún no pedido se ve
+		// denegado aunque la ROM lo traiga: es el estado previo al diálogo que la app comprueba.
 		if len(vals) == 1 && (esContexto() || es("Landroidx/core/content/ContextCompat;")) {
-			if m.romActiva().concedido(textoDe(vals[0])) {
+			permiso := textoDe(vals[0])
+			if !m.permisoEnEspera(permiso) && m.romActiva().concedido(permiso) {
 				return int32(0), true, nil
 			}
 			return int32(-1), true, nil
+		}
+	case "shouldShowRequestPermissionRationale":
+		// Android devuelve verdadero cuando el usuario denegó sin marcar «no volver a preguntar»;
+		// esta ROM no guarda ese marcador, así que todo permiso denegado pide mostrar la
+		// explicación, y uno concedido no la pide. Mientras el consentimiento simulado está en
+		// espera, el permiso se considera denegado también aquí, para no contradecir a
+		// `checkSelfPermission`. Se atienden la forma de Activity/Context y las dos estáticas de
+		// AndroidX, que llevan el contexto como primer argumento.
+		if (len(vals) == 1 && (esContexto() || es("Landroid/app/Activity;", "Landroid/content/Context;"))) ||
+			(len(vals) == 2 && es("Landroidx/core/app/ActivityCompat;", "Landroidx/core/content/ContextCompat;")) {
+			permiso := textoDe(vals[len(vals)-1])
+			if !m.permisoEnEspera(permiso) && m.romActiva().concedido(permiso) {
+				return int32(0), true, nil
+			}
+			return int32(1), true, nil
 		}
 	case "requestPermissions":
 		// La petición se publica en los avisos y queda registrada como pendiente. No hay diálogo del
@@ -8782,6 +8919,9 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 					codigo = c
 				}
 			}
+			// La respuesta cierra la fase de espera: el callback y cualquier comprobación posterior
+			// ya ven el estado de la ROM, como ocurre cuando el diálogo del sistema se cierra.
+			m.resuelvePermisos(pedidos)
 			resultados := make([]int32, 0, len(pedidos))
 			for _, p := range pedidos {
 				if m.romActiva().concedido(p) {
@@ -8793,6 +8933,10 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			m.avisa("permisos-peticion: requestPermissions pide %s; sin diálogo del sistema, la respuesta "+
 				"se entrega a onRequestPermissionsResult según --permiso (0 concedido, -1 denegado)",
 				strings.Join(pedidos, ", "))
+			if m.concederTrasPeticion {
+				m.avisa("permisos-consentimiento: la petición se resolvió como si el usuario aceptara "+
+					"lo que la ROM ya concedía; antes de pedirlos, checkSelfPermission los vio denegados")
+			}
 			copia := append([]string(nil), pedidos...)
 			copiaResultados := append([]int32(nil), resultados...)
 			m.peticionesPermisos = append(m.peticionesPermisos, peticionPermisosGuardada{
@@ -8802,11 +8946,62 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			return nil, true, nil
 		}
 	case "getInstalledPackages":
-		// no hay sistema de paquetes en la vista previa: la lista es vacía, pero no nula, para que
-		// un `for (PackageInfo info : pm.getInstalledPackages(...))` termine sin un receptor nulo.
+		// La ROM sembrada trae las seis apps que el oráculo del cell enseñó en ApkShare. Son datos de
+		// la sesión, como `test_files`: no se consulta ningún PackageManager real ni se abre OPFS.
+		// Cada `PackageInfo` lleva su `ApplicationInfo` para que la app lea el paquete, la etiqueta
+		// y el icono por las mismas APIs que en el aparato.
 		if len(vals) <= 1 && obj != nil && es("Landroid/content/pm/PackageManager;") {
-			return &objetoDalvik{clase: "Ljava/util/ArrayList;", campos: map[string]any{},
-				lista: []any{}}, true, nil
+			lista := &objetoDalvik{clase: "Ljava/util/ArrayList;", campos: map[string]any{},
+				lista: make([]any, 0, len(appsSembradas))}
+			for _, sembrada := range appsSembradas {
+				lista.lista = append(lista.lista, paqueteSembrado(sembrada))
+			}
+			return lista, true, nil
+		}
+	case "getApplicationLabel", "loadLabel":
+		// la etiqueta sembrada sale del `ApplicationInfo` que entregó `getInstalledPackages`; la
+		// forma de AndroidX y la del propio ApplicationInfo comparten la misma fuente.
+		indice := 0
+		if nombre == "getApplicationLabel" && len(vals) == 1 &&
+			es("Landroid/content/pm/PackageManager;") {
+			indice = 0
+		} else if nombre == "loadLabel" && len(vals) == 1 && obj != nil &&
+			es("Landroid/content/pm/ApplicationInfo;") {
+			indice = -1
+		} else {
+			break
+		}
+		info := obj
+		if indice == 0 {
+			info, _ = vals[0].(*objetoDalvik)
+		}
+		return cadenaObjeto(etiquetaDeAplicacion(info)), true, nil
+	case "loadIcon":
+		// el icono es un Drawable opaco: ApkShare solo lo pasa a `setImageDrawable`, y el modelo
+		// no pinta la imagen desde el dex. No se inventa ningún recurso gráfico.
+		if len(vals) == 1 && obj != nil && es("Landroid/content/pm/ApplicationInfo;") {
+			return &objetoDalvik{clase: "Landroid/graphics/drawable/Drawable;",
+				campos: map[string]any{}}, true, nil
+		}
+	case "getPackageArchiveInfo":
+		// la ruta sembrada no es un fichero real, pero el constructor de `Apk` espera un
+		// `PackageInfo` no nulo con su `ApplicationInfo`: se le entrega el de la app sembrada que
+		// coincide con la ruta, o uno vacío si no hay coincidencia. No se lee ningún fichero.
+		if len(vals) >= 1 && obj != nil && es("Landroid/content/pm/PackageManager;") {
+			ruta := textoDe(vals[0])
+			for _, sembrada := range appsSembradas {
+				if ruta == "/data/app/"+sembrada.paquete+"/base.apk" {
+					return paqueteSembrado(sembrada), true, nil
+				}
+			}
+			return paqueteSembrado(appInstaladaSembrada{paquete: "", etiqueta: ""}), true, nil
+		}
+	case "setImageDrawable":
+		// el modelo no dibuja el drawable de una fila: se acepta la llamada sin huella para que la
+		// ausencia del stub no se confunda con una app que no pudo pintar sus iconos.
+		if len(vals) == 1 && obj != nil &&
+			(es("Landroid/widget/ImageView;", "Landroid/view/View;") || esVista()) {
+			return nil, true, nil
 		}
 	case "queryBroadcastReceivers":
 		// Termux encadena `pm.queryBroadcastReceivers(intent, flags).iterator()` en
@@ -9752,7 +9947,28 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 				return boolAInt(encontrada), true, nil
 			}
 		}
+	case "toLowerCase", "toUpperCase":
+		// `AppAdapter.searchQuery` baja a minúsculas el `toString()` de cada app antes de filtrar.
+		// `cadenaDe` acepta tanto el String del dex como el literal Go que entrega `StringBuilder`;
+		// usar el objeto aquí dejaba un receptor nulo y la lista nunca se pintaba.
+		if len(vals) == 0 {
+			if texto, esCadena := cadenaDe(receptor); esCadena {
+				if nombre == "toLowerCase" {
+					texto = strings.ToLower(texto)
+				} else {
+					texto = strings.ToUpper(texto)
+				}
+				return cadenaObjeto(texto), true, nil
+			}
+		}
 	case "contains":
+		// `String.contains(CharSequence)` es la otra mitad del filtro de ApkShare; el `contains`
+		// de un conjunto se resuelve aparte, sobre sus claves modeladas.
+		if len(vals) == 1 {
+			if texto, esCadena := cadenaDe(receptor); esCadena {
+				return boolAInt(strings.Contains(texto, textoDe(vals[0]))), true, nil
+			}
+		}
 		// `Set.contains(Object)` recorre el conjunto ordenado que entregó `keySet` (o el de un
 		// Properties). La comparación es sobre el texto de las claves modeladas, sin inventarlas.
 		if len(vals) == 1 && esConjunto() {
