@@ -2469,7 +2469,10 @@ func raizSinLayout(etiqueta string) *nodoVista {
 func publicaCompose(m *modeloVista, actividad string, comp *composicionActiva) {
 	m.Layout = "compose:" + actividad
 	raiz := &nodoVista{Tipo: "Column", Visible: true,
-		declAncho: medidaMatch, declAlto: medidaMatch, layoutGravity: -1}
+		declAncho: medidaMatch, declAlto: medidaMatch, layoutGravity: -1,
+		// El modelo de Compose no trae orientación: la raíz fabricada es vertical por defecto.
+		// Solo se fija aquí; si el publicador emitiera una orientación, vendrá en su propio campo.
+		orientacion: "vertical"}
 	for _, texto := range comp.emitidos {
 		raiz.Hijos = append(raiz.Hijos, &nodoVista{Tipo: "Text", Texto: texto, Visible: true,
 			declAncho: medidaWrap, declAlto: medidaWrap, layoutGravity: -1})
@@ -3962,9 +3965,11 @@ func contenidoHoja(n *nodoVista) (int, int) {
 
 // tipoDeContenedor: los tipos del framework se reconocen por el sufijo y el nombre, que es la única
 // forma de no llevar dentro la lista de clases de la plataforma. Lo que no es lineal se apila.
+// `Column` y `Row` son los nodos que `publicaCompose` fabrica: solo se añaden estos dos casos, sin
+// tocar `LinearLayout`, `FrameLayout` ni el sufijo `Layout` de la tabla de regresión de XML.
 func tipoDeContenedor(tipo string) string {
 	switch tipo {
-	case "LinearLayout", "RadioGroup", "ScrollView", "HorizontalScrollView":
+	case "LinearLayout", "RadioGroup", "ScrollView", "HorizontalScrollView", "Column", "Row":
 		return "lineal"
 	case "FrameLayout":
 		return "frame"

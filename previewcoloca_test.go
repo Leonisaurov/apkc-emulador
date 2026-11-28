@@ -17,6 +17,7 @@ package main
 // TYPE_DIMENSION (lo que escribe aapt2) y como cadena `"16dp"` (lo que deja el enlazador en Go).
 
 import (
+	"encoding/json"
 	"math"
 	"os"
 	"os/exec"
@@ -825,5 +826,76 @@ func TestPreviewElPesoNoLevantaElMinimo(t *testing.T) {
 	}
 	if r := segundo.Rect; r != (rectVista{X: 18, Y: 0, Ancho: 18, Alto: 24}) {
 		t.Errorf("el hijo con minWidth=200dp se coloca en %+v: se esperaba {18 0 18 24}", r)
+	}
+}
+
+// TestComposeColumnNoApilaEnElOrigen falsa el amontonamiento de los cuatro textos de Compose:
+// `tipoDeContenedor` no conocía `Column`, `colocar` caía en el default y los dejaba en (0,0).
+// Los textos son los cuatro que el dex publicó en el JSON medido de F-Droid (§440), incluido el
+// `Discover` duplicado: no se inventa ni se quita ninguno.
+func TestComposeColumnNoApilaEnElOrigen(t *testing.T) {
+	comp := &composicionActiva{activa: true,
+		emitidos: []string{"Discover", "Discover", "Search", "My apps"}}
+	m := &modeloVista{}
+	publicaCompose(m, "org.fdroid.MainActivity", comp)
+	if m.Layout != "compose:org.fdroid.MainActivity" {
+		t.Fatalf("layout=%q; se esperaba compose:org.fdroid.MainActivity", m.Layout)
+	}
+	if m.Raiz == nil || m.Raiz.Tipo != "Column" {
+		t.Fatalf("la raíz no es el Column fabricado: %+v", m.Raiz)
+	}
+	if r := m.Raiz.Rect; r != (rectVista{X: 0, Y: 0, Ancho: 360, Alto: 640}) {
+		t.Errorf("la raíz ocupa %+v; se esperaba {0 0 360 640}", r)
+	}
+	if m.Nodos != 5 || len(m.Raiz.Hijos) != 4 {
+		t.Fatalf("nodos=%d hijos=%d; se esperaban 5 y 4", m.Nodos, len(m.Raiz.Hijos))
+	}
+	vistos := map[rectVista]int{}
+	for i, h := range m.Raiz.Hijos {
+		if h.Rect.Alto <= 0 || h.Rect.Ancho <= 0 {
+			t.Errorf("hijo %d (%q) sin medida: %+v", i, h.Texto, h.Rect)
+			continue
+		}
+		if primero, hay := vistos[h.Rect]; hay {
+			t.Errorf("hijo %d (%q) repite el rect del hijo %d: %+v", i, h.Texto, primero, h.Rect)
+		}
+		vistos[h.Rect] = i
+		if i > 0 {
+			anterior := m.Raiz.Hijos[i-1].Rect
+			if h.Rect.Y != anterior.Y+anterior.Alto {
+				t.Errorf("hijo %d (%q) en y=%d tras %q que acaba en y=%d: no contiguo",
+					i, h.Texto, h.Rect.Y, m.Raiz.Hijos[i-1].Texto, anterior.Y+anterior.Alto)
+			}
+		}
+		for j := 0; j < i; j++ {
+			a, b := m.Raiz.Hijos[j].Rect, h.Rect
+			if a.Y < b.Y+b.Alto && b.Y < a.Y+a.Alto {
+				t.Errorf("hijos %d y %d se solapan: %+v y %+v", j, i, a, b)
+			}
+		}
+	}
+}
+
+// goldenModeloHola es el JSON byte a byte del modelo no Compose de la plantilla Hola con el pin
+// a8f184ad, tomado antes de tocar `tipoDeContenedor`. Cualquier cambio en XML lo rompe.
+const goldenModeloHola = `{"paquete":"com.hola.apkcstudio","version":"0.1","actividad":".MainActivity","layout":"res/layout/main.xml","pantalla":{"x":0,"y":0,"ancho":360,"alto":640},"aproximado":true,"nodos":2,"raiz":{"tipo":"LinearLayout","ancho":"match_parent","alto":"match_parent","gravity":"center","visible":true,"rect":{"x":0,"y":0,"ancho":360,"alto":640},"hijos":[{"tipo":"TextView","texto":"Hello World!","ancho":"wrap_content","alto":"wrap_content","visible":true,"rect":{"x":124,"y":308,"ancho":112,"alto":24}}]}}`
+
+// TestComposeNoCambiaModeloNoCompose comprueba que añadir `Column`/`Row` a `tipoDeContenedor` no
+// altera la serialización de una app con layout XML: la tabla de regresión de LinearLayout sigue
+// exactamente igual.
+func TestComposeNoCambiaModeloNoCompose(t *testing.T) {
+	m, err := modeloVistaDeAPK(apkConLayout(t, layoutHola()), "")
+	if err != nil {
+		t.Fatalf("el apk de la plantilla Hola no se deja leer: %v", err)
+	}
+	if strings.HasPrefix(m.Layout, "compose:") {
+		t.Fatalf("layout=%q; la plantilla Hola no es Compose", m.Layout)
+	}
+	datos, err := json.Marshal(m)
+	if err != nil {
+		t.Fatalf("no se pudo serializar el modelo: %v", err)
+	}
+	if string(datos) != goldenModeloHola {
+		t.Errorf("el JSON no Compose cambió:\n  antes: %s\n  ahora: %s", goldenModeloHola, datos)
 	}
 }
