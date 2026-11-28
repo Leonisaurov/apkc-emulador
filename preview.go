@@ -456,7 +456,9 @@ type romJSON struct {
 	} `json:"almacenamiento"`
 	Reglas []romRegla   `json:"reglas"`
 	Arbol  []romEntrada `json:"arbol"`
-	Apps   []appRomJSON `json:"apps"`
+	// `apps` es puntero para distinguir «el campo no estaba» (nil: se omite al volcar) de un
+	// `apps: []` legítimo (puntero a una lista vacía: se vuelca como array vacío).
+	Apps *[]appRomJSON `json:"apps,omitempty"`
 }
 
 // romNodo es un nodo ya normalizado del árbol en memoria. `hijos` conserva el orden de siembra, que
@@ -592,7 +594,7 @@ func cargaRom(ruta string, permisos []string, guardar string) (*romDalvik, error
 	}
 	if j.Apps != nil {
 		r.appsDefinidas = true
-		for _, a := range j.Apps {
+		for _, a := range *j.Apps {
 			r.apps = append(r.apps, appInstaladaSembrada{
 				paquete: a.Paquete, etiqueta: a.Etiqueta, actividad: a.Actividad,
 			})
@@ -736,6 +738,17 @@ func (r *romDalvik) volcado() []byte {
 		if n := r.arbol[ruta]; n != nil {
 			j.Arbol = append(j.Arbol, romEntrada{Ruta: n.ruta, Directorio: n.directorio, Contenido: n.contenido})
 		}
+	}
+	// Solo se vuelcan las apps que la ROM traía. Sin campo `apps` la clave se omite: el volcado
+	// no debe inventar las seis apps sembradas que el PackageManager usa por compatibilidad.
+	if r.appsDefinidas {
+		apps := make([]appRomJSON, 0, len(r.apps))
+		for _, a := range r.apps {
+			apps = append(apps, appRomJSON{
+				Paquete: a.paquete, Etiqueta: a.etiqueta, Actividad: a.actividad,
+			})
+		}
+		j.Apps = &apps
 	}
 	datos, err := json.MarshalIndent(j, "", "  ")
 	if err != nil {
