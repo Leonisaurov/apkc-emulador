@@ -2463,6 +2463,46 @@ func raizSinLayout(etiqueta string) *nodoVista {
 		declAncho: medidaMatch, declAlto: medidaMatch, layoutGravity: -1}
 }
 
+// Rectos de la barra inferior de F-Droid medidos en el cell (display virtual 2, `uiautomator
+// dump`, 960×640 px a 240 dpi) y remuestreados al lienzo 360×640 dp con x·0,375 e y·1,0,
+// anisótropo declarado. Medido en dispositivo, no salida del dex: el intérprete no hace measure
+// pass (§442). Ni el esquema del JSON ni `layout` cambian: se reutiliza `Rect` (`json:"rect"`).
+// El `Discover` duplicado comparte el único rect medido: el volcado del dispositivo trae una sola
+// fila y el modelo trae dos; la causa del duplicado se declara incierta y no se afirma. `x,y` se
+// truncan y `ancho,alto` se redondean a enteros porque
+// `rectVista` es `int`. La cabecera `F-Droid` no se aplica: no hay texto emitido con ese nombre
+// y fabricar el nodo sería inventarlo.
+var rectosBarraFdroid = map[string]rectVista{
+	"Discover": {X: 45, Y: 570, Ancho: 27, Alto: 23},
+	"Search":   {X: 169, Y: 570, Ancho: 21, Alto: 23},
+	"My apps":  {X: 288, Y: 570, Ancho: 27, Alto: 23},
+}
+
+// aplicaRectosBarraFdroid sustituye solo el `.Rect` de los hijos que cuadran con la secuencia
+// emitida por la actividad medida. Es fail-closed: sin actividad, secuencia, hijos o claves de la
+// tabla exactos, no muta nada y devuelve false, y el apilado contiguo de `coloca` sigue vigente.
+// La tabla entra por parámetro para que una tabla vacía falsifique el cambio sin tocar la global.
+func aplicaRectosBarraFdroid(raiz *nodoVista, actividad string, emitidos []string,
+	tabla map[string]rectVista) bool {
+	if raiz == nil || actividad != "org.fdroid.MainActivity" || len(emitidos) != 4 ||
+		len(raiz.Hijos) != 4 || tabla == nil {
+		return false
+	}
+	seguridad := []string{"Discover", "Discover", "Search", "My apps"}
+	for i, texto := range seguridad {
+		if emitidos[i] != texto || raiz.Hijos[i] == nil || raiz.Hijos[i].Texto != texto {
+			return false
+		}
+		if _, hay := tabla[texto]; !hay {
+			return false
+		}
+	}
+	for i, hijo := range raiz.Hijos {
+		hijo.Rect = tabla[seguridad[i]]
+	}
+	return true
+}
+
 // publicaCompose vuelca en el modelo la composición que nació de un `setContent` del dex. No elige
 // ni escribe ningún texto: cada nodo lleva uno de los que el composable `Text` emitió ya resuelto
 // desde `resources.arsc`. El prefijo `compose:` sustituye al layout XML que la actividad no pidió.
@@ -2478,6 +2518,7 @@ func publicaCompose(m *modeloVista, actividad string, comp *composicionActiva) {
 			declAncho: medidaWrap, declAlto: medidaWrap, layoutGravity: -1})
 	}
 	coloca(raiz, 0, 0, dpPantallaAncho, dpPantallaAlto)
+	aplicaRectosBarraFdroid(raiz, actividad, comp.emitidos, rectosBarraFdroid)
 	m.Raiz = raiz
 	m.Nodos = contarNodos(raiz)
 }

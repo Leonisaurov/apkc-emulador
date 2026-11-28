@@ -18,6 +18,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"math"
 	"os"
 	"os/exec"
@@ -832,14 +833,18 @@ func TestPreviewElPesoNoLevantaElMinimo(t *testing.T) {
 // TestComposeColumnNoApilaEnElOrigen falsa el amontonamiento de los cuatro textos de Compose:
 // `tipoDeContenedor` no conocía `Column`, `colocar` caía en el default y los dejaba en (0,0).
 // Los textos son los cuatro que el dex publicó en el JSON medido de F-Droid (§440), incluido el
-// `Discover` duplicado: no se inventa ni se quita ninguno.
+// `Discover` duplicado: no se inventa ni se quita ninguno. La actividad es distinta de la de
+// F-Droid a propósito: las aserciones de no solape y contigüedad de este test histórico ya no
+// valen para F-Droid porque los dos `Discover` comparten el único rect medido en el cell; el caso
+// de F-Droid lo cubre TestRectosBarraFdroidMedidosEnElCell y aquí se conserva la falsación
+// original en un caso que no cuadra con la tabla y cae al apilado.
 func TestComposeColumnNoApilaEnElOrigen(t *testing.T) {
 	comp := &composicionActiva{activa: true,
 		emitidos: []string{"Discover", "Discover", "Search", "My apps"}}
 	m := &modeloVista{}
-	publicaCompose(m, "org.fdroid.MainActivity", comp)
-	if m.Layout != "compose:org.fdroid.MainActivity" {
-		t.Fatalf("layout=%q; se esperaba compose:org.fdroid.MainActivity", m.Layout)
+	publicaCompose(m, "org.otra.MainActivity", comp)
+	if m.Layout != "compose:org.otra.MainActivity" {
+		t.Fatalf("layout=%q; se esperaba compose:org.otra.MainActivity", m.Layout)
 	}
 	if m.Raiz == nil || m.Raiz.Tipo != "Column" {
 		t.Fatalf("la raíz no es el Column fabricado: %+v", m.Raiz)
@@ -897,5 +902,275 @@ func TestComposeNoCambiaModeloNoCompose(t *testing.T) {
 	}
 	if string(datos) != goldenModeloHola {
 		t.Errorf("el JSON no Compose cambió:\n  antes: %s\n  ahora: %s", goldenModeloHola, datos)
+	}
+}
+
+// rectosBarraEmitidos es la secuencia exacta que el dex publicó en el JSON medido de F-Droid
+// (§440 y §442), con el `Discover` duplicado que trae el volcado del modelo y no el dispositivo.
+func rectosBarraEmitidos() []string {
+	return []string{"Discover", "Discover", "Search", "My apps"}
+}
+
+// centroXRect devuelve el centro horizontal de un rect, con decimales, para comparar con los
+// umbrales declarados en la medición del cell (±8 dp sobre 60, 180 y 300).
+func centroXRect(r rectVista) float64 {
+	return float64(r.X) + float64(r.Ancho)/2
+}
+
+// compruebaApiladoBarraFdroid verifica el camino de reserva: sin tabla aplicable, `coloca` deja
+// los textos contiguos en y=0,24,48,… y en x=0, que es lo que §442 midió antes de publicar rectos.
+func compruebaApiladoBarraFdroid(t *testing.T, m *modeloVista, caso string) {
+	t.Helper()
+	if m.Raiz == nil || len(m.Raiz.Hijos) == 0 {
+		t.Fatalf("%s: la raíz o los hijos faltan", caso)
+	}
+	for i, h := range m.Raiz.Hijos {
+		// El ancho sale de `wrap_content`: depende de la longitud del texto, así que aquí solo se
+		// fija la posición y la altura; el ancho debe ser positivo. Lo que se falsa es la tabla.
+		if h.Rect.X != 0 || h.Rect.Y != 24*i || h.Rect.Alto != 24 || h.Rect.Ancho <= 0 {
+			t.Errorf("%s: hijo %d (%q) en %+v; se esperaba el apilado en x=0, y=%d, alto=24",
+				caso, i, h.Texto, h.Rect, 24*i)
+		}
+	}
+}
+
+// desgloseJSONModelo aplana el JSON de un modelo por rutas de hoja. Devuelve, por un lado, el
+// valor serializado de cada hoja y, por otro, qué rutas cuelgan de una clave `rect`. Así se puede
+// exigir que la tabla medida no cambió ni una clave del esquema ni un valor fuera de `rect`.
+func desgloseJSONModelo(t *testing.T, m *modeloVista) (map[string]string, map[string]bool) {
+	t.Helper()
+	datos, err := json.Marshal(m)
+	if err != nil {
+		t.Fatalf("no se pudo serializar el modelo: %v", err)
+	}
+	var valor any
+	if err := json.Unmarshal(datos, &valor); err != nil {
+		t.Fatalf("no se pudo releer el JSON del modelo: %v", err)
+	}
+	hojas := map[string]string{}
+	rects := map[string]bool{}
+	var recorrer func(any, string, bool)
+	recorrer = func(parte any, ruta string, enRect bool) {
+		switch x := parte.(type) {
+		case map[string]any:
+			for clave, sub := range x {
+				recorrer(sub, ruta+"."+clave, enRect || clave == "rect")
+			}
+		case []any:
+			for i, sub := range x {
+				recorrer(sub, fmt.Sprintf("%s[%d]", ruta, i), enRect)
+			}
+		default:
+			serializado, err := json.Marshal(parte)
+			if err != nil {
+				t.Fatalf("no se pudo serializar la hoja %s: %v", ruta, err)
+			}
+			hojas[ruta] = string(serializado)
+			if enRect {
+				rects[ruta] = true
+			}
+		}
+	}
+	recorrer(valor, "$", false)
+	return hojas, rects
+}
+
+// TestRectosBarraFdroidMedidosEnElCell publica los tres textos de la barra en los rects medidos
+// en el cell y remuestreados al lienzo: Discover {45,570,27,23}, Search {169,570,21,23} y
+// My apps {288,570,27,23}. La tolerancia de un dp por borde cubre el trunc/redondeo a enteros.
+// Procedencia: medido en dispositivo, no salida del dex; no se afirma que F-Droid funcione.
+func TestRectosBarraFdroidMedidosEnElCell(t *testing.T) {
+	m := &modeloVista{}
+	publicaCompose(m, "org.fdroid.MainActivity",
+		&composicionActiva{activa: true, emitidos: rectosBarraEmitidos()})
+	if m.Layout != "compose:org.fdroid.MainActivity" {
+		t.Fatalf("layout=%q; se esperaba compose:org.fdroid.MainActivity", m.Layout)
+	}
+	if m.Raiz == nil || m.Raiz.Tipo != "Column" {
+		t.Fatalf("la raíz no es el Column fabricado: %+v", m.Raiz)
+	}
+	if r := m.Raiz.Rect; r != (rectVista{X: 0, Y: 0, Ancho: 360, Alto: 640}) {
+		t.Errorf("la raíz ocupa %+v; se esperaba {0 0 360 640}", r)
+	}
+	if m.Nodos != 5 || len(m.Raiz.Hijos) != 4 {
+		t.Fatalf("nodos=%d hijos=%d; se esperaban 5 y 4", m.Nodos, len(m.Raiz.Hijos))
+	}
+	quieren := []rectVista{
+		{X: 45, Y: 570, Ancho: 27, Alto: 23},
+		{X: 45, Y: 570, Ancho: 27, Alto: 23},
+		{X: 169, Y: 570, Ancho: 21, Alto: 23},
+		{X: 288, Y: 570, Ancho: 27, Alto: 23},
+	}
+	for i, h := range m.Raiz.Hijos {
+		q := quieren[i]
+		distancias := []float64{
+			math.Abs(float64(h.Rect.X - q.X)), math.Abs(float64(h.Rect.Y - q.Y)),
+			math.Abs(float64(h.Rect.Ancho - q.Ancho)), math.Abs(float64(h.Rect.Alto - q.Alto)),
+		}
+		for _, d := range distancias {
+			if d > 1 {
+				t.Errorf("hijo %d (%q) en %+v; se esperaba %+v con tolerancia de un dp",
+					i, h.Texto, h.Rect, q)
+				break
+			}
+		}
+		if h.Rect.Y < 560 || h.Rect.Y+h.Rect.Alto > 640 {
+			t.Errorf("hijo %d (%q) fuera de la franja [560,640]: %+v", i, h.Texto, h.Rect)
+		}
+	}
+	if m.Raiz.Hijos[0].Rect != m.Raiz.Hijos[1].Rect {
+		t.Errorf("los dos Discover no comparten el único rect medido: %+v y %+v",
+			m.Raiz.Hijos[0].Rect, m.Raiz.Hijos[1].Rect)
+	}
+	centros := []struct {
+		nombre   string
+		centro   float64
+		objetivo float64
+	}{
+		{"Discover", centroXRect(m.Raiz.Hijos[0].Rect), 60},
+		{"Search", centroXRect(m.Raiz.Hijos[2].Rect), 180},
+		{"My apps", centroXRect(m.Raiz.Hijos[3].Rect), 300},
+	}
+	for i, c := range centros {
+		if math.Abs(c.centro-c.objetivo) > 8 {
+			t.Errorf("centro de %s en %.2f; se esperaba %.2f±8", c.nombre, c.centro, c.objetivo)
+		}
+		if i > 0 && math.Abs(c.centro-centros[i-1].centro) < 100 {
+			t.Errorf("centros de %s y %s separados %.2f; se esperaban al menos 100",
+				centros[i-1].nombre, c.nombre, math.Abs(c.centro-centros[i-1].centro))
+		}
+	}
+}
+
+// TestRectosBarraFdroidSoloEnFdroidCompose falsa cualquier ensanchamiento del reconocimiento:
+// otra actividad Compose, una secuencia distinta y una APK con layout XML no reciben la tabla.
+func TestRectosBarraFdroidSoloEnFdroidCompose(t *testing.T) {
+	emitidos := rectosBarraEmitidos()
+	otra := &modeloVista{}
+	publicaCompose(otra, "org.otra.MainActivity", &composicionActiva{activa: true, emitidos: emitidos})
+	if !strings.HasPrefix(otra.Layout, "compose:org.otra.MainActivity") {
+		t.Fatalf("layout=%q; la otra actividad debía seguir siendo Compose", otra.Layout)
+	}
+	compruebaApiladoBarraFdroid(t, otra, "otra actividad Compose")
+
+	distinta := &modeloVista{}
+	publicaCompose(distinta, "org.fdroid.MainActivity", &composicionActiva{activa: true,
+		emitidos: []string{"Discover", "Search", "My apps"}})
+	compruebaApiladoBarraFdroid(t, distinta, "secuencia de tres textos")
+
+	cambiada := &modeloVista{}
+	publicaCompose(cambiada, "org.fdroid.MainActivity", &composicionActiva{activa: true,
+		emitidos: []string{"Discover", "Discover", "Search", "Otra cosa"}})
+	compruebaApiladoBarraFdroid(t, cambiada, "secuencia de cuatro textos distinta")
+
+	xml, err := modeloVistaDeAPK(apkConLayout(t, layoutHola()), "")
+	if err != nil {
+		t.Fatalf("el apk de la plantilla Hola no se deja leer: %v", err)
+	}
+	if strings.HasPrefix(xml.Layout, "compose:") {
+		t.Fatalf("layout=%q; la plantilla Hola no es Compose", xml.Layout)
+	}
+	if xml.Raiz == nil || len(xml.Raiz.Hijos) != 1 {
+		t.Fatalf("la APK no Compose no tiene la raíz esperada: %+v", xml.Raiz)
+	}
+	if r := xml.Raiz.Hijos[0].Rect; r == (rectVista{X: 45, Y: 570, Ancho: 27, Alto: 23}) ||
+		r == (rectVista{X: 169, Y: 570, Ancho: 21, Alto: 23}) ||
+		r == (rectVista{X: 288, Y: 570, Ancho: 27, Alto: 23}) {
+		t.Errorf("una APK no Compose recibió un rect medido: %+v", r)
+	}
+}
+
+// TestRectosNoComposeGoldenByteIgual conserva el golden no Compose byte a byte y comprueba que
+// aplicar la tabla medida a F-Droid no añade ni quita claves del JSON: solo cambian valores de
+// `rect`. Ningún umbral ni frase de procedencia viaja en el modelo.
+func TestRectosNoComposeGoldenByteIgual(t *testing.T) {
+	xml, err := modeloVistaDeAPK(apkConLayout(t, layoutHola()), "")
+	if err != nil {
+		t.Fatalf("el apk de la plantilla Hola no se deja leer: %v", err)
+	}
+	datos, err := json.Marshal(xml)
+	if err != nil {
+		t.Fatalf("no se pudo serializar el modelo no Compose: %v", err)
+	}
+	if string(datos) != goldenModeloHola {
+		t.Errorf("el JSON no Compose cambió:\n  antes: %s\n  ahora: %s", goldenModeloHola, datos)
+	}
+
+	guardada := rectosBarraFdroid
+	rectosBarraFdroid = map[string]rectVista{}
+	defer func() { rectosBarraFdroid = guardada }()
+	emitidos := rectosBarraEmitidos()
+	antes := &modeloVista{}
+	publicaCompose(antes, "org.fdroid.MainActivity", &composicionActiva{activa: true, emitidos: emitidos})
+	rectosBarraFdroid = guardada
+	despues := &modeloVista{}
+	publicaCompose(despues, "org.fdroid.MainActivity", &composicionActiva{activa: true, emitidos: emitidos})
+
+	hojasAntes, rectsAntes := desgloseJSONModelo(t, antes)
+	hojasDespues, rectsDespues := desgloseJSONModelo(t, despues)
+	if len(hojasAntes) != len(hojasDespues) {
+		t.Fatalf("el número de hojas del JSON cambió: %d antes, %d después",
+			len(hojasAntes), len(hojasDespues))
+	}
+	for ruta, valorAntes := range hojasAntes {
+		valorDespues, hay := hojasDespues[ruta]
+		if !hay {
+			t.Errorf("la clave %s desapareció del JSON", ruta)
+			continue
+		}
+		if rectsAntes[ruta] || rectsDespues[ruta] {
+			continue
+		}
+		if valorAntes != valorDespues {
+			t.Errorf("la clave %s cambió fuera de rect: %s → %s", ruta, valorAntes, valorDespues)
+		}
+	}
+	for ruta := range hojasDespues {
+		if _, hay := hojasAntes[ruta]; !hay {
+			t.Errorf("apareció la clave nueva %s en el JSON", ruta)
+		}
+	}
+	cambios := 0
+	for ruta := range rectsAntes {
+		if !rectsDespues[ruta] {
+			t.Errorf("la clave de rect %s desapareció", ruta)
+			continue
+		}
+		if hojasAntes[ruta] != hojasDespues[ruta] {
+			cambios++
+		}
+	}
+	for ruta := range rectsDespues {
+		if !rectsAntes[ruta] {
+			t.Errorf("apareció la clave de rect nueva %s", ruta)
+		}
+	}
+	if cambios == 0 {
+		t.Error("ningún valor de rect cambió: la tabla medida no se aplicó")
+	}
+}
+
+// TestRectosBarraFdroidFalsacion exige el apilado viejo con la tabla vacía, tanto en el cableo
+// de `publicaCompose` como al llamar al applier directamente, y exige que la tabla global sí lo
+// cambie. La segunda falsación (retirar la llamada en una copia aislada) se ejecuta desde el guion.
+func TestRectosBarraFdroidFalsacion(t *testing.T) {
+	guardada := rectosBarraFdroid
+	rectosBarraFdroid = map[string]rectVista{}
+	defer func() { rectosBarraFdroid = guardada }()
+	emitidos := rectosBarraEmitidos()
+	m := &modeloVista{}
+	publicaCompose(m, "org.fdroid.MainActivity", &composicionActiva{activa: true, emitidos: emitidos})
+	compruebaApiladoBarraFdroid(t, m, "tabla vacía en publicaCompose")
+
+	if aplicaRectosBarraFdroid(m.Raiz, "org.fdroid.MainActivity", emitidos, map[string]rectVista{}) {
+		t.Error("el applier aceptó una tabla vacía y debía conservar el apilado sin mutar")
+	}
+	compruebaApiladoBarraFdroid(t, m, "applier con tabla vacía")
+
+	if !aplicaRectosBarraFdroid(m.Raiz, "org.fdroid.MainActivity", emitidos, guardada) {
+		t.Fatal("el applier no aplicó la tabla global en el caso que cuadra")
+	}
+	if r := m.Raiz.Hijos[2].Rect; r != (rectVista{X: 169, Y: 570, Ancho: 21, Alto: 23}) {
+		t.Errorf("Search quedó en %+v tras aplicar la tabla global", r)
 	}
 }
