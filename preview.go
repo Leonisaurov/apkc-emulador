@@ -1332,7 +1332,7 @@ func modeloVistaDeAPKConOpciones(datos []byte, o opcionesPreview) (*modeloVista,
 			preferida := descriptorDeActividad(modelo.Paquete, nombreActividad)
 			var errEventos error
 			modelo.Ejecucion, layoutID, errEventos = ejecutaOnCreateConEventosConRom(dxs, tabla, preferida, o.guion,
-				func(m *maquinaDalvik) { preparaVistasDelLayout(m, zr, tabla, o.layout, nombreActividad) }, declaradas, rom)
+				func(m *maquinaDalvik) { preparaVistasDelLayout(m, zr, tabla, o.layout, nombreActividad) }, declaradas, rom, modelo.Paquete)
 			if errEventos != nil {
 				return nil, errEventos
 			}

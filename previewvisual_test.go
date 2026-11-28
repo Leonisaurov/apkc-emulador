@@ -568,6 +568,32 @@ func TestFidelidadIconosGestor(t *testing.T) {
 	}
 }
 
+// TestHelperTermuxNombraAlPaqueteReal falsifica el bug del panel de consentimiento: con la APK real
+// de Termux, el helper sintetizado ante el `canRead` denegado debe nombrar al paquete del manifiesto
+// (`com.termux`), no al primer paquete ordenado del dex (`afu.org.checkerframework.checker.formatter`),
+// que solo sirve para sembrar `/Android/data`. El oráculo es el JSON público de la ejecución.
+func TestHelperTermuxNombraAlPaqueteReal(t *testing.T) {
+	apk := apkRealDeFidelidad(t, "termux-app_v0.118.3+github-debug_x86_64.apk")
+	modelo, err := modeloVistaDeAPKConOpciones(apk, opcionesPreview{})
+	if err != nil {
+		t.Fatalf("el preview de Termux falló: %v", err)
+	}
+	if modelo.Paquete != "com.termux" {
+		t.Fatalf("el manifiesto publicó %q y se esperaba com.termux", modelo.Paquete)
+	}
+	if modelo.Ejecucion == nil || len(modelo.Ejecucion.SolicitudesPermisos) == 0 {
+		t.Fatalf("Termux no registró la petición helper: %+v", modelo.Ejecucion)
+	}
+	p := modelo.Ejecucion.SolicitudesPermisos[0]
+	if p.Paquete != "com.termux" || !p.Helper {
+		t.Errorf("la petición es %+v y se esperaba paquete com.termux y helper:true", p)
+	}
+	if len(p.Permisos) != 1 || p.Permisos[0] != "android.permission.READ_EXTERNAL_STORAGE" ||
+		len(p.Resultados) != 1 || p.Resultados[0] != -1 {
+		t.Errorf("la petición helper perdió el permiso o el resultado: %+v", p)
+	}
+}
+
 // TestFidelidadIconosTermux y TestFidelidadIconosNewPipe comprueban que el mipmap del manifiesto se
 // resuelve por densidad y se decodifica del APK, y que el mapa por identidad no inventa drawables en
 // apps que no llaman a setImageResource.

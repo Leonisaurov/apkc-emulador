@@ -322,7 +322,9 @@ func TestPermisosYBluetooth(t *testing.T) {
 }
 
 // TestSolicitudesPermisos comprueba el disparador estructurado de `ejecucion`: la petición se publica
-// con el paquete, los permisos y los resultados ya entregados, sin leer el texto del aviso.
+// con el paquete, los permisos y los resultados ya entregados, sin leer el texto del aviso. El paquete
+// es el del manifiesto (`com.hola.contador`), no el de las clases del dex (`com.hola.reloj`): son dos
+// responsabilidades distintas y el diálogo debe nombrar a la app.
 // El oráculo es el contenido del JSON, no una transición de estado: la entrega del callback es
 // síncrona, así que el registro nace con `entregada` en verdadero. El aviso sigue saliendo.
 func TestSolicitudesPermisos(t *testing.T) {
@@ -345,7 +347,7 @@ func TestSolicitudesPermisos(t *testing.T) {
 				t.Fatal("el modelo no trae ejecución")
 			}
 			quiere := solicitudPermisoVista{
-				Paquete:    "com.hola.reloj",
+				Paquete:    "com.hola.contador",
 				Permisos:   []string{permisoConectar, permisoEscanear},
 				Resultados: caso.resultados,
 				Entregada:  true,

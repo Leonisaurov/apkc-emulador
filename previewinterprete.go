@@ -1556,7 +1556,8 @@ func (m *maquinaDalvik) registraPeticionHelper(permiso string) {
 }
 
 // paqueteDeLaApp saca el paquete del primer descriptor propio del dex, para sembrar el directorio
-// de ficheros externos sin inventar un nombre de app.
+// de ficheros externos sin inventar un nombre de app. NO es el nombre de la app: el diálogo de
+// permisos debe usar el `paquete` del manifiesto (ver solicitudesPermisosPublicadasConPaquete).
 func paqueteDeLaApp(m *maquinaDalvik) string {
 	if m == nil || m.prog == nil || len(m.prog.clases) == 0 {
 		return "app"
@@ -2620,14 +2621,15 @@ func ejecutaOnCreateNavegando(d *dexFile, tabla *tablaRecursos, actividad string
 // se lanza, como en el aparato.
 func ejecutaOnCreateConEventos(dxs []*dexFile, tabla *tablaRecursos, actividad string, eventos []eventoUsuario,
 	preparar func(m *maquinaDalvik), declaradas map[string]bool) (*resultadoEjecucion, uint32, error) {
-	return ejecutaOnCreateConEventosConRom(dxs, tabla, actividad, eventos, preparar, declaradas, nil)
+	return ejecutaOnCreateConEventosConRom(dxs, tabla, actividad, eventos, preparar, declaradas, nil, "")
 }
 
 // ejecutaOnCreateConEventosConRom es el mismo cuerpo con la ROM de la corrida. Las máquinas nuevas
 // (navegación y recreación) reciben la misma instancia: los ficheros que la app creó en una pantalla
-// siguen existiendo en la siguiente, como en el aparato.
+// siguen existiendo en la siguiente, como en el aparato. `paqueteReal` es el `paquete` del manifiesto
+// que el modelo ya leyó: se pasa aquí para rotular las peticiones de permisos sin releer el manifiesto.
 func ejecutaOnCreateConEventosConRom(dxs []*dexFile, tabla *tablaRecursos, actividad string, eventos []eventoUsuario,
-	preparar func(m *maquinaDalvik), declaradas map[string]bool, rom *romDalvik) (*resultadoEjecucion, uint32, error) {
+	preparar func(m *maquinaDalvik), declaradas map[string]bool, rom *romDalvik, paqueteReal string) (*resultadoEjecucion, uint32, error) {
 	res := &resultadoEjecucion{Metodo: "onCreate"}
 	prog, err := cargaPrograma(dxs...)
 	if err != nil {
@@ -2682,7 +2684,7 @@ func ejecutaOnCreateConEventosConRom(dxs []*dexFile, tabla *tablaRecursos, activ
 			res.Pistas = m.pistasDeVista()
 			res.Recursos = m.recursosDeVista()
 			res.Ciclo = m.ciclo
-			res.SolicitudesPermisos = solicitudesPermisosPublicadas(m)
+			res.SolicitudesPermisos = solicitudesPermisosPublicadasConPaquete(m, paqueteReal)
 			res.maquina = m
 			return res, m.layoutID, nil
 		}
@@ -2953,7 +2955,7 @@ func ejecutaOnCreateConEventosConRom(dxs []*dexFile, tabla *tablaRecursos, activ
 		}
 		// la petición se registró al emitir el aviso; aquí se publica tal cual, con la entrega ya
 		// resuelta por el callback síncrono, para que la página no tenga que leer el texto.
-		res.SolicitudesPermisos = append(res.SolicitudesPermisos, solicitudesPermisosPublicadas(x)...)
+		res.SolicitudesPermisos = append(res.SolicitudesPermisos, solicitudesPermisosPublicadasConPaquete(x, paqueteReal)...)
 	}
 	res.Reloj = m.ahora()
 	res.Ciclo = ciclo

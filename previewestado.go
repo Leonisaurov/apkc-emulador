@@ -184,17 +184,25 @@ type solicitudPermisoVista struct {
 	Helper     bool     `json:"helper,omitempty"`
 }
 
-// solicitudesPermisosPublicadas convierte el rastro interno de peticiones en el campo público del
-// modelo. Se publican TODAS: las reales de `requestPermissions` (anotadas junto al aviso
+// solicitudesPermisosPublicadasConPaquete convierte el rastro interno de peticiones en el campo
+// público del modelo, rotulado con el paquete REAL del APK: el que el manifiesto publica como
+// `paquete`. `paqueteDeLaApp` solo sirve para sembrar `/Android/data`; usarlo aquí hacía que el
+// panel de consentimiento nombrara al primer paquete ordenado del dex (en Termux,
+// `afu.org.checkerframework.checker.formatter`) en vez de la app. Con `paquete` vacío se conserva
+// el nombre derivado del dex, para las máquinas armadas a mano en las pruebas.
+//
+// Se publican TODAS: las reales de `requestPermissions` (anotadas junto al aviso
 // `permisos-peticion`) y la sintética del estudio cuando la ROM deniega un acceso que la app no pidió
 // (marcada con `helper:true`). `entregada` es honesto: solo verdadero si un callback se resolvió.
-// Las reales conservan la forma de siempre. La sintética sirve para que el estudio ofrezca el
-// permiso efímero del emulador de desarrollo en cada corrida; no es un diálogo de Android.
-func solicitudesPermisosPublicadas(m *maquinaDalvik) []solicitudPermisoVista {
+// La sintética sirve para que el estudio ofrezca el permiso efímero del emulador de desarrollo en
+// cada corrida; no es un diálogo de Android.
+func solicitudesPermisosPublicadasConPaquete(m *maquinaDalvik, paquete string) []solicitudPermisoVista {
 	if m == nil || len(m.peticionesPermisos) == 0 {
 		return nil
 	}
-	paquete := paqueteDeLaApp(m)
+	if paquete == "" {
+		paquete = paqueteDeLaApp(m)
+	}
 	var salida []solicitudPermisoVista
 	for _, p := range m.peticionesPermisos {
 		salida = append(salida, solicitudPermisoVista{
@@ -206,6 +214,13 @@ func solicitudesPermisosPublicadas(m *maquinaDalvik) []solicitudPermisoVista {
 		})
 	}
 	return salida
+}
+
+// solicitudesPermisosPublicadas conserva la forma de siempre: sin paquete real, el nombre se deriva
+// del dex. La ejecución de una APK usa `solicitudesPermisosPublicadasConPaquete` con el `paquete`
+// del manifiesto, que es el único nombre que la página debe mostrar en el diálogo.
+func solicitudesPermisosPublicadas(m *maquinaDalvik) []solicitudPermisoVista {
+	return solicitudesPermisosPublicadasConPaquete(m, "")
 }
 
 // maquinaEstado es la parte del estado que no vive en los objetos. Los campos que son punteros
