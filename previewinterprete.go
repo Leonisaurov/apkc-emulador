@@ -322,6 +322,10 @@ type resultadoEjecucion struct {
 	// Toast es el último aviso efímero que la app mostró (`Toast.show`): no deja vista, pero sí el
 	// texto que se ve y la línea de consola que se anota al mostrarlo.
 	Toast string `json:"toast,omitempty"`
+	// Snackbar es el último texto que la app mostró con `Snackbar.make(...).show()`. Viaja solo en
+	// el resultado de la ejecución: a diferencia del Toast, no entra en la instantánea serializada,
+	// porque es un aviso efímero de esta pantalla y no estado de la sesión.
+	Snackbar string `json:"snackbar,omitempty"`
 	// Reloj es el tiempo lógico alcanzado, en milisegundos, y Tareas cuántas tareas diferidas
 	// ejecutó la cola. Los dos son deterministas: salen del guion, no de un reloj de pared.
 	Reloj  int64 `json:"reloj,omitempty"`
@@ -932,6 +936,9 @@ type maquinaDalvik struct {
 	menuSeleccionado string
 	// toast es el último texto que la app mostró con `Toast.show`, el aviso efímero del modelo
 	toast string
+	// snackbar es el texto del último `Snackbar.make(...).show()` de esta ejecución. Se publica al
+	// terminar y no viaja en la instantánea: es efímero, no estado persistido de la sesión.
+	snackbar string
 	// estadoGuardado es lo que la última `onSaveInstanceState` dejó en el Bundle, para publicarlo
 	estadoGuardado map[string]any
 	// reloj es el tiempo lógico de la app, compartido por todas las pantallas: no hay hilos ni reloj
@@ -2972,6 +2979,7 @@ func ejecutaOnCreateConEventosConRom(dxs []*dexFile, tabla *tablaRecursos, activ
 	res.Dialogos = m.dialogosDeVista()
 	res.Menu = m.menuVista()
 	res.Toast = m.toast
+	res.Snackbar = m.snackbar
 	// la consola se renumera al unir las pantallas: `secuencia` es el orden real de emisión
 	for i := range res.Consola {
 		res.Consola[i].Secuencia = i + 1
@@ -10891,7 +10899,17 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 		}
 	case "show":
 		// `show()` sobre el builder crea el diálogo y lo pone delante; sobre un Toast deja su línea
-		// de consola y el aviso efímero; sobre un diálogo ya creado solo lo apila.
+		// de consola y el aviso efímero; sobre un Snackbar publica su texto del mismo modo; sobre
+		// un diálogo ya creado solo lo apila.
+		if obj != nil && strings.HasSuffix(obj.clase, "Lcom/google/android/material/snackbar/Snackbar;") {
+			texto := ""
+			if s, ok := obj.campos["snackbar.texto"].(string); ok {
+				texto = s
+			}
+			m.anotaConsola("Snackbar", texto)
+			m.snackbar = texto
+			return nil, true, nil
+		}
 		if obj != nil && es("Landroid/widget/Toast;") {
 			texto := ""
 			if s, ok := obj.campos["toast.texto"].(string); ok {
@@ -10920,6 +10938,15 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 	case "isShowing":
 		if len(vals) == 0 && obj != nil && es("Landroid/app/AlertDialog;", "Landroid/app/Dialog;") {
 			return boolAInt(m.dialogoAbierto(obj)), true, nil
+		}
+	case "make":
+		// `Snackbar.make(View, CharSequence | int, int)`: igual que `Toast.makeText`, guarda el
+		// texto —también el que viene de un id de `resources.arsc`— para que `show()` lo publique.
+		// La duración no cambia lo que se mide y la vista no hace falta para el texto.
+		if len(vals) == 3 && es("Lcom/google/android/material/snackbar/Snackbar;") {
+			s := &objetoDalvik{clase: "Lcom/google/android/material/snackbar/Snackbar;", campos: map[string]any{}}
+			s.campos["snackbar.texto"] = m.textoDeArgumento(vals[1])
+			return s, true, nil
 		}
 	case "makeText":
 		// `Toast.makeText(Context, CharSequence | int, int)`: se guarda el texto en el Toast y su

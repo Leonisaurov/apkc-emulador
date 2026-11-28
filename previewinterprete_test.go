@@ -17,6 +17,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"encoding/json"
 	"os"
 	"strings"
 	"testing"
@@ -2511,5 +2512,74 @@ func TestGetSelectedServiceEjecutaElPredicadoDelDex(t *testing.T) {
 	valor, err = selecciona(9)
 	if err == nil || valor != nil {
 		t.Fatalf("objetivo 9: getSelectedService inventó %p con err=%v; no hay servicio con ese id", valor, err)
+	}
+}
+
+// snackbarFixtureB64 es una APK construida el 2026-11-28 con el AAR de Material 1.12.0 que ya está
+// en caché (`~/.cache/apkc-deps/maven/com/google/android/material/material/1.12.0/`): javac 17
+// compiló un `MainActivity.onCreate` que llama a `Snackbar.make(null, R.string.aviso, LENGTH_LONG)`
+// y a `show()`, d8 dejó el method_id `Lcom/google/android/material/snackbar/Snackbar;.make` en el
+// dex, y aapt2 enlazó el `resources.arsc` con `aviso = "Aviso desde recursos"` (0x7f010000). Viaja
+// como texto, no como binario (regla 2). La recompilación está en
+// `~/.cache/apkc-web/snackbar-cierre/fixture/`; esto solo fija sus bytes para la prueba.
+const snackbarFixtureB64 = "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"
+
+// TestSnackbarMakeDesdeRecursosSePublicaEnLaEjecucion cierra la frontera del Snackbar: el dex de
+// la APK real de NewPipe trae siete `invoke-static` a `Snackbar.make`, pero ninguno está en el
+// camino que el intérprete ejecuta desde `onCreate` (sonda con `println` en `invoca`, sin una sola
+// línea). El AAR de Material en caché permite, en cambio, un fixture alcanzable: `make` guarda el
+// texto del `resources.arsc` y `show()` lo publica en `ejecucion.snackbar`, sin dejar vista y sin
+// entrar en la instantánea serializada (aviso efímero, no estado de la sesión).
+func TestSnackbarMakeDesdeRecursosSePublicaEnLaEjecucion(t *testing.T) {
+	apk, err := base64.StdEncoding.DecodeString(snackbarFixtureB64)
+	if err != nil {
+		t.Fatalf("el fixture no es base64: %v", err)
+	}
+	m, err := modeloVistaDeAPKConOpciones(apk, opcionesPreview{})
+	if err != nil {
+		t.Fatalf("el preview del fixture de Snackbar falló: %v", err)
+	}
+	if m.Ejecucion.Error != "" {
+		t.Fatalf("la ejecución terminó con error %q; el Snackbar no se publicó", m.Ejecucion.Error)
+	}
+	const idAviso int32 = 0x7f010000
+	desdeArsc, ok := m.Ejecucion.maquina.textoDeId(idAviso)
+	if !ok || desdeArsc != "Aviso desde recursos" {
+		t.Fatalf("el resources.arsc no entregó el texto del id %#08x: %q, %v", idAviso, desdeArsc, ok)
+	}
+	if m.Ejecucion.Snackbar != desdeArsc {
+		t.Errorf("ejecucion.snackbar es %q y el resources.arsc dice %q", m.Ejecucion.Snackbar, desdeArsc)
+	}
+	linea := false
+	for _, c := range m.Ejecucion.Consola {
+		if c.Origen == "Snackbar" && c.Texto == desdeArsc {
+			linea = true
+		}
+	}
+	if !linea {
+		t.Errorf("la consola no anotó el Snackbar: %+v", m.Ejecucion.Consola)
+	}
+	serializado, err := json.Marshal(capturaEstado(m.Ejecucion.maquina))
+	if err != nil {
+		t.Fatalf("la instantánea no se serializó: %v", err)
+	}
+	var instantanea map[string]json.RawMessage
+	if err := json.Unmarshal(serializado, &instantanea); err != nil {
+		t.Fatalf("la instantánea no se relee: %v", err)
+	}
+	if _, ok := instantanea["snackbar"]; ok {
+		t.Error("el Snackbar entró en la instantánea; debe ser efímero, no persistido")
+	}
+	var conMaquina struct {
+		Maquina map[string]json.RawMessage `json:"maquina"`
+	}
+	if err := json.Unmarshal(serializado, &conMaquina); err != nil {
+		t.Fatalf("la máquina de la instantánea no se relee: %v", err)
+	}
+	if _, ok := conMaquina.Maquina["snackbar"]; ok {
+		t.Error("la máquina serializada guarda el Snackbar; debe ser efímero, no persistido")
 	}
 }
