@@ -1041,23 +1041,46 @@ type peticionPermisosGuardada struct {
 	permisos   []string
 	resultados []int32
 	entregada  bool
+	// helper la distingue de las peticiones reales: la sintetiza el estudio cuando la ROM deniega
+	// un acceso que la app nunca pidió. Es una ayuda del emulador de desarrollo, no Android.
+	helper bool
 }
+
+// codigoPeticionHelper es el código asignado a la petición sintética del estudio. El dex no lo
+// consulta: el Gestor real no declara onRequestPermissionsResult, así que no se entrega ningún
+// callback y la petición se publica sin resolver.
+const codigoPeticionHelper int32 = -1
 
 // appInstaladaSembrada es una fila del PackageManager de la ROM: el paquete y la etiqueta visible
-// que el oráculo del cell enseñó en ApkShare. La etiqueta es contenido literal del oráculo.
+// que la app lee por ApplicationInfo, más la actividad con la que se abriría. Las filas salen del
+// campo `apps` del JSON cuando la ROM lo trae (las apps instaladas reales de la página); sin ese
+// campo se usa la lista sembrada de compatibilidad, que es contenido literal del oráculo del cell.
 type appInstaladaSembrada struct {
-	paquete  string
-	etiqueta string
+	paquete   string
+	etiqueta  string
+	actividad string
 }
 
-// appsSembradas son las seis apps de la ROM por defecto del emulador, en el orden del oráculo.
+// appsSembradas son las seis apps de la ROM sin `apps`, conservadas para las pruebas antiguas y para
+// el JSON sembrado dentro del binario. En uso real la página entrega sus apps instaladas en el JSON.
 var appsSembradas = []appInstaladaSembrada{
-	{"com.android.cts.priv.ctsshim", "com.android.cts.priv.ctsshim"},
-	{"com.android.uwb.resources", "System UWB Resources"},
-	{"com.android.cornercutout", "Corner cutout"},
-	{"com.android.adprivacy", "Ad Privacy"},
-	{"com.android.doublecutout", "Double cutout"},
-	{"com.google.android.telephony.storage", "Phone and Messaging Storage"},
+	{paquete: "com.android.cts.priv.ctsshim", etiqueta: "com.android.cts.priv.ctsshim"},
+	{paquete: "com.android.uwb.resources", etiqueta: "System UWB Resources"},
+	{paquete: "com.android.cornercutout", etiqueta: "Corner cutout"},
+	{paquete: "com.android.adprivacy", etiqueta: "Ad Privacy"},
+	{paquete: "com.android.doublecutout", etiqueta: "Double cutout"},
+	{paquete: "com.google.android.telephony.storage", etiqueta: "Phone and Messaging Storage"},
+}
+
+// appsDelPackageManager es la única fuente del `getInstalledPackages` del emulador. Con `apps` en el
+// JSON se publican exactamente las apps instaladas que la página registró, en su orden; sin ese
+// campo cae la lista sembrada de compatibilidad. Un `apps: []` legítimo no se rellena con las seis.
+func appsDelPackageManager(m *maquinaDalvik) []appInstaladaSembrada {
+	rom := m.romActiva()
+	if rom != nil && rom.appsDefinidas {
+		return rom.apps
+	}
+	return appsSembradas
 }
 
 // paqueteSembrado arma el `PackageInfo` y su `ApplicationInfo` con las claves de campo que el dex
@@ -1074,6 +1097,7 @@ func paqueteSembrado(app appInstaladaSembrada) *objetoDalvik {
 		"Landroid/content/pm/PackageInfo;.packageName":    cadenaObjeto(app.paquete),
 		"Landroid/content/pm/PackageInfo;.applicationInfo": info,
 		"Landroid/content/pm/PackageInfo;.sourceDir":      cadenaObjeto(ruta),
+		"app.actividad": cadenaObjeto(app.actividad),
 	}}
 }
 
@@ -1501,6 +1525,34 @@ func (m *maquinaDalvik) intentaFlujoDesugado(ref *dexMethod, receptor any, vals 
 // cien ficheros denegados no llenen el JSON de avisos repetidos.
 func (m *maquinaDalvik) avisoDenegado(operacion, permiso, ruta string) {
 	m.avisa("java.io.File.%s: la ROM deniega el acceso sin %s concedido sobre la ruta", operacion, permiso)
+	m.registraPeticionHelper(permiso)
+}
+
+// registraPeticionHelper sintetiza, para el ESTUDIO, la petición que el permiso denegado sugiere.
+// No es un comportamiento de Android: File.canRead() nunca abre un diálogo, y el Gestor real ni
+// siquiera llama a requestPermissions. Se registra una sola vez por ejecución y se acumulan en esa
+// única petición los permisos distintos que la ROM fue cerrando, para que el aviso no se convierta
+// en decenas de filas y el diálogo se ofrezca en cada corrida. `entregada` queda en falso: nadie
+// resolvió esta petición, la página decide si concede el permiso efímero del emulador de desarrollo.
+func (m *maquinaDalvik) registraPeticionHelper(permiso string) {
+	for i := range m.peticionesPermisos {
+		p := &m.peticionesPermisos[i]
+		if !p.helper {
+			continue
+		}
+		for _, ya := range p.permisos {
+			if ya == permiso {
+				return
+			}
+		}
+		p.permisos = append(p.permisos, permiso)
+		p.resultados = append(p.resultados, -1)
+		return
+	}
+	m.peticionesPermisos = append(m.peticionesPermisos, peticionPermisosGuardada{
+		codigo: codigoPeticionHelper, permisos: []string{permiso}, resultados: []int32{-1},
+		entregada: false, helper: true,
+	})
 }
 
 // paqueteDeLaApp saca el paquete del primer descriptor propio del dex, para sembrar el directorio
@@ -8956,15 +9008,17 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			return nil, true, nil
 		}
 	case "getInstalledPackages":
-		// La ROM sembrada trae las seis apps que el oráculo del cell enseñó en ApkShare. Son datos de
-		// la sesión, como `test_files`: no se consulta ningún PackageManager real ni se abre OPFS.
-		// Cada `PackageInfo` lleva su `ApplicationInfo` para que la app lea el paquete, la etiqueta
-		// y el icono por las mismas APIs que en el aparato.
+		// La ROM trae las apps instaladas reales que la página registró en su campo `apps`; sin ese
+		// campo se mantiene la lista sembrada de compatibilidad. Son datos de la sesión, como
+		// `test_files`: no se consulta ningún PackageManager real ni se abre OPFS. Cada `PackageInfo`
+		// lleva su `ApplicationInfo` para que la app lea el paquete, la etiqueta y el icono por las
+		// mismas APIs que en el aparato.
 		if len(vals) <= 1 && obj != nil && es("Landroid/content/pm/PackageManager;") {
+			apps := appsDelPackageManager(m)
 			lista := &objetoDalvik{clase: "Ljava/util/ArrayList;", campos: map[string]any{},
-				lista: make([]any, 0, len(appsSembradas))}
-			for _, sembrada := range appsSembradas {
-				lista.lista = append(lista.lista, paqueteSembrado(sembrada))
+				lista: make([]any, 0, len(apps))}
+			for _, instalada := range apps {
+				lista.lista = append(lista.lista, paqueteSembrado(instalada))
 			}
 			return lista, true, nil
 		}
@@ -8994,14 +9048,14 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 				campos: map[string]any{}}, true, nil
 		}
 	case "getPackageArchiveInfo":
-		// la ruta sembrada no es un fichero real, pero el constructor de `Apk` espera un
-		// `PackageInfo` no nulo con su `ApplicationInfo`: se le entrega el de la app sembrada que
-		// coincide con la ruta, o uno vacío si no hay coincidencia. No se lee ningún fichero.
+		// la ruta no es un fichero real, pero el constructor de `Apk` espera un `PackageInfo` no
+		// nulo con su `ApplicationInfo`: se le entrega el de la app de la ROM que coincide con la
+		// ruta, o uno vacío si no hay coincidencia. No se lee ningún fichero.
 		if len(vals) >= 1 && obj != nil && es("Landroid/content/pm/PackageManager;") {
 			ruta := textoDe(vals[0])
-			for _, sembrada := range appsSembradas {
-				if ruta == "/data/app/"+sembrada.paquete+"/base.apk" {
-					return paqueteSembrado(sembrada), true, nil
+			for _, instalada := range appsDelPackageManager(m) {
+				if ruta == "/data/app/"+instalada.paquete+"/base.apk" {
+					return paqueteSembrado(instalada), true, nil
 				}
 			}
 			return paqueteSembrado(appInstaladaSembrada{paquete: "", etiqueta: ""}), true, nil

@@ -437,6 +437,15 @@ type romEntrada struct {
 	Contenido  string `json:"contenido,omitempty"`
 }
 
+// appRomJSON es una fila del `apps` del JSON: las apps instaladas reales que la página registró.
+// `actividad` se conserva con la fila para quien abra la app desde el PackageManager; el emulador
+// actual solo necesita el paquete y la etiqueta para poblar `getInstalledPackages`.
+type appRomJSON struct {
+	Paquete   string `json:"paquete"`
+	Etiqueta  string `json:"etiqueta"`
+	Actividad string `json:"actividad"`
+}
+
 // romJSON es el formato versionable de rom.json.
 type romJSON struct {
 	Version        int    `json:"version"`
@@ -447,6 +456,7 @@ type romJSON struct {
 	} `json:"almacenamiento"`
 	Reglas []romRegla   `json:"reglas"`
 	Arbol  []romEntrada `json:"arbol"`
+	Apps   []appRomJSON `json:"apps"`
 }
 
 // romNodo es un nodo ya normalizado del árbol en memoria. `hijos` conserva el orden de siembra, que
@@ -471,10 +481,14 @@ type romDalvik struct {
 	orden       []string
 	concedidos  map[string]bool
 	declarados  map[string]bool
-	minSdk      int
-	targetSdk   int
-	guardar     string
-	modificada  bool
+	apps        []appInstaladaSembrada
+	// appsDefinidas distingue «la ROM trae apps» de «el campo no está». Un array vacío es una
+	// respuesta legítima (la página no tiene apps instaladas) y no debe caer en las seis sembradas.
+	appsDefinidas bool
+	minSdk        int
+	targetSdk     int
+	guardar       string
+	modificada    bool
 }
 
 type romAlias struct {
@@ -541,7 +555,9 @@ func (m *maquinaDalvik) cargaRespuestasRed() {
 }
 
 // cargaRom convierte el JSON en el árbol en memoria. `ruta` vacía toma la ROM sembrada; con permisos
-// se fija qué concede la sesión, y `guardar` activa el volcado opcional al terminar.
+// se fija qué concede la sesión, y `guardar` activa el volcado opcional al terminar. El campo `apps`
+// del JSON, cuando está presente, sustituye la lista sembrada del PackageManager por las apps
+// instaladas reales que la página entregó.
 func cargaRom(ruta string, permisos []string, guardar string) (*romDalvik, error) {
 	datos := []byte(romPorDefectoJSON)
 	if ruta != "" {
@@ -573,6 +589,14 @@ func cargaRom(ruta string, permisos []string, guardar string) (*romDalvik, error
 	}
 	for _, e := range j.Arbol {
 		r.pone(e.Ruta, e.Directorio, e.Contenido)
+	}
+	if j.Apps != nil {
+		r.appsDefinidas = true
+		for _, a := range j.Apps {
+			r.apps = append(r.apps, appInstaladaSembrada{
+				paquete: a.Paquete, etiqueta: a.Etiqueta, actividad: a.Actividad,
+			})
+		}
 	}
 	for _, p := range permisos {
 		r.concedidos[p] = true

@@ -167,23 +167,29 @@ type oyenteItemEstado struct {
 	Vista  int `json:"vista"`
 }
 
-// solicitudPermisoVista es el rastro público de un `requestPermissions` ya resuelto. La página lo
-// usa como disparador estructurado: sabe qué pidió la app y con qué resultado se entregó, sin tener
-// que leer el texto del aviso. El callback es síncrono: una petición cuyo callback terminó nace con
-// la entrega resuelta. Una que no se entregó no se publica, porque la página abriría un diálogo
-// esperando una respuesta que nunca llega. Así el campo solo trae contenido resuelto.
+// solicitudPermisoVista es el rastro público de un `requestPermissions` que la app hizo. La página
+// lo usa como disparador estructurado: sabe qué pidió la app y, si `entregada` es verdadero, con qué
+// resultado se resolvió. El callback es síncrono cuando la actividad lo declara; si no lo declara,
+// la petición queda registrada sin entregar y se publica con `entregada:false`, conservando los
+// resultados que la ROM ya tenía para esa petición. `entregada` indica solo si se resolvió, NO que
+// nunca haya peticiones pendientes: publicar las pendientes es lo que permite a la página abrir el
+// diálogo de una app que sí pidió permisos. `helper` marca la petición sintetizada por el estudio
+// ante un permiso denegado que la app nunca pidió: es una ayuda del emulador de desarrollo, NO un
+// comportamiento de Android, y por eso va rotulada en el JSON.
 type solicitudPermisoVista struct {
 	Paquete    string   `json:"paquete"`
 	Permisos   []string `json:"permisos"`
 	Resultados []int32  `json:"resultados"`
 	Entregada  bool     `json:"entregada"`
+	Helper     bool     `json:"helper,omitempty"`
 }
 
 // solicitudesPermisosPublicadas convierte el rastro interno de peticiones en el campo público del
-// modelo. Cada petición ya se anotó en el mismo punto en que se emitió el aviso `permisos-peticion`;
-// aquí solo se copian las que su callback resolvió, con el paquete de la app. Las peticiones sin
-// entrega se omiten a propósito: el aviso de compatibilidad queda, pero no se publica un disparador
-// que la interfaz no podría completar.
+// modelo. Se publican TODAS: las reales de `requestPermissions` (anotadas junto al aviso
+// `permisos-peticion`) y la sintética del estudio cuando la ROM deniega un acceso que la app no pidió
+// (marcada con `helper:true`). `entregada` es honesto: solo verdadero si un callback se resolvió.
+// Las reales conservan la forma de siempre. La sintética sirve para que el estudio ofrezca el
+// permiso efímero del emulador de desarrollo en cada corrida; no es un diálogo de Android.
 func solicitudesPermisosPublicadas(m *maquinaDalvik) []solicitudPermisoVista {
 	if m == nil || len(m.peticionesPermisos) == 0 {
 		return nil
@@ -191,14 +197,12 @@ func solicitudesPermisosPublicadas(m *maquinaDalvik) []solicitudPermisoVista {
 	paquete := paqueteDeLaApp(m)
 	var salida []solicitudPermisoVista
 	for _, p := range m.peticionesPermisos {
-		if !p.entregada {
-			continue
-		}
 		salida = append(salida, solicitudPermisoVista{
 			Paquete:    paquete,
 			Permisos:   append([]string(nil), p.permisos...),
 			Resultados: append([]int32(nil), p.resultados...),
 			Entregada:  p.entregada,
+			Helper:     p.helper,
 		})
 	}
 	return salida
