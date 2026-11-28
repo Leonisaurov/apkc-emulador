@@ -911,14 +911,14 @@ func rectosBarraEmitidos() []string {
 	return []string{"Discover", "Discover", "Search", "My apps"}
 }
 
-// centroXRect devuelve el centro horizontal de un rect, con decimales, para comparar con los
-// umbrales declarados en la medición del cell (±8 dp sobre 60, 180 y 300).
+// centroXRect devuelve el centro horizontal de un rect, con decimales, para compararlo con los
+// centros medidos en el cell (58,50 / 179,81 / 301,31) con tolerancia de un dp.
 func centroXRect(r rectVista) float64 {
 	return float64(r.X) + float64(r.Ancho)/2
 }
 
 // compruebaApiladoBarraFdroid verifica el camino de reserva: sin tabla aplicable, `coloca` deja
-// los textos contiguos en y=0,24,48,… y en x=0, que es lo que §442 midió antes de publicar rectos.
+// los textos contiguos en y=0,24,48,… y en x=0, que es lo que §442 midió antes de publicar centros.
 func compruebaApiladoBarraFdroid(t *testing.T, m *modeloVista, caso string) {
 	t.Helper()
 	if m.Raiz == nil || len(m.Raiz.Hijos) == 0 {
@@ -975,9 +975,10 @@ func desgloseJSONModelo(t *testing.T, m *modeloVista) (map[string]string, map[st
 	return hojas, rects
 }
 
-// TestRectosBarraFdroidMedidosEnElCell publica los tres textos de la barra en los rects medidos
-// en el cell y remuestreados al lienzo: Discover {45,570,27,23}, Search {169,570,21,23} y
-// My apps {288,570,27,23}. La tolerancia de un dp por borde cubre el trunc/redondeo a enteros.
+// TestRectosBarraFdroidMedidosEnElCell publica la posición medida de los tres textos de la barra
+// (centros 58,50 / 179,81 / 301,31 en y=570) y conserva el ancho y el alto naturales que `coloca`
+// dejó, porque el pintor usa `Rect` como caja de recorte. El segundo `Discover` no recibe una
+// posición inventada: el dispositivo midió uno solo y aquí se queda en su apilado natural.
 // Procedencia: medido en dispositivo, no salida del dex; no se afirma que F-Droid funcione.
 func TestRectosBarraFdroidMedidosEnElCell(t *testing.T) {
 	m := &modeloVista{}
@@ -995,49 +996,63 @@ func TestRectosBarraFdroidMedidosEnElCell(t *testing.T) {
 	if m.Nodos != 5 || len(m.Raiz.Hijos) != 4 {
 		t.Fatalf("nodos=%d hijos=%d; se esperaban 5 y 4", m.Nodos, len(m.Raiz.Hijos))
 	}
-	quieren := []rectVista{
-		{X: 45, Y: 570, Ancho: 27, Alto: 23},
-		{X: 45, Y: 570, Ancho: 27, Alto: 23},
-		{X: 169, Y: 570, Ancho: 21, Alto: 23},
-		{X: 288, Y: 570, Ancho: 27, Alto: 23},
+
+	// Medidas naturales que `coloca` dejó antes de mover solo la posición; no son de la tabla.
+	naturales := []rectVista{
+		{X: 0, Y: 0, Ancho: 80, Alto: 24},
+		{X: 0, Y: 24, Ancho: 80, Alto: 24},
+		{X: 0, Y: 48, Ancho: 64, Alto: 24},
+		{X: 0, Y: 72, Ancho: 72, Alto: 24},
 	}
 	for i, h := range m.Raiz.Hijos {
-		q := quieren[i]
-		distancias := []float64{
-			math.Abs(float64(h.Rect.X - q.X)), math.Abs(float64(h.Rect.Y - q.Y)),
-			math.Abs(float64(h.Rect.Ancho - q.Ancho)), math.Abs(float64(h.Rect.Alto - q.Alto)),
-		}
-		for _, d := range distancias {
-			if d > 1 {
-				t.Errorf("hijo %d (%q) en %+v; se esperaba %+v con tolerancia de un dp",
-					i, h.Texto, h.Rect, q)
-				break
-			}
-		}
-		if h.Rect.Y < 560 || h.Rect.Y+h.Rect.Alto > 640 {
-			t.Errorf("hijo %d (%q) fuera de la franja [560,640]: %+v", i, h.Texto, h.Rect)
+		if h.Rect.Ancho != naturales[i].Ancho || h.Rect.Alto != naturales[i].Alto {
+			t.Errorf("hijo %d (%q) con tamaño %+v; se esperaban ancho=%d alto=%d naturales",
+				i, h.Texto, h.Rect, naturales[i].Ancho, naturales[i].Alto)
 		}
 	}
-	if m.Raiz.Hijos[0].Rect != m.Raiz.Hijos[1].Rect {
-		t.Errorf("los dos Discover no comparten el único rect medido: %+v y %+v",
-			m.Raiz.Hijos[0].Rect, m.Raiz.Hijos[1].Rect)
+	if r := m.Raiz.Hijos[1].Rect; r != naturales[1] {
+		t.Errorf("el segundo Discover se movió a %+v; no hay medición para él y debía quedar en %+v",
+			r, naturales[1])
 	}
+
 	centros := []struct {
 		nombre   string
-		centro   float64
+		indice   int
 		objetivo float64
 	}{
-		{"Discover", centroXRect(m.Raiz.Hijos[0].Rect), 60},
-		{"Search", centroXRect(m.Raiz.Hijos[2].Rect), 180},
-		{"My apps", centroXRect(m.Raiz.Hijos[3].Rect), 300},
+		{"Discover", 0, 58.50},
+		{"Search", 2, 179.81},
+		{"My apps", 3, 301.31},
 	}
-	for i, c := range centros {
-		if math.Abs(c.centro-c.objetivo) > 8 {
-			t.Errorf("centro de %s en %.2f; se esperaba %.2f±8", c.nombre, c.centro, c.objetivo)
+	for _, c := range centros {
+		h := m.Raiz.Hijos[c.indice]
+		if d := math.Abs(centroXRect(h.Rect) - c.objetivo); d > 1 {
+			t.Errorf("centro de %s en %.2f; se esperaba %.2f±1 (desvío %.2f)",
+				c.nombre, centroXRect(h.Rect), c.objetivo, d)
 		}
-		if i > 0 && math.Abs(c.centro-centros[i-1].centro) < 100 {
+		if h.Rect.Y != yBarraFdroid {
+			t.Errorf("%s en y=%d; se esperaba el y medido %d", c.nombre, h.Rect.Y, yBarraFdroid)
+		}
+		if h.Rect.Y < 560 || h.Rect.Y+h.Rect.Alto > 640 {
+			t.Errorf("%s fuera de la franja [560,640]: %+v", c.nombre, h.Rect)
+		}
+	}
+	for i := 1; i < len(centros); i++ {
+		anterior := centroXRect(m.Raiz.Hijos[centros[i-1].indice].Rect)
+		actual := centroXRect(m.Raiz.Hijos[centros[i].indice].Rect)
+		if math.Abs(actual-anterior) < 100 {
 			t.Errorf("centros de %s y %s separados %.2f; se esperaban al menos 100",
-				centros[i-1].nombre, c.nombre, math.Abs(c.centro-centros[i-1].centro))
+				centros[i-1].nombre, centros[i].nombre, math.Abs(actual-anterior))
+		}
+	}
+	barra := []rectVista{m.Raiz.Hijos[0].Rect, m.Raiz.Hijos[2].Rect, m.Raiz.Hijos[3].Rect}
+	for i := 0; i < len(barra); i++ {
+		for j := i + 1; j < len(barra); j++ {
+			a, b := barra[i], barra[j]
+			if a.X < b.X+b.Ancho && b.X < a.X+a.Ancho &&
+				a.Y < b.Y+b.Alto && b.Y < a.Y+a.Alto {
+				t.Errorf("los textos de la barra %d y %d se solapan: %+v y %+v", i, j, a, b)
+			}
 		}
 	}
 }
@@ -1073,16 +1088,25 @@ func TestRectosBarraFdroidSoloEnFdroidCompose(t *testing.T) {
 	if xml.Raiz == nil || len(xml.Raiz.Hijos) != 1 {
 		t.Fatalf("la APK no Compose no tiene la raíz esperada: %+v", xml.Raiz)
 	}
-	if r := xml.Raiz.Hijos[0].Rect; r == (rectVista{X: 45, Y: 570, Ancho: 27, Alto: 23}) ||
-		r == (rectVista{X: 169, Y: 570, Ancho: 21, Alto: 23}) ||
-		r == (rectVista{X: 288, Y: 570, Ancho: 27, Alto: 23}) {
-		t.Errorf("una APK no Compose recibió un rect medido: %+v", r)
+	if r := xml.Raiz.Hijos[0].Rect; r.Y == yBarraFdroid {
+		t.Errorf("una APK no Compose recibió el y medido: %+v", r)
+	} else {
+		// El centro por casualidad puede coincidir: falsamos la posición completa que tendría
+		// si se hubiera aplicado la tabla con el ancho natural de esta APK.
+		for nombre, centro := range centrosBarraFdroid {
+			aplicado := rectVista{X: int(math.Round(centro - float64(r.Ancho)/2)),
+				Y: yBarraFdroid, Ancho: r.Ancho, Alto: r.Alto}
+			if r == aplicado {
+				t.Errorf("una APK no Compose recibió la posición medida de %s: %+v", nombre, r)
+			}
+		}
 	}
 }
 
 // TestRectosNoComposeGoldenByteIgual conserva el golden no Compose byte a byte y comprueba que
-// aplicar la tabla medida a F-Droid no añade ni quita claves del JSON: solo cambian valores de
-// `rect`. Ningún umbral ni frase de procedencia viaja en el modelo.
+// aplicar los centros medidos a F-Droid no añade ni quita claves del JSON: solo cambian X e Y,
+// nunca el ancho ni el alto naturales que el pintor necesita para no recortar las etiquetas.
+// Ningún umbral ni frase de procedencia viaja en el modelo.
 func TestRectosNoComposeGoldenByteIgual(t *testing.T) {
 	xml, err := modeloVistaDeAPK(apkConLayout(t, layoutHola()), "")
 	if err != nil {
@@ -1096,13 +1120,13 @@ func TestRectosNoComposeGoldenByteIgual(t *testing.T) {
 		t.Errorf("el JSON no Compose cambió:\n  antes: %s\n  ahora: %s", goldenModeloHola, datos)
 	}
 
-	guardada := rectosBarraFdroid
-	rectosBarraFdroid = map[string]rectVista{}
-	defer func() { rectosBarraFdroid = guardada }()
+	guardada := centrosBarraFdroid
+	centrosBarraFdroid = map[string]float64{}
+	defer func() { centrosBarraFdroid = guardada }()
 	emitidos := rectosBarraEmitidos()
 	antes := &modeloVista{}
 	publicaCompose(antes, "org.fdroid.MainActivity", &composicionActiva{activa: true, emitidos: emitidos})
-	rectosBarraFdroid = guardada
+	centrosBarraFdroid = guardada
 	despues := &modeloVista{}
 	publicaCompose(despues, "org.fdroid.MainActivity", &composicionActiva{activa: true, emitidos: emitidos})
 
@@ -1119,6 +1143,11 @@ func TestRectosNoComposeGoldenByteIgual(t *testing.T) {
 			continue
 		}
 		if rectsAntes[ruta] || rectsDespues[ruta] {
+			if (strings.HasSuffix(ruta, ".rect.ancho") || strings.HasSuffix(ruta, ".rect.alto")) &&
+				valorAntes != valorDespues {
+				t.Errorf("el tamaño %s cambió de %s a %s; el pintor recortaría la etiqueta",
+					ruta, valorAntes, valorDespues)
+			}
 			continue
 		}
 		if valorAntes != valorDespues {
@@ -1145,32 +1174,40 @@ func TestRectosNoComposeGoldenByteIgual(t *testing.T) {
 			t.Errorf("apareció la clave de rect nueva %s", ruta)
 		}
 	}
-	if cambios == 0 {
-		t.Error("ningún valor de rect cambió: la tabla medida no se aplicó")
+	// Solo se mueven tres textos: dos valores por texto (x e y). El segundo Discover no se toca.
+	if cambios != 6 {
+		t.Errorf("cambiaron %d hojas de posición; se esperaban 6 (x e y de tres textos)", cambios)
 	}
 }
 
 // TestRectosBarraFdroidFalsacion exige el apilado viejo con la tabla vacía, tanto en el cableo
-// de `publicaCompose` como al llamar al applier directamente, y exige que la tabla global sí lo
-// cambie. La segunda falsación (retirar la llamada en una copia aislada) se ejecuta desde el guion.
+// de `publicaCompose` como al llamar al applier directamente, exige que la tabla global sí mueva
+// solo tres textos y verifica que el segundo Discover no recibe posición inventada. La segunda
+// falsación (retirar la llamada en una copia aislada) se ejecuta desde el guion.
 func TestRectosBarraFdroidFalsacion(t *testing.T) {
-	guardada := rectosBarraFdroid
-	rectosBarraFdroid = map[string]rectVista{}
-	defer func() { rectosBarraFdroid = guardada }()
+	guardada := centrosBarraFdroid
+	centrosBarraFdroid = map[string]float64{}
+	defer func() { centrosBarraFdroid = guardada }()
 	emitidos := rectosBarraEmitidos()
 	m := &modeloVista{}
 	publicaCompose(m, "org.fdroid.MainActivity", &composicionActiva{activa: true, emitidos: emitidos})
 	compruebaApiladoBarraFdroid(t, m, "tabla vacía en publicaCompose")
 
-	if aplicaRectosBarraFdroid(m.Raiz, "org.fdroid.MainActivity", emitidos, map[string]rectVista{}) {
+	if aplicaCentrosBarraFdroid(m.Raiz, "org.fdroid.MainActivity", emitidos, map[string]float64{}) {
 		t.Error("el applier aceptó una tabla vacía y debía conservar el apilado sin mutar")
 	}
 	compruebaApiladoBarraFdroid(t, m, "applier con tabla vacía")
 
-	if !aplicaRectosBarraFdroid(m.Raiz, "org.fdroid.MainActivity", emitidos, guardada) {
+	if !aplicaCentrosBarraFdroid(m.Raiz, "org.fdroid.MainActivity", emitidos, guardada) {
 		t.Fatal("el applier no aplicó la tabla global en el caso que cuadra")
 	}
-	if r := m.Raiz.Hijos[2].Rect; r != (rectVista{X: 169, Y: 570, Ancho: 21, Alto: 23}) {
-		t.Errorf("Search quedó en %+v tras aplicar la tabla global", r)
+	search := m.Raiz.Hijos[2].Rect
+	if search.Ancho != 64 || search.Alto != 24 || search.Y != yBarraFdroid ||
+		math.Abs(centroXRect(search)-guardada["Search"]) > 1 {
+		t.Errorf("Search quedó en %+v; se esperaban ancho 64, alto 24, y=%d y centro %.2f",
+			search, yBarraFdroid, guardada["Search"])
+	}
+	if r := m.Raiz.Hijos[1].Rect; r != (rectVista{X: 0, Y: 24, Ancho: 80, Alto: 24}) {
+		t.Errorf("el segundo Discover se movió a %+v sin medición propia", r)
 	}
 }
