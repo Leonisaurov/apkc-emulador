@@ -3914,6 +3914,13 @@ func (n *nodoVista) medirLineal(vertical bool, espAncho, espAlto espec) {
 		}
 		espHijoAncho := especDeHijo(espAncho, padAncho, h.margen.horizontal(), h.declAncho)
 		espHijoAlto := especDeHijo(espAlto, padAlto, h.margen.vertical(), h.declAlto)
+		// ART mide las filas de un AdapterView con UNSPECIFIED en la altura cuando su
+		// LayoutParams declara match_parent: la fila toma el alto de su contenido y se apila.
+		// Medirla con el EXACTLY de la lista la convertía en otra pantalla entera y sacaba
+		// el texto de las filas fuera de la pantalla (distorsión visible en ApkShare).
+		if esAdapterView(n) && h.declAlto == medidaMatch {
+			espHijoAlto = espec{limita: false}
+		}
 		h.medir(espHijoAncho, espHijoAlto)
 		if vertical {
 			total += h.medAlto + h.margen.vertical()
@@ -3994,8 +4001,17 @@ func (n *nodoVista) medirLineal(vertical bool, espAncho, espAlto espec) {
 		}
 		espA := especDeHijo(espec{tam: n.medAncho, limita: true, exacto: true}, padAncho, h.margen.horizontal(), h.declAncho)
 		espH := especDeHijo(espec{tam: n.medAlto, limita: true, exacto: true}, padAlto, h.margen.vertical(), h.declAlto)
+		if esAdapterView(n) && h.declAlto == medidaMatch {
+			espH = espec{limita: false}
+		}
 		h.medir(espA, espH)
 	}
+}
+
+// esAdapterView reconoce las listas cuyas filas mide el framework por su contenido, no por el alto
+// del contenedor, aunque la fila declare match_parent.
+func esAdapterView(n *nodoVista) bool {
+	return n != nil && (n.Tipo == "ListView" || n.Tipo == "AbsListView")
 }
 
 // medirApilado es el camino de FrameLayout y del resto de contenedores que no son lineales: todos
