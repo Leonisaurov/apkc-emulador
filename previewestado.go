@@ -167,10 +167,11 @@ type oyenteItemEstado struct {
 	Vista  int `json:"vista"`
 }
 
-// solicitudPermisoVista es el rastro público de un `requestPermissions`. La página lo usa como
-// disparador estructurado: sabe qué pidió la app y con qué resultado se entregó, sin tener que leer
-// el texto del aviso. El callback es síncrono, así que el registro nace con la entrega ya resuelta:
-// nunca se publica un estado «pendiente» que la interfaz tendría que adivinar.
+// solicitudPermisoVista es el rastro público de un `requestPermissions` ya resuelto. La página lo
+// usa como disparador estructurado: sabe qué pidió la app y con qué resultado se entregó, sin tener
+// que leer el texto del aviso. El callback es síncrono: una petición cuyo callback terminó nace con
+// la entrega resuelta. Una que no se entregó no se publica, porque la página abriría un diálogo
+// esperando una respuesta que nunca llega. Así el campo solo trae contenido resuelto.
 type solicitudPermisoVista struct {
 	Paquete    string   `json:"paquete"`
 	Permisos   []string `json:"permisos"`
@@ -180,14 +181,19 @@ type solicitudPermisoVista struct {
 
 // solicitudesPermisosPublicadas convierte el rastro interno de peticiones en el campo público del
 // modelo. Cada petición ya se anotó en el mismo punto en que se emitió el aviso `permisos-peticion`;
-// aquí solo se copia al resultado con el paquete de la app y el estado real de la entrega.
+// aquí solo se copian las que su callback resolvió, con el paquete de la app. Las peticiones sin
+// entrega se omiten a propósito: el aviso de compatibilidad queda, pero no se publica un disparador
+// que la interfaz no podría completar.
 func solicitudesPermisosPublicadas(m *maquinaDalvik) []solicitudPermisoVista {
 	if m == nil || len(m.peticionesPermisos) == 0 {
 		return nil
 	}
 	paquete := paqueteDeLaApp(m)
-	salida := make([]solicitudPermisoVista, 0, len(m.peticionesPermisos))
+	var salida []solicitudPermisoVista
 	for _, p := range m.peticionesPermisos {
+		if !p.entregada {
+			continue
+		}
 		salida = append(salida, solicitudPermisoVista{
 			Paquete:    paquete,
 			Permisos:   append([]string(nil), p.permisos...),
