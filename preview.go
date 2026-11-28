@@ -559,19 +559,24 @@ func (m *maquinaDalvik) cargaRespuestasRed() {
 // cargaRom convierte el JSON en el árbol en memoria. `ruta` vacía toma la ROM sembrada; con permisos
 // se fija qué concede la sesión, y `guardar` activa el volcado opcional al terminar. El campo `apps`
 // del JSON, cuando está presente, sustituye la lista sembrada del PackageManager por las apps
-// instaladas reales que la página entregó.
+// instaladas reales que la página entregó. Con `--rom` el JSON entregado se fusiona SOBRE la ROM
+// sembrada: los campos que la página omite (versión, usuario, almacenamiento, reglas, árbol)
+// conservan su valor canónico, así que una ROM parcial con solo `apps` sigue siendo ejecutable.
 func cargaRom(ruta string, permisos []string, guardar string) (*romDalvik, error) {
-	datos := []byte(romPorDefectoJSON)
+	// La sembrada es la base en los dos caminos. json.Unmarshal no toca los campos ausentes del
+	// JSON que se lee a continuación, por eso deserializar el fichero encima deja lo canónico intacto.
+	var j romJSON
+	if err := json.Unmarshal([]byte(romPorDefectoJSON), &j); err != nil {
+		return nil, fmt.Errorf("la ROM sembrada: %w", err)
+	}
 	if ruta != "" {
 		leidos, err := os.ReadFile(ruta)
 		if err != nil {
 			return nil, fmt.Errorf("--rom %q: %w", ruta, err)
 		}
-		datos = leidos
-	}
-	var j romJSON
-	if err := json.Unmarshal(datos, &j); err != nil {
-		return nil, fmt.Errorf("la ROM %q: %w", ruta, err)
+		if err := json.Unmarshal(leidos, &j); err != nil {
+			return nil, fmt.Errorf("la ROM %q: %w", ruta, err)
+		}
 	}
 	if j.Almacenamiento.Ruta == "" {
 		return nil, fmt.Errorf("la ROM %q no declara almacenamiento", ruta)
