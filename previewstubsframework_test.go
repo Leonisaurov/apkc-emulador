@@ -1201,17 +1201,84 @@ func TestInertesSinCargaNativaNiRedEnElCodigo(t *testing.T) {
 		t.Fatal("no se encontró el bloque de importaciones del intérprete")
 	}
 	imports := texto[ini:fin]
-	for _, prohibido := range []string{`"os"`, `"net"`, `"net/http"`, `"os/exec"`,
+	// `os` no está prohibido en bloque: el intérprete usa `os.LookupEnv` para la puerta explícita
+	// del consentimiento simulado. La frontera se ESTRECHA: cualquier otro uso de `os.` y cualquier
+	// llamada de fichero, red, proceso o carga dinámica sigue fuera (abajo).
+	for _, prohibido := range []string{`"net"`, `"net/http"`, `"os/exec"`,
 		`"plugin"`, `"syscall"`, `"unsafe"`, `"C"`} {
 		if strings.Contains(imports, prohibido) {
 			t.Errorf("el intérprete importa %s, fuera de la frontera inerte", prohibido)
 		}
 	}
 	for _, prohibido := range []string{"http.Get", "http.Post", "net.Dial", "exec.Command",
-		"os.Open", "syscall.", "plugin.Open"} {
+		"os.Open", "os.ReadFile", "os.Create", "os.ReadDir", "os.Getenv",
+		"net.", "http.", "exec.", "syscall.", "plugin.Open"} {
 		if strings.Contains(texto, prohibido) {
-			t.Errorf("el intérprete contiene %s, que cargaría código o pediría red", prohibido)
+			t.Errorf("el intérprete contiene %s, que cargaría código, leería un fichero o pediría red", prohibido)
 		}
+	}
+	usos := 0
+	for desde := 0; desde < len(texto); {
+		en := strings.Index(texto[desde:], "os.")
+		if en < 0 {
+			break
+		}
+		en += desde
+		desde = en + len("os.")
+		// la prosa dice «los.» y «normalizados.»: solo cuenta un `os.` que empiece un identificador
+		if en > 0 {
+			anterior := texto[en-1]
+			if anterior >= 'a' && anterior <= 'z' || anterior >= 'A' && anterior <= 'Z' ||
+				anterior >= '0' && anterior <= '9' || anterior == '_' {
+				continue
+			}
+		}
+		usos++
+		if !strings.HasPrefix(texto[en:], "os.LookupEnv(") {
+			t.Errorf("el intérprete usa %q: solo se permite os.LookupEnv en la frontera inerte",
+				strings.SplitN(texto[en:], "\n", 2)[0])
+		}
+	}
+	if usos == 0 {
+		t.Error("el intérprete no usa os.LookupEnv: la puerta del consentimiento desapareció")
+	}
+}
+
+// TestInertesConsentimientoSinFicherosNiRed comprueba el comportamiento de esa frontera estrecha:
+// con HOME apuntando a un directorio que no existe y sin la variable del hospedador, no hay
+// consentimiento simulado aunque no haya ni un fichero de configuración que leer. La variable
+// definida y la orden del guion siguen siendo las dos únicas puertas.
+func TestInertesConsentimientoSinFicherosNiRed(t *testing.T) {
+	inexistente := filepath.Join(t.TempDir(), "sin-config")
+	t.Setenv("HOME", inexistente)
+	if _, err := os.Stat(inexistente); !os.IsNotExist(err) {
+		t.Fatalf("la ruta %s debería no existir: %v", inexistente, err)
+	}
+	anterior, habia := os.LookupEnv(claveConcederTrasPeticion)
+	if err := os.Unsetenv(claveConcederTrasPeticion); err != nil {
+		t.Fatalf("no se pudo retirar la variable del hospedador: %v", err)
+	}
+	t.Cleanup(func() {
+		if habia {
+			_ = os.Setenv(claveConcederTrasPeticion, anterior)
+		} else {
+			_ = os.Unsetenv(claveConcederTrasPeticion)
+		}
+	})
+	if quiereConcesionTrasPeticion(nil) {
+		t.Error("sin variable ni eventos no se debe fingir el diálogo de permisos")
+	}
+	if quiereConcesionTrasPeticion([]eventoUsuario{{Tipo: "otra-orden"}}) {
+		t.Error("una orden ajena no debe abrir el consentimiento simulado")
+	}
+	if !quiereConcesionTrasPeticion([]eventoUsuario{{Tipo: ordenConcederTrasPeticionTipo}}) {
+		t.Error("la orden del guion debe abrir el consentimiento simulado")
+	}
+	if err := os.Setenv(claveConcederTrasPeticion, "1"); err != nil {
+		t.Fatalf("no se pudo definir la variable del hospedador: %v", err)
+	}
+	if !quiereConcesionTrasPeticion(nil) {
+		t.Error("la variable del hospedador debe abrir el consentimiento simulado")
 	}
 }
 
