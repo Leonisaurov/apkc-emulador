@@ -615,6 +615,33 @@ func TestRomElFicheroCoincideConElValorSembrado(t *testing.T) {
 	if len(j.Almacenamiento.Alias) != 1 || j.Almacenamiento.Alias[0] != "/sdcard" {
 		t.Errorf("los alias son %v y se esperaba solo /sdcard", j.Almacenamiento.Alias)
 	}
+	// el Gestor solo ve `test_files` si está en la ROM canónica: una siembra en una ROM de caché
+	// no llega a la sesión real. Comprobar las cuatro entradas en orden y con su contenido evita
+	// que la carpeta aparezca vacía o que se desplace de la cuarta fila visible.
+	trasMusic := []romEntrada{
+		{Ruta: "/storage/emulated/0/test_files", Directorio: true},
+		{Ruta: "/storage/emulated/0/test_files/test_file1.txt", Contenido: "Contenido de prueba 1"},
+		{Ruta: "/storage/emulated/0/test_files/test_file2.txt", Contenido: "Contenido de prueba 2"},
+		{Ruta: "/storage/emulated/0/test_files/test_file3.txt", Contenido: "Contenido de prueba 3"},
+	}
+	indice := -1
+	for i, entrada := range j.Arbol {
+		if entrada.Ruta == "/storage/emulated/0/Music/cancion.mp3" {
+			indice = i
+			break
+		}
+	}
+	if indice < 0 {
+		t.Fatal("la ROM no tiene Music/cancion.mp3: no se puede comprobar el orden de test_files")
+	}
+	if len(j.Arbol) < indice+1+len(trasMusic) {
+		t.Fatalf("la ROM tiene %d entradas; faltan las cuatro de test_files", len(j.Arbol))
+	}
+	for i, esperada := range trasMusic {
+		if actual := j.Arbol[indice+1+i]; actual != esperada {
+			t.Errorf("entrada %d tras Music: %+v, esperada %+v", i+1, actual, esperada)
+		}
+	}
 }
 
 // TestRomArbolYReglaMasLarga comprueba que el alias se resuelve al único almacenamiento, que el
