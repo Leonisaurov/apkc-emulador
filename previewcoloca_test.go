@@ -39,6 +39,8 @@ const (
 	idAttrLayoutMarginAb = 0x010100fa
 	idAttrWeightSum      = 0x01010128
 	idAttrLayoutWeight   = 0x01010181
+	idAttrMinWidth       = 0x0101013f
+	idAttrMinHeight      = 0x01010140
 	idAttrText           = 0x0101014f
 	// reglas de RelativeLayout, con los ids que imprime `aapt2 dump xmltree`.
 	idAttrAToLeftOf         = 0x01010182
@@ -702,5 +704,126 @@ func TestGeometriaReglasRelativasDelLayout(t *testing.T) {
 		if n.Rect != querido {
 			t.Errorf("%s se coloca en %+v: se esperaba %+v", id, n.Rect, querido)
 		}
+	}
+}
+
+// layoutConMinimos es el LinearLayout vertical match_parent de 360x640 dp con los hijos que se le
+// den; es el mismo escenario que el de las reglas de peso.
+func layoutConMinimos(hijos ...*elementoEscribir) documentoAXML {
+	return documentoAXML{
+		ns:   []declaracionNS{{prefijo: "android", uri: uriAndroid, linea: 2}},
+		utf8: true,
+		raiz: &elementoEscribir{
+			nombre: "LinearLayout",
+			linea:  2,
+			attrs: []atributoEscribir{
+				{ns: "android", nombre: "orientation", id: idAttrOrientation, tipo: tipoEnteroDec, datos: 1},
+				{ns: "android", nombre: "layout_width", id: idAttrLayoutWidth, tipo: tipoEnteroDec, datos: 0xffffffff},
+				{ns: "android", nombre: "layout_height", id: idAttrLayoutHeight, tipo: tipoEnteroDec, datos: 0xffffffff},
+			},
+			hijos: hijos,
+		},
+	}
+}
+
+// hojaEnvolvente es un TextView wrap_content con una sola letra: mide 32 dp de ancho (8 de la
+// letra más el relleno mínimo de 32) y 24 de alto sin ningún mínimo, la línea base del piso.
+func hojaEnvolvente(extras ...atributoEscribir) *elementoEscribir {
+	attrs := []atributoEscribir{
+		{ns: "android", nombre: "layout_width", id: idAttrLayoutWidth, tipo: tipoEnteroDec, datos: 0xfffffffe},
+		{ns: "android", nombre: "layout_height", id: idAttrLayoutHeight, tipo: tipoEnteroDec, datos: 0xfffffffe},
+		{ns: "android", nombre: "text", id: idAttrText, tipo: tipoCadena, texto: "A"},
+	}
+	return &elementoEscribir{nombre: "TextView", linea: 8, attrs: append(attrs, extras...)}
+}
+
+// TestPreviewMinWidthEsPisoDeUnaHoja: una hoja wrap_content con minWidth de 200 dp mide 200 aunque
+// su contenido solo mida 24. Es el primer caso medido en ART con uiautomator (13 px -> 288 px).
+func TestPreviewMinWidthEsPisoDeUnaHoja(t *testing.T) {
+	m, err := modeloVistaDeAPK(apkConLayout(t, layoutConMinimos(
+		hojaEnvolvente(atributoDim("minWidth", idAttrMinWidth, tipoDimension, 0x0000c801, "")),
+	)), "")
+	if err != nil {
+		t.Fatalf("el apk con minWidth no se deja leer: %v", err)
+	}
+	if r := m.Raiz.Hijos[0].Rect; r != (rectVista{X: 0, Y: 0, Ancho: 200, Alto: 24}) {
+		t.Errorf("la hoja con minWidth=200dp se coloca en %+v: se esperaba {0 0 200 24}", r)
+	}
+}
+
+// TestPreviewMinHeightEsPisoDelContenedor: el mínimo se aplica también al contenedor, no solo a las
+// hojas. Un LinearLayout wrap_content con minHeight de 120 dp y un hijo de 24 dp mide 120 de alto.
+func TestPreviewMinHeightEsPisoDelContenedor(t *testing.T) {
+	contenedor := &elementoEscribir{
+		nombre: "LinearLayout",
+		linea:  8,
+		attrs: []atributoEscribir{
+			{ns: "android", nombre: "orientation", id: idAttrOrientation, tipo: tipoEnteroDec, datos: 1},
+			{ns: "android", nombre: "layout_width", id: idAttrLayoutWidth, tipo: tipoEnteroDec, datos: 0xfffffffe},
+			{ns: "android", nombre: "layout_height", id: idAttrLayoutHeight, tipo: tipoEnteroDec, datos: 0xfffffffe},
+			atributoDim("minHeight", idAttrMinHeight, tipoDimension, 0x00007801, ""),
+		},
+		hijos: []*elementoEscribir{hojaEnvolvente()},
+	}
+	m, err := modeloVistaDeAPK(apkConLayout(t, layoutConMinimos(contenedor)), "")
+	if err != nil {
+		t.Fatalf("el apk con minHeight no se deja leer: %v", err)
+	}
+	if r := m.Raiz.Hijos[0].Rect; r != (rectVista{X: 0, Y: 0, Ancho: 32, Alto: 120}) {
+		t.Errorf("el contenedor con minHeight=120dp se coloca en %+v: se esperaba {0 0 32 120}", r)
+	}
+}
+
+// TestPreviewElPesoNoLevantaElMinimo: bajo un reparto de peso el measure spec es EXACTLY y el mínimo
+// no puede ganarlo, como midió ART (el hijo con minWidth sigue midiendo lo que le toca). Dos hijos de
+// 0dp con peso 1 de un weightSum de 20 se reparten 360 dp en 18 y 18, aunque el segundo pida 200.
+func TestPreviewElPesoNoLevantaElMinimo(t *testing.T) {
+	doc := documentoAXML{
+		ns:   []declaracionNS{{prefijo: "android", uri: uriAndroid, linea: 2}},
+		utf8: true,
+		raiz: &elementoEscribir{
+			nombre: "LinearLayout",
+			linea:  2,
+			attrs: []atributoEscribir{
+				{ns: "android", nombre: "orientation", id: idAttrOrientation, tipo: tipoEnteroDec, datos: 0},
+				{ns: "android", nombre: "layout_width", id: idAttrLayoutWidth, tipo: tipoEnteroDec, datos: 0xffffffff},
+				{ns: "android", nombre: "layout_height", id: idAttrLayoutHeight, tipo: tipoEnteroDec, datos: 0xffffffff},
+				{ns: "android", nombre: "weightSum", id: idAttrWeightSum, tipo: tipoEnteroDec, datos: 20},
+			},
+			hijos: []*elementoEscribir{
+				{
+					nombre: "TextView",
+					linea:  8,
+					attrs: []atributoEscribir{
+						{ns: "android", nombre: "layout_width", id: idAttrLayoutWidth, tipo: tipoEnteroDec, datos: 0},
+						{ns: "android", nombre: "layout_height", id: idAttrLayoutHeight, tipo: tipoEnteroDec, datos: 0xfffffffe},
+						{ns: "android", nombre: "layout_weight", id: idAttrLayoutWeight, tipo: tipoFlotante, datos: 0x3f800000},
+						{ns: "android", nombre: "text", id: idAttrText, tipo: tipoCadena, texto: "A"},
+					},
+				},
+				{
+					nombre: "TextView",
+					linea:  16,
+					attrs: []atributoEscribir{
+						{ns: "android", nombre: "layout_width", id: idAttrLayoutWidth, tipo: tipoEnteroDec, datos: 0},
+						{ns: "android", nombre: "layout_height", id: idAttrLayoutHeight, tipo: tipoEnteroDec, datos: 0xfffffffe},
+						{ns: "android", nombre: "layout_weight", id: idAttrLayoutWeight, tipo: tipoFlotante, datos: 0x3f800000},
+						atributoDim("minWidth", idAttrMinWidth, tipoDimension, 0x0000c801, ""),
+						{ns: "android", nombre: "text", id: idAttrText, tipo: tipoCadena, texto: "A"},
+					},
+				},
+			},
+		},
+	}
+	m, err := modeloVistaDeAPK(apkConLayout(t, doc), "")
+	if err != nil {
+		t.Fatalf("el apk del peso con minWidth no se deja leer: %v", err)
+	}
+	primero, segundo := m.Raiz.Hijos[0], m.Raiz.Hijos[1]
+	if r := primero.Rect; r != (rectVista{X: 0, Y: 0, Ancho: 18, Alto: 24}) {
+		t.Errorf("el hijo sin mínimo se coloca en %+v: se esperaba {0 0 18 24}", r)
+	}
+	if r := segundo.Rect; r != (rectVista{X: 18, Y: 0, Ancho: 18, Alto: 24}) {
+		t.Errorf("el hijo con minWidth=200dp se coloca en %+v: se esperaba {18 0 18 24}", r)
 	}
 }

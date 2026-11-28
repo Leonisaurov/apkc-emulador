@@ -92,6 +92,8 @@ const (
 	idVistaBackground = 0x010100d4
 	idVistaVisibility = 0x010100dc
 	idVistaSrc        = 0x01010119
+	idVistaMinAncho   = 0x0101013f
+	idVistaMinAlto    = 0x01010140
 	idVistaPadding    = 0x010100d5
 	// los lados del relleno, para leerlos también de un estilo propio por su id
 	idVistaPaddingH = 0x0101012c
@@ -250,6 +252,8 @@ type nodoVista struct {
 
 	declAncho     int        // medidaMatch, medidaWrap o el dp declarado
 	declAlto      int        // lo mismo para el alto
+	minAncho      int        // android:minWidth en dp, o 0 cuando no se declara
+	minAlto       int        // android:minHeight en dp, o 0 cuando no se declara
 	gravityBits   int32      // android:gravity de la view, ya como bits
 	layoutGravity int32      // android:layout_gravity, o -1 cuando no se declara
 	pesoSuma      float64    // android:weightSum del contenedor, o 0 cuando no se declara
@@ -2710,6 +2714,19 @@ func (c *contextoVista) nodoDe(e *elementoLeido) *nodoVista {
 	if alto, ok := e.atributo(uriDeRecursos, "layout_height"); ok {
 		n.Alto, n.declAlto = c.valorDeMedida(alto)
 	}
+	// minWidth/minHeight son atributos de la view (no de LayoutParams), así que se leen también del
+	// estilo propio por su id, como gravity o visibility. ART los aplica como piso de la medida
+	// mientras el measure spec no sea EXACTLY; medido con uiautomator en dos APK con 200 y 150 dp.
+	if min, ok := valorDeVista(e, estilo, "minWidth", idVistaMinAncho); ok {
+		if dp, ok := c.dpDe(min); ok && dp > 0 {
+			n.minAncho = dp
+		}
+	}
+	if min, ok := valorDeVista(e, estilo, "minHeight", idVistaMinAlto); ok {
+		if dp, ok := c.dpDe(min); ok && dp > 0 {
+			n.minAlto = dp
+		}
+	}
 	if gravity, ok := valorDeVista(e, estilo, "gravity", idVistaGravity); ok {
 		if bits, ok := enteroDeValor(gravity); ok {
 			n.gravityBits = bits
@@ -3854,6 +3871,19 @@ func tamanoPropio(decl int, esp espec, contenido int) int {
 	return contenido
 }
 
+// medidaConPiso aplica minWidth/minHeight como suelo de la medida resuelta, solo mientras el measure
+// spec no sea EXACTLY: EXACTLY manda en resolveSizeAndState y el mínimo no puede ganarlo. Es lo que
+// mide ART: una hoja y un contenedor wrap_content con minWidth=200 dp dan 288 px a 230 dpi, mientras
+// que un hijo de 0dp con peso y el mismo minWidth da exactamente lo que le reparte el peso. El suelo
+// se aplica en la primera medida, antes de que medirLineal reparta el hueco sobrante.
+func medidaConPiso(decl, min int, esp espec, contenido int) int {
+	medida := tamanoPropio(decl, esp, contenido)
+	if !esp.exacto && medida < min {
+		return min
+	}
+	return medida
+}
+
 // contenidoHoja estima lo que mide una view sin hijos: el ancho por el texto que se va a ver y el
 // alto por su tipo, escalados por el `android:textSize` si lo declara. Un ImageView con PNG mide lo
 // que mide la imagen (ya en dp con la densidad del modelo). Es la parte declarada como aproximada.
@@ -3922,8 +3952,8 @@ func (n *nodoVista) medir(espAncho, espAlto espec) {
 	}
 	if tipoDeContenedor(n.Tipo) == "" && len(n.Hijos) == 0 {
 		contenidoAncho, contenidoAlto := contenidoHoja(n)
-		n.medAncho = tamanoPropio(n.declAncho, espAncho, contenidoAncho)
-		n.medAlto = tamanoPropio(n.declAlto, espAlto, contenidoAlto)
+		n.medAncho = medidaConPiso(n.declAncho, n.minAncho, espAncho, contenidoAncho)
+		n.medAlto = medidaConPiso(n.declAlto, n.minAlto, espAlto, contenidoAlto)
 		return
 	}
 	if tipoDeContenedor(n.Tipo) == "lineal" {
@@ -4030,8 +4060,8 @@ func (n *nodoVista) medirLineal(vertical bool, espAncho, espAlto espec) {
 			}
 		}
 	}
-	n.medAncho = tamanoPropio(n.declAncho, espAncho, contenidoAncho+padAncho)
-	n.medAlto = tamanoPropio(n.declAlto, espAlto, contenidoAlto+padAlto)
+	n.medAncho = medidaConPiso(n.declAncho, n.minAncho, espAncho, contenidoAncho+padAncho)
+	n.medAlto = medidaConPiso(n.declAlto, n.minAlto, espAlto, contenidoAlto+padAlto)
 	// Segunda pasada: un match_parent se remide contra el tamaño ya decidido del contenedor, como
 	// hace LinearLayout tras onMeasure. Sin ella las filas de un panel wrap_content conservarían su
 	// ancho de contenido y dejarían un hueco a la derecha en vez de llenar el panel.
@@ -4075,8 +4105,8 @@ func (n *nodoVista) medirApilado(espAncho, espAlto espec) {
 			maxAlto = h.medAlto + h.margen.vertical()
 		}
 	}
-	n.medAncho = tamanoPropio(n.declAncho, espAncho, maxAncho+padAncho)
-	n.medAlto = tamanoPropio(n.declAlto, espAlto, maxAlto+padAlto)
+	n.medAncho = medidaConPiso(n.declAncho, n.minAncho, espAncho, maxAncho+padAncho)
+	n.medAlto = medidaConPiso(n.declAlto, n.minAlto, espAlto, maxAlto+padAlto)
 	for _, h := range n.Hijos {
 		if h.estaGone() || (h.declAncho != medidaMatch && h.declAlto != medidaMatch) {
 			continue

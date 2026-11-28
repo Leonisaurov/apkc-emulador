@@ -261,6 +261,62 @@ func TestElPreviewRespetaVisibilidadTextoColorEImagen(t *testing.T) {
 	}
 }
 
+// TestElJSONDelPreviewAplicaElPisoDeLosMinimos: el JSON que consume la pestaña debe traer el rect
+// ensanchado solo en los nodos que declaran el mínimo. Se prueban las dos formas de Res_value que
+// escribe el repo: TYPE_DIMENSION de aapt2 (0x0000c801 = 200dp) y la cadena "200dp" del enlazador en
+// Go, medida esta última con `aapt2 dump xmltree` sobre un APK construido con --linker go.
+func TestElJSONDelPreviewAplicaElPisoDeLosMinimos(t *testing.T) {
+	doc := documentoAXML{
+		ns:   []declaracionNS{{prefijo: "android", uri: uriAndroid, linea: 2}},
+		utf8: true,
+		raiz: &elementoEscribir{
+			nombre: "LinearLayout",
+			linea:  2,
+			attrs: []atributoEscribir{
+				{ns: "android", nombre: "orientation", id: idAttrOrientation, tipo: tipoEnteroDec, datos: 1},
+				{ns: "android", nombre: "layout_width", id: idAttrLayoutWidth, tipo: tipoEnteroDec, datos: 0xffffffff},
+				{ns: "android", nombre: "layout_height", id: idAttrLayoutHeight, tipo: tipoEnteroDec, datos: 0xffffffff},
+			},
+			hijos: []*elementoEscribir{
+				hojaEnvolvente(),
+				hojaEnvolvente(atributoDim("minWidth", idAttrMinWidth, tipoDimension, 0x0000c801, "")),
+				hojaEnvolvente(atributoDim("minWidth", idAttrMinWidth, tipoCadena, 0, "200dp")),
+			},
+		},
+	}
+	m, err := modeloVistaDeAPK(apkConLayout(t, doc), "")
+	if err != nil {
+		t.Fatalf("el apk con los mínimos no se deja leer: %v", err)
+	}
+	salida, err := json.Marshal(m)
+	if err != nil {
+		t.Fatalf("el modelo no se serializa: %v", err)
+	}
+	var docJSON map[string]any
+	if err := json.Unmarshal(salida, &docJSON); err != nil {
+		t.Fatalf("el JSON del modelo no se relee: %v", err)
+	}
+	hijos := docJSON["raiz"].(map[string]any)["hijos"].([]any)
+	for i, querido := range []map[string]any{
+		{"x": float64(0), "y": float64(0), "ancho": float64(32), "alto": float64(24)},
+		{"x": float64(0), "y": float64(24), "ancho": float64(200), "alto": float64(24)},
+		{"x": float64(0), "y": float64(48), "ancho": float64(200), "alto": float64(24)},
+	} {
+		rect := hijos[i].(map[string]any)["rect"].(map[string]any)
+		for clave, valor := range querido {
+			if rect[clave] != valor {
+				t.Errorf("el hijo %d trae rect[%s]=%v: se esperaba %v (rect %v)", i, clave, rect[clave], valor, rect)
+			}
+		}
+	}
+	// El mínimo es estado interno de medida: no se publica, así que los cinco APK de control siguen
+	// serializando exactamente el mismo JSON que antes del cambio.
+	if strings.Contains(string(salida), "minAncho") || strings.Contains(string(salida), "minWidth") ||
+		strings.Contains(string(salida), "minAlto") || strings.Contains(string(salida), "minHeight") {
+		t.Errorf("el JSON publica el mínimo como campo nuevo: %s", salida)
+	}
+}
+
 // TestElColorRGB8DeAapt2SeLeeComoColor cierra la condición H4 del crítico de E4: aapt2 escribe
 // TYPE_INT_COLOR_RGB8 (0x1d) para un `#rrggbb` de res/values/colors.xml, no ARGB8 (0x1c).
 // Medido con `aapt2 dump resources` sobre un proyecto con `<color name="probe">#336699</color>`.
