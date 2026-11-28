@@ -14,7 +14,7 @@ package main
 //     de LinearLayout (orientación, gravity, layout_gravity, layout_weight, padding y márgenes) y el
 //     apilado de FrameLayout, con el tamaño del texto estimado (el dinámico si lo hay) y escalado por
 //     su `textSize`. La Fase E4 añade visibilidad (`gone` no ocupa), color de texto y de fondo,
-//     estilos propios de la tabla, `ImageView` con un PNG del apk decodificado en Go y `gravity` fino;
+//     estilos propios de la tabla, `ImageView` con un PNG o JPEG del apk decodificado en Go y `gravity` fino;
 //     RelativeLayout con reglas, líneas de texto partidas y el tema del sistema siguen fuera.
 //   - Un dex cuya ejecución se sale de sus propios bytes (un payload de switch que no cabe, un
 //     registro fuera del marco) no se ejecuta a medias: el comando lo rechaza con error y código 2.
@@ -31,8 +31,11 @@ import (
 	"archive/zip"
 	"bytes"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
+	"image"
+	"image/jpeg"
 	"image/png"
 	"io"
 	"math"
@@ -132,7 +135,7 @@ const (
 	idAtributoBarraApp = 0x7f010003 // topbarbg
 )
 
-// pixelesDeImagenMaximos es la rejilla máxima que se vuelca de un PNG. Una imagen mayor NO se
+// pixelesDeImagenMaximos es la rejilla máxima que se vuelca de un bitmap. Una imagen mayor NO se
 // recorta: se muestrea a esa rejilla conservando el dibujo completo. Recortar las primeras filas
 // dejaba solo una franja del drawable y el pintor veía rayas donde el aparato pinta una carpeta.
 // El tamaño intrínseco declarado se conserva siempre para que la densidad fije su medida en dp.
@@ -174,9 +177,9 @@ type ladosVista struct {
 func (l ladosVista) horizontal() int { return l.Izq + l.Der }
 func (l ladosVista) vertical() int   { return l.Arr + l.Aba }
 
-// imagenVista es lo que el pintor necesita de un `ImageView`: el tamaño intrínseco del PNG y sus
-// píxeles como `#rrggbbaa`. Se decodifica en Go con image/png (biblioteca estándar, sin dependencias)
-// para que la pestaña no tenga que entender el PNG ni pedir nada fuera del origen.
+// imagenVista es lo que el pintor necesita de un `ImageView`: el tamaño intrínseco del bitmap y sus
+// píxeles como `#rrggbbaa`. Se decodifica en Go con image/png y image/jpeg (biblioteca estándar, sin
+// dependencias) para que la pestaña no tenga que entender el formato ni pedir nada fuera del origen.
 type imagenVista struct {
 	Ancho     int      `json:"ancho"`
 	Alto      int      `json:"alto"`
@@ -268,7 +271,7 @@ type nodoVista struct {
 	// que el modelo tiene el zip y la tabla a mano. No se resuelve aquí: el pool de cadenas del
 	// layout incluido es distinto del del layout que lo llama.
 	incluyeID   uint32
-	imagenAncho int // el tamaño intrínseco del PNG ya en dp
+	imagenAncho int // el tamaño intrínseco del bitmap ya en dp
 	imagenAlto  int
 	fondoRef    uint32 // el id de `android:background` si es una referencia, o 0
 	// regDerecha, regIzquierda, regAbajo y regArriba son las cuatro reglas que atan esta vista a un
@@ -1410,10 +1413,10 @@ func modeloVistaDeAPKConOpciones(datos []byte, o opcionesPreview) (*modeloVista,
 	// Los `<include>` se pliegan antes de medir: el modelo y el contador de nodos deben ver la
 	// jerarquía real del APK, no un hueco con el nombre de la etiqueta.
 	raiz = expandeIncludes(raiz, zr, tabla, map[uint32]bool{})
-	// los drawables que la app puso en código se anotan antes de decodificar: el tamaño del PNG es
+	// los drawables que la app puso en código se anotan antes de decodificar: el tamaño del bitmap es
 	// el contenido del ImageView y tiene que estar listo para medir
 	anotaRecursos(raiz, modelo.Ejecucion)
-	// las imágenes se decodifican antes de medir: el tamaño del PNG es el contenido del ImageView
+	// las imágenes se decodifican antes de medir: el tamaño del bitmap es el contenido del ImageView
 	cargaImagenes(raiz, zr, tabla)
 	coloca(raiz, 0, 0, dpPantallaAncho, dpPantallaAlto)
 	anotaTextoDinamico(raiz, modelo.Ejecucion)
@@ -3332,7 +3335,7 @@ func bitsDeGravityDeTexto(s string) (int32, bool) {
 	return bits, encontrado
 }
 
-// cargaImagenes decodifica el PNG de cada `android:src`/`@drawable/x`. Se llama antes de medir: el
+// cargaImagenes decodifica el PNG o JPEG de cada `android:src`/`@drawable/x`. Se llama antes de medir: el
 // tamaño intrínseco de la imagen es el contenido de un ImageView con wrap_content.
 func cargaImagenes(n *nodoVista, zr *zip.Reader, tabla *tablaRecursos) {
 	if n == nil {
@@ -3365,9 +3368,42 @@ func cargaImagenes(n *nodoVista, zr *zip.Reader, tabla *tablaRecursos) {
 	}
 }
 
-// imagenDeRecurso resuelve el id de un `@drawable/x`, lee sus bytes del zip y decodifica el PNG con
-// image/png. Devuelve también el tamaño en dp con la densidad del modelo (160 dpi), que es el que
-// ocupa un ImageView sin medidas declaradas.
+// firmasImagen son los bytes con los que se reconoce el formato del drawable. Se mira el contenido,
+// no la extensión de la ruta: un APK ofuscado puede publicar un JPEG bajo otro nombre.
+var (
+	firmaPNG  = []byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'}
+	firmaJPEG = []byte{0xff, 0xd8, 0xff}
+	firmaRIFF = []byte("RIFF")
+)
+
+// decodificaDrawable elige el decodificador según los bytes mágicos del fichero. PNG y JPEG salen de
+// la biblioteca estándar, sin red ni procesos. WebP se nombra aparte como frontera explícita: aquí
+// no hay decodificador que no venga de fuera y no se inventa uno; se devuelve la nota y el modelo
+// sale sin nodo `imagen`, sin fingir que sabemos leer ese formato.
+func decodificaDrawable(datos []byte) (image.Image, error) {
+	switch {
+	case bytes.HasPrefix(datos, firmaPNG):
+		img, err := png.Decode(bytes.NewReader(datos))
+		if err != nil {
+			return nil, fmt.Errorf("PNG ilegible: %w", err)
+		}
+		return img, nil
+	case bytes.HasPrefix(datos, firmaJPEG):
+		img, err := jpeg.Decode(bytes.NewReader(datos))
+		if err != nil {
+			return nil, fmt.Errorf("JPEG ilegible: %w", err)
+		}
+		return img, nil
+	case bytes.HasPrefix(datos, firmaRIFF) && len(datos) >= 12 && string(datos[8:12]) == "WEBP":
+		return nil, errors.New("WebP sin decodificador local: el modelo no publica imagen")
+	default:
+		return nil, errors.New("formato de imagen desconocido")
+	}
+}
+
+// imagenDeRecurso resuelve el id de un `@drawable/x`, lee sus bytes del zip y decodifica el PNG o el
+// JPEG que haya dentro con la biblioteca estándar. Devuelve también el tamaño en dp con la densidad
+// del modelo (160 dpi), que es el que ocupa un ImageView sin medidas declaradas.
 func imagenDeRecurso(zr *zip.Reader, tabla *tablaRecursos, id uint32) (*imagenVista, int, int) {
 	if tabla == nil {
 		return nil, 0, 0
@@ -3387,7 +3423,7 @@ func imagenDeRecurso(zr *zip.Reader, tabla *tablaRecursos, id uint32) (*imagenVi
 	if err != nil {
 		return nil, 0, 0
 	}
-	decodificada, err := png.Decode(bytes.NewReader(datos))
+	decodificada, err := decodificaDrawable(datos)
 	if err != nil {
 		return nil, 0, 0
 	}
@@ -3554,7 +3590,7 @@ func bloquePorDensidad(tabla *tablaRecursos, tipo byte, dpi int) *bloqueTipo {
 
 // entradaDeIdPorDensidad resuelve un id de drawable/mipmap contra el bloque que corresponde a la
 // densidad del modelo, en vez de quedarse con el primero que devuelve la tabla. Un mismo id existe
-// en varios bloques y el que elija decide qué PNG se decodifica y a qué tamaño se escala.
+// en varios bloques y el que elija decide qué bitmap se decodifica y a qué tamaño se escala.
 func entradaDeIdPorDensidad(tabla *tablaRecursos, id uint32, dpi int) (bloqueTipo, entradaRecurso, bool) {
 	if tabla == nil || id>>24 != tabla.idPaquete&0xff {
 		return bloqueTipo{}, entradaRecurso{}, false
@@ -3885,7 +3921,7 @@ func medidaConPiso(decl, min int, esp espec, contenido int) int {
 }
 
 // contenidoHoja estima lo que mide una view sin hijos: el ancho por el texto que se va a ver y el
-// alto por su tipo, escalados por el `android:textSize` si lo declara. Un ImageView con PNG mide lo
+// alto por su tipo, escalados por el `android:textSize` si lo declara. Un ImageView con bitmap mide lo
 // que mide la imagen (ya en dp con la densidad del modelo). Es la parte declarada como aproximada.
 func contenidoHoja(n *nodoVista) (int, int) {
 	if n.imagenAncho > 0 && n.imagenAlto > 0 {

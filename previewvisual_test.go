@@ -7,7 +7,7 @@ package main
 //   - un TextView con `textSize` de 24 sp escala su alto y el ancho de cada carácter;
 //   - `textColor` por `@color/x` de la tabla y `textStyle`/`background` por un `style="@style/x"`;
 //   - un `background="#rrggbb"` escrito en el layout;
-//   - un ImageView con un PNG propio del apk, con sus píxeles decodificados en Go;
+//   - un ImageView con un PNG o JPEG propio del apk, con sus píxeles decodificados en Go;
 //   - `layout_gravity="end"` coloca en el borde derecho.
 //
 // La geometría no tiene oráculo de aparato en esta máquina: lo que se fija es la cuenta declarada
@@ -19,9 +19,12 @@ import (
 	"encoding/json"
 	"image"
 	"image/color"
+	"image/jpeg"
 	"image/png"
+	"math"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -674,5 +677,230 @@ func TestFidelidadIconosNewPipe(t *testing.T) {
 	compruebaIconoReal(t, m, "0x7f100000", "mipmap/ic_launcher")
 	if len(m.Ejecucion.Recursos) != 0 {
 		t.Errorf("NewPipe publicó drawables que no pidió: %+v", m.Ejecucion.Recursos)
+	}
+}
+
+// imagenDeCuatroColores dibuja un bitmap cuadrado con cuatro cuadrantes: rojo arriba a la
+// izquierda, verde arriba a la derecha, azul abajo a la izquierda y blanco abajo a la derecha.
+// Las cuatro esquinas distinguen una imagen muestreada por completo de un recorte de esquina.
+func imagenDeCuatroColores(lado int) *image.RGBA {
+	img := image.NewRGBA(image.Rect(0, 0, lado, lado))
+	mitad := lado / 2
+	for y := 0; y < lado; y++ {
+		for x := 0; x < lado; x++ {
+			switch {
+			case x < mitad && y < mitad:
+				img.Set(x, y, color.RGBA{R: 0xff, A: 0xff})
+			case x >= mitad && y < mitad:
+				img.Set(x, y, color.RGBA{G: 0xff, A: 0xff})
+			case x < mitad && y >= mitad:
+				img.Set(x, y, color.RGBA{B: 0xff, A: 0xff})
+			default:
+				img.Set(x, y, color.RGBA{R: 0xff, G: 0xff, B: 0xff, A: 0xff})
+			}
+		}
+	}
+	return img
+}
+
+// jpegDeImagen y pngDeImagen codifican el mismo bitmap en los dos formatos que el emulador lee.
+func jpegDeImagen(t *testing.T, img image.Image) []byte {
+	t.Helper()
+	buf := &bytes.Buffer{}
+	if err := jpeg.Encode(buf, img, &jpeg.Options{Quality: 100}); err != nil {
+		t.Fatalf("el JPEG de prueba: %v", err)
+	}
+	return buf.Bytes()
+}
+
+func pngDeImagen(t *testing.T, img image.Image) []byte {
+	t.Helper()
+	buf := &bytes.Buffer{}
+	if err := png.Encode(buf, img); err != nil {
+		t.Fatalf("el PNG de prueba: %v", err)
+	}
+	return buf.Bytes()
+}
+
+// apkConDrawableDePrueba reusa el layout y la tabla de la fidelidad visual con un solo drawable,
+// cuyo nombre y bytes se eligen en cada caso. El nombre se cambia en la tabla, no solo en el zip,
+// porque es la tabla la que resuelve la ruta del recurso.
+func apkConDrawableDePrueba(t *testing.T, nombre string, datos []byte) []byte {
+	t.Helper()
+	manifiesto, err := escribeAXML(manifiestoDelStudio())
+	if err != nil {
+		t.Fatalf("el manifiesto: %v", err)
+	}
+	layout, err := escribeAXML(layoutVisual())
+	if err != nil {
+		t.Fatalf("el layout: %v", err)
+	}
+	tabla := tablaVisual()
+	tabla.global = append([]string(nil), tabla.global...)
+	tabla.global[1] = "res/drawable/" + nombre
+	arsc, err := escribeTablaRecursos(tabla)
+	if err != nil {
+		t.Fatalf("la tabla: %v", err)
+	}
+	return zipDeEntradas(t, map[string][]byte{
+		"AndroidManifest.xml":    manifiesto,
+		"resources.arsc":         arsc,
+		"res/layout/main.xml":    layout,
+		"res/drawable/" + nombre: datos,
+	})
+}
+
+// imagenDelJSONDePrueba pasa el apk por el preview y devuelve el nodo `imagen` del ImageView del
+// layout de la fidelidad visual. Es el JSON que consume la pestaña, no el struct de Go.
+func imagenDelJSONDePrueba(t *testing.T, apk []byte) (map[string]any, bool) {
+	t.Helper()
+	m, err := modeloVistaDeAPK(apk, "")
+	if err != nil {
+		t.Fatalf("el apk de la prueba no se deja leer: %v", err)
+	}
+	salida, err := json.Marshal(m)
+	if err != nil {
+		t.Fatalf("el modelo no se serializa: %v", err)
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(salida, &doc); err != nil {
+		t.Fatalf("el JSON del modelo no se relee: %v", err)
+	}
+	hijos := doc["raiz"].(map[string]any)["hijos"].([]any)
+	imageView := hijos[2].(map[string]any)
+	if imageView["tipo"] != "ImageView" {
+		t.Fatalf("el tercer hijo no es el ImageView: %v", imageView["tipo"])
+	}
+	img, hay := imageView["imagen"].(map[string]any)
+	return img, hay
+}
+
+// canalesDePixel lee `#rrggbbaa` como cuatro bytes.
+func canalesDePixel(t *testing.T, pixel string) [4]uint32 {
+	t.Helper()
+	if len(pixel) != 9 || pixel[0] != '#' {
+		t.Fatalf("el píxel no tiene forma de #rrggbbaa: %q", pixel)
+	}
+	var salida [4]uint32
+	for i := 0; i < 4; i++ {
+		v, err := strconv.ParseUint(pixel[1+2*i:3+2*i], 16, 8)
+		if err != nil {
+			t.Fatalf("el píxel %q no se lee: %v", pixel, err)
+		}
+		salida[i] = uint32(v)
+	}
+	return salida
+}
+
+// colorCercano tolera el error de cuantización del JPEG, que no es byte a byte como el PNG.
+func colorCercano(t *testing.T, etiqueta, pixel string, esperado [4]uint32, tolerancia uint32) {
+	t.Helper()
+	obtenido := canalesDePixel(t, pixel)
+	for i := range esperado {
+		if obtenido[i] > esperado[i]+tolerancia || esperado[i] > obtenido[i]+tolerancia {
+			t.Errorf("%s: el canal %d vale %d y se esperaba %d con tolerancia %d en %q",
+				etiqueta, i, obtenido[i], esperado[i], tolerancia, pixel)
+		}
+	}
+}
+
+// TestElPreviewDecodificaJPEGYWebP comprueba que el formato se decide por los bytes del drawable:
+// PNG y JPEG publican `imagen` con su tamaño intrínseco y sus píxeles, el JPEG aunque se llame .png;
+// WebP no publica imagen y deja una nota que nombra la frontera. También falsifica el reescalado a
+// 64x64 de la rejilla con una imagen de 302x302: las cuatro esquinas siguen siendo las del bitmap.
+func TestElPreviewDecodificaJPEGYWebP(t *testing.T) {
+	chico := imagenDeCuatroColores(2)
+	jpgChico := jpegDeImagen(t, chico)
+	// Un contenedor WebP mínimo: basta para que se reconozca la firma sin inventar un decodificador.
+	webp := append(append([]byte("RIFF\x00\x00\x00\x00WEBP"), 'V', 'P', '8', ' '), make([]byte, 8)...)
+
+	casos := []struct {
+		etiqueta   string
+		archivo    string
+		datos      []byte
+		conImagen  bool
+		colores    bool
+		tolerancia uint32
+	}{
+		{"png", "foto.png", pngDeImagen(t, chico), true, true, 0},
+		// El JPEG de 2x2 se cuantiza en un solo bloque de croma: los cuatro colores se vuelven grises.
+		// Su color se comprueba en la imagen grande; aquí basta con que decode con sus cuatro píxeles.
+		{"jpg", "foto.jpg", jpgChico, true, false, 0},
+		{"jpg con nombre de png", "foto.png", jpgChico, true, false, 0},
+		{"webp", "foto.webp", webp, false, false, 0},
+	}
+	for _, caso := range casos {
+		t.Run(caso.etiqueta, func(t *testing.T) {
+			img, hay := imagenDelJSONDePrueba(t, apkConDrawableDePrueba(t, caso.archivo, caso.datos))
+			if hay != caso.conImagen {
+				t.Fatalf("¿imagen en el JSON? %t: se esperaba %t; nodo=%v", hay, caso.conImagen, img)
+			}
+			if !hay {
+				return
+			}
+			if img["ancho"].(float64) != 2 || img["alto"].(float64) != 2 {
+				t.Errorf("el bitmap mide %vx%v y son 2x2", img["ancho"], img["alto"])
+			}
+			pixeles, ok := img["pixeles"].([]any)
+			if !ok || len(pixeles) != 4 {
+				t.Fatalf("los píxeles son %v: se esperaban cuatro", img["pixeles"])
+			}
+			if caso.colores {
+				colorCercano(t, "rojo", pixeles[0].(string), [4]uint32{0xff, 0, 0, 0xff}, caso.tolerancia)
+				colorCercano(t, "verde", pixeles[1].(string), [4]uint32{0, 0xff, 0, 0xff}, caso.tolerancia)
+				colorCercano(t, "azul", pixeles[2].(string), [4]uint32{0, 0, 0xff, 0xff}, caso.tolerancia)
+				colorCercano(t, "blanco", pixeles[3].(string), [4]uint32{0xff, 0xff, 0xff, 0xff}, caso.tolerancia)
+			} else {
+				for i, pixel := range pixeles {
+					if canalesDePixel(t, pixel.(string))[3] != 0xff {
+						t.Errorf("el píxel %d del JPEG salió sin alfa opaco: %v", i, pixel)
+					}
+				}
+			}
+		})
+	}
+
+	_, nota := decodificaDrawable(webp)
+	if nota == nil || !strings.Contains(nota.Error(), "WebP") {
+		t.Errorf("la nota de la frontera WebP dice %v: debe nombrar WebP", nota)
+	} else {
+		t.Logf("frontera WebP: %s", nota)
+	}
+
+	grande := imagenDeCuatroColores(302)
+	for _, caso := range []struct {
+		etiqueta   string
+		archivo    string
+		datos      []byte
+		tolerancia uint32
+	}{
+		{"reescalado png", "foto.png", pngDeImagen(t, grande), 0},
+		{"reescalado jpg", "foto.jpg", jpegDeImagen(t, grande), 32},
+	} {
+		t.Run(caso.etiqueta, func(t *testing.T) {
+			img, hay := imagenDelJSONDePrueba(t, apkConDrawableDePrueba(t, caso.archivo, caso.datos))
+			if !hay {
+				t.Fatal("el JSON no trae imagen")
+			}
+			if img["ancho"].(float64) != 302 || img["alto"].(float64) != 302 {
+				t.Errorf("el tamaño intrínseco se perdió: %vx%v", img["ancho"], img["alto"])
+			}
+			pixeles, ok := img["pixeles"].([]any)
+			if !ok {
+				t.Fatalf("los píxeles son %v", img["pixeles"])
+			}
+			if len(pixeles) > pixelesDeImagenMaximos || len(pixeles) < 3000 {
+				t.Fatalf("la rejilla tiene %d píxeles: debe caber en %d sin recortar",
+					len(pixeles), pixelesDeImagenMaximos)
+			}
+			lado := int(math.Round(math.Sqrt(float64(len(pixeles)))))
+			if lado*lado != len(pixeles) || lado > 64 {
+				t.Fatalf("la rejilla no es cuadrada o excede 64: %d píxeles, lado %d", len(pixeles), lado)
+			}
+			colorCercano(t, "esquina superior izquierda", pixeles[0].(string), [4]uint32{0xff, 0, 0, 0xff}, caso.tolerancia)
+			colorCercano(t, "esquina superior derecha", pixeles[lado-1].(string), [4]uint32{0, 0xff, 0, 0xff}, caso.tolerancia)
+			colorCercano(t, "esquina inferior izquierda", pixeles[(lado-1)*lado].(string), [4]uint32{0, 0, 0xff, 0xff}, caso.tolerancia)
+			colorCercano(t, "esquina inferior derecha", pixeles[len(pixeles)-1].(string), [4]uint32{0xff, 0xff, 0xff, 0xff}, caso.tolerancia)
+		})
 	}
 }
