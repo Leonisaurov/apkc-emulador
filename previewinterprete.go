@@ -297,7 +297,10 @@ type resultadoEjecucion struct {
 	// PeticionesRed son las intenciones de red que la app registró. Sin ninguna llamada de red el
 	// campo se omite, para no añadir ruido a los JSON que el banco ya compara.
 	PeticionesRed []intencionRedWisp `json:"peticiones_red,omitempty"`
-	Error         string             `json:"error,omitempty"`
+	// SolicitudesPermisos es el disparador no lossy para la página: qué pidió la app y con qué
+	// resultados se entregó. Se publica donde se emite el aviso, sin parsear su texto.
+	SolicitudesPermisos []solicitudPermisoVista `json:"solicitudesPermisos,omitempty"`
+	Error               string                  `json:"error,omitempty"`
 	// Pantallas es el recorrido de actividades que la ejecución abrió, en orden, con la actual al
 	// final: es la prueba de que `startActivity` y `finish()` movieron la app de pantalla.
 	Pantallas []string `json:"pantallas,omitempty"`
@@ -2627,6 +2630,7 @@ func ejecutaOnCreateConEventosConRom(dxs []*dexFile, tabla *tablaRecursos, activ
 			res.Pistas = m.pistasDeVista()
 			res.Recursos = m.recursosDeVista()
 			res.Ciclo = m.ciclo
+			res.SolicitudesPermisos = solicitudesPermisosPublicadas(m)
 			res.maquina = m
 			return res, m.layoutID, nil
 		}
@@ -2895,6 +2899,9 @@ func ejecutaOnCreateConEventosConRom(dxs []*dexFile, tabla *tablaRecursos, activ
 				res.PeticionesRed = append(res.PeticionesRed, p)
 			}
 		}
+		// la petición se registró al emitir el aviso; aquí se publica tal cual, con la entrega ya
+		// resuelta por el callback síncrono, para que la página no tenga que leer el texto.
+		res.SolicitudesPermisos = append(res.SolicitudesPermisos, solicitudesPermisosPublicadas(x)...)
 	}
 	res.Reloj = m.ahora()
 	res.Ciclo = ciclo
@@ -8937,6 +8944,9 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 				m.avisa("permisos-consentimiento: la petición se resolvió como si el usuario aceptara "+
 					"lo que la ROM ya concedía; antes de pedirlos, checkSelfPermission los vio denegados")
 			}
+			// El mismo punto que emite el aviso registra el dato estructurado. El aviso sigue saliendo
+			// por compatibilidad; `solicitudesPermisosPublicadas` copia este rastro al modelo al cerrar
+			// la ejecución, ya con `entregada` resuelta por la llamada síncrona de abajo.
 			copia := append([]string(nil), pedidos...)
 			copiaResultados := append([]int32(nil), resultados...)
 			m.peticionesPermisos = append(m.peticionesPermisos, peticionPermisosGuardada{

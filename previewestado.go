@@ -167,6 +167,37 @@ type oyenteItemEstado struct {
 	Vista  int `json:"vista"`
 }
 
+// solicitudPermisoVista es el rastro público de un `requestPermissions`. La página lo usa como
+// disparador estructurado: sabe qué pidió la app y con qué resultado se entregó, sin tener que leer
+// el texto del aviso. El callback es síncrono, así que el registro nace con la entrega ya resuelta:
+// nunca se publica un estado «pendiente» que la interfaz tendría que adivinar.
+type solicitudPermisoVista struct {
+	Paquete    string   `json:"paquete"`
+	Permisos   []string `json:"permisos"`
+	Resultados []int32  `json:"resultados"`
+	Entregada  bool     `json:"entregada"`
+}
+
+// solicitudesPermisosPublicadas convierte el rastro interno de peticiones en el campo público del
+// modelo. Cada petición ya se anotó en el mismo punto en que se emitió el aviso `permisos-peticion`;
+// aquí solo se copia al resultado con el paquete de la app y el estado real de la entrega.
+func solicitudesPermisosPublicadas(m *maquinaDalvik) []solicitudPermisoVista {
+	if m == nil || len(m.peticionesPermisos) == 0 {
+		return nil
+	}
+	paquete := paqueteDeLaApp(m)
+	salida := make([]solicitudPermisoVista, 0, len(m.peticionesPermisos))
+	for _, p := range m.peticionesPermisos {
+		salida = append(salida, solicitudPermisoVista{
+			Paquete:    paquete,
+			Permisos:   append([]string(nil), p.permisos...),
+			Resultados: append([]int32(nil), p.resultados...),
+			Entregada:  p.entregada,
+		})
+	}
+	return salida
+}
+
 // maquinaEstado es la parte del estado que no vive en los objetos. Los campos que son punteros
 // compartidos (`reloj`, `registro`, `almacen`) se guardan por valor: la instantánea es una sesión
 // nueva, no una resurrección de la anterior, y lo que importa es el estado lógico que transportan.

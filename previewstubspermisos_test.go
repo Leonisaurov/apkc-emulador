@@ -12,6 +12,8 @@ package main
 // falsificación apaga los stubs y exige que el aviso aparezca por la vía real de `invoca`.
 
 import (
+	"encoding/json"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -317,6 +319,70 @@ func TestPermisosYBluetooth(t *testing.T) {
 			got, concedidaVista.Ejecucion.Avisos)
 	}
 	sinAvisoDeStub(t, concedidaVista)
+}
+
+// TestSolicitudesPermisos comprueba el disparador estructurado de `ejecucion`: la petición se publica
+// con el paquete, los permisos y los resultados ya entregados, sin leer el texto del aviso.
+// El oráculo es el contenido del JSON, no una transición de estado: la entrega del callback es
+// síncrona, así que el registro nace con `entregada` en verdadero. El aviso sigue saliendo.
+func TestSolicitudesPermisos(t *testing.T) {
+	apk := apkConFuentes(t, fuenteJava{nombre: "Casos.java", contenido: fuentePermisosBluetooth})
+	casos := []struct {
+		nombre     string
+		permisos   []string
+		resultados []int32
+	}{
+		{"denegada", nil, []int32{-1, -1}},
+		{"concedida", []string{permisoConectar, permisoEscanear}, []int32{0, 0}},
+	}
+	for _, caso := range casos {
+		t.Run(caso.nombre, func(t *testing.T) {
+			modelo, err := modeloVistaDeAPKConOpciones(apk, opcionesPreview{permisos: caso.permisos})
+			if err != nil {
+				t.Fatalf("la APK no se ejecuta: %v", err)
+			}
+			if modelo.Ejecucion == nil {
+				t.Fatal("el modelo no trae ejecución")
+			}
+			quiere := solicitudPermisoVista{
+				Paquete:    "com.hola.reloj",
+				Permisos:   []string{permisoConectar, permisoEscanear},
+				Resultados: caso.resultados,
+				Entregada:  true,
+			}
+			if len(modelo.Ejecucion.SolicitudesPermisos) != 1 {
+				t.Fatalf("el campo trae %d peticiones y se esperaba 1: %+v",
+					len(modelo.Ejecucion.SolicitudesPermisos), modelo.Ejecucion.SolicitudesPermisos)
+			}
+			if got := modelo.Ejecucion.SolicitudesPermisos[0]; !reflect.DeepEqual(got, quiere) {
+				t.Errorf("el campo estructurado es %+v y se esperaba %+v", got, quiere)
+			}
+
+			// El JSON publicado trae el mismo contenido bajo `ejecucion.solicitudesPermisos`.
+			bytes, err := json.Marshal(modelo)
+			if err != nil {
+				t.Fatalf("serializar el modelo: %v", err)
+			}
+			var documento struct {
+				Ejecucion struct {
+					SolicitudesPermisos []solicitudPermisoVista `json:"solicitudesPermisos"`
+					Avisos              []string                `json:"avisos"`
+				} `json:"ejecucion"`
+			}
+			if err := json.Unmarshal(bytes, &documento); err != nil {
+				t.Fatalf("leer el JSON publicado: %v", err)
+			}
+			if len(documento.Ejecucion.SolicitudesPermisos) != 1 ||
+				!reflect.DeepEqual(documento.Ejecucion.SolicitudesPermisos[0], quiere) {
+				t.Errorf("el JSON publicó %+v y se esperaba [%+v]",
+					documento.Ejecucion.SolicitudesPermisos, quiere)
+			}
+			if avisos := strings.Join(documento.Ejecucion.Avisos, "\n"); !strings.Contains(avisos,
+				"permisos-peticion") {
+				t.Errorf("el aviso de compatibilidad desapareció: %s", avisos)
+			}
+		})
+	}
 }
 
 // fuentePermisosConGuard replica el guard de `chatbt`: comprueba `checkSelfPermission` y solo pide
