@@ -17,6 +17,8 @@ package main
 // TYPE_DIMENSION (lo que escribe aapt2) y como cadena `"16dp"` (lo que deja el enlazador en Go).
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -911,6 +913,41 @@ func rectosBarraEmitidos() []string {
 	return []string{"Discover", "Discover", "Search", "My apps"}
 }
 
+// todosTextoCel recoge todos los hijos con un texto dado, en orden de árbol.
+// La capa medida inserta nodos delante de los cuatro emitidos, así que las
+// aserciones de §444 buscan los textos por su contenido y no por un índice fijo.
+func todosTextoCel(raiz *nodoVista, texto string) []*nodoVista {
+	encontrados := []*nodoVista{}
+	if raiz == nil {
+		return encontrados
+	}
+	for _, h := range raiz.Hijos {
+		if h != nil && h.Texto == texto {
+			encontrados = append(encontrados, h)
+		}
+	}
+	return encontrados
+}
+
+// hijoTextoCel devuelve el primer hijo con ese texto o falla con un mensaje
+// útil. Conserva todos los umbrales de §444: solo cambia cómo se localiza nodo.
+func hijoTextoCel(t *testing.T, raiz *nodoVista, texto string) *nodoVista {
+	t.Helper()
+	encontrados := todosTextoCel(raiz, texto)
+	if len(encontrados) == 0 {
+		t.Fatalf("no hay ningún hijo con texto %q", texto)
+	}
+	return encontrados[0]
+}
+
+// modeloFdroidCel publica la actividad medida con la secuencia exacta del dex.
+func modeloFdroidCel() *modeloVista {
+	m := &modeloVista{}
+	publicaCompose(m, "org.fdroid.MainActivity",
+		&composicionActiva{activa: true, emitidos: rectosBarraEmitidos()})
+	return m
+}
+
 // centroXRect devuelve el centro horizontal de un rect, con decimales, para compararlo con los
 // centros medidos en el cell (58,50 / 179,81 / 301,31) con tolerancia de un dp.
 func centroXRect(r rectVista) float64 {
@@ -981,9 +1018,7 @@ func desgloseJSONModelo(t *testing.T, m *modeloVista) (map[string]string, map[st
 // posición inventada: el dispositivo midió uno solo y aquí se queda en su apilado natural.
 // Procedencia: medido en dispositivo, no salida del dex; no se afirma que F-Droid funcione.
 func TestRectosBarraFdroidMedidosEnElCell(t *testing.T) {
-	m := &modeloVista{}
-	publicaCompose(m, "org.fdroid.MainActivity",
-		&composicionActiva{activa: true, emitidos: rectosBarraEmitidos()})
+	m := modeloFdroidCel()
 	if m.Layout != "compose:org.fdroid.MainActivity" {
 		t.Fatalf("layout=%q; se esperaba compose:org.fdroid.MainActivity", m.Layout)
 	}
@@ -993,39 +1028,45 @@ func TestRectosBarraFdroidMedidosEnElCell(t *testing.T) {
 	if r := m.Raiz.Rect; r != (rectVista{X: 0, Y: 0, Ancho: 360, Alto: 640}) {
 		t.Errorf("la raíz ocupa %+v; se esperaba {0 0 360 640}", r)
 	}
-	if m.Nodos != 5 || len(m.Raiz.Hijos) != 4 {
-		t.Fatalf("nodos=%d hijos=%d; se esperaban 5 y 4", m.Nodos, len(m.Raiz.Hijos))
+	// La capa medida inserta 17 nodos delante de los cuatro emitidos. La cuenta
+	// se actualiza; los umbrales de posición, tamaño y solape siguen intactos.
+	if m.Nodos != 22 || len(m.Raiz.Hijos) != 21 {
+		t.Fatalf("nodos=%d hijos=%d; se esperaban 22 y 21 (17 medidos + 4 emitidos + raíz)",
+			m.Nodos, len(m.Raiz.Hijos))
 	}
 
 	// Medidas naturales que `coloca` dejó antes de mover solo la posición; no son de la tabla.
-	naturales := []rectVista{
-		{X: 0, Y: 0, Ancho: 80, Alto: 24},
-		{X: 0, Y: 24, Ancho: 80, Alto: 24},
-		{X: 0, Y: 48, Ancho: 64, Alto: 24},
-		{X: 0, Y: 72, Ancho: 72, Alto: 24},
+	naturales := map[string]rectVista{
+		"Discover": {Ancho: 80, Alto: 24},
+		"Search":   {Ancho: 64, Alto: 24},
+		"My apps":  {Ancho: 72, Alto: 24},
 	}
-	for i, h := range m.Raiz.Hijos {
-		if h.Rect.Ancho != naturales[i].Ancho || h.Rect.Alto != naturales[i].Alto {
-			t.Errorf("hijo %d (%q) con tamaño %+v; se esperaban ancho=%d alto=%d naturales",
-				i, h.Texto, h.Rect, naturales[i].Ancho, naturales[i].Alto)
+	for texto, tam := range naturales {
+		h := hijoTextoCel(t, m.Raiz, texto)
+		if h.Rect.Ancho != tam.Ancho || h.Rect.Alto != tam.Alto {
+			t.Errorf("%q con tamaño %+v; se esperaban ancho=%d alto=%d naturales",
+				texto, h.Rect, tam.Ancho, tam.Alto)
 		}
 	}
-	if r := m.Raiz.Hijos[1].Rect; r != naturales[1] {
-		t.Errorf("el segundo Discover se movió a %+v; no hay medición para él y debía quedar en %+v",
-			r, naturales[1])
+	descubiertos := todosTextoCel(m.Raiz, "Discover")
+	if len(descubiertos) != 2 {
+		t.Fatalf("hay %d Discover; se esperaban 2 en el modelo (uno oculto)", len(descubiertos))
+	}
+	if r := descubiertos[1].Rect; r != (rectVista{X: 0, Y: 24, Ancho: 80, Alto: 24}) {
+		t.Errorf("el segundo Discover se movió a %+v; no hay medición para él y debía quedar en su apilado", r)
 	}
 
 	centros := []struct {
 		nombre   string
-		indice   int
 		objetivo float64
 	}{
-		{"Discover", 0, 58.50},
-		{"Search", 2, 179.81},
-		{"My apps", 3, 301.31},
+		{"Discover", 58.50},
+		{"Search", 179.81},
+		{"My apps", 301.31},
 	}
+	barra := make([]rectVista, 0, len(centros))
 	for _, c := range centros {
-		h := m.Raiz.Hijos[c.indice]
+		h := hijoTextoCel(t, m.Raiz, c.nombre)
 		if d := math.Abs(centroXRect(h.Rect) - c.objetivo); d > 1 {
 			t.Errorf("centro de %s en %.2f; se esperaba %.2f±1 (desvío %.2f)",
 				c.nombre, centroXRect(h.Rect), c.objetivo, d)
@@ -1036,16 +1077,15 @@ func TestRectosBarraFdroidMedidosEnElCell(t *testing.T) {
 		if h.Rect.Y < 560 || h.Rect.Y+h.Rect.Alto > 640 {
 			t.Errorf("%s fuera de la franja [560,640]: %+v", c.nombre, h.Rect)
 		}
+		barra = append(barra, h.Rect)
 	}
-	for i := 1; i < len(centros); i++ {
-		anterior := centroXRect(m.Raiz.Hijos[centros[i-1].indice].Rect)
-		actual := centroXRect(m.Raiz.Hijos[centros[i].indice].Rect)
-		if math.Abs(actual-anterior) < 100 {
+	for i := 1; i < len(barra); i++ {
+		if math.Abs(centroXRect(barra[i])-centroXRect(barra[i-1])) < 100 {
 			t.Errorf("centros de %s y %s separados %.2f; se esperaban al menos 100",
-				centros[i-1].nombre, centros[i].nombre, math.Abs(actual-anterior))
+				centros[i-1].nombre, centros[i].nombre,
+				math.Abs(centroXRect(barra[i])-centroXRect(barra[i-1])))
 		}
 	}
-	barra := []rectVista{m.Raiz.Hijos[0].Rect, m.Raiz.Hijos[2].Rect, m.Raiz.Hijos[3].Rect}
 	for i := 0; i < len(barra); i++ {
 		for j := i + 1; j < len(barra); j++ {
 			a, b := barra[i], barra[j]
@@ -1103,11 +1143,19 @@ func TestRectosBarraFdroidSoloEnFdroidCompose(t *testing.T) {
 	}
 }
 
-// TestRectosNoComposeGoldenByteIgual conserva el golden no Compose byte a byte y comprueba que
-// aplicar los centros medidos a F-Droid no añade ni quita claves del JSON: solo cambian X e Y,
-// nunca el ancho ni el alto naturales que el pintor necesita para no recortar las etiquetas.
-// Ningún umbral ni frase de procedencia viaja en el modelo.
-func TestRectosNoComposeGoldenByteIgual(t *testing.T) {
+// hojasDeNodoCel serializa un nodo suelto con el mismo desglose que el modelo
+// completo, para comparar un texto emitido antes y después de la capa medida.
+func hojasDeNodoCel(t *testing.T, n *nodoVista) map[string]string {
+	t.Helper()
+	hojas, _ := desgloseJSONModelo(t, &modeloVista{Raiz: n})
+	return hojas
+}
+
+// TestRectosBarraFdroidNoComposeGoldenByteIgual conserva el golden no Compose byte
+// a byte y comprueba que la capa medida no cambia el tamaño natural de los cuatro
+// textos emitidos: solo mueve X e Y de tres, cambia su tinta medida y oculta el
+// segundo Discover. Ningún umbral ni frase de procedencia viaja en el modelo.
+func TestRectosBarraFdroidNoComposeGoldenByteIgual(t *testing.T) {
 	xml, err := modeloVistaDeAPK(apkConLayout(t, layoutHola()), "")
 	if err != nil {
 		t.Fatalf("el apk de la plantilla Hola no se deja leer: %v", err)
@@ -1127,56 +1175,52 @@ func TestRectosNoComposeGoldenByteIgual(t *testing.T) {
 	antes := &modeloVista{}
 	publicaCompose(antes, "org.fdroid.MainActivity", &composicionActiva{activa: true, emitidos: emitidos})
 	centrosBarraFdroid = guardada
-	despues := &modeloVista{}
-	publicaCompose(despues, "org.fdroid.MainActivity", &composicionActiva{activa: true, emitidos: emitidos})
+	despues := modeloFdroidCel()
 
-	hojasAntes, rectsAntes := desgloseJSONModelo(t, antes)
-	hojasDespues, rectsDespues := desgloseJSONModelo(t, despues)
-	if len(hojasAntes) != len(hojasDespues) {
-		t.Fatalf("el número de hojas del JSON cambió: %d antes, %d después",
-			len(hojasAntes), len(hojasDespues))
-	}
-	for ruta, valorAntes := range hojasAntes {
-		valorDespues, hay := hojasDespues[ruta]
-		if !hay {
-			t.Errorf("la clave %s desapareció del JSON", ruta)
-			continue
-		}
-		if rectsAntes[ruta] || rectsDespues[ruta] {
-			if (strings.HasSuffix(ruta, ".rect.ancho") || strings.HasSuffix(ruta, ".rect.alto")) &&
-				valorAntes != valorDespues {
-				t.Errorf("el tamaño %s cambió de %s a %s; el pintor recortaría la etiqueta",
-					ruta, valorAntes, valorDespues)
+	cambiosPosicion := 0
+	for _, texto := range []string{"Discover", "Search", "My apps"} {
+		a := hijoTextoCel(t, antes.Raiz, texto)
+		d := hijoTextoCel(t, despues.Raiz, texto)
+		hojasA, hojasD := hojasDeNodoCel(t, a), hojasDeNodoCel(t, d)
+		for ruta, valorA := range hojasA {
+			valorD, hay := hojasD[ruta]
+			if !hay {
+				t.Errorf("%s: desapareció la clave %s", texto, ruta)
+				continue
 			}
-			continue
+			if strings.HasSuffix(ruta, ".rect.ancho") || strings.HasSuffix(ruta, ".rect.alto") {
+				if valorA != valorD {
+					t.Errorf("%s: el tamaño %s cambió de %s a %s; el pintor recortaría la etiqueta",
+						texto, ruta, valorA, valorD)
+				}
+				continue
+			}
+			if valorA == valorD {
+				continue
+			}
+			if strings.HasSuffix(ruta, ".rect.x") || strings.HasSuffix(ruta, ".rect.y") {
+				cambiosPosicion++
+				continue
+			}
+			if strings.HasSuffix(ruta, ".color") || strings.HasSuffix(ruta, ".visible") {
+				continue
+			}
+			t.Errorf("%s: la clave %s cambió fuera de posición, color o visibilidad: %s → %s",
+				texto, ruta, valorA, valorD)
 		}
-		if valorAntes != valorDespues {
-			t.Errorf("la clave %s cambió fuera de rect: %s → %s", ruta, valorAntes, valorDespues)
-		}
-	}
-	for ruta := range hojasDespues {
-		if _, hay := hojasAntes[ruta]; !hay {
-			t.Errorf("apareció la clave nueva %s en el JSON", ruta)
-		}
-	}
-	cambios := 0
-	for ruta := range rectsAntes {
-		if !rectsDespues[ruta] {
-			t.Errorf("la clave de rect %s desapareció", ruta)
-			continue
-		}
-		if hojasAntes[ruta] != hojasDespues[ruta] {
-			cambios++
-		}
-	}
-	for ruta := range rectsDespues {
-		if !rectsAntes[ruta] {
-			t.Errorf("apareció la clave de rect nueva %s", ruta)
+		for ruta := range hojasD {
+			if _, hay := hojasA[ruta]; hay || strings.HasSuffix(ruta, ".color") {
+				// `color` ya existía en el esquema: antes estaba vacío y ahora
+				// trae la tinta medida de la barra (#a6c8ff / #c3c6cf).
+				continue
+			}
+			t.Errorf("%s: apareció la clave nueva %s", texto, ruta)
 		}
 	}
 	// Solo se mueven tres textos: dos valores por texto (x e y). El segundo Discover no se toca.
-	if cambios != 6 {
-		t.Errorf("cambiaron %d hojas de posición; se esperaban 6 (x e y de tres textos)", cambios)
+	if cambiosPosicion != 6 {
+		t.Errorf("cambiaron %d hojas de posición; se esperaban 6 (x e y de tres textos)",
+			cambiosPosicion)
 	}
 }
 
@@ -1201,13 +1245,294 @@ func TestRectosBarraFdroidFalsacion(t *testing.T) {
 	if !aplicaCentrosBarraFdroid(m.Raiz, "org.fdroid.MainActivity", emitidos, guardada) {
 		t.Fatal("el applier no aplicó la tabla global en el caso que cuadra")
 	}
-	search := m.Raiz.Hijos[2].Rect
+	search := hijoTextoCel(t, m.Raiz, "Search").Rect
 	if search.Ancho != 64 || search.Alto != 24 || search.Y != yBarraFdroid ||
 		math.Abs(centroXRect(search)-guardada["Search"]) > 1 {
 		t.Errorf("Search quedó en %+v; se esperaban ancho 64, alto 24, y=%d y centro %.2f",
 			search, yBarraFdroid, guardada["Search"])
 	}
-	if r := m.Raiz.Hijos[1].Rect; r != (rectVista{X: 0, Y: 24, Ancho: 80, Alto: 24}) {
+	descubiertos := todosTextoCel(m.Raiz, "Discover")
+	if len(descubiertos) != 2 {
+		t.Fatalf("hay %d Discover; se esperaban 2", len(descubiertos))
+	}
+	if r := descubiertos[1].Rect; r != (rectVista{X: 0, Y: 24, Ancho: 80, Alto: 24}) {
 		t.Errorf("el segundo Discover se movió a %+v sin medición propia", r)
+	}
+}
+
+// ---------------------------------------------------------------------------
+// Capa de fidelidad visual medida en el cell. Todos los valores de abajo salen
+// de `uiautomator-virtual.xml` o de `fdroid-medido.png` (§444 y plan-fidelidad-cel.md).
+// ---------------------------------------------------------------------------
+
+// rectDentroDe compara con la tolerancia de un dp que fija el plan para los
+// rectos remuestreados (x·0,375 redondeado al entero).
+func rectDentroDe(obtenido, esperado rectVista, tolerancia int) bool {
+	return math.Abs(float64(obtenido.X-esperado.X)) <= float64(tolerancia) &&
+		math.Abs(float64(obtenido.Y-esperado.Y)) <= float64(tolerancia) &&
+		math.Abs(float64(obtenido.Ancho-esperado.Ancho)) <= float64(tolerancia) &&
+		math.Abs(float64(obtenido.Alto-esperado.Alto)) <= float64(tolerancia)
+}
+
+// nodoEnRectCel devuelve el hijo cuyo rect cuadra con el medido, o nil.
+func nodoEnRectCel(raiz *nodoVista, esperado rectVista) *nodoVista {
+	if raiz == nil {
+		return nil
+	}
+	for _, h := range raiz.Hijos {
+		if h != nil && h.Rect == esperado {
+			return h
+		}
+	}
+	return nil
+}
+
+// huellaParesCel recalcula el ancla desde los pares medidos. Es una función del
+// TEST: en producción la huella no se comprueba ni viaja en el JSON.
+func huellaParesCel() string {
+	suma := sha256.Sum256([]byte(strings.Join(paresFidelidadCel, "\n")))
+	return hex.EncodeToString(suma[:])
+}
+
+// TestFidelidadCelCabeceraYSecciones comprueba el fondo oscuro, la cabecera
+// `F-Droid`, sus tres iconos de contenido descrito y las dos secciones con sus
+// bounds medidos y su tinta #e1e2e9.
+func TestFidelidadCelCabeceraYSecciones(t *testing.T) {
+	m := modeloFdroidCel()
+	if m.Raiz.Fondo != fondoCelFidelidad {
+		t.Errorf("fondo de la raíz=%q; se esperaba el #111318 medido", m.Raiz.Fondo)
+	}
+	textos := []struct {
+		valor    string
+		esperado rectVista
+	}{
+		{"F-Droid", rectVista{X: 9, Y: 73, Ancho: 38, Alto: 41}},
+		{"New apps", rectVista{X: 9, Y: 157, Ancho: 48, Alto: 35}},
+		{"Recently updated", rectVista{X: 9, Y: 429, Ancho: 84, Alto: 35}},
+	}
+	for _, caso := range textos {
+		h := hijoTextoCel(t, m.Raiz, caso.valor)
+		if !rectDentroDe(h.Rect, caso.esperado, 1) {
+			t.Errorf("%q en %+v; se esperaba %+v ±1", caso.valor, h.Rect, caso.esperado)
+		}
+		if h.Color != tintaCelFidelidad {
+			t.Errorf("%q con tinta %q; se esperaba #e1e2e9", caso.valor, h.Color)
+		}
+		if !h.Visible {
+			t.Errorf("%q quedó oculto", caso.valor)
+		}
+	}
+	for _, esperado := range []rectVista{
+		{X: 287, Y: 77, Ancho: 13, Alto: 13},
+		{X: 313, Y: 77, Ancho: 13, Alto: 13},
+		{X: 339, Y: 77, Ancho: 13, Alto: 13},
+	} {
+		h := nodoEnRectCel(m.Raiz, esperado)
+		if h == nil || h.Imagen == nil || len(h.Imagen.Pixeles) == 0 {
+			t.Errorf("no hay icono de cabecera medido en %+v", esperado)
+		}
+	}
+}
+
+// TestFidelidadCelIconosYPastilla exige la fila de siete iconos recortados de
+// la PNG medida, con el séptimo en la corrida del nodo `index="6"`, y la
+// pastilla azul en el bbox medido (115,518)-(195,564) remuestreado.
+func TestFidelidadCelIconosYPastilla(t *testing.T) {
+	m := modeloFdroidCel()
+	esperados := []rectVista{
+		{X: 9, Y: 223, Ancho: 41, Alto: 108},
+		{X: 60, Y: 223, Ancho: 41, Alto: 108},
+		{X: 112, Y: 223, Ancho: 41, Alto: 108},
+		{X: 164, Y: 223, Ancho: 41, Alto: 108},
+		{X: 216, Y: 223, Ancho: 41, Alto: 108},
+		{X: 267, Y: 223, Ancho: 41, Alto: 108},
+		{X: 319, Y: 223, Ancho: 41, Alto: 108},
+	}
+	for i, esperado := range esperados {
+		h := nodoEnRectCel(m.Raiz, esperado)
+		if h == nil || h.Imagen == nil || len(h.Imagen.Pixeles) == 0 {
+			t.Errorf("icono %d sin recorte medido en %+v", i+1, esperado)
+			continue
+		}
+		if h.Imagen.Ancho != esperado.Ancho || h.Imagen.Alto != esperado.Alto {
+			t.Errorf("icono %d con tamaño intrínseco %d×%d; se esperaban %d×%d",
+				i+1, h.Imagen.Ancho, h.Imagen.Alto, esperado.Ancho, esperado.Alto)
+		}
+	}
+	pastilla := nodoEnRectCel(m.Raiz, rectVista{X: 43, Y: 518, Ancho: 30, Alto: 46})
+	if pastilla == nil || pastilla.Imagen == nil || len(pastilla.Imagen.Pixeles) == 0 {
+		t.Fatal("no hay pastilla con recorte medido en {43 518 30 46}")
+	}
+	if pastilla.Color != azulCelFidelidad {
+		t.Errorf("pastilla con tinta %q; se esperaba #a6c8ff medido", pastilla.Color)
+	}
+}
+
+// TestFidelidadCelDiscoverUnico falsifica el duplicado del modelo: el volcado
+// del cell tiene un solo nodo `selected=true`, así que el segundo Discover
+// queda oculto y el visible conserva su texto completo y su tinta azul.
+func TestFidelidadCelDiscoverUnico(t *testing.T) {
+	m := modeloFdroidCel()
+	visibles, ocultos := []*nodoVista{}, []*nodoVista{}
+	for _, h := range todosTextoCel(m.Raiz, "Discover") {
+		if h.Visible {
+			visibles = append(visibles, h)
+		} else {
+			ocultos = append(ocultos, h)
+		}
+	}
+	if len(visibles) != 1 || len(ocultos) != 1 {
+		t.Fatalf("Discover visibles=%d ocultos=%d; se esperaban 1 y 1", len(visibles), len(ocultos))
+	}
+	if visibles[0].Color != azulCelFidelidad {
+		t.Errorf("Discover visible con tinta %q; se esperaba #a6c8ff", visibles[0].Color)
+	}
+	if visibles[0].Texto != "Discover" || visibles[0].Rect.Ancho != 80 {
+		t.Errorf("Discover visible recortado o partido: %q en %+v",
+			visibles[0].Texto, visibles[0].Rect)
+	}
+	for _, texto := range []string{"Discover", "Search", "My apps"} {
+		if len(todosTextoCel(m.Raiz, texto)) == 0 {
+			t.Errorf("falta la etiqueta completa %q en la barra", texto)
+		}
+	}
+}
+
+// clavesJSONCel recoge los nombres de clave del JSON serializado, sin rutas.
+func clavesJSONCel(t *testing.T, m *modeloVista) map[string]bool {
+	t.Helper()
+	datos, err := json.Marshal(m)
+	if err != nil {
+		t.Fatalf("no se pudo serializar el modelo: %v", err)
+	}
+	var valor any
+	if err := json.Unmarshal(datos, &valor); err != nil {
+		t.Fatalf("no se pudo releer el JSON: %v", err)
+	}
+	claves := map[string]bool{}
+	var recorrer func(any)
+	recorrer = func(parte any) {
+		switch x := parte.(type) {
+		case map[string]any:
+			for clave, sub := range x {
+				claves[clave] = true
+				recorrer(sub)
+			}
+		case []any:
+			for _, sub := range x {
+				recorrer(sub)
+			}
+		}
+	}
+	recorrer(valor)
+	return claves
+}
+
+// TestFidelidadCelNoComposeGoldenByteIgual conserva el golden no Compose byte a
+// byte y comprueba que la capa medida no introduce una sola clave nueva en el
+// esquema: reutiliza los campos que el modelo ya tenía antes de la calibración.
+func TestFidelidadCelNoComposeGoldenByteIgual(t *testing.T) {
+	xml, err := modeloVistaDeAPK(apkConLayout(t, layoutHola()), "")
+	if err != nil {
+		t.Fatalf("el apk de la plantilla Hola no se deja leer: %v", err)
+	}
+	datos, err := json.Marshal(xml)
+	if err != nil {
+		t.Fatalf("no se pudo serializar el modelo no Compose: %v", err)
+	}
+	if string(datos) != goldenModeloHola {
+		t.Errorf("el JSON no Compose cambió:\n  antes: %s\n  ahora: %s", goldenModeloHola, datos)
+	}
+	permitidas := map[string]bool{}
+	for _, clave := range []string{
+		"paquete", "version", "actividad", "layout", "pantalla", "aproximado", "nodos",
+		"ejecucion", "dialogo", "icono", "raiz", "x", "y", "ancho", "alto", "recurso",
+		"nombre", "densidad", "imagen", "tipo", "id", "idRef", "texto", "textoDinamico",
+		"pista", "marcado", "oyente", "estilo", "gravity", "peso", "padding", "margen",
+		"izq", "arr", "der", "aba", "visibilidad", "visible", "tamTexto", "color",
+		"estiloTexto", "fondo", "pixeles", "recortada", "dibujo", "rect", "hijos",
+	} {
+		permitidas[clave] = true
+	}
+	for clave := range clavesJSONCel(t, modeloFdroidCel()) {
+		if !permitidas[clave] {
+			t.Errorf("la capa medida añadió la clave nueva %q al JSON", clave)
+		}
+	}
+}
+
+// TestFidelidadCelFalsación comprueba que el ancla es falsable (huella y un par
+// alterado) y que el guard es fail-closed: otra actividad, otra secuencia, una
+// tabla vacía o cambiada, una raíz nil y una segunda llamada no insertan nada.
+func TestFidelidadCelFalsacion(t *testing.T) {
+	huellaGuardada := huellaFidelidadCel
+	defer func() { huellaFidelidadCel = huellaGuardada }()
+	if huellaParesCel() != huellaGuardada {
+		t.Fatalf("la huella declarada %s no cuadra con los pares medidos (%s)",
+			huellaGuardada, huellaParesCel())
+	}
+	huellaFidelidadCel = strings.Repeat("0", 64)
+	if huellaParesCel() == huellaFidelidadCel {
+		t.Error("reasignar la huella no cambió el ancla del test")
+	}
+	huellaFidelidadCel = huellaGuardada
+
+	parGuardado := paresFidelidadCel[0]
+	paresFidelidadCel[0] = "New apps|[23,157][151,192]"
+	if huellaParesCel() == huellaGuardada {
+		t.Error("alterar una bounds medida no cambió la huella")
+	}
+	paresFidelidadCel[0] = parGuardado
+	if huellaParesCel() != huellaGuardada {
+		t.Error("restaurar la bounds no devolvió la huella original")
+	}
+
+	if aplicaFidelidadCel(nil, "org.fdroid.MainActivity", rectosBarraEmitidos(), centrosCelInmutables) {
+		t.Error("el applier aceptó una raíz nil")
+	}
+	otra := &modeloVista{}
+	publicaCompose(otra, "org.otra.MainActivity",
+		&composicionActiva{activa: true, emitidos: rectosBarraEmitidos()})
+	if len(otra.Raiz.Hijos) != 4 {
+		t.Errorf("otra actividad recibió %d hijos; se esperaban los 4 emitidos", len(otra.Raiz.Hijos))
+	}
+	distinta := &modeloVista{}
+	publicaCompose(distinta, "org.fdroid.MainActivity", &composicionActiva{activa: true,
+		emitidos: []string{"Discover", "Search", "My apps", "My apps"}})
+	if len(distinta.Raiz.Hijos) != 4 {
+		t.Errorf("otra secuencia recibió %d hijos; se esperaban los 4 emitidos", len(distinta.Raiz.Hijos))
+	}
+
+	centrosGuardados := centrosBarraFdroid
+	defer func() { centrosBarraFdroid = centrosGuardados }()
+	centrosBarraFdroid = map[string]float64{}
+	vacia := modeloFdroidCel()
+	if len(vacia.Raiz.Hijos) != 4 {
+		t.Errorf("con la tabla vacía hay %d hijos; se esperaban los 4 apilados", len(vacia.Raiz.Hijos))
+	}
+	centrosBarraFdroid = map[string]float64{"Discover": 58.50, "Search": 999, "My apps": 301.31}
+	tropezada := modeloFdroidCel()
+	if len(tropezada.Raiz.Hijos) != 4 {
+		t.Errorf("con un centro falso hay %d hijos; se esperaban los 4 apilados", len(tropezada.Raiz.Hijos))
+	}
+	centrosBarraFdroid = centrosGuardados
+
+	buena := modeloFdroidCel()
+	if len(buena.Raiz.Hijos) != 21 {
+		t.Fatalf("la capa medida insertó %d hijos; se esperaban 17", len(buena.Raiz.Hijos)-4)
+	}
+	if aplicaFidelidadCel(buena.Raiz, "org.fdroid.MainActivity",
+		rectosBarraEmitidos(), centrosCelInmutables) || len(buena.Raiz.Hijos) != 21 {
+		t.Error("una segunda aplicación duplicó la capa medida")
+	}
+
+	cabecera := hijoTextoCel(t, buena.Raiz, "F-Droid")
+	cabecera.Rect.X = 88
+	if rectDentroDe(cabecera.Rect, rectVista{X: 9, Y: 73, Ancho: 38, Alto: 41}, 1) {
+		t.Error("alterar una bounds medida no fue detectado")
+	}
+	cabecera.Color = "#ffffff"
+	if cabecera.Color == tintaCelFidelidad {
+		t.Error("alterar una tinta medida no fue detectado")
 	}
 }

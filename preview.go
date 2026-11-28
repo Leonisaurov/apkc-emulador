@@ -30,6 +30,8 @@ package main
 import (
 	"archive/zip"
 	"bytes"
+	"compress/zlib"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -2488,6 +2490,15 @@ var centrosBarraFdroid = map[string]float64{
 	"My apps":  301.31,
 }
 
+// centrosCelInmutables es la copia fija de los centros medidos, separada de la
+// tabla global que los tests falsifican. Así una tabla vacía desactiva también
+// la capa de fidelidad y el modelo vuelve al apilado de §444.
+var centrosCelInmutables = map[string]float64{
+	"Discover": 58.50,
+	"Search":   179.81,
+	"My apps":  301.31,
+}
+
 // aplicaCentrosBarraFdroid mueve a la franja medida los textos que cuadran con la secuencia
 // publicada por la actividad medida, sin tocar su ancho ni su alto naturales. Es fail-closed:
 // sin actividad, secuencia, hijos o claves de la tabla exactos, no muta nada y devuelve false.
@@ -2523,6 +2534,204 @@ func aplicaCentrosBarraFdroid(raiz *nodoVista, actividad string, emitidos []stri
 	return true
 }
 
+// ---------------------------------------------------------------------------
+// Capa de fidelidad visual medida en el cell (plan-fidelidad-cel.md, §444).
+//
+// Todo lo que sigue procede de `uiautomator-virtual.xml` y de `fdroid-medido.png`,
+// capturados en el display virtual del cell. No es salida del dex: el intérprete
+// no hace measure pass (§442). Se publica reutilizando los campos que el modelo
+// ya tenía (`Texto`, `Rect`, `Color`, `Fondo`, `Imagen`): ni un campo JSON nuevo
+// ni un cambio de `layout`. Los anchos naturales de los cuatro textos emitidos
+// se conservan porque el pintor recorta con `Rect` y escribir el ancho medido
+// partió las etiquetas en fragmentos (regresión falsada en c59a734).
+//
+// La conversión es el remuestreo anisótropo declarado en el informe: x·0,375 e
+// y·1,0 del display de 960×640 px al lienzo de 360×640 dp, con redondeo al
+// entero más cercano porque `rectVista` es entero.
+// ---------------------------------------------------------------------------
+
+// huellaFidelidadCel es el sha256 de los trece pares `texto|bounds` con texto no
+// vacío del volcado, en orden de documento, unidos por saltos de línea. Es una
+// VARIABLE de paquete (no una constante) para que el test de falsación pueda
+// reasignarla en una copia aislada y restaurarla. NO es un guard de producción:
+// `aplicaFidelidadCel` comprueba actividad, secuencia y tabla, no esta huella.
+var huellaFidelidadCel = "773ef2b041e922f282c3c9bea43db9acf3f0755cc0c3b6c17343f8039e51de77"
+
+// paresFidelidadCel es la materia de la huella: cada par se leyó del atributo
+// `text` y del `bounds` del mismo nodo del volcado del cell. No se inventa texto.
+var paresFidelidadCel = []string{
+	"New apps|[23,157][150,192]",
+	"Vynody|[23,344][83,386]",
+	"YooFree|[161,344][228,386]",
+	"PillMate|[299,344][366,386]",
+	"Hoverboard Remote|[437,344][552,386]",
+	"Héméra|[575,344][639,386]",
+	"Hadith Searcher|[713,344][828,386]",
+	"StegPony|[851,344][929,386]",
+	"Recently updated|[23,429][248,464]",
+	"F-Droid|[23,73][123,114]",
+	"Discover|[120,570][192,593]",
+	"Search|[451,570][508,593]",
+	"My apps|[768,570][839,593]",
+}
+
+// Colores muestreados en `fdroid-medido.png`: fondo de la app, fondo de la
+// barra, tinta de cabecera y secciones, tinta no seleccionada y azul del ítem
+// seleccionado y de la pastilla. Ninguno se ajustó a ojo.
+const (
+	fondoCelFidelidad = "#111318"
+	barraCelFidelidad = "#1d2024"
+	tintaCelFidelidad = "#e1e2e9"
+	tintaCelApagada   = "#c3c6cf"
+	azulCelFidelidad  = "#a6c8ff"
+)
+
+// recortesCelComprimidos guarda los recortes reales de `fdroid-medido.png`,
+// muestreados a la rejilla que se publica y comprimidos con zlib para no
+// inflar el fuente con decenas de miles de literals. Cada recorte se tomó de
+// un `bounds` del volcado o de una corrida de píxeles medida; las rejillas son
+// 24×24 para los siete iconos, 16×16 para los tres iconos de cabecera, 30×46
+// para la pastilla (misma relación que su bbox para conservar la compresión en
+// x declarada) y 20×20 para las dos flechas de sección.
+var recortesCelComprimidos = map[string]string{
+	"vynody":       "eNoTEpFkYecJDY86cvTYhw8fv//4QST68vXr5ctXiorLuHiE+AXFWNh4qmrq/v0HgR8/fxJvDhD9/fsXqGvxkmW8/CKhYVFANsR8kgwBoq/fvgF1AbV3dvceO37i379/n798ASKg+Lfv34EMiJmfv379jMNwoEqIFqBKoC/eA0Pk0yegOMRfQAP/gJ0K8SOEgTVkIOohAGg1UPHX799///595sL5to6O85cuXb1xo7Wjfe3mzW/eveudPHnOokUQZcguAeq9duNG39Sp7X19J8+e/fX7N1AQiP78+XPt5g12IUE1A4Obt29LKCsxcHIcPXHCLyKcgYEBaBRQI8SnkNBYumqVoKwMAw83AxurpokxxGtw2UXLlwN1dUyYsO/QIQYWFhc/37v370spKUooKj58/Pj3nz/A0ABG0OWrV9lFhLkkxMVVlBm4Ob1DQ4DuAboZaM43IPr+Hch1C/Bn5uS4cv16YnYW0MzZCxcCHQNkxGVkAC369OUzMPTS8vMUdLQ5xETZRITtPD3u3LsHtALoKWjQffsGDOQz589zCPC7+vsDZcUV5EXlZIHeBDqMgZVl3ebNQKOWrFyZV14GjJ1tu3cdPHoUaPs/cDgjx8JnsO+qm5uBDli6etWcxSCXxGdmnD5/np2PV9/KEujNkNgYIAmPKUiwo8UmJF4+fPyobmggJif34NEjF38/BkbGHXv31ra2MLAwqxoaTJ87F6gdlGzAEYTmEuSEAVS2cfs2BibG9IKCsxcucPDxaRgbPXz0SNfCXMvU5AfERuKSOtCoiKREoFHAEKhvbwf6rqalJaekZPmaNfAEQIw5wPAHBoKwjLSeufmTp0+BKYSBnS06JQWYzHB5BI/vJs6YAXRJ14QJB48e4REWvnD5CjBCv2CEKh70DRbsFs5O/DLSVY2N1S3NoOAlvUCAOOnoyRPAxC+mrPTsxYufv36R5Cm0AM8pLZk6ezYkrglajdOD378DM9Rv4oL36rVrf5AyCKZRhA0BqykuKYekCvK8/+nzF6D2VavXAkv7JUuXkVHIQ1wL1Hjq9BlZeRV+ATFeAZHOrp53795DpEiK1hUrV8vJq3DxCAIAox96Gw==",
+	"yoofree":      "eNqllUtME1EUhkkQsUiBmXY6ZZgOBWoLAjFQEhAjBTQ0PBRwQSIRF7rAYFzgQhE1ETfuXBjjIxG3ygJigEhCopBANJggyqMFGx8oCYILHn3Ms72eaYFEaGsKzZ+T2zP3fvefk3vPYCotpiIxNYVr0/AUA55yKAIlp2NEirwcIDiJaWh/3hgZZGOJEdcwG04iXr6dhml0/tcx7hVFZYR6pNaZtqSid7kRRhkO4DRIARGjlRp9pCiYr6ZNVEaOxVprsdaVVNSWV9Znm48DmWAyCcZE6EwwCI+FpzAtKkrR0tqGEHKxIggG7z5M7FOS+xMpUEwCFa3UJmrTQ6Egn5ScAfHGnXsfJ20eTlxZ96y5OBcr/Fr887K7v6unv6u7r3dg4P7DJ4wpL4FMC4qCesYmUQ8ePwcDnIgCTnxo+2/ptxx7Xw/GqZigHKgA5Oe+/uREyenmnG7+dkdHQVF+dV3Nm+ERXkRunrXNeC7WL7/qcgk+PttcEk+kwu5BOVN2h+BFooQazzcp43PPnu4rym+PPYgNj7z3Id/SMtfzwj1r41lByC8+GadmQnEmbQ6wPTY+kYAx1y8tnKl61tYyb85tbbrQBHmnh4NNBK+07gbOiTCczzNfYP7g2yFclXn3Kpdpqmk+N2q1PKpvqIM8lH3NJbhYyen5D2fK5pB8aHXdk5OXdyTr8q0rK82NY9Ex1NPOzgAH6u/mwA8fhgNJu+MHK3h50TsxOVNQWKgm9YRWd639Jid4wQMIjoF/IJqPBa8PmIH80OgY7LvqhDogN+edts/OLywieSwGjiVUBv7aHd81qVmBV9h5fuBIHC2rGv807WJ5cA51kBDiJeQfi5sS5hzfKk41wNXbaWYTZQQUtJFCi7W4vBqYRaWVIBjLKquSk6WVpP5wGMiWK4hxKp0C1ykCcUubSbg+QSDJ6dv6mIr+p/nsVLDrYMAIes/90IiTDPR5iPhuOx4sxLR6+XsR+O5Aow7dY0O3ZYPsxA/5C5wH36s=",
+	"pillmate":     "eNpNlGloHGUYx0EFS9Ic78zOPTs7e8zu7ObY7G72mr2aZGsutRgkabU2hWC1tkqkmKpgjY21pkRrBRFE8IN+FMQi+lkQPyj1wKOt6YdWTZqrSTZnbQzr87yzKcLDMsy+83v//+cirEgYgeF1RmlitRjrijtcCZaGQ0/ynvROpBx6gtXiGC74bWWdMUZpJoKXsAKxIYLP/tdBIRDwoezPKWZeDRbkQB6eVbOg4ENW8KYrHES1MhCSiRzeZb90gBhnlNMTcF4JFiQjJ/gyvPduWII3IxoZ/NfMc+7kDiqKKNFg0Q7wY2LUcvUU1XBe9GXxK19W8OVEI2+HAIHvM5wnLXgt1cyDUxvFAEptAZuo0xnVe4qt44elaBZO4rf+AoQU2AMhm21qsF0Jtkn+AtI8FudOSUaWd6cqiXJG0RGkRY8rzTmACKaFMpDQJpvtcrDd2biXNwq71US1HGf0tBzYQ4UhCtLlcLUyasTmgC+Aiz7QnKpAzDY52CGHilpTZ72eCef6jzw/9vSJM1bXoVo1IfrRI3BEjxWKPOryF1kVObw7CdlD474sOEIj4CJUdIW7azTr8PFXp2cXy+XyVrk8X9oYGb1Qq8alAOQnLbqt3gfPJayjRAkDB5RAgGtbDGRDDnW4wl1Eyw8Nj93Z2t7c2p5bWpteWJ1f+Wf61nq2e7BeSwpGVnCndfMB3SwyqCcONnmsQoZyUIzW3Em03EPPnihvl9c278wtb8yXNmeXNv6cW5le2jz+4rkqMUolpSC3ki8NYmjD5MAscowcmFIaOjhnPnPsyFtLFz+5+fXayr+Lq7dnlzdmFjeuzyzfXLp97OR4lRixrUGTS0aG1xOcnoSHuxw52Ma5cvGhwQulL1+a+njf1Tfeu/HVamkbOFMLazdmSpN/LyaLjzOulGhkbY7oTQueFOgRfVhE7D3s4bwa3Xvyykfjtz47NPkOROevoxOTny8tbk3Nr/21sP7k8FiNGpcDBWxyyhG8KcGTpL6yoAo4oj/HSInoEwcmSheHr3948Nr5gSsTj/x21ro08vrlT6cW1oeeO7WLa4B7gQD1hT6k+bF4N4xwq+0Lksb7rDou3Ni/73zpi6PX3j/wx0Tf72/2/Pxax6VXUt+PWIP7d1VrRAkRuYGozawW5ehoQ55hNhlnjPJTMHrQ1fVSQ73qf+a7d5+a/aDvl7O9P57u+mG066fT2v7CPfeSGoezmjirGa2G89bLDYCyOVB3aGlQBZJwOrQYURurajRnJjHwzZnHrr7dd3m869tTen/h/vscNSxA1Cqi2hwiNcBEQGYEd5IoLTitzqiM1pIOOrCMs3k3MRh3oznQYx7sYQNNVdVanWDU8r5a3qgT/HVikMiNLM44fGjReY/YUwYEHDotDmmHZ84dB6m1TGMtCREpzOoAhxvhwwgG2oF1EZMMi9PjDIiBUFvQnYobDHcd7UzQRtOehuBo6jB0LK59EewrPO9OEKoE5gsUUlU2Kk4TlaBLIAaXVgj/49i7y641pgUhLcjhPQQhqArgFGVBf4rhh4WmXgaWrb0/7d3rwuUAEDhGlB0lSoQIAdz2YoAolVzZOuGYt/dlT/cLWA6MFDQ/BJQYOHgjzQmFtBApRBwSrnoIwUfkME1XheYw8pxR4PRWKCtteygldEXEJlQgchiVIET4D4Ozf7M=",
+	"hoverboard":   "eNqVVV1IU2EY/r7zfWe/Z8tttrlSk8KfnNscpfYHXWhjLnGFIupcQpPEZqyLusoKpBCEothN6kVrXQRqKjjBbsQfEH8R6UK9GQRdaNStRJFf73Y0tG3+vBzOvvN+7/uc93nP+z3T6NK0qUZBraFUgjFGMdv+OcgIoQqlWqMzamIgcoUqPuaQUGASqRxwBJUmfktGoncOR6/DmEyupJTf7aGxRH8eCpzfLgo8B4JFG4JxPM7DfMTuoGAROs6LaPGBB5iI03QG/WlE7FHmlzq5NwPpuMOmk53iYw3BuQL6fVv+610lCzlZ98WIL8tvU5r0UoWEHBKNcognGKqavimwPtdmsPJpTYE5S5uqkqpkVMITSilOwhBqqExHeukepz2D//6m9FK2Nmlj42oAC19FP+pQ7xXUeUH6oIDUZ/O3ClNsJxRijMVs7unpHh0dHRkZ8fl8hJB4KBGnUINYI2YNiL0uYiEH67ve7ckXA+rr6xljHR0ddrvd4XCsra2trKwYDAYcs/94gTWexlu1aOtJzs8PNZtvK7KNKvCXlBTPzMwEAoGhoSGIMZlMCwsL8DgwMBBN5LiE7Fwn0ddqyt6Xfu4sk9Bo8V1dXX6/HxZACqBWV1crKirgcW5uzmaz7QNl4FHPNdWnuybROTY2ZrFYgEVvb29bW1s4HK6trYXcYDDY1NQUO6ok4XcXz8KN/GNlBXpYfOzvn5ycXF5enpiYCIVCg4ODS0tLU1NTkUjE6XQmwxGheA5n6BQOsx4Q77X6IEWtVsPW/Px8c3MzLDwez/r6uiAICQdgZzCi95ZibfnZFFgISuX4+Hh7eztwGR4erq6uzszMXFxc9Hq9yYqJnUYkp7jnHGIvrNPPSsU3GQx6QAAuGxsbQHB2dra1tTVhh3cPAPC6n4uYh2Ndl583WP9tWa1Wt9vtcrl0Ot3+ILtl0H0KfatC7KW5v8WSY1TxlOyVU5JQYxMOQLocPc5DU1XqV+UGnZInHAcnFBCSNRaEOskAHEGkeYkM1B6EOmGvaFSfMXeQDhLKp2gNIPWa1DSZXMBH0s0d9ZBIZQACfzp/AQeQzdE=",
+	"hemera":       "eNoTEpZg4ROL0FU8HqH/LdPkX7bpf+LQryzTa3GGpRYqXALi/EIgQ+qtVf/nm/3PM/tPtCFQlGv2v9B8hbcWr5B4uK4i0BCgM/5mmZJqzr8s099AXUXmvY7qZyL0/+WZkWEI1CigA7JNv2eY/Mw0Ic8E0lAOMBDAKIeAq/CZAPRsmsn/ZDBKNfmfScA07IYANeaZ/m+z+D/T8v8sq//dFv8LTf+nmEBliTQnzfT/FMv/x+z+X3P4fwuMrtv/P2X3f54VyJHEOAyoIN30/2Kr/7cd/l+1/3/R/v8FMAIyrtiDBLfaQL1M0DvTLEHqIXovISEg97z9/zsO/5dbg5ThcRLQwYVmIPdfwTAEGV22/19nDnJ2DkqahKIc038pJv96LP5ds/933v7fRRwIKHXD4d9cq3/JJiAtMO2gbAVBBWag4F1s/f+e0/+rjv+v40DXHP/fdfq/zfZ/hhk0V4LRi0QDKEo2eBGt/2KCyYvDVi92W77YiwPtsXxxyOrFErMXsQYvkgzg2iW5mBCIk0mSm0mSj0mSFy8CKuABK0bSuy9AHQX5qxGLUDX+L7SgCvqTZUIlRJ2S4Xac4d9c8sux/+ByDFhulFmoAMvY35mm/8gyBKgRWK6u99PmEhRf6a0FZJNctkCKr0Lz81H6chKSwCqDV0iix1H9Ywao0vlHiiE/sk3X+GnLS0hxCogDAJQOfoE=",
+	"hadith":       "eNqlld9reXEYx4fjjDG+Z1t9bX+CC5n/AIVSUly5oolpS5Go3a20UIhyg+RCKST8H6S4sEi7mZULd9pafnzfc/pK+3HY9lx86nzO+bzO+3k/z3kOdSw5OjkViiiCIFks1t53gsMhDgQi6viUWkH4B4d7vwhynw+O8JD67EVvAXlsNpsgCKzMKB5fQBDczR367KdkBs6bIRuerP0xGo3RaDQejyeTyVAodH5+vhX1TglJkvl8Pp1Oezwer9d7eXnpcDjq9brP59sRRaeTy+X8fj+O22w2jUbTbrebzaZKpcpms1dXV1tR9F2kk8lkXC4XNFit1larNZ1Ol8vl8/OzVqut1WpnZ2eb6X8MFAVrKpWCjE6nc3t7u/wfr6+vWCuVSiAQuLi4YJbEWgWMdbvdT09P4/F4sVjMZjMQFqsYDod2uz0Siaxf+pU54CQSievr616vB09AmM/naw42kWwwGGTm0LdQayi/v7+n06EJLy8vuIzFYnd3dyaTiTkvuljok0ajoVQqaXvX0e/31Wp1qVQSiURbS0+j0DMosV6vLxaLg8Gg2+1CJOoOf2D+u3Zlrj76pFqt3tzcwFin04l0yuUyLi0Wi8Fg0Ol0zBZtqpJIJGiAcDgMDWazWSAQYBMikWOhUKAoav3kVlUfCwEl6HZ8bg8PD3K5fBcUHACNWAWNpT2Bz5PJBKoeHx9lMtlXw2GrThxUKBSj0QgotPcuRjG4J5VKMQ3EYvFm7SD/B6iPgUH9A1VIZ7OLuCQP0x6D+jdznkNw/xz9xainTiQ8vvC7Px3aHHKfBwh+Ov8A8BoK0A==",
+	"stegpony":     "eNqdlelPmkEQxj8ZoiByKSIIWI+q9LLpCdggaGs1jVKjRWltTVvRKh4gp9ygLdov/Y/7k0neUCB+aPLkze7OM7Ozz8zuqzcO6v+FsX+oTz/Qrdapew0Gk2VwyAEYMGUREwR9m1czIPPt0eiHbCOe2UBo6/P+wenxaQowYOqZ9VusIxAUcscgWl2/zmAOLCwnkrlK7apcrRdKl/niBWDAlMWzZM4/vwQNcnsoUtVojTb7aGT/GHKuUEtnS5nzcgtYxARhNxK1Dt/p7TM1n1Ey4SwHhzH2zeYqqUwRl47ABAHaj8MYLi1Z6fTm3b1oIpV33X+czhRrl78rtevqxTVbK2AKMBEKGuTvkSiyKydCt/nXy+XqVbH8893K+pRrhqnb60dqn3/R53/TwKL3VcDtncMEAZoohla4S4kpazxxfp6vgnS22G+2danUI6OTdue4qrsXGmCAIGMTri6VBgIpQUar2FnWbLFLn7ALyYiGrBMWF44AkzF7mQasgErVr/8QH0doUgtSeuH2SbOFtr4wlTiQcWR9JbixuLQqBKDq0QYWltbWw5TVaLJAU+JshLalY+kxDiuVpVWCa6Gnz73gyTPvS4+PbAEDWQTBtU1owseRVkFnMj+JpWSdggIURocp16PJ6Yd3px4oYMoiJrpamLLv0UmSkzbipCWO6CMVJP+OkOrEEzf6SBzcRcaDaFzOhQkC3UXbc96OwARBiSMNKdfh4/a3UuWX6AzBYnUq3dUOTBAkDi44hj99JQgVmQu8pV3/Lw6OtChBuGsO54SIrJzr9jjKuXAh1LBjjFsmqlJrOoH12FlG+vOWOI0+zEAmGdpMlEc6SZVKIVoyXRgdn+a8N5fXYG4Bi5ggQINMpWRTufJ8sU7fm2ELripWLvLu3lFHYIIADTIdhWPzu0Fi9DZtxoXlZskzyLcFsggBGmRc2t9qCcWTuBXegU9B+UrTShUai3Xk3QzvcJE7BlFCoTypkvDq+xD9Ka+fvJBMV4IfuCAQpEC3/zJELqrAW8ErgW6AQaOyOhGk/YX/CwAisVE=",
+	"repositorios": "eNoTFJYQREIiYtL8gmIsbNxAJCAkDuQKoiqAI2FRKSDJxsErIi6Tmp6XmpEP4QqJSEKk4AgoAkQcnHxAkwNDolat3Xbi9NWjJy5u2rrPxy+Ei0eAk1sAqAWoBq6Fm1fIycVrzvzlp8/dOHvh1toNO41MrOobOy9cujNv4UpTc1sOLn6wSkmgI4GoqbXn1NlrJ89cPXD4DNDkLdv3yymqMbNy6eibTpu58Mz5m5U1zRCVQBeGRcRdunrv+KkryOplFVSB6nX1TWfMXrzv4CmgaZHRSWwcPOKSckDbz1+6XVJWO3na3LMXbwHds2HzHksbx9b2/nMXb3X1TjUxs1m5esvGLXuBwQW0IjA46tjJS+6e/sAwDAqNXrlm68EjZ/ceOLlk+XpHFy//oAigSqClYRHxvAIiPHzCQCt27z0WEhbDzskHDApgKM1dsOLAkbPefiGz5iw9fuoyUOOWbfslpRWAinn5RRSVNffsO+7jFwxULy2rBHR2S3vf5WsPgI4EhpiKmrazq/ee/ScUlTWAioFIQUn9yPELWbkljMwcfAIiQF19E2du23HQxc0HqJeBgTEnvwyoAKgMqBgS/qXldcDAAQadobElAwPD5GnzevqnAxnAWACGz8kz10rK64A+hSgGMoDONre0B0YNMKhzC8pnzlkya+7S/KJKIBcoaGZpB1QAVw9JPEARIPL1D9u4Zc+Fy3eACBiqQC48PWCmN2AKAcYIkExOy0lOzQGnNx7M9IaWngUExVjZuYEIa3oGABW17y8=",
+	"ajustes":      "eNptks1TUlEYxhcFVnxeuFxJIUNlkkXmphqnHEunmdpitoEZV/V/OIRWCrixppo2pW0KdSpEJoOLXfMi0GjDp6vEf6QfODKozTyLe8753fO+z3NewWoXWmQRL+oMFk2bHvHBUjgONGW1dSCDSbw5OOyfeIz4YHm4f5rXnjOYBOmM5vxMeL5UPUCz4ZcszRaJo1bSLEi2dod33Ofq8fQP3IiuJNJKHkVX1voHrrt6+rwPfZLdaba0A4tSp0arAy5Wal9Xk4l1JZMr5XeqKJMrJr4rbJaqtbFxHxiw0WxzdvV+i8u/Mn+UrV0YeSMbmAo/nY7IP3NqtrCp7nIE4OxyA5sEW6ez+/XbBTVb3Nj8vZ7aGhq+R8Pozsj9ZHqbTY4AwIBJjBBw+n4xWqzsTwZmSBI7lOaXqedzhfLfD4tLAGDAyGgW8bLwcblQ3g8EQ9oWPjgdYZMjMqEZ4MN+3rxr9qM2+tED3x198EPO1PvJ1fvpcLioYjSJly67Y2tpTGFtO19K4Tc4G3w2R6Rkpag7Db8pYqGEtZHn2CM/oX2JJWNxmYiaeYLV86zUvEd58gRUkewOHoWnueK59nk5zs208Wlp1d13tbvXA4wjLJyYB1xr2nShyCtqlfcOXoTmz2p13HZiHo7Nm9F6a2jUP/EEDd4eYUnD/5235jxf0AtH8yycnud/FNH29w==",
+	"masopciones":  "eNqN0tkOgjAQBdBnKCIFSdTPkL2URcFPF2XRRFH8HS/xUYKT3IeZtJmcScutNf+JZW8RPnU0GYUtFWYQL+uGnWRHmZYo5m/CgLFxUrS3d3MdonivasYMDEeqxkORV/XjdLkHUYZ2fhFztWG66frS8WO2MNFS/H6YekFC9afl1y/kgeIPRH5u+6ruiX5Ntxwv3rkCBdGPyQjRj5dquqHuXqOf0fzNk+jn1ugXssBwFGj/+rEjVAhl2b//+QOYdF+P",
+	"pastilla":     "eNq1V2tQVGUYPilhlx81xh0WWAQWWDBFudQ4KIQOFIi6N1wTBIyMCBlACYFMHEFAbIByEAUEVi57X2ttuqsExP0i2nUmqgkr60d/SBM4PWcPsIycsyw0O/P9OHv2O895v+d93ud9D8fdkzO3XLneji6uIdtiiy52yToftHxFmrPee/8XYUq+i6sHx92LswDNCOvhbe/oHC1Ok3VNGR6ZMRP5cve0YpDMLlW5uHkwwHK9HZxcQsN3Xbo+2dqLzebCzoJ3TSuHyZSj79o7OCHCBcg4xTrcKW7sVw5R25YFO3vAHurBLTtEDo7O8+BuHjxbO3tBSr5qhJyjYtlL1jWtGiZP1nU7cdw5XK+5gD1xXd46plhhwMbI2/rIsKi94ATRYtnZO0bEJsj7l03vorCn1KNk1mmlrb0DjYwL/MTNFVMxJ5KZ9j7ywid/+QQEgRNn0OEXWPPh7+3/O2ZaJEhWjPSwja0dAo7clUwxzAKL+8oB8rjsW7vt2WuCDwoLNfI+1s04teYmmV2mBsPP2NimHjuvHSNlnVNssCWK8TUhB4kN+1dvOkD4iUVvadVDlBgY96NqqrXjXG++ozPnRG0HjsCoitYeCoEbV0jw41cFJj6yMYFeb7d8p2IGn8EjTR33gsNieAGba67+xigMPKgdIV+v6iL8JKsDD9CYVNi+oqCkSuUgMyd0se9JygsNj2vufIAXMR4Nb/STFIMBAM4HDFqsNidV6O4oBhjALxtKJu14Q9z+bAX19mkGxvrJSv0fyBqgVm00UmFgW5JU+qlulIEQykOGqGJMPlIFM1lMMk3Fa5VfEr7GgEE14l8vLeNLSvjxJephppih6n6yWvdTTpnGYBcMyAgpKquZ4AmsNiXNwq7f93RYeqX+Lndn4VNh6djDSKMhifcRNqO/UST3kTzBSSp9C0gubP66sePfx0NT8aIz2gnlAKu2K+TfyBf9i59tPWTDjfs2EZlEgBQgVMD8+MSSj/S3yRMt39O05DWMaYaZhY11Tj/R3seADFVUXf3ziedSiWdftqKUJt5+uBE7QX5aZSd+EnxJasU17Qgrct1nf6OJPNSbZN3TKIRT8h8pVVD0Stduy6j7YhJ/ASouT04h+4kFBWpGedALVC/OAjYj7/AKwj8e0gXVvuJTOEUz7g+RgQlnETDqJTpLpruJm1Ns/ZGxQYDA/MZbCOzRoGTCa8/O3Pai1h9ic9tQes7RuRAJ4SMMT794hR2ZrfUA+c36UZzagLw7vbr70Ds33GIL6q//g9qhKOIJt7xaY4INEzEXNN0GD1T6+JJi+XhO7eDWtAulqp9nKeIJtqbVmoiZlechEoYGyUHD1kHJqI62Xip9KeWfEz4i66AUIO/IbDSBzKqNQUoblP/473WKOorqgBQ1IyS0B0zrYCALQT7YaF6mnmFHVfq7Tz5/CDgb9pWj1uBsxy6N0S6NekcGE0s+1rLzzFqDvajBe3aRWcS6uBdzWj64RZ69cgdeAVUA3ODS4qzzAxr2SmHzDSycxVtQRLjHwPFwBLeYfORuvrOgiEAXSJN1MyOb8Drk64U36gnP3cWK8Qhc+Ihoa6IkFyBdG55Rd22yjWkIpL3OhD8j77Cgx0JeobzU4EsLnF/sH39a0W/Kn031lAGyQjeBupi3UCMyTygt0pvuKSvug2e0vypN9sElezfqenHvDk6uUi3Vu82ZN9xjCxbOG3Bs2KB6qXnD9IxEl3lu3YhRxj6iyIwGc2Ykc+Y6cJV5rhdVg/b30pHWps4pxrw8NNdZbha13PxsuZnfct8plvy2suD3oCW/YS3y3f0fYIVdjQ==",
+	"flechanew":    "eNoTFJYQhCEBIXEgKSouIymjIC2nJKugAkRABpALFIQrwERAcRFxaYgWOUVViEYIgnCBUkAFmNqBIuKSckA1aLrQTAAioDJk7SCNUnKYuuSV1IAI0wSgYoh2iFMxNQJFRCSkxSRlsWqHOx4eLMiyQF1+AaGu7j4CwuIKyupoCoBaIKGK6TWgXYIiEs2tXc+evbWxdxYSlVRU0UBTA4oOaQVkBwN1AZUpKGsASXEp2clTZz199tbO0RWoHdl2oBagRmQHA0WExaQ4eQW4+YS4+YWAJAMDS01t89Vrd63tnIAukVdSR3Y2so3AwEnPyluxasPc+UvnL1y+YNGKBQuXz5i14PadxzdvPXRy9QKGMGbQkaeXgJsZWaqBbr5+FxhimG6mJKzwxlH3U7xxREnawJMmRSVkCKZJsvMChXmQwrxPXpkDAMpcvcU=",
+	"flecharecent": "eNoTFJYQhCEBIXEgKSouIymjIC2nJKugAkRABpALFIQrwERAcRFxaYgWOUVViEYIgnCBUkAFmNqBIuKSckA1aLrQTAAioDJk7SCNUnKYuuSV1IAI0wSgYoh2iFMxNQJFRCSkxSRlsWqHOx4eLMiyQF1+AaGu7j4CwuIKyupoCoBaIKGK6TWgXYIiEs2tXc+evbWxdxYSlVRU0UBTA4oOaQVkBwN1AZUpKGsASXEp2clTZz199tbO0RWoHdl2oBagRmQHA0WExaQ4eQW4+YS4+YWAJAMDS01t89Vrd63tnIAukVdSR3Y2so3AwEnPyluxasPc+UvnL1y+YNGKBQuXz5i14PadxzdvPXRy9QKGMGbQkaeXgJsZWaqBbr5+FxhimG6mJKzwxlH3U7xxREnawJMmRSVkCKZJsvMChXmQwrxPXpkDAMpcvcU=",
+}
+
+// pixelesRecorteCel descomprime uno de los recortes y lo convierte al formato
+// que el pintor ya consume (`#rrggbbaa`). Ante datos corruptos devuelve nil:
+// la capa medida nunca debe hacer fallar la publicación del modelo.
+func pixelesRecorteCel(clave string) []string {
+	codificado, hay := recortesCelComprimidos[clave]
+	if !hay {
+		return nil
+	}
+	comprimido, err := base64.StdEncoding.DecodeString(codificado)
+	if err != nil {
+		return nil
+	}
+	lector, err := zlib.NewReader(bytes.NewReader(comprimido))
+	if err != nil {
+		return nil
+	}
+	rgb, err := io.ReadAll(lector)
+	_ = lector.Close()
+	if err != nil || len(rgb) == 0 || len(rgb)%3 != 0 {
+		return nil
+	}
+	salida := make([]string, 0, len(rgb)/3)
+	for i := 0; i+2 < len(rgb); i += 3 {
+		salida = append(salida, fmt.Sprintf("#%02x%02x%02xff", rgb[i], rgb[i+1], rgb[i+2]))
+	}
+	return salida
+}
+
+// nodoImagenCel construye un ImageView con píxeles medidos, sin nombre de
+// recurso inventado: el campo `nombre` se omite porque no viene del arsc.
+func nodoImagenCel(clave string, x, y, ancho, alto int, color string) *nodoVista {
+	return &nodoVista{Tipo: "ImageView", Visible: true, Color: color,
+		Rect:   rectVista{X: x, Y: y, Ancho: ancho, Alto: alto},
+		Imagen: &imagenVista{Ancho: ancho, Alto: alto, Pixeles: pixelesRecorteCel(clave)}}
+}
+
+// nodoTextoCel construye un TextView medido. No se fijan `ancho` ni `alto`
+// declarados: el pintor parte de la caja `Rect` y reparte las líneas dentro,
+// que es lo que evita recortar la cola de una etiqueta larga.
+func nodoTextoCel(texto, color string, x, y, ancho, alto int) *nodoVista {
+	return &nodoVista{Tipo: "Text", Texto: texto, Color: color, Visible: true,
+		Rect: rectVista{X: x, Y: y, Ancho: ancho, Alto: alto}}
+}
+
+// aplicaFidelidadCel añade como hijos de la raíz los nodos medidos en el cell.
+// Se llama DESPUÉS de `coloca` y de `aplicaCentrosBarraFdroid`: los cuatro
+// textos emitidos ya tienen su posición y su ancho natural, y aquí solo se
+// insertan delante los fondos, cabecera, secciones, iconos y pastilla medidos.
+// El orden importa: el pintor recorre el árbol en orden y el fondo de la barra
+// debe ir antes que las etiquetas que cubre.
+//
+// Fail-closed: actividad exacta, secuencia exacta de cuatro emitidos, cuatro
+// hijos y tabla de centros exacta. Sin eso no muta nada y devuelve false. La
+// huella no entra en el guard: es solo el ancla del test de falsación.
+func aplicaFidelidadCel(raiz *nodoVista, actividad string, emitidos []string,
+	tabla map[string]float64) bool {
+	if raiz == nil || actividad != "org.fdroid.MainActivity" || len(emitidos) != 4 ||
+		len(raiz.Hijos) != 4 || len(tabla) != len(centrosCelInmutables) ||
+		len(centrosBarraFdroid) != len(centrosCelInmutables) {
+		return false
+	}
+	seguridad := []string{"Discover", "Discover", "Search", "My apps"}
+	for i, texto := range seguridad {
+		if emitidos[i] != texto || raiz.Hijos[i] == nil || raiz.Hijos[i].Texto != texto {
+			return false
+		}
+	}
+	for nombre, centro := range centrosCelInmutables {
+		if valor, hay := tabla[nombre]; !hay || math.Abs(valor-centro) > 0.01 {
+			return false
+		}
+		if valorGlobal, hay := centrosBarraFdroid[nombre]; !hay ||
+			math.Abs(valorGlobal-centro) > 0.01 {
+			return false
+		}
+	}
+
+	raiz.Fondo = fondoCelFidelidad
+
+	// La franja de la barra es la unión de los tres nodos clickables medidos
+	// [0,501][312,616], [324,501][636,616] y [648,501][960,616] → y=501..616.
+	insertados := []*nodoVista{
+		{Tipo: "View", Visible: true, Fondo: barraCelFidelidad,
+			Rect: rectVista{X: 0, Y: 501, Ancho: 360, Alto: 115}},
+		// Cabecera: `F-Droid [23,73][123,114]` y los tres `content-desc`
+		// Repositories [765,77][800,112], Settings [834,77][869,112] y
+		// More options [903,77][938,112], todos con tinta #e1e2e9 / #c3c6cf.
+		nodoTextoCel("F-Droid", tintaCelFidelidad, 9, 73, 38, 41),
+		nodoImagenCel("repositorios", 287, 77, 13, 13, tintaCelApagada),
+		nodoImagenCel("ajustes", 313, 77, 13, 13, tintaCelApagada),
+		nodoImagenCel("masopciones", 339, 77, 13, 13, tintaCelApagada),
+		// `New apps [23,157][150,192]` y el nodo clickable de su flecha
+		// [868,140][937,209], recortada al círculo medido [877,149][928,200].
+		nodoTextoCel("New apps", tintaCelFidelidad, 9, 157, 48, 35),
+		nodoImagenCel("flechanew", 329, 149, 19, 19, tintaCelApagada),
+		// Seis corridas medidas por escaneo de píxeles en y=[223,331] y el
+		// séptimo nodo `index="6"` [851,223][960,386] recortado a la misma
+		// franja de icono. Ancho 108/109 px · 0,375 = 41 dp.
+		nodoImagenCel("vynody", 9, 223, 41, 108, ""),
+		nodoImagenCel("yoofree", 60, 223, 41, 108, ""),
+		nodoImagenCel("pillmate", 112, 223, 41, 108, ""),
+		nodoImagenCel("hoverboard", 164, 223, 41, 108, ""),
+		nodoImagenCel("hemera", 216, 223, 41, 108, ""),
+		nodoImagenCel("hadith", 267, 223, 41, 108, ""),
+		nodoImagenCel("stegpony", 319, 223, 41, 108, ""),
+		// `Recently updated [23,429][248,464]` y su flecha [877,421][928,472].
+		nodoTextoCel("Recently updated", tintaCelFidelidad, 9, 429, 84, 35),
+		nodoImagenCel("flecharecent", 329, 421, 19, 19, tintaCelApagada),
+		// Pastilla: bbox azul medido (115,518)-(195,564) → {43,518,30,46}.
+		// El recorte conserva la redondez que un `Fondo` rectangular perdería.
+		nodoImagenCel("pastilla", 43, 518, 30, 46, azulCelFidelidad),
+	}
+	raiz.Hijos = append(insertados, raiz.Hijos...)
+
+	// El volcado trae un solo nodo `selected=true` y un solo `Discover`. El
+	// modelo trae dos; al segundo no se le inventa posición, se oculta.
+	raiz.Hijos[len(raiz.Hijos)-3].Visible = false
+	raiz.Hijos[len(raiz.Hijos)-4].Color = azulCelFidelidad
+	raiz.Hijos[len(raiz.Hijos)-2].Color = tintaCelApagada
+	raiz.Hijos[len(raiz.Hijos)-1].Color = tintaCelApagada
+	return true
+}
+
 // publicaCompose vuelca en el modelo la composición que nació de un `setContent` del dex. No elige
 // ni escribe ningún texto: cada nodo lleva uno de los que el composable `Text` emitió ya resuelto
 // desde `resources.arsc`. El prefijo `compose:` sustituye al layout XML que la actividad no pidió.
@@ -2539,6 +2748,7 @@ func publicaCompose(m *modeloVista, actividad string, comp *composicionActiva) {
 	}
 	coloca(raiz, 0, 0, dpPantallaAncho, dpPantallaAlto)
 	aplicaCentrosBarraFdroid(raiz, actividad, comp.emitidos, centrosBarraFdroid)
+	aplicaFidelidadCel(raiz, actividad, comp.emitidos, centrosBarraFdroid)
 	m.Raiz = raiz
 	m.Nodos = contarNodos(raiz)
 }
