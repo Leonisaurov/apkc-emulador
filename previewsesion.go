@@ -97,7 +97,8 @@ func modeloDeBytes(datos []byte, layout, locale string, guion []eventoUsuario) (
 }
 
 func modeloDeBytesConOpciones(datos []byte, o opcionesPreview) (*modeloVista, error) {
-	return modeloVistaDeAPKConEventos(datos, o.layout, !o.sinEjecutar, o.guion, o.locale)
+	// El envoltorio con eventos descarta rom y permisos; aquí tienen que llegar a cargaRom.
+	return modeloVistaDeAPKConOpciones(datos, o)
 }
 
 // nuevaSesionPreviewDelEntorno abre la sesión con el idioma que el hospedador fijó al crear la
@@ -105,12 +106,28 @@ func modeloDeBytesConOpciones(datos []byte, o opcionesPreview) (*modeloVista, er
 // APKC_SESION_LOCALE: las órdenes vivas no llevan `--locale`, así que el valor se lee una sola vez
 // aquí y queda en s.locale para todos los repintados. Es el camino que falsifica el test nativo.
 func nuevaSesionPreviewDelEntorno(datos []byte, layout string) (*sesionPreview, error) {
-	return nuevaSesionPreview(datos, layout, os.Getenv("APKC_SESION_LOCALE"))
+	return nuevaSesionPreviewDelEntornoConOpciones(datos, opcionesPreview{layout: layout})
+}
+
+// nuevaSesionPreviewDelEntornoConOpciones añade al arranque la ROM y los permisos del panel. Las
+// órdenes vivas no repiten la bandera: el modelo que abre la apk aquí es el único que siembra la
+// ROM y aplica la denegación por omisión sobre la lista completa del arranque.
+func nuevaSesionPreviewDelEntornoConOpciones(datos []byte, o opcionesPreview) (*sesionPreview, error) {
+	if o.locale == "" {
+		o.locale = os.Getenv("APKC_SESION_LOCALE")
+	}
+	return nuevaSesionPreviewConOpciones(datos, o)
 }
 
 // nuevaSesionPreview abre la apk una vez y deja la máquina viva en `onCreate`, sin órdenes.
 func nuevaSesionPreview(datos []byte, layout, locale string) (*sesionPreview, error) {
-	modelo, err := modeloDeBytes(datos, layout, locale, nil)
+	return nuevaSesionPreviewConOpciones(datos, opcionesPreview{layout: layout, locale: locale})
+}
+
+// nuevaSesionPreviewConOpciones es el cuerpo del arranque. Llama a modeloDeBytesConOpciones y no
+// a modeloDeBytes: este último construiría opcionesPreview sin rom y descartaría la bandera.
+func nuevaSesionPreviewConOpciones(datos []byte, o opcionesPreview) (*sesionPreview, error) {
+	modelo, err := modeloDeBytesConOpciones(datos, o)
 	if err != nil {
 		return nil, err
 	}
@@ -119,7 +136,7 @@ func nuevaSesionPreview(datos []byte, layout, locale string) (*sesionPreview, er
 	}
 	m := modelo.Ejecucion.maquina
 	return &sesionPreview{
-		datos: datos, layout: layout, locale: locale, paquete: modelo.Paquete,
+		datos: datos, layout: o.layout, locale: o.locale, paquete: modelo.Paquete,
 		res: modelo.Ejecucion, m: m, base: m.prog.dex,
 		pantallas: append([]string(nil), modelo.Ejecucion.Pantallas...),
 	}, nil
@@ -286,8 +303,20 @@ func (s *sesionPreview) aplicaEvento(ev eventoUsuario) error {
 		}
 		return nil
 	}
-	if err := s.m.entregaEvento(s.m.tabla, ev, s.res); err != nil {
-		return err
+	// `id/lista:N` es un clic en una fila y no un id literal: comparte el despacho con la pasada
+	// única. Si el pedido no es una fila, se entrega abajo como un evento normal.
+	atendida := false
+	if ev.Tipo == ordenPulsarTipo {
+		var err error
+		atendida, err = s.m.pulsaFilaPedida(s.m.tabla, s.res, ev.Dato)
+		if err != nil {
+			return err
+		}
+	}
+	if !atendida {
+		if err := s.m.entregaEvento(s.m.tabla, ev, s.res); err != nil {
+			return err
+		}
 	}
 	// un clic puede llamar a `startActivity` o a `finish()`: estabilizar aquí abre la actividad
 	// siguiente (o vuelve a la anterior) antes de publicar, igual que hace el bucle de una pasada

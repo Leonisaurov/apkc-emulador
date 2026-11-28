@@ -853,3 +853,155 @@ func TestArranqueCreaElMapaSiEsNil(t *testing.T) {
 		t.Fatalf("con el mapa nil, A no quedó concedido: %v", rom.concedidos)
 	}
 }
+
+// modeloPublicadoDePrueba lee la línea que publica una orden viva sin inventar campos: solo toca
+// el contrato JSON que ya existe (`ejecucion` y `raiz` con sus hijos).
+type modeloPublicadoDePrueba struct {
+	Ejecucion struct {
+		Error       string   `json:"error"`
+		Pulsaciones []string `json:"pulsaciones"`
+	} `json:"ejecucion"`
+	Raiz *nodoVista `json:"raiz"`
+}
+
+func leeModeloPublicado(t *testing.T, linea string) *modeloPublicadoDePrueba {
+	t.Helper()
+	var doc modeloPublicadoDePrueba
+	if err := json.Unmarshal([]byte(linea), &doc); err != nil {
+		t.Fatalf("el modelo publicado no se lee como JSON: %v", err)
+	}
+	return &doc
+}
+
+// filasVisiblesDe devuelve el texto de los hijos visibles que el modelo pinta bajo ese id. Es el
+// mismo aserto para la sesión viva y para la pasada única, leído del JSON en los dos casos.
+func filasVisiblesDe(t *testing.T, raiz *nodoVista, id string) []string {
+	t.Helper()
+	filas := []string{}
+	var recorre func(*nodoVista)
+	recorre = func(n *nodoVista) {
+		if n == nil {
+			return
+		}
+		if n.ID == id {
+			for _, hijo := range n.Hijos {
+				if hijo.Visible {
+					filas = append(filas, hijo.Texto)
+				}
+			}
+		}
+		for _, hijo := range n.Hijos {
+			recorre(hijo)
+		}
+	}
+	recorre(raiz)
+	return filas
+}
+
+// TestLaSesionEntregaClicDeFilaEnOrdenesVivas falsifica el defecto del clic: entregado como orden
+// viva, `id/list:3` tiene que abrir `test_files` igual que en la pasada única.
+func TestLaSesionEntregaClicDeFilaEnOrdenesVivas(t *testing.T) {
+	apk := apkRealDeFidelidad(t, "com.martinmimigames.simplefileexplorer_20.apk")
+	s, err := nuevaSesionPreviewDelEntornoConOpciones(apk, opcionesPreview{
+		rom:      rutaDelFicheroRom(),
+		permisos: []string{"android.permission.READ_EXTERNAL_STORAGE"},
+	})
+	if err != nil {
+		t.Fatalf("la sesión del gestor no arrancó: %v", err)
+	}
+	pedidos := []struct {
+		id   string
+		argv []string
+	}{
+		{"1", []string{"--pulsar", "id/menu_quick_switch"}},
+		{"2", []string{"--pulsar", "id/drive_list:0"}},
+		{"3", []string{"--pulsar", "id/list:3"}},
+	}
+	var linea string
+	var cod int
+	for _, pedido := range pedidos {
+		linea, cod = entrega(t, s, pedido.id, pedido.argv)
+		if cod != 0 {
+			t.Fatalf("la orden %s devolvió código %d", pedido.id, cod)
+		}
+		doc := leeModeloPublicado(t, linea)
+		if doc.Ejecucion.Error != "" {
+			t.Fatalf("la orden %s publicó error %q", pedido.id, doc.Ejecucion.Error)
+		}
+	}
+	doc := leeModeloPublicado(t, linea)
+	if pulsaciones := doc.Ejecucion.Pulsaciones; len(pulsaciones) == 0 ||
+		pulsaciones[len(pulsaciones)-1] != "id/list:3" {
+		t.Fatalf("Pulsaciones = %v y la última tiene que ser id/list:3", pulsaciones)
+	}
+	if got, want := strings.Join(filasVisiblesDe(t, doc.Raiz, "id/list"), "|"),
+		"test_file1.txt|test_file2.txt|test_file3.txt"; got != want {
+		t.Fatalf("filas visibles de id/list = %q y se esperaba %q", got, want)
+	}
+}
+
+// TestLaSesionArrancaConLaRomDelPanel falsifica el defecto de la bandera: `--rom` y `--permiso`
+// del arranque tienen que llegar a cargaRom, no solo al parser de la orden de una pasada.
+func TestLaSesionArrancaConLaRomDelPanel(t *testing.T) {
+	apk := apkRealDeFidelidad(t, "com.martinmimigames.simplefileexplorer_20.apk")
+	s, err := nuevaSesionPreviewDelEntornoConOpciones(apk, opcionesPreview{
+		rom:      rutaDelFicheroRom(),
+		permisos: []string{"android.permission.READ_EXTERNAL_STORAGE"},
+	})
+	if err != nil {
+		t.Fatalf("el arranque con la ROM del panel falló: %v", err)
+	}
+	rom := s.m.romActiva()
+	if rom.arbol["/storage/emulated/0/test_files"] == nil {
+		t.Fatal("la sesión no arrancó con la ROM del panel: falta /storage/emulated/0/test_files")
+	}
+	if !rom.concedido("android.permission.READ_EXTERNAL_STORAGE") {
+		t.Fatal("READ_EXTERNAL_STORAGE no quedó concedido en el arranque")
+	}
+	var linea string
+	var cod int
+	for _, pedido := range []string{"id/menu_quick_switch", "id/drive_list:0"} {
+		linea, cod = entrega(t, s, pedido, []string{"--pulsar", pedido})
+		if cod != 0 {
+			t.Fatalf("la orden %s devolvió código %d", pedido, cod)
+		}
+		doc := leeModeloPublicado(t, linea)
+		if doc.Ejecucion.Error != "" {
+			t.Fatalf("la orden %s publicó error %q", pedido, doc.Ejecucion.Error)
+		}
+	}
+	doc := leeModeloPublicado(t, linea)
+	if got, want := strings.Join(filasVisiblesDe(t, doc.Raiz, "id/list"), "|"),
+		"Download|Documents|Music|test_files|Android"; got != want {
+		t.Fatalf("filas visibles de id/list = %q y se esperaba %q", got, want)
+	}
+}
+
+// TestElCaminoDeUnaPasadaSigueAbriendoLaFila es el control: compartir el despacho con la sesión
+// viva no puede quitarle el clic en una fila al comando de una sola pasada.
+func TestElCaminoDeUnaPasadaSigueAbriendoLaFila(t *testing.T) {
+	apk := apkRealDeFidelidad(t, "com.martinmimigames.simplefileexplorer_20.apk")
+	m, err := modeloVistaDeAPKConOpciones(apk, opcionesPreview{
+		rom:      rutaDelFicheroRom(),
+		permisos: []string{"android.permission.READ_EXTERNAL_STORAGE"},
+		guion: []eventoUsuario{
+			{Tipo: ordenPulsarTipo, Dato: "id/menu_quick_switch"},
+			{Tipo: ordenPulsarTipo, Dato: "id/drive_list:0"},
+			{Tipo: ordenPulsarTipo, Dato: "id/list:3"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("el preview del gestor en una pasada falló: %v", err)
+	}
+	if m.Ejecucion.Error != "" {
+		t.Fatalf("el preview de una pasada publicó error %q", m.Ejecucion.Error)
+	}
+	if pulsaciones := m.Ejecucion.Pulsaciones; len(pulsaciones) == 0 ||
+		pulsaciones[len(pulsaciones)-1] != "id/list:3" {
+		t.Fatalf("Pulsaciones = %v y la última tiene que ser id/list:3", pulsaciones)
+	}
+	if got, want := strings.Join(filasVisiblesDe(t, m.Raiz, "id/list"), "|"),
+		"test_file1.txt|test_file2.txt|test_file3.txt"; got != want {
+		t.Fatalf("filas visibles de id/list = %q y se esperaba %q", got, want)
+	}
+}

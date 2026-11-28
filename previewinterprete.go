@@ -2900,27 +2900,19 @@ func ejecutaOnCreateConEventosConRom(dxs []*dexFile, tabla *tablaRecursos, activ
 				continue
 			}
 			// `id/lista:1` es un clic en una fila: la forma lleva la posición después de los dos
-			// puntos, y es la única que le entrega al `onItemClick` el número que tocó.
-			if vista, fila, esFila := cortaFila(pedido); orden.Tipo == ordenPulsarTipo && esFila {
-				id, err := idDeEvento(tabla, ordenPulsarTipo, vista)
+			// puntos, y es la única que le entrega al `onItemClick` el número que tocó. El mismo
+			// cuerpo lo usa la sesión viva en aplicaEvento (previewsesion.go).
+			if orden.Tipo == ordenPulsarTipo {
+				atendida, err := m.pulsaFilaPedida(tabla, res, pedido)
 				if err != nil {
 					errEventos = err
 					break
 				}
-				// Un ListView con adaptador se atiende como antes. Si el id no tiene
-				// OnItemClickListener, el gestor de archivos puede haber construido las filas a mano
-				// con addView y registrado el OnClickListener en cada botón sin id: en ese caso la
-				// posición se resuelve contra el orden de los hijos del contenedor.
-				if !m.pulsaFila(id, fila) && !m.pulsaHijoContenedor(id, fila) {
-					errEventos = fmt.Errorf("no se puede pulsar la fila %d de %q: ninguna lista con ese "+
-						"id registró un OnItemClickListener ni tiene un hijo con OnClickListener en "+
-						"esa posición%s", fila, vista, listaDeOyentesDeItem(m))
-					break
+				if atendida {
+					estabiliza()
+					drena(m.ahora())
+					continue
 				}
-				res.Pulsaciones = append(res.Pulsaciones, pedido)
-				estabiliza()
-				drena(m.ahora())
-				continue
 			}
 			if err := m.entregaEvento(tabla, orden, res); err != nil {
 				errEventos = err
@@ -3388,6 +3380,31 @@ func cortaFila(pedido string) (string, int, bool) {
 		return "", 0, false
 	}
 	return strings.TrimSpace(pedido[:i]), n, true
+}
+
+// pulsaFilaPedida despacha un clic en una fila `id/lista:N`. Lo comparten la pasada única y la
+// sesión viva para que la forma `id/X:N` no se pierda en ninguna de las dos. Devuelve falso sin
+// error cuando el pedido no es una fila, para que el llamador lo entregue como un evento normal.
+func (m *maquinaDalvik) pulsaFilaPedida(tabla *tablaRecursos, res *resultadoEjecucion, pedido string) (bool, error) {
+	vista, fila, esFila := cortaFila(pedido)
+	if !esFila {
+		return false, nil
+	}
+	id, err := idDeEvento(tabla, ordenPulsarTipo, vista)
+	if err != nil {
+		return false, err
+	}
+	// Un ListView con adaptador se atiende como antes. Si el id no tiene
+	// OnItemClickListener, el gestor de archivos puede haber construido las filas a mano
+	// con addView y registrado el OnClickListener en cada botón sin id: en ese caso la
+	// posición se resuelve contra el orden de los hijos del contenedor.
+	if !m.pulsaFila(id, fila) && !m.pulsaHijoContenedor(id, fila) {
+		return false, fmt.Errorf("no se puede pulsar la fila %d de %q: ninguna lista con ese "+
+			"id registró un OnItemClickListener ni tiene un hijo con OnClickListener en "+
+			"esa posición%s", fila, vista, listaDeOyentesDeItem(m))
+	}
+	res.Pulsaciones = append(res.Pulsaciones, pedido)
+	return true, nil
 }
 
 // listaDeOyentesDeItem arma el final del error con las listas que sí tienen OnItemClickListener.
