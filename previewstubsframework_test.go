@@ -4332,3 +4332,48 @@ func TestAppsSembradasDelPackageManager(t *testing.T) {
 		t.Errorf("alguna API de apps cayó en el aviso de stub ausente: %s", avisos)
 	}
 }
+
+// TestGetParentFileDevuelveElPadreSembrado comprueba el stub genérico sin rutas ni paquetes de
+// una app concreta: el padre es el de la ruta sembrada en el constructor del File. Se exige que
+// getParent y getAbsolutePath sigan devolviendo cadenas, como antes de este stub.
+func TestGetParentFileDevuelveElPadreSembrado(t *testing.T) {
+	m := maquinaDeStubs()
+	casos := []struct {
+		ruta     string
+		esperado string
+	}{
+		{"/a/b", "/a"},
+		{"/a", "/"},
+		{"/", ""},
+		{"directorio/nombre", ""},
+	}
+	for _, c := range casos {
+		v, ok, err := m.intentaStub([]string{"Ljava/io/File;"}, "getParentFile",
+			"()Ljava/io/File;", nil, objetoDeRuta(c.ruta))
+		if err != nil || !ok {
+			t.Fatalf("getParentFile sobre %q: v=%v ok=%v err=%v", c.ruta, v, ok, err)
+		}
+		if c.esperado == "" {
+			if v != nil {
+				t.Errorf("getParentFile sobre %q dio %v y se esperaba el nulo", c.ruta, v)
+			}
+			continue
+		}
+		papa := esperaObjetoDeStub(t, v, "Ljava/io/File;")
+		if papa.campos["file.ruta"] != c.esperado {
+			t.Errorf("getParentFile sobre %q dio %v y se esperaba %q", c.ruta, papa.campos, c.esperado)
+		}
+	}
+	padre, ok, err := m.intentaStub([]string{"Ljava/io/File;"}, "getParent",
+		"()Ljava/lang/String;", nil, objetoDeRuta("/a/b"))
+	if err != nil || !ok {
+		t.Fatalf("getParent: v=%v ok=%v err=%v", padre, ok, err)
+	}
+	esperaCadenaDeStub(t, padre, "/a")
+	absoluto, ok, err := m.intentaStub([]string{"Ljava/io/File;"}, "getAbsolutePath",
+		"()Ljava/lang/String;", nil, objetoDeRuta("/a/b"))
+	if err != nil || !ok {
+		t.Fatalf("getAbsolutePath: v=%v ok=%v err=%v", absoluto, ok, err)
+	}
+	esperaCadenaDeStub(t, absoluto, "/a/b")
+}

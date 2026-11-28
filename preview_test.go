@@ -1530,3 +1530,32 @@ func TestRegistraRetiradasSobreviveAlRefresh(t *testing.T) {
 		t.Error("la vista recreada tras el refresh volvió a publicarse")
 	}
 }
+
+// TestGetParentFileFalsacionSinStub recorre el mismo invoke-virtual que la Gestor: el dex
+// declara File.getParentFile y no trae cuerpo, así que solo el stub puede entregar el padre.
+// APKC_FALSAR_GETPARENTFILE=1 apaga los stubs (el «caza» que retira el stub); entonces la
+// llamada cae al cero del tipo de retorno y la prueba falla con --- FAIL, como antes del fix.
+func TestGetParentFileFalsacionSinStub(t *testing.T) {
+	if os.Getenv("APKC_FALSAR_GETPARENTFILE") == "1" {
+		stubsFrameworkActivos = false
+		defer func() { stubsFrameworkActivos = true }()
+	}
+	m := maquinaDeStubs()
+	m.prog = &programaDalvik{clases: map[string]*claseDalvik{}}
+	d := &dexFile{methods: []dexMethod{{
+		owner: "Ljava/io/File;", name: "getParentFile",
+		proto: dexProto{returnType: "Ljava/io/File;"},
+	}}}
+	v, err := m.invoca(0x6e, d, 0, []int{0}, []any{objetoDeRuta("/a/b")}, "")
+	if err != nil {
+		t.Fatalf("invoke-virtual File.getParentFile: %v", err)
+	}
+	papa, ok := v.(*objetoDalvik)
+	if !ok {
+		t.Fatalf("File.getParentFile devolvió %T (%v) y se esperaba un File con ruta /a; avisos: %v",
+			v, v, m.avisos)
+	}
+	if papa.campos["file.ruta"] != "/a" {
+		t.Errorf("el padre tiene la ruta %v y se esperaba /a", papa.campos["file.ruta"])
+	}
+}

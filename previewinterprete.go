@@ -8178,7 +8178,7 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			"loadDataWithBaseURL", "evaluateJavascript", "requestPermissions",
 			"shouldShowRequestPermissionRationale",
 			"exists", "isDirectory", "isFile", "canRead", "canWrite", "length",
-			"listFiles", "list", "getAbsolutePath", "getName", "getParent",
+			"listFiles", "list", "getAbsolutePath", "getName", "getParent", "getParentFile",
 			"mkdir", "mkdirs", "createNewFile", "delete", "renameTo",
 			"removeAllViews", "isShown":
 			return nil, false, nil
@@ -11661,6 +11661,21 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 				campos[k] = v
 			}
 			return &objetoDalvik{clase: "Ljava/io/File;", campos: campos}, true, nil
+		}
+	case "getParentFile":
+		// Igual que getParent, pero entrega OTRO File: MainActivity.a lo guarda como padre y
+		// MainActivity.m decide con él si la navegación hacia atrás tiene donde volver. La ruta
+		// relativa no tiene padre modelado (no hay directorio de trabajo), así que se devuelve nulo.
+		if len(vals) == 0 && proto == "()Ljava/io/File;" && obj != nil && es("Ljava/io/File;") {
+			ruta := strings.TrimSuffix(m.rutaDeFichero(obj), "/")
+			if !strings.HasPrefix(ruta, "/") {
+				return nil, true, nil
+			}
+			i := strings.LastIndex(ruta, "/")
+			if i <= 0 {
+				return objetoDeRuta("/"), true, nil
+			}
+			return objetoDeRuta(ruta[:i]), true, nil
 		}
 	case "getPath":
 		// la ruta que se guardó al construir el File. Sin ruta conocida se devuelve la cadena
