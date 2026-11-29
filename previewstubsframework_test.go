@@ -4139,6 +4139,33 @@ func TestRedWispFalloDeLecturaNoInventaRespuesta(t *testing.T) {
 // TestComposeSetContentPublicaTexto es el criterio falsable de la Fase F sobre la APK medida: el
 // `setContent` del dex debe arrancar la composición y `Text` debe publicar un texto que ya venía en
 // `resources.arsc`, sin caer en la pantalla falsa `res/A1.xml`. Sin APK no hay medición: falla.
+// TestComposeBarraDelCellEsPulsable cierra el criterio funcional de la Fase H: los tres destinos
+// de la barra medidos en el cell publican un idRef, registran los `Function0` que el dex entregó a
+// `SelectableKt.selectable` y `--pulsar` invoca ese lambda sin cortar la ejecución.
+func TestComposeBarraDelCellEsPulsable(t *testing.T) {
+	aíslaLosServiciosDelPreview(t)
+	apk := apkRealDeFidelidad(t, "F-Droid.apk")
+	guion := []eventoUsuario{
+		{Tipo: ordenPulsarTipo, Dato: "0xfd000001"},
+		{Tipo: ordenPulsarTipo, Dato: "0xfd000002"},
+		{Tipo: ordenPulsarTipo, Dato: "0xfd000003"},
+	}
+	m, err := modeloVistaDeAPKConOpciones(apk, opcionesPreview{guion: guion})
+	if err != nil {
+		t.Fatalf("el preview de F-Droid con clics falló: %v", err)
+	}
+	if m.Ejecucion == nil || m.Ejecucion.Error != "" {
+		t.Fatalf("ejecucion.error=%v; se esperaba una portada pulsable sin cortes", m.Ejecucion)
+	}
+	if len(m.Ejecucion.Oyentes) != 3 || len(m.Ejecucion.Pulsaciones) != 3 {
+		t.Errorf("oyentes=%v pulsaciones=%v; se esperaban tres de cada uno",
+			m.Ejecucion.Oyentes, m.Ejecucion.Pulsaciones)
+	}
+	if !strings.HasPrefix(m.Layout, "compose:") {
+		t.Errorf("layout=%q; se esperaba la portada de Compose", m.Layout)
+	}
+}
+
 func TestComposeSetContentPublicaTexto(t *testing.T) {
 	// Otras pruebas dejan el registro global de servicios marcado como cargado con un zip sintético.
 	// Sin este aislamiento la vista previa no relee META-INF/services de esta APK y la cadena de

@@ -2759,6 +2759,27 @@ func publicaCompose(m *modeloVista, actividad string, comp *composicionActiva) {
 	coloca(raiz, 0, 0, dpPantallaAncho, dpPantallaAlto)
 	aplicaCentrosBarraFdroid(raiz, actividad, comp.emitidos, centrosBarraFdroid)
 	aplicaFidelidadCel(raiz, actividad, comp.emitidos, centrosBarraFdroid)
+	// La franja inferior del cell trae tres destinos medidos. El intérprete guardó los `Function0`
+	// que el propre dex pasó a `selectable` en orden de emisión: se les da un idRef sintético y se
+	// marcan como pulsables para que `--pulsar` llegue al lambda real. El `Discover` duplicado de la
+	// cabecera (y=24) se deja intacto.
+	if len(comp.clics) > 0 {
+		indice := 0
+		for _, n := range raiz.Hijos {
+			if n == nil || n.Rect.Y < 500 || n.Texto == "" {
+				continue
+			}
+			if n.Texto != "Discover" && n.Texto != "Search" && n.Texto != "My apps" {
+				continue
+			}
+			if indice >= len(comp.clics) {
+				break
+			}
+			n.IDRef = comp.clics[indice].clave
+			n.Oyente = true
+			indice++
+		}
+	}
 	m.Raiz = raiz
 	m.Nodos = contarNodos(raiz)
 }

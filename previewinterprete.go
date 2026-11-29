@@ -707,6 +707,12 @@ func anchoDe(tipo string) int {
 	return 1
 }
 
+// clicCompose asocia un idRef sintético con el lambda que la app entregó a un modifier clicable.
+type clicCompose struct {
+	clave string
+	fn    *objetoDalvik
+}
+
 // composicionActiva es el estado de una composición que nació de un `setContent` ejecutado desde el
 // dex. Los textos que el composable publica se guardan aquí para que el modelo los lea sin inventarlos.
 type composicionActiva struct {
@@ -738,6 +744,10 @@ type composicionActiva struct {
 	// el anidamiento legítimo de un composable.
 	enLambda map[*objetoDalvik]int
 	emitidos []string
+	// clics guarda los `Function0` que el propio dex pasa a `selectable`/`clickable` de Compose,
+	// con un idRef sintético estable por orden de emisión. La barra del cell se publica con esos
+	// ids y `pulsa` invoca el lambda real: sin esto la portada se ve pero no responde.
+	clics []clicCompose
 	// proveidos es la pila de marcos que los `CompositionLocalProvider` del dex entregan al
 	// Composer. Cada `startProviders`/`startProvider` abre un marco y su `end` lo cierra; `consume`
 	// busca de la cima al fondo para que el valor más reciente gane, sin mirar nombres de la APK.
@@ -3259,6 +3269,11 @@ func (m *maquinaDalvik) oyentesDeVista() []oyenteVista {
 		}
 		salida = append(salida, o)
 	}
+	if m.composicion != nil {
+		for _, c := range m.composicion.clics {
+			salida = append(salida, oyenteVista{IDRef: c.clave})
+		}
+	}
 	return salida
 }
 
@@ -3357,6 +3372,29 @@ func (m *maquinaDalvik) ejecutaOnClick(reg oyenteRegistrado, etiqueta string) bo
 // `setOnClickListener` que sustituye al anterior. Devuelve falso cuando ninguna vista con ese id
 // tiene oyente, que es lo que distingue «no hay a quién pulsar» de «se pulsó y no hizo nada».
 func (m *maquinaDalvik) pulsa(id uint32) bool {
+	// Los destinos de la barra de Compose no registran `setOnClickListener`: su acción es el
+	// `Function0` que el dex pasó a `selectable`. Se invoca el cuerpo real del lambda, igual que
+	// en `rememberSaveable`, sin fabricar pantalla ni texto.
+	if m.composicion != nil {
+		pedido := fmt.Sprintf("%#08x", id)
+		for _, c := range m.composicion.clics {
+			if c.clave != pedido || c.fn == nil {
+				continue
+			}
+			claseFn := c.fn.clase
+			if c.fn.claseConcreta != "" {
+				claseFn = c.fn.claseConcreta
+			}
+			met := m.buscaMetodo(claseFn, "invoke", "()Ljava/lang/Object;")
+			if met == nil || met.item == nil {
+				return false
+			}
+			if _, err := m.ejecutaCuerpo(claseFn, met, []any{c.fn}, []string{claseFn}); err != nil {
+				m.avisa("compose:Click %s: %v (aproximación)", c.clave, err)
+			}
+			return true
+		}
+	}
 	for i := len(m.oyentes) - 1; i >= 0; i-- {
 		reg := m.oyentes[i]
 		vista, ok := reg.vista.(*objetoDalvik)
@@ -6124,6 +6162,14 @@ func (m *maquinaDalvik) invoca(op byte, d *dexFile, idx uint32, palabras []int, 
 	}
 	ref := d.methods[idx]
 	proto := descDeProto(ref.proto)
+	// El dex de esta APK guarda `toString` con el method_id ofuscado "AZ" (proto
+	// `()Ljava/lang/String;`): dexdump lo reescribe al desarmar, pero el intérprete ejecuta el
+	// nombre crudo. Sin canonicalizar, el stub de StringBuilder no lo reconoce y devuelve null,
+	// que luego corta la ejecución en un `Object.AZ` sobre receptor nulo (NewPipe, §457).
+	nombre := ref.name
+	if nombre == "AZ" && ref.proto.returnType == "Ljava/lang/String;" && len(ref.proto.params) == 0 {
+		nombre = "toString"
+	}
 	esEstatico := op == 0x71
 	var receptor any
 	var vals []any
@@ -6498,7 +6544,7 @@ func (m *maquinaDalvik) invoca(op byte, d *dexFile, idx uint32, palabras []int, 
 			}
 			siembraMapaDelBuilder(mapa)
 			candidatos := []string{ref.owner, "Ljava/util/Map;", mapa.clase, mapa.claseConcreta}
-			if v, ok, err := m.intentaStub(candidatos, ref.name, proto, vals, receptor); ok || err != nil {
+			if v, ok, err := m.intentaStub(candidatos, nombre, proto, vals, receptor); ok || err != nil {
 				return v, err
 			}
 		}
@@ -6586,14 +6632,14 @@ func (m *maquinaDalvik) invoca(op byte, d *dexFile, idx uint32, palabras []int, 
 	if obj, ok := receptor.(*objetoDalvik); ok {
 		candidatos = append(m.jerarquiaDelDex(obj.clase), candidatos...)
 	}
-	if v, ok, err := m.intentaStub(candidatos, ref.name, proto, vals, receptor); ok || err != nil {
+	if v, ok, err := m.intentaStub(candidatos, nombre, proto, vals, receptor); ok || err != nil {
 		return v, err
 	}
 
 	// 3) sin resolver: cero del tipo de retorno y aviso, que es lo que evita confundir una
 	// aproximación con una ejecución
 	m.avisa("%s.%s%s no está en el dex ni en los stubs: se devuelve el cero de %s",
-		claseCorta(ref.owner), ref.name, proto, ref.proto.returnType)
+		claseCorta(ref.owner), nombre, proto, ref.proto.returnType)
 	return valorCero(ref.proto.returnType), nil
 }
 
@@ -8023,6 +8069,26 @@ func (m *maquinaDalvik) atiendeCompose(ref *dexMethod, receptor any, vals []any)
 			return vals[0], true, nil
 		}
 		return nil, true, nil
+	case (strings.HasSuffix(ref.owner, "SelectableKt;") ||
+		strings.HasSuffix(ref.owner, "ClickableKt;")) &&
+		(strings.HasPrefix(ref.name, "selectable-") ||
+			strings.HasPrefix(ref.name, "clickable-") ||
+			strings.HasPrefix(ref.name, "combinedClickable-")):
+		// NavigationBarItem usa selectable, no clickable. El `Function0` que recibe es la acción
+		// real del destino; se guarda con un idRef sintético y se deja que el cuerpo del dex
+		// construya el Modifier, porque sustituirlo cambiaría la geometría ya medida.
+		for i, p := range ref.proto.params {
+			if p != "Lkotlin/jvm/functions/Function0;" || i >= len(vals) {
+				continue
+			}
+			if fn, ok := vals[i].(*objetoDalvik); ok && fn != nil {
+				comp := m.composicionDe()
+				clave := fmt.Sprintf("%#08x", 0xfd000001+uint32(len(comp.clics)))
+				comp.clics = append(comp.clics, clicCompose{clave: clave, fn: fn})
+				m.avisaCompose("compose:Click:%s", clave)
+			}
+		}
+		return nil, false, nil
 	case ref.owner == "Landroidx/compose/material3/TextKt;" && strings.HasPrefix(ref.name, "Text-"):
 		return m.composeText(vals)
 	}

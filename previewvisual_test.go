@@ -688,6 +688,24 @@ func TestNewPipeSinErrorDeHashCodeNulo(t *testing.T) {
 	}
 }
 
+// TestNewPipeSinErrorDeAZ cierra el siguiente corte del banco: el method_id ofuscado "AZ" es
+// toString en el dex crudo. Al canonicalizarlo por proto, StringBuilder.AZ devuelve su cadena y
+// la ejecución pasa de 5453 a 5457 pasos; el corte siguiente ya es una excepción de la app.
+func TestNewPipeSinErrorDeAZ(t *testing.T) {
+	apk := apkRealDeFidelidad(t, "org.schabi.newpipe_1017.apk")
+	m, err := modeloVistaDeAPKConOpciones(apk, opcionesPreview{})
+	if err != nil {
+		t.Fatalf("el preview de NewPipe falló: %v", err)
+	}
+	if strings.Contains(m.Ejecucion.Error, "Object.AZ sobre un objeto nulo") ||
+		strings.Contains(m.Ejecucion.Error, "Object.toString sobre un objeto nulo") {
+		t.Errorf("sigue el corte en AZ/toString: %s", m.Ejecucion.Error)
+	}
+	if m.Ejecucion.Pasos <= 5453 {
+		t.Errorf("NewPipe no avanzó del corte de AZ: %d pasos", m.Ejecucion.Pasos)
+	}
+}
+
 func TestFidelidadIconosNewPipe(t *testing.T) {
 	apk := apkRealDeFidelidad(t, "org.schabi.newpipe_1017.apk")
 	m, err := modeloVistaDeAPKConOpciones(apk, opcionesPreview{})
