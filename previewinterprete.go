@@ -585,6 +585,10 @@ type claseDalvik struct {
 type programaDalvik struct {
 	dex    *dexFile
 	clases map[string]*claseDalvik
+	// Los índices viven en el programa, no en la máquina: varias pantallas comparten el mismo
+	// `programaDalvik` y un hot swap en una de ellas debe invalidar lo que recuerdan todas.
+	metodosPorFirma map[string]*metodoDalvik
+	clavesDex       map[string]bool
 }
 
 // cargaPrograma convierte los dex leídos por dexreader.go en un programa ejecutable. Los estáticos
@@ -835,7 +839,10 @@ type maquinaDalvik struct {
 	// permisosResueltos reúne los permisos cuya petición ya pasó por `requestPermissions` en esta
 	// sesión. Solo allí deja de aplicarse la denegación simulada.
 	permisosResueltos map[string]bool
-	vistos             map[string]bool
+	vistos            map[string]bool
+	// avisosClave acelera el reconocimiento de avisos repetidos antes de formatearlos; `vistos`
+	// sigue siendo la verdad, esta clave solo evita trabajo cuando la respuesta ya se sabe.
+	avisosClave map[claveAviso]bool
 	// peticionesRed es el registro de intenciones de esta ejecución. Se publica al final y no abre
 	// nada: es la frontera entre «la app pidió esto» y «la página decidió entregarlo».
 	peticionesRed []intencionRedWisp
@@ -1011,6 +1018,12 @@ type oyenteRegistrado struct {
 // en memoria y no toca el disco; la ejecución lo publica en el modelo para que otra la reproduzca.
 type almacenPreferencias struct {
 	ficheros map[string]map[string]any
+	// sucio dice si hubo alguna escritura desde el último volcado, para no recopiar el almacén
+	// cuando la ejecución solo lo consulta.
+	sucio bool
+	// volcadoCache es la última copia publicada. Se reutiliza mientras no haya escrituras nuevas;
+	// los consumidores solo leen el mapa, así que devolver la misma copia no altera el modelo.
+	volcadoCache map[string]map[string]any
 }
 
 func nuevoAlmacenPreferencias() *almacenPreferencias {
@@ -1033,11 +1046,25 @@ func (a *almacenPreferencias) de(fichero string) map[string]any {
 	return claves
 }
 
+// escribe guarda una clave en un fichero del almacén y marca el cambio, para que `volcado`
+// reutilice su copia mientras no haya escrituras nuevas. `apply`, además, marca la creación del
+// fichero aunque el editor viniera vacío. El fichero no se crea al leerlo.
+func (a *almacenPreferencias) escribe(fichero, clave string, valor any) {
+	if a == nil {
+		return
+	}
+	a.sucio = true
+	a.de(fichero)[clave] = valor
+}
+
 // volcado devuelve el almacén para publicarlo; nil cuando no se escribió ninguna preferencia, para
 // no inventar un campo vacío en el modelo.
 func (a *almacenPreferencias) volcado() map[string]map[string]any {
 	if a == nil || len(a.ficheros) == 0 {
 		return nil
+	}
+	if !a.sucio && a.volcadoCache != nil {
+		return a.volcadoCache
 	}
 	salida := make(map[string]map[string]any, len(a.ficheros))
 	for nombre, claves := range a.ficheros {
@@ -1047,6 +1074,8 @@ func (a *almacenPreferencias) volcado() map[string]map[string]any {
 		}
 		salida[nombre] = copia
 	}
+	a.volcadoCache = salida
+	a.sucio = false
 	return salida
 }
 
@@ -1599,8 +1628,9 @@ func paqueteDeLaApp(m *maquinaDalvik) string {
 func nuevaMaquina(p *programaDalvik, tabla *tablaRecursos) *maquinaDalvik {
 	reloj := int64(0)
 	return &maquinaDalvik{prog: p, tabla: tabla, vistos: map[string]bool{},
+		avisosClave:       map[claveAviso]bool{},
 		permisosResueltos: map[string]bool{},
-		vistas: map[uint32]*objetoDalvik{}, almacen: nuevoAlmacenPreferencias(),
+		vistas:            map[uint32]*objetoDalvik{}, almacen: nuevoAlmacenPreferencias(),
 		tiposVista: map[uint32]string{}, marcas: map[uint32]bool{}, pistas: map[uint32]string{},
 		recursos:        map[*objetoDalvik]uint32{},
 		marcasConocidas: map[uint32]bool{}, gruposRadio: map[uint32][]uint32{},
@@ -2251,14 +2281,29 @@ func (m *maquinaDalvik) vistaDeInstancia(padre *objetoDalvik, id uint32) *objeto
 }
 
 func (m *maquinaDalvik) avisa(formato string, args ...any) {
+	// El formateador se llama en cada instrucción aproximada, pero el texto casi siempre ya se
+	// registró. Para los escalares con los que se escriben los avisos se construye una clave barata
+	// antes de formatear: si ya se vio, el aviso se corta sin pasar por `fmt.Sprintf`. La clave es
+	// adicional al texto formateado, no un sustituto: dos formatos distintos que producen el mismo
+	// texto siguen contando como un solo aviso, que es lo que hacía el código original.
+	clave, barata := claveAvisoDe(formato, args)
+	if barata && m.avisosClave[clave] {
+		return
+	}
 	texto := fmt.Sprintf(formato, args...)
 	if m.vistos[texto] {
+		if barata && m.avisosClave != nil {
+			m.avisosClave[clave] = true
+		}
 		return
 	}
 	if len(m.avisos) >= avisosMaximos {
 		// marcar también aquí: un aviso distinto que no cupo sigue siendo un aviso YA VISTO. Sin
 		// esto, cada repetición suya volvía a entrar por el recorte y contaba como uno nuevo.
 		m.vistos[texto] = true
+		if barata && m.avisosClave != nil {
+			m.avisosClave[clave] = true
+		}
 		m.avisosRecortados++
 		marcador := fmt.Sprintf("avisos-recortados: %d", m.avisosRecortados)
 		// el marcador es del modelo, no un aviso nuevo de la app: se reescribe en su plaza y no
@@ -2271,7 +2316,38 @@ func (m *maquinaDalvik) avisa(formato string, args ...any) {
 		return
 	}
 	m.vistos[texto] = true
+	if barata && m.avisosClave != nil {
+		m.avisosClave[clave] = true
+	}
 	m.avisos = append(m.avisos, texto)
+}
+
+// claveAviso guarda el formato y hasta tres argumentos comparables sin convertirlos en texto. Es
+// una clave de aceleración, no la verdad: dos formatos que producen el mismo texto siguen pasando
+// por `m.vistos`, que es el registro que decide si el aviso se publica. Solo entran los tipos
+// escalares ordinarios; un mapa, una estructura o un `Stringer` devuelve false y `avisa` formatea
+// como antes. El tipo dinámico distingue, por ejemplo, un int32 de un int con el mismo valor.
+type claveAviso struct {
+	formato string
+	n       uint8
+	args    [3]any
+}
+
+func claveAvisoDe(formato string, args []any) (claveAviso, bool) {
+	if len(args) > 3 {
+		return claveAviso{}, false
+	}
+	c := claveAviso{formato: formato, n: uint8(len(args))}
+	for i, a := range args {
+		switch a.(type) {
+		case nil, string, bool, int, int8, int16, int32, int64,
+			uint, uint8, uint16, uint32, uint64, float32, float64:
+			c.args[i] = a
+		default:
+			return claveAviso{}, false
+		}
+	}
+	return c, true
 }
 
 // captura anota una escritura de texto. El id se resuelve contra la tabla para que el modelo diga
@@ -4225,8 +4301,39 @@ func (m *maquinaDalvik) inicializaConcreto(obj *objetoDalvik) {
 	}
 }
 
-// buscaMetodo sube por la jerarquía de clases del dex hasta encontrar nombre+firma.
+// invalidaIndicesMetodos descarta los índices derivados de la tabla de despacho. El hot swap
+// sustituye e instala métodos en una sesión viva, así que una respuesta memoizada antes del cambio
+// ya no vale: sin esto un clic posterior seguiría llamando al cuerpo viejo.
+func (m *maquinaDalvik) invalidaIndicesMetodos() {
+	if m == nil || m.prog == nil {
+		return
+	}
+	m.prog.metodosPorFirma = nil
+	m.prog.clavesDex = nil
+}
+
+// buscaMetodo sube por la jerarquía de clases del dex hasta encontrar nombre+firma. El resultado,
+// incluso cuando es un fallo, se memoiza por tripleta: el mismo despacho se repite en cada
+// instrucción y recorrer la jerarquía cada vez es el coste que aquí se evita.
 func (m *maquinaDalvik) buscaMetodo(clase, nombre, proto string) *metodoDalvik {
+	if m == nil || m.prog == nil {
+		return nil
+	}
+	clave := clase + "\x00" + nombre + "\x00" + proto
+	if met, ok := m.prog.metodosPorFirma[clave]; ok {
+		return met
+	}
+	met := m.buscaMetodoSinCache(clase, nombre, proto)
+	if m.prog.metodosPorFirma == nil {
+		m.prog.metodosPorFirma = map[string]*metodoDalvik{}
+	}
+	m.prog.metodosPorFirma[clave] = met
+	return met
+}
+
+// buscaMetodoSinCache es el recorrido original, separado para que la memoización no cambie la
+// precedencia entre la clase y sus superclases.
+func (m *maquinaDalvik) buscaMetodoSinCache(clase, nombre, proto string) *metodoDalvik {
 	for i := 0; i < 32; i++ {
 		cl, ok := m.prog.clases[clase]
 		if !ok {
@@ -7070,29 +7177,32 @@ func (m *maquinaDalvik) resolveAttributeDeTema(tema *objetoDalvik, id any, dest 
 // claveEnDex dice si un literal aparece en algún pool de cadenas del programa cargado. Se usa para
 // no inventar claves de los mapas inmutables de Termux: solo se modelan las que el dex trae.
 func (m *maquinaDalvik) claveEnDex(clave string) bool {
-	if m.prog == nil {
+	if m == nil || m.prog == nil {
 		return false
 	}
-	if m.prog.dex != nil {
-		for _, s := range m.prog.dex.strings {
-			if s == clave {
-				return true
+	// El `<clinit>` de Termux pregunta por cuatro literales y el mapa de cadenas del dex es grande.
+	// Se indexa una vez, perezosamente; un hot swap llama a `invalidaIndicesMetodos`, que descarta
+	// el índice junto al de métodos porque los dex de los métodos pueden cambiar.
+	if m.prog.clavesDex == nil {
+		claves := map[string]bool{}
+		if m.prog.dex != nil {
+			for _, s := range m.prog.dex.strings {
+				claves[s] = true
 			}
 		}
-	}
-	for _, cl := range m.prog.clases {
-		for _, met := range cl.metodos {
-			if met.dex == nil {
-				continue
-			}
-			for _, s := range met.dex.strings {
-				if s == clave {
-					return true
+		for _, cl := range m.prog.clases {
+			for _, met := range cl.metodos {
+				if met.dex == nil {
+					continue
+				}
+				for _, s := range met.dex.strings {
+					claves[s] = true
 				}
 			}
 		}
+		m.prog.clavesDex = claves
 	}
-	return false
+	return m.prog.clavesDex[clave]
 }
 
 // esMapaPreferencias reconoce el `Map` que devuelve `SharedPreferences.getAll()`: lleva una copia
@@ -9542,7 +9652,12 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 		// `apply` y `commit` vuelcan el editor en el almacén: commit devuelve true, apply no devuelve
 		// nada, como en el framework. El almacén no toca el disco.
 		if obj != nil && obj.editor != nil {
+			// el fichero se crea aunque el editor viniera vacío, como antes; marcar la escritura
+			// aquí es lo que invalida la copia que `volcado` sirve sin recalcular.
 			destino := m.almacen.de(obj.prefsFichero)
+			if m.almacen != nil {
+				m.almacen.sucio = true
+			}
 			for k, v := range obj.editor {
 				destino[k] = v
 			}

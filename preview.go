@@ -1650,6 +1650,52 @@ func vistaDeEjecucionPorID(m *maquinaDalvik, id uint32) *objetoDalvik {
 	return m.vistas[id]
 }
 
+// indiceVistasPorID recorre una sola vez el árbol que la ejecución dejó y construye el mapa de
+// id a vista que antes se reconstruía en cada nodo del modelo. Respeta el mismo orden de búsqueda
+// que `vistaDeEjecucionPorID` —primero los hijos añadidos a contenedores, después las vistas con
+// id y por último el mapa plano— y el conjunto de vistos corta los ciclos entre contenedores. Al
+// construirlo al entrar en `anotaVisibilidad`, también ve las vistas que la app creó durante la
+// ejecución: no hay una caché global que quede vieja.
+func indiceVistasPorID(m *maquinaDalvik) map[uint32]*objetoDalvik {
+	porID := map[uint32]*objetoDalvik{}
+	if m == nil {
+		return porID
+	}
+	vistos := map[*objetoDalvik]bool{}
+	var recorre func(*objetoDalvik)
+	recorre = func(v *objetoDalvik) {
+		if v == nil || vistos[v] {
+			return
+		}
+		vistos[v] = true
+		if _, ya := porID[v.id]; !ya {
+			porID[v.id] = v
+		}
+		for _, h := range v.vistas {
+			recorre(h)
+		}
+		for _, h := range v.hijosCodigo {
+			recorre(h)
+		}
+	}
+	for _, hijos := range m.contenedores {
+		for _, hijo := range hijos {
+			recorre(hijo)
+		}
+	}
+	for _, raiz := range m.vistas {
+		recorre(raiz)
+	}
+	for id, v := range m.vistas {
+		if v != nil {
+			if _, ya := porID[id]; !ya {
+				porID[id] = v
+			}
+		}
+	}
+	return porID
+}
+
 // anotaVisibilidad copia al árbol la visibilidad que la app dejó con View.setVisibility sobre una
 // vista con id. El match es por id de recurso, como el de los textos y los oyentes. Solo escribe
 // cuando hubo llamada: lo que declaró el layout se conserva si la app no tocó la vista. Un `gone`
@@ -1658,9 +1704,14 @@ func anotaVisibilidad(n *nodoVista, ejecucion *resultadoEjecucion) {
 	if n == nil || ejecucion == nil || ejecucion.maquina == nil {
 		return
 	}
+	anotaVisibilidadConIndice(n, indiceVistasPorID(ejecucion.maquina))
+}
+
+// anotaVisibilidadConIndice es el recorrido del modelo con el índice ya construido.
+func anotaVisibilidadConIndice(n *nodoVista, porID map[uint32]*objetoDalvik) {
 	if n.IDRef != "" {
 		if id, err := strconv.ParseUint(strings.TrimPrefix(strings.ToLower(n.IDRef), "0x"), 16, 32); err == nil {
-			if vista := vistaDeEjecucionPorID(ejecucion.maquina, uint32(id)); vista != nil {
+			if vista := porID[uint32(id)]; vista != nil {
 				if bits, ok := bitsDeVisibilidad(vista.campos["vista.visibilidad"]); ok {
 					n.visibilidad = bits
 					n.Visibilidad = nombreDeVisibilidad(bits)
@@ -1670,7 +1721,7 @@ func anotaVisibilidad(n *nodoVista, ejecucion *resultadoEjecucion) {
 		}
 	}
 	for _, h := range n.Hijos {
-		anotaVisibilidad(h, ejecucion)
+		anotaVisibilidadConIndice(h, porID)
 	}
 }
 

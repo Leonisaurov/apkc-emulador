@@ -16,6 +16,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"flag"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -1557,5 +1558,67 @@ func TestGetParentFileFalsacionSinStub(t *testing.T) {
 	}
 	if papa.campos["file.ruta"] != "/a" {
 		t.Errorf("el padre tiene la ruta %v y se esperaba /a", papa.campos["file.ruta"])
+	}
+}
+
+// BenchmarkAnotaVisibilidad mide el paso del estado de visibilidad al modelo: muchos nodos con id
+// contra el árbol de vistas que dejó la ejecución. El coste está en localizar cada vista, no en
+// copiar los tres campos que se publican.
+func BenchmarkAnotaVisibilidad(b *testing.B) {
+	const cantidad = 160
+	m := nuevaMaquina(&programaDalvik{}, nil)
+	raiz := &nodoVista{Hijos: make([]*nodoVista, 0, cantidad)}
+	for i := 0; i < cantidad; i++ {
+		id := uint32(0x7f030000 + i)
+		m.vistas[id] = &objetoDalvik{id: id, campos: map[string]any{
+			"vista.visibilidad": int32(vistaGone)}}
+		raiz.Hijos = append(raiz.Hijos, &nodoVista{IDRef: fmt.Sprintf("0x%08x", id)})
+	}
+	res := &resultadoEjecucion{maquina: m}
+	b.ReportAllocs()
+	for i := 0; i < b.N; i++ {
+		anotaVisibilidad(raiz, res)
+	}
+}
+
+// BenchmarkClaveEnDex mide la pregunta que hace el `<clinit>` de Termux: cuatro literales que hay
+// que buscar en los pools de cadenas del dex cargado, con el programa ya armado.
+func BenchmarkClaveEnDex(b *testing.B) {
+	const longitud = 2000
+	d := &dexFile{strings: make([]string, longitud)}
+	for i := range d.strings {
+		d.strings[i] = fmt.Sprintf("shortcut.cadena.%04d", i)
+	}
+	clases := map[string]*claseDalvik{}
+	for i := 0; i < 4; i++ {
+		nombre := fmt.Sprintf("Lcom/bench/C%d;", i)
+		clases[nombre] = &claseDalvik{nombre: nombre, metodos: map[string]*metodoDalvik{
+			"m()V": {nombre: "m", proto: "()V", dex: d}}}
+	}
+	m := nuevaMaquina(&programaDalvik{dex: d, clases: clases}, nil)
+	objetivo := d.strings[longitud-1]
+	b.ReportAllocs()
+	for i := 0; i < b.N; i++ {
+		if !m.claveEnDex(objetivo) {
+			b.Fatal("el literal del dex no se encontró")
+		}
+	}
+}
+
+// BenchmarkVolcado mide la publicación de las preferencias: el mismo almacén se consulta en cada
+// ejecución sin que la app haya escrito nada de nuevo entre consultas.
+func BenchmarkVolcado(b *testing.B) {
+	a := nuevoAlmacenPreferencias()
+	for f := 0; f < 50; f++ {
+		nombre := fmt.Sprintf("fichero%02d", f)
+		for c := 0; c < 20; c++ {
+			a.escribe(nombre, fmt.Sprintf("clave%02d", c), int32(c))
+		}
+	}
+	b.ReportAllocs()
+	for i := 0; i < b.N; i++ {
+		if a.volcado() == nil {
+			b.Fatal("el volcado quedó vacío")
+		}
 	}
 }

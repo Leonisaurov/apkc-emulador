@@ -2616,3 +2616,40 @@ func TestElCorteDeReentranciaDeInvokeConArgumentosNoSePierde(t *testing.T) {
 		t.Errorf("el corte movió la cuenta de reentrancia: %d (esperada 32)", comp.enLambda[lambda])
 	}
 }
+
+// BenchmarkAvisa mide el coste de un aviso repetido: la primera llamada lo registra y las
+// siguientes solo tienen que reconocerlo. Es el camino caliente de `avisa`, que el intérprete
+// llama en cada instrucción aproximada.
+func BenchmarkAvisa(b *testing.B) {
+	m := nuevaMaquina(nil, nil)
+	b.ReportAllocs()
+	for i := 0; i < b.N; i++ {
+		m.avisa("benchmark repetido %d y %s", 7, "fijo")
+	}
+}
+
+// BenchmarkBuscaMetodo mide el despacho de un método heredado a través de una jerarquía larga,
+// con la misma firma pedida una y otra vez desde la clase más derivada.
+func BenchmarkBuscaMetodo(b *testing.B) {
+	const profundidad = 32
+	clases := make(map[string]*claseDalvik, profundidad)
+	for i := 0; i < profundidad; i++ {
+		nombre := fmt.Sprintf("Lcom/bench/C%d;", i)
+		cl := &claseDalvik{nombre: nombre, metodos: map[string]*metodoDalvik{}}
+		if i < profundidad-1 {
+			cl.super = fmt.Sprintf("Lcom/bench/C%d;", i+1)
+		}
+		if i == profundidad-1 {
+			cl.metodos["buscado()I"] = &metodoDalvik{nombre: "buscado", proto: "()I"}
+		}
+		clases[nombre] = cl
+	}
+	m := nuevaMaquina(&programaDalvik{clases: clases}, nil)
+	inicio := "Lcom/bench/C0;"
+	b.ReportAllocs()
+	for i := 0; i < b.N; i++ {
+		if m.buscaMetodo(inicio, "buscado", "()I") == nil {
+			b.Fatal("el método heredado no se encontró")
+		}
+	}
+}

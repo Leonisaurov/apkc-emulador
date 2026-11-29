@@ -109,6 +109,8 @@ func metodoDeDex(d *dexFile, clase, nombre, proto string) (*metodoDalvik, error)
 // claseParaSwap devuelve la clase viva y, si la sesión no la tenía, la crea vacía con su super para
 // que el despacho heredado siga subiendo por la jerarquía del dex nuevo. Es la puerta aditiva.
 func (m *maquinaDalvik) claseParaSwap(nuevo *dexFile, clase string) *claseDalvik {
+	// La tabla de despacho va a cambiar: los índices memoizados de esta sesión dejan de valer.
+	m.invalidaIndicesMetodos()
 	if cl, ok := m.prog.clases[clase]; ok {
 		return cl
 	}
@@ -329,6 +331,7 @@ func (m *maquinaDalvik) retiraMetodo(clase, nombre, proto string) {
 	}
 	if cl, ok := m.prog.clases[clase]; ok {
 		delete(cl.metodos, nombre+proto)
+		m.invalidaIndicesMetodos()
 	}
 }
 
