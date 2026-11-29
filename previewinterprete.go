@@ -6168,9 +6168,10 @@ var parchesInvocacion = []parcheInvocacion{
 	// desarmar, pero el intérprete ve el nombre crudo y el stub de StringBuilder no lo reconoce.
 	{nombreCrudo: "AZ", retorno: "Ljava/lang/String;", parametros: 0, reescribe: "toString"},
 	// Un `ComposableLambdaImpl` puede volverse a invocar a sí mismo sin pasar por el despacho de
-	// contenido; se permiten reentradas legítimas y se corta la vuelta posterior (tope 32).
+	// contenido; se permiten reentradas legítimas y se corta la vuelta posterior (tope 32), sin
+	// mirar la aridad: `invoke` llega con cualquier número de argumentos.
 	{propietario: "Landroidx/compose/runtime/internal/ComposableLambdaImpl;",
-		nombreCrudo: "invoke", tope: 32},
+		nombreCrudo: "invoke", parametros: -1, tope: 32},
 }
 
 // invoca resuelve una instrucción invoke: primero las clases del propio dex, y si el método no está
@@ -6198,8 +6199,9 @@ func (m *maquinaDalvik) invoca(op byte, d *dexFile, idx uint32, palabras []int, 
 			return nil, fmt.Errorf("invoke-virtual de %s.%s sin registros", claseCorta(ref.owner), ref.name)
 		}
 		receptor = regs[palabras[0]]
-		// El corte de reentrancia de `ComposableLambdaImpl` se aplica más abajo, con el resto de
-		// los parches de la tabla, una vez validados los registros.
+		// El corte de reentrancia de `ComposableLambdaImpl.invoke` se aplica más abajo, con el resto
+		// de los parches de la tabla, una vez validados los registros; no mira la aridad: aplica a
+		// `invoke` con cualquier número de argumentos, igual que antes de consolidar la tabla.
 		// `ReportFragment$Companion.injectIfNeededIn` encadena `findFragmentByTag` sobre el
 		// `Activity.getFragmentManager()` que el framework no modela y entrega nulo. El dex
 		// mide el proto `(Ljava/lang/String;)Landroid/app/Fragment;` en

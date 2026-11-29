@@ -2583,3 +2583,36 @@ func TestSnackbarMakeDesdeRecursosSePublicaEnLaEjecucion(t *testing.T) {
 		t.Error("la máquina serializada guarda el Snackbar; debe ser efímero, no persistido")
 	}
 }
+
+// TestElCorteDeReentranciaDeInvokeConArgumentosNoSePierde falsifica la regresión de la tabla
+// `parchesInvocacion`: si la entrada de `ComposableLambdaImpl.invoke` deja `parametros` en cero, el
+// guard de aridad descarta el parche y el corte de reentrancia desaparece para `invoke(Object)` —
+// algo que el código anterior a la consolidación sí hacía con dueño y nombre, sin mirar la aridad.
+// Se siembra la cuenta en el tope (32): con el parche correcto `invoca` corta y devuelve nil,nil
+// antes de buscar stubs; sin él sigue el despacho y entrega el cero del tipo de retorno.
+func TestElCorteDeReentranciaDeInvokeConArgumentosNoSePierde(t *testing.T) {
+	m := maquinaDeStubs()
+	m.prog = &programaDalvik{clases: map[string]*claseDalvik{}}
+	lambda := objDe("Landroidx/compose/runtime/internal/ComposableLambdaImpl;")
+	// Un solo argumento: la aridad que el campo omitido convertía en 0 y hacía descartar el parche.
+	proto := dexProto{params: []string{"Ljava/lang/Object;"}, returnType: "I"}
+	d := &dexFile{methods: []dexMethod{{
+		owner: "Landroidx/compose/runtime/internal/ComposableLambdaImpl;",
+		name:  "invoke",
+		proto: proto,
+	}}}
+	comp := m.composicionDe()
+	comp.enLambda = map[*objetoDalvik]int{lambda: 32}
+
+	res, err := m.invoca(0x6e, d, 0, []int{0, 1},
+		[]any{lambda, cadenaObjeto("argumento")}, "")
+	if err != nil {
+		t.Fatalf("el corte de reentrancia devolvió error: %v", err)
+	}
+	if res != nil {
+		t.Fatalf("invoke con argumentos no cortó: devolvió %#v en vez de nil", res)
+	}
+	if comp.enLambda[lambda] != 32 {
+		t.Errorf("el corte movió la cuenta de reentrancia: %d (esperada 32)", comp.enLambda[lambda])
+	}
+}
