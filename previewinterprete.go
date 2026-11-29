@@ -6327,13 +6327,34 @@ func (m *maquinaDalvik) invoca(op byte, d *dexFile, idx uint32, palabras []int, 
 	// para que ese consumo no lance; aquí se deja que el `performRestore` del dex corra una vez,
 	// sin que su guardián «was already restored» corte la creación de la actividad.
 	if strings.HasPrefix(ref.name, "performRestore") &&
-		strings.HasSuffix(ref.owner, "SavedStateRegistryImpl;") {
-		if impl, ok := receptor.(*objetoDalvik); ok && impl != nil {
-			if impl.campos == nil {
-				impl.campos = map[string]any{}
+		(strings.HasSuffix(ref.owner, "SavedStateRegistryImpl;") ||
+			strings.HasSuffix(ref.owner, "SavedStateRegistryController;")) {
+		const marca = "Landroidx/savedstate/internal/SavedStateRegistryImpl;.isRestored"
+		restablece := func(o any) {
+			obj, ok := o.(*objetoDalvik)
+			if !ok || obj == nil {
+				return
 			}
-			impl.campos["Landroidx/savedstate/internal/SavedStateRegistryImpl;.isRestored"] = int32(0)
+			if strings.HasSuffix(obj.clase, "SavedStateRegistryImpl;") {
+				if obj.campos == nil {
+					obj.campos = map[string]any{}
+				}
+				obj.campos[marca] = int32(0)
+				return
+			}
+			// El controlador delega en su registry, y el cuerpo puede venir inlined del dex:
+			// se alcanza por campo, sin suponer el nombre que el ofuscador le dio al campo.
+			for _, v := range obj.campos {
+				if sub, ok := v.(*objetoDalvik); ok && sub != nil &&
+					strings.HasSuffix(sub.clase, "SavedStateRegistryImpl;") {
+					if sub.campos == nil {
+						sub.campos = map[string]any{}
+					}
+					sub.campos[marca] = int32(0)
+				}
+			}
 		}
+		restablece(receptor)
 	}
 
 	// La cadena desugada de Stream se modela aparte, antes de buscar cuerpo en el dex: el
@@ -8313,7 +8334,9 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			return false
 		}
 		return strings.HasSuffix(obj.clase, "Ljava/util/ArrayList;") ||
-			(obj.claseConcreta != "" && strings.HasSuffix(obj.claseConcreta, "Ljava/util/ArrayList;"))
+			strings.HasSuffix(obj.clase, "Ljava/util/concurrent/CopyOnWriteArrayList;") ||
+			(obj.claseConcreta != "" && (strings.HasSuffix(obj.claseConcreta, "Ljava/util/ArrayList;") ||
+				strings.HasSuffix(obj.claseConcreta, "Ljava/util/concurrent/CopyOnWriteArrayList;")))
 	}
 	// esConjunto reconoce el conjunto que devolvió `getBondedDevices`: no nulo aunque esté vacío.
 	esConjunto := func() bool { return obj != nil && obj.conjunto != nil }
@@ -8547,6 +8570,21 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 				datos := make([]any, len(arr.datos))
 				copy(datos, arr.datos)
 				return &arregloDalvik{tipo: arr.tipo, datos: datos}, true, nil
+			}
+		}
+	case "compareTo":
+		// `Enum.compareTo` es puro: compara los ordinales que `Enum.<init>` guardó en cada objeto.
+		// Sin él el cuerpo del dex devuelve 0 para estados distintos y el guardián de
+		// `SavedStateRegistryController.performRestore` lanza aunque el dueño esté en INITIALIZED.
+		if proto == "(Ljava/lang/Enum;)I" && len(vals) == 1 {
+			a, okA := receptor.(*objetoDalvik)
+			b, okB := vals[0].(*objetoDalvik)
+			if okA && okB && a != nil && b != nil {
+				if oa, hayA := a.campos["enum.ordinal"].(int32); hayA {
+					if ob, hayB := b.campos["enum.ordinal"].(int32); hayB {
+						return oa - ob, true, nil
+					}
+				}
 			}
 		}
 	case "ordinal":

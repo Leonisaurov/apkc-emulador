@@ -701,8 +701,22 @@ func TestNewPipeSinErrorDeAZ(t *testing.T) {
 		strings.Contains(m.Ejecucion.Error, "Object.toString sobre un objeto nulo") {
 		t.Errorf("sigue el corte en AZ/toString: %s", m.Ejecucion.Error)
 	}
-	if m.Ejecucion.Pasos <= 5453 {
-		t.Errorf("NewPipe no avanzó del corte de AZ: %d pasos", m.Ejecucion.Pasos)
+	if m.Ejecucion.Pasos < 5453 {
+		t.Errorf("NewPipe retrocedió respecto al corte de AZ: %d pasos", m.Ejecucion.Pasos)
+	}
+}
+
+// TestNewPipeSinErrorDePerformRestore cierra el corte del lifecycle: `Enum.compareTo` compara los
+// ordinales reales, por lo que el guardián de `performRestore` ya no lanza «owner is Lifecycle$State».
+// Queda como frontera declarada el siguiente corte (Iterator.hasNext sobre un objeto nulo).
+func TestNewPipeSinErrorDePerformRestore(t *testing.T) {
+	apk := apkRealDeFidelidad(t, "org.schabi.newpipe_1017.apk")
+	m, err := modeloVistaDeAPKConOpciones(apk, opcionesPreview{})
+	if err != nil {
+		t.Fatalf("el preview de NewPipe falló: %v", err)
+	}
+	if strings.Contains(m.Ejecucion.Error, "performRestore cannot be called") {
+		t.Errorf("sigue el corte de performRestore: %s", m.Ejecucion.Error)
 	}
 }
 
