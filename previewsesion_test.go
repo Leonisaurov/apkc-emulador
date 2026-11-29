@@ -1005,3 +1005,109 @@ func TestElCaminoDeUnaPasadaSigueAbriendoLaFila(t *testing.T) {
 		t.Fatalf("filas visibles de id/list = %q y se esperaba %q", got, want)
 	}
 }
+
+// portadaPublicada es el contrato que la sesión viva tiene que conservar del arranque: la pantalla
+// de Compose, su número de nodos y el icono del manifiesto.
+type portadaPublicada struct {
+	Layout string              `json:"layout"`
+	Nodos  int                 `json:"nodos"`
+	Icono  *recursoImagenVista `json:"icono"`
+	Raiz   *nodoVista          `json:"raiz"`
+}
+
+// TestLaPrimeraOrdenConservaLaPortadaDeCompose falsifica el defecto confirmado: con la APK medida,
+// el arranque publica Compose con 22 nodos e icono, pero la reconstrucción de la sesión viva no
+// consultaba la composición y volvía al marco sin layout. Las dos lecturas tienen que coincidir.
+func TestLaPrimeraOrdenConservaLaPortadaDeCompose(t *testing.T) {
+	aíslaLosServiciosDelPreview(t)
+	ruta := os.Getenv("APK_FDROID")
+	if ruta == "" {
+		t.Skip("falta APK_FDROID: la paridad de Compose exige la APK medida")
+	}
+	datos, err := os.ReadFile(ruta)
+	if err != nil {
+		t.Fatalf("no se pudo leer la APK %s: %v", ruta, err)
+	}
+	comprueba := func(quien string, p portadaPublicada) {
+		t.Helper()
+		if got, want := p.Layout, "compose:org.fdroid.MainActivity"; got != want {
+			t.Errorf("%s: layout=%q y se esperaba %q", quien, got, want)
+		}
+		if got, want := p.Nodos, 22; got != want {
+			t.Errorf("%s: nodos=%d y se esperaban %d", quien, got, want)
+		}
+		if p.Icono == nil {
+			t.Errorf("%s: sin icono: la portada del manifiesto se perdió", quien)
+		}
+		if p.Raiz == nil || p.Raiz.Tipo != "Column" {
+			t.Errorf("%s: la raíz no es la Column de Compose: %+v", quien, p.Raiz)
+		}
+	}
+
+	arranque, err := modeloVistaDeAPKCon(datos, "", true)
+	if err != nil {
+		t.Fatalf("el arranque de la APK de Compose falló: %v", err)
+	}
+	comprueba("arranque", portadaPublicada{Layout: arranque.Layout, Nodos: arranque.Nodos,
+		Icono: arranque.Icono, Raiz: arranque.Raiz})
+
+	s, err := nuevaSesionPreview(datos, "", "")
+	if err != nil {
+		t.Fatalf("la sesión no arrancó: %v", err)
+	}
+	linea, codigo := entrega(t, s, "primera-orden", []string{})
+	if codigo != 0 {
+		t.Fatalf("la primera orden devolvió %d: %s", codigo, linea)
+	}
+	var vivo portadaPublicada
+	if err := json.Unmarshal([]byte(linea), &vivo); err != nil {
+		t.Fatalf("la primera orden no publicó JSON: %v", err)
+	}
+	comprueba("primera orden", vivo)
+	t.Logf("arranque: layout=%q nodos=%d icono=%v", arranque.Layout, arranque.Nodos, arranque.Icono != nil)
+	t.Logf("primera orden: layout=%q nodos=%d icono=%v", vivo.Layout, vivo.Nodos, vivo.Icono != nil)
+}
+
+// TestLaOrdenFallidaNoDejaLosPermisosQuePedia falsifica la duda baja: --permiso se aplicaba antes
+// del guion y, si una orden del guion fallaba, la concesión seguía en la ROM viva aunque la orden
+// devolviera código 2. La reversión no puede tocar los permisos de una orden que sí termina bien.
+func TestLaOrdenFallidaNoDejaLosPermisosQuePedia(t *testing.T) {
+	s := sesionDelContador(t)
+	rom := s.m.romActiva()
+	const viejo = "android.permission.VIEJO"
+	const nuevo = "android.permission.NUEVO"
+	rom.concedidos[viejo] = true
+
+	// Un fichero que se lee al extraer la bandera pero no es un zip: el error no aparece hasta que
+	// el guion intenta aplicar el intercambio, es decir, DESPUÉS de aplicar --permiso.
+	rutaMala := filepath.Join(t.TempDir(), "roto.apk")
+	if err := os.WriteFile(rutaMala, []byte("no es un zip"), 0o600); err != nil {
+		t.Fatalf("el apk roto no se escribió: %v", err)
+	}
+	linea, codigo := entrega(t, s, "mala",
+		[]string{"--permiso=" + nuevo, "--intercambiar-recursos", rutaMala})
+	if codigo != 2 {
+		t.Fatalf("la orden con el apk roto devolvió %d y se esperaba 2: %s", codigo, linea)
+	}
+	if rom.concedidos[nuevo] {
+		t.Fatal("la orden fallida concedió el permiso que pedía")
+	}
+	if _, hay := rom.concedidos[nuevo]; hay {
+		t.Fatalf("la clave del permiso fallido sigue en el mapa: %v", rom.concedidos)
+	}
+	if !rom.concedidos[viejo] {
+		t.Fatalf("la reversión borró el permiso que ya estaba concedido: %v", rom.concedidos)
+	}
+
+	// control: la misma bandera en una orden buena sí fija la lista completa de la sesión
+	linea, codigo = entrega(t, s, "buena", []string{"--permiso=" + nuevo})
+	if codigo != 0 {
+		t.Fatalf("la orden buena devolvió %d: %s", codigo, linea)
+	}
+	if !rom.concedidos[nuevo] {
+		t.Fatalf("la orden buena no concedió el permiso: %v", rom.concedidos)
+	}
+	if rom.concedidos[viejo] {
+		t.Fatalf("la orden buena no sustituyó la lista completa: %v", rom.concedidos)
+	}
+}

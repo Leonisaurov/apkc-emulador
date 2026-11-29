@@ -146,7 +146,9 @@ func instalaMetodo(cl *claseDalvik, met *metodoDalvik) resultadoIntercambio {
 
 // siembraEstaticos añade a la clase viva los estáticos del módulo que la sesión no conocía. Los que
 // ya estaban conservan su valor: la identidad del estado es parte del contrato, y un swap no puede
-// devolver a su constante un contador que la app ya movió.
+// devolver a su constante un contador que la app ya movió. El valor sembrado se guarda también como
+// inicial: viene del dex, no de la sesión, y sin eso leeEstatico lo tomaría por un cambio previo y
+// marcaría la clase como inicializada antes de que corriera su `<clinit>`.
 func siembraEstaticos(cl *claseDalvik, datos map[string]classData, nuevo *dexFile, clase string) {
 	for _, f := range datos[clase].staticFields {
 		if int(f.fieldIdx) >= len(nuevo.fields) {
@@ -154,7 +156,12 @@ func siembraEstaticos(cl *claseDalvik, datos map[string]classData, nuevo *dexFil
 		}
 		clave := claveCampo(nuevo.fields[f.fieldIdx])
 		if _, hay := cl.estaticos[clave]; !hay {
-			cl.estaticos[clave] = valorCodificado(f.valueType, f.value)
+			valor := valorCodificado(f.valueType, f.value)
+			cl.estaticos[clave] = valor
+			if cl.estaticosIniciales == nil {
+				cl.estaticosIniciales = map[string]any{}
+			}
+			cl.estaticosIniciales[clave] = valor
 		}
 	}
 }

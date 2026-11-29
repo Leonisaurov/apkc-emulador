@@ -1326,7 +1326,10 @@ func modeloVistaDeAPKConOpciones(datos []byte, o opcionesPreview) (*modeloVista,
 	etiquetaApp := etiquetaDeLaApp(arbolManifiesto, ctxManifiesto)
 	coloresTema := ctxManifiesto.coloresDelTema(
 		temaDelManifiesto(arbolManifiesto, nombreActividad, modelo.Paquete, ctxManifiesto))
-	modelo.Icono = iconoDelManifiesto(arbolManifiesto, ctxManifiesto, zr)
+	// La portada se decide en un solo sitio, compartido con la sesión viva. Aquí todavía no hay
+	// ejecución: esto fija el icono y deja cubierto el arranque sin dex; tras ejecutar se vuelve a
+	// llamar con el resultado para que la composición pueda tomar la pantalla.
+	portadaDelApk(modelo, arbolManifiesto, ctxManifiesto, zr, nombreActividad, nil)
 
 	// Fase 2: la actividad se ejecuta antes de elegir el layout, porque el `setContentView` dice cuál
 	// es. La actividad puede vivir en cualquier `classesN.dex`, así que se carga el conjunto completo.
@@ -1364,11 +1367,8 @@ func modeloVistaDeAPKConOpciones(datos []byte, o opcionesPreview) (*modeloVista,
 			}
 			// La composición manda sobre el layout: si el dex pidió `setContent` y publicó texto,
 			// la pantalla es la que dibujaron los composables, no el XML de la actividad.
-			if modelo.Ejecucion != nil && modelo.Ejecucion.maquina != nil {
-				if comp := modelo.Ejecucion.maquina.composicionDe(); comp.activa && len(comp.emitidos) > 0 {
-					publicaCompose(modelo, nombreActividad, comp)
-					return modelo, nil
-				}
+			if portadaDelApk(modelo, arbolManifiesto, ctxManifiesto, zr, nombreActividad, modelo.Ejecucion) {
+				return modelo, nil
 			}
 		}
 	}
@@ -2751,6 +2751,27 @@ func publicaCompose(m *modeloVista, actividad string, comp *composicionActiva) {
 	aplicaFidelidadCel(raiz, actividad, comp.emitidos, centrosBarraFdroid)
 	m.Raiz = raiz
 	m.Nodos = contarNodos(raiz)
+}
+
+// portadaDelApk fija en el modelo las decisiones que comparten la pasada única y la sesión viva: el
+// icono del manifiesto y, cuando el dex publicó una composición con texto, la pantalla de Compose en
+// lugar del layout XML. Devuelve true si la composición ya decidió la pantalla. El icono se resuelve
+// aquí en los dos caminos para que una orden de la sesión no lo pierda al repintar.
+func portadaDelApk(modelo *modeloVista, manifiesto *elementoLeido, ctx *contextoVista, zr *zip.Reader,
+	actividad string, res *resultadoEjecucion) bool {
+	if modelo == nil {
+		return false
+	}
+	modelo.Icono = iconoDelManifiesto(manifiesto, ctx, zr)
+	if res == nil || res.maquina == nil {
+		return false
+	}
+	comp := res.maquina.composicionDe()
+	if comp == nil || !comp.activa || len(comp.emitidos) == 0 {
+		return false
+	}
+	publicaCompose(modelo, actividad, comp)
+	return true
 }
 
 // avisoSinLayoutDevuelve los avisos con el centinela de esta familia, sin repetirlo.

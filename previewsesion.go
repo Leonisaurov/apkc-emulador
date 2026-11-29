@@ -399,6 +399,30 @@ func (s *sesionPreview) modeloConResultado() (*modeloVista, error) {
 	if res != nil {
 		actividad = res.Actividad
 	}
+	// La portada se decide con la misma función que el arranque: el icono del manifiesto y la
+	// composición que el dex publicó. Sin esto, la primera orden de la sesión volvía al layout XML
+	// y perdía la pantalla de Compose que el arranque sí había publicado.
+	var arbolManifiesto *elementoLeido
+	var ctxManifiesto *contextoVista
+	nombreActividad := actividad
+	if manifiesto, errM := entradaDeZip(zr, "AndroidManifest.xml"); errM == nil {
+		if axmlManifiesto, errM := leeAXML(manifiesto); errM == nil {
+			ctxManifiesto = &contextoVista{axml: axmlManifiesto, tabla: tabla}
+			if arbol, errM := ctxManifiesto.arbol(); errM == nil {
+				arbolManifiesto = arbol
+				if lanzadora, ok := actividadLanzadora(arbolManifiesto, ctxManifiesto); ok {
+					nombreActividad = ctxManifiesto.textoDeAtributo(lanzadora, uriDeRecursos, "name")
+				}
+			}
+		}
+	}
+	modeloPortada := &modeloVista{Aproximado: true, Paquete: s.paquete,
+		Pantalla:  rectVista{Ancho: dpPantallaAncho, Alto: dpPantallaAlto},
+		Actividad: actividad, Ejecucion: res}
+	if portadaDelApk(modeloPortada, arbolManifiesto, ctxManifiesto, zr, nombreActividad, res) {
+		return modeloPortada, nil
+	}
+	icono := modeloPortada.Icono
 	ruta, err := rutaDelLayoutDeLaActividad(tabla, zr, s.layout, s.m.layoutID, actividad)
 	if err != nil {
 		return nil, err
@@ -414,7 +438,7 @@ func (s *sesionPreview) modeloConResultado() (*modeloVista, error) {
 		coloca(raiz, 0, 0, dpPantallaAncho, dpPantallaAlto)
 		return &modeloVista{Aproximado: true, Paquete: s.paquete,
 			Pantalla:  rectVista{Ancho: dpPantallaAncho, Alto: dpPantallaAlto},
-			Actividad: actividad, Layout: "", Raiz: raiz, Ejecucion: &copia,
+			Actividad: actividad, Layout: "", Raiz: raiz, Icono: icono, Ejecucion: &copia,
 			Nodos: contarNodos(raiz)}, nil
 	}
 	layoutBytes, err := entradaDeZip(zr, ruta)
@@ -448,22 +472,18 @@ func (s *sesionPreview) modeloConResultado() (*modeloVista, error) {
 	pintaVistasPropias(raiz, s.res, s.paquete)
 	expandeListas(raiz, s.res, tabla, zr)
 	// El tema se aplica después de expandir las listas para que sus filas hereden el color del
-	// texto. Se lee del manifiesto de la APK que tenga la sesión en este momento (el hot swap de
-	// recursos puede haberla sustituido), igual que en el camino de una sola pasada.
-	if manifiesto, err := entradaDeZip(zr, "AndroidManifest.xml"); err == nil {
-		if axmlManifiesto, err := leeAXML(manifiesto); err == nil {
-			ctxManifiesto := &contextoVista{axml: axmlManifiesto, tabla: tabla}
-			if arbolManifiesto, err := ctxManifiesto.arbol(); err == nil {
-				coloresTema := ctxManifiesto.coloresDelTema(
-					temaDelManifiesto(arbolManifiesto, actividad, s.paquete, ctxManifiesto))
-				aplicaColoresDelTema(raiz, coloresTema, true)
-			}
-		}
+	// texto. El manifiesto ya se leyó arriba para la portada, así que se reutiliza el mismo árbol
+	// de la APK que la sesión tiene en este momento (el hot swap de recursos puede haberla
+	// sustituido), igual que en el camino de una sola pasada.
+	if arbolManifiesto != nil {
+		coloresTema := ctxManifiesto.coloresDelTema(
+			temaDelManifiesto(arbolManifiesto, actividad, s.paquete, ctxManifiesto))
+		aplicaColoresDelTema(raiz, coloresTema, true)
 	}
 	coloca(raiz, 0, 0, dpPantallaAncho, dpPantallaAlto)
 	modelo := &modeloVista{Aproximado: true, Paquete: s.paquete,
 		Pantalla:  rectVista{Ancho: dpPantallaAncho, Alto: dpPantallaAlto},
-		Actividad: s.res.Actividad, Layout: ruta, Raiz: raiz, Ejecucion: s.res,
+		Actividad: s.res.Actividad, Layout: ruta, Raiz: raiz, Icono: icono, Ejecucion: s.res,
 		Nodos: contarNodos(raiz)}
 	if len(s.res.Dialogos) > 0 {
 		capa := s.res.Dialogos[len(s.res.Dialogos)-1]
@@ -485,6 +505,19 @@ func aplicaPermisos(rom *romDalvik, permisos []string) {
 	}
 }
 
+// clonaConcedidos copia el mapa de permisos concedidos de la ROM para poder devolverlo si la orden
+// que los cambió termina en error. Un mapa nil se conserva como nil: significa «sin concesiones».
+func clonaConcedidos(m map[string]bool) map[string]bool {
+	if m == nil {
+		return nil
+	}
+	c := make(map[string]bool, len(m))
+	for permiso, concedido := range m {
+		c[permiso] = concedido
+	}
+	return c
+}
+
 // ejecutaOrden es puro: parsea SOLO el argv de la orden, la aplica, escribe UNA línea JSON y
 // publica el fin de orden una sola vez, después de la línea para que consola.volcar() la vea.
 // Nunca llama a salir: el wrapper es el único que puede hacerlo.
@@ -494,7 +527,18 @@ func (s *sesionPreview) ejecutaOrden(id any, argv []string, escribir func(string
 			s.publica(id, codigo)
 		}
 	}
+	// `--permiso` se aplica antes del guion para que los eventos vean la ROM concedida, pero una
+	// orden que falla no puede dejar el cambio: se guarda el mapa anterior y se devuelve en cada
+	// salida con código 2. Sin bandera no hay snapshot y no se toca nada al fallar.
+	var permisosPrevios map[string]bool
+	var romConPermisos *romDalvik
+	reviertePermisos := func() {
+		if romConPermisos != nil {
+			romConPermisos.concedidos = permisosPrevios
+		}
+	}
 	falla := func(motivo string) int {
+		reviertePermisos()
 		datos, _ := json.Marshal(map[string]any{"error": motivo})
 		escribir(string(datos))
 		publica(2)
@@ -517,7 +561,11 @@ func (s *sesionPreview) ejecutaOrden(id any, argv []string, escribir func(string
 	// interfaz es la completa, así que sustituye a la anterior: conceder y denegar son la misma
 	// decisión, no dos listas que se acumulan. Sin `--permiso` se conserva lo ya concedido.
 	if err == nil && len(o.permisos) > 0 {
-		aplicaPermisos(s.m.romActiva(), o.permisos)
+		if rom := s.m.romActiva(); rom != nil {
+			permisosPrevios = clonaConcedidos(rom.concedidos)
+			romConPermisos = rom
+			aplicaPermisos(rom, o.permisos)
+		}
 	}
 	if err != nil {
 		s.actualizaRes()
@@ -543,6 +591,7 @@ func (s *sesionPreview) ejecutaOrden(id any, argv []string, escribir func(string
 	}
 	s.actualizaRes()
 	if fallo != nil {
+		reviertePermisos()
 		s.res.Error = fallo.Error()
 	}
 	modelo, err := s.modeloConResultado()

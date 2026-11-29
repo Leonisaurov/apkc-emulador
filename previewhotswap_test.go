@@ -533,3 +533,69 @@ func TestElHotSwapDeClaseEsTodoONada(t *testing.T) {
 		t.Fatalf("tras el swap fallido suma() = %d y se esperaba 204: la sesión cambió", got)
 	}
 }
+
+// Las dos versiones de la clase sembrada: la v2 añade un estático y un `<clinit>` que lo calcula
+// desde el que ya tenía la sesión. Sin el valor inicial del estático nuevo, la primera lectura
+// tomaría el sembrado como un cambio de la sesión y daría la clase por inicializada.
+const fuenteSembradaV1 = `package com.hola;
+public class Sembrada {
+    static int semilla = 4;
+}
+`
+
+const fuenteSembradaV2 = `package com.hola;
+public class Sembrada {
+    static int semilla = 4;
+    static int resultado = semilla * 2;
+}
+`
+
+// TestElClinitCorreTrasSembrarUnEstatico falsifica el defecto del hot swap: siembraEstaticos metía
+// el valor del dex en `estaticos` pero no en `estaticosIniciales`, así que leeEstatico marcaba
+// clinitEstado=2 al leerlo y el `<clinit>` recién instalado nunca corría.
+func TestElClinitCorreTrasSembrarUnEstatico(t *testing.T) {
+	const clase = "Lcom/hola/Sembrada;"
+	d1, err := readDex(dexDeFuentes(t, fuenteJava{nombre: "Sembrada.java", contenido: fuenteSembradaV1}))
+	if err != nil {
+		t.Fatalf("el dex de la versión 1 no se lee: %v", err)
+	}
+	prog, err := cargaPrograma(d1)
+	if err != nil {
+		t.Fatalf("el programa no carga: %v", err)
+	}
+	m := nuevaMaquina(prog, nil)
+	cl := prog.clases[clase]
+	if cl == nil {
+		t.Fatal("la clase Sembrada no está en la versión 1")
+	}
+	if cl.clinitEstado != 0 {
+		t.Fatalf("la clase viva empezó con clinitEstado=%d", cl.clinitEstado)
+	}
+
+	d2, err := readDex(dexDeFuentes(t, fuenteJava{nombre: "Sembrada.java", contenido: fuenteSembradaV2}))
+	if err != nil {
+		t.Fatalf("el dex de la versión 2 no se lee: %v", err)
+	}
+	if _, err := m.intercambiaClase(d2, clase); err != nil {
+		t.Fatalf("el swap de la clase falló: %v", err)
+	}
+	if cl.metodos["<clinit>()V"] == nil || cl.metodos["<clinit>()V"].item == nil {
+		t.Fatal("el swap no instaló el <clinit> de la versión 2")
+	}
+
+	// Leer el estático sembrado tiene que despertar el `<clinit>`, no darlo por corrido.
+	f := dexField{owner: clase, name: "resultado", typeOf: "I"}
+	v, err := m.leeEstatico(f)
+	if err != nil {
+		t.Fatalf("leer el estático sembrado falló: %v", err)
+	}
+	if got, want := v, int32(8); got != want {
+		t.Errorf("resultado=%v y se esperaba 8: el <clinit> no corrió tras el swap", got)
+	}
+	if got := cl.clinitEstado; got != 2 {
+		t.Errorf("clinitEstado=%d tras la lectura y se esperaba 2", got)
+	}
+	if len(m.avisos) != 0 {
+		t.Errorf("el <clinit> dejó avisos: %v", m.avisos)
+	}
+}
