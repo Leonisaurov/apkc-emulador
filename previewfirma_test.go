@@ -15,6 +15,8 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -322,5 +324,26 @@ func TestLaFirmaSinProtoConSobrecargasPideElProto(t *testing.T) {
 	}
 	if got := enteroDe(t, llamaProyecto(t, m, "Lcom/hola/Saludo;", "valor", "()I", saludo), "valor"); got != 200 {
 		t.Fatalf("tras el swap valor() = %d y se esperaba 200", got)
+	}
+}
+
+// BenchmarkHashNativo mide solo el coste de hashear un .so grande con la misma forma
+// que usa el modelo nativo: io.Copy de un lector sobre un sha256. Es una medición temporal
+// de la F0 del plan .so; no forma parte del producto y se retira si el plan se rechaza.
+// El tamaño es el de un .so real de 69.790.576 B (armeabi-v7a del banco), generado en memoria.
+func BenchmarkHashNativo(b *testing.B) {
+	const tamano = 69_790_576
+	datos := make([]byte, tamano)
+	for i := range datos {
+		datos[i] = byte(i)
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		h := sha256.New()
+		if _, err := io.Copy(h, bytes.NewReader(datos)); err != nil {
+			b.Fatal(err)
+		}
+		_ = h.Sum(nil)
 	}
 }
