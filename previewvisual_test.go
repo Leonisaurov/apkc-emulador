@@ -668,6 +668,26 @@ func TestFidelidadIconosTermux(t *testing.T) {
 	}
 }
 
+// TestNewPipeSinErrorDeHashCodeNulo cierra el corte observado en la corrida real: una cadena
+// nula que Okio consulta por hashCode abortaba la ejecución con «sobre un objeto nulo». El
+// stub devuelve el cero y lo declara en avisos, así que la app sigue y el modelo se publica.
+func TestNewPipeSinErrorDeHashCodeNulo(t *testing.T) {
+	apk := apkRealDeFidelidad(t, "org.schabi.newpipe_1017.apk")
+	m, err := modeloVistaDeAPKConOpciones(apk, opcionesPreview{})
+	if err != nil {
+		t.Fatalf("el preview de NewPipe falló: %v", err)
+	}
+	// Sin el stub la corrida se cortaba en 4861 pasos con este error exacto. Con él, la app
+	// sigue hasta el siguiente corte conocido (Object.AZ), así que se exige avance, no ausencia
+	// total de error: la lista de avisos está acotada a 25 y el de esta aproximación se descarta.
+	if strings.Contains(m.Ejecucion.Error, "java.lang.String.hashCode sobre un objeto nulo") {
+		t.Errorf("sigue el corte en String.hashCode: %s", m.Ejecucion.Error)
+	}
+	if m.Ejecucion.Pasos <= 4861 {
+		t.Errorf("NewPipe no avanzó del corte de String.hashCode: %d pasos", m.Ejecucion.Pasos)
+	}
+}
+
 func TestFidelidadIconosNewPipe(t *testing.T) {
 	apk := apkRealDeFidelidad(t, "org.schabi.newpipe_1017.apk")
 	m, err := modeloVistaDeAPKConOpciones(apk, opcionesPreview{})

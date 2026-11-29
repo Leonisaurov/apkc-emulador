@@ -1321,6 +1321,11 @@ func TestFidelidadCelCabeceraYSecciones(t *testing.T) {
 		if !h.Visible {
 			t.Errorf("%q quedó oculto", caso.valor)
 		}
+		// El rect medido es estrecho por el remuestreo anisótropo: sin `wrap_content` el
+		// pintor parte la etiqueta en dos renglones y la portada no se parece al cell.
+		if h.Ancho != "wrap_content" {
+			t.Errorf("%q con ancho %q; se esperaba wrap_content para una sola línea", caso.valor, h.Ancho)
+		}
 	}
 	for _, esperado := range []rectVista{
 		{X: 287, Y: 77, Ancho: 13, Alto: 13},

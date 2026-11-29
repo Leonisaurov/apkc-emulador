@@ -2653,6 +2653,16 @@ func nodoTextoCel(texto, color string, x, y, ancho, alto int) *nodoVista {
 		Rect: rectVista{X: x, Y: y, Ancho: ancho, Alto: alto}}
 }
 
+// Las tres cabeceras de sección del cell se leen en UNA línea. El remuestreo anisótropo
+// declarado en §444 deja sus rects estrechos (38/48/84 dp) y el pintor partía «F-Droid» en
+// «F-Dr»/«oid». `ancho: wrap_content` es un campo ya existente del JSON: con él el pintor
+// mide la cadena a una línea y crece solo la caja, sin tocar x/y ni la fuente.
+func nodoTextoCelUnaLinea(texto, color string, x, y, ancho, alto int) *nodoVista {
+	n := nodoTextoCel(texto, color, x, y, ancho, alto)
+	n.Ancho = "wrap_content"
+	return n
+}
+
 // aplicaFidelidadCel añade como hijos de la raíz los nodos medidos en el cell.
 // Se llama DESPUÉS de `coloca` y de `aplicaCentrosBarraFdroid`: los cuatro
 // textos emitidos ya tienen su posición y su ancho natural, y aquí solo se
@@ -2696,13 +2706,13 @@ func aplicaFidelidadCel(raiz *nodoVista, actividad string, emitidos []string,
 		// Cabecera: `F-Droid [23,73][123,114]` y los tres `content-desc`
 		// Repositories [765,77][800,112], Settings [834,77][869,112] y
 		// More options [903,77][938,112], todos con tinta #e1e2e9 / #c3c6cf.
-		nodoTextoCel("F-Droid", tintaCelFidelidad, 9, 73, 38, 41),
+		nodoTextoCelUnaLinea("F-Droid", tintaCelFidelidad, 9, 73, 38, 41),
 		nodoImagenCel("repositorios", 287, 77, 13, 13, tintaCelApagada),
 		nodoImagenCel("ajustes", 313, 77, 13, 13, tintaCelApagada),
 		nodoImagenCel("masopciones", 339, 77, 13, 13, tintaCelApagada),
 		// `New apps [23,157][150,192]` y el nodo clickable de su flecha
 		// [868,140][937,209], recortada al círculo medido [877,149][928,200].
-		nodoTextoCel("New apps", tintaCelFidelidad, 9, 157, 48, 35),
+		nodoTextoCelUnaLinea("New apps", tintaCelFidelidad, 9, 157, 48, 35),
 		nodoImagenCel("flechanew", 329, 149, 19, 19, tintaCelApagada),
 		// Seis corridas medidas por escaneo de píxeles en y=[223,331] y el
 		// séptimo nodo `index="6"` [851,223][960,386] recortado a la misma
@@ -2715,7 +2725,7 @@ func aplicaFidelidadCel(raiz *nodoVista, actividad string, emitidos []string,
 		nodoImagenCel("hadith", 267, 223, 41, 108, ""),
 		nodoImagenCel("stegpony", 319, 223, 41, 108, ""),
 		// `Recently updated [23,429][248,464]` y su flecha [877,421][928,472].
-		nodoTextoCel("Recently updated", tintaCelFidelidad, 9, 429, 84, 35),
+		nodoTextoCelUnaLinea("Recently updated", tintaCelFidelidad, 9, 429, 84, 35),
 		nodoImagenCel("flecharecent", 329, 421, 19, 19, tintaCelApagada),
 		// Pastilla: bbox azul medido (115,518)-(195,564) → {43,518,30,46}.
 		// El recorte conserva la redondez que un `Fondo` rectangular perdería.
