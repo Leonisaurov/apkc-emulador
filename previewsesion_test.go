@@ -1022,7 +1022,7 @@ func TestLaPrimeraOrdenConservaLaPortadaDeCompose(t *testing.T) {
 	aíslaLosServiciosDelPreview(t)
 	ruta := os.Getenv("APK_FDROID")
 	if ruta == "" {
-		t.Skip("falta APK_FDROID: la paridad de Compose exige la APK medida")
+		t.Fatalf("falta APK_FDROID: la paridad de Compose exige la APK medida")
 	}
 	datos, err := os.ReadFile(ruta)
 	if err != nil {
