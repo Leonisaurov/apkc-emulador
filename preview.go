@@ -1401,6 +1401,7 @@ func modeloVistaDeAPKConOpciones(datos []byte, o opcionesPreview) (*modeloVista,
 			// La composición manda sobre el layout: si el dex pidió `setContent` y publicó texto,
 			// la pantalla es la que dibujaron los composables, no el XML de la actividad.
 			if portadaDelApk(modelo, arbolManifiesto, ctxManifiesto, zr, nombreActividad, modelo.Ejecucion) {
+				publicaAvisoNativos(modelo)
 				return modelo, nil
 			}
 		}
@@ -1421,6 +1422,7 @@ func modeloVistaDeAPKConOpciones(datos []byte, o opcionesPreview) (*modeloVista,
 			modelo.Ejecucion = &resultadoEjecucion{}
 		}
 		modelo.Ejecucion.Avisos = avisoSinLayoutDevuelve(modelo.Ejecucion.Avisos, activa)
+		publicaAvisoNativos(modelo)
 		raiz := raizSinLayout(etiquetaApp)
 		barraCelEjemplo(raiz, modelo.Paquete+"."+strings.TrimPrefix(modelo.Actividad, "."), etiquetaApp)
 		coloca(raiz, 0, 0, dpPantallaAncho, dpPantallaAlto)
@@ -1475,6 +1477,7 @@ func modeloVistaDeAPKConOpciones(datos []byte, o opcionesPreview) (*modeloVista,
 	modelo.Layout = rutaLayout
 	modelo.Raiz = raiz
 	modelo.Nodos = contarNodos(raiz)
+	publicaAvisoNativos(modelo)
 	return modelo, nil
 }
 
@@ -2956,6 +2959,40 @@ func avisoSinLayoutDevuelve(avisos []string, actividad string) []string {
 		return avisos
 	}
 	return append(append([]string(nil), avisos...), texto)
+}
+
+// avisoNativosNoEjecutados es el prefijo del aviso que publica el modelo cuando el apk declara
+// librerías nativas: el inventario sale del directorio central del ZIP, sin abrir ni ejecutar nada.
+const avisoNativosNoEjecutados = "nativos-no-ejecutados:"
+
+// avisoNativosDevuelve los avisos con el centinela de esta familia, sin repetirlo. Solo añade la
+// cadena cuando hay librerías declaradas; nunca dice que se cargaron ni que se ejecutaron.
+func avisoNativosDevuelve(avisos []string, nativos []libreriaNativaVista) []string {
+	if len(nativos) == 0 {
+		return avisos
+	}
+	sustantivo := "librerías nativas"
+	if len(nativos) == 1 {
+		sustantivo = "librería nativa"
+	}
+	texto := avisoNativosNoEjecutados + " el apk declara " + strconv.Itoa(len(nativos)) + " " +
+		sustantivo + " (.so) en lib/<abi>/; el emulador solo publica su nombre, ABI y tamaño del " +
+		"directorio central del ZIP y no ejecuta código nativo, así que no simula la pantalla de la app"
+	if contieneNombre(avisos, texto) {
+		return avisos
+	}
+	return append(append([]string(nil), avisos...), texto)
+}
+
+// publicaAvisoNativos pone el aviso en la ejecución del modelo, sin tocar ningún otro campo.
+func publicaAvisoNativos(m *modeloVista) {
+	if m == nil || len(m.Nativos) == 0 {
+		return
+	}
+	if m.Ejecucion == nil {
+		m.Ejecucion = &resultadoEjecucion{}
+	}
+	m.Ejecucion.Avisos = avisoNativosDevuelve(m.Ejecucion.Avisos, m.Nativos)
 }
 
 // actividadesDeclaradas recoge los `android:name` de cada `<activity>` del manifiesto, ya como

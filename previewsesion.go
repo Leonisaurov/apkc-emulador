@@ -427,6 +427,7 @@ func (s *sesionPreview) modeloConResultado() (*modeloVista, error) {
 		Actividad: actividad, Ejecucion: res, Nativos: nativos}
 	if portadaDelApk(modeloPortada, arbolManifiesto, ctxManifiesto, zr, nombreActividad, res) {
 		barraCelEjemplo(modeloPortada.Raiz, actividadCel, etiquetaDeLaApkEnZip(zr, tabla))
+		publicaAvisoNativos(modeloPortada)
 		return modeloPortada, nil
 	}
 	icono := modeloPortada.Icono
@@ -445,10 +446,12 @@ func (s *sesionPreview) modeloConResultado() (*modeloVista, error) {
 		raiz := raizSinLayout(etiqueta)
 		barraCelEjemplo(raiz, actividadCel, etiqueta)
 		coloca(raiz, 0, 0, dpPantallaAncho, dpPantallaAlto)
-		return &modeloVista{Aproximado: true, Paquete: s.paquete,
+		modelo := &modeloVista{Aproximado: true, Paquete: s.paquete,
 			Pantalla:  rectVista{Ancho: dpPantallaAncho, Alto: dpPantallaAlto},
 			Actividad: actividad, Layout: "", Raiz: raiz, Icono: icono, Ejecucion: &copia,
-			Nodos: contarNodos(raiz), Nativos: nativos}, nil
+			Nodos: contarNodos(raiz), Nativos: nativos}
+		publicaAvisoNativos(modelo)
+		return modelo, nil
 	}
 	layoutBytes, err := entradaDeZip(zr, ruta)
 	if err != nil {
@@ -497,6 +500,7 @@ func (s *sesionPreview) modeloConResultado() (*modeloVista, error) {
 		Pantalla:  rectVista{Ancho: dpPantallaAncho, Alto: dpPantallaAlto},
 		Actividad: s.res.Actividad, Layout: ruta, Raiz: raiz, Icono: icono, Ejecucion: s.res,
 		Nodos: contarNodos(raiz), Nativos: nativos}
+	publicaAvisoNativos(modelo)
 	if len(s.res.Dialogos) > 0 {
 		capa := s.res.Dialogos[len(s.res.Dialogos)-1]
 		modelo.Dialogo = &capa

@@ -4512,3 +4512,53 @@ func TestInventarioNativoSinAbrirContenido(t *testing.T) {
 		t.Errorf("sin lib/ el JSON publica el campo nativos: %s", publicado)
 	}
 }
+
+// TestAvisoNativosNoEjecutados comprueba que el inventario de .so solo añade UN aviso, que dice
+// explícitamente que no se ejecuta código nativo, y que no toca ningún otro campo de la ejecución.
+func TestAvisoNativosNoEjecutados(t *testing.T) {
+	const esperado = "nativos-no-ejecutados: el apk declara 4 librerías nativas (.so) en lib/<abi>/; " +
+		"el emulador solo publica su nombre, ABI y tamaño del directorio central del ZIP y no ejecuta " +
+		"código nativo, así que no simula la pantalla de la app"
+	cuatro := []libreriaNativaVista{
+		{Ruta: "lib/arm64-v8a/libgodot.so", Abi: "arm64-v8a", Tamano: 1024},
+		{Ruta: "lib/armeabi-v7a/libgodot.so", Abi: "armeabi-v7a", Tamano: 512},
+		{Ruta: "lib/x86/libgodot.so", Abi: "x86", Tamano: 256},
+		{Ruta: "lib/x86_64/libgodot.so", Abi: "x86_64", Tamano: 128},
+	}
+	// sin librerías la lista vuelve intacta: no se inventa ningún aviso
+	sin := []string{"aviso-previo"}
+	if got := avisoNativosDevuelve(sin, nil); len(got) != 1 || got[0] != "aviso-previo" {
+		t.Errorf("sin nativos se devolvió %v, se esperaba solo el aviso previo", got)
+	}
+	avisos := avisoNativosDevuelve(nil, cuatro)
+	if len(avisos) != 1 || !strings.Contains(avisos[0], ".so") {
+		t.Fatalf("con cuatro nativos se devolvieron %v, se esperaba una sola cadena con .so", avisos)
+	}
+	if avisos[0] != esperado {
+		t.Errorf("el aviso es %q, se esperaba %q", avisos[0], esperado)
+	}
+	if strings.Contains(strings.ToLower(avisos[0]), "cargado") ||
+		strings.Contains(strings.ToLower(avisos[0]), "éxito") {
+		t.Errorf("el aviso afirma carga o éxito: %q", avisos[0])
+	}
+	// idempotente: una segunda pasada no duplica la cadena
+	if got := avisoNativosDevuelve(avisos, cuatro); len(got) != 1 || got[0] != esperado {
+		t.Errorf("la segunda pasada devolvió %v", got)
+	}
+	// el singular se conjuga y los demás campos del modelo quedan como estaban
+	uno := avisoNativosDevuelve(nil, cuatro[:1])
+	if len(uno) != 1 || !strings.Contains(uno[0], "1 librería nativa (.so)") {
+		t.Errorf("el singular devolvió %v", uno)
+	}
+	ej := &resultadoEjecucion{Error: "un error medido", Avisos: []string{"previo"}}
+	modelo := &modeloVista{Aproximado: true, Nativos: cuatro, Ejecucion: ej,
+		Raiz: &nodoVista{Tipo: "FrameLayout"}, Nodos: 7}
+	publicaAvisoNativos(modelo)
+	if modelo.Ejecucion != ej || ej.Error != "un error medido" || !modelo.Aproximado ||
+		modelo.Nodos != 7 || modelo.Raiz == nil || modelo.Raiz.Tipo != "FrameLayout" {
+		t.Errorf("publicaAvisoNativos tocó otros campos: %+v / %+v", modelo, ej)
+	}
+	if len(ej.Avisos) != 2 || ej.Avisos[0] != "previo" || ej.Avisos[1] != esperado {
+		t.Errorf("los avisos son %v, se esperaba el previo y uno nuevo", ej.Avisos)
+	}
+}

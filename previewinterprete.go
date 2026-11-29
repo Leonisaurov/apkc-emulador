@@ -9895,6 +9895,14 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			obj.campos["vista."+nombre] = vals[0]
 			return nil, true, nil
 		}
+	case "getAdapter":
+		// Servicio genérico de AdapterView: la lista devuelve el adaptador que la app le puso
+		// con setAdapter. No se fabrica contenido; el objeto es el que el dex construyó y ya
+		// está guardado en la vista, así que el getItem siguiente ataca al adaptador real.
+		if len(vals) == 0 && obj != nil && obj.adaptador != nil &&
+			(es("Landroid/widget/ListView;") || es("Landroid/widget/AdapterView;")) {
+			return obj.adaptador, true, nil
+		}
 	case "setAdapter":
 		// la lista guarda el adaptador y se registra para que el modelo le pida sus filas después
 		// de los clics, que es cuando su contenido está estabilizado

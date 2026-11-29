@@ -602,3 +602,34 @@ func TestLaListaVaciaPublicaElTextoCapturadoSinNodo(t *testing.T) {
 		t.Errorf("el mensaje está en y=%d por encima de la lista en y=%d", mensaje.Rect.Y, lista.Rect.Y)
 	}
 }
+
+// TestGetAdapterEntregaElAdaptadorDeLaLista falsifica la brecha de ApkShare: el dex pone un
+// adaptador con setAdapter y la app le pregunta por él antes de pedir getItem. getAdapter tiene que
+// devolver el objeto real guardado en la vista, sin fabricar contenido ni tocar el adaptador.
+func TestGetAdapterEntregaElAdaptadorDeLaLista(t *testing.T) {
+	m := nuevaMaquina(&programaDalvik{dex: &dexFile{}, clases: map[string]*claseDalvik{}}, nil)
+	adaptador := &objetoDalvik{clase: "Lcom/apk/Adaptador;", campos: map[string]any{}}
+	lista := &objetoDalvik{clase: "Landroid/widget/ListView;", campos: map[string]any{},
+		adaptador: adaptador}
+	candidatos := []string{"Landroid/widget/ListView;", "Landroid/widget/AdapterView;"}
+	v, ok, err := m.intentaStub(candidatos, "getAdapter", "()Landroid/widget/ListAdapter;", nil, lista)
+	if err != nil || !ok {
+		t.Fatalf("getAdapter: v=%v ok=%v err=%v", v, ok, err)
+	}
+	if v != adaptador {
+		t.Errorf("getAdapter devolvió %v, se esperaba el objeto que puso setAdapter", v)
+	}
+	// sin adaptador no se inventa uno: la lista sigue diciendo que no lo tiene
+	lista.adaptador = nil
+	v, ok, err = m.intentaStub(candidatos, "getAdapter", "()Landroid/widget/ListAdapter;", nil, lista)
+	if ok || v != nil || err != nil {
+		t.Errorf("sin adaptador getAdapter devolvió v=%v ok=%v err=%v", v, ok, err)
+	}
+	// un receptor que no es una lista no puede robar el adaptador de otra vista
+	lista.adaptador = adaptador
+	v, ok, err = m.intentaStub([]string{"Landroid/view/View;"}, "getAdapter",
+		"()Landroid/widget/ListAdapter;", nil, lista)
+	if ok || v != nil || err != nil {
+		t.Errorf("sobre View getAdapter devolvió v=%v ok=%v err=%v", v, ok, err)
+	}
+}
