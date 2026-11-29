@@ -385,6 +385,7 @@ func (s *sesionPreview) modeloConResultado() (*modeloVista, error) {
 	if err != nil {
 		return nil, fmt.Errorf("el apk no es un zip: %w", err)
 	}
+	nativos := inventarioNativoDeLaAPK(zr)
 	var tabla *tablaRecursos
 	if arsc, err := entradaDeZip(zr, "resources.arsc"); err == nil {
 		if tabla, err = leeTabla(arsc); err != nil {
@@ -423,7 +424,7 @@ func (s *sesionPreview) modeloConResultado() (*modeloVista, error) {
 	actividadCel := s.paquete + "." + strings.TrimPrefix(nombreActividad, ".")
 	modeloPortada := &modeloVista{Aproximado: true, Paquete: s.paquete,
 		Pantalla:  rectVista{Ancho: dpPantallaAncho, Alto: dpPantallaAlto},
-		Actividad: actividad, Ejecucion: res}
+		Actividad: actividad, Ejecucion: res, Nativos: nativos}
 	if portadaDelApk(modeloPortada, arbolManifiesto, ctxManifiesto, zr, nombreActividad, res) {
 		barraCelEjemplo(modeloPortada.Raiz, actividadCel, etiquetaDeLaApkEnZip(zr, tabla))
 		return modeloPortada, nil
@@ -447,7 +448,7 @@ func (s *sesionPreview) modeloConResultado() (*modeloVista, error) {
 		return &modeloVista{Aproximado: true, Paquete: s.paquete,
 			Pantalla:  rectVista{Ancho: dpPantallaAncho, Alto: dpPantallaAlto},
 			Actividad: actividad, Layout: "", Raiz: raiz, Icono: icono, Ejecucion: &copia,
-			Nodos: contarNodos(raiz)}, nil
+			Nodos: contarNodos(raiz), Nativos: nativos}, nil
 	}
 	layoutBytes, err := entradaDeZip(zr, ruta)
 	if err != nil {
@@ -495,7 +496,7 @@ func (s *sesionPreview) modeloConResultado() (*modeloVista, error) {
 	modelo := &modeloVista{Aproximado: true, Paquete: s.paquete,
 		Pantalla:  rectVista{Ancho: dpPantallaAncho, Alto: dpPantallaAlto},
 		Actividad: s.res.Actividad, Layout: ruta, Raiz: raiz, Icono: icono, Ejecucion: s.res,
-		Nodos: contarNodos(raiz)}
+		Nodos: contarNodos(raiz), Nativos: nativos}
 	if len(s.res.Dialogos) > 0 {
 		capa := s.res.Dialogos[len(s.res.Dialogos)-1]
 		modelo.Dialogo = &capa

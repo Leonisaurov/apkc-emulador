@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"go/parser"
 	"go/token"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -4403,4 +4404,111 @@ func TestGetParentFileDevuelveElPadreSembrado(t *testing.T) {
 		t.Fatalf("getAbsolutePath: v=%v ok=%v err=%v", absoluto, ok, err)
 	}
 	esperaCadenaDeStub(t, absoluto, "/a/b")
+}
+
+// TestInventarioNativoSinAbrirContenido falsifica que el inventario sale del directorio central:
+// dos ABI, un fichero que no es .so y un .so con el contenido roto a propósito. Si el modelo abriera
+// aunque fuera un solo .so, la lectura del contenido roto le devolvería un error de CRC.
+func TestInventarioNativoSinAbrirContenido(t *testing.T) {
+	const (
+		corrupto = "lib/arm64-v8a/libcorrupto.so"
+		otro     = "lib/x86/libotro.so"
+		payload  = "CONTENIDO-CORRUPTO-DEL-SO-0001"
+	)
+	buf := new(bytes.Buffer)
+	zw := zip.NewWriter(buf)
+	entradas := []struct{ nombre, contenido string }{
+		{corrupto, payload},
+		{otro, "otro"},
+		{"lib/arm64-v8a/nota.txt", "texto"},
+		{"lib/arm64-v8a/sub/libprofundo.so", "profundo"},
+		{"lib/sinabi.so", "sinabi"},
+	}
+	for _, e := range entradas {
+		w, err := zw.CreateHeader(&zip.FileHeader{Name: e.nombre, Method: zip.Store})
+		if err != nil {
+			t.Fatalf("crear %q: %v", e.nombre, err)
+		}
+		if _, err := io.WriteString(w, e.contenido); err != nil {
+			t.Fatalf("escribir %q: %v", e.nombre, err)
+		}
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatalf("cerrar el zip: %v", err)
+	}
+	// Romper un byte del contenido, sin tocar los metadatos del directorio central: el zip sigue
+	// diciendo cuánto mide el fichero, pero leerlo hasta el final da error de checksum.
+	datos := append([]byte(nil), buf.Bytes()...)
+	i := bytes.Index(datos, []byte(payload))
+	if i < 0 {
+		t.Fatal("no se encontró el contenido del .so dentro del zip sintético")
+	}
+	datos[i] ^= 0xff
+
+	zr, err := zip.NewReader(bytes.NewReader(datos), int64(len(datos)))
+	if err != nil {
+		t.Fatalf("el zip sintético no es un zip: %v", err)
+	}
+	var roto *zip.File
+	for _, f := range zr.File {
+		if f.Name == corrupto {
+			roto = f
+		}
+	}
+	if roto == nil {
+		t.Fatal("falta la entrada .so corrupta en el directorio central")
+	}
+	rc, err := roto.Open()
+	if err != nil {
+		t.Fatalf("abrir el .so corrupto: %v", err)
+	}
+	if _, err := io.ReadAll(rc); err == nil {
+		t.Fatal("el contenido del .so corrupto se leyó sin error: la prueba no falsifica nada")
+	}
+	rc.Close()
+
+	inventario := inventarioNativoDeLaAPK(zr)
+	esperado := []struct {
+		ruta   string
+		abi    string
+		tamano uint64
+	}{
+		{corrupto, "arm64-v8a", uint64(len(payload))},
+		{otro, "x86", uint64(len("otro"))},
+	}
+	if len(inventario) != len(esperado) {
+		t.Fatalf("el inventario tiene %d entradas, se esperaban %d: %+v", len(inventario), len(esperado), inventario)
+	}
+	for k, qui := range esperado {
+		tenido := inventario[k]
+		if tenido.Ruta != qui.ruta || tenido.Abi != qui.abi || tenido.Tamano != qui.tamano {
+			t.Errorf("entrada %d: se esperaba %s/%s/%d y se obtuvo %s/%s/%d",
+				k, qui.ruta, qui.abi, qui.tamano, tenido.Ruta, tenido.Abi, tenido.Tamano)
+		}
+	}
+
+	// Sin entradas lib/ el campo no se publica: el modelo no añade un array vacío al JSON.
+	soloManifiesto := new(bytes.Buffer)
+	zm := zip.NewWriter(soloManifiesto)
+	if _, err := zm.Create("AndroidManifest.xml"); err != nil {
+		t.Fatalf("crear el manifiesto del zip sin lib/: %v", err)
+	}
+	if err := zm.Close(); err != nil {
+		t.Fatalf("cerrar el zip sin lib/: %v", err)
+	}
+	zrSinLib, err := zip.NewReader(bytes.NewReader(soloManifiesto.Bytes()), int64(soloManifiesto.Len()))
+	if err != nil {
+		t.Fatalf("el zip sin lib/ no es un zip: %v", err)
+	}
+	modelo := modeloVista{Nativos: inventarioNativoDeLaAPK(zrSinLib)}
+	if modelo.Nativos != nil {
+		t.Errorf("sin lib/ el modelo trae %+v y debería traer nil", modelo.Nativos)
+	}
+	publicado, err := json.Marshal(modelo)
+	if err != nil {
+		t.Fatalf("marshalar el modelo sin lib/: %v", err)
+	}
+	if strings.Contains(string(publicado), "nativos") {
+		t.Errorf("sin lib/ el JSON publica el campo nativos: %s", publicado)
+	}
 }

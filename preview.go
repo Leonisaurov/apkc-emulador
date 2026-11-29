@@ -330,6 +330,37 @@ type modeloVista struct {
 	// inventada: sobrevive incluso cuando la actividad no tiene layout XML.
 	Icono *recursoImagenVista `json:"icono,omitempty"`
 	Raiz  *nodoVista          `json:"raiz"`
+	// Nativos es el inventario de librerías del APK: solo nombre, ABI y tamaño sin comprimir,
+	// tomados del directorio central del zip. No se abre el contenido ni se ejecuta nada.
+	Nativos []libreriaNativaVista `json:"nativos,omitempty"`
+}
+
+// libreriaNativaVista describe una entrada lib/<abi>/<fichero>.so del directorio central del zip.
+// Tamano es UncompressedSize64: lo que el propio ZIP publica, sin descomprimir ni medir el fichero.
+type libreriaNativaVista struct {
+	Ruta   string `json:"ruta"`
+	Abi    string `json:"abi"`
+	Tamano uint64 `json:"tamano"`
+}
+
+// inventarioNativoDeLaAPK recorre el directorio central ya abierto y devuelve solo las entradas
+// con forma exacta lib/<abi>/<fichero>.so. Nunca llama a f.Open: un .so corrupto no puede romper
+// el modelo, porque el modelo solo publica metadatos que el zip ya trae escritos.
+func inventarioNativoDeLaAPK(zr *zip.Reader) []libreriaNativaVista {
+	var nativos []libreriaNativaVista
+	for _, f := range zr.File {
+		partes := strings.Split(f.Name, "/")
+		if len(partes) != 3 || partes[0] != "lib" || partes[1] == "" ||
+			partes[2] == "" || !strings.HasSuffix(partes[2], ".so") {
+			continue
+		}
+		nativos = append(nativos, libreriaNativaVista{
+			Ruta:   f.Name,
+			Abi:    partes[1],
+			Tamano: f.UncompressedSize64,
+		})
+	}
+	return nativos
 }
 
 // elementoLeido es un elemento del árbol del AXML con sus atributos ya resueltos a cadenas del
@@ -1266,6 +1297,7 @@ func modeloVistaDeAPKConOpciones(datos []byte, o opcionesPreview) (*modeloVista,
 	// pestaña no hay os.Args con la APK, así que se registran aquí las entradas del zip ya abierto,
 	// antes de ejecutar el dex; el intérprete no lee argumentos ni abre ficheros del host.
 	registraServiciosDeLaAPKEnPreview(zr)
+	nativos := inventarioNativoDeLaAPK(zr)
 	manifiestoBytes, err := entradaDeZip(zr, "AndroidManifest.xml")
 	if err != nil {
 		return nil, fmt.Errorf("el AndroidManifest.xml: %w", err)
@@ -1311,6 +1343,7 @@ func modeloVistaDeAPKConOpciones(datos []byte, o opcionesPreview) (*modeloVista,
 	modelo := &modeloVista{
 		Aproximado: true,
 		Pantalla:   rectVista{Ancho: dpPantallaAncho, Alto: dpPantallaAlto},
+		Nativos:    nativos,
 	}
 	nombreActividad := ""
 	if paquete, ok := arbolManifiesto.atributo("", "package"); ok {
