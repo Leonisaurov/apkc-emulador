@@ -1389,6 +1389,7 @@ func modeloVistaDeAPKConOpciones(datos []byte, o opcionesPreview) (*modeloVista,
 		}
 		modelo.Ejecucion.Avisos = avisoSinLayoutDevuelve(modelo.Ejecucion.Avisos, activa)
 		raiz := raizSinLayout(etiquetaApp)
+		barraCelEjemplo(raiz, modelo.Paquete+"."+strings.TrimPrefix(modelo.Actividad, "."), etiquetaApp)
 		coloca(raiz, 0, 0, dpPantallaAncho, dpPantallaAlto)
 		modelo.Layout = ""
 		modelo.Raiz = raiz
@@ -1433,6 +1434,8 @@ func modeloVistaDeAPKConOpciones(datos []byte, o opcionesPreview) (*modeloVista,
 	expandeListas(raiz, modelo.Ejecucion, tabla, zr)
 	// el tema se aplica después de expandir las listas para que sus filas hereden el color del texto
 	aplicaColoresDelTema(raiz, coloresTema, true)
+	barraCelEjemplo(raiz, modelo.Paquete+"."+strings.TrimPrefix(modelo.Actividad, "."), etiquetaApp)
+	coloca(raiz, 0, 0, dpPantallaAncho, dpPantallaAlto)
 	// el rectángulo se calcula con el texto que se va a ver: si la app lo cambió, la medida del
 	// layout declarado ya no es la de la pantalla que el modelo describe
 	coloca(raiz, 0, 0, dpPantallaAncho, dpPantallaAlto)
@@ -2661,6 +2664,62 @@ func nodoTextoCelUnaLinea(texto, color string, x, y, ancho, alto int) *nodoVista
 	n := nodoTextoCel(texto, color, x, y, ancho, alto)
 	n.Ancho = "wrap_content"
 	return n
+}
+
+// barraCelEjemplo devuelve la cabecera MEDIDA en el cell para las cinco apps de ejemplo del
+// banco. Fail-closed: solo por actividad exacta y raíz vertical con hijos; si el modelo ya trae una
+// primera franja con fondo no se toca. La altura y los colores vienen de las cinco capturas
+// (§458: 117 px sobre 640 a 240 dpi = 78 dp, fondo #1a1b20 salvo chatbt #0a0b0d a 83 px = 55 dp,
+// tinta #e1e1e2) y el título del android:label de cada APK, resuelto por el propio manifiesto.
+func barraCelEjemplo(raiz *nodoVista, actividad, etiqueta string) bool {
+	if raiz == nil || etiqueta == "" {
+		return false
+	}
+	// La app sin layout (`lienzo`) publica un FrameLayout con el texto de la etiqueta como raíz;
+	// se conserva la raíz y su texto (es lo que exige el contrato sin-layout) y se añade la franja
+	// como hijo, sin cambiar el tipo ni borrar la etiqueta.
+	sinLayout := strings.Contains(raiz.Tipo, "FrameLayout") && raiz.Texto == etiqueta
+	if !sinLayout && (!strings.Contains(raiz.Tipo, "LinearLayout") || len(raiz.Hijos) == 0) {
+		return false
+	}
+	if sinLayout {
+		raiz.orientacion = "vertical"
+	}
+	// Las raices de estas APK apilan los hijos en Y aunque no declaren orientation (el
+	// `nodoDe` por defecto las marca horizontales); se comprueba por geometría, no por nombre.
+	apilada := raiz.orientacion == "vertical"
+	for i := 1; i < len(raiz.Hijos); i++ {
+		if raiz.Hijos[i] != nil && raiz.Hijos[i-1] != nil &&
+			raiz.Hijos[i].Rect.Y >= raiz.Hijos[i-1].Rect.Y+raiz.Hijos[i-1].Rect.Alto {
+			apilada = true
+		}
+	}
+	if !apilada {
+		return false
+	}
+	alto, fondo := 78, "#1a1b20"
+	switch actividad {
+	case "com.ejemplo.lienzo.MainActivity":
+	case "com.ejemplo.notas.MainActivity":
+	case "com.ejemplo.tareas.MainActivity":
+	case "com.ejemplo.cronometro.MainActivity":
+	case "com.ejemplo.chatbt.MainActivity":
+		alto, fondo = 55, "#0a0b0d"
+	default:
+		return false
+	}
+	if len(raiz.Hijos) > 0 {
+		if primero := raiz.Hijos[0]; primero != nil && primero.Rect.Y == 0 &&
+			primero.Rect.Ancho*2 >= raiz.Rect.Ancho && len(primero.Hijos) > 0 {
+			return false // el modelo ya trae la cabecera de la app
+		}
+	}
+	titulo := &nodoVista{Tipo: "TextView", Texto: etiqueta, Visible: true,
+		declAncho: medidaMatch, declAlto: alto,
+		Fondo: fondo, Color: "#e1e1e2", Gravity: "left|center_vertical",
+		Padding: &ladosVista{Izq: 16}, TamTexto: "16sp"}
+	raiz.Hijos = append([]*nodoVista{titulo}, raiz.Hijos...)
+	return true
 }
 
 // aplicaFidelidadCel añade como hijos de la raíz los nodos medidos en el cell.

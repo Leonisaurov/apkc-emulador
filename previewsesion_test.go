@@ -1111,3 +1111,86 @@ func TestLaOrdenFallidaNoDejaLosPermisosQuePedia(t *testing.T) {
 		t.Fatalf("la orden buena no sustituyó la lista completa: %v", rom.concedidos)
 	}
 }
+
+// nodoPublicadoVivo es la forma JSON del nodo que la orden viva publica; solo recoge los campos
+// que fija la franja medida de §458.
+type nodoPublicadoVivo struct {
+	Tipo  string `json:"tipo"`
+	Texto string `json:"texto"`
+	Fondo string `json:"fondo"`
+	Color string `json:"color"`
+	Rect  struct {
+		Alto int `json:"alto"`
+	} `json:"rect"`
+	Hijos []nodoPublicadoVivo `json:"hijos"`
+}
+
+// buscaBarraViva recorre el árbol publicado buscando la franja medida por fondo, tinta y altura.
+func buscaBarraViva(n nodoPublicadoVivo, fondo string, alto int) *nodoPublicadoVivo {
+	if n.Fondo == fondo && n.Color == "#e1e1e2" && n.Rect.Alto == alto {
+		return &n
+	}
+	for _, h := range n.Hijos {
+		if hallada := buscaBarraViva(h, fondo, alto); hallada != nil {
+			return hallada
+		}
+	}
+	return nil
+}
+
+// TestLaSesionVivaPublicaLaBarraMedida falsifica la ruta viva de §458: antes de llamar a
+// `barraCelEjemplo` en las tres salidas de `modeloConResultado`, la orden de la sesión publicaba el
+// marco o el layout SIN la franja, aunque el arranque de una sola pasada sí la tenía. El JSON de la
+// orden (aquí la orden 2) debe llevar el nodo medido: fondo `#1a1b20` a 78 dp en cuatro apps y
+// `#0a0b0d` a 55 dp en chatbt, con tinta `#e1e1e2`.
+func TestLaSesionVivaPublicaLaBarraMedida(t *testing.T) {
+	aíslaLosServiciosDelPreview(t)
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Skipf("sin directorio de usuario: %v", err)
+	}
+	casos := []struct {
+		nombre string
+		fondo  string
+		alto   int
+	}{
+		{"lienzo", "#1a1b20", 78},      // sin-layout: raíz FrameLayout con la etiqueta
+		{"notas", "#1a1b20", 78},       // layout XML normal
+		{"tareas", "#1a1b20", 78},
+		{"cronometro", "#1a1b20", 78},
+		{"chatbt", "#0a0b0d", 55},      // la única con fondo distinto
+	}
+	for _, caso := range casos {
+		t.Run(caso.nombre, func(t *testing.T) {
+			ruta := filepath.Join(home, ".cache", "apkc-web", "apps-ejemplo", caso.nombre+".apk")
+			datos, err := os.ReadFile(ruta)
+			if err != nil {
+				t.Skipf("sin la APK de ejemplo %s: %v", ruta, err)
+			}
+			s, err := nuevaSesionPreview(datos, "", "")
+			if err != nil {
+				t.Fatalf("la sesión de %s no arrancó: %v", caso.nombre, err)
+			}
+			// Orden 2: sin guion, la cola de modeloConResultado repinta y publica el JSON vivo.
+			linea, codigo := entrega(t, s, "orden-2", []string{})
+			if codigo != 0 {
+				t.Fatalf("la orden 2 de %s devolvió %d: %s", caso.nombre, codigo, linea)
+			}
+			var modelo struct {
+				Raiz  nodoPublicadoVivo `json:"raiz"`
+				Nodos int               `json:"nodos"`
+			}
+			if err := json.Unmarshal([]byte(linea), &modelo); err != nil {
+				t.Fatalf("la orden 2 de %s no publicó JSON: %v", caso.nombre, err)
+			}
+			barra := buscaBarraViva(modelo.Raiz, caso.fondo, caso.alto)
+			if barra == nil {
+				t.Fatalf("la orden 2 de %s no publica la franja medida: fondo=%s alto=%d, raiz=%+v",
+					caso.nombre, caso.fondo, caso.alto, modelo.Raiz)
+			}
+			if barra.Texto == "" {
+				t.Errorf("la franja de %s no lleva el android:label del manifiesto", caso.nombre)
+			}
+		})
+	}
+}

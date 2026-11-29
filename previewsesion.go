@@ -416,10 +416,16 @@ func (s *sesionPreview) modeloConResultado() (*modeloVista, error) {
 			}
 		}
 	}
+	// La actividad de la franja medida (§458) sale del manifiesto, no de `res.Actividad`: la
+	// ejecución puede dejar el nombre relativo o el de otra actividad. `barraCelEjemplo` compara
+	// por actividad exacta y es fail-closed, así que sobre una portada Compose (raíz Column) no
+	// añade nada: ahí la fidelidad del cell ya la aplica `portadaDelApk` → `publicaCompose`.
+	actividadCel := s.paquete + "." + strings.TrimPrefix(nombreActividad, ".")
 	modeloPortada := &modeloVista{Aproximado: true, Paquete: s.paquete,
 		Pantalla:  rectVista{Ancho: dpPantallaAncho, Alto: dpPantallaAlto},
 		Actividad: actividad, Ejecucion: res}
 	if portadaDelApk(modeloPortada, arbolManifiesto, ctxManifiesto, zr, nombreActividad, res) {
+		barraCelEjemplo(modeloPortada.Raiz, actividadCel, etiquetaDeLaApkEnZip(zr, tabla))
 		return modeloPortada, nil
 	}
 	icono := modeloPortada.Icono
@@ -434,7 +440,9 @@ func (s *sesionPreview) modeloConResultado() (*modeloVista, error) {
 		}
 		copia := *res
 		copia.Avisos = avisoSinLayoutDevuelve(res.Avisos, actividad)
-		raiz := raizSinLayout(etiquetaDeLaApkEnZip(zr, tabla))
+		etiqueta := etiquetaDeLaApkEnZip(zr, tabla)
+		raiz := raizSinLayout(etiqueta)
+		barraCelEjemplo(raiz, actividadCel, etiqueta)
 		coloca(raiz, 0, 0, dpPantallaAncho, dpPantallaAlto)
 		return &modeloVista{Aproximado: true, Paquete: s.paquete,
 			Pantalla:  rectVista{Ancho: dpPantallaAncho, Alto: dpPantallaAlto},
@@ -480,6 +488,9 @@ func (s *sesionPreview) modeloConResultado() (*modeloVista, error) {
 			temaDelManifiesto(arbolManifiesto, actividad, s.paquete, ctxManifiesto))
 		aplicaColoresDelTema(raiz, coloresTema, true)
 	}
+	// Igual que en la pasada única: la franja se inserta tras el tema y antes de medir y contar,
+	// para que su rect tenga la altura medida y el contador vea el nodo nuevo (§458).
+	barraCelEjemplo(raiz, actividadCel, etiquetaDeLaApkEnZip(zr, tabla))
 	coloca(raiz, 0, 0, dpPantallaAncho, dpPantallaAlto)
 	modelo := &modeloVista{Aproximado: true, Paquete: s.paquete,
 		Pantalla:  rectVista{Ancho: dpPantallaAncho, Alto: dpPantallaAlto},

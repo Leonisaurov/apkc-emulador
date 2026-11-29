@@ -6150,6 +6150,29 @@ func (m *maquinaDalvik) invocaContenidoCompose(obj *objetoDalvik, ref dexMethod,
 	return nil, false, nil
 }
 
+// parcheInvocacion es una corrección acotada al despacho de `invoca`. Solo hay dos entradas, las
+// que antes vivían sueltas en el cuerpo: reescribir un method_id ofuscado antes de consultar los
+// stubs y cortar una reentrancia de lambda por identidad de receptor. `reescribe == ""` desactiva
+// la reescritura y `tope == 0` desactiva el corte. Ninguna entrada nombra una APK ni inventa un nodo.
+type parcheInvocacion struct {
+	nombreCrudo string // method_id tal como lo trae el dex; vacío = cualquiera
+	propietario string // dueño exacto del método; vacío = cualquiera
+	retorno     string // tipo de retorno exacto; vacío = cualquiera
+	parametros  int    // número exacto de parámetros; -1 = cualquiera
+	reescribe   string // nombre con el que se buscan los stubs
+	tope        int    // reentrancias permitidas por objeto; 0 = sin corte
+}
+
+var parchesInvocacion = []parcheInvocacion{
+	// `toString` viaja como `AZ` en el dex ofuscado de NewPipe (§457): dexdump lo reescribe al
+	// desarmar, pero el intérprete ve el nombre crudo y el stub de StringBuilder no lo reconoce.
+	{nombreCrudo: "AZ", retorno: "Ljava/lang/String;", parametros: 0, reescribe: "toString"},
+	// Un `ComposableLambdaImpl` puede volverse a invocar a sí mismo sin pasar por el despacho de
+	// contenido; se permiten reentradas legítimas y se corta la vuelta posterior (tope 32).
+	{propietario: "Landroidx/compose/runtime/internal/ComposableLambdaImpl;",
+		nombreCrudo: "invoke", tope: 32},
+}
+
 // invoca resuelve una instrucción invoke: primero las clases del propio dex, y si el método no está
 // ahí, los stubs de framework. `op` es el opcode del invoke (0x6e..0x72) y `palabras` los registros
 // que llevan los argumentos, contados en palabras.
@@ -6162,14 +6185,9 @@ func (m *maquinaDalvik) invoca(op byte, d *dexFile, idx uint32, palabras []int, 
 	}
 	ref := d.methods[idx]
 	proto := descDeProto(ref.proto)
-	// El dex de esta APK guarda `toString` con el method_id ofuscado "AZ" (proto
-	// `()Ljava/lang/String;`): dexdump lo reescribe al desarmar, pero el intérprete ejecuta el
-	// nombre crudo. Sin canonicalizar, el stub de StringBuilder no lo reconoce y devuelve null,
-	// que luego corta la ejecución en un `Object.AZ` sobre receptor nulo (NewPipe, §457).
+	// `nombre` se reescribe con la tabla `parchesInvocacion` una vez resuelto el receptor,
+	// justo antes de la búsqueda de stubs; hasta ahí el despacho sigue usando `ref.name`.
 	nombre := ref.name
-	if nombre == "AZ" && ref.proto.returnType == "Ljava/lang/String;" && len(ref.proto.params) == 0 {
-		nombre = "toString"
-	}
 	esEstatico := op == 0x71
 	var receptor any
 	var vals []any
@@ -6180,22 +6198,8 @@ func (m *maquinaDalvik) invoca(op byte, d *dexFile, idx uint32, palabras []int, 
 			return nil, fmt.Errorf("invoke-virtual de %s.%s sin registros", claseCorta(ref.owner), ref.name)
 		}
 		receptor = regs[palabras[0]]
-		// El cuerpo de un `ComposableLambdaImpl` puede volver a invocar al mismo lambda sin pasar
-		// por el despacho de contenido: medido con el mismo objeto repetido hasta 512 de profundidad.
-		// Se permiten reentradas legítimas y se corta la vuelta posterior; la cuenta es por identidad
-		// del objeto y se suelta al volver, sin nombres de la APK ni texto inventado.
-		if obj, ok := receptor.(*objetoDalvik); ok && obj != nil &&
-			ref.owner == "Landroidx/compose/runtime/internal/ComposableLambdaImpl;" && ref.name == "invoke" {
-			comp := m.composicionDe()
-			if comp.enLambda == nil {
-				comp.enLambda = map[*objetoDalvik]int{}
-			}
-			if comp.enLambda[obj] >= 32 {
-				return nil, nil
-			}
-			comp.enLambda[obj]++
-			defer func() { comp.enLambda[obj]-- }()
-		}
+		// El corte de reentrancia de `ComposableLambdaImpl` se aplica más abajo, con el resto de
+		// los parches de la tabla, una vez validados los registros.
 		// `ReportFragment$Companion.injectIfNeededIn` encadena `findFragmentByTag` sobre el
 		// `Activity.getFragmentManager()` que el framework no modela y entrega nulo. El dex
 		// mide el proto `(Ljava/lang/String;)Landroid/app/Fragment;` en
@@ -6310,6 +6314,41 @@ func (m *maquinaDalvik) invoca(op byte, d *dexFile, idx uint32, palabras []int, 
 		}
 		base = 1
 	}
+
+	// Los dos parches de `parchesInvocacion` se aplican aquí, con el receptor ya resuelto y antes
+	// de la búsqueda de stubs: la reescritura solo cambia `nombre` y el corte devuelve nil,nil al
+	// superar el tope, soltando su cuenta con `defer` en cualquier salida de esta invocación.
+	for _, parche := range parchesInvocacion {
+		if parche.nombreCrudo != "" && ref.name != parche.nombreCrudo {
+			continue
+		}
+		if parche.propietario != "" && ref.owner != parche.propietario {
+			continue
+		}
+		if parche.retorno != "" && ref.proto.returnType != parche.retorno {
+			continue
+		}
+		if parche.parametros >= 0 && len(ref.proto.params) != parche.parametros {
+			continue
+		}
+		if parche.reescribe != "" {
+			nombre = parche.reescribe
+		}
+		if parche.tope > 0 {
+			if obj, ok := receptor.(*objetoDalvik); ok && obj != nil {
+				comp := m.composicionDe()
+				if comp.enLambda == nil {
+					comp.enLambda = map[*objetoDalvik]int{}
+				}
+				if comp.enLambda[obj] >= parche.tope {
+					return nil, nil
+				}
+				comp.enLambda[obj]++
+				defer func() { comp.enLambda[obj]-- }()
+			}
+		}
+	}
+
 	vals = make([]any, 0, len(ref.proto.params))
 	tipos := make([]string, 0, len(ref.proto.params))
 	pos := base
