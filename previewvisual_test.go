@@ -720,6 +720,22 @@ func TestNewPipeSinErrorDePerformRestore(t *testing.T) {
 	}
 }
 
+// TestNewPipeSinErrorDeIteradorSet cierra el corte del conjunto concurrente: el `iterator()` de un
+// CopyOnWriteArraySet ahora entrega un cursor vacío y la ejecución avanza más allá de 5457 pasos.
+func TestNewPipeSinErrorDeIteradorSet(t *testing.T) {
+	apk := apkRealDeFidelidad(t, "org.schabi.newpipe_1017.apk")
+	m, err := modeloVistaDeAPKConOpciones(apk, opcionesPreview{})
+	if err != nil {
+		t.Fatalf("el preview de NewPipe falló: %v", err)
+	}
+	if strings.Contains(m.Ejecucion.Error, "Iterator.hasNext sobre un objeto nulo") {
+		t.Errorf("sigue el corte en el iterador del conjunto: %s", m.Ejecucion.Error)
+	}
+	if m.Ejecucion.Pasos <= 5457 {
+		t.Errorf("NewPipe no avanzó del corte del iterador: %d pasos", m.Ejecucion.Pasos)
+	}
+}
+
 func TestFidelidadIconosNewPipe(t *testing.T) {
 	apk := apkRealDeFidelidad(t, "org.schabi.newpipe_1017.apk")
 	m, err := modeloVistaDeAPKConOpciones(apk, opcionesPreview{})

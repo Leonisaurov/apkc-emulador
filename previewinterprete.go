@@ -10325,7 +10325,8 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			// nada, igual que en Java. Sin esto el `hasNext` siguiente recibía un receptor nulo.
 			// Se reconoce por la clase, con las mismas familias que `Set.add`, sin nombres de app.
 			if obj != nil && es("Ljava/util/HashSet;", "Ljava/util/LinkedHashSet;",
-				"Ljava/util/TreeSet;", "Ljava/util/AbstractSet;", "Ljava/util/SortedSet;") {
+				"Ljava/util/TreeSet;", "Ljava/util/AbstractSet;", "Ljava/util/SortedSet;",
+				"Ljava/util/concurrent/CopyOnWriteArraySet;") {
 				return &objetoDalvik{clase: "Ljava/util/Iterator;", campos: map[string]any{},
 					iterando: append([]any(nil), obj.conjunto...)}, true, nil
 			}
