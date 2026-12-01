@@ -86,10 +86,15 @@ type estadoWasm struct {
 }
 
 type claseEstado struct {
-	Nombre    string                  `json:"nombre"`
-	Super     string                  `json:"super"`
-	Metodos   map[string]metodoEstado `json:"metodos"`
-	Estaticos map[string]nodoValor    `json:"estaticos"`
+	Nombre             string                  `json:"nombre"`
+	Super              string                  `json:"super"`
+	Acceso             uint32                  `json:"acceso,omitempty"`
+	Interfaces         []string                `json:"interfaces,omitempty"`
+	ClinitEstado       uint8                   `json:"clinit_estado,omitempty"`
+	ClinitErrorTipo    string                  `json:"clinit_error_tipo,omitempty"`
+	ClinitErrorMensaje string                  `json:"clinit_error_mensaje,omitempty"`
+	Metodos            map[string]metodoEstado `json:"metodos"`
+	Estaticos          map[string]nodoValor    `json:"estaticos"`
 }
 
 // metodoEstado guarda la identidad de un método y el dex del que salió. `codeOff` no se guarda: se
@@ -297,8 +302,17 @@ func capturaEstado(m *maquinaDalvik) *estadoWasm {
 	if m.prog != nil {
 		for _, nombre := range clavesString(m.prog.clases) {
 			cl := m.prog.clases[nombre]
-			ce := claseEstado{Nombre: cl.nombre, Super: cl.super,
+			ce := claseEstado{Nombre: cl.nombre, Super: cl.super, Acceso: cl.acceso,
+				Interfaces: append([]string(nil), cl.interfaces...), ClinitEstado: cl.clinitEstado,
 				Metodos: map[string]metodoEstado{}, Estaticos: map[string]nodoValor{}}
+			if ex := excepcionDe(cl.clinitError); ex != nil {
+				ce.ClinitErrorTipo = ex.tipo
+				if ex.objeto != nil {
+					ce.ClinitErrorMensaje = ex.objeto.mensajeExcepcion
+				}
+			} else if cl.clinitError != nil {
+				ce.ClinitErrorMensaje = cl.clinitError.Error()
+			}
 			for k, met := range cl.metodos {
 				me := metodoEstado{Clase: cl.nombre}
 				if met != nil {
@@ -644,12 +658,16 @@ func restauraEstado(e *estadoWasm) (*maquinaDalvik, error) {
 		return nil, fmt.Errorf("no hay estado que rehidratar")
 	}
 	dexes := make([]*dexFile, len(e.Dexes))
+	metadatosDex := map[string]dexClass{}
 	for i, raw := range e.Dexes {
 		d, err := readDex(raw)
 		if err != nil {
 			return nil, fmt.Errorf("el dex %d del estado no se lee: %w", i, err)
 		}
 		dexes[i] = d
+		for _, definicion := range d.classes {
+			metadatosDex[definicion.name] = definicion
+		}
 	}
 
 	objs := make([]*objetoDalvik, len(e.Objetos))
@@ -667,8 +685,23 @@ func restauraEstado(e *estadoWasm) (*maquinaDalvik, error) {
 	}
 	for _, nombre := range clavesString(e.Clases) {
 		ce := e.Clases[nombre]
-		cl := &claseDalvik{nombre: ce.Nombre, super: ce.Super,
+		super, acceso := ce.Super, ce.Acceso
+		interfaces := append([]string(nil), ce.Interfaces...)
+		// Snapshots anteriores a los campos de clase siguen llevando los DEX completos. Releer de ahí
+		// restaura herencia, visibilidad e interfaces sin exigir una migración destructiva del JSON.
+		if definicion, existe := metadatosDex[ce.Nombre]; existe {
+			super = definicion.super
+			acceso = definicion.access
+			interfaces = append([]string(nil), definicion.interfaces...)
+		}
+		cl := &claseDalvik{nombre: ce.Nombre, super: super, acceso: acceso,
+			interfaces: interfaces, clinitEstado: ce.ClinitEstado,
 			metodos: map[string]*metodoDalvik{}, estaticos: map[string]any{}}
+		if ce.ClinitErrorTipo != "" {
+			cl.clinitError = nuevaExcepcion(ce.ClinitErrorTipo, "%s", ce.ClinitErrorMensaje)
+		} else if ce.ClinitErrorMensaje != "" && cl.clinitEstado == 3 {
+			cl.clinitError = fmt.Errorf("%s", ce.ClinitErrorMensaje)
+		}
 		for k, me := range ce.Metodos {
 			var d *dexFile
 			if me.Dex >= 0 && me.Dex < len(dexes) {

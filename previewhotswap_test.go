@@ -534,6 +534,26 @@ func TestElHotSwapDeClaseEsTodoONada(t *testing.T) {
 	}
 }
 
+func TestHotSwapRechazaMetadatosDeClaseFueraDelDelta(t *testing.T) {
+	const clase = "Ltest/Proveedor;"
+	prog := &programaDalvik{clases: map[string]*claseDalvik{
+		clase: {nombre: clase, super: "Ljava/lang/Object;", acceso: 0x0001,
+			interfaces: []string{"Ltest/Servicio;"}, metodos: map[string]*metodoDalvik{},
+			estaticos: map[string]any{}},
+	}}
+	m := nuevaMaquina(prog, nil)
+	nuevo := &dexFile{classes: []dexClass{{name: clase, super: "Ljava/lang/Object;", access: 0x0001,
+		interfaces: []string{"Ltest/OtroServicio;"}}}}
+	if err := m.validaMetadatosHotSwap(nuevo, clase); err == nil ||
+		!strings.Contains(err.Error(), "solo cambia métodos") {
+		t.Fatalf("el delta aceptó cambiar interfaces de clase: %v", err)
+	}
+	nuevo.classes[0].interfaces = []string{"Ltest/Servicio;"}
+	if err := m.validaMetadatosHotSwap(nuevo, clase); err != nil {
+		t.Fatalf("el delta rechazó metadatos idénticos: %v", err)
+	}
+}
+
 // Las dos versiones de la clase sembrada: la v2 añade un estático y un `<clinit>` que lo calcula
 // desde el que ya tenía la sesión. Sin el valor inicial del estático nuevo, la primera lectura
 // tomaría el sembrado como un cambio de la sesión y daría la clase por inicializada.

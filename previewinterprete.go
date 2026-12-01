@@ -622,14 +622,17 @@ type metodoDalvik struct {
 }
 
 type claseDalvik struct {
-	nombre    string
-	super     string
-	metodos   map[string]*metodoDalvik
-	estaticos map[string]any
-	// clinitEstado: 0 sin ejecutar, 1 en curso, 2 ejecutado (o sin cuerpo que ejecutar). Vive en la
-	// clase y no en la máquina porque los estáticos se comparten entre pantallas, como en el proceso
-	// de Android; el estado 1 corta la recursión cuando el propio `<clinit>` lee un estático suyo.
+	nombre     string
+	super      string
+	acceso     uint32
+	interfaces []string
+	metodos    map[string]*metodoDalvik
+	estaticos  map[string]any
+	// clinitEstado: 0 sin ejecutar, 1 en curso, 2 ejecutado y 3 fallido. Vive en la clase y no en la
+	// máquina porque los estáticos se comparten entre pantallas, como en el proceso de Android; el
+	// estado 1 corta la recursión cuando el propio `<clinit>` lee un estático suyo.
 	clinitEstado uint8
+	clinitError  error
 	// estaticosIniciales guarda el valor que traía el dex al cargar la clase. Si una sesión ha
 	// movido un estático antes de leerlo (un hot swap que conserva el estado, por ejemplo), la clase
 	// ya está inicializada y el `<clinit>` no debe devolverlo a su valor de partida.
@@ -665,6 +668,8 @@ func cargaPrograma(dxs ...*dexFile) (*programaDalvik, error) {
 			cl := &claseDalvik{
 				nombre:             c.name,
 				super:              c.super,
+				acceso:             c.access,
+				interfaces:         append([]string(nil), c.interfaces...),
 				metodos:            map[string]*metodoDalvik{},
 				estaticos:          map[string]any{},
 				estaticosIniciales: map[string]any{},
@@ -4615,6 +4620,8 @@ var padresDeExcepcion = map[string]string{
 	"Ljava/lang/NoSuchMethodException;":           "Ljava/lang/ReflectiveOperationException;",
 	"Ljava/lang/NoSuchFieldException;":            "Ljava/lang/ReflectiveOperationException;",
 	"Ljava/lang/CloneNotSupportedException;":      "Ljava/lang/Exception;",
+	"Ljava/lang/ExceptionInInitializerError;":     "Ljava/lang/Error;",
+	"Ljava/util/ServiceConfigurationError;":       "Ljava/lang/Error;",
 	"Ljava/text/ParseException;":                  "Ljava/lang/Exception;",
 	"Ljava/lang/Exception;":                       "Ljava/lang/Throwable;",
 	"Ljava/lang/Error;":                           "Ljava/lang/Throwable;",
@@ -5792,23 +5799,123 @@ func (m *maquinaDalvik) leeCampo(d *dexFile, idx uint32, receptor any, estatico 
 // y `ContainerHelpersKt.EMPTY_OBJECTS` quedan nulos y `aget` sobre ellos tumba la app. El estado
 // se marca antes de ejecutar para que una lectura dentro del propio `<clinit>` no vuelva a entrar.
 func (m *maquinaDalvik) inicializaClase(cl *claseDalvik) {
-	if cl == nil || cl.clinitEstado != 0 {
-		return
-	}
-	met := cl.metodos["<clinit>()V"]
-	if met == nil || met.item == nil {
-		cl.clinitEstado = 2
-		return
-	}
-	cl.clinitEstado = 1
-	if _, err := m.ejecutaCuerpo(cl.nombre, met, nil, nil); err != nil {
+	if err := m.inicializaClaseConError(cl); err != nil {
 		// Un `<clinit>` puede llamar a framework que el intérprete no emula. Se avisa y se sigue con
 		// lo que el cuerpo haya dejado escrito: inventar el valor del campo sería peor que leerlo
 		// a cero, y repetir la ejecución en cada lectura no acercaría al estado real.
 		m.avisa("el <clinit> de %s falló: %v; se sigue con los estáticos que dejó",
 			claseCorta(cl.nombre), err)
 	}
+}
+
+// inicializaClaseConError comparte la ejecución y el estado del <clinit> con inicializaClase, pero
+// devuelve su fallo al llamador. ServiceLoader necesita abortar la creación de un proveedor cuyo
+// inicializador falló; el resto del preview conserva su política de aviso y continuación.
+func (m *maquinaDalvik) inicializaClaseConError(cl *claseDalvik) error {
+	if cl == nil {
+		return nil
+	}
+	if cl.clinitEstado == 3 {
+		return cl.clinitError
+	}
+	if cl.clinitEstado != 0 {
+		return nil
+	}
+	met := cl.metodos["<clinit>()V"]
+	if met == nil || met.item == nil {
+		cl.clinitEstado = 2
+		return nil
+	}
+	cl.clinitEstado = 1
+	_, err := m.ejecutaCuerpo(cl.nombre, met, nil, nil)
+	if err != nil {
+		cl.clinitError = err
+		cl.clinitEstado = 3
+		return err
+	}
 	cl.clinitEstado = 2
+	return nil
+}
+
+// inicializaProveedorConJerarquia aplica el orden de inicialización de Java para un proveedor:
+// primero su superclase, luego las superinterfaces que declaran métodos default y al final la clase.
+// Se limita a la ruta de ServiceLoader; el resto del preview conserva su política histórica de
+// aviso y continuación para inicializadores del framework que no puede ejecutar.
+func (m *maquinaDalvik) inicializaProveedorConJerarquia(proveedor *claseDalvik) error {
+	if m == nil || m.prog == nil || proveedor == nil {
+		return nil
+	}
+	clasesVistas := map[string]bool{}
+	interfacesVistas := map[string]bool{}
+	var iniciaClase func(*claseDalvik) error
+	var iniciaInterfaz func(string) error
+	marcaFallida := func(cl *claseDalvik, err error) error {
+		if cl.clinitEstado == 0 {
+			cl.clinitEstado = 3
+			cl.clinitError = err
+		}
+		return err
+	}
+	iniciaInterfaz = func(nombre string) error {
+		if interfacesVistas[nombre] {
+			return nil
+		}
+		interfacesVistas[nombre] = true
+		cl := m.prog.clases[nombre]
+		if cl == nil || cl.acceso&0x0200 == 0 {
+			return nil
+		}
+		for _, padre := range cl.interfaces {
+			if err := iniciaInterfaz(padre); err != nil {
+				return err
+			}
+		}
+		for _, met := range cl.metodos {
+			if met != nil && met.item != nil && met.nombre != "<clinit>" && met.nombre != "<init>" &&
+				met.acceso&0x0001 != 0 && met.acceso&(0x0002|0x0008|0x0400) == 0 {
+				return m.inicializaClaseConError(cl)
+			}
+		}
+		return nil
+	}
+	iniciaClase = func(cl *claseDalvik) error {
+		if cl == nil || clasesVistas[cl.nombre] {
+			return nil
+		}
+		clasesVistas[cl.nombre] = true
+		if cl.clinitEstado != 0 {
+			return m.inicializaClaseConError(cl)
+		}
+		if padre := m.prog.clases[cl.super]; padre != nil {
+			if err := iniciaClase(padre); err != nil {
+				return marcaFallida(cl, err)
+			}
+		}
+		for _, interfaz := range cl.interfaces {
+			if err := iniciaInterfaz(interfaz); err != nil {
+				return marcaFallida(cl, err)
+			}
+		}
+		if err := m.inicializaClaseConError(cl); err != nil {
+			return err
+		}
+		return nil
+	}
+	return iniciaClase(proveedor)
+}
+
+// errorDeInicializador aplica la conversión de la JVM: un fallo de <clinit> que no sea ya un Error
+// se expone como ExceptionInInitializerError y conserva la excepción original como causa.
+func (m *maquinaDalvik) errorDeInicializador(err error) error {
+	ex := excepcionDe(err)
+	if ex == nil || m.tipoAcepta("Ljava/lang/Error;", ex.tipo) {
+		return err
+	}
+	envoltorio := nuevaExcepcion("Ljava/lang/ExceptionInInitializerError;", "%s", ex.Error())
+	if ex.objeto != nil {
+		envoltorio.objeto.campos["Ljava/lang/Throwable;.cause"] = ex.objeto
+	}
+	return envoltorio
 }
 
 func (m *maquinaDalvik) leeEstatico(f dexField) (any, error) {
@@ -7096,11 +7203,11 @@ func (m *maquinaDalvik) rechaza(candidatos []string, nombre, proto, motivo, reto
 	return valorCero(retorno), true, nil
 }
 
-// Servicios reales del APK. El intérprete NO fabrica proveedores: el iterador de ServiceLoader solo
-// puede entregar nombres que estén escritos en una entrada META-INF/services/<interfaz> del zip.
-// El mapa se llena desde las entradas reales del zip de la corrida (registraServiciosDelApk, llamado
-// por preview.go en cuanto abre la APK). Sin entrada de servicios el iterador sale vacío, que es la
-// respuesta fiel para una interfaz sin fichero.
+// Servicios reales del APK. El intérprete NO fabrica proveedores: ServiceLoader solo puede recorrer
+// nombres escritos en una entrada META-INF/services/<interfaz> del zip. Al pedir `next`, instancia
+// el proveedor si su clase y su constructor sin argumentos tienen cuerpo en el dex; si faltan, deja
+// el nombre como aproximación explícita. El mapa se llena desde las entradas reales del zip de la
+// corrida (registraServiciosDelApk, llamado por preview.go en cuanto abre la APK).
 var (
 	serviciosDelApk         = map[string][]string{}
 	serviciosDelApkCargados = false
@@ -7116,18 +7223,109 @@ func nombreBinarioDeDescriptor(descriptor string) string {
 	return strings.ReplaceAll(descriptor[1:len(descriptor)-1], "/", ".")
 }
 
+func implementaInterfazDex(prog *programaDalvik, clase, interfaz string) bool {
+	if prog == nil || interfaz == "" {
+		return false
+	}
+	vistos := map[string]bool{}
+	var visita func(string) bool
+	visita = func(tipo string) bool {
+		if tipo == interfaz {
+			return true
+		}
+		if tipo == "" || vistos[tipo] {
+			return false
+		}
+		vistos[tipo] = true
+		cl := prog.clases[tipo]
+		if cl == nil {
+			return false
+		}
+		for _, declarada := range cl.interfaces {
+			if visita(declarada) {
+				return true
+			}
+		}
+		return visita(cl.super)
+	}
+	return visita(clase)
+}
+
+// instanciaProveedorServicio ejecuta el constructor real del proveedor encontrado en el dex. La
+// resolución es deliberadamente acotada: ServiceLoader no puede cargar clases del host ni ejecutar
+// un constructor que no tenga cuerpo en el dex. Para esas dos fronteras conserva el nombre real del
+// fichero META-INF/services y publica un diagnóstico; un error dentro de un constructor ejecutable
+// sí se propaga en vez de hacerse pasar por una instancia correcta.
+func (m *maquinaDalvik) instanciaProveedorServicio(interfaz, nombre string) (any, error) {
+	descriptor := "L" + strings.ReplaceAll(nombre, ".", "/") + ";"
+	var clase *claseDalvik
+	if m.prog != nil {
+		clase = m.prog.clases[descriptor]
+	}
+	if clase == nil {
+		m.avisaConCategoria("api-aproximada", "service-loader-solo-nombre", origenMetodoApi([]string{descriptor}, "<init>", "()V"),
+			"ServiceLoader: %s declara %s en META-INF/services, pero la clase no está en el dex; se conserva el nombre (aproximación)",
+			interfaz, nombre)
+		return cadenaObjeto(nombre), nil
+	}
+	if !implementaInterfazDex(m.prog, descriptor, "L"+strings.ReplaceAll(interfaz, ".", "/")+";") {
+		m.avisaConCategoria("api-aproximada", "service-loader-solo-nombre", origenMetodoApi([]string{descriptor}, "<init>", "()V"),
+			"ServiceLoader: %s declara %s, pero el dex no confirma que implemente la interfaz; se conserva el nombre (aproximación)",
+			interfaz, nombre)
+		return cadenaObjeto(nombre), nil
+	}
+	if clase.acceso&0x0001 == 0 || clase.acceso&(0x0200|0x0400) != 0 {
+		m.avisaConCategoria("api-aproximada", "service-loader-solo-nombre", origenMetodoApi([]string{descriptor}, "<init>", "()V"),
+			"ServiceLoader: %s declara %s, pero la clase no es pública e instanciable; se conserva el nombre (aproximación)",
+			interfaz, nombre)
+		return cadenaObjeto(nombre), nil
+	}
+	constructor := clase.metodos["<init>()V"]
+	if constructor == nil || constructor.item == nil || constructor.acceso&0x0001 == 0 {
+		m.avisaConCategoria("api-aproximada", "service-loader-solo-nombre", origenMetodoApi([]string{descriptor}, "<init>", "()V"),
+			"ServiceLoader: %s declara %s, pero no hay constructor público ()V ejecutable en el dex; se conserva el nombre (aproximación)",
+			interfaz, nombre)
+		return cadenaObjeto(nombre), nil
+	}
+	if err := m.inicializaProveedorConJerarquia(clase); err != nil {
+		if excepcionDe(err) != nil {
+			return nil, errorDeConfiguracionProveedor(nombre, m.errorDeInicializador(err))
+		}
+		return nil, fmt.Errorf("ServiceLoader: el inicializador de %s falló: %w", nombre, err)
+	}
+	instancia := &objetoDalvik{clase: descriptor, campos: map[string]any{}}
+	if _, err := m.ejecutaCuerpo(descriptor, constructor, []any{instancia}, []string{descriptor}); err != nil {
+		if excepcionDe(err) != nil {
+			return nil, errorDeConfiguracionProveedor(nombre, err)
+		}
+		return nil, fmt.Errorf("ServiceLoader: el constructor de %s falló: %w", nombre, err)
+	}
+	return instancia, nil
+}
+
+func errorDeConfiguracionProveedor(nombre string, causa error) *excepcionDalvik {
+	ex := nuevaExcepcion("Ljava/util/ServiceConfigurationError;",
+		"Provider %s could not be instantiated", nombre)
+	if original := excepcionDe(causa); original != nil && original.objeto != nil {
+		ex.objeto.campos["Ljava/lang/Throwable;.cause"] = original.objeto
+	}
+	return ex
+}
+
 // lineasDeServicio aplica el formato de un fichero META-INF/services: una clase por línea, con
 // comentarios empezando por `#` y espacios recortados. Una línea vacía o comentada no es un
 // proveedor; no se inventa ningún nombre ausente del fichero.
 func lineasDeServicio(contenido string) []string {
 	salida := []string{}
+	vistos := map[string]bool{}
 	for _, linea := range strings.Split(contenido, "\n") {
 		if i := strings.IndexByte(linea, '#'); i >= 0 {
 			linea = linea[:i]
 		}
 		linea = strings.TrimSpace(strings.TrimSuffix(linea, "\r"))
-		if linea != "" {
+		if linea != "" && !vistos[linea] {
 			salida = append(salida, linea)
+			vistos[linea] = true
 		}
 	}
 	return salida
@@ -7757,6 +7955,7 @@ const (
 	markerInerteNativo        = "emulador.inerteNativo"
 	markerInerteWeb           = "emulador.inerteWeb"
 	markerServicioCargador    = "emulador.serviceLoader"
+	markerServicioIterador    = "emulador.serviceLoader.iterator"
 	markerInerteAudio         = "emulador.inerteAudio"
 	markerInerteAccesibilidad = "emulador.inerteAccesibilidad"
 )
@@ -10683,15 +10882,24 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			return &objetoDalvik{clase: "Ljava/util/ListIterator;", campos: map[string]any{},
 				iterando: append([]any(nil), obj.lista...), indice: inicio}, true, nil
 		}
+	case "reload":
+		if len(vals) == 0 && obj != nil && obj.campos[markerServicioCargador] != nil {
+			obj.campos["servicios.instancias"] = map[string]any{}
+			return nil, true, nil
+		}
 	case "iterator":
 		if len(vals) == 0 {
 			// El iterador de ServiceLoader recorre SOLO los nombres que el cargador leyó de una
-			// entrada real del APK. Sin entrada no se inventa nada: se devuelve el iterador vacío
-			// tipado, que es la respuesta fiel de una interfaz sin fichero de servicios. El receptor
-			// nulo ya lo corta `invoca` antes de llegar aquí, así que no se fabrica uno.
+			// entrada real del APK. `next()` instanciará de forma perezosa los que tengan constructor
+			// ejecutable en el dex; sin entrada de servicios el cursor queda tipado y vacío. El
+			// receptor nulo ya lo corta `invoca` antes de llegar aquí, así que no se fabrica uno.
 			if obj != nil && obj.campos[markerServicioCargador] != nil {
 				proveedores, _ := obj.campos["servicios.proveedores"].([]string)
-				cursor := &objetoDalvik{clase: "Ljava/util/Iterator;", campos: map[string]any{}}
+				interfaz, _ := obj.campos[markerServicioCargador].(string)
+				cursor := &objetoDalvik{clase: "Ljava/util/Iterator;", campos: map[string]any{
+					markerServicioIterador: interfaz,
+					"servicios.cargador":   obj,
+				}}
 				for _, proveedor := range proveedores {
 					cursor.iterando = append(cursor.iterando, cadenaObjeto(proveedor))
 				}
@@ -10747,6 +10955,25 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			}
 			v := obj.iterando[obj.indice]
 			obj.indice++
+			if interfaz, esServiceLoader := obj.campos[markerServicioIterador].(string); esServiceLoader {
+				nombre := textoDe(v)
+				var cargador *objetoDalvik
+				if carga, ok := obj.campos["servicios.cargador"].(*objetoDalvik); ok {
+					cargador = carga
+					if cache, ok := cargador.campos["servicios.instancias"].(map[string]any); ok {
+						if instancia, existe := cache[nombre]; existe {
+							return instancia, true, nil
+						}
+					}
+				}
+				instancia, err := m.instanciaProveedorServicio(interfaz, nombre)
+				if err == nil && cargador != nil {
+					if cache, ok := cargador.campos["servicios.instancias"].(map[string]any); ok {
+						cache[nombre] = instancia
+					}
+				}
+				return instancia, true, err
+			}
 			return v, true, nil
 		}
 	case "hasPrevious":
@@ -11480,6 +11707,10 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			t.campos["toast.texto"] = m.textoDeArgumento(vals[1])
 			return t, true, nil
 		}
+	case "getCause":
+		if len(vals) == 0 && esThrowableObj() {
+			return obj.campos["Ljava/lang/Throwable;.cause"], true, nil
+		}
 	case "getMessage", "getLocalizedMessage":
 		if len(vals) == 0 && esThrowableObj() {
 			return obj.mensajeExcepcion, true, nil
@@ -12085,10 +12316,9 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 		// `ServiceLoader.load(Class, ClassLoader)` no está en el dex ni en los stubs: devolvía el
 		// cero de `Ljava/util/ServiceLoader;` y el `iterator()` siguiente cortaba en el guardián de
 		// receptor nulo (F-Droid, 7272 pasos). Se devuelve un cargador sintético NO NULO ligado al
-		// nombre binario de la interfaz. Su iterador solo entrega los nombres leídos del fichero
-		// META-INF/services/<interfaz> del APK; sin fichero entrega un iterador vacío tipado, que es
-		// lo que hacen las dos llamadas de coil3. No se fabrica ningún proveedor ni se ejecuta su
-		// código: es una aproximación y se avisa como tal.
+		// nombre binario de la interfaz. Su iterador solo recorre nombres leídos del fichero
+		// META-INF/services/<interfaz> del APK; `next()` ejecuta el constructor sin argumentos si
+		// encuentra un proveedor con cuerpo en el dex. Si falta, conserva el nombre con diagnóstico.
 		if len(vals) >= 1 && nombre == "load" && es("Ljava/util/ServiceLoader;") && stubsFrameworkActivos &&
 			proto == "(Ljava/lang/Class;Ljava/lang/ClassLoader;)Ljava/util/ServiceLoader;" {
 			descriptor := claseDeLiteral(vals[0])
@@ -12098,8 +12328,9 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 				markerServicioCargador:  interfaz,
 				"servicios.interfaz":    interfaz,
 				"servicios.proveedores": proveedores,
+				"servicios.instancias":  map[string]any{},
 			}}
-			m.avisa("ServiceLoader.load(%s): %d proveedor(es) leídos de META-INF/services; se entregan nombres, no instancias (aproximación)",
+			m.avisa("ServiceLoader.load(%s): %d proveedor(es) leídos de META-INF/services del APK",
 				interfaz, len(proveedores))
 			return loader, true, nil
 		}

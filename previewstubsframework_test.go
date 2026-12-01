@@ -3270,13 +3270,44 @@ func cargadorDeServicio(t *testing.T, m *maquinaDalvik, descriptor string) *obje
 	return esperaObjetoDeStub(t, v, "Ljava/util/ServiceLoader;")
 }
 
-// TestServiceLoaderLeeElServicioRealDelApk falsifica que el iterador entrega UNICAMENTE el nombre
-// escrito en META-INF/services del APK, con su comentario y sus líneas vacías ya descartados, y que
-// el aviso dice que se entregan nombres en vez de instancias.
+func siguienteDeServicio(t *testing.T, m *maquinaDalvik, loader *objetoDalvik) (*objetoDalvik, any) {
+	t.Helper()
+	cursor := iteradorDeServicio(t, m, loader)
+	siguiente, ok, err := m.intentaStub([]string{"Ljava/util/Iterator;"}, "next",
+		"()Ljava/lang/Object;", nil, cursor)
+	if err != nil || !ok {
+		t.Fatalf("Iterator.next: ok=%v err=%v", ok, err)
+	}
+	return cursor, siguiente
+}
+
+func iteradorDeServicio(t *testing.T, m *maquinaDalvik, loader *objetoDalvik) *objetoDalvik {
+	t.Helper()
+	it, ok, err := m.intentaStub([]string{"Ljava/util/ServiceLoader;"}, "iterator",
+		"()Ljava/util/Iterator;", nil, loader)
+	if err != nil || !ok {
+		t.Fatalf("ServiceLoader.iterator: ok=%v err=%v", ok, err)
+	}
+	return esperaObjetoDeStub(t, it, "Ljava/util/Iterator;")
+}
+
+func exigeDiagnosticoProveedorComoNombre(t *testing.T, m *maquinaDalvik, proveedor string) {
+	t.Helper()
+	for _, d := range m.diagnosticos {
+		if d.Categoria == "api-aproximada" && d.Codigo == "service-loader-solo-nombre" &&
+			d.Origen == proveedor+".<init>()V" && strings.Contains(d.Mensaje, "se conserva el nombre") {
+			return
+		}
+	}
+	t.Errorf("falta diagnóstico explícito para el proveedor %s: %+v", proveedor, m.diagnosticos)
+}
+
+// TestServiceLoaderLeeElServicioRealDelApk verifica el nombre declarado en el APK y que, al faltar
+// esa clase en el dex de la prueba, el iterador conserva el nombre con un diagnóstico tipado.
 func TestServiceLoaderLeeElServicioRealDelApk(t *testing.T) {
 	aíslaServicios(t)
 	registraServiciosDelApk(zipConServicio(t, "org.slf4j.spi.SLF4JServiceProvider",
-		"# proveedor declarado en el APK\norg.slf4j.impl.LoggerServiceProvider\n\n"))
+		"# proveedor declarado en el APK\norg.slf4j.impl.LoggerServiceProvider\norg.slf4j.impl.LoggerServiceProvider\n\n"))
 	m := maquinaDeStubs()
 	loader := cargadorDeServicio(t, m, "Lorg/slf4j/spi/SLF4JServiceProvider;")
 	if loader.campos[markerServicioCargador] != "org.slf4j.spi.SLF4JServiceProvider" {
@@ -3301,12 +3332,263 @@ func TestServiceLoaderLeeElServicioRealDelApk(t *testing.T) {
 		t.Fatalf("next: ok=%v err=%v", ok, err)
 	}
 	esperaCadenaDeStub(t, siguiente, "org.slf4j.impl.LoggerServiceProvider")
+	exigeDiagnosticoProveedorComoNombre(t, m, "org.slf4j.impl.LoggerServiceProvider")
 	mas, _, _ = m.intentaStub([]string{"Ljava/util/Iterator;"}, "hasNext", "()Z", nil, cursor)
 	if mas != int32(0) {
 		t.Errorf("el iterador no se agotó tras next: %v", mas)
 	}
 	if avisos := strings.Join(m.avisos, "\n"); !strings.Contains(avisos, "aproximación") {
 		t.Errorf("falta el aviso de aproximación: %s", avisos)
+	}
+}
+
+// TestServiceLoaderInstanciaProveedorYEjecutaConstructor crea un proveedor que sí está en el dex.
+// Su constructor escribe un campo observable: así se comprueba que Iterator.next ejecutó el cuerpo
+// DEX y que no devolvió una cadena ni una instancia vacía.
+func TestServiceLoaderInstanciaProveedorYEjecutaConstructor(t *testing.T) {
+	aíslaServicios(t)
+	const interfaz = "Ltest/Servicio;"
+	const proveedor = "Ltest/Proveedor;"
+	registraServiciosDelApk(zipConServicio(t, "test.Servicio", "test.Proveedor\ntest.Proveedor\n"))
+	d := &dexFile{fields: []dexField{{owner: proveedor, typeOf: "I", name: "construido"}}}
+	ctor := &metodoDalvik{nombre: "<init>", proto: "()V", retorno: "V", acceso: 0x0001, dex: d,
+		item: &codeItem{registersSize: 2, insSize: 1, insnsSize: 4,
+			insns: []uint16{0x7012, 0x1059, 0x0000, 0x000e}}}
+	clase := &claseDalvik{nombre: proveedor, acceso: 0x0001, interfaces: []string{interfaz},
+		metodos:   map[string]*metodoDalvik{"<init>()V": ctor},
+		estaticos: map[string]any{}, estaticosIniciales: map[string]any{}}
+	prog := &programaDalvik{dex: d, clases: map[string]*claseDalvik{proveedor: clase}}
+	m := nuevaMaquina(prog, nil)
+	loader := cargadorDeServicio(t, m, interfaz)
+	cursor, siguiente := siguienteDeServicio(t, m, loader)
+	if len(cursor.iterando) != 1 {
+		t.Fatalf("ServiceLoader no eliminó el proveedor duplicado: %v", cursor.iterando)
+	}
+	instancia := esperaObjetoDeStub(t, siguiente, proveedor)
+	if got := instancia.campos[claveCampo(d.fields[0])]; got != int32(7) {
+		t.Fatalf("el constructor no escribió el campo: valor=%v campos=%v", got, instancia.campos)
+	}
+	_, repetida := siguienteDeServicio(t, m, loader)
+	if repetida != instancia {
+		t.Fatal("un segundo iterador no reutilizó la instancia en caché de ServiceLoader")
+	}
+	if _, ok, err := m.intentaStub([]string{"Ljava/util/ServiceLoader;"}, "reload", "()V", nil, loader); err != nil || !ok {
+		t.Fatalf("ServiceLoader.reload: ok=%v err=%v", ok, err)
+	}
+	_, trasReload := siguienteDeServicio(t, m, loader)
+	if trasReload == instancia {
+		t.Fatal("ServiceLoader.reload conservó la instancia en caché")
+	}
+	if len(m.diagnosticos) != 0 {
+		t.Errorf("el proveedor ejecutable dejó diagnósticos de fallback: %+v", m.diagnosticos)
+	}
+}
+
+func TestServiceLoaderInicializaSuperclaseAntesDelProveedor(t *testing.T) {
+	aíslaServicios(t)
+	const servicio = "Ltest/Servicio;"
+	const base = "Ltest/Base;"
+	const proveedor = "Ltest/Proveedor;"
+	datos := dexDeFuentes(t,
+		fuenteJava{nombre: "Servicio.java", contenido: `package test; public interface Servicio {}`},
+		fuenteJava{nombre: "Base.java", contenido: `package test; public class Base { public static int valor = 1; }`},
+		fuenteJava{nombre: "Proveedor.java", contenido: `package test; public class Proveedor extends Base implements Servicio { public Proveedor() {} }`},
+	)
+	d, err := readDex(datos)
+	if err != nil {
+		t.Fatalf("no se pudo leer el DEX: %v", err)
+	}
+	prog, err := cargaPrograma(d)
+	if err != nil {
+		t.Fatalf("no se pudo cargar el DEX: %v", err)
+	}
+	registraServiciosDelApk(zipConServicio(t, "test.Servicio", "test.Proveedor\n"))
+	m := nuevaMaquina(prog, nil)
+	_, siguiente := siguienteDeServicio(t, m, cargadorDeServicio(t, m, servicio))
+	esperaObjetoDeStub(t, siguiente, proveedor)
+	if cl := prog.clases[base]; cl == nil || cl.clinitEstado != 2 {
+		t.Fatalf("ServiceLoader no inicializó primero la superclase: %+v", cl)
+	}
+	if cl := prog.clases[proveedor]; cl == nil || cl.clinitEstado != 2 {
+		t.Fatalf("ServiceLoader no inicializó al proveedor: %+v", cl)
+	}
+}
+
+func TestServiceLoaderInicializaSuperinterfacesQueDeclaranDefault(t *testing.T) {
+	aíslaServicios(t)
+	const servicio = "Ltest/Servicio;"
+	const padre = "Ltest/ServicioBase;"
+	const proveedor = "Ltest/Proveedor;"
+	d := &dexFile{}
+	clinit := &metodoDalvik{nombre: "<clinit>", proto: "()V", retorno: "V", acceso: 0x0008, dex: d,
+		item: &codeItem{registersSize: 0, insSize: 0, insnsSize: 1, insns: []uint16{0x000e}}}
+	metodoDefault := &metodoDalvik{nombre: "nombre", proto: "()I", retorno: "I", acceso: 0x0001, dex: d,
+		item: &codeItem{registersSize: 1, insSize: 1, insnsSize: 2, insns: []uint16{0x0012, 0x000f}}}
+	ctor := &metodoDalvik{nombre: "<init>", proto: "()V", retorno: "V", acceso: 0x0001, dex: d,
+		item: &codeItem{registersSize: 1, insSize: 1, insnsSize: 1, insns: []uint16{0x000e}}}
+	prog := &programaDalvik{dex: d, clases: map[string]*claseDalvik{
+		padre: {nombre: padre, acceso: 0x0201, metodos: map[string]*metodoDalvik{
+			"<clinit>()V": clinit, "nombre()I": metodoDefault,
+		}},
+		servicio: {nombre: servicio, acceso: 0x0201, interfaces: []string{padre}, metodos: map[string]*metodoDalvik{}},
+		proveedor: {nombre: proveedor, super: "Ljava/lang/Object;", acceso: 0x0001,
+			interfaces: []string{servicio}, metodos: map[string]*metodoDalvik{"<init>()V": ctor}},
+	}}
+	registraServiciosDelApk(zipConServicio(t, "test.Servicio", "test.Proveedor\n"))
+	m := nuevaMaquina(prog, nil)
+	_, siguiente := siguienteDeServicio(t, m, cargadorDeServicio(t, m, servicio))
+	esperaObjetoDeStub(t, siguiente, proveedor)
+	if cl := prog.clases[padre]; cl.clinitEstado != 2 {
+		t.Fatalf("ServiceLoader no inicializó la superinterfaz con método default: %+v", cl)
+	}
+}
+
+// TestServiceLoaderSinConstructorConservaNombre cubre el fallback distinto de «clase ausente»:
+// el proveedor existe en el DEX, pero no publica un constructor sin argumentos ejecutable.
+func TestServiceLoaderSinConstructorConservaNombre(t *testing.T) {
+	aíslaServicios(t)
+	const interfaz = "Ltest/Servicio;"
+	const proveedor = "Ltest/Proveedor;"
+	registraServiciosDelApk(zipConServicio(t, "test.Servicio", "test.Proveedor\n"))
+	prog := &programaDalvik{dex: &dexFile{}, clases: map[string]*claseDalvik{
+		proveedor: {nombre: proveedor, acceso: 0x0001, interfaces: []string{interfaz},
+			metodos: map[string]*metodoDalvik{}},
+	}}
+	m := nuevaMaquina(prog, nil)
+	loader := cargadorDeServicio(t, m, interfaz)
+	_, siguiente := siguienteDeServicio(t, m, loader)
+	esperaCadenaDeStub(t, siguiente, "test.Proveedor")
+	exigeDiagnosticoProveedorComoNombre(t, m, "test.Proveedor")
+}
+
+func TestServiceLoaderEnvuelaErroresDeCargaComoServiceConfigurationError(t *testing.T) {
+	aíslaServicios(t)
+	const interfaz = "Ltest/Servicio;"
+	const proveedor = "Ltest/Proveedor;"
+	registraServiciosDelApk(zipConServicio(t, "test.Servicio", "test.Proveedor\n"))
+	for _, falloEnClinit := range []bool{true, false} {
+		nombrePrueba := "constructor"
+		if falloEnClinit {
+			nombrePrueba = "inicializador"
+		}
+		t.Run(nombrePrueba, func(t *testing.T) {
+			cuerpoFalla := &codeItem{registersSize: 3, insSize: 1, insnsSize: 5,
+				insns: []uint16{0x1012, 0x0112, 0x0093, 0x0100, 0x000e}}
+			ctorItem := &codeItem{registersSize: 1, insSize: 1, insnsSize: 1, insns: []uint16{0x000e}}
+			if !falloEnClinit {
+				ctorItem = cuerpoFalla
+			}
+			d := &dexFile{}
+			metodos := map[string]*metodoDalvik{
+				"<init>()V": {nombre: "<init>", proto: "()V", retorno: "V", acceso: 0x0001,
+					item: ctorItem, dex: d},
+			}
+			if falloEnClinit {
+				metodos["<clinit>()V"] = &metodoDalvik{nombre: "<clinit>", proto: "()V", retorno: "V",
+					acceso: 0x0008, item: &codeItem{registersSize: 3, insnsSize: 5,
+						insns: []uint16{0x1012, 0x0112, 0x0093, 0x0100, 0x000e}}, dex: d}
+			}
+			clase := &claseDalvik{nombre: proveedor, acceso: 0x0001, interfaces: []string{interfaz}, metodos: metodos,
+				estaticos: map[string]any{}, estaticosIniciales: map[string]any{}}
+			m := nuevaMaquina(&programaDalvik{dex: d, clases: map[string]*claseDalvik{proveedor: clase}}, nil)
+			loader := cargadorDeServicio(t, m, interfaz)
+			cursor := iteradorDeServicio(t, m, loader)
+			_, ok, err := m.intentaStub([]string{"Ljava/util/Iterator;"}, "next",
+				"()Ljava/lang/Object;", nil, cursor)
+			if !ok || err == nil {
+				t.Fatalf("next no propagó el fallo de %s: ok=%v err=%v", nombrePrueba, ok, err)
+			}
+			ex := excepcionDe(err)
+			if ex == nil || ex.tipo != "Ljava/util/ServiceConfigurationError;" {
+				t.Fatalf("next devolvió %T %v en vez de ServiceConfigurationError", err, err)
+			}
+			if !m.tipoAcepta("Ljava/lang/Error;", ex.tipo) || m.tipoAcepta("Ljava/lang/Exception;", ex.tipo) {
+				t.Errorf("la jerarquía del ServiceConfigurationError no coincide con Error: %s", ex.tipo)
+			}
+			causa, ok, err := m.intentaStub([]string{"Ljava/lang/Throwable;"}, "getCause",
+				"()Ljava/lang/Throwable;", nil, ex.objeto)
+			if err != nil || !ok {
+				t.Fatalf("Throwable.getCause no expuso la causa: ok=%v err=%v", ok, err)
+			}
+			objCausa, ok := causa.(*objetoDalvik)
+			if !ok {
+				t.Fatalf("getCause devolvió %T %v, se esperaba un objeto Dalvik", causa, causa)
+			}
+			if falloEnClinit {
+				if objCausa.clase != "Ljava/lang/ExceptionInInitializerError;" {
+					t.Fatalf("el fallo de <clinit> quedó como %s; se esperaba ExceptionInInitializerError", objCausa.clase)
+				}
+				causaInterna, ok, err := m.intentaStub([]string{"Ljava/lang/Throwable;"}, "getCause",
+					"()Ljava/lang/Throwable;", nil, objCausa)
+				objInterna, esObjeto := causaInterna.(*objetoDalvik)
+				if err != nil || !ok || !esObjeto || objInterna == nil ||
+					objInterna.clase != "Ljava/lang/ArithmeticException;" {
+					t.Errorf("ExceptionInInitializerError perdió la causa aritmética: valor=%v ok=%v err=%v",
+						causaInterna, ok, err)
+				}
+			} else if objCausa.clase != "Ljava/lang/ArithmeticException;" {
+				t.Errorf("el fallo del constructor quedó como %s, se esperaba ArithmeticException", objCausa.clase)
+			}
+		})
+	}
+}
+
+func TestServiceLoaderNoInstanciaProveedorDeOtraInterfaz(t *testing.T) {
+	aíslaServicios(t)
+	const interfaz = "Ltest/Servicio;"
+	const proveedor = "Ltest/Proveedor;"
+	registraServiciosDelApk(zipConServicio(t, "test.Servicio", "test.Proveedor\n"))
+	d := &dexFile{}
+	ctor := &metodoDalvik{nombre: "<init>", proto: "()V", retorno: "V", acceso: 0x0001,
+		item: &codeItem{registersSize: 1, insSize: 1, insnsSize: 1, insns: []uint16{0x000e}}, dex: d}
+	clase := &claseDalvik{nombre: proveedor, acceso: 0x0001,
+		metodos: map[string]*metodoDalvik{"<init>()V": ctor}}
+	m := nuevaMaquina(&programaDalvik{dex: d, clases: map[string]*claseDalvik{proveedor: clase}}, nil)
+	loader := cargadorDeServicio(t, m, interfaz)
+	_, siguiente := siguienteDeServicio(t, m, loader)
+	esperaCadenaDeStub(t, siguiente, "test.Proveedor")
+	exigeDiagnosticoProveedorComoNombre(t, m, "test.Proveedor")
+}
+
+func TestCargaProgramaConservaInterfacesYJerarquiaDEX(t *testing.T) {
+	datos := dexDeFuentes(t,
+		fuenteJava{nombre: "Servicio.java", contenido: `package test; public interface Servicio {}`},
+		fuenteJava{nombre: "Base.java", contenido: `package test; public class Base implements Servicio {}`},
+		fuenteJava{nombre: "Proveedor.java", contenido: `package test; public class Proveedor extends Base { public Proveedor() {} }`},
+	)
+	d, err := readDex(datos)
+	if err != nil {
+		t.Fatalf("no se pudo releer el DEX: %v", err)
+	}
+	prog, err := cargaPrograma(d)
+	if err != nil {
+		t.Fatalf("no se pudo cargar el programa: %v", err)
+	}
+	base := prog.clases["Ltest/Base;"]
+	if base == nil || len(base.interfaces) != 1 || base.interfaces[0] != "Ltest/Servicio;" {
+		t.Fatalf("la interfaz del type_list se perdió en cargaPrograma: %+v", base)
+	}
+	if !implementaInterfazDex(prog, "Ltest/Proveedor;", "Ltest/Servicio;") {
+		t.Fatal("la búsqueda no siguió la interfaz que declara una superclase")
+	}
+	proveedor := prog.clases["Ltest/Proveedor;"]
+	if proveedor == nil || proveedor.acceso&0x0001 == 0 {
+		t.Fatalf("no se conservaron los flags públicos de la clase: %+v", proveedor)
+	}
+	estado := capturaEstado(nuevaMaquina(prog, nil))
+	// Simula el JSON de una sesión anterior a los campos de clase nuevos: el DEX del estado basta
+	// para reponer los flags e interfaces sin perder la capacidad de validar al proveedor.
+	proveedorEstado := estado.Clases["Ltest/Proveedor;"]
+	proveedorEstado.Acceso = 0
+	proveedorEstado.Interfaces = nil
+	estado.Clases["Ltest/Proveedor;"] = proveedorEstado
+	restaurada, err := restauraEstado(estado)
+	if err != nil {
+		t.Fatalf("no se rehidrató el estado de clases: %v", err)
+	}
+	if !implementaInterfazDex(restaurada.prog, "Ltest/Proveedor;", "Ltest/Servicio;") ||
+		restaurada.prog.clases["Ltest/Proveedor;"].acceso&0x0001 == 0 {
+		t.Fatal("la instantánea perdió interfaces o flags de clase para el siguiente ServiceLoader")
 	}
 }
 
@@ -3406,7 +3688,7 @@ func apkConServicioParaPreview(t *testing.T, proveedor string) []byte {
 	})
 }
 
-// TestServiciosDelApkDisponiblesEnLaPestana falsifica el enganche de preview.go: con una APK señuelo
+// TestServiciosDelApkDisponiblesEnLaPestana verifica el enganche de preview.go: con una APK señuelo
 // en os.Args, el proveedor que entrega ServiceLoader viene del zip que recibió la vista previa y no
 // del hospedador. Si se retira registraServiciosDeLaAPKEnPreview, el mapa queda vacío y falla.
 func TestServiciosDelApkDisponiblesEnLaPestana(t *testing.T) {
@@ -3439,28 +3721,19 @@ func TestServiciosDelApkDisponiblesEnLaPestana(t *testing.T) {
 
 	m := maquinaDeStubs()
 	loader := cargadorDeServicio(t, m, "Lorg/slf4j/spi/SLF4JServiceProvider;")
-	it, ok, err := m.intentaStub([]string{"Ljava/util/ServiceLoader;"}, "iterator",
-		"()Ljava/util/Iterator;", nil, loader)
-	if err != nil || !ok {
-		t.Fatalf("ServiceLoader.iterator: ok=%v err=%v", ok, err)
-	}
-	cursor := esperaObjetoDeStub(t, it, "Ljava/util/Iterator;")
+	cursor, siguiente := siguienteDeServicio(t, m, loader)
 	if len(cursor.iterando) != 1 {
 		t.Fatalf("el iterador trae %d proveedores y el fichero declaraba uno: %v", len(cursor.iterando), cursor.iterando)
 	}
-	siguiente, ok, err := m.intentaStub([]string{"Ljava/util/Iterator;"}, "next",
-		"()Ljava/lang/Object;", nil, cursor)
-	if err != nil || !ok {
-		t.Fatalf("next: ok=%v err=%v", ok, err)
-	}
 	esperaCadenaDeStub(t, siguiente, "org.slf4j.impl.LoggerServiceProvider")
+	exigeDiagnosticoProveedorComoNombre(t, m, "org.slf4j.impl.LoggerServiceProvider")
 	if avisos := strings.Join(m.avisos, "\n"); !strings.Contains(avisos, "1 proveedor(es)") ||
 		!strings.Contains(avisos, "aproximación") {
-		t.Errorf("el aviso no dice cuántos proveedores se entregan ni que es una aproximación: %s", avisos)
+		t.Errorf("los avisos no cuentan proveedores ni explican el fallback: %s", avisos)
 	}
 }
 
-// TestServiciosDelApkSinAPKEnArgs falsifica que el proveedor llega solo del zip ya abierto: sin
+// TestServiciosDelApkSinAPKEnArgs verifica que el proveedor llega solo del zip ya abierto: sin
 // ninguna APK en los argumentos, la vista previa entrega el nombre escrito en META-INF/services.
 func TestServiciosDelApkSinAPKEnArgs(t *testing.T) {
 	aíslaLosServiciosDelPreview(t)
@@ -3480,21 +3753,9 @@ func TestServiciosDelApkSinAPKEnArgs(t *testing.T) {
 
 	m := maquinaDeStubs()
 	loader := cargadorDeServicio(t, m, "Lorg/slf4j/spi/SLF4JServiceProvider;")
-	it, ok, err := m.intentaStub([]string{"Ljava/util/ServiceLoader;"}, "iterator",
-		"()Ljava/util/Iterator;", nil, loader)
-	if err != nil || !ok {
-		t.Fatalf("ServiceLoader.iterator: ok=%v err=%v", ok, err)
-	}
-	cursor := esperaObjetoDeStub(t, it, "Ljava/util/Iterator;")
-	if len(cursor.iterando) != 1 {
-		t.Fatalf("el iterador trae %d proveedores y el fichero declaraba uno: %v", len(cursor.iterando), cursor.iterando)
-	}
-	siguiente, ok, err := m.intentaStub([]string{"Ljava/util/Iterator;"}, "next",
-		"()Ljava/lang/Object;", nil, cursor)
-	if err != nil || !ok {
-		t.Fatalf("next: ok=%v err=%v", ok, err)
-	}
+	_, siguiente := siguienteDeServicio(t, m, loader)
 	esperaCadenaDeStub(t, siguiente, "org.slf4j.impl.LoggerServiceProvider")
+	exigeDiagnosticoProveedorComoNombre(t, m, "org.slf4j.impl.LoggerServiceProvider")
 }
 
 // TestPreviewSinFicheroDeServiciosDaIteradorVacio comprueba el otro lado del enganche: una APK sin

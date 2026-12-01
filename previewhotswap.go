@@ -111,24 +111,70 @@ func metodoDeDex(d *dexFile, clase, nombre, proto string) (*metodoDalvik, error)
 func (m *maquinaDalvik) claseParaSwap(nuevo *dexFile, clase string) *claseDalvik {
 	// La tabla de despacho va a cambiar: los índices memoizados de esta sesión dejan de valer.
 	m.invalidaIndicesMetodos()
-	if cl, ok := m.prog.clases[clase]; ok {
-		return cl
-	}
-	super := ""
+	var definicion *dexClass
 	for _, c := range nuevo.classes {
 		if c.name == clase {
-			super = c.super
+			definicion = &c
 			break
 		}
 	}
+	if cl, ok := m.prog.clases[clase]; ok {
+		return cl
+	}
+	super, acceso := "", uint32(0)
+	var interfaces []string
+	if definicion != nil {
+		super = definicion.super
+		acceso = definicion.access
+		interfaces = append([]string(nil), definicion.interfaces...)
+	}
 	cl := &claseDalvik{
-		nombre:    clase,
-		super:     super,
-		metodos:   map[string]*metodoDalvik{},
-		estaticos: map[string]any{},
+		nombre:     clase,
+		super:      super,
+		acceso:     acceso,
+		interfaces: interfaces,
+		metodos:    map[string]*metodoDalvik{},
+		estaticos:  map[string]any{},
 	}
 	m.prog.clases[clase] = cl
 	return cl
+}
+
+// validaMetadatosHotSwap mantiene el contrato de hot swap: el delta reemplaza cuerpos de métodos,
+// no cambia herencia, flags ni interfaces. Aceptar esas diferencias alteraría dispatch y
+// ServiceLoader sin que el delta de métodos las describa.
+func (m *maquinaDalvik) validaMetadatosHotSwap(nuevo *dexFile, clase string) error {
+	if m == nil || m.prog == nil || nuevo == nil {
+		return nil
+	}
+	viva := m.prog.clases[clase]
+	if viva == nil {
+		return nil
+	}
+	for _, definicion := range nuevo.classes {
+		if definicion.name != clase {
+			continue
+		}
+		if viva.super != definicion.super || viva.acceso != definicion.access ||
+			!igualesStrings(viva.interfaces, definicion.interfaces) {
+			return fmt.Errorf("el hot swap de %s solo cambia métodos; superclase, flags e interfaces deben coincidir",
+				claseCorta(clase))
+		}
+		return nil
+	}
+	return nil
+}
+
+func igualesStrings(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
 }
 
 // instalaMetodo engancha `met` en la tabla de despacho de la clase y devuelve qué hizo. No puede
@@ -178,6 +224,9 @@ func (m *maquinaDalvik) intercambiaMetodo(nuevo *dexFile, clase, nombre, proto s
 	}
 	if nuevo == nil {
 		return resultadoIntercambio{}, fmt.Errorf("el swap necesita el dex del código nuevo")
+	}
+	if err := m.validaMetadatosHotSwap(nuevo, clase); err != nil {
+		return resultadoIntercambio{}, err
 	}
 	datos, err := nuevo.methodsDeCadaClase()
 	if err != nil {
@@ -444,6 +493,9 @@ func (m *maquinaDalvik) aplicaDelta(cambios []cambioDex, nuevo *dexFile) ([]resu
 	}
 	validados := make([]listo, 0, len(altas))
 	for _, c := range altas {
+		if err := m.validaMetadatosHotSwap(nuevo, c.Clase); err != nil {
+			return nil, err
+		}
 		met, err := metodoDeClase(nuevo, datos, c.Clase, c.Nombre, c.Proto)
 		if err != nil {
 			return nil, fmt.Errorf("%s %s.%s%s: %w", c.Tipo, claseCorta(c.Clase),
@@ -485,6 +537,9 @@ func (m *maquinaDalvik) intercambiaClase(nuevo *dexFile, clase string) ([]result
 	cd, ok := datos[clase]
 	if !ok {
 		return nil, fmt.Errorf("el dex del swap no declara la clase %s", claseCorta(clase))
+	}
+	if err := m.validaMetadatosHotSwap(nuevo, clase); err != nil {
+		return nil, err
 	}
 	metodos := append(append([]encodedMethod{}, cd.directs...), cd.virtuals...)
 

@@ -665,7 +665,10 @@ import android.os.Bundle;
 public class Casos extends Activity {
     public void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        while (true) { }
+        // El compilador Go rechaza deliberadamente el literal booleano porque javac pliega
+        // while (true) y todavía no se implementa ese plegado. Esta comparación conserva el
+        // bucle sin salida que esta prueba necesita usando una condición ya soportada.
+        while (1 < 2) { }
     }
 }
 `
