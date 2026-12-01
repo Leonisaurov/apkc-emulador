@@ -47,12 +47,13 @@ const (
 	idAttrMinHeight      = 0x01010140
 	idAttrText           = 0x0101014f
 	// reglas de RelativeLayout, con los ids que imprime `aapt2 dump xmltree`.
-	idAttrAToLeftOf         = 0x01010182
-	idAttrAToRightOf        = 0x01010183
-	idAttrALayoutAbove      = 0x01010184
-	idAttrALayoutBelow      = 0x01010185
-	idAttrAAlignParentRight = 0x0101018d
-	idAttrACenterInParent   = 0x0101018f
+	idAttrAToLeftOf          = 0x01010182
+	idAttrAToRightOf         = 0x01010183
+	idAttrALayoutAbove       = 0x01010184
+	idAttrALayoutBelow       = 0x01010185
+	idAttrAAlignParentRight  = 0x0101018d
+	idAttrAAlignParentBottom = 0x0101018e
+	idAttrACenterInParent    = 0x0101018f
 )
 
 // atributoDim arma un atributo con una dimensión en la forma que elija el caso: el entero complejo
@@ -630,7 +631,7 @@ func aapt2DeLaMaquina(t *testing.T) string {
 	return raices[len(raices)-1]
 }
 
-// TestGeometriaReglasRelativasDelLayout fija las seis reglas que se resuelven sobre un
+// TestGeometriaReglasRelativasDelLayout fija seis reglas de RelativeLayout sobre un
 // RelativeLayout sintético, con sus ids escritos en el AXML como referencias. Dos casos van
 // adelantados (c depende de b y e de f) para exigir la segunda pasada, y uno apunta a un id que no
 // existe para exigir que se conserve el rectángulo inicial. No hay oráculo de aparato: los números
@@ -708,6 +709,42 @@ func TestGeometriaReglasRelativasDelLayout(t *testing.T) {
 		if n.Rect != querido {
 			t.Errorf("%s se coloca en %+v: se esperaba %+v", id, n.Rect, querido)
 		}
+	}
+}
+
+// TestRelativeAlignParentBottomRespectaPaddingYMarge fija el borde interior inferior del padre y
+// el margen inferior del hijo: 640 - 8 - 5 - 20 = 607 dp.
+func TestRelativeAlignParentBottomRespectaPaddingYMarge(t *testing.T) {
+	layout := documentoAXML{
+		ns:   []declaracionNS{{prefijo: "android", uri: uriAndroid, linea: 2}},
+		utf8: true,
+		raiz: &elementoEscribir{
+			nombre: "RelativeLayout",
+			attrs: []atributoEscribir{
+				{ns: "android", nombre: "layout_width", id: idAttrLayoutWidth, tipo: tipoEnteroDec, datos: 0xffffffff},
+				{ns: "android", nombre: "layout_height", id: idAttrLayoutHeight, tipo: tipoEnteroDec, datos: 0xffffffff},
+				atributoDim("padding", idAttrPadding, tipoDimension, 0x00000801, ""),
+			},
+			hijos: []*elementoEscribir{{
+				nombre: "View",
+				attrs: []atributoEscribir{
+					{ns: "android", nombre: "layout_width", id: idAttrLayoutWidth, tipo: tipoEnteroDec, datos: 40},
+					{ns: "android", nombre: "layout_height", id: idAttrLayoutHeight, tipo: tipoEnteroDec, datos: 20},
+					atributoDim("layout_marginBottom", idAttrLayoutMarginAb, tipoDimension, 0x00000501, ""),
+					{ns: "android", nombre: "layout_alignParentBottom", id: idAttrAAlignParentBottom, tipo: tipoBooleano, datos: 1},
+				},
+			}},
+		},
+	}
+	m, err := modeloVistaDeAPK(apkConLayout(t, layout), "")
+	if err != nil {
+		t.Fatalf("el layout RelativeLayout no se dejó leer: %v", err)
+	}
+	if len(m.Raiz.Hijos) != 1 {
+		t.Fatalf("la raíz tiene %d hijos y se esperaba uno", len(m.Raiz.Hijos))
+	}
+	if r := m.Raiz.Hijos[0].Rect; r != (rectVista{X: 8, Y: 607, Ancho: 40, Alto: 20}) {
+		t.Errorf("alignParentBottom coloca el hijo en %+v; se esperaba {8 607 40 20}", r)
 	}
 }
 

@@ -278,14 +278,16 @@ type nodoVista struct {
 	imagenAlto  int
 	fondoRef    uint32 // el id de `android:background` si es una referencia, o 0
 	// regDerecha, regIzquierda, regAbajo y regArriba son las cuatro reglas que atan esta vista a un
-	// hermano; regPadreDer y regCentroPadre las que la atan al padre. Se guardan sin exponer en el
-	// JSON: son la entrada de la colocación, no un dato nuevo del modelo. Cada destino lleva su texto
-	// y su referencia numérica para encontrarlo tanto en un AXML enlazado como en un modelo a mano.
+	// hermano; regPadreDer, regPadreAbajo y regCentroPadre las que la atan al padre. Se guardan sin
+	// exponer en el JSON: son la entrada de la colocación, no un dato nuevo del modelo. Cada destino
+	// lleva su texto y su referencia numérica para encontrarlo tanto en un AXML enlazado como en un
+	// modelo a mano.
 	regDerecha     referenciaRelativa
 	regIzquierda   referenciaRelativa
 	regAbajo       referenciaRelativa
 	regArriba      referenciaRelativa
 	regPadreDer    bool
+	regPadreAbajo  bool
 	regCentroPadre bool
 	resueltoRel    bool
 	avisadoRel     bool
@@ -3201,7 +3203,7 @@ func (c *contextoVista) nodoDe(e *elementoLeido) *nodoVista {
 			n.incluyeID = ref.datos
 		}
 	}
-	// Solo se leen las seis reglas que se resuelven: las cuatro relativas a un hermano y las dos
+	// Solo se leen las siete reglas que se resuelven: las cuatro relativas a un hermano y las tres
 	// relativas al padre. El resto de `layout_*` se deja estar: no se inventa una posición para él.
 	for _, regla := range []struct {
 		nombre  string
@@ -3224,6 +3226,7 @@ func (c *contextoVista) nodoDe(e *elementoLeido) *nodoVista {
 		destino *bool
 	}{
 		{"layout_alignParentRight", &n.regPadreDer},
+		{"layout_alignParentBottom", &n.regPadreAbajo},
 		{"layout_centerInParent", &n.regCentroPadre},
 	} {
 		if v, ok := e.atributo(uriDeRecursos, bandera.nombre); ok {
@@ -4761,11 +4764,11 @@ func boolDeRegla(v valor, c *contextoVista) bool {
 	return strings.EqualFold(c.texto(v), "true")
 }
 
-// tieneReglasRelativas dice si el nodo declaró alguna de las seis reglas que se resuelven.
+// tieneReglasRelativas dice si el nodo declaró alguna de las siete reglas que se resuelven.
 func (n *nodoVista) tieneReglasRelativas() bool {
 	return n.regDerecha.nombre != "" || n.regIzquierda.nombre != "" ||
 		n.regAbajo.nombre != "" || n.regArriba.nombre != "" ||
-		n.regPadreDer || n.regCentroPadre
+		n.regPadreDer || n.regPadreAbajo || n.regCentroPadre
 }
 
 // hermanoRelativo busca al destino de una regla entre los hermanos ya indexados.
@@ -4873,6 +4876,8 @@ func (n *nodoVista) resolverReglasRelativas(porID map[string]*nodoVista, padre r
 		} else {
 			y = anclaArriba.Rect.Y - n.Rect.Alto - margen.Aba
 		}
+	case n.regPadreAbajo:
+		y = padre.Y + padre.Alto - margen.Aba - n.margen.Aba - n.Rect.Alto
 	case n.regCentroPadre:
 		y = padre.Y + (padre.Alto-n.Rect.Alto)/2
 	}
