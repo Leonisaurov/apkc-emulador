@@ -631,6 +631,67 @@ func TestElRelojNoMienteAlAgotarPasos(t *testing.T) {
 	if a := avisoDeTruncamiento(m.Ejecucion); a != "" {
 		t.Errorf("el avance se truncó: %s", a)
 	}
+
+	// un evento que pide una tarea más debe publicar el corte real y el reloj alcanzado, sin
+	// presentar como ejecutada la tarea que quedó pendiente.
+	cortado, err := modeloVistaDeAPKConEventos(apk, "", true,
+		[]eventoUsuario{{Tipo: "avanzar", Dato: "100001000"}})
+	if err != nil {
+		t.Fatalf("--avanzar 100001000 falló: %v", err)
+	}
+	if cortado.Ejecucion.Tareas != tareasMaximas || cortado.Ejecucion.Reloj != 100000000 {
+		t.Errorf("el corte dejó tareas=%d y reloj=%d; se esperaban %d tareas y reloj=100000000",
+			cortado.Ejecucion.Tareas, cortado.Ejecucion.Reloj, tareasMaximas)
+	}
+	if len(cortado.Ejecucion.Cortes) != 1 {
+		t.Fatalf("el JSON tiene %d cortes, se esperaba el límite de la cola: %+v",
+			len(cortado.Ejecucion.Cortes), cortado.Ejecucion.Cortes)
+	}
+	corte := cortado.Ejecucion.Cortes[0]
+	if corte.Tipo != "limite_tareas" || corte.Ejecutados != tareasMaximas ||
+		corte.Limite != tareasMaximas || corte.RelojSolicitado != 100001000 ||
+		corte.RelojAlcanzado != 100000000 || corte.Actividad != "com.hola.reloj.Casos" ||
+		corte.Tarea == "" || corte.Detalle != avisoDeTruncamiento(cortado.Ejecucion) {
+		t.Errorf("causa estructurada incompleta o inconsistente con el aviso: %+v / %v",
+			corte, cortado.Ejecucion.Avisos)
+	}
+}
+
+const fuenteBucleSinSalida = `package com.hola.reloj;
+
+import android.app.Activity;
+import android.os.Bundle;
+
+public class Casos extends Activity {
+    public void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        while (true) { }
+    }
+}
+`
+
+func TestElLimiteDePasosPublicaElMetodoYNoCuentaElIntentoExtra(t *testing.T) {
+	apk := apkConFuentes(t, fuenteJava{nombre: "Casos.java", contenido: fuenteBucleSinSalida})
+	m, err := modeloVistaDeAPKConEventos(apk, "", true, nil)
+	if err != nil {
+		t.Fatalf("el bucle no debe colgar ni hacer fallar el comando: %v", err)
+	}
+	if m.Ejecucion.Error != "el intérprete se detuvo a los 256000 pasos (posible bucle sin salida)" {
+		t.Fatalf("el mensaje legado cambió: %q", m.Ejecucion.Error)
+	}
+	if m.Ejecucion.Pasos != pasosMaximos {
+		t.Errorf("se contaron %d pasos; se ejecutaron %d y no se debe contar el siguiente intento",
+			m.Ejecucion.Pasos, pasosMaximos)
+	}
+	if len(m.Ejecucion.Cortes) != 1 {
+		t.Fatalf("el resultado no identifica el corte: %+v", m.Ejecucion.Cortes)
+	}
+	corte := m.Ejecucion.Cortes[0]
+	if corte.Tipo != "limite_pasos" || corte.Actividad != "com.hola.reloj.Casos" ||
+		!strings.Contains(corte.Metodo, ".onCreate") || corte.Ejecutados != pasosMaximos ||
+		corte.Limite != pasosMaximos || corte.Detalle != m.Ejecucion.Error {
+		t.Errorf("causa estructurada incompleta: %+v", corte)
+	}
 }
 
 // avisoDeTruncamiento devuelve el aviso de la salvaguarda de la cola, si la ejecución lo trae.

@@ -543,7 +543,16 @@ func TestElPreviewTopeDeNavegacionCircular(t *testing.T) {
 	if m.Ejecucion.Error != "" {
 		t.Errorf("el tope dejó un error de ejecución: %s", m.Ejecucion.Error)
 	}
+	if len(m.Ejecucion.Cortes) != 1 {
+		t.Fatalf("el resultado no expone el límite de navegación: %+v", m.Ejecucion.Cortes)
+	}
+	corte := m.Ejecucion.Cortes[0]
+	if corte.Tipo != "limite_pantallas" || corte.Ejecutados != pantallasMaximas ||
+		corte.Limite != pantallasMaximas || corte.Destino == "" || corte.Actividad == "" {
+		t.Errorf("la causa del corte circular quedó incompleta: %+v", corte)
+	}
 }
+
 // Las cinco reglas del §359: la lanzadora se decide por el manifiesto tipado, se sigue hasta la
 // actividad real y el layout sale del id de `setContentView` o del nombre de esa actividad. Cuando
 // no hay XML, el modelo publica el centinela y un marco con la etiqueta, sin inventar pantalla.

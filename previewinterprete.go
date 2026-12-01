@@ -297,6 +297,9 @@ type resultadoEjecucion struct {
 	Pistas     []pistaVista   `json:"pistas,omitempty"`
 	Recursos   []recursoVista `json:"recursos,omitempty"`
 	Avisos     []string       `json:"avisos,omitempty"`
+	// Cortes identifica salvaguardas que detuvieron pasos, tareas o navegación. `Error` y `Avisos`
+	// siguen conservando sus textos anteriores; este campo añade el motivo estructurado y el lugar.
+	Cortes []corteEjecucion `json:"cortes,omitempty"`
 	// PeticionesRed son las intenciones de red que la app registró. Sin ninguna llamada de red el
 	// campo se omite, para no añadir ruido a los JSON que el banco ya compara.
 	PeticionesRed []intencionRedWisp `json:"peticiones_red,omitempty"`
@@ -344,6 +347,20 @@ type resultadoEjecucion struct {
 	// maquina es la que quedó delante al terminar: el modelo se la pide para ejecutar el adaptador
 	// de cada `ListView` después de los clics, que es el único momento en que la lista está armada.
 	maquina *maquinaDalvik
+}
+
+// corteEjecucion describe una salvaguarda alcanzada sin inferirla del texto de Error/Avisos.
+type corteEjecucion struct {
+	Tipo            string `json:"tipo"`
+	Actividad       string `json:"actividad,omitempty"`
+	Metodo          string `json:"metodo,omitempty"`
+	Destino         string `json:"destino,omitempty"`
+	Ejecutados      int    `json:"ejecutados,omitempty"`
+	Limite          int    `json:"limite,omitempty"`
+	Tarea           string `json:"tarea,omitempty"`
+	RelojSolicitado int64  `json:"relojSolicitado,omitempty"`
+	RelojAlcanzado  int64  `json:"relojAlcanzado,omitempty"`
+	Detalle         string `json:"detalle"`
 }
 
 // errorDexMalformado marca los fallos estructurales: un payload de switch que no cabe en el cuerpo o
@@ -996,6 +1013,8 @@ type maquinaDalvik struct {
 	// cortada recuerda que la cola se detuvo por la salvaguarda: el reloj no puede publicar un
 	// destino que no se ejecutó
 	cortada bool
+	// cortes reúne las salvaguardas alcanzadas por esta pantalla durante la sesión.
+	cortes []corteEjecucion
 	// pasosBase es el valor de `pasos` al arrancar la tarea en curso: el límite de pasos se mide
 	// desde ahí, así que cada tarea de la cola tiene su propio presupuesto
 	pasosBase int
@@ -1007,6 +1026,16 @@ type maquinaDalvik struct {
 	// inventar entradas: se siembra con ese arreglo real, sin tocar `valorCero`, `aget`,
 	// `check-cast` ni `esDe`.
 	bufferDeReset any
+}
+
+func (m *maquinaDalvik) agregaCorte(corte corteEjecucion) {
+	for _, anterior := range m.cortes {
+		if anterior.Tipo == corte.Tipo && anterior.Actividad == corte.Actividad &&
+			anterior.Metodo == corte.Metodo && anterior.Destino == corte.Destino {
+			return
+		}
+	}
+	m.cortes = append(m.cortes, corte)
 }
 
 type oyenteRegistrado struct {
@@ -1714,6 +1743,16 @@ func (m *maquinaDalvik) vence(limite int64) bool {
 	// reloj puede llegar al destino sin mentir
 	if m.tareas >= tareasMaximas {
 		m.cortada = true
+		detalle := fmt.Sprintf("la cola del reloj lógico se detuvo a las %d tareas ejecutadas", tareasMaximas)
+		actividad := ""
+		if m.actividad != nil {
+			actividad = claseCorta(m.actividad.clase)
+		}
+		tarea := m.cola[i]
+		m.agregaCorte(corteEjecucion{
+			Tipo: "limite_tareas", Actividad: actividad, Ejecutados: m.tareas, Limite: tareasMaximas,
+			Tarea: tarea.origen, RelojSolicitado: limite, RelojAlcanzado: m.ahora(), Detalle: detalle,
+		})
 		m.avisa("la cola del reloj lógico se detuvo a las %d tareas ejecutadas", tareasMaximas)
 		return false
 	}
@@ -2776,6 +2815,7 @@ func ejecutaOnCreateConEventosConRom(dxs []*dexFile, tabla *tablaRecursos, activ
 			res.Capturas = m.capturas
 			res.Consola = m.consola
 			res.Avisos = m.avisos
+			res.Cortes = append(res.Cortes, m.cortes...)
 			res.Marcas = m.marcasDeVista()
 			res.Pistas = m.pistasDeVista()
 			res.Recursos = m.recursosDeVista()
@@ -2799,6 +2839,16 @@ func ejecutaOnCreateConEventosConRom(dxs []*dexFile, tabla *tablaRecursos, activ
 				if len(todas) >= pantallasMaximas {
 					// el tope simétrico de los clics: una navegación circular se corta aquí en vez
 					// de encadenar pantallas sin fin; se avisa y se queda delante la última viva
+					detalle := fmt.Sprintf("startActivity a %s no se abrió: el tope de %d pantallas",
+						claseCorta(destino), pantallasMaximas)
+					actividad := ""
+					if m.actividad != nil {
+						actividad = claseCorta(m.actividad.clase)
+					}
+					m.agregaCorte(corteEjecucion{
+						Tipo: "limite_pantallas", Actividad: actividad, Destino: claseCorta(destino),
+						Ejecutados: len(todas), Limite: pantallasMaximas, Detalle: detalle,
+					})
 					m.avisa("startActivity a %s no se abrió: el tope de %d pantallas", claseCorta(destino),
 						pantallasMaximas)
 					continue
@@ -3029,6 +3079,7 @@ func ejecutaOnCreateConEventosConRom(dxs []*dexFile, tabla *tablaRecursos, activ
 				res.Avisos = append(res.Avisos, a)
 			}
 		}
+		res.Cortes = append(res.Cortes, x.cortes...)
 		for _, p := range x.peticionesRed {
 			vista := false
 			for _, q := range res.PeticionesRed {
@@ -4696,11 +4747,22 @@ func (m *maquinaDalvik) ejecutaCuerpo(clase string, met *metodoDalvik, args []an
 				return nil, fmt.Errorf("%s.%s se salió del código en la unidad %d",
 					claseCorta(clase), met.nombre, pc)
 			}
-			m.pasos++
-			if m.pasos-m.pasosBase > pasosMaximos {
-				return nil, fmt.Errorf("el intérprete se detuvo a los %d pasos (posible bucle sin salida)",
+			pasosMetodo := m.pasos - m.pasosBase
+			if pasosMetodo >= pasosMaximos {
+				detalle := fmt.Sprintf("el intérprete se detuvo a los %d pasos (posible bucle sin salida)",
 					pasosMaximos)
+				actividad := ""
+				if m.actividad != nil {
+					actividad = claseCorta(m.actividad.clase)
+				}
+				m.agregaCorte(corteEjecucion{
+					Tipo: "limite_pasos", Actividad: actividad,
+					Metodo:     claseCorta(clase) + "." + met.nombre + met.proto,
+					Ejecutados: pasosMetodo, Limite: pasosMaximos, Detalle: detalle,
+				})
+				return nil, fmt.Errorf("%s", detalle)
 			}
+			m.pasos++
 			u := ins[pc]
 			op := byte(u)
 			aa := int(u >> 8)
@@ -9286,7 +9348,7 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 				"se entrega a onRequestPermissionsResult según --permiso (0 concedido, -1 denegado)",
 				strings.Join(pedidos, ", "))
 			if m.concederTrasPeticion {
-				m.avisa("permisos-consentimiento: la petición se resolvió como si el usuario aceptara "+
+				m.avisa("permisos-consentimiento: la petición se resolvió como si el usuario aceptara"+
 					"lo que la ROM ya concedía; antes de pedirlos, checkSelfPermission los vio denegados")
 			}
 			// El mismo punto que emite el aviso registra el dato estructurado. El aviso sigue saliendo
