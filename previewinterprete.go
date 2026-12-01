@@ -10,12 +10,13 @@ package main
 //   - resuelve llamadas a las clases del propio dex (constructores incluidos) y stubs de framework
 //     para lo que la app toca: `Activity.onCreate`, `setContentView`, `findViewById`,
 //     `View.setOnClickListener`, `TextView.setText`, `StringBuilder`, `Log` y `println`;
-//   - la app arranca con `onCreate` y nada más: NO se pulsa ningún listener por su cuenta, porque un
-//     texto que cambia sin que nadie toque la pantalla no es un emulador. Las órdenes de entrada
+//   - la app arranca con su constructor y `onCreate`; el modelo invoca los callbacks de ciclo de vida
+//     que corresponden a navegación y recreación (`onStart`, `onResume`, `onPause`, `onStop`,
+//     `onDestroy`, `onRestart`). NO se pulsa ningún listener por su cuenta: las órdenes de entrada
 //     llegan por `--pulsar id/pulsar`, `--escribir id/texto`, `--marcar id` y `--desmarcar id` —y
 //     `--recrear`, que rehace la actividad con su Bundle—, en el
 //     orden en que se piden y dentro de la misma ejecución, así que el estado que ve cada una es el
-//     que dejó `onCreate` y las órdenes anteriores. Teclear entrega el texto entero de una vez y
+//     que dejaron el ciclo de vida y las órdenes anteriores. Teclear entrega el texto entero de una vez y
 //     avisa a los `TextWatcher` del proyecto; marcar avisa al `OnCheckedChangeListener` y un
 //     RadioGroup desmarca el resto de su grupo. Repetir el guion reproduce la misma pantalla: el
 //     emulador no guarda estado entre comandos y no lo finge.
@@ -23,7 +24,9 @@ package main
 //     orden de emisión y numerada con `secuencia`, que es el panel de consola de la pestaña. Las
 //     escrituras de view siguen en `capturas`, que es el registro del emulador.
 //
-// Lo que NO hace: JNI, bibliotecas `.so`, multidex y cualquier API de framework fuera de los stubs.
+// Lo que NO hace: ejecutar JNI ni bibliotecas `.so`, ni implementar Android Runtime o APIs de
+// framework fuera de los stubs. El lector reúne `classes*.dex` en orden numérico y rechaza clases
+// duplicadas; eso no implica compatibilidad con cualquier aplicación multidex.
 // Las excepciones SÍ se ejecutan cuando las lanza el propio intérprete (un
 // `throw` del dex, el `parseInt` que no parsea, una división entera por cero): se busca el handler
 // del `try_item` que cubre la unidad, se respeta el orden de sus filas y el catch-all, y si no hay

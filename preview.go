@@ -15,7 +15,8 @@ package main
 //     apilado de FrameLayout, con el tamaño del texto estimado (el dinámico si lo hay) y escalado por
 //     su `textSize`. La Fase E4 añade visibilidad (`gone` no ocupa), color de texto y de fondo,
 //     estilos propios de la tabla, `ImageView` con un PNG o JPEG del apk decodificado en Go y `gravity` fino;
-//     RelativeLayout con reglas, líneas de texto partidas y el tema del sistema siguen fuera.
+//     RelativeLayout resuelve un subconjunto de reglas de posición, pero no todas las reglas del
+//     framework. ConstraintLayout, líneas de texto partidas y el tema del sistema siguen fuera.
 //   - Un dex cuya ejecución se sale de sus propios bytes (un payload de switch que no cabe, un
 //     registro fuera del marco) no se ejecuta a medias: el comando lo rechaza con error y código 2.
 //     Lo que sí sigue saliendo es el modelo de un apk cuya app llama a una API fuera del subconjunto:
