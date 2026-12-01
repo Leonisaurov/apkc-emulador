@@ -1023,6 +1023,8 @@ func TestLifecycleElPoolFijoDevuelveUnEjecutor(t *testing.T) {
 // efecto observable es el aviso de la familia.
 func TestInertesLoadLibraryNoCargaNada(t *testing.T) {
 	m := maquinaDeStubs()
+	m.actividad = objDe("Lcom/ejemplo/MainActivity;")
+	m.metodoActual = "com.ejemplo.MainActivity.onCreate()V"
 	v, ok, err := m.intentaStub([]string{"Ljava/lang/System;"}, "loadLibrary",
 		"(Ljava/lang/String;)V", []any{cadenaObjeto("godot_android")}, nil)
 	if err != nil || !ok {
@@ -1046,6 +1048,24 @@ func TestInertesLoadLibraryNoCargaNada(t *testing.T) {
 	}
 	if !strings.Contains(strings.Join(m.avisos, "\n"), "nativo-inerte: java.lang.System.load") {
 		t.Errorf("System.load no registró su aviso: %q", m.avisos)
+	}
+	if len(m.intentosNativos) != 2 {
+		t.Fatalf("se registraron %d intentos nativos, se esperaban dos: %+v", len(m.intentosNativos), m.intentosNativos)
+	}
+	primero, segundo := m.intentosNativos[0], m.intentosNativos[1]
+	if primero.Funcion != "loadLibrary" || primero.Solicitada != "godot_android" ||
+		primero.Biblioteca != "libgodot_android.so" || primero.Actividad != "com.ejemplo.MainActivity" ||
+		primero.Metodo != m.metodoActual || primero.Estado != "no_cargada" {
+		t.Errorf("loadLibrary perdió solicitud o contexto: %+v", primero)
+	}
+	if segundo.Funcion != "load" || segundo.Solicitada != "/sdcard/libgodot_android.so" ||
+		segundo.Biblioteca != "libgodot_android.so" || segundo.Estado != "no_cargada" {
+		t.Errorf("System.load perdió el nombre de biblioteca o su frontera inerte: %+v", segundo)
+	}
+	publicado, err := json.Marshal(resultadoEjecucion{IntentosNativos: m.intentosNativos})
+	if err != nil || !strings.Contains(string(publicado), `"intentosNativos":[`) ||
+		!strings.Contains(string(publicado), `"biblioteca":"libgodot_android.so"`) {
+		t.Errorf("el JSON no publica los intentos nativos: %s, err=%v", publicado, err)
 	}
 }
 

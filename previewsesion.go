@@ -29,6 +29,10 @@ type sesionPreview struct {
 	// pantallas es el recorrido acumulado de actividades, con la actual al final. actualizaRes lo
 	// publica en res.Pantallas; se guarda aparte para no perderlo cuando cambia la máquina delantera.
 	pantallas []string
+	// intentosNativos acumula las llamadas JNI de todas las actividades visitadas, incluso si una
+	// actividad se cierra dentro del mismo clic que hizo la llamada.
+	intentosNativos       []intentoCargaNativa
+	intentosNativosVistos map[intentoCargaNativa]bool
 	// base es el dex contra el que se calcula el SIGUIENTE delta. Solo se cambia cuando aplicaDelta
 	// terminó bien; en un fallo la sesión sigue interpretando el dex anterior.
 	base *dexFile
@@ -135,11 +139,35 @@ func nuevaSesionPreviewConOpciones(datos []byte, o opcionesPreview) (*sesionPrev
 		return nil, fmt.Errorf("la sesión necesita un classes.dex ejecutable")
 	}
 	m := modelo.Ejecucion.maquina
-	return &sesionPreview{
+	s := &sesionPreview{
 		datos: datos, layout: o.layout, locale: o.locale, paquete: modelo.Paquete,
 		res: modelo.Ejecucion, m: m, base: m.prog.dex,
 		pantallas: append([]string(nil), modelo.Ejecucion.Pantallas...),
-	}, nil
+	}
+	for _, intento := range modelo.Ejecucion.IntentosNativos {
+		s.acumulaIntentoNativo(intento)
+	}
+	return s, nil
+}
+
+func (s *sesionPreview) acumulaIntentoNativo(intento intentoCargaNativa) {
+	if s.intentosNativosVistos == nil {
+		s.intentosNativosVistos = map[intentoCargaNativa]bool{}
+	}
+	if s.intentosNativosVistos[intento] || len(s.intentosNativos) >= avisosMaximos {
+		return
+	}
+	s.intentosNativosVistos[intento] = true
+	s.intentosNativos = append(s.intentosNativos, intento)
+}
+
+func (s *sesionPreview) acumulaIntentosNativos(m *maquinaDalvik) {
+	if s == nil || m == nil {
+		return
+	}
+	for _, intento := range m.intentosNativos {
+		s.acumulaIntentoNativo(intento)
+	}
 }
 
 // preparadorSesion enlaza los `android:onClick` del layout de una actividad recién abierta, igual
@@ -192,6 +220,7 @@ func etiquetaDeLaApkEnZip(zr *zip.Reader, tabla *tablaRecursos) string {
 func (s *sesionPreview) estabilizaSesion() {
 	for {
 		m := s.m
+		s.acumulaIntentosNativos(m)
 		if m.pendiente != "" {
 			destino := m.pendiente
 			m.pendiente = ""
@@ -305,7 +334,12 @@ func (s *sesionPreview) aplicaEvento(ev eventoUsuario) error {
 		// las tareas que vencen hasta el instante pedido, estabilizando la navegación entre ellas,
 		// y dejar el reloj en el límite aunque una tarea lo haya movido a su propio instante.
 		limite := s.m.ahora()
-		for s.m.vence(limite) {
+		for {
+			m := s.m
+			if !m.vence(limite) {
+				break
+			}
+			s.acumulaIntentosNativos(m)
 			s.estabilizaSesion()
 		}
 		if !s.m.cortada && s.m.ahora() < limite && s.m.reloj != nil {
@@ -328,6 +362,7 @@ func (s *sesionPreview) aplicaEvento(ev eventoUsuario) error {
 			return err
 		}
 	}
+	s.acumulaIntentosNativos(s.m)
 	// un clic puede llamar a `startActivity` o a `finish()`: estabilizar aquí abre la actividad
 	// siguiente (o vuelve a la anterior) antes de publicar, igual que hace el bucle de una pasada
 	// entre orden y orden en previewinterprete.go:1648. Sin esto la máquina viva seguía delante de
@@ -335,7 +370,12 @@ func (s *sesionPreview) aplicaEvento(ev eventoUsuario) error {
 	s.estabilizaSesion()
 	// las tareas vencidas pueden navegar a otra pantalla: estabiliza también tras cada una, como
 	// hace `drena` en el comando de una sola pasada (previewinterprete.go:1555-1558).
-	for s.m.vence(s.m.ahora()) {
+	for {
+		m := s.m
+		if !m.vence(m.ahora()) {
+			break
+		}
+		s.acumulaIntentosNativos(m)
 		s.estabilizaSesion()
 	}
 	return nil
@@ -345,6 +385,10 @@ func (s *sesionPreview) aplicaEvento(ev eventoUsuario) error {
 // asignan, no se incrementan, porque la misma pantalla se publica tras cada orden.
 func (s *sesionPreview) actualizaRes() {
 	m, res := s.m, s.res
+	s.acumulaIntentosNativos(m)
+	for _, cubierta := range s.pila {
+		s.acumulaIntentosNativos(cubierta)
+	}
 	// un error es de LA orden que lo produjo, no del modelo acumulado: si una orden mala no lo
 	// limpiara, la siguiente buena seguiría publicando `error` con codigo 0 (json:"error,omitempty")
 	res.Error = ""
@@ -373,6 +417,7 @@ func (s *sesionPreview) actualizaRes() {
 	}
 	res.Cortes = append(res.Cortes[:0], m.cortes...)
 	res.Diagnosticos = append(res.Diagnosticos[:0], m.diagnosticos...)
+	res.IntentosNativos = append(res.IntentosNativos[:0], s.intentosNativos...)
 	res.Reloj = m.ahora()
 	if m.registro != nil {
 		res.Ciclo = append([]string(nil), *m.registro...)

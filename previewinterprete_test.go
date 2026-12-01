@@ -287,6 +287,30 @@ func TestElInterpreteEjecutaOnCreateYCapturaElSetText(t *testing.T) {
 	}
 }
 
+func TestElInterpretePublicaIntentoLoadLibraryConCaller(t *testing.T) {
+	fuente := fuenteJava{nombre: "Carga.java", contenido: `package com.ejemplo;
+public class Carga {
+  public static void main(String[] args) { System.loadLibrary("motor"); }
+}`}
+	d, err := readDex(dexDeFuentes(t, fuente))
+	if err != nil {
+		t.Fatalf("leer el dex de prueba: %v", err)
+	}
+	res, _ := ejecutaOnCreate(d, nil, "Lcom/ejemplo/Carga;")
+	if res.Error != "" {
+		t.Fatalf("la carga inerte detuvo el programa: %s", res.Error)
+	}
+	if len(res.IntentosNativos) != 1 {
+		t.Fatalf("el resultado perdió el intento JNI: %+v", res.IntentosNativos)
+	}
+	intento := res.IntentosNativos[0]
+	if intento.Funcion != "loadLibrary" || intento.Biblioteca != "libmotor.so" ||
+		intento.Metodo != "com.ejemplo.Carga.main([Ljava/lang/String;)V" ||
+		intento.Estado != "no_cargada" {
+		t.Errorf("el resultado no conserva la llamada ni su caller: %+v", intento)
+	}
+}
+
 // TestElPreviewLlevaElTextoDinamicoAlModelo cierra la fase de punta a punta sin sdk de por medio: un
 // apk armado en memoria con los escritores del fork y el classes.dex del Contador. Sin clic, el nodo
 // conserva el texto declarado y el botón queda marcado como oyente: es el emulador en reposo.

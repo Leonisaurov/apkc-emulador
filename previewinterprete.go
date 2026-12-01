@@ -302,6 +302,8 @@ type resultadoEjecucion struct {
 	Cortes []corteEjecucion `json:"cortes,omitempty"`
 	// Diagnosticos tipa algunos avisos mientras se migra el contrato sin cambiar `Avisos`.
 	Diagnosticos []diagnosticoEjecucion `json:"diagnosticos,omitempty"`
+	// IntentosNativos registra llamadas a System.load* aceptadas como inertes; no carga bibliotecas.
+	IntentosNativos []intentoCargaNativa `json:"intentosNativos,omitempty"`
 	// PeticionesRed son las intenciones de red que la app registró. Sin ninguna llamada de red el
 	// campo se omite, para no añadir ruido a los JSON que el banco ya compara.
 	PeticionesRed []intencionRedWisp `json:"peticiones_red,omitempty"`
@@ -373,6 +375,17 @@ type diagnosticoEjecucion struct {
 	Actividad string `json:"actividad,omitempty"`
 	Metodo    string `json:"metodo,omitempty"`
 	Mensaje   string `json:"mensaje"`
+}
+
+// intentoCargaNativa registra una solicitud JNI sin ejecutar dlopen ni código nativo.
+// Biblioteca es el nombre de archivo que Android buscaría dentro de lib/<abi>/.
+type intentoCargaNativa struct {
+	Funcion    string `json:"funcion"`
+	Solicitada string `json:"solicitada"`
+	Biblioteca string `json:"biblioteca,omitempty"`
+	Actividad  string `json:"actividad,omitempty"`
+	Metodo     string `json:"metodo,omitempty"`
+	Estado     string `json:"estado"`
 }
 
 // claveDiagnosticoEjecucion separa la identidad del contexto del texto legado, que puede deduplicar
@@ -1041,6 +1054,9 @@ type maquinaDalvik struct {
 	diagnosticos []diagnosticoEjecucion
 	// diagnosticosClave evita reformatear una API sin stub que se repite en el mismo caller.
 	diagnosticosClave map[claveDiagnosticoEjecucion]bool
+	// intentosNativos conserva cada llamada System.load* una vez por contexto.
+	intentosNativos       []intentoCargaNativa
+	intentosNativosVistos map[intentoCargaNativa]bool
 	// metodoActual es el cuerpo Dalvik activo, para dar contexto a avisos tipados.
 	metodoActual string
 	// pasosBase es el valor de `pasos` al arrancar la tarea en curso: el límite de pasos se mide
@@ -1688,10 +1704,11 @@ func paqueteDeLaApp(m *maquinaDalvik) string {
 func nuevaMaquina(p *programaDalvik, tabla *tablaRecursos) *maquinaDalvik {
 	reloj := int64(0)
 	return &maquinaDalvik{prog: p, tabla: tabla, vistos: map[string]bool{},
-		avisosClave:       map[claveAviso]bool{},
-		diagnosticosClave: map[claveDiagnosticoEjecucion]bool{},
-		permisosResueltos: map[string]bool{},
-		vistas:            map[uint32]*objetoDalvik{}, almacen: nuevoAlmacenPreferencias(),
+		avisosClave:           map[claveAviso]bool{},
+		diagnosticosClave:     map[claveDiagnosticoEjecucion]bool{},
+		intentosNativosVistos: map[intentoCargaNativa]bool{},
+		permisosResueltos:     map[string]bool{},
+		vistas:                map[uint32]*objetoDalvik{}, almacen: nuevoAlmacenPreferencias(),
 		tiposVista: map[uint32]string{}, marcas: map[uint32]bool{}, pistas: map[uint32]string{},
 		recursos:        map[*objetoDalvik]uint32{},
 		marcasConocidas: map[uint32]bool{}, gruposRadio: map[uint32][]uint32{},
@@ -2424,6 +2441,43 @@ func (m *maquinaDalvik) avisaConCategoria(categoria, codigo, origen, formato str
 	m.diagnosticosClave[clave] = true
 }
 
+func bibliotecaDeCargaNativa(funcion, solicitada string) string {
+	if solicitada == "" || solicitada == "null" {
+		return ""
+	}
+	if funcion == "loadLibrary" {
+		return "lib" + solicitada + ".so"
+	}
+	if funcion == "load" {
+		if i := strings.LastIndexByte(solicitada, '/'); i >= 0 {
+			solicitada = solicitada[i+1:]
+		}
+		if strings.HasSuffix(solicitada, ".so") {
+			return solicitada
+		}
+	}
+	return ""
+}
+
+func (m *maquinaDalvik) registraIntentoCargaNativa(funcion, solicitada string) {
+	intento := intentoCargaNativa{
+		Funcion: funcion, Solicitada: solicitada,
+		Biblioteca: bibliotecaDeCargaNativa(funcion, solicitada),
+		Metodo:     m.metodoActual, Estado: "no_cargada",
+	}
+	if m.actividad != nil {
+		intento.Actividad = claseCorta(m.actividad.clase)
+	}
+	if m.intentosNativosVistos == nil {
+		m.intentosNativosVistos = map[intentoCargaNativa]bool{}
+	}
+	if m.intentosNativosVistos[intento] || len(m.intentosNativos) >= avisosMaximos {
+		return
+	}
+	m.intentosNativos = append(m.intentosNativos, intento)
+	m.intentosNativosVistos[intento] = true
+}
+
 // claveAviso guarda el formato y hasta tres argumentos comparables sin convertirlos en texto. Es
 // una clave de aceleración, no la verdad: dos formatos que producen el mismo texto siguen pasando
 // por `m.vistos`, que es el registro que decide si el aviso se publica. Solo entran los tipos
@@ -2877,6 +2931,7 @@ func ejecutaOnCreateConEventosConRom(dxs []*dexFile, tabla *tablaRecursos, activ
 			res.Avisos = m.avisos
 			res.Cortes = append(res.Cortes, m.cortes...)
 			res.Diagnosticos = append(res.Diagnosticos, m.diagnosticos...)
+			res.IntentosNativos = append(res.IntentosNativos, m.intentosNativos...)
 			res.Marcas = m.marcasDeVista()
 			res.Pistas = m.pistasDeVista()
 			res.Recursos = m.recursosDeVista()
@@ -3131,6 +3186,7 @@ func ejecutaOnCreateConEventosConRom(dxs []*dexFile, tabla *tablaRecursos, activ
 	res.Pistas = m.pistasDeVista()
 	res.Recursos = m.recursosDeVista()
 	diagnosticosVistos := map[diagnosticoEjecucion]bool{}
+	intentosNativosVistos := map[intentoCargaNativa]bool{}
 	for _, x := range todas {
 		res.Pasos += x.pasos
 		res.Interacciones += x.interaccion
@@ -3146,6 +3202,12 @@ func ejecutaOnCreateConEventosConRom(dxs []*dexFile, tabla *tablaRecursos, activ
 			if !diagnosticosVistos[diagnostico] {
 				diagnosticosVistos[diagnostico] = true
 				res.Diagnosticos = append(res.Diagnosticos, diagnostico)
+			}
+		}
+		for _, intento := range x.intentosNativos {
+			if !intentosNativosVistos[intento] {
+				intentosNativosVistos[intento] = true
+				res.IntentosNativos = append(res.IntentosNativos, intento)
 			}
 		}
 		for _, p := range x.peticionesRed {
@@ -12017,6 +12079,14 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 		// no se abre un fichero .so y no se ejecuta código nativo; solo se registra el aviso. Los
 		// métodos nativos de esa biblioteca caen después en el aviso genérico, que es honesto.
 		if len(vals) == 1 && es("Ljava/lang/System;") && stubsFrameworkActivos {
+			if proto == "(Ljava/lang/String;)V" {
+				if _, cadenaDirecta := vals[0].(string); cadenaDirecta {
+					m.registraIntentoCargaNativa(nombre, textoDe(vals[0]))
+				} else if cadena, ok := vals[0].(*objetoDalvik); ok && cadena != nil &&
+					cadena.clase == "Ljava/lang/String;" {
+					m.registraIntentoCargaNativa(nombre, textoDe(vals[0]))
+				}
+			}
 			m.avisaInerte("nativo-inerte", nombreInerte(candidatos, nil, nombre))
 			return nil, true, nil
 		}

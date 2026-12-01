@@ -154,6 +154,7 @@ func TestLaSesionPublicaCortesYDiagnosticosDeLaMaquinaActiva(t *testing.T) {
 	s.m.metodoActual = "com.hola.contador.MainActivity.onCreate()V"
 	s.m.avisaConCategoria("api-no-soportada", "stub-no-encontrado", "android.widget.Toast.show()V",
 		"API sin stub: android.widget.Toast.show()V")
+	s.m.registraIntentoCargaNativa("loadLibrary", "motor")
 	s.m.agregaCorte(corteEjecucion{Tipo: "limite_pantallas", Actividad: "com.hola.contador.MainActivity",
 		Destino: "com.hola.contador.MainActivity", Ejecutados: pantallasMaximas, Limite: pantallasMaximas,
 		Detalle: "startActivity a MainActivity no se abrió: el tope de 1024 pantallas"})
@@ -168,9 +169,30 @@ func TestLaSesionPublicaCortesYDiagnosticosDeLaMaquinaActiva(t *testing.T) {
 		t.Fatalf("leer el resultado de sesión: %v", err)
 	}
 	if len(res.Cortes) != 1 || res.Cortes[0].Tipo != "limite_pantallas" ||
-		len(res.Diagnosticos) != 1 || res.Diagnosticos[0].Metodo != s.m.metodoActual {
-		t.Errorf("la sesión perdió los metadatos estructurados: cortes=%+v diagnósticos=%+v",
-			res.Cortes, res.Diagnosticos)
+		len(res.Diagnosticos) != 1 || res.Diagnosticos[0].Metodo != s.m.metodoActual ||
+		len(res.IntentosNativos) != 1 || res.IntentosNativos[0].Biblioteca != "libmotor.so" {
+		t.Errorf("la sesión perdió los metadatos estructurados: cortes=%+v diagnósticos=%+v intentos=%+v",
+			res.Cortes, res.Diagnosticos, res.IntentosNativos)
+	}
+}
+
+func TestLaSesionConservaIntentosNativosDeActividadCerrada(t *testing.T) {
+	s := sesionDelContador(t)
+	cubierta := nuevaMaquina(s.m.prog, s.m.tabla)
+	cubierta.actividad = objDe("Lcom/hola/contador/SegundaActivity;")
+	cubierta.metodoActual = "com.hola.contador.SegundaActivity.onCreate()V"
+	cubierta.registraIntentoCargaNativa("loadLibrary", "motor")
+	s.pila = append(s.pila, cubierta)
+	s.actualizaRes()
+	if len(s.res.IntentosNativos) != 1 ||
+		s.res.IntentosNativos[0].Actividad != "com.hola.contador.SegundaActivity" {
+		t.Fatalf("la sesión no publicó el intento de la actividad cubierta: %+v", s.res.IntentosNativos)
+	}
+	// La actividad termina y sale de la pila. El registro de la sesión debe conservar la llamada.
+	s.pila = nil
+	s.actualizaRes()
+	if len(s.res.IntentosNativos) != 1 || s.res.IntentosNativos[0].Biblioteca != "libmotor.so" {
+		t.Errorf("cerrar la actividad borró el intento JNI: %+v", s.res.IntentosNativos)
 	}
 }
 

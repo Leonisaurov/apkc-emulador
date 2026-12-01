@@ -205,6 +205,7 @@ func TestElEstadoConservaCortesYDiagnosticosTipados(t *testing.T) {
 	m.metodoActual = "com.hola.contador.MainActivity.onCreate()V"
 	m.avisaConCategoria("api-no-soportada", "stub-no-encontrado", "android.widget.Toast.show()V",
 		"API sin stub: android.widget.Toast.show()V")
+	m.registraIntentoCargaNativa("loadLibrary", "motor")
 	m.cortes = []corteEjecucion{{Tipo: "limite_pasos", Actividad: "com.hola.contador.MainActivity",
 		Metodo: "MainActivity.bucle()V", Ejecutados: pasosMaximos, Limite: pasosMaximos,
 		Detalle: "se alcanzó el límite de pasos"}}
@@ -216,21 +217,27 @@ func TestElEstadoConservaCortesYDiagnosticosTipados(t *testing.T) {
 		t.Fatalf("el estado no se serializa: %v", err)
 	}
 	if !strings.Contains(string(serializado), `"cortes":[`) ||
-		!strings.Contains(string(serializado), `"diagnosticos":[`) {
+		!strings.Contains(string(serializado), `"diagnosticos":[`) ||
+		!strings.Contains(string(serializado), `"intentos_nativos":[`) {
 		t.Fatalf("el estado omitió los datos estructurados: %s", serializado)
 	}
 	restaurada, err := restauraEstado(estado)
 	if err != nil {
 		t.Fatalf("el estado no se restaura: %v", err)
 	}
-	if len(restaurada.cortes) != 1 || !restaurada.cortada || len(restaurada.diagnosticos) != 1 {
-		t.Fatalf("la restauración perdió los campos: cortes=%+v cortada=%v diagnósticos=%+v",
-			restaurada.cortes, restaurada.cortada, restaurada.diagnosticos)
+	if len(restaurada.cortes) != 1 || !restaurada.cortada || len(restaurada.diagnosticos) != 1 ||
+		len(restaurada.intentosNativos) != 1 {
+		t.Fatalf("la restauración perdió los campos: cortes=%+v cortada=%v diagnósticos=%+v intentos=%+v",
+			restaurada.cortes, restaurada.cortada, restaurada.diagnosticos, restaurada.intentosNativos)
 	}
 	restaurada.metodoActual = "com.hola.contador.MainActivity.onCreate()V"
 	restaurada.avisaConCategoria("api-no-soportada", "stub-no-encontrado", "android.widget.Toast.show()V",
 		"API sin stub: android.widget.Toast.show()V")
 	if len(restaurada.diagnosticos) != 1 {
 		t.Errorf("rehidratar el contexto duplicó el diagnóstico: %+v", restaurada.diagnosticos)
+	}
+	restaurada.registraIntentoCargaNativa("loadLibrary", "motor")
+	if len(restaurada.intentosNativos) != 1 {
+		t.Errorf("rehidratar duplicó el intento nativo: %+v", restaurada.intentosNativos)
 	}
 }

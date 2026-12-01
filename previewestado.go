@@ -233,6 +233,7 @@ type maquinaEstado struct {
 	Avisos           []string                        `json:"avisos"`
 	Cortes           []corteEjecucion                `json:"cortes,omitempty"`
 	Diagnosticos     []diagnosticoEjecucion          `json:"diagnosticos,omitempty"`
+	IntentosNativos  []intentoCargaNativa            `json:"intentos_nativos,omitempty"`
 	Vistos           map[string]bool                 `json:"vistos"`
 	Capturas         []capturaTexto                  `json:"capturas"`
 	Consola          []lineaConsola                  `json:"consola"`
@@ -579,9 +580,10 @@ func capturaMaquina(m *maquinaDalvik, to *tablaObjetos) maquinaEstado {
 		Pasos: m.pasos, Avisos: copiaStrings(m.avisos),
 		Cortes:       append([]corteEjecucion(nil), m.cortes...),
 		Diagnosticos: append([]diagnosticoEjecucion(nil), m.diagnosticos...), Vistos: copiaBool(m.vistos),
-		Capturas:    append([]capturaTexto(nil), m.capturas...),
-		Consola:     append([]lineaConsola(nil), m.consola...),
-		Interaccion: m.interaccion, Profundidad: m.profundidad,
+		IntentosNativos: append([]intentoCargaNativa(nil), m.intentosNativos...),
+		Capturas:        append([]capturaTexto(nil), m.capturas...),
+		Consola:         append([]lineaConsola(nil), m.consola...),
+		Interaccion:     m.interaccion, Profundidad: m.profundidad,
 		Actividad: idObjeto(m.actividad, to), Vistas: map[uint32]int{},
 		TextosDeLayout: copiaTextos(m.textosDeLayout), TiposVista: copiaTextos(m.tiposVista),
 		Marcas: copiaMarcas(m.marcas), Pistas: copiaTextos(m.pistas),
@@ -866,6 +868,11 @@ func rellenaMaquina(m *maquinaDalvik, me maquinaEstado, objs []*objetoDalvik, ar
 			Categoria: diagnostico.Categoria, Codigo: diagnostico.Codigo, Origen: diagnostico.Origen,
 			Actividad: diagnostico.Actividad, Metodo: diagnostico.Metodo,
 		}] = true
+	}
+	m.intentosNativos = append([]intentoCargaNativa(nil), me.IntentosNativos...)
+	m.intentosNativosVistos = map[intentoCargaNativa]bool{}
+	for _, intento := range m.intentosNativos {
+		m.intentosNativosVistos[intento] = true
 	}
 	m.vistos = mapaBool(me.Vistos)
 	m.capturas = append([]capturaTexto(nil), me.Capturas...)
