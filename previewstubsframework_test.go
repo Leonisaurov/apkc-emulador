@@ -2845,6 +2845,27 @@ func cadenaGetLifecycle(receptor any) (*maquinaDalvik, any, error) {
 	return m, lifecycle, err
 }
 
+func TestInvocaPublicaElOwnerDeLaAPIEnElDiagnostico(t *testing.T) {
+	actividad := objDe("Lorg/schabi/newpipe/MainActivity;")
+	actividad.campos["Landroidx/core/app/ComponentActivity;.mLifecycleRegistry"] =
+		objDe("Landroidx/lifecycle/LifecycleRegistry;")
+	m, _, err := cadenaGetLifecycle(actividad)
+	if err != nil {
+		t.Fatalf("la cadena getLifecycle/addObserver falló: %v", err)
+	}
+	const esperado = "androidx.lifecycle.LifecycleOwner.getLifecycle()Landroidx/lifecycle/Lifecycle;"
+	for _, diagnostico := range m.diagnosticos {
+		if diagnostico.Codigo == "lifecycle-del-dex" {
+			if diagnostico.Origen != esperado {
+				t.Fatalf("el diagnóstico atribuye el stub a %q; el method_id declara %q",
+					diagnostico.Origen, esperado)
+			}
+			return
+		}
+	}
+	t.Fatalf("la llamada a getLifecycle no publicó diagnóstico: %+v", m.diagnosticos)
+}
+
 // TestGetLifecycleDevuelveElRegistryDelDex comprueba que el stub entrega la MISMA referencia que el
 // dex guardó en el campo de la actividad: no se fabrica un LifecycleRegistry ni un observador.
 func TestGetLifecycleDevuelveElRegistryDelDex(t *testing.T) {

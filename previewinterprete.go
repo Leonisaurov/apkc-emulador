@@ -1064,6 +1064,9 @@ type maquinaDalvik struct {
 	intentosNativosVistos map[intentoCargaNativa]bool
 	// metodoActual es el cuerpo Dalvik activo, para dar contexto a avisos tipados.
 	metodoActual string
+	// origenAPIActual es el owner simbólico del method_id en invoca. La jerarquía del receptor
+	// sirve para elegir un stub, pero no debe reemplazar el origen declarado de la llamada.
+	origenAPIActual string
 	// pasosBase es el valor de `pasos` al arrancar la tarea en curso: el límite de pasos se mide
 	// desde ahí, así que cada tarea de la cola tiene su propio presupuesto
 	pasosBase int
@@ -2446,17 +2449,25 @@ func (m *maquinaDalvik) avisaConCategoria(categoria, codigo, origen, formato str
 	m.diagnosticosClave[clave] = true
 }
 
-func origenMetodoApi(candidatos []string, nombre, proto string) string {
+func origenMetodoEn(clase, nombre, proto string) string {
 	origen := nombre + proto
-	if len(candidatos) > 0 && candidatos[0] != "" {
-		origen = claseCorta(candidatos[0]) + "." + origen
+	if clase != "" {
+		origen = claseCorta(clase) + "." + origen
 	}
 	return origen
 }
 
+func (m *maquinaDalvik) origenMetodoApi(candidatos []string, nombre, proto string) string {
+	clase := m.origenAPIActual
+	if clase == "" && len(candidatos) > 0 {
+		clase = candidatos[0]
+	}
+	return origenMetodoEn(clase, nombre, proto)
+}
+
 func (m *maquinaDalvik) avisaAproximacionApi(candidatos []string, nombre, proto, codigo, formato string,
 	args ...any) {
-	m.avisaConCategoria("api-aproximada", codigo, origenMetodoApi(candidatos, nombre, proto), formato, args...)
+	m.avisaConCategoria("api-aproximada", codigo, m.origenMetodoApi(candidatos, nombre, proto), formato, args...)
 }
 
 func bibliotecaDeCargaNativa(funcion, solicitada string) string {
@@ -6610,6 +6621,9 @@ func (m *maquinaDalvik) invoca(op byte, d *dexFile, idx uint32, palabras []int, 
 		return nil, fmt.Errorf("invoke con el método %d fuera de method_ids", idx)
 	}
 	ref := d.methods[idx]
+	origenAnterior := m.origenAPIActual
+	m.origenAPIActual = ref.owner
+	defer func() { m.origenAPIActual = origenAnterior }()
 	proto := descDeProto(ref.proto)
 	// `nombre` se reescribe con la tabla `parchesInvocacion` una vez resuelto el receptor,
 	// justo antes de la búsqueda de stubs; hasta ahí el despacho sigue usando `ref.name`.
@@ -7192,7 +7206,7 @@ func (m *maquinaDalvik) stubSinCuerpo(clase string, met *metodoDalvik, args []an
 // nombre y el motivo, y el cero hace que la app se pare donde el valor nulo la pare, en vez de
 // seguir con un dato inventado.
 func (m *maquinaDalvik) rechaza(candidatos []string, nombre, proto, motivo, retorno string) (any, bool, error) {
-	origen := origenMetodoApi(candidatos, nombre, proto)
+	origen := m.origenMetodoApi(candidatos, nombre, proto)
 	if retorno != "" {
 		m.avisaConCategoria("api-rechazada", "fuera-del-subconjunto", origen,
 			"%s%s: %s; se devuelve el cero de %s", nombre, proto, motivo, retorno)
@@ -7263,26 +7277,26 @@ func (m *maquinaDalvik) instanciaProveedorServicio(interfaz, nombre string) (any
 		clase = m.prog.clases[descriptor]
 	}
 	if clase == nil {
-		m.avisaConCategoria("api-aproximada", "service-loader-solo-nombre", origenMetodoApi([]string{descriptor}, "<init>", "()V"),
+		m.avisaConCategoria("api-aproximada", "service-loader-solo-nombre", origenMetodoEn(descriptor, "<init>", "()V"),
 			"ServiceLoader: %s declara %s en META-INF/services, pero la clase no está en el dex; se conserva el nombre (aproximación)",
 			interfaz, nombre)
 		return cadenaObjeto(nombre), nil
 	}
 	if !implementaInterfazDex(m.prog, descriptor, "L"+strings.ReplaceAll(interfaz, ".", "/")+";") {
-		m.avisaConCategoria("api-aproximada", "service-loader-solo-nombre", origenMetodoApi([]string{descriptor}, "<init>", "()V"),
+		m.avisaConCategoria("api-aproximada", "service-loader-solo-nombre", origenMetodoEn(descriptor, "<init>", "()V"),
 			"ServiceLoader: %s declara %s, pero el dex no confirma que implemente la interfaz; se conserva el nombre (aproximación)",
 			interfaz, nombre)
 		return cadenaObjeto(nombre), nil
 	}
 	if clase.acceso&0x0001 == 0 || clase.acceso&(0x0200|0x0400) != 0 {
-		m.avisaConCategoria("api-aproximada", "service-loader-solo-nombre", origenMetodoApi([]string{descriptor}, "<init>", "()V"),
+		m.avisaConCategoria("api-aproximada", "service-loader-solo-nombre", origenMetodoEn(descriptor, "<init>", "()V"),
 			"ServiceLoader: %s declara %s, pero la clase no es pública e instanciable; se conserva el nombre (aproximación)",
 			interfaz, nombre)
 		return cadenaObjeto(nombre), nil
 	}
 	constructor := clase.metodos["<init>()V"]
 	if constructor == nil || constructor.item == nil || constructor.acceso&0x0001 == 0 {
-		m.avisaConCategoria("api-aproximada", "service-loader-solo-nombre", origenMetodoApi([]string{descriptor}, "<init>", "()V"),
+		m.avisaConCategoria("api-aproximada", "service-loader-solo-nombre", origenMetodoEn(descriptor, "<init>", "()V"),
 			"ServiceLoader: %s declara %s, pero no hay constructor público ()V ejecutable en el dex; se conserva el nombre (aproximación)",
 			interfaz, nombre)
 		return cadenaObjeto(nombre), nil
