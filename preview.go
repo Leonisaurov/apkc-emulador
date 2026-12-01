@@ -3894,10 +3894,10 @@ func cargaImagenes(n *nodoVista, zr *zip.Reader, tabla *tablaRecursos) {
 			}
 		}
 	}
-	// un `android:background="@drawable/x"` XML: `<shape>` con `<solid android:color>` se publica
-	// como el color de relleno. Es lo que el preview puede dibujar de un drawable XML; un
-	// `<vector>`, un `<selector>` o un `<layer-list>` no se interpretan y el fondo se queda vacío,
-	// sin inventarlo.
+	// un `android:background="@drawable/x"` XML: `<shape>` con `<solid android:color>` y un
+	// `<selector>` cuyo item sin atributos `state_*` contiene ese shape se publican como color de
+	// relleno. Un `<vector>`, un selector sin item compatible o un `<layer-list>` quedan vacíos:
+	// el preview no inventa un color para estados o capas que no resuelve.
 	if n.fondoRef != 0 && n.Fondo == "" {
 		n.Fondo = fondoDeDrawableXML(zr, tabla, n.fondoRef)
 	}
@@ -4022,10 +4022,10 @@ func imagenDeRecurso(zr *zip.Reader, tabla *tablaRecursos, id uint32) (*imagenVi
 }
 
 // fondoDeDrawableXML resuelve el relleno de un `android:background="@drawable/x"` cuando el recurso
-// es un XML compilado: un `<shape>` en la raíz con un `<solid android:color>`. Es la parte de un
-// drawable XML que el modelo puede enseñar de verdad; un `<vector>`, un `<selector>` o un
-// `<layer-list>` no se interpretan aquí y devuelven vacío, para no pintar un color que el fichero
-// no declara como fondo único (en un layer-list el primer `<solid>` puede ser una capa de sombra).
+// es un XML compilado: un `<shape>` con `<solid android:color>` en la raíz o dentro del item de un
+// `<selector>` sin atributos `state_*`. El selector declara explícitamente qué color queda cuando no
+// hay un estado que coincida. No se interpretan vectores, capas ni selectores cuyo item por defecto
+// no sea un shape con solid: en particular, no se elige un color de estado para fingir un fondo único.
 func fondoDeDrawableXML(zr *zip.Reader, tabla *tablaRecursos, id uint32) string {
 	if tabla == nil {
 		return ""
@@ -4054,9 +4054,43 @@ func fondoDeDrawableXML(zr *zip.Reader, tabla *tablaRecursos, id uint32) string 
 	}
 	ctx := &contextoVista{axml: axml, tabla: tabla}
 	arbol, err := ctx.arbol()
-	if err != nil || arbol == nil || arbol.nombre != "shape" {
+	if err != nil || arbol == nil {
 		return ""
 	}
+	if arbol.nombre == "selector" {
+		for _, item := range arbol.hijos {
+			if item.nombre != "item" || itemSelectorTieneEstado(item) {
+				continue
+			}
+			// StateListDrawable usa el primer item que coincide. Un item sin estados es el
+			// fallback; si no declara un shape conocido, no se busca otro fallback posterior.
+			for _, dibujo := range item.hijos {
+				if dibujo.nombre == "shape" {
+					return colorDeShapeXML(dibujo, ctx)
+				}
+			}
+			return ""
+		}
+		return ""
+	}
+	if arbol.nombre != "shape" {
+		return ""
+	}
+	return colorDeShapeXML(arbol, ctx)
+}
+
+// itemSelectorTieneEstado excluye cualquier item condicionado: este modelo no representa
+// pressed/selected/focused y solo puede pintar el fallback incondicional del selector.
+func itemSelectorTieneEstado(item *elementoLeido) bool {
+	for _, a := range item.attrs {
+		if a.ns == uriDeRecursos && strings.HasPrefix(a.nombre, "state_") {
+			return true
+		}
+	}
+	return false
+}
+
+func colorDeShapeXML(arbol *elementoLeido, ctx *contextoVista) string {
 	var andar func(*elementoLeido) string
 	andar = func(e *elementoLeido) string {
 		if e.nombre == "solid" {

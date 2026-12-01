@@ -818,6 +818,67 @@ func apkConDrawableDePrueba(t *testing.T, nombre string, datos []byte) []byte {
 	})
 }
 
+// apkConSelectorFondoDePrueba conecta un selector XML al fondo del TextView y deja un item
+// pressed antes del fallback, para verificar que el preview no confunde estados con el default.
+func apkConSelectorFondoDePrueba(t *testing.T, conDefault bool) []byte {
+	t.Helper()
+	shape := func(color uint32) *elementoEscribir {
+		return &elementoEscribir{nombre: "shape", hijos: []*elementoEscribir{{
+			nombre: "solid",
+			attrs: []atributoEscribir{{ns: "android", nombre: "color", id: 0x010101a5,
+				tipo: tipoColor, datos: color}},
+		}}}
+	}
+	hijos := []*elementoEscribir{{
+		nombre: "item",
+		attrs: []atributoEscribir{{ns: "android", nombre: "state_pressed", id: 0x010100a7,
+			tipo: tipoBooleano, datos: 1}},
+		hijos: []*elementoEscribir{shape(0xffff0000)},
+	}}
+	if conDefault {
+		hijos = append(hijos, &elementoEscribir{nombre: "item", hijos: []*elementoEscribir{shape(0xff00ff00)}})
+	}
+	selector := documentoAXML{
+		ns:   []declaracionNS{{prefijo: "android", uri: uriAndroid, linea: 2}},
+		utf8: true,
+		raiz: &elementoEscribir{nombre: "selector", hijos: hijos},
+	}
+	return apkConDrawableFondoXMLDePrueba(t, selector)
+}
+
+func apkConDrawableFondoXMLDePrueba(t *testing.T, fondo documentoAXML) []byte {
+	t.Helper()
+	manifiesto, err := escribeAXML(manifiestoDelStudio())
+	if err != nil {
+		t.Fatalf("el manifiesto: %v", err)
+	}
+	layout := layoutVisual()
+	layout.raiz.hijos[1].attrs = append(layout.raiz.hijos[1].attrs,
+		atributoEscribir{ns: "android", nombre: "background", id: idVistaBackground,
+			tipo: tipoReferencia, datos: 0x7f020000})
+	layoutBytes, err := escribeAXML(layout)
+	if err != nil {
+		t.Fatalf("el layout con background XML: %v", err)
+	}
+	drawable, err := escribeAXML(fondo)
+	if err != nil {
+		t.Fatalf("el drawable XML: %v", err)
+	}
+	tabla := tablaVisual()
+	tabla.global = append([]string(nil), tabla.global...)
+	tabla.global[1] = "res/drawable/fondo.xml"
+	arsc, err := escribeTablaRecursos(tabla)
+	if err != nil {
+		t.Fatalf("la tabla del drawable XML: %v", err)
+	}
+	return zipDeEntradas(t, map[string][]byte{
+		"AndroidManifest.xml":    manifiesto,
+		"resources.arsc":         arsc,
+		"res/layout/main.xml":    layoutBytes,
+		"res/drawable/fondo.xml": drawable,
+	})
+}
+
 // imagenDelJSONDePrueba pasa el apk por el preview y devuelve el nodo `imagen` del ImageView del
 // layout de la fidelidad visual. Es el JSON que consume la pestaña, no el struct de Go.
 func imagenDelJSONDePrueba(t *testing.T, apk []byte) (map[string]any, bool) {
@@ -971,4 +1032,59 @@ func TestElPreviewDecodificaJPEGYWebP(t *testing.T) {
 			colorCercano(t, "esquina inferior derecha", pixeles[len(pixeles)-1].(string), [4]uint32{0xff, 0xff, 0xff, 0xff}, caso.tolerancia)
 		})
 	}
+}
+
+func TestPreviewPublicaShapePredeterminadoDeSelectorXML(t *testing.T) {
+	for _, caso := range []struct {
+		name       string
+		conDefault bool
+		expected   string
+	}{
+		{name: "publica item default", conDefault: true, expected: "#00ff00"},
+		{name: "no elige item pressed si falta default", conDefault: false, expected: ""},
+	} {
+		t.Run(caso.name, func(t *testing.T) {
+			modelo, err := modeloVistaDeAPK(apkConSelectorFondoDePrueba(t, caso.conDefault), "")
+			if err != nil {
+				t.Fatalf("el apk del selector no se dejó leer: %v", err)
+			}
+			if len(modelo.Raiz.Hijos) < 2 || modelo.Raiz.Hijos[1].Fondo != caso.expected {
+				t.Fatalf("el fondo del TextView es %q; se esperaba %q", modelo.Raiz.Hijos[1].Fondo, caso.expected)
+			}
+			jsonModelo, err := json.Marshal(modelo)
+			if err != nil {
+				t.Fatalf("el modelo no se serializó: %v", err)
+			}
+			var salida map[string]any
+			if err := json.Unmarshal(jsonModelo, &salida); err != nil {
+				t.Fatalf("el JSON no se releyó: %v", err)
+			}
+			raiz := salida["raiz"].(map[string]any)
+			hijos := raiz["hijos"].([]any)
+			fondo, publicado := hijos[1].(map[string]any)["fondo"]
+			if caso.expected == "" && publicado {
+				t.Errorf("el JSON publica fondo=%v sin item default compatible", fondo)
+			} else if caso.expected != "" && fondo != caso.expected {
+				t.Errorf("el JSON publica fondo=%v; se esperaba %q", fondo, caso.expected)
+			}
+		})
+	}
+	t.Run("conserva shape en la raíz", func(t *testing.T) {
+		documento := documentoAXML{
+			ns:   []declaracionNS{{prefijo: "android", uri: uriAndroid, linea: 2}},
+			utf8: true,
+			raiz: &elementoEscribir{nombre: "shape", hijos: []*elementoEscribir{{
+				nombre: "solid",
+				attrs: []atributoEscribir{{ns: "android", nombre: "color", id: 0x010101a5,
+					tipo: tipoColor, datos: 0xff123456}},
+			}}},
+		}
+		modelo, err := modeloVistaDeAPK(apkConDrawableFondoXMLDePrueba(t, documento), "")
+		if err != nil {
+			t.Fatalf("el apk del shape raíz no se dejó leer: %v", err)
+		}
+		if fondo := modelo.Raiz.Hijos[1].Fondo; fondo != "#123456" {
+			t.Errorf("el fondo del shape raíz es %q y se esperaba #123456", fondo)
+		}
+	})
 }
