@@ -12,6 +12,7 @@ package main
 import (
 	"archive/zip"
 	"bytes"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -4818,42 +4819,91 @@ func TestGetParentFileDevuelveElPadreSembrado(t *testing.T) {
 	esperaCadenaDeStub(t, absoluto, "/a/b")
 }
 
-// TestInventarioNativoSinAbrirContenido falsifica que el inventario sale del directorio central:
-// dos ABI, un fichero que no es .so y un .so con el contenido roto a propósito. Si el modelo abriera
-// aunque fuera un solo .so, la lectura del contenido roto le devolvería un error de CRC.
-func TestInventarioNativoSinAbrirContenido(t *testing.T) {
+// TestInventarioNativoInspeccionaCabecerasSinLeerCuerpo distingue un header ELF coincidente,
+// mismatch, entrada malformada y ABI desconocida. La primera entrada tiene el CRC roto solo después
+// de los 64 bytes ELF: el inventario debe publicar el header sin leer el cuerpo hasta EOF.
+func TestInventarioNativoInspeccionaCabecerasSinLeerCuerpo(t *testing.T) {
 	const (
-		corrupto = "lib/arm64-v8a/libcorrupto.so"
-		otro     = "lib/x86/libotro.so"
-		payload  = "CONTENIDO-CORRUPTO-DEL-SO-0001"
+		arm64           = "lib/arm64-v8a/libarm64.so"
+		x86             = "lib/x86/libx86.so"
+		classMismatch   = "lib/arm64-v8a/libclase.so"
+		endianMismatch  = "lib/arm64-v8a/libendian.so"
+		machineMismatch = "lib/arm64-v8a/libmaquina.so"
+		tipoMismatch    = "lib/arm64-v8a/libtipo.so"
+		malformada      = "lib/x86_64/libmalformada.so"
+		truncada        = "lib/x86_64/libtruncada.so"
+		abiDesconocida  = "lib/mips/libdesconocida.so"
+		cola            = "CUERPO-QUE-NO-SE-DEBE-LEER-EN-SU-TOTALIDAD"
 	)
+	cabecera := func(clase, orden byte, tipo, maquina uint16) []byte {
+		tamano := 52
+		if clase == 2 {
+			tamano = 64
+		}
+		b := make([]byte, tamano)
+		copy(b[:4], []byte{0x7f, 'E', 'L', 'F'})
+		b[4], b[5], b[6] = clase, orden, 1
+		var byteOrder binary.ByteOrder = binary.LittleEndian
+		if orden == 2 {
+			byteOrder = binary.BigEndian
+		}
+		byteOrder.PutUint16(b[16:18], tipo)
+		byteOrder.PutUint16(b[18:20], maquina)
+		byteOrder.PutUint32(b[20:24], 1)
+		if clase == 1 {
+			byteOrder.PutUint16(b[40:42], uint16(tamano))
+		} else {
+			byteOrder.PutUint16(b[52:54], uint16(tamano))
+		}
+		return b
+	}
+	arm64Valido := append(cabecera(2, 1, 3, 183), []byte(cola)...)
+	x86Valido := cabecera(1, 1, 3, 3)
+	elfClase32 := cabecera(1, 1, 3, 183)
+	elfBigEndian := cabecera(2, 2, 3, 183)
+	elfMaquinaDistinta := cabecera(2, 1, 3, 62)
+	elfTipoDistinto := cabecera(2, 1, 2, 183)
+	elfRoto := cabecera(2, 1, 3, 62)
+	elfRoto[0] = 0
+	elfTruncado := []byte{0x7f, 'E', 'L', 'F', 2, 1, 1, 0}
+
 	buf := new(bytes.Buffer)
 	zw := zip.NewWriter(buf)
-	entradas := []struct{ nombre, contenido string }{
-		{corrupto, payload},
-		{otro, "otro"},
-		{"lib/arm64-v8a/nota.txt", "texto"},
-		{"lib/arm64-v8a/sub/libprofundo.so", "profundo"},
-		{"lib/sinabi.so", "sinabi"},
+	entradas := []struct {
+		nombre    string
+		contenido []byte
+	}{
+		{arm64, arm64Valido},
+		{x86, x86Valido},
+		{classMismatch, elfClase32},
+		{endianMismatch, elfBigEndian},
+		{machineMismatch, elfMaquinaDistinta},
+		{tipoMismatch, elfTipoDistinto},
+		{malformada, elfRoto},
+		{truncada, elfTruncado},
+		{abiDesconocida, cabecera(2, 1, 3, 183)},
+		{"lib/arm64-v8a/nota.txt", []byte("texto")},
+		{"lib/arm64-v8a/sub/libprofundo.so", []byte("profundo")},
+		{"lib/sinabi.so", []byte("sinabi")},
 	}
 	for _, e := range entradas {
 		w, err := zw.CreateHeader(&zip.FileHeader{Name: e.nombre, Method: zip.Store})
 		if err != nil {
 			t.Fatalf("crear %q: %v", e.nombre, err)
 		}
-		if _, err := io.WriteString(w, e.contenido); err != nil {
+		if _, err := w.Write(e.contenido); err != nil {
 			t.Fatalf("escribir %q: %v", e.nombre, err)
 		}
 	}
 	if err := zw.Close(); err != nil {
 		t.Fatalf("cerrar el zip: %v", err)
 	}
-	// Romper un byte del contenido, sin tocar los metadatos del directorio central: el zip sigue
-	// diciendo cuánto mide el fichero, pero leerlo hasta el final da error de checksum.
+	// Romper el cuerpo tras el header ELF sin tocar el directorio central. Abrir el archivo y leerlo
+	// hasta EOF detecta el CRC; inspeccionar solo su cabecera debe continuar funcionando.
 	datos := append([]byte(nil), buf.Bytes()...)
-	i := bytes.Index(datos, []byte(payload))
+	i := bytes.Index(datos, []byte(cola))
 	if i < 0 {
-		t.Fatal("no se encontró el contenido del .so dentro del zip sintético")
+		t.Fatal("no se encontró la cola del .so dentro del zip sintético")
 	}
 	datos[i] ^= 0xff
 
@@ -4863,40 +4913,65 @@ func TestInventarioNativoSinAbrirContenido(t *testing.T) {
 	}
 	var roto *zip.File
 	for _, f := range zr.File {
-		if f.Name == corrupto {
+		if f.Name == arm64 {
 			roto = f
 		}
 	}
 	if roto == nil {
-		t.Fatal("falta la entrada .so corrupta en el directorio central")
+		t.Fatal("falta la entrada ELF en el directorio central")
 	}
 	rc, err := roto.Open()
 	if err != nil {
-		t.Fatalf("abrir el .so corrupto: %v", err)
+		t.Fatalf("abrir el .so adversarial: %v", err)
 	}
 	if _, err := io.ReadAll(rc); err == nil {
-		t.Fatal("el contenido del .so corrupto se leyó sin error: la prueba no falsifica nada")
+		t.Fatal("el cuerpo corrupto del .so se leyó sin error: la prueba no falsifica nada")
 	}
 	rc.Close()
 
 	inventario := inventarioNativoDeLaAPK(zr)
 	esperado := []struct {
-		ruta   string
-		abi    string
-		tamano uint64
+		ruta      string
+		abi       string
+		tamano    uint64
+		estadoELF string
 	}{
-		{corrupto, "arm64-v8a", uint64(len(payload))},
-		{otro, "x86", uint64(len("otro"))},
+		{arm64, "arm64-v8a", uint64(len(arm64Valido)), "compatible"},
+		{x86, "x86", uint64(len(x86Valido)), "compatible"},
+		{classMismatch, "arm64-v8a", uint64(len(elfClase32)), "mismatch"},
+		{endianMismatch, "arm64-v8a", uint64(len(elfBigEndian)), "mismatch"},
+		{machineMismatch, "arm64-v8a", uint64(len(elfMaquinaDistinta)), "mismatch"},
+		{tipoMismatch, "arm64-v8a", uint64(len(elfTipoDistinto)), "mismatch"},
+		{malformada, "x86_64", uint64(len(elfRoto)), "malformada"},
+		{truncada, "x86_64", uint64(len(elfTruncado)), "malformada"},
+		{abiDesconocida, "mips", 64, "no_inspeccionada"},
 	}
 	if len(inventario) != len(esperado) {
 		t.Fatalf("el inventario tiene %d entradas, se esperaban %d: %+v", len(inventario), len(esperado), inventario)
 	}
 	for k, qui := range esperado {
 		tenido := inventario[k]
-		if tenido.Ruta != qui.ruta || tenido.Abi != qui.abi || tenido.Tamano != qui.tamano {
-			t.Errorf("entrada %d: se esperaba %s/%s/%d y se obtuvo %s/%s/%d",
-				k, qui.ruta, qui.abi, qui.tamano, tenido.Ruta, tenido.Abi, tenido.Tamano)
+		if tenido.Ruta != qui.ruta || tenido.Abi != qui.abi || tenido.Tamano != qui.tamano ||
+			tenido.Inspeccion.Estado != qui.estadoELF {
+			t.Errorf("entrada %d: se esperaba %s/%s/%d ELF=%s y se obtuvo %s/%s/%d ELF=%s (%+v)",
+				k, qui.ruta, qui.abi, qui.tamano, qui.estadoELF, tenido.Ruta, tenido.Abi,
+				tenido.Tamano, tenido.Inspeccion.Estado, tenido.Inspeccion)
 		}
+	}
+	if inventario[0].Inspeccion.Formato != "ELF64" || inventario[0].Inspeccion.Orden != "little" ||
+		inventario[0].Inspeccion.Maquina != 183 || inventario[0].Inspeccion.Tipo != 3 {
+		t.Errorf("la cabecera ELF64 arm64 se publicó incorrectamente: %+v", inventario[0].Inspeccion)
+	}
+	if inventario[2].Inspeccion.Formato != "ELF32" || inventario[2].Inspeccion.Maquina != 183 ||
+		!strings.Contains(inventario[2].Inspeccion.Motivo, "espera ELF64 little e_machine=183") ||
+		inventario[3].Inspeccion.Orden != "big" ||
+		inventario[4].Inspeccion.Maquina != 62 || inventario[5].Inspeccion.Tipo != 2 {
+		t.Errorf("un mismatch no publica la clase, endian, máquina y tipo medidos: %+v", inventario[2:6])
+	}
+	publicado, err := json.Marshal(modeloVista{Nativos: inventario})
+	if err != nil || !strings.Contains(string(publicado), `"elf":{"estado":"compatible"`) ||
+		!strings.Contains(string(publicado), `"maquina":183`) {
+		t.Errorf("el modelo no publica los datos acotados de ELF: %s (err=%v)", publicado, err)
 	}
 
 	// Sin entradas lib/ el campo no se publica: el modelo no añade un array vacío al JSON.
@@ -4916,12 +4991,12 @@ func TestInventarioNativoSinAbrirContenido(t *testing.T) {
 	if modelo.Nativos != nil {
 		t.Errorf("sin lib/ el modelo trae %+v y debería traer nil", modelo.Nativos)
 	}
-	publicado, err := json.Marshal(modelo)
+	jsonSinNativos, err := json.Marshal(modelo)
 	if err != nil {
 		t.Fatalf("marshalar el modelo sin lib/: %v", err)
 	}
-	if strings.Contains(string(publicado), "nativos") {
-		t.Errorf("sin lib/ el JSON publica el campo nativos: %s", publicado)
+	if strings.Contains(string(jsonSinNativos), "nativos") {
+		t.Errorf("sin lib/ el JSON publica el campo nativos: %s", jsonSinNativos)
 	}
 }
 
@@ -4929,8 +5004,8 @@ func TestInventarioNativoSinAbrirContenido(t *testing.T) {
 // explícitamente que no se ejecuta código nativo, y que no toca ningún otro campo de la ejecución.
 func TestAvisoNativosNoEjecutados(t *testing.T) {
 	const esperado = "nativos-no-ejecutados: el apk declara 4 librerías nativas (.so) en lib/<abi>/; " +
-		"el emulador solo publica su nombre, ABI y tamaño del directorio central del ZIP y no ejecuta " +
-		"código nativo, así que no simula la pantalla de la app"
+		"el emulador publica nombre, ABI, tamaño ZIP e inspección de hasta 64 bytes de cabecera ELF, " +
+		"pero no carga ni ejecuta código nativo y no simula la pantalla de la app"
 	cuatro := []libreriaNativaVista{
 		{Ruta: "lib/arm64-v8a/libgodot.so", Abi: "arm64-v8a", Tamano: 1024},
 		{Ruta: "lib/armeabi-v7a/libgodot.so", Abi: "armeabi-v7a", Tamano: 512},

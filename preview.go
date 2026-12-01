@@ -33,6 +33,7 @@ import (
 	"bytes"
 	"compress/zlib"
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -338,8 +339,9 @@ type modeloVista struct {
 	// inventada: sobrevive incluso cuando la actividad no tiene layout XML.
 	Icono *recursoImagenVista `json:"icono,omitempty"`
 	Raiz  *nodoVista          `json:"raiz"`
-	// Nativos es el inventario de librerías del APK: solo nombre, ABI y tamaño sin comprimir,
-	// tomados del directorio central del zip. No se abre el contenido ni se ejecuta nada.
+	// Nativos es el inventario de librerías del APK: nombre, ABI y tamaño vienen del directorio
+	// central del ZIP; de cada entrada se inspecciona como máximo la cabecera ELF (64 bytes). No se
+	// lee el cuerpo completo ni se ejecuta la biblioteca.
 	Nativos []libreriaNativaVista `json:"nativos,omitempty"`
 }
 
@@ -390,17 +392,143 @@ func (m modeloVista) MarshalJSON() ([]byte, error) {
 	return json.Marshal(modeloVistaPlano(m))
 }
 
-// libreriaNativaVista describe una entrada lib/<abi>/<fichero>.so del directorio central del zip.
-// Tamano es UncompressedSize64: lo que el propio ZIP publica, sin descomprimir ni medir el fichero.
+// inspeccionELFVista publica solo los campos de cabecera suficientes para comparar clase, endian y
+// máquina con la ABI del directorio. `compatible` no significa que Android pueda cargar el ELF.
+type inspeccionELFVista struct {
+	Estado  string `json:"estado"`
+	Formato string `json:"formato,omitempty"`
+	Orden   string `json:"orden,omitempty"`
+	Tipo    uint16 `json:"tipo,omitempty"`
+	Maquina uint16 `json:"maquina,omitempty"`
+	Motivo  string `json:"motivo,omitempty"`
+}
+
+type abiELFEsperada struct {
+	clase   byte
+	orden   byte
+	maquina uint16
+}
+
+func abiELFDeRuta(abi string) (abiELFEsperada, bool) {
+	switch abi {
+	case "armeabi-v7a":
+		return abiELFEsperada{clase: 1, orden: 1, maquina: 40}, true // ELF32, little-endian, EM_ARM
+	case "arm64-v8a":
+		return abiELFEsperada{clase: 2, orden: 1, maquina: 183}, true // ELF64, little-endian, EM_AARCH64
+	case "x86":
+		return abiELFEsperada{clase: 1, orden: 1, maquina: 3}, true // ELF32, little-endian, EM_386
+	case "x86_64":
+		return abiELFEsperada{clase: 2, orden: 1, maquina: 62}, true // ELF64, little-endian, EM_X86_64
+	default:
+		return abiELFEsperada{}, false
+	}
+}
+
+func inspeccionaCabeceraELF(f *zip.File, abi string) inspeccionELFVista {
+	noInspeccionada := func(motivo string) inspeccionELFVista {
+		return inspeccionELFVista{Estado: "no_inspeccionada", Motivo: motivo}
+	}
+	malformada := func(motivo string) inspeccionELFVista {
+		return inspeccionELFVista{Estado: "malformada", Motivo: motivo}
+	}
+	if f == nil {
+		return noInspeccionada("entrada ZIP ausente")
+	}
+	rc, err := f.Open()
+	if err != nil {
+		return noInspeccionada("no se pudo abrir la entrada ZIP")
+	}
+	defer rc.Close()
+
+	// ELF32 requiere 52 bytes y ELF64 64. No se sigue la lectura más allá del tamaño de cabecera,
+	// aunque el .so declare cientos de megabytes en su directorio central.
+	var cabecera [64]byte
+	if _, err := io.ReadFull(rc, cabecera[:16]); err != nil {
+		return malformada("cabecera ELF truncada antes de la identificación")
+	}
+	if !bytes.Equal(cabecera[:4], []byte{0x7f, 'E', 'L', 'F'}) {
+		return malformada("magic ELF inválido")
+	}
+	clase := cabecera[4]
+	tamanoCabecera := 0
+	formato := ""
+	switch clase {
+	case 1:
+		tamanoCabecera, formato = 52, "ELF32"
+	case 2:
+		tamanoCabecera, formato = 64, "ELF64"
+	default:
+		return malformada(fmt.Sprintf("clase ELF %d desconocida", clase))
+	}
+	ordenIdentificado := cabecera[5]
+	var orden binary.ByteOrder
+	ordenNombre := ""
+	switch ordenIdentificado {
+	case 1:
+		orden, ordenNombre = binary.LittleEndian, "little"
+	case 2:
+		orden, ordenNombre = binary.BigEndian, "big"
+	default:
+		return malformada(fmt.Sprintf("codificación ELF %d desconocida", ordenIdentificado))
+	}
+	if cabecera[6] != 1 {
+		return malformada(fmt.Sprintf("versión ELF de identificación %d no soportada", cabecera[6]))
+	}
+	if _, err := io.ReadFull(rc, cabecera[16:tamanoCabecera]); err != nil {
+		return malformada("cabecera ELF truncada")
+	}
+	tipo := orden.Uint16(cabecera[16:18])
+	maquina := orden.Uint16(cabecera[18:20])
+	version := orden.Uint32(cabecera[20:24])
+	var tamanoDeclarado uint16
+	if clase == 1 {
+		tamanoDeclarado = orden.Uint16(cabecera[40:42])
+	} else {
+		tamanoDeclarado = orden.Uint16(cabecera[52:54])
+	}
+	resultado := inspeccionELFVista{
+		Estado: "mismatch", Formato: formato, Orden: ordenNombre, Tipo: tipo, Maquina: maquina,
+	}
+	if version != 1 || int(tamanoDeclarado) != tamanoCabecera {
+		return malformada("versión o tamaño de cabecera ELF inválido")
+	}
+	esperada, ok := abiELFDeRuta(abi)
+	if !ok {
+		return noInspeccionada("ABI de ruta no reconocida; no se comparó la cabecera")
+	}
+	if tipo != 3 { // ET_DYN: tipo de objeto que Android espera para una biblioteca compartida.
+		resultado.Motivo = fmt.Sprintf("el ELF tiene e_type=%d; una biblioteca compartida requiere ET_DYN", tipo)
+		return resultado
+	}
+	if clase != esperada.clase || ordenIdentificado != esperada.orden || maquina != esperada.maquina {
+		formatoEsperado := "ELF32"
+		if esperada.clase == 2 {
+			formatoEsperado = "ELF64"
+		}
+		ordenEsperado := "little"
+		if esperada.orden == 2 {
+			ordenEsperado = "big"
+		}
+		resultado.Motivo = fmt.Sprintf("ELF %s %s e_machine=%d no coincide con ABI %s (espera %s %s e_machine=%d)",
+			formato, ordenNombre, maquina, abi, formatoEsperado, ordenEsperado, esperada.maquina)
+		return resultado
+	}
+	resultado.Estado = "compatible"
+	return resultado
+}
+
+// libreriaNativaVista describe una entrada lib/<abi>/<fichero>.so. Tamano es UncompressedSize64:
+// lo que el propio ZIP publica, sin descomprimir ni medir el fichero.
 type libreriaNativaVista struct {
-	Ruta   string `json:"ruta"`
-	Abi    string `json:"abi"`
-	Tamano uint64 `json:"tamano"`
+	Ruta       string             `json:"ruta"`
+	Abi        string             `json:"abi"`
+	Tamano     uint64             `json:"tamano"`
+	Inspeccion inspeccionELFVista `json:"elf"`
 }
 
 // inventarioNativoDeLaAPK recorre el directorio central ya abierto y devuelve solo las entradas
-// con forma exacta lib/<abi>/<fichero>.so. Nunca llama a f.Open: un .so corrupto no puede romper
-// el modelo, porque el modelo solo publica metadatos que el zip ya trae escritos.
+// con forma exacta lib/<abi>/<fichero>.so. Abre cada entrada para leer como máximo su cabecera ELF
+// (64 bytes); no lee el cuerpo completo ni ejecuta código nativo.
 func inventarioNativoDeLaAPK(zr *zip.Reader) []libreriaNativaVista {
 	var nativos []libreriaNativaVista
 	for _, f := range zr.File {
@@ -410,9 +538,10 @@ func inventarioNativoDeLaAPK(zr *zip.Reader) []libreriaNativaVista {
 			continue
 		}
 		nativos = append(nativos, libreriaNativaVista{
-			Ruta:   f.Name,
-			Abi:    partes[1],
-			Tamano: f.UncompressedSize64,
+			Ruta:       f.Name,
+			Abi:        partes[1],
+			Tamano:     f.UncompressedSize64,
+			Inspeccion: inspeccionaCabeceraELF(f, partes[1]),
 		})
 	}
 	return nativos
@@ -3029,7 +3158,7 @@ func avisoSinLayoutDevuelve(avisos []string, actividad string) []string {
 }
 
 // avisoNativosNoEjecutados es el prefijo del aviso que publica el modelo cuando el apk declara
-// librerías nativas: el inventario sale del directorio central del ZIP, sin abrir ni ejecutar nada.
+// librerías nativas: el inventario sale del directorio central del ZIP y compara solo la cabecera ELF.
 const avisoNativosNoEjecutados = "nativos-no-ejecutados:"
 
 // avisoNativosDevuelve los avisos con el centinela de esta familia, sin repetirlo. Solo añade la
@@ -3043,8 +3172,8 @@ func avisoNativosDevuelve(avisos []string, nativos []libreriaNativaVista) []stri
 		sustantivo = "librería nativa"
 	}
 	texto := avisoNativosNoEjecutados + " el apk declara " + strconv.Itoa(len(nativos)) + " " +
-		sustantivo + " (.so) en lib/<abi>/; el emulador solo publica su nombre, ABI y tamaño del " +
-		"directorio central del ZIP y no ejecuta código nativo, así que no simula la pantalla de la app"
+		sustantivo + " (.so) en lib/<abi>/; el emulador publica nombre, ABI, tamaño ZIP e inspección " +
+		"de hasta 64 bytes de cabecera ELF, pero no carga ni ejecuta código nativo y no simula la pantalla de la app"
 	if contieneNombre(avisos, texto) {
 		return avisos
 	}
