@@ -1460,6 +1460,9 @@ func TestElInterpreteRechazaPorNombreLoQueNoEmula(t *testing.T) {
 		t.Run(c.nombre, func(t *testing.T) {
 			m.avisos = nil
 			m.vistos = map[string]bool{}
+			m.diagnosticos = nil
+			m.diagnosticosClave = map[claveDiagnosticoEjecucion]bool{}
+			m.metodoActual = "com.hola.contador.MainActivity.onCreate()V"
 			_, ok, err := m.intentaStub(c.candidatos, c.nombre, c.proto, c.vals, c.receptor)
 			if err != nil || !ok {
 				t.Fatalf("%s se rechaza con aviso, no con error: ok=%v err=%v", c.nombre, ok, err)
@@ -1467,6 +1470,14 @@ func TestElInterpreteRechazaPorNombreLoQueNoEmula(t *testing.T) {
 			if len(m.avisos) != 1 || !strings.Contains(m.avisos[0], c.nombre) ||
 				!strings.Contains(m.avisos[0], c.espera) {
 				t.Errorf("el aviso de %s es %v y tenía que nombrarlo con %q", c.nombre, m.avisos, c.espera)
+			}
+			if len(m.diagnosticos) != 1 || m.diagnosticos[0].Categoria != "api-rechazada" ||
+				m.diagnosticos[0].Codigo != "fuera-del-subconjunto" ||
+				m.diagnosticos[0].Metodo != m.metodoActual ||
+				!strings.Contains(m.diagnosticos[0].Origen, c.nombre+c.proto) ||
+				m.diagnosticos[0].Mensaje != m.avisos[0] {
+				t.Errorf("el rechazo perdió categoría, API o caller: aviso=%v diagnósticos=%+v",
+					m.avisos, m.diagnosticos)
 			}
 		})
 	}

@@ -1211,14 +1211,14 @@ func paqueteSembrado(app appInstaladaSembrada) *objetoDalvik {
 	ruta := "/data/app/" + app.paquete + "/base.apk"
 	info := &objetoDalvik{clase: "Landroid/content/pm/ApplicationInfo;", campos: map[string]any{
 		"app.etiqueta": app.etiqueta,
-		"Landroid/content/pm/ApplicationInfo;.packageName":    cadenaObjeto(app.paquete),
-		"Landroid/content/pm/ApplicationInfo;.sourceDir":      cadenaObjeto(ruta),
+		"Landroid/content/pm/ApplicationInfo;.packageName":     cadenaObjeto(app.paquete),
+		"Landroid/content/pm/ApplicationInfo;.sourceDir":       cadenaObjeto(ruta),
 		"Landroid/content/pm/ApplicationInfo;.publicSourceDir": cadenaObjeto(ruta),
 	}}
 	return &objetoDalvik{clase: "Landroid/content/pm/PackageInfo;", campos: map[string]any{
-		"Landroid/content/pm/PackageInfo;.packageName":    cadenaObjeto(app.paquete),
+		"Landroid/content/pm/PackageInfo;.packageName":     cadenaObjeto(app.paquete),
 		"Landroid/content/pm/PackageInfo;.applicationInfo": info,
-		"Landroid/content/pm/PackageInfo;.sourceDir":      cadenaObjeto(ruta),
+		"Landroid/content/pm/PackageInfo;.sourceDir":       cadenaObjeto(ruta),
 		"app.actividad": cadenaObjeto(app.actividad),
 	}}
 }
@@ -7071,11 +7071,17 @@ func (m *maquinaDalvik) stubSinCuerpo(clase string, met *metodoDalvik, args []an
 // que no tienen una aproximación honesta (formato, Editable/Spannable, reflexión): el aviso dice el
 // nombre y el motivo, y el cero hace que la app se pare donde el valor nulo la pare, en vez de
 // seguir con un dato inventado.
-func (m *maquinaDalvik) rechaza(nombre, proto, motivo, retorno string) (any, bool, error) {
+func (m *maquinaDalvik) rechaza(candidatos []string, nombre, proto, motivo, retorno string) (any, bool, error) {
+	origen := nombre + proto
+	if len(candidatos) > 0 && candidatos[0] != "" {
+		origen = claseCorta(candidatos[0]) + "." + origen
+	}
 	if retorno != "" {
-		m.avisa("%s%s: %s; se devuelve el cero de %s", nombre, proto, motivo, retorno)
+		m.avisaConCategoria("api-rechazada", "fuera-del-subconjunto", origen,
+			"%s%s: %s; se devuelve el cero de %s", nombre, proto, motivo, retorno)
 	} else {
-		m.avisa("%s%s: %s", nombre, proto, motivo)
+		m.avisaConCategoria("api-rechazada", "fuera-del-subconjunto", origen,
+			"%s%s: %s", nombre, proto, motivo)
 	}
 	return valorCero(retorno), true, nil
 }
@@ -9494,7 +9500,7 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 				"se entrega a onRequestPermissionsResult según --permiso (0 concedido, -1 denegado)",
 				strings.Join(pedidos, ", "))
 			if m.concederTrasPeticion {
-				m.avisa("permisos-consentimiento: la petición se resolvió como si el usuario aceptara"+
+				m.avisa("permisos-consentimiento: la petición se resolvió como si el usuario aceptara" +
 					"lo que la ROM ya concedía; antes de pedirlos, checkSelfPermission los vio denegados")
 			}
 			// El mismo punto que emite el aviso registra el dato estructurado. El aviso sigue saliendo
@@ -9601,12 +9607,12 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 				m.intentoSaliente = o
 				return nil, true, nil
 			}
-			return m.rechaza(nombre, proto,
+			return m.rechaza(candidatos, nombre, proto,
 				"solo se emula un Intent de clase propia, `new Intent(this, Otra.class)`", "")
 		}
 	case "startActivityForResult":
 		if obj != nil && obj == m.actividad {
-			return m.rechaza(nombre, proto,
+			return m.rechaza(candidatos, nombre, proto,
 				"startActivityForResult no está en el subconjunto: usa startActivity", "")
 		}
 	case "finish":
@@ -10230,7 +10236,7 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 		// intérprete; se dice al llamarlos en vez de devolver un menú vacío que parecería que no hay
 		// ítems en la app
 		if len(vals) == 2 && obj != nil && es("Landroid/view/MenuInflater;") {
-			return m.rechaza(nombre, proto,
+			return m.rechaza(candidatos, nombre, proto,
 				"los menús XML (`res/menu`) no se inflan en la vista previa: añade los ítems con "+
 					"`menu.add` en onCreateOptionsMenu", "Landroid/view/Menu;")
 		}
@@ -10497,7 +10503,7 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			} else if nombre == "getRemoteDevice" {
 				retorno = "Landroid/bluetooth/BluetoothDevice;"
 			}
-			return m.rechaza(nombre, proto,
+			return m.rechaza(candidatos, nombre, proto,
 				"los sockets y los dispositivos Bluetooth reales no están en el subconjunto: no hay "+
 					"radio ni red", retorno)
 		}
@@ -10989,7 +10995,7 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 		}
 	case "executeOnExecutor":
 		if obj != nil && es("Landroid/os/AsyncTask;") {
-			return m.rechaza(nombre, proto,
+			return m.rechaza(candidatos, nombre, proto,
 				"los ejecutores no están en el subconjunto: usa execute()", "Landroid/os/AsyncTask;")
 		}
 	case "setOnCheckedChangeListener":
@@ -11234,7 +11240,7 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 		if len(vals) > 1 && obj != nil && obj == m.actividad {
 			// con argumentos es formato (`getString(id, args)`), y el formato de cadenas no está
 			// en el subconjunto: se dice por su nombre en vez de devolver el texto sin sustituir
-			return m.rechaza(nombre, proto, "el formato de cadenas de getString no está en el subconjunto",
+			return m.rechaza(candidatos, nombre, proto, "el formato de cadenas de getString no está en el subconjunto",
 				"Ljava/lang/String;")
 		}
 	case "getId":
@@ -11262,7 +11268,7 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 		}
 	case "fromHtml":
 		if es("Landroid/text/Html;") {
-			return m.rechaza(nombre, proto,
+			return m.rechaza(candidatos, nombre, proto,
 				"el formato con Html no está en el subconjunto: solo se emula texto plano",
 				"Landroid/text/Spanned;")
 		}
@@ -11316,7 +11322,7 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 		// `isAccessible`/`setAccessible` y los `Field`/`Method` de ActivityRecreator tampoco
 		// se stubbean. Fabricar el adaptador inexistente sería un falso avance.
 		if esReflexion(candidatos) {
-			return m.rechaza(nombre, proto,
+			return m.rechaza(candidatos, nombre, proto,
 				"la reflexión no está en el subconjunto", "")
 		}
 	case "setView", "setCancelable":
