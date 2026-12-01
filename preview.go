@@ -322,6 +322,9 @@ type modeloVista struct {
 	Aproximado bool                `json:"aproximado"`
 	Nodos      int                 `json:"nodos"`
 	Ejecucion  *resultadoEjecucion `json:"ejecucion,omitempty"`
+	// DexCargados contiene las entradas DEX que el lector abrió y parseó correctamente, en el orden
+	// numérico de ART. No significa que todas sus instrucciones se hayan ejecutado.
+	DexCargados []string `json:"dexCargados,omitempty"`
 	// Dialogo es la capa que la app dejó encima de la pantalla con un `AlertDialog` propio: título,
 	// mensaje y botones. Es el mismo dato que `ejecucion.dialogos`, en la forma que el consumidor
 	// necesita para pintarlo sobre la actividad.
@@ -1371,7 +1374,8 @@ func modeloVistaDeAPKConOpciones(datos []byte, o opcionesPreview) (*modeloVista,
 	var layoutID uint32
 	declaradas := actividadesDeclaradas(arbolManifiesto, ctxManifiesto)
 	if !o.sinEjecutar {
-		dxs, _, errDex := dexDelApk(zr)
+		dxs, _, dexCargados, errDex := dexDelApkConNombres(zr)
+		modelo.DexCargados = dexCargados
 		if errDex != nil {
 			modelo.Ejecucion = &resultadoEjecucion{Error: "los dex del apk no se dejan cargar: " + errDex.Error()}
 		} else if len(dxs) > 0 {
@@ -2277,6 +2281,14 @@ func indiceDeDex(nombre string) (int, bool) {
 // se pueden resolver sin elegir uno a ciegas. El corpus medido no tiene duplicados; la falsación es
 // sintética y se hace en el test.
 func dexDelApk(zr *zip.Reader) ([]*dexFile, map[string]*dexFile, error) {
+	dxs, tabla, _, err := dexDelApkConNombres(zr)
+	return dxs, tabla, err
+}
+
+// dexDelApkConNombres es la misma carga validada que dexDelApk y publica qué entradas se parsearon
+// con éxito. Los nombres se agregan después de validar todos los descriptores del fichero actual,
+// así el diagnóstico no dice que cargó un dex que falló por duplicados o formato inválido.
+func dexDelApkConNombres(zr *zip.Reader) ([]*dexFile, map[string]*dexFile, []string, error) {
 	type entradaDex struct {
 		indice int
 		nombre string
@@ -2289,25 +2301,27 @@ func dexDelApk(zr *zip.Reader) ([]*dexFile, map[string]*dexFile, error) {
 	}
 	sort.Slice(entradas, func(i, j int) bool { return entradas[i].indice < entradas[j].indice })
 	dxs := make([]*dexFile, 0, len(entradas))
+	nombres := make([]string, 0, len(entradas))
 	tabla := map[string]*dexFile{}
 	for _, e := range entradas {
 		bytesDex, err := entradaDeZip(zr, e.nombre)
 		if err != nil {
-			return nil, nil, fmt.Errorf("el %s: %w", e.nombre, err)
+			return nil, nil, nombres, fmt.Errorf("el %s: %w", e.nombre, err)
 		}
 		d, err := readDex(bytesDex)
 		if err != nil {
-			return nil, nil, fmt.Errorf("el %s no se deja leer: %w", e.nombre, err)
+			return nil, nil, nombres, fmt.Errorf("el %s no se deja leer: %w", e.nombre, err)
 		}
 		for _, c := range d.classes {
 			if _, ya := tabla[c.name]; ya {
-				return nil, nil, fmt.Errorf("el descriptor %s está duplicado: aparece en dos dex, el segundo es %s", c.name, e.nombre)
+				return nil, nil, nombres, fmt.Errorf("el descriptor %s está duplicado: aparece en dos dex, el segundo es %s", c.name, e.nombre)
 			}
 			tabla[c.name] = d
 		}
 		dxs = append(dxs, d)
+		nombres = append(nombres, e.nombre)
 	}
-	return dxs, tabla, nil
+	return dxs, tabla, nombres, nil
 }
 
 // rutaDelLayout busca los nombres que se le dan, en orden, primero en la tabla de recursos y

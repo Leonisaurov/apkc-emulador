@@ -15,10 +15,11 @@ import (
 	"archive/zip"
 	"bytes"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
-	"encoding/json"
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -1740,12 +1741,15 @@ func TestMultidexDescubreTodosLosDexEnOrdenNumerico(t *testing.T) {
 		"classes2.dex":  dos,
 		"classes10.dex": diez,
 	})
-	dxs, tabla, err := dexDelApk(lectorDeZipAux(t, apk))
+	dxs, tabla, nombres, err := dexDelApkConNombres(lectorDeZipAux(t, apk))
 	if err != nil {
-		t.Fatalf("dexDelApk rechazó el apk multidex: %v", err)
+		t.Fatalf("dexDelApkConNombres rechazó el apk multidex: %v", err)
 	}
 	if len(dxs) != 3 {
 		t.Fatalf("se descubrieron %d dex y se esperaban 3", len(dxs))
+	}
+	if esperado := []string{"classes.dex", "classes2.dex", "classes10.dex"}; !reflect.DeepEqual(nombres, esperado) {
+		t.Fatalf("DEX cargados fuera del orden numérico: got %v, want %v", nombres, esperado)
 	}
 	descriptorDe := func(b []byte) string {
 		d, err := readDex(b)
@@ -2016,7 +2020,7 @@ func ejecutaFillArrayData(t *testing.T, tipo string, cuenta uint16, payload []ui
 	d := &dexFile{types: []string{"", tipo}}
 	insns := append([]uint16{
 		0x0012 | cuenta<<12, // const/4 v0, cuenta
-		0x0023, 1, // new-array v0, v0, tipo
+		0x0023, 1,           // new-array v0, v0, tipo
 		0x0026, 3, // fill-array-data v0, +3 (payload en la unidad 6)
 		0x0011, // return-object v0
 	}, payload...)
@@ -2185,7 +2189,7 @@ func TestAndIntLit16LeeLosNibblesDeD8(t *testing.T) {
 	insns := []uint16{
 		0x0d13, 0x00de, // const/16 v13, #222
 		0xded5, 0x0080, // and-int/lit16 v14, v13, #128  (0xde = 13<<4 | 14)
-		0x0e0f,         // return v14
+		0x0e0f, // return v14
 	}
 	met := &metodoDalvik{nombre: "and16", retorno: "I", proto: "()I", dex: d,
 		item: &codeItem{registersSize: 15, insnsSize: uint32(len(insns)), insns: insns}}
@@ -2209,7 +2213,7 @@ func TestAndIntLit16ConByteDentroDelMarcoLeeLosNibbles(t *testing.T) {
 		0x0113, 0x0100, // const/16 v1, #256
 		0x1d13, 0x0000, // const/16 v29, #0 (el byte 0x1d cabe en 53 registros)
 		0x1dd5, 0x0100, // and-int/lit16 v13, v1, #256 (0x1d = 1<<4 | 13)
-		0x0d0f,         // return v13
+		0x0d0f, // return v13
 	}
 	met := &metodoDalvik{nombre: "and16Marco", retorno: "I", proto: "()I", dex: d,
 		item: &codeItem{registersSize: 53, insnsSize: uint32(len(insns)), insns: insns}}
@@ -2231,7 +2235,7 @@ func TestAndIntLit8LeeElRegistroDeUnByte(t *testing.T) {
 	insns := []uint16{
 		0x2113, 0x00de, // const/16 v33, #222
 		0x22dd, 0x8021, // and-int/lit8 v34, v33, #-128  (0x21 = 33; 0x80 = -128)
-		0x220f,         // return v34
+		0x220f, // return v34
 	}
 	met := &metodoDalvik{nombre: "and8", retorno: "I", proto: "()I", dex: d,
 		item: &codeItem{registersSize: 35, insnsSize: uint32(len(insns)), insns: insns}}
@@ -2447,10 +2451,10 @@ func TestGetSelectedServiceEjecutaElPredicadoDelDex(t *testing.T) {
 		0x3052, 0x0000, // iget v0, v3, Filtro.objetivo:I
 		0x4152, 0x0001, // iget v1, v4, Servicio.id:I
 		0x1032, 0x0004, // if-eq v0, v1, +4 -> la unidad 8
-		0x0212,         // const/4 v0, #0
-		0x0228,         // goto +2 -> la unidad 9
-		0x1212,         // const/4 v0, #1
-		0x020f,         // return v0
+		0x0212, // const/4 v0, #0
+		0x0228, // goto +2 -> la unidad 9
+		0x1212, // const/4 v0, #1
+		0x020f, // return v0
 	}
 	met := &metodoDalvik{nombre: "test", proto: "(Ljava/lang/Object;)Z", retorno: "Z", dex: d,
 		item: &codeItem{registersSize: 5, insSize: 2,
