@@ -5077,6 +5077,43 @@ func TestInspeccionELFRespetaPresupuestoPorAPK(t *testing.T) {
 	}
 }
 
+func BenchmarkInspeccionMetadatosELFContraBibliotecaReal(b *testing.B) {
+	ruta := os.Getenv("APKC_ELF_FIXTURE")
+	if ruta == "" {
+		b.Skip("define APKC_ELF_FIXTURE con la biblioteca compilada")
+	}
+	contenido, err := os.ReadFile(ruta)
+	if err != nil {
+		b.Fatal(err)
+	}
+	var comprimido bytes.Buffer
+	zw := zip.NewWriter(&comprimido)
+	w, err := zw.Create("lib/x86_64/libfixture.so")
+	if err != nil {
+		b.Fatal(err)
+	}
+	if _, err := w.Write(contenido); err != nil {
+		b.Fatal(err)
+	}
+	if err := zw.Close(); err != nil {
+		b.Fatal(err)
+	}
+	zr, err := zip.NewReader(bytes.NewReader(comprimido.Bytes()), int64(comprimido.Len()))
+	if err != nil {
+		b.Fatal(err)
+	}
+	base := inspeccionaCabeceraELF(zr.File[0], "x86_64")
+	b.SetBytes(int64(len(contenido)))
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		analisis, _ := inspeccionaDetallesELF(zr.File[0], limiteELFPorAPK, base)
+		if analisis.Analisis != "completo" {
+			b.Fatalf("falló el análisis de la biblioteca real: %+v", analisis)
+		}
+	}
+}
+
 // TestAvisoNativosNoEjecutados comprueba que el inventario de .so solo añade UN aviso, que dice
 // explícitamente que no se ejecuta código nativo, y que no toca ningún otro campo de la ejecución.
 func TestAvisoNativosNoEjecutados(t *testing.T) {
