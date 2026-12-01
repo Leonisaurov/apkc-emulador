@@ -244,6 +244,29 @@ func TestPreviewPublicaLaVersionDelContrato(t *testing.T) {
 	if modelo["contractVersion"] != float64(versionContratoPreview) {
 		t.Fatalf("el resultado no publica contractVersion=%d: %s", versionContratoPreview, datos)
 	}
+	config, ok := modelo["configuracion"].(map[string]any)
+	if !ok || config["perfil"] != "base-mdpi-360x640" || config["densidadDpi"] != float64(160) ||
+		config["nivelApi"] != nil || config["locale"] != "default" || config["runtime"] != "modelo-apkc" {
+		t.Fatalf("la configuración no explicita el perfil aproximado: %s", datos)
+	}
+	pantalla, ok := config["pantallaDp"].(map[string]any)
+	if !ok || pantalla["ancho"] != float64(dpPantallaAncho) || pantalla["alto"] != float64(dpPantallaAlto) {
+		t.Fatalf("la configuración no fija la pantalla dp: %s", datos)
+	}
+	versionAnterior, err := json.Marshal(&modeloVista{
+		ContratoVersion: 1,
+		Pantalla:        rectVista{Ancho: dpPantallaAncho, Alto: dpPantallaAlto},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var modeloAnterior map[string]any
+	if err := json.Unmarshal(versionAnterior, &modeloAnterior); err != nil {
+		t.Fatal(err)
+	}
+	if _, incluido := modeloAnterior["configuracion"]; incluido {
+		t.Fatalf("el contrato v1 recibió un campo de v2: %s", versionAnterior)
+	}
 }
 
 // TestPreviewSobreLosBytesDeAapt2: los tres ficheros reales de la Fase 3, los que escribió el aapt2

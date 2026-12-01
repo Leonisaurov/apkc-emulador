@@ -316,15 +316,16 @@ func (n *nodoVista) estaGone() bool { return n.visibilidad == vistaGone }
 // modeloVista es el JSON que sale por stdout. `aproximado` viaja en verdadero siempre: los
 // rectángulos son una estimación y el consumidor no tiene que adivinarlo.
 type modeloVista struct {
-	ContratoVersion int                 `json:"contractVersion"`
-	Paquete         string              `json:"paquete"`
-	Version         string              `json:"version,omitempty"`
-	Actividad       string              `json:"actividad,omitempty"`
-	Layout          string              `json:"layout"`
-	Pantalla        rectVista           `json:"pantalla"`
-	Aproximado      bool                `json:"aproximado"`
-	Nodos           int                 `json:"nodos"`
-	Ejecucion       *resultadoEjecucion `json:"ejecucion,omitempty"`
+	ContratoVersion int                   `json:"contractVersion"`
+	Paquete         string                `json:"paquete"`
+	Version         string                `json:"version,omitempty"`
+	Actividad       string                `json:"actividad,omitempty"`
+	Layout          string                `json:"layout"`
+	Pantalla        rectVista             `json:"pantalla"`
+	Configuracion   *configuracionPreview `json:"configuracion,omitempty"`
+	Aproximado      bool                  `json:"aproximado"`
+	Nodos           int                   `json:"nodos"`
+	Ejecucion       *resultadoEjecucion   `json:"ejecucion,omitempty"`
 	// DexCargados contiene las entradas DEX que el lector abrió y parseó correctamente, en el orden
 	// numérico de ART. No significa que todas sus instrucciones se hayan ejecutado.
 	DexCargados []string `json:"dexCargados,omitempty"`
@@ -342,7 +343,38 @@ type modeloVista struct {
 	Nativos []libreriaNativaVista `json:"nativos,omitempty"`
 }
 
-const versionContratoPreview = 1
+// configuracionPreview describe los límites que sí usa el modelo visual y deja explícito lo que
+// todavía no configura: el API level/runtime real de Android. `pantalla` también viaja arriba, como
+// coordenadas de los nodos; este objeto hace reproducible la escala y el locale que las originan.
+type configuracionPreview struct {
+	Perfil      string          `json:"perfil"`
+	PantallaDp  pantallaDpVista `json:"pantallaDp"`
+	DensidadDpi int             `json:"densidadDpi"`
+	NivelAPI    *int            `json:"nivelApi"`
+	Locale      string          `json:"locale"`
+	Runtime     string          `json:"runtime"`
+}
+
+type pantallaDpVista struct {
+	Ancho int `json:"ancho"`
+	Alto  int `json:"alto"`
+}
+
+func configuracionPreviewBase(pantalla rectVista, locale string) *configuracionPreview {
+	if locale == "" {
+		locale = "default"
+	}
+	return &configuracionPreview{
+		Perfil:      "base-mdpi-360x640",
+		PantallaDp:  pantallaDpVista{Ancho: pantalla.Ancho, Alto: pantalla.Alto},
+		DensidadDpi: dpiPantalla,
+		NivelAPI:    nil,
+		Locale:      locale,
+		Runtime:     "modelo-apkc",
+	}
+}
+
+const versionContratoPreview = 2
 
 // MarshalJSON marca todo resultado de preview con la versión del contrato. Los modelos creados
 // por pruebas, sesiones o modos futuros reciben la versión actual aunque el constructor no la
@@ -351,6 +383,9 @@ func (m modeloVista) MarshalJSON() ([]byte, error) {
 	type modeloVistaPlano modeloVista
 	if m.ContratoVersion == 0 {
 		m.ContratoVersion = versionContratoPreview
+	}
+	if m.ContratoVersion >= 2 && m.Configuracion == nil {
+		m.Configuracion = configuracionPreviewBase(m.Pantalla, "")
 	}
 	return json.Marshal(modeloVistaPlano(m))
 }
@@ -1361,9 +1396,10 @@ func modeloVistaDeAPKConOpciones(datos []byte, o opcionesPreview) (*modeloVista,
 		}()
 	}
 	modelo := &modeloVista{
-		Aproximado: true,
-		Pantalla:   rectVista{Ancho: dpPantallaAncho, Alto: dpPantallaAlto},
-		Nativos:    nativos,
+		Aproximado:    true,
+		Pantalla:      rectVista{Ancho: dpPantallaAncho, Alto: dpPantallaAlto},
+		Configuracion: configuracionPreviewBase(rectVista{Ancho: dpPantallaAncho, Alto: dpPantallaAlto}, o.locale),
+		Nativos:       nativos,
 	}
 	nombreActividad := ""
 	if paquete, ok := arbolManifiesto.atributo("", "package"); ok {

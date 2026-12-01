@@ -480,8 +480,9 @@ func (s *sesionPreview) modeloConResultado() (*modeloVista, error) {
 	// añade nada: ahí la fidelidad del cell ya la aplica `portadaDelApk` → `publicaCompose`.
 	actividadCel := s.paquete + "." + strings.TrimPrefix(nombreActividad, ".")
 	modeloPortada := &modeloVista{Aproximado: true, Paquete: s.paquete,
-		Pantalla:  rectVista{Ancho: dpPantallaAncho, Alto: dpPantallaAlto},
-		Actividad: actividad, Ejecucion: res, Nativos: nativos}
+		Pantalla:      rectVista{Ancho: dpPantallaAncho, Alto: dpPantallaAlto},
+		Configuracion: configuracionPreviewBase(rectVista{Ancho: dpPantallaAncho, Alto: dpPantallaAlto}, s.locale),
+		Actividad:     actividad, Ejecucion: res, Nativos: nativos}
 	if portadaDelApk(modeloPortada, arbolManifiesto, ctxManifiesto, zr, nombreActividad, res) {
 		barraCelEjemplo(modeloPortada.Raiz, actividadCel, etiquetaDeLaApkEnZip(zr, tabla))
 		publicaAvisoNativos(modeloPortada)
@@ -504,8 +505,9 @@ func (s *sesionPreview) modeloConResultado() (*modeloVista, error) {
 		barraCelEjemplo(raiz, actividadCel, etiqueta)
 		coloca(raiz, 0, 0, dpPantallaAncho, dpPantallaAlto)
 		modelo := &modeloVista{Aproximado: true, Paquete: s.paquete,
-			Pantalla:  rectVista{Ancho: dpPantallaAncho, Alto: dpPantallaAlto},
-			Actividad: actividad, Layout: "", Raiz: raiz, Icono: icono, Ejecucion: &copia,
+			Pantalla:      rectVista{Ancho: dpPantallaAncho, Alto: dpPantallaAlto},
+			Configuracion: configuracionPreviewBase(rectVista{Ancho: dpPantallaAncho, Alto: dpPantallaAlto}, s.locale),
+			Actividad:     actividad, Layout: "", Raiz: raiz, Icono: icono, Ejecucion: &copia,
 			Nodos: contarNodos(raiz), Nativos: nativos}
 		publicaAvisoNativos(modelo)
 		return modelo, nil
@@ -554,8 +556,9 @@ func (s *sesionPreview) modeloConResultado() (*modeloVista, error) {
 	barraCelEjemplo(raiz, actividadCel, etiquetaDeLaApkEnZip(zr, tabla))
 	coloca(raiz, 0, 0, dpPantallaAncho, dpPantallaAlto)
 	modelo := &modeloVista{Aproximado: true, Paquete: s.paquete,
-		Pantalla:  rectVista{Ancho: dpPantallaAncho, Alto: dpPantallaAlto},
-		Actividad: s.res.Actividad, Layout: ruta, Raiz: raiz, Icono: icono, Ejecucion: s.res,
+		Pantalla:      rectVista{Ancho: dpPantallaAncho, Alto: dpPantallaAlto},
+		Configuracion: configuracionPreviewBase(rectVista{Ancho: dpPantallaAncho, Alto: dpPantallaAlto}, s.locale),
+		Actividad:     s.res.Actividad, Layout: ruta, Raiz: raiz, Icono: icono, Ejecucion: s.res,
 		Nodos: contarNodos(raiz), Nativos: nativos}
 	publicaAvisoNativos(modelo)
 	if len(s.res.Dialogos) > 0 {

@@ -96,6 +96,19 @@ func saludoDelModelo(t *testing.T, linea string) string {
 	return modelo.Raiz.Hijos[0].Texto
 }
 
+func localeConfiguradoDelModelo(t *testing.T, linea string) string {
+	t.Helper()
+	var modelo struct {
+		Configuracion struct {
+			Locale string `json:"locale"`
+		} `json:"configuracion"`
+	}
+	if err := json.Unmarshal([]byte(linea), &modelo); err != nil {
+		t.Fatalf("la configuración del modelo no se lee: %v", err)
+	}
+	return modelo.Configuracion.Locale
+}
+
 // TestLaSesionHeredaElLocaleDelEntorno es la falsación de la herencia: con APKC_SESION_LOCALE=es al
 // crear la sesión, una orden `--pulsar id/pulsar` SIN `--locale` debe seguir devolviendo Hola!. Sin
 // el entorno debe volver a Hello!, que es el fallo que refutó el auditor.
@@ -118,6 +131,9 @@ func TestLaSesionHeredaElLocaleDelEntorno(t *testing.T) {
 		if texto := saludoDelModelo(t, linea); texto != "Hola!" {
 			t.Fatalf("tras el clic el saludo es %q y con APKC_SESION_LOCALE=es debe ser Hola!", texto)
 		}
+		if locale := localeConfiguradoDelModelo(t, linea); locale != "es" {
+			t.Fatalf("el contrato publica locale=%q aunque la sesión usa es", locale)
+		}
 		if strings.Contains(linea, "Hello!") {
 			t.Error("el modelo volvió a la base aunque la sesión nació con el locale es")
 		}
@@ -135,6 +151,9 @@ func TestLaSesionHeredaElLocaleDelEntorno(t *testing.T) {
 		linea, _ := entrega(t, s, "clic-1", []string{"--pulsar", "id/pulsar"})
 		if texto := saludoDelModelo(t, linea); texto != "Hello!" {
 			t.Fatalf("sin locale el saludo es %q y la base guarda Hello!", texto)
+		}
+		if locale := localeConfiguradoDelModelo(t, linea); locale != "default" {
+			t.Fatalf("sin locale el contrato publica %q y se esperaba default", locale)
 		}
 	})
 }
