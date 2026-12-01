@@ -1406,6 +1406,8 @@ func TestClasesReflexionDevuelvenArregloVacio(t *testing.T) {
 		t.Run(caso.nombre, func(t *testing.T) {
 			m := maquinaDeStubs()
 			m.prog = &programaDalvik{clases: map[string]*claseDalvik{}}
+			m.actividad = objDe("Lcom/ejemplo/GameActivity;")
+			m.metodoActual = "com.ejemplo.GameActivity.onCreate()V"
 			clase := objDe("Ljava/lang/Class;")
 			clase.campos["Ljava/lang/Class;.$tipo"] = "Landroidx/activity/ComponentActivity$$ExternalSyntheticLambda3;"
 			arreglo := mustStub(t, m, []string{"Ljava/lang/Class;"}, caso.nombre, caso.proto, nil, clase)
@@ -1422,6 +1424,16 @@ func TestClasesReflexionDevuelvenArregloVacio(t *testing.T) {
 			if avisos := strings.Join(m.avisos, "\n"); !strings.Contains(avisos, caso.nombre) ||
 				!strings.Contains(avisos, "aproximación") {
 				t.Errorf("el aviso de aproximación falta en %q", avisos)
+			}
+			if len(m.diagnosticos) != 1 ||
+				m.diagnosticos[0].Categoria != "api-aproximada" ||
+				m.diagnosticos[0].Codigo != "reflexion-sin-runtime" ||
+				m.diagnosticos[0].Origen != "java.lang.Class."+caso.nombre+caso.proto ||
+				m.diagnosticos[0].Actividad != "com.ejemplo.GameActivity" ||
+				m.diagnosticos[0].Metodo != m.metodoActual ||
+				m.diagnosticos[0].Mensaje != m.avisos[len(m.avisos)-1] {
+				t.Errorf("%s no publicó su aproximación con caller: avisos=%v diagnósticos=%+v",
+					caso.nombre, m.avisos, m.diagnosticos)
 			}
 			// `array-length v0, v1` seguido de `return v0`, como en createInfo
 			met := unMetodoDePrueba("longitud", &codeItem{registersSize: 2, insSize: 1, insnsSize: 2,
@@ -1649,6 +1661,8 @@ func TestStackTraceGetStackTraceYGetters(t *testing.T) {
 
 	// sin traza sembrada: una casilla sintética, con aviso explícito de aproximación
 	otra := objDe("Ljava/lang/RuntimeException;")
+	m.actividad = objDe("Lcom/ejemplo/GameActivity;")
+	m.metodoActual = "com.ejemplo.GameActivity.onCreate()V"
 	v, ok, err = m.intentaStub(candidatos, "getStackTrace", proto, nil, otra)
 	if err != nil || !ok {
 		t.Fatalf("getStackTrace sin traza: v=%v ok=%v err=%v", v, ok, err)
@@ -1659,6 +1673,16 @@ func TestStackTraceGetStackTraceYGetters(t *testing.T) {
 	}
 	if !strings.Contains(strings.Join(m.avisos, "\n"), "aproximación") {
 		t.Errorf("la traza sintética no registró que es una aproximación: %v", m.avisos)
+	}
+	if len(m.diagnosticos) != 1 ||
+		m.diagnosticos[0].Categoria != "api-aproximada" ||
+		m.diagnosticos[0].Codigo != "pila-sintetica" ||
+		m.diagnosticos[0].Origen != "java.lang.Throwable.getStackTrace"+proto ||
+		m.diagnosticos[0].Actividad != "com.ejemplo.GameActivity" ||
+		m.diagnosticos[0].Metodo != m.metodoActual ||
+		m.diagnosticos[0].Mensaje != m.avisos[len(m.avisos)-1] {
+		t.Errorf("la traza sintética no publicó un diagnóstico API con caller: avisos=%v diagnósticos=%+v",
+			m.avisos, m.diagnosticos)
 	}
 	if _, ok := sintetica.datos[0].(*objetoDalvik); !ok {
 		t.Errorf("la casilla sintética es %T y se esperaba un StackTraceElement", sintetica.datos[0])

@@ -2441,6 +2441,19 @@ func (m *maquinaDalvik) avisaConCategoria(categoria, codigo, origen, formato str
 	m.diagnosticosClave[clave] = true
 }
 
+func origenMetodoApi(candidatos []string, nombre, proto string) string {
+	origen := nombre + proto
+	if len(candidatos) > 0 && candidatos[0] != "" {
+		origen = claseCorta(candidatos[0]) + "." + origen
+	}
+	return origen
+}
+
+func (m *maquinaDalvik) avisaAproximacionApi(candidatos []string, nombre, proto, codigo, formato string,
+	args ...any) {
+	m.avisaConCategoria("api-aproximada", codigo, origenMetodoApi(candidatos, nombre, proto), formato, args...)
+}
+
 func bibliotecaDeCargaNativa(funcion, solicitada string) string {
 	if solicitada == "" || solicitada == "null" {
 		return ""
@@ -7072,10 +7085,7 @@ func (m *maquinaDalvik) stubSinCuerpo(clase string, met *metodoDalvik, args []an
 // nombre y el motivo, y el cero hace que la app se pare donde el valor nulo la pare, en vez de
 // seguir con un dato inventado.
 func (m *maquinaDalvik) rechaza(candidatos []string, nombre, proto, motivo, retorno string) (any, bool, error) {
-	origen := nombre + proto
-	if len(candidatos) > 0 && candidatos[0] != "" {
-		origen = claseCorta(candidatos[0]) + "." + origen
-	}
+	origen := origenMetodoApi(candidatos, nombre, proto)
 	if retorno != "" {
 		m.avisaConCategoria("api-rechazada", "fuera-del-subconjunto", origen,
 			"%s%s: %s; se devuelve el cero de %s", nombre, proto, motivo, retorno)
@@ -11311,7 +11321,8 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 				delFramework := strings.HasPrefix(descriptor, "Landroid/") ||
 					strings.HasPrefix(descriptor, "Landroidx/")
 				if sinDef || delFramework {
-					m.avisa("getDeclaredMethods(%s): la vista previa no tiene reflexión; se devuelve un arreglo vacío no nulo de Method (aproximación)",
+					m.avisaAproximacionApi(candidatos, nombre, proto, "reflexion-sin-runtime",
+						"getDeclaredMethods(%s): la vista previa no tiene reflexión; se devuelve un arreglo vacío no nulo de Method (aproximación)",
 						descriptor)
 					return &arregloDalvik{tipo: "[Ljava/lang/reflect/Method;", datos: []any{}}, true, nil
 				}
@@ -11499,7 +11510,8 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 					elemento.campos["StackTraceElement.metodo"] = "<init>"
 					elemento.campos["StackTraceElement.linea"] = int32(-1)
 				}
-				m.avisa("getStackTrace: la vista previa no tiene pila real; se devuelve una casilla sintética (aproximación)")
+				m.avisaAproximacionApi(candidatos, nombre, proto, "pila-sintetica",
+					"getStackTrace: la vista previa no tiene pila real; se devuelve una casilla sintética (aproximación)")
 				return &arregloDalvik{tipo: "[Ljava/lang/StackTraceElement;", datos: []any{elemento}}, true, nil
 			}
 		}
@@ -11602,7 +11614,8 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 		// sin inventar interfaces. Un receptor nulo sigue cortando en `invoca` antes de llegar aquí.
 		if len(vals) == 0 && obj != nil && es("Ljava/lang/Class;") &&
 			proto == "()[Ljava/lang/Class;" {
-			m.avisa("%s.getInterfaces: la vista previa no tiene reflexión; se devuelve un arreglo vacío no nulo (aproximación)",
+			m.avisaAproximacionApi(candidatos, nombre, proto, "reflexion-sin-runtime",
+				"%s.getInterfaces: la vista previa no tiene reflexión; se devuelve un arreglo vacío no nulo (aproximación)",
 				claseCorta(obj.clase))
 			return &arregloDalvik{tipo: "[Ljava/lang/Class;", datos: []any{}}, true, nil
 		}
