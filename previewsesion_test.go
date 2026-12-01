@@ -149,6 +149,47 @@ func TestLaSesionConservaElModeloAcumulado(t *testing.T) {
 	}
 }
 
+func TestLaSesionPublicaCortesYDiagnosticosDeLaMaquinaActiva(t *testing.T) {
+	s := sesionDelContador(t)
+	s.m.metodoActual = "com.hola.contador.MainActivity.onCreate()V"
+	s.m.avisaConCategoria("api-no-soportada", "stub-no-encontrado", "android.widget.Toast.show()V",
+		"API sin stub: android.widget.Toast.show()V")
+	s.m.agregaCorte(corteEjecucion{Tipo: "limite_pantallas", Actividad: "com.hola.contador.MainActivity",
+		Destino: "com.hola.contador.MainActivity", Ejecutados: pantallasMaximas, Limite: pantallasMaximas,
+		Detalle: "startActivity a MainActivity no se abrió: el tope de 1024 pantallas"})
+	s.actualizaRes()
+
+	publicado, err := json.Marshal(s.res)
+	if err != nil {
+		t.Fatalf("marshalar la sesión: %v", err)
+	}
+	var res resultadoEjecucion
+	if err := json.Unmarshal(publicado, &res); err != nil {
+		t.Fatalf("leer el resultado de sesión: %v", err)
+	}
+	if len(res.Cortes) != 1 || res.Cortes[0].Tipo != "limite_pantallas" ||
+		len(res.Diagnosticos) != 1 || res.Diagnosticos[0].Metodo != s.m.metodoActual {
+		t.Errorf("la sesión perdió los metadatos estructurados: cortes=%+v diagnósticos=%+v",
+			res.Cortes, res.Diagnosticos)
+	}
+}
+
+func TestLaSesionRegistraCorteAlLlegarAlTopeDePantallas(t *testing.T) {
+	m := nuevaMaquina(&programaDalvik{clases: map[string]*claseDalvik{}}, nil)
+	m.actividad = objDe("Lcom/hola/contador/MainActivity;")
+	m.pendiente = "Lcom/hola/contador/MainActivity;"
+	s := &sesionPreview{m: m, pantallas: make([]string, pantallasMaximas)}
+	s.estabilizaSesion()
+	if len(m.cortes) != 1 {
+		t.Fatalf("el tope de la sesión no publicó un corte: %+v", m.cortes)
+	}
+	corte := m.cortes[0]
+	if corte.Tipo != "limite_pantallas" || corte.Actividad != "com.hola.contador.MainActivity" ||
+		corte.Destino != corte.Actividad || corte.Ejecutados != pantallasMaximas || corte.Limite != pantallasMaximas {
+		t.Errorf("el corte de sesión quedó incompleto: %+v", corte)
+	}
+}
+
 func TestLaSesionAplicaDeltaEnElCaminoReal(t *testing.T) {
 	s := sesionDelContador(t)
 	onCreate := s.m.buscaMetodo("Lcom/hola/contador/MainActivity;", "onCreate", "(Landroid/os/Bundle;)V")

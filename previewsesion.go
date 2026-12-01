@@ -198,6 +198,16 @@ func (s *sesionPreview) estabilizaSesion() {
 			if len(s.pantallas) >= pantallasMaximas {
 				// el tope simétrico de los clics: corta una navegación circular antes de encadenar
 				// pantallas sin fin, como en el comando de una pasada.
+				actividad := ""
+				if m.actividad != nil {
+					actividad = claseCorta(m.actividad.clase)
+				}
+				detalle := fmt.Sprintf("startActivity a %s no se abrió: el tope de %d pantallas",
+					claseCorta(destino), pantallasMaximas)
+				m.agregaCorte(corteEjecucion{
+					Tipo: "limite_pantallas", Actividad: actividad, Destino: claseCorta(destino),
+					Ejecutados: len(s.pantallas), Limite: pantallasMaximas, Detalle: detalle,
+				})
 				m.avisa("startActivity a %s no se abrió: el tope de %d pantallas", claseCorta(destino),
 					pantallasMaximas)
 				continue
@@ -361,6 +371,8 @@ func (s *sesionPreview) actualizaRes() {
 			res.Avisos = append(res.Avisos, a)
 		}
 	}
+	res.Cortes = append(res.Cortes[:0], m.cortes...)
+	res.Diagnosticos = append(res.Diagnosticos[:0], m.diagnosticos...)
 	res.Reloj = m.ahora()
 	if m.registro != nil {
 		res.Ciclo = append([]string(nil), *m.registro...)

@@ -4562,3 +4562,54 @@ func TestAvisoNativosNoEjecutados(t *testing.T) {
 		t.Errorf("los avisos son %v, se esperaba el previo y uno nuevo", ej.Avisos)
 	}
 }
+
+func TestAvisoTipadoConservaTextoYPublicaOrigen(t *testing.T) {
+	m := maquinaDeStubs()
+	m.actividad = objDe("Lcom/hola/contador/MainActivity;")
+	m.metodoActual = "com.hola.contador.MainActivity.onCreate()V"
+	const mensaje = "android.widget.Toast.show()V no está en el dex ni en los stubs: se devuelve el cero de V"
+	m.avisaConCategoria("api-no-soportada", "stub-no-encontrado", "android.widget.Toast.show()V", "%s", mensaje)
+	m.avisaConCategoria("api-no-soportada", "stub-no-encontrado", "android.widget.Toast.show()V", "%s", mensaje)
+	m.metodoActual = "com.hola.contador.MainActivity.onClick(Landroid/view/View;)V"
+	m.avisaConCategoria("api-no-soportada", "stub-no-encontrado", "android.widget.Toast.show()V", "%s", mensaje)
+	if len(m.avisos) != 1 || m.avisos[0] != mensaje {
+		t.Fatalf("el aviso legible cambió o se duplicó: %v", m.avisos)
+	}
+	if len(m.diagnosticos) != 2 {
+		t.Fatalf("se conservaron %d contextos para dos callers: %+v", len(m.diagnosticos), m.diagnosticos)
+	}
+	d := m.diagnosticos[0]
+	if d.Categoria != "api-no-soportada" || d.Codigo != "stub-no-encontrado" ||
+		d.Origen != "android.widget.Toast.show()V" || d.Actividad != "com.hola.contador.MainActivity" ||
+		d.Metodo != "com.hola.contador.MainActivity.onCreate()V" || d.Mensaje != mensaje {
+		t.Errorf("el diagnóstico perdió su contexto: %+v", d)
+	}
+	publicado, err := json.Marshal(resultadoEjecucion{Avisos: m.avisos, Diagnosticos: m.diagnosticos})
+	if err != nil {
+		t.Fatalf("marshalar el resultado tipado: %v", err)
+	}
+	for _, campo := range []string{`"avisos":[`, `"diagnosticos":[`, `"origen":"android.widget.Toast.show()V"`,
+		`"actividad":"com.hola.contador.MainActivity"`, `"metodo":"com.hola.contador.MainActivity.onCreate()V"`,
+		`"metodo":"com.hola.contador.MainActivity.onClick(Landroid/view/View;)V"`} {
+		if !strings.Contains(string(publicado), campo) {
+			t.Errorf("el JSON no contiene %s: %s", campo, publicado)
+		}
+	}
+}
+
+func TestAvisoComposeRetiraDiagnosticoDeLaPlazaQueReemplaza(t *testing.T) {
+	m := maquinaDeStubs()
+	for i := 0; i < avisosMaximos-1; i++ {
+		m.avisa("aviso heredado %d", i)
+	}
+	m.avisaConCategoria("api-no-soportada", "stub-no-encontrado", "android.widget.Toast.show()V",
+		"API sin stub: android.widget.Toast.show()V")
+	if len(m.diagnosticos) != 1 || len(m.avisos) != avisosMaximos {
+		t.Fatalf("precondición inesperada: avisos=%d diagnósticos=%+v", len(m.avisos), m.diagnosticos)
+	}
+	m.avisaCompose("compose: Text(texto) (aproximación)")
+	if len(m.diagnosticos) != 0 || m.avisos[len(m.avisos)-1] != "compose: Text(texto) (aproximación)" {
+		t.Errorf("el diagnóstico apunta a una plaza ya reemplazada: avisos=%v diagnósticos=%+v",
+			m.avisos, m.diagnosticos)
+	}
+}

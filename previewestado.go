@@ -231,6 +231,8 @@ func solicitudesPermisosPublicadas(m *maquinaDalvik) []solicitudPermisoVista {
 type maquinaEstado struct {
 	Pasos            int                             `json:"pasos"`
 	Avisos           []string                        `json:"avisos"`
+	Cortes           []corteEjecucion                `json:"cortes,omitempty"`
+	Diagnosticos     []diagnosticoEjecucion          `json:"diagnosticos,omitempty"`
 	Vistos           map[string]bool                 `json:"vistos"`
 	Capturas         []capturaTexto                  `json:"capturas"`
 	Consola          []lineaConsola                  `json:"consola"`
@@ -574,7 +576,9 @@ func capturaObjeto(o *objetoDalvik, to *tablaObjetos) objetoEstado {
 
 func capturaMaquina(m *maquinaDalvik, to *tablaObjetos) maquinaEstado {
 	me := maquinaEstado{
-		Pasos: m.pasos, Avisos: copiaStrings(m.avisos), Vistos: copiaBool(m.vistos),
+		Pasos: m.pasos, Avisos: copiaStrings(m.avisos),
+		Cortes:       append([]corteEjecucion(nil), m.cortes...),
+		Diagnosticos: append([]diagnosticoEjecucion(nil), m.diagnosticos...), Vistos: copiaBool(m.vistos),
 		Capturas:    append([]capturaTexto(nil), m.capturas...),
 		Consola:     append([]lineaConsola(nil), m.consola...),
 		Interaccion: m.interaccion, Profundidad: m.profundidad,
@@ -854,6 +858,15 @@ func rellenaMaquina(m *maquinaDalvik, me maquinaEstado, objs []*objetoDalvik, ar
 	}
 	m.pasos = me.Pasos
 	m.avisos = append([]string(nil), me.Avisos...)
+	m.cortes = append([]corteEjecucion(nil), me.Cortes...)
+	m.diagnosticos = append([]diagnosticoEjecucion(nil), me.Diagnosticos...)
+	m.diagnosticosClave = map[claveDiagnosticoEjecucion]bool{}
+	for _, diagnostico := range m.diagnosticos {
+		m.diagnosticosClave[claveDiagnosticoEjecucion{
+			Categoria: diagnostico.Categoria, Codigo: diagnostico.Codigo, Origen: diagnostico.Origen,
+			Actividad: diagnostico.Actividad, Metodo: diagnostico.Metodo,
+		}] = true
+	}
 	m.vistos = mapaBool(me.Vistos)
 	m.capturas = append([]capturaTexto(nil), me.Capturas...)
 	m.consola = append([]lineaConsola(nil), me.Consola...)

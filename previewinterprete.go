@@ -300,6 +300,8 @@ type resultadoEjecucion struct {
 	// Cortes identifica salvaguardas que detuvieron pasos, tareas o navegación. `Error` y `Avisos`
 	// siguen conservando sus textos anteriores; este campo añade el motivo estructurado y el lugar.
 	Cortes []corteEjecucion `json:"cortes,omitempty"`
+	// Diagnosticos tipa algunos avisos mientras se migra el contrato sin cambiar `Avisos`.
+	Diagnosticos []diagnosticoEjecucion `json:"diagnosticos,omitempty"`
 	// PeticionesRed son las intenciones de red que la app registró. Sin ninguna llamada de red el
 	// campo se omite, para no añadir ruido a los JSON que el banco ya compara.
 	PeticionesRed []intencionRedWisp `json:"peticiones_red,omitempty"`
@@ -361,6 +363,26 @@ type corteEjecucion struct {
 	RelojSolicitado int64  `json:"relojSolicitado,omitempty"`
 	RelojAlcanzado  int64  `json:"relojAlcanzado,omitempty"`
 	Detalle         string `json:"detalle"`
+}
+
+// diagnosticoEjecucion clasifica un aviso conocido y conserva dónde apareció.
+type diagnosticoEjecucion struct {
+	Categoria string `json:"categoria"`
+	Codigo    string `json:"codigo"`
+	Origen    string `json:"origen,omitempty"`
+	Actividad string `json:"actividad,omitempty"`
+	Metodo    string `json:"metodo,omitempty"`
+	Mensaje   string `json:"mensaje"`
+}
+
+// claveDiagnosticoEjecucion separa la identidad del contexto del texto legado, que puede deduplicar
+// varios callers en una sola entrada de `avisos`.
+type claveDiagnosticoEjecucion struct {
+	Categoria string
+	Codigo    string
+	Origen    string
+	Actividad string
+	Metodo    string
 }
 
 // errorDexMalformado marca los fallos estructurales: un payload de switch que no cabe en el cuerpo o
@@ -1015,6 +1037,12 @@ type maquinaDalvik struct {
 	cortada bool
 	// cortes reúne las salvaguardas alcanzadas por esta pantalla durante la sesión.
 	cortes []corteEjecucion
+	// diagnosticos conserva metadatos solo para los avisos que tienen una categoría explícita.
+	diagnosticos []diagnosticoEjecucion
+	// diagnosticosClave evita reformatear una API sin stub que se repite en el mismo caller.
+	diagnosticosClave map[claveDiagnosticoEjecucion]bool
+	// metodoActual es el cuerpo Dalvik activo, para dar contexto a avisos tipados.
+	metodoActual string
 	// pasosBase es el valor de `pasos` al arrancar la tarea en curso: el límite de pasos se mide
 	// desde ahí, así que cada tarea de la cola tiene su propio presupuesto
 	pasosBase int
@@ -1661,6 +1689,7 @@ func nuevaMaquina(p *programaDalvik, tabla *tablaRecursos) *maquinaDalvik {
 	reloj := int64(0)
 	return &maquinaDalvik{prog: p, tabla: tabla, vistos: map[string]bool{},
 		avisosClave:       map[claveAviso]bool{},
+		diagnosticosClave: map[claveDiagnosticoEjecucion]bool{},
 		permisosResueltos: map[string]bool{},
 		vistas:            map[uint32]*objetoDalvik{}, almacen: nuevoAlmacenPreferencias(),
 		tiposVista: map[uint32]string{}, marcas: map[uint32]bool{}, pistas: map[uint32]string{},
@@ -2322,7 +2351,7 @@ func (m *maquinaDalvik) vistaDeInstancia(padre *objetoDalvik, id uint32) *objeto
 	return v
 }
 
-func (m *maquinaDalvik) avisa(formato string, args ...any) {
+func (m *maquinaDalvik) avisa(formato string, args ...any) bool {
 	// El formateador se llama en cada instrucción aproximada, pero el texto casi siempre ya se
 	// registró. Para los escalares con los que se escriben los avisos se construye una clave barata
 	// antes de formatear: si ya se vio, el aviso se corta sin pasar por `fmt.Sprintf`. La clave es
@@ -2330,14 +2359,14 @@ func (m *maquinaDalvik) avisa(formato string, args ...any) {
 	// texto siguen contando como un solo aviso, que es lo que hacía el código original.
 	clave, barata := claveAvisoDe(formato, args)
 	if barata && m.avisosClave[clave] {
-		return
+		return false
 	}
 	texto := fmt.Sprintf(formato, args...)
 	if m.vistos[texto] {
 		if barata && m.avisosClave != nil {
 			m.avisosClave[clave] = true
 		}
-		return
+		return false
 	}
 	if len(m.avisos) >= avisosMaximos {
 		// marcar también aquí: un aviso distinto que no cupo sigue siendo un aviso YA VISTO. Sin
@@ -2355,13 +2384,44 @@ func (m *maquinaDalvik) avisa(formato string, args ...any) {
 		} else {
 			m.avisos[len(m.avisos)-1] = marcador
 		}
-		return
+		return false
 	}
 	m.vistos[texto] = true
 	if barata && m.avisosClave != nil {
 		m.avisosClave[clave] = true
 	}
 	m.avisos = append(m.avisos, texto)
+	return true
+}
+
+// avisaConCategoria conserva el aviso de texto y añade contexto estructurado solo mientras ese
+// texto esté en el registro. Dos callers pueden compartir un aviso legible y mantener su propio
+// contexto; Studio los agrupa sin analizar frases.
+func (m *maquinaDalvik) avisaConCategoria(categoria, codigo, origen, formato string, args ...any) {
+	actividad := ""
+	if m.actividad != nil {
+		actividad = claseCorta(m.actividad.clase)
+	}
+	clave := claveDiagnosticoEjecucion{
+		Categoria: categoria, Codigo: codigo, Origen: origen, Actividad: actividad, Metodo: m.metodoActual,
+	}
+	if m.diagnosticosClave[clave] {
+		return
+	}
+	if m.diagnosticosClave == nil {
+		m.diagnosticosClave = map[claveDiagnosticoEjecucion]bool{}
+	}
+	mensaje := fmt.Sprintf(formato, args...)
+	m.avisa("%s", mensaje)
+	if len(m.diagnosticos) >= avisosMaximos || !contieneTexto(m.avisos, mensaje) {
+		m.diagnosticosClave[clave] = true
+		return
+	}
+	m.diagnosticos = append(m.diagnosticos, diagnosticoEjecucion{
+		Categoria: categoria, Codigo: codigo, Origen: origen, Actividad: actividad,
+		Metodo: m.metodoActual, Mensaje: mensaje,
+	})
+	m.diagnosticosClave[clave] = true
 }
 
 // claveAviso guarda el formato y hasta tres argumentos comparables sin convertirlos en texto. Es
@@ -2816,6 +2876,7 @@ func ejecutaOnCreateConEventosConRom(dxs []*dexFile, tabla *tablaRecursos, activ
 			res.Consola = m.consola
 			res.Avisos = m.avisos
 			res.Cortes = append(res.Cortes, m.cortes...)
+			res.Diagnosticos = append(res.Diagnosticos, m.diagnosticos...)
 			res.Marcas = m.marcasDeVista()
 			res.Pistas = m.pistasDeVista()
 			res.Recursos = m.recursosDeVista()
@@ -3069,6 +3130,7 @@ func ejecutaOnCreateConEventosConRom(dxs []*dexFile, tabla *tablaRecursos, activ
 	res.Marcas = m.marcasDeVista()
 	res.Pistas = m.pistasDeVista()
 	res.Recursos = m.recursosDeVista()
+	diagnosticosVistos := map[diagnosticoEjecucion]bool{}
 	for _, x := range todas {
 		res.Pasos += x.pasos
 		res.Interacciones += x.interaccion
@@ -3080,6 +3142,12 @@ func ejecutaOnCreateConEventosConRom(dxs []*dexFile, tabla *tablaRecursos, activ
 			}
 		}
 		res.Cortes = append(res.Cortes, x.cortes...)
+		for _, diagnostico := range x.diagnosticos {
+			if !diagnosticosVistos[diagnostico] {
+				diagnosticosVistos[diagnostico] = true
+				res.Diagnosticos = append(res.Diagnosticos, diagnostico)
+			}
+		}
 		for _, p := range x.peticionesRed {
 			vista := false
 			for _, q := range res.PeticionesRed {
@@ -4653,6 +4721,9 @@ func (m *maquinaDalvik) ejecutaCuerpo(clase string, met *metodoDalvik, args []an
 	if met == nil {
 		return nil, fmt.Errorf("%s: método sin cuerpo que ejecutar", claseCorta(clase))
 	}
+	metodoAnterior := m.metodoActual
+	m.metodoActual = claseCorta(clase) + "." + met.nombre + met.proto
+	defer func() { m.metodoActual = metodoAnterior }()
 	if met.item == nil {
 		return m.stubSinCuerpo(clase, met, args)
 	}
@@ -6872,7 +6943,9 @@ func (m *maquinaDalvik) invoca(op byte, d *dexFile, idx uint32, palabras []int, 
 
 	// 3) sin resolver: cero del tipo de retorno y aviso, que es lo que evita confundir una
 	// aproximación con una ejecución
-	m.avisa("%s.%s%s no está en el dex ni en los stubs: se devuelve el cero de %s",
+	m.avisaConCategoria("api-no-soportada", "stub-no-encontrado",
+		claseCorta(ref.owner)+"."+nombre+proto,
+		"%s.%s%s no está en el dex ni en los stubs: se devuelve el cero de %s",
 		claseCorta(ref.owner), nombre, proto, ref.proto.returnType)
 	return valorCero(ref.proto.returnType), nil
 }
@@ -7724,7 +7797,18 @@ func (m *maquinaDalvik) avisaCompose(formato string, args ...any) {
 	}
 	if len(m.avisos) >= avisosMaximos && len(m.avisos) > 0 {
 		m.vistos[texto] = true
-		m.avisos[len(m.avisos)-1] = texto
+		indice := len(m.avisos) - 1
+		reemplazado := m.avisos[indice]
+		m.avisos[indice] = texto
+		if reemplazado != texto && len(m.diagnosticos) > 0 {
+			conservados := m.diagnosticos[:0]
+			for _, diagnostico := range m.diagnosticos {
+				if diagnostico.Mensaje != reemplazado {
+					conservados = append(conservados, diagnostico)
+				}
+			}
+			m.diagnosticos = conservados
+		}
 		return
 	}
 	m.avisa("%s", texto)

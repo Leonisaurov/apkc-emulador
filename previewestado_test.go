@@ -198,3 +198,39 @@ func TestElPreviewConservaElEstadoAlRecrear(t *testing.T) {
 		t.Errorf("la actividad recreada hizo onCreate %d veces y se esperaban 2", n)
 	}
 }
+
+func TestElEstadoConservaCortesYDiagnosticosTipados(t *testing.T) {
+	m := nuevaMaquina(nil, nil)
+	m.actividad = objDe("Lcom/hola/contador/MainActivity;")
+	m.metodoActual = "com.hola.contador.MainActivity.onCreate()V"
+	m.avisaConCategoria("api-no-soportada", "stub-no-encontrado", "android.widget.Toast.show()V",
+		"API sin stub: android.widget.Toast.show()V")
+	m.cortes = []corteEjecucion{{Tipo: "limite_pasos", Actividad: "com.hola.contador.MainActivity",
+		Metodo: "MainActivity.bucle()V", Ejecutados: pasosMaximos, Limite: pasosMaximos,
+		Detalle: "se alcanzó el límite de pasos"}}
+	m.cortada = true
+
+	estado := capturaEstado(m)
+	serializado, err := json.Marshal(estado)
+	if err != nil {
+		t.Fatalf("el estado no se serializa: %v", err)
+	}
+	if !strings.Contains(string(serializado), `"cortes":[`) ||
+		!strings.Contains(string(serializado), `"diagnosticos":[`) {
+		t.Fatalf("el estado omitió los datos estructurados: %s", serializado)
+	}
+	restaurada, err := restauraEstado(estado)
+	if err != nil {
+		t.Fatalf("el estado no se restaura: %v", err)
+	}
+	if len(restaurada.cortes) != 1 || !restaurada.cortada || len(restaurada.diagnosticos) != 1 {
+		t.Fatalf("la restauración perdió los campos: cortes=%+v cortada=%v diagnósticos=%+v",
+			restaurada.cortes, restaurada.cortada, restaurada.diagnosticos)
+	}
+	restaurada.metodoActual = "com.hola.contador.MainActivity.onCreate()V"
+	restaurada.avisaConCategoria("api-no-soportada", "stub-no-encontrado", "android.widget.Toast.show()V",
+		"API sin stub: android.widget.Toast.show()V")
+	if len(restaurada.diagnosticos) != 1 {
+		t.Errorf("rehidratar el contexto duplicó el diagnóstico: %+v", restaurada.diagnosticos)
+	}
+}
