@@ -1622,3 +1622,37 @@ func BenchmarkVolcado(b *testing.B) {
 		}
 	}
 }
+
+// FuzzLeeAXMLNoPanic guarda fixtures válidas del escritor y entradas vacías para asegurar que
+// el lector de layouts no entra en pánico con archivos binarios malformados.
+func FuzzLeeAXMLNoPanic(f *testing.F) {
+	if datos, err := escribeAXML(layoutDelStudio()); err == nil {
+		f.Add(datos)
+	}
+	f.Add([]byte{})
+	f.Fuzz(func(t *testing.T, datos []byte) {
+		_, _ = leeAXML(datos)
+	})
+}
+
+// FuzzLeeTablaNoPanic aplica la misma garantía al lector de resources.arsc.
+func FuzzLeeTablaNoPanic(f *testing.F) {
+	if datos, err := escribeTablaRecursos(tablaDelStudio()); err == nil {
+		f.Add(datos)
+	}
+	f.Add([]byte{})
+	f.Fuzz(func(t *testing.T, datos []byte) {
+		_, _ = leeTabla(datos)
+	})
+}
+
+// FuzzReadDexNoPanic parte de un dex real de fixture y comprueba entradas arbitrarias.
+func FuzzReadDexNoPanic(f *testing.F) {
+	if datos, err := base64.StdEncoding.DecodeString(d8DexFixture); err == nil {
+		f.Add(datos)
+	}
+	f.Add([]byte{})
+	f.Fuzz(func(t *testing.T, datos []byte) {
+		_, _ = readDex(datos)
+	})
+}
