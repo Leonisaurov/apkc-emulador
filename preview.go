@@ -32,6 +32,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"compress/zlib"
+	"debug/elf"
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
@@ -340,8 +341,8 @@ type modeloVista struct {
 	Icono *recursoImagenVista `json:"icono,omitempty"`
 	Raiz  *nodoVista          `json:"raiz"`
 	// Nativos es el inventario de librerías del APK: nombre, ABI y tamaño vienen del directorio
-	// central del ZIP; de cada entrada se inspecciona como máximo la cabecera ELF (64 bytes). No se
-	// lee el cuerpo completo ni se ejecuta la biblioteca.
+	// central; inspecciona cabecera (64 bytes) y analiza símbolos con límites por archivo y APK. Nunca
+	// carga ni ejecuta la biblioteca.
 	Nativos []libreriaNativaVista `json:"nativos,omitempty"`
 }
 
@@ -395,13 +396,26 @@ func (m modeloVista) MarshalJSON() ([]byte, error) {
 // inspeccionELFVista publica solo los campos de cabecera suficientes para comparar clase, endian y
 // máquina con la ABI del directorio. `compatible` no significa que Android pueda cargar el ELF.
 type inspeccionELFVista struct {
-	Estado  string `json:"estado"`
-	Formato string `json:"formato,omitempty"`
-	Orden   string `json:"orden,omitempty"`
-	Tipo    uint16 `json:"tipo,omitempty"`
-	Maquina uint16 `json:"maquina,omitempty"`
-	Motivo  string `json:"motivo,omitempty"`
+	Estado             string   `json:"estado"`
+	Formato            string   `json:"formato,omitempty"`
+	Orden              string   `json:"orden,omitempty"`
+	Tipo               uint16   `json:"tipo,omitempty"`
+	Maquina            uint16   `json:"maquina,omitempty"`
+	Motivo             string   `json:"motivo,omitempty"`
+	Analisis           string   `json:"analisis,omitempty"`
+	Dependencias       []string `json:"dependencias,omitempty"`
+	JNIOnLoad          bool     `json:"jniOnLoad,omitempty"`
+	SimbolosJava       []string `json:"simbolosJava,omitempty"`
+	DetallesRecortados bool     `json:"detallesRecortados,omitempty"`
 }
+
+const (
+	limiteELFPorBiblioteca = 1 << 20
+	limiteELFPorAPK        = 4 << 20
+	limiteELFDependencias  = 32
+	limiteELFSymbols       = 64
+	limiteELFNombre        = 256
+)
 
 type abiELFEsperada struct {
 	clase   byte
@@ -517,6 +531,97 @@ func inspeccionaCabeceraELF(f *zip.File, abi string) inspeccionELFVista {
 	return resultado
 }
 
+// inspeccionaDetallesELF lee el cuerpo solo de una biblioteca pequeña. El límite por APK evita que
+// un conjunto de muchos .so chicos acumule una lectura grande; LimitReader también contiene un ZIP
+// cuyo tamaño declarado no coincide con los bytes que realmente descomprime.
+func inspeccionaDetallesELF(f *zip.File, presupuesto uint64, base inspeccionELFVista) (inspeccionELFVista, uint64) {
+	if f == nil || base.Estado != "compatible" {
+		return base, 0
+	}
+	if f.UncompressedSize64 > limiteELFPorBiblioteca {
+		base.Analisis = "omitido_tamano"
+		return base, 0
+	}
+	if presupuesto == 0 || f.UncompressedSize64 > presupuesto {
+		base.Analisis = "omitido_presupuesto"
+		return base, 0
+	}
+	limite := uint64(limiteELFPorBiblioteca)
+	if presupuesto < limite {
+		limite = presupuesto
+	}
+	rc, err := f.Open()
+	if err != nil {
+		base.Analisis, base.Motivo = "error", "no se pudo abrir la biblioteca para inspeccionar símbolos"
+		return base, 0
+	}
+	contenido, err := io.ReadAll(io.LimitReader(rc, int64(limite)+1))
+	errCerrar := rc.Close()
+	leidos := uint64(len(contenido))
+	if err != nil || errCerrar != nil {
+		base.Analisis, base.Motivo = "error", "falló la lectura acotada del ELF"
+		return base, leidos
+	}
+	if leidos > limite {
+		base.Analisis = "omitido_limite_real"
+		return base, leidos
+	}
+	if leidos != f.UncompressedSize64 {
+		base.Analisis, base.Motivo = "error", "el tamaño descomprimido difiere del directorio ZIP"
+		return base, leidos
+	}
+	archivo, err := elf.NewFile(bytes.NewReader(contenido))
+	if err != nil {
+		base.Analisis, base.Motivo = "error", "el parser ELF rechazó la biblioteca"
+		return base, leidos
+	}
+	defer archivo.Close()
+	dependencias, err := archivo.DynString(elf.DT_NEEDED)
+	if err != nil {
+		base.Analisis, base.Motivo = "error", "no se pudo leer DT_NEEDED"
+		return base, leidos
+	}
+	for i, dependencia := range dependencias {
+		if i >= limiteELFDependencias {
+			base.DetallesRecortados = true
+			break
+		}
+		if len(dependencia) > limiteELFNombre {
+			dependencia = dependencia[:limiteELFNombre]
+			base.DetallesRecortados = true
+		}
+		base.Dependencias = append(base.Dependencias, dependencia)
+	}
+	simbolos, err := archivo.DynamicSymbols()
+	if err != nil {
+		base.Analisis, base.Motivo = "error", "no se pudo leer la tabla dinámica de símbolos"
+		return base, leidos
+	}
+	for _, simbolo := range simbolos {
+		if simbolo.Section == elf.SHN_UNDEF {
+			continue
+		}
+		if simbolo.Name == "JNI_OnLoad" {
+			base.JNIOnLoad = true
+		}
+		if !strings.HasPrefix(simbolo.Name, "Java_") {
+			continue
+		}
+		if len(base.SimbolosJava) >= limiteELFSymbols {
+			base.DetallesRecortados = true
+			break
+		}
+		nombre := simbolo.Name
+		if len(nombre) > limiteELFNombre {
+			nombre = nombre[:limiteELFNombre]
+			base.DetallesRecortados = true
+		}
+		base.SimbolosJava = append(base.SimbolosJava, nombre)
+	}
+	base.Analisis = "completo"
+	return base, leidos
+}
+
 // libreriaNativaVista describe una entrada lib/<abi>/<fichero>.so. Tamano es UncompressedSize64:
 // lo que el propio ZIP publica, sin descomprimir ni medir el fichero.
 type libreriaNativaVista struct {
@@ -531,17 +636,25 @@ type libreriaNativaVista struct {
 // (64 bytes); no lee el cuerpo completo ni ejecuta código nativo.
 func inventarioNativoDeLaAPK(zr *zip.Reader) []libreriaNativaVista {
 	var nativos []libreriaNativaVista
+	presupuesto := uint64(limiteELFPorAPK)
 	for _, f := range zr.File {
 		partes := strings.Split(f.Name, "/")
 		if len(partes) != 3 || partes[0] != "lib" || partes[1] == "" ||
 			partes[2] == "" || !strings.HasSuffix(partes[2], ".so") {
 			continue
 		}
+		inspeccion := inspeccionaCabeceraELF(f, partes[1])
+		inspeccion, leidos := inspeccionaDetallesELF(f, presupuesto, inspeccion)
+		if leidos >= presupuesto {
+			presupuesto = 0
+		} else {
+			presupuesto -= leidos
+		}
 		nativos = append(nativos, libreriaNativaVista{
 			Ruta:       f.Name,
 			Abi:        partes[1],
 			Tamano:     f.UncompressedSize64,
-			Inspeccion: inspeccionaCabeceraELF(f, partes[1]),
+			Inspeccion: inspeccion,
 		})
 	}
 	return nativos
@@ -3172,8 +3285,9 @@ func avisoNativosDevuelve(avisos []string, nativos []libreriaNativaVista) []stri
 		sustantivo = "librería nativa"
 	}
 	texto := avisoNativosNoEjecutados + " el apk declara " + strconv.Itoa(len(nativos)) + " " +
-		sustantivo + " (.so) en lib/<abi>/; el emulador publica nombre, ABI, tamaño ZIP e inspección " +
-		"de hasta 64 bytes de cabecera ELF, pero no carga ni ejecuta código nativo y no simula la pantalla de la app"
+		sustantivo + " (.so) en lib/<abi>/; el emulador publica nombre, ABI, tamaño ZIP, cabecera ELF " +
+		"de hasta 64 bytes y análisis dinámico acotado para bibliotecas pequeñas, pero no carga ni ejecuta " +
+		"código nativo y no simula la pantalla de la app"
 	if contieneNombre(avisos, texto) {
 		return avisos
 	}

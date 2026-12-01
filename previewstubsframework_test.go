@@ -12,6 +12,7 @@ package main
 import (
 	"archive/zip"
 	"bytes"
+	"crypto/sha256"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -5000,12 +5001,88 @@ func TestInventarioNativoInspeccionaCabecerasSinLeerCuerpo(t *testing.T) {
 	}
 }
 
+// TestInspeccionMetadatosELFContraBibliotecaReal compara el parser con una .so C pequeña ya
+// compilada y revisada con readelf/nm. Es optativa para no exigir un compilador ni guardar un ELF
+// del host en el repositorio; el comando reproducible y el hash están en la evidencia §493.
+func TestInspeccionMetadatosELFContraBibliotecaReal(t *testing.T) {
+	ruta := os.Getenv("APKC_ELF_FIXTURE")
+	if ruta == "" {
+		t.Skip("define APKC_ELF_FIXTURE con la biblioteca compilada para comparar readelf/nm")
+	}
+	contenido, err := os.ReadFile(ruta)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const shaEsperado = "a40522ea447a6675d6f3b49d786e83a393bc53f02b71a7ec2bbb35705f0cc3fc"
+	if got := fmt.Sprintf("%x", sha256.Sum256(contenido)); got != shaEsperado {
+		t.Fatalf("la fixture cambió: SHA-256=%s; se esperaba %s", got, shaEsperado)
+	}
+	var comprimido bytes.Buffer
+	zw := zip.NewWriter(&comprimido)
+	w, err := zw.Create("lib/x86_64/libfixture.so")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.Write(contenido); err != nil {
+		t.Fatal(err)
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	zr, err := zip.NewReader(bytes.NewReader(comprimido.Bytes()), int64(comprimido.Len()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := inventarioNativoDeLaAPK(zr)[0].Inspeccion
+	if got.Estado != "compatible" || got.Analisis != "completo" ||
+		len(got.Dependencias) != 1 || got.Dependencias[0] != "libc.so.6" || !got.JNIOnLoad ||
+		len(got.SimbolosJava) != 1 || got.SimbolosJava[0] != "Java_org_example_Native_ping" {
+		t.Fatalf("el parser difiere de readelf/nm: %+v", got)
+	}
+}
+
+func TestInspeccionELFRespetaPresupuestoPorAPK(t *testing.T) {
+	const cantidad = 5
+	const tamano = 900 << 10
+	contenido := make([]byte, tamano)
+	copy(contenido[:4], []byte{0x7f, 'E', 'L', 'F'})
+	contenido[4], contenido[5], contenido[6] = 2, 1, 1
+	binary.LittleEndian.PutUint16(contenido[16:18], 3)
+	binary.LittleEndian.PutUint16(contenido[18:20], 183)
+	binary.LittleEndian.PutUint32(contenido[20:24], 1)
+	binary.LittleEndian.PutUint16(contenido[52:54], 64)
+	var b bytes.Buffer
+	zw := zip.NewWriter(&b)
+	for i := 0; i < cantidad; i++ {
+		w, err := zw.Create(fmt.Sprintf("lib/arm64-v8a/lib%d.so", i))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.Write(contenido); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	zr, err := zip.NewReader(bytes.NewReader(b.Bytes()), int64(b.Len()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := inventarioNativoDeLaAPK(zr)
+	if len(got) != cantidad || got[0].Inspeccion.Estado != "compatible" ||
+		got[cantidad-1].Inspeccion.Estado != "compatible" ||
+		got[cantidad-1].Inspeccion.Analisis != "omitido_presupuesto" {
+		t.Fatalf("el límite acumulado por APK no se aplicó tras %d bibliotecas: %+v", cantidad, got)
+	}
+}
+
 // TestAvisoNativosNoEjecutados comprueba que el inventario de .so solo añade UN aviso, que dice
 // explícitamente que no se ejecuta código nativo, y que no toca ningún otro campo de la ejecución.
 func TestAvisoNativosNoEjecutados(t *testing.T) {
 	const esperado = "nativos-no-ejecutados: el apk declara 4 librerías nativas (.so) en lib/<abi>/; " +
-		"el emulador publica nombre, ABI, tamaño ZIP e inspección de hasta 64 bytes de cabecera ELF, " +
-		"pero no carga ni ejecuta código nativo y no simula la pantalla de la app"
+		"el emulador publica nombre, ABI, tamaño ZIP, cabecera ELF de hasta 64 bytes y análisis dinámico " +
+		"acotado para bibliotecas pequeñas, pero no carga ni ejecuta código nativo y no simula la pantalla de la app"
 	cuatro := []libreriaNativaVista{
 		{Ruta: "lib/arm64-v8a/libgodot.so", Abi: "arm64-v8a", Tamano: 1024},
 		{Ruta: "lib/armeabi-v7a/libgodot.so", Abi: "armeabi-v7a", Tamano: 512},
