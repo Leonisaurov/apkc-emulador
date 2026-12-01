@@ -752,6 +752,8 @@ func TestRedSinPeticionSinImportesDeRed(t *testing.T) {
 // de `Lifecycling.getObserverConstructorType`.
 func TestLifecycleDelCompanionAlObservador(t *testing.T) {
 	m := maquinaDeStubs()
+	m.actividad = objDe("Lorg/schabi/newpipe/MainActivity;")
+	m.metodoActual = "org.schabi.newpipe.MainActivity.onCreate()V"
 	owner := objDe("Lorg/schabi/newpipe/MainActivity;")
 	companion := objDe("Landroidx/savedstate/SavedStateRegistryController$Companion;")
 
@@ -786,6 +788,28 @@ func TestLifecycleDelCompanionAlObservador(t *testing.T) {
 	}
 	if tipo != int32(1) {
 		t.Errorf("getObserverConstructorType devolvió %v y se esperaba 1 (reflexión)", tipo)
+	}
+	if len(m.diagnosticos) != 2 {
+		t.Fatalf("create y getObserverConstructorType publicaron %d diagnósticos: %+v", len(m.diagnosticos), m.diagnosticos)
+	}
+	for _, esperado := range []struct {
+		origen string
+		codigo string
+	}{
+		{"androidx.savedstate.SavedStateRegistryController$Companion.create(Landroidx/savedstate/SavedStateRegistryOwner;)Landroidx/savedstate/SavedStateRegistryController;", "savedstate-controlador-sintetico"},
+		{"androidx.lifecycle.Lifecycling.getObserverConstructorType(Ljava/lang/Object;)I", "lifecycle-observer-reflexion"},
+	} {
+		encontrado := false
+		for _, d := range m.diagnosticos {
+			if d.Categoria == "api-aproximada" && d.Codigo == esperado.codigo &&
+				d.Origen == esperado.origen && d.Actividad == "org.schabi.newpipe.MainActivity" &&
+				d.Metodo == m.metodoActual && contieneTexto(m.avisos, d.Mensaje) {
+				encontrado = true
+			}
+		}
+		if !encontrado {
+			t.Errorf("falta diagnóstico %s/%s con caller: %+v", esperado.codigo, esperado.origen, m.diagnosticos)
+		}
 	}
 
 	// un Class sin el campo `$tipo` no debe dejar una cadena vacía: eso era lo que hacía caer el
@@ -2826,6 +2850,8 @@ func cadenaGetLifecycle(receptor any) (*maquinaDalvik, any, error) {
 func TestGetLifecycleDevuelveElRegistryDelDex(t *testing.T) {
 	m := maquinaDeStubs()
 	actividad := objDe("Lorg/schabi/newpipe/MainActivity;")
+	m.actividad = actividad
+	m.metodoActual = "org.schabi.newpipe.MainActivity.onCreate()V"
 	registry := objDe("Landroidx/lifecycle/LifecycleRegistry;")
 	actividad.campos["Landroidx/core/app/ComponentActivity;.lifecycleRegistry"] = registry
 
@@ -2849,6 +2875,45 @@ func TestGetLifecycleDevuelveElRegistryDelDex(t *testing.T) {
 	}
 	if avisos := strings.Join(m.avisos, "\n"); !strings.Contains(avisos, "LifecycleRegistry que el dex construyó") {
 		t.Errorf("falta el aviso de aproximación: %s", avisos)
+	}
+	if len(m.diagnosticos) != 2 {
+		t.Fatalf("getLifecycle publicó %d diagnósticos para sus dos firmas: %+v", len(m.diagnosticos), m.diagnosticos)
+	}
+	for _, candidato := range []string{"Landroidx/lifecycle/LifecycleOwner;", "Landroidx/savedstate/SavedStateRegistryOwner;"} {
+		origen := claseCorta(candidato) + ".getLifecycle()Landroidx/lifecycle/Lifecycle;"
+		encontrado := false
+		for _, d := range m.diagnosticos {
+			if d.Categoria == "api-aproximada" && d.Codigo == "lifecycle-del-dex" &&
+				d.Origen == origen && d.Actividad == "org.schabi.newpipe.MainActivity" &&
+				d.Metodo == m.metodoActual {
+				encontrado = true
+			}
+		}
+		if !encontrado {
+			t.Errorf("getLifecycle no registró %s: %+v", origen, m.diagnosticos)
+		}
+	}
+}
+
+func TestGetLifecycleRegistraElRespaldoDelReceptor(t *testing.T) {
+	m := maquinaDeStubs()
+	actividad := objDe("Lorg/schabi/newpipe/MainActivity;")
+	m.actividad = actividad
+	m.metodoActual = "org.schabi.newpipe.MainActivity.onCreate()V"
+	registry := objDe("Landroidx/lifecycle/LifecycleRegistry;")
+	actividad.campos["campo-version-androidx"] = registry
+
+	v, ok, err := m.intentaStub([]string{"Landroidx/lifecycle/LifecycleOwner;"}, "getLifecycle",
+		"()Landroidx/lifecycle/Lifecycle;", nil, actividad)
+	if err != nil || !ok || v != registry {
+		t.Fatalf("getLifecycle no devolvió el registry sembrado: v=%v ok=%v err=%v", v, ok, err)
+	}
+	if len(m.diagnosticos) != 1 || m.diagnosticos[0].Categoria != "api-aproximada" ||
+		m.diagnosticos[0].Codigo != "lifecycle-del-receptor" ||
+		m.diagnosticos[0].Origen != "androidx.lifecycle.LifecycleOwner.getLifecycle()Landroidx/lifecycle/Lifecycle;" ||
+		m.diagnosticos[0].Actividad != "org.schabi.newpipe.MainActivity" ||
+		m.diagnosticos[0].Metodo != m.metodoActual {
+		t.Errorf("el respaldo no conservó destino y caller: %+v", m.diagnosticos)
 	}
 }
 
@@ -2977,6 +3042,8 @@ func TestDatosDelMapaAceptaLinkedHashMap(t *testing.T) {
 func TestGetSavedStateRegistryDevuelveElDelDex(t *testing.T) {
 	m := maquinaDeStubs()
 	actividad := objDe("Lorg/schabi/newpipe/MainActivity;")
+	m.actividad = actividad
+	m.metodoActual = "org.schabi.newpipe.MainActivity.onCreate()V"
 	registry := objDe("Landroidx/savedstate/SavedStateRegistry;")
 	controlador := objDe("Landroidx/savedstate/SavedStateRegistryController;")
 	controlador.campos["Landroidx/savedstate/SavedStateRegistryController;.savedStateRegistry"] = registry
@@ -2989,6 +3056,15 @@ func TestGetSavedStateRegistryDevuelveElDelDex(t *testing.T) {
 	}
 	if avisos := strings.Join(m.avisos, "\n"); !strings.Contains(avisos, "SavedStateRegistry que el dex construyó") {
 		t.Errorf("falta el aviso de aproximación: %s", avisos)
+	}
+	if len(m.diagnosticos) != 1 || m.diagnosticos[0].Categoria != "api-aproximada" ||
+		m.diagnosticos[0].Codigo != "savedstate-registry-del-dex" ||
+		m.diagnosticos[0].Origen != "androidx.savedstate.SavedStateRegistryOwner.getSavedStateRegistry()Landroidx/savedstate/SavedStateRegistry;" ||
+		m.diagnosticos[0].Actividad != "org.schabi.newpipe.MainActivity" ||
+		m.diagnosticos[0].Metodo != m.metodoActual ||
+		m.diagnosticos[0].Mensaje != m.avisos[len(m.avisos)-1] {
+		t.Errorf("getSavedStateRegistry perdió su contexto tipado: avisos=%v diagnósticos=%+v",
+			m.avisos, m.diagnosticos)
 	}
 
 	// otra firma y otro receptor no deben casa: el stub no inventa un registry
@@ -3059,6 +3135,8 @@ func actividadConControladorDeSavedState() (*objetoDalvik, *objetoDalvik) {
 func TestFragmentSavedStateDevuelveElRegistryDelControlador(t *testing.T) {
 	actividad, registry := actividadConControladorDeSavedState()
 	m := maquinaDeStubs()
+	m.actividad = actividad
+	m.metodoActual = "org.godotengine.godot.GodotActivity.onCreate()V"
 	v, ok, err := m.intentaStub([]string{"Landroidx/fragment/app/FragmentActivity;"},
 		"getSavedStateRegistry", "()Landroidx/savedstate/SavedStateRegistry;", nil, actividad)
 	if err != nil || !ok || v != registry {
@@ -3067,6 +3145,14 @@ func TestFragmentSavedStateDevuelveElRegistryDelControlador(t *testing.T) {
 	if avisos := strings.Join(m.avisos, "\n"); !strings.Contains(avisos, "FragmentActivity.getSavedStateRegistry") ||
 		!strings.Contains(avisos, "aproximación") {
 		t.Errorf("falta el aviso de aproximación de FragmentActivity: %s", avisos)
+	}
+	if len(m.diagnosticos) != 1 || m.diagnosticos[0].Categoria != "api-aproximada" ||
+		m.diagnosticos[0].Codigo != "savedstate-registry-del-dex" ||
+		m.diagnosticos[0].Origen != "androidx.fragment.app.FragmentActivity.getSavedStateRegistry()Landroidx/savedstate/SavedStateRegistry;" ||
+		m.diagnosticos[0].Actividad != "org.godotengine.godot.GodotActivity" ||
+		m.diagnosticos[0].Metodo != m.metodoActual {
+		t.Errorf("FragmentActivity perdió su contexto tipado: avisos=%v diagnósticos=%+v",
+			m.avisos, m.diagnosticos)
 	}
 
 	m, obtenido, err := cadenaFragmentSavedState(actividad)

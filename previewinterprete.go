@@ -11410,9 +11410,11 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			const claseControlador = "Landroidx/savedstate/SavedStateRegistryController;"
 			controlador := &objetoDalvik{clase: claseControlador, campos: map[string]any{}}
 			if m.initSavedStateConDex(claseControlador, controlador, vals[0], 0) {
-				m.avisa("SavedStateRegistryController.create: se ejecutó el <init> del dex sobre el controlador (aproximación)")
+				m.avisaAproximacionApi(candidatos, nombre, proto, "savedstate-controlador-inicializado",
+					"SavedStateRegistryController.create: se ejecutó el <init> del dex sobre el controlador (aproximación)")
 			} else {
-				m.avisa("SavedStateRegistryController.create: el dex no trae <init> del controlador; se devuelve el controlador del stub (aproximación)")
+				m.avisaAproximacionApi(candidatos, nombre, proto, "savedstate-controlador-sintetico",
+					"SavedStateRegistryController.create: el dex no trae <init> del controlador; se devuelve el controlador del stub (aproximación)")
 			}
 			// el campo histórico se conserva para las pruebas y para quien aún lo lee; el dex
 			// escribe además sus campos `owner` y `savedStateRegistry`.
@@ -11634,13 +11636,15 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			// sigue siendo el de la actividad, así que se comparte el mismo registry.
 			if es("Landroidx/fragment/app/FragmentActivity;") {
 				if registry := registryDelOwnerSavedState(obj); registry != nil {
-					m.avisa("FragmentActivity.getSavedStateRegistry: se devuelve el SavedStateRegistry que el dex construyó en el controlador de la actividad (aproximación)")
+					m.avisaAproximacionApi(candidatos, nombre, proto, "savedstate-registry-del-dex",
+						"FragmentActivity.getSavedStateRegistry: se devuelve el SavedStateRegistry que el dex construyó en el controlador de la actividad (aproximación)")
 					return registry, true, nil
 				}
 			}
 			if es("Landroidx/savedstate/SavedStateRegistryOwner;", "Landroidx/activity/ComponentActivity;") {
 				if registry := registryDelOwnerSavedState(obj); registry != nil {
-					m.avisa("SavedStateRegistryOwner.getSavedStateRegistry: se devuelve el SavedStateRegistry que el dex construyó en el controlador (aproximación)")
+					m.avisaAproximacionApi(candidatos, nombre, proto, "savedstate-registry-del-dex",
+						"SavedStateRegistryOwner.getSavedStateRegistry: se devuelve el SavedStateRegistry que el dex construyó en el controlador (aproximación)")
 					return registry, true, nil
 				}
 			}
@@ -11670,7 +11674,8 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			}
 			for _, clave := range claves {
 				if registry := obj.campos[clave]; registry != nil {
-					m.avisa("LifecycleOwner.getLifecycle: se devuelve el LifecycleRegistry que el dex construyó en la actividad (aproximación)")
+					m.avisaAproximacionApi(candidatos, nombre, proto, "lifecycle-del-dex",
+						"LifecycleOwner.getLifecycle: se devuelve el LifecycleRegistry que el dex construyó en la actividad (aproximación)")
 					return registry, true, nil
 				}
 			}
@@ -11679,7 +11684,8 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			for _, v := range obj.campos {
 				if reg, ok := v.(*objetoDalvik); ok && reg != nil &&
 					strings.HasSuffix(reg.clase, "/LifecycleRegistry;") {
-					m.avisa("LifecycleOwner.getLifecycle: se devuelve el LifecycleRegistry guardado en el receptor (aproximación)")
+					m.avisaAproximacionApi(candidatos, nombre, proto, "lifecycle-del-receptor",
+						"LifecycleOwner.getLifecycle: se devuelve el LifecycleRegistry guardado en el receptor (aproximación)")
 					return reg, true, nil
 				}
 			}
@@ -11700,10 +11706,13 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			nombre = strings.ReplaceAll(nombre, "/", ".")
 			generado := strings.HasSuffix(nombre, "_LifecycleAdapter")
 			resultado := int32(1)
+			codigo := "lifecycle-observer-reflexion"
 			if generado {
 				resultado = int32(2)
+				codigo = "lifecycle-observer-adaptador"
 			}
-			m.avisa("Lifecycling.getObserverConstructorType: observador %s modelado como %s sin ejecutar el cuerpo del dex (aproximación)",
+			m.avisaAproximacionApi(candidatos, "getObserverConstructorType", proto, codigo,
+				"Lifecycling.getObserverConstructorType: observador %s modelado como %s sin ejecutar el cuerpo del dex (aproximación)",
 				nombre, map[bool]string{true: "GeneratedAdapter", false: "LifecycleObserver por reflexión"}[generado])
 			return resultado, true, nil
 		}
