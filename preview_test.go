@@ -228,6 +228,24 @@ func TestPreviewSobreUnAPKDeLosEscritores(t *testing.T) {
 	}
 }
 
+func TestPreviewPublicaLaVersionDelContrato(t *testing.T) {
+	datos, err := json.Marshal(&modeloVista{
+		Paquete:  "com.ejemplo",
+		Pantalla: rectVista{Ancho: dpPantallaAncho, Alto: dpPantallaAlto},
+		Raiz:     &nodoVista{Tipo: "FrameLayout"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var modelo map[string]any
+	if err := json.Unmarshal(datos, &modelo); err != nil {
+		t.Fatal(err)
+	}
+	if modelo["contractVersion"] != float64(versionContratoPreview) {
+		t.Fatalf("el resultado no publica contractVersion=%d: %s", versionContratoPreview, datos)
+	}
+}
+
 // TestPreviewSobreLosBytesDeAapt2: los tres ficheros reales de la Fase 3, los que escribió el aapt2
 // del teléfono sobre el proyecto del studio, metidos en un apk en memoria. Es el otro extremo de la
 // simetría y la prueba de que el formato leído no es solo el que escribimos nosotros.
@@ -1070,10 +1088,10 @@ func TestHashCodeDelConmutadorDeMime(t *testing.T) {
 		cadena   string
 		esperado int32
 	}{
-		{"text", 3556653},        // rama `file` del gestor
-		{"image", 100313435},     // rama `picture`
-		{"video", 112202875},     // rama `video`
-		{"audio", 93166550},      // rama `audio`
+		{"text", 3556653},           // rama `file` del gestor
+		{"image", 100313435},        // rama `picture`
+		{"video", 112202875},        // rama `video`
+		{"audio", 93166550},         // rama `audio`
 		{"application", 1554253136}, // rama `archive`/comodín
 	}
 	for _, caso := range casos {

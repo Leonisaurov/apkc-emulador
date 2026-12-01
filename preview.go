@@ -314,14 +314,15 @@ func (n *nodoVista) estaGone() bool { return n.visibilidad == vistaGone }
 // modeloVista es el JSON que sale por stdout. `aproximado` viaja en verdadero siempre: los
 // rectángulos son una estimación y el consumidor no tiene que adivinarlo.
 type modeloVista struct {
-	Paquete    string              `json:"paquete"`
-	Version    string              `json:"version,omitempty"`
-	Actividad  string              `json:"actividad,omitempty"`
-	Layout     string              `json:"layout"`
-	Pantalla   rectVista           `json:"pantalla"`
-	Aproximado bool                `json:"aproximado"`
-	Nodos      int                 `json:"nodos"`
-	Ejecucion  *resultadoEjecucion `json:"ejecucion,omitempty"`
+	ContratoVersion int                 `json:"contractVersion"`
+	Paquete         string              `json:"paquete"`
+	Version         string              `json:"version,omitempty"`
+	Actividad       string              `json:"actividad,omitempty"`
+	Layout          string              `json:"layout"`
+	Pantalla        rectVista           `json:"pantalla"`
+	Aproximado      bool                `json:"aproximado"`
+	Nodos           int                 `json:"nodos"`
+	Ejecucion       *resultadoEjecucion `json:"ejecucion,omitempty"`
 	// DexCargados contiene las entradas DEX que el lector abrió y parseó correctamente, en el orden
 	// numérico de ART. No significa que todas sus instrucciones se hayan ejecutado.
 	DexCargados []string `json:"dexCargados,omitempty"`
@@ -337,6 +338,19 @@ type modeloVista struct {
 	// Nativos es el inventario de librerías del APK: solo nombre, ABI y tamaño sin comprimir,
 	// tomados del directorio central del zip. No se abre el contenido ni se ejecuta nada.
 	Nativos []libreriaNativaVista `json:"nativos,omitempty"`
+}
+
+const versionContratoPreview = 1
+
+// MarshalJSON marca todo resultado de preview con la versión del contrato. Los modelos creados
+// por pruebas, sesiones o modos futuros reciben la versión actual aunque el constructor no la
+// conozca; el consumidor puede distinguir el JSON heredado de una versión futura incompatible.
+func (m modeloVista) MarshalJSON() ([]byte, error) {
+	type modeloVistaPlano modeloVista
+	if m.ContratoVersion == 0 {
+		m.ContratoVersion = versionContratoPreview
+	}
+	return json.Marshal(modeloVistaPlano(m))
 }
 
 // libreriaNativaVista describe una entrada lib/<abi>/<fichero>.so del directorio central del zip.

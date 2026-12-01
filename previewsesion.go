@@ -612,7 +612,10 @@ func (s *sesionPreview) ejecutaOrden(id any, argv []string, escribir func(string
 	}
 	falla := func(motivo string) int {
 		reviertePermisos()
-		datos, _ := json.Marshal(map[string]any{"error": motivo})
+		datos, _ := json.Marshal(map[string]any{
+			"contractVersion": versionContratoPreview,
+			"error":           motivo,
+		})
 		escribir(string(datos))
 		publica(2)
 		return 2
