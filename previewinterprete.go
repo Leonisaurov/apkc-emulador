@@ -24,9 +24,11 @@ package main
 //     orden de emisión y numerada con `secuencia`, que es el panel de consola de la pestaña. Las
 //     escrituras de view siguen en `capturas`, que es el registro del emulador.
 //
-// Lo que NO hace: ejecutar JNI ni bibliotecas `.so`, ni implementar Android Runtime o APIs de
-// framework fuera de los stubs. El lector reúne `classes*.dex` en orden numérico y rechaza clases
-// duplicadas; eso no implica compatibilidad con cualquier aplicación multidex.
+// Lo que NO hace: implementar Android Runtime completo ni APIs de framework fuera de los stubs.
+// El camino experimental `nativearm64` carga una DSO ARM64 bajo demanda y enlaza JNI_OnLoad y
+// métodos ACC_NATIVE con un subconjunto de tipos; no es todavía un linker Bionic ni una VM JNI
+// general. El lector reúne `classes*.dex` en orden numérico y rechaza clases duplicadas; eso no
+// implica compatibilidad con cualquier aplicación multidex.
 // Las excepciones SÍ se ejecutan cuando las lanza el propio intérprete (un
 // `throw` del dex, el `parseInt` que no parsea, una división entera por cero): se busca el handler
 // del `try_item` que cubre la unidad, se respeta el orden de sus filas y el catch-all, y si no hay
@@ -50,6 +52,8 @@ import (
 	"strconv"
 	"strings"
 	"unicode/utf16"
+
+	"github.com/ajinasokan/apkc/nativearm64"
 )
 
 const (
@@ -302,7 +306,7 @@ type resultadoEjecucion struct {
 	Cortes []corteEjecucion `json:"cortes,omitempty"`
 	// Diagnosticos tipa algunos avisos mientras se migra el contrato sin cambiar `Avisos`.
 	Diagnosticos []diagnosticoEjecucion `json:"diagnosticos,omitempty"`
-	// IntentosNativos registra llamadas a System.load* aceptadas como inertes; no carga bibliotecas.
+	// IntentosNativos registra solicitudes System.load* y su resultado: cargada, ausente, rechazada o fallida.
 	IntentosNativos []intentoCargaNativa `json:"intentosNativos,omitempty"`
 	// PeticionesRed son las intenciones de red que la app registró. Sin ninguna llamada de red el
 	// campo se omite, para no añadir ruido a los JSON que el banco ya compara.
@@ -377,8 +381,8 @@ type diagnosticoEjecucion struct {
 	Mensaje   string `json:"mensaje"`
 }
 
-// intentoCargaNativa registra una solicitud JNI sin ejecutar dlopen ni código nativo.
-// Biblioteca es el nombre de archivo que Android buscaría dentro de lib/<abi>/.
+// intentoCargaNativa registra una solicitud System.load*. Biblioteca es el nombre de archivo que
+// Android buscaría dentro de lib/<abi>/; Estado describe lo que hizo el guest Go ARM64 de esta corrida.
 type intentoCargaNativa struct {
 	Funcion    string `json:"funcion"`
 	Solicitada string `json:"solicitada"`
@@ -645,6 +649,10 @@ type programaDalvik struct {
 	// `programaDalvik` y un hot swap en una de ellas debe invalidar lo que recuerdan todas.
 	metodosPorFirma map[string]*metodoDalvik
 	clavesDex       map[string]bool
+	// nativeLibrary lee una DSO ARM64 del APK cuando System.loadLibrary la solicita. El guest vive
+	// en el programa para conservar JNI_OnLoad y sus registros durante toda la ejecución.
+	nativeLibrary func(string) ([]byte, error)
+	nativeGuest   *nativearm64.Guest
 }
 
 // cargaPrograma convierte los dex leídos por dexreader.go en un programa ejecutable. Los estáticos
@@ -1110,6 +1118,9 @@ type maquinaDalvik struct {
 	// intentosNativos conserva cada llamada System.load* una vez por contexto.
 	intentosNativos       []intentoCargaNativa
 	intentosNativosVistos map[intentoCargaNativa]bool
+	// nativeArrays mantiene la identidad Java↔JNI de los float[] ya pasados a una DSO; las
+	// llamadas sucesivas actualizan el mismo handle en vez de reservar copias por interacción.
+	nativeArrays map[*arregloDalvik]uint64
 	// metodoActual es el cuerpo Dalvik activo, para dar contexto a avisos tipados.
 	metodoActual string
 	// origenAPIActual es el owner simbólico del method_id en invoca. La jerarquía del receptor
@@ -2581,6 +2592,12 @@ func (m *maquinaDalvik) registraIntentoCargaNativa(funcion, solicitada string) {
 	if m.actividad != nil {
 		intento.Actividad = claseCorta(m.actividad.clase)
 	}
+	for _, previo := range m.intentosNativos {
+		if previo.Funcion == intento.Funcion && previo.Solicitada == intento.Solicitada &&
+			previo.Actividad == intento.Actividad && previo.Metodo == intento.Metodo {
+			return
+		}
+	}
 	if m.intentosNativosVistos == nil {
 		m.intentosNativosVistos = map[intentoCargaNativa]bool{}
 	}
@@ -2589,6 +2606,290 @@ func (m *maquinaDalvik) registraIntentoCargaNativa(funcion, solicitada string) {
 	}
 	m.intentosNativos = append(m.intentosNativos, intento)
 	m.intentosNativosVistos[intento] = true
+}
+
+func (m *maquinaDalvik) actualizaIntentoNativo(funcion, solicitada, estado string) {
+	for i := range m.intentosNativos {
+		intento := &m.intentosNativos[i]
+		if intento.Funcion == funcion && intento.Solicitada == solicitada {
+			intento.Estado = estado
+		}
+	}
+	// Estado es parte de la clave de deduplicación; reconstruirla evita duplicar el mismo intento
+	// si otra actividad vuelve a pedir la biblioteca ya cargada.
+	m.intentosNativosVistos = make(map[intentoCargaNativa]bool, len(m.intentosNativos))
+	for _, intento := range m.intentosNativos {
+		m.intentosNativosVistos[intento] = true
+	}
+}
+
+func (m *maquinaDalvik) cargaBibliotecaNativa(funcion, solicitada string) error {
+	m.registraIntentoCargaNativa(funcion, solicitada)
+	nombre := bibliotecaDeCargaNativa(funcion, solicitada)
+	falla := func(estado, codigo string, err error) error {
+		m.actualizaIntentoNativo(funcion, solicitada, estado)
+		m.avisaConCategoria("runtime-nativo", codigo, "System."+funcion,
+			"System.%s(%q) no pudo cargar %s: %v", funcion, solicitada, nombre, err)
+		return fmt.Errorf("System.%s(%q): %w", funcion, solicitada, err)
+	}
+	if nombre == "" {
+		return falla("rechazada", "nombre-invalido", fmt.Errorf("nombre de biblioteca inválido"))
+	}
+	if m.prog == nil || m.prog.nativeLibrary == nil {
+		// Las máquinas de pruebas unitarias y las sesiones anteriores que no vienen de una APK
+		// conservan el comportamiento declarativo; el preview de APK siempre instala el cargador.
+		return nil
+	}
+	data, err := m.prog.nativeLibrary(nombre)
+	if err != nil {
+		estado := "no_encontrada"
+		if strings.Contains(err.Error(), "límite") {
+			estado = "rechazada"
+		}
+		return falla(estado, "biblioteca-no-disponible", err)
+	}
+	if m.prog.nativeGuest == nil {
+		m.prog.nativeGuest, err = nativearm64.NewGuest(34)
+		if err != nil {
+			return falla("fallida", "guest-no-inicializado", err)
+		}
+	}
+	_, version, err := m.prog.nativeGuest.LoadLibrary(nombre, data)
+	if err != nil {
+		return falla("fallida", "elf-o-jni-onload-fallido", err)
+	}
+	m.actualizaIntentoNativo(funcion, solicitada, "cargada")
+	m.avisaConCategoria("runtime-nativo", "biblioteca-arm64-cargada", "System."+funcion,
+		"System.%s(%q): %s cargada en el guest Go ARM64 (JNI version %#x)", funcion, solicitada, nombre, version)
+	return nil
+}
+
+func descriptoresFirmaJNI(proto string) ([]string, string, error) {
+	if len(proto) < 3 || proto[0] != '(' {
+		return nil, "", fmt.Errorf("firma JNI inválida %q", proto)
+	}
+	pos := 1
+	lee := func() (string, error) {
+		inicio := pos
+		for pos < len(proto) && proto[pos] == '[' {
+			pos++
+		}
+		if pos >= len(proto) {
+			return "", fmt.Errorf("descriptor truncado en %q", proto)
+		}
+		switch proto[pos] {
+		case 'B', 'C', 'D', 'F', 'I', 'J', 'S', 'Z':
+			pos++
+		case 'L':
+			fin := strings.IndexByte(proto[pos:], ';')
+			if fin < 0 {
+				return "", fmt.Errorf("descriptor de clase truncado en %q", proto)
+			}
+			pos += fin + 1
+		case 'V':
+			if pos != inicio || pos < len(proto) && proto[pos] == '[' {
+				return "", fmt.Errorf("void no puede ser parámetro en %q", proto)
+			}
+			pos++
+		default:
+			return "", fmt.Errorf("descriptor %q no soportado en %q", proto[pos:pos+1], proto)
+		}
+		return proto[inicio:pos], nil
+	}
+	var params []string
+	for pos < len(proto) && proto[pos] != ')' {
+		param, err := lee()
+		if err != nil {
+			return nil, "", err
+		}
+		if param == "V" {
+			return nil, "", fmt.Errorf("void no puede ser parámetro en %q", proto)
+		}
+		params = append(params, param)
+	}
+	if pos >= len(proto) || proto[pos] != ')' {
+		return nil, "", fmt.Errorf("firma JNI sin cierre en %q", proto)
+	}
+	pos++
+	ret, err := lee()
+	if err != nil {
+		return nil, "", err
+	}
+	if pos != len(proto) {
+		return nil, "", fmt.Errorf("bytes extra en firma JNI %q", proto)
+	}
+	return params, ret, nil
+}
+
+func validaRetornoJNI(retorno string) error {
+	switch retorno {
+	case "V", "Z", "B", "C", "S", "I", "J", "F":
+		return nil
+	default:
+		return fmt.Errorf("retorno JNI %s requiere un tipo/handle que el puente aún no implementa", retorno)
+	}
+}
+
+func esNuloFloatArrayJNI(value any) bool {
+	if value == nil {
+		return true
+	}
+	array, ok := value.(*arregloDalvik)
+	return ok && array == nil
+}
+
+func (m *maquinaDalvik) ejecutaNativoARM64(clase string, met *metodoDalvik, args []any) (any, error) {
+	if m.prog == nil || m.prog.nativeGuest == nil {
+		return nil, fmt.Errorf("%s.%s%s tiene ACC_NATIVE, pero no hay una biblioteca ARM64 cargada",
+			claseCorta(clase), met.nombre, met.proto)
+	}
+	params, retorno, err := descriptoresFirmaJNI(met.proto)
+	if err != nil {
+		return nil, err
+	}
+	if err := validaRetornoJNI(retorno); err != nil {
+		return nil, fmt.Errorf("JNI %s: %w", met.nombre, err)
+	}
+	className := strings.TrimSuffix(strings.TrimPrefix(clase, "L"), ";")
+	method, ok := m.prog.nativeGuest.RegisteredMethod(className, met.nombre, met.proto)
+	if !ok {
+		return nil, fmt.Errorf("%s.%s%s no está registrado por JNI_OnLoad de una DSO cargada",
+			claseCorta(clase), met.nombre, met.proto)
+	}
+	static := met.acceso&0x0008 != 0
+	expected := len(params)
+	if !static {
+		expected++
+	}
+	if len(args) != expected {
+		return nil, fmt.Errorf("%s.%s%s recibió %d argumento(s) Dalvik; JNI espera %d",
+			claseCorta(clase), met.nombre, met.proto, len(args), expected)
+	}
+	guest := m.prog.nativeGuest
+	guestArgs := []uint64{guest.JNIEnvHandle()}
+	if static {
+		classRef := guest.ClassRef(className)
+		if classRef == 0 {
+			return nil, fmt.Errorf("JNI_OnLoad no obtuvo jclass para %s", className)
+		}
+		guestArgs = append(guestArgs, classRef)
+	} else {
+		return nil, fmt.Errorf("instancia jobject de %s requiere la tabla JNI de objetos, aún no implementada", claseCorta(clase))
+	}
+	var floatArgs []float32
+	arrayBackrefs := map[*arregloDalvik]uint64{}
+	defer func() {
+		for array, ref := range arrayBackrefs {
+			guest.DeleteFloatArray(ref)
+			delete(m.nativeArrays, array)
+		}
+	}()
+	for i, descriptor := range params {
+		value := args[i]
+		switch descriptor {
+		case "Z", "B", "C", "S", "I":
+			number, convErr := aInt32(value)
+			if convErr != nil {
+				return nil, fmt.Errorf("JNI %s parámetro %d: %w", met.nombre, i, convErr)
+			}
+			guestArgs = append(guestArgs, uint64(uint32(number)))
+		case "J":
+			number, convErr := aInt64(value)
+			if convErr != nil {
+				return nil, fmt.Errorf("JNI %s parámetro %d: %w", met.nombre, i, convErr)
+			}
+			guestArgs = append(guestArgs, uint64(number))
+		case "F":
+			number, convErr := aFloat32(value)
+			if convErr != nil {
+				return nil, fmt.Errorf("JNI %s parámetro %d: %w", met.nombre, i, convErr)
+			}
+			floatArgs = append(floatArgs, number)
+		case "[F":
+			if esNuloFloatArrayJNI(value) {
+				guestArgs = append(guestArgs, 0)
+				continue
+			}
+			array, isArray := value.(*arregloDalvik)
+			if !isArray {
+				return nil, fmt.Errorf("JNI %s parámetro %d: se esperaba float[]", met.nombre, i)
+			}
+			ref := m.nativeArrays[array]
+			values := make([]float32, len(array.datos))
+			for j, item := range array.datos {
+				values[j], err = aFloat32(item)
+				if err != nil {
+					return nil, fmt.Errorf("JNI %s float[][%d] (%T %#v): %w", met.nombre, j, item, item, err)
+				}
+			}
+			if ref == 0 {
+				ref = guest.NewFloatArray(values)
+				if m.nativeArrays == nil {
+					m.nativeArrays = map[*arregloDalvik]uint64{}
+				}
+				m.nativeArrays[array] = ref
+			} else if err = guest.SetFloatArray(ref, values); err != nil {
+				return nil, err
+			}
+			arrayBackrefs[array] = ref
+			guestArgs = append(guestArgs, ref)
+		case "D":
+			return nil, fmt.Errorf("JNI %s: argumentos double aún no están conectados al guest", met.nombre)
+		default:
+			if value == nil && (strings.HasPrefix(descriptor, "L") || strings.HasPrefix(descriptor, "[")) {
+				guestArgs = append(guestArgs, 0)
+				continue
+			}
+			return nil, fmt.Errorf("JNI %s: parámetro %d de tipo %s requiere handles de objeto/string JNI",
+				met.nombre, i, descriptor)
+		}
+	}
+	if len(guestArgs) > 8 || len(floatArgs) > 8 {
+		return nil, fmt.Errorf("JNI %s excede los ocho registros de argumento AAPCS64 soportados", met.nombre)
+	}
+	var integerResult uint64
+	if retorno == "F" {
+		var floatResult float32
+		floatResult, err = guest.CallFloat32(method.Entry, guestArgs, floatArgs)
+		if err == nil {
+			integerResult = uint64(math.Float32bits(floatResult))
+		}
+	} else {
+		integerResult, err = guest.Call(method.Entry, guestArgs, floatArgs)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("JNI %s.%s%s en %s: %w", claseCorta(clase), met.nombre,
+			met.proto, method.Class, err)
+	}
+	for array, ref := range arrayBackrefs {
+		actualizado := guest.FloatArray(ref)
+		for i := range array.datos {
+			array.datos[i] = actualizado[i]
+		}
+	}
+	switch retorno {
+	case "V":
+		return nil, nil
+	case "Z":
+		if integerResult != 0 {
+			return int32(1), nil
+		}
+		return int32(0), nil
+	case "B":
+		return int32(int8(integerResult)), nil
+	case "C":
+		return int32(uint16(integerResult)), nil
+	case "S":
+		return int32(int16(integerResult)), nil
+	case "I":
+		return int32(uint32(integerResult)), nil
+	case "J":
+		return int64(integerResult), nil
+	case "F":
+		return math.Float32frombits(uint32(integerResult)), nil
+	default:
+		return nil, fmt.Errorf("JNI %s: %w", met.nombre, validaRetornoJNI(retorno))
+	}
 }
 
 // claveAviso guarda el formato y hasta tres argumentos comparables sin convertirlos en texto. Es
@@ -3066,12 +3367,16 @@ func ejecutaOnCreateConEventos(dxs []*dexFile, tabla *tablaRecursos, actividad s
 // siguen existiendo en la siguiente, como en el aparato. `paqueteReal` es el `paquete` del manifiesto
 // que el modelo ya leyó: se pasa aquí para rotular las peticiones de permisos sin releer el manifiesto.
 func ejecutaOnCreateConEventosConRom(dxs []*dexFile, tabla *tablaRecursos, actividad string, eventos []eventoUsuario,
-	preparar func(m *maquinaDalvik), declaradas map[string]bool, rom *romDalvik, paqueteReal string) (*resultadoEjecucion, uint32, error) {
+	preparar func(m *maquinaDalvik), declaradas map[string]bool, rom *romDalvik, paqueteReal string,
+	nativeLibraries ...func(string) ([]byte, error)) (*resultadoEjecucion, uint32, error) {
 	res := &resultadoEjecucion{Metodo: "onCreate"}
 	prog, err := cargaPrograma(dxs...)
 	if err != nil {
 		res.falla(err)
 		return res, 0, nil
+	}
+	if len(nativeLibraries) > 0 {
+		prog.nativeLibrary = nativeLibraries[0]
 	}
 	m := nuevaMaquina(prog, tabla)
 	m.cargaRespuestasRed()
@@ -5260,6 +5565,9 @@ func (m *maquinaDalvik) ejecutaCuerpo(clase string, met *metodoDalvik, args []an
 	m.metodoActual = claseCorta(clase) + "." + met.nombre + met.proto
 	defer func() { m.metodoActual = metodoAnterior }()
 	if met.item == nil {
+		if met.acceso&0x0100 != 0 { // ACC_NATIVE
+			return m.ejecutaNativoARM64(clase, met, args)
+		}
 		return m.stubSinCuerpo(clase, met, args)
 	}
 	// Cada cuerpo abre su propia bandeja de Runnables posteados con `runOnUiThread`. Al cerrar el
@@ -5614,7 +5922,15 @@ func (m *maquinaDalvik) ejecutaCuerpo(clase string, met *metodoDalvik, args []an
 				if int(w) < len(d.types) {
 					tipo = d.types[w]
 				}
-				poner(int(u>>8)&0xf, &arregloDalvik{tipo: tipo, datos: make([]any, n)})
+				datos := make([]any, n)
+				if strings.HasPrefix(tipo, "[") {
+					if cero := valorCero(tipo[1:]); cero != nil {
+						for i := range datos {
+							datos[i] = cero
+						}
+					}
+				}
+				poner(int(u>>8)&0xf, &arregloDalvik{tipo: tipo, datos: datos})
 				pc += 2
 			case 0x24: // filled-new-array (35c)
 				w, err := segunda()
@@ -14943,19 +15259,30 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 				interfaz, len(proveedores))
 			return loader, true, nil
 		}
-		// §4 R9: la carga de una biblioteca nativa se ACEPTA sin cargar nada. Aquí no hay dlopen,
-		// no se abre un fichero .so y no se ejecuta código nativo; solo se registra el aviso. Los
-		// métodos nativos de esa biblioteca caen después en el aviso genérico, que es honesto.
+		// La sesión real de APK instala un lector perezoso de lib/arm64-v8a y entra al guest Go. Las
+		// pruebas aisladas sin APK conservan el registro inerte para no fingir una biblioteca.
 		if len(vals) == 1 && es("Ljava/lang/System;") && stubsFrameworkActivos {
 			if proto == "(Ljava/lang/String;)V" {
+				solicitada := ""
 				if _, cadenaDirecta := vals[0].(string); cadenaDirecta {
-					m.registraIntentoCargaNativa(nombre, textoDe(vals[0]))
+					solicitada = textoDe(vals[0])
 				} else if cadena, ok := vals[0].(*objetoDalvik); ok && cadena != nil &&
 					cadena.clase == "Ljava/lang/String;" {
-					m.registraIntentoCargaNativa(nombre, textoDe(vals[0]))
+					solicitada = textoDe(vals[0])
+				}
+				if solicitada != "" {
+					if m.prog != nil && m.prog.nativeLibrary != nil {
+						if err := m.cargaBibliotecaNativa(nombre, solicitada); err != nil {
+							return nil, true, err
+						}
+					} else {
+						m.registraIntentoCargaNativa(nombre, solicitada)
+						m.avisaInerte("nativo-inerte", nombreInerte(candidatos, nil, nombre))
+					}
+					return nil, true, nil
 				}
 			}
-			m.avisaInerte("nativo-inerte", nombreInerte(candidatos, nil, nombre))
+			m.avisa("System.%s recibió un argumento de biblioteca que el preview no reconoce", nombre)
 			return nil, true, nil
 		}
 	case "Builder", "newSimpleInstance", "fromUri", "build":

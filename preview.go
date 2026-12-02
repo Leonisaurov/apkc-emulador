@@ -416,6 +416,9 @@ const (
 	limiteELFDependencias  = 32
 	limiteELFSymbols       = 64
 	limiteELFNombre        = 256
+	// Las bibliotecas se abren solo cuando System.loadLibrary las pide. El tope coincide con el
+	// span máximo del loader Go y evita que un ZIP inflado reserve memoria sin límite en WASM.
+	limiteNativaEjecutable = 64 << 20
 )
 
 type abiELFEsperada struct {
@@ -659,6 +662,48 @@ func inventarioNativoDeLaAPK(zr *zip.Reader) []libreriaNativaVista {
 		})
 	}
 	return nativos
+}
+
+// cargadorNativoARM64DeAPK devuelve una fuente perezosa para lib/arm64-v8a. No descomprime las
+// bibliotecas no solicitadas y limita tanto el tamaño declarado como los bytes leídos, algo
+// importante para que abrir una APK en WASM no multiplique el consumo de memoria por todas sus ABI.
+func cargadorNativoARM64DeAPK(zr *zip.Reader) func(string) ([]byte, error) {
+	porNombre := make(map[string]*zip.File)
+	for _, f := range zr.File {
+		partes := strings.Split(f.Name, "/")
+		if len(partes) == 3 && partes[0] == "lib" && partes[1] == "arm64-v8a" &&
+			strings.HasSuffix(partes[2], ".so") {
+			if _, existe := porNombre[partes[2]]; !existe {
+				porNombre[partes[2]] = f
+			}
+		}
+	}
+	return func(nombre string) ([]byte, error) {
+		f := porNombre[nombre]
+		if f == nil {
+			return nil, fmt.Errorf("%s no existe en lib/arm64-v8a de la APK", nombre)
+		}
+		if f.UncompressedSize64 > limiteNativaEjecutable {
+			return nil, fmt.Errorf("%s mide %d bytes descomprimido; el límite Go/WASM es %d",
+				nombre, f.UncompressedSize64, limiteNativaEjecutable)
+		}
+		rc, err := f.Open()
+		if err != nil {
+			return nil, fmt.Errorf("abrir %s: %w", f.Name, err)
+		}
+		data, readErr := io.ReadAll(io.LimitReader(rc, int64(limiteNativaEjecutable)+1))
+		closeErr := rc.Close()
+		if readErr != nil {
+			return nil, fmt.Errorf("leer %s: %w", f.Name, readErr)
+		}
+		if closeErr != nil {
+			return nil, fmt.Errorf("cerrar %s: %w", f.Name, closeErr)
+		}
+		if len(data) > limiteNativaEjecutable {
+			return nil, fmt.Errorf("%s excede el límite de %d bytes", f.Name, limiteNativaEjecutable)
+		}
+		return data, nil
+	}
 }
 
 // elementoLeido es un elemento del árbol del AXML con sus atributos ya resueltos a cadenas del
@@ -1683,7 +1728,8 @@ func modeloVistaDeAPKConOpciones(datos []byte, o opcionesPreview) (*modeloVista,
 			preferida := descriptorDeActividad(modelo.Paquete, nombreActividad)
 			var errEventos error
 			modelo.Ejecucion, layoutID, errEventos = ejecutaOnCreateConEventosConRom(dxs, tabla, preferida, o.guion,
-				func(m *maquinaDalvik) { preparaVistasDelLayout(m, zr, tabla, o.layout, nombreActividad) }, declaradas, rom, modelo.Paquete)
+				func(m *maquinaDalvik) { preparaVistasDelLayout(m, zr, tabla, o.layout, nombreActividad) },
+				declaradas, rom, modelo.Paquete, cargadorNativoARM64DeAPK(zr))
 			if errEventos != nil {
 				return nil, errEventos
 			}
@@ -3341,20 +3387,43 @@ func avisoSinLayoutDevuelve(avisos []string, actividad string) []string {
 // librerías nativas: el inventario sale del directorio central del ZIP y compara solo la cabecera ELF.
 const avisoNativosNoEjecutados = "nativos-no-ejecutados:"
 
-// avisoNativosDevuelve los avisos con el centinela de esta familia, sin repetirlo. Solo añade la
-// cadena cuando hay librerías declaradas; nunca dice que se cargaron ni que se ejecutaron.
-func avisoNativosDevuelve(avisos []string, nativos []libreriaNativaVista) []string {
+// avisoNativosDevuelve informa la frontera real: sin una carga exitosa ninguna DSO corrió; con
+// carga exitosa el runtime experimental Go ejecutó solo las bibliotecas ARM64 registradas.
+func avisoNativosDevuelve(avisos []string, nativos []libreriaNativaVista,
+	intentos ...[]intentoCargaNativa) []string {
 	if len(nativos) == 0 {
 		return avisos
+	}
+	cargadas := map[string]bool{}
+	if len(intentos) > 0 {
+		for _, intento := range intentos[0] {
+			if intento.Estado == "cargada" && intento.Biblioteca != "" {
+				cargadas[intento.Biblioteca] = true
+			}
+		}
+	}
+	var cargadasEnAPK int
+	for _, nativo := range nativos {
+		partes := strings.Split(nativo.Ruta, "/")
+		if nativo.Abi == "arm64-v8a" && len(partes) == 3 && cargadas[partes[2]] {
+			cargadasEnAPK++
+		}
 	}
 	sustantivo := "librerías nativas"
 	if len(nativos) == 1 {
 		sustantivo = "librería nativa"
 	}
-	texto := avisoNativosNoEjecutados + " el apk declara " + strconv.Itoa(len(nativos)) + " " +
-		sustantivo + " (.so) en lib/<abi>/; el emulador publica nombre, ABI, tamaño ZIP, cabecera ELF " +
-		"de hasta 64 bytes y análisis dinámico acotado para bibliotecas pequeñas, pero no carga ni ejecuta " +
-		"código nativo y no simula la pantalla de la app"
+	texto := ""
+	if cargadasEnAPK == 0 {
+		texto = avisoNativosNoEjecutados + " el apk declara " + strconv.Itoa(len(nativos)) + " " +
+			sustantivo + " (.so) en lib/<abi>/; el emulador publica nombre, ABI, tamaño ZIP, cabecera ELF " +
+			"de hasta 64 bytes y análisis dinámico acotado para bibliotecas pequeñas, pero no ejecutó código " +
+			"nativo en esta corrida"
+	} else {
+		texto = "nativos-ejecucion-parcial: el apk declara " + strconv.Itoa(len(nativos)) + " " +
+			sustantivo + " (.so); el guest Go ARM64 cargó " + strconv.Itoa(cargadasEnAPK) + " biblioteca(s), " +
+			"con JNI y APIs Bionic todavía acotados; las demás no se declaran compatibles por estar inventariadas"
+	}
 	if contieneNombre(avisos, texto) {
 		return avisos
 	}
@@ -3369,7 +3438,7 @@ func publicaAvisoNativos(m *modeloVista) {
 	if m.Ejecucion == nil {
 		m.Ejecucion = &resultadoEjecucion{}
 	}
-	m.Ejecucion.Avisos = avisoNativosDevuelve(m.Ejecucion.Avisos, m.Nativos)
+	m.Ejecucion.Avisos = avisoNativosDevuelve(m.Ejecucion.Avisos, m.Nativos, m.Ejecucion.IntentosNativos)
 }
 
 // actividadesDeclaradas recoge los `android:name` de cada `<activity>` del manifiesto, ya como

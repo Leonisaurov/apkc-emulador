@@ -6006,12 +6006,12 @@ func BenchmarkInspeccionMetadatosELFContraBibliotecaReal(b *testing.B) {
 	}
 }
 
-// TestAvisoNativosNoEjecutados comprueba que el inventario de .so solo añade UN aviso, que dice
-// explícitamente que no se ejecuta código nativo, y que no toca ningún otro campo de la ejecución.
+// TestAvisoNativosNoEjecutados comprueba que el inventario de .so publica la frontera de ejecución
+// de esta corrida sin tocar ningún otro campo de la ejecución.
 func TestAvisoNativosNoEjecutados(t *testing.T) {
 	const esperado = "nativos-no-ejecutados: el apk declara 4 librerías nativas (.so) en lib/<abi>/; " +
 		"el emulador publica nombre, ABI, tamaño ZIP, cabecera ELF de hasta 64 bytes y análisis dinámico " +
-		"acotado para bibliotecas pequeñas, pero no carga ni ejecuta código nativo y no simula la pantalla de la app"
+		"acotado para bibliotecas pequeñas, pero no ejecutó código nativo en esta corrida"
 	cuatro := []libreriaNativaVista{
 		{Ruta: "lib/arm64-v8a/libgodot.so", Abi: "arm64-v8a", Tamano: 1024},
 		{Ruta: "lib/armeabi-v7a/libgodot.so", Abi: "armeabi-v7a", Tamano: 512},
@@ -6037,6 +6037,13 @@ func TestAvisoNativosNoEjecutados(t *testing.T) {
 	// idempotente: una segunda pasada no duplica la cadena
 	if got := avisoNativosDevuelve(avisos, cuatro); len(got) != 1 || got[0] != esperado {
 		t.Errorf("la segunda pasada devolvió %v", got)
+	}
+	parcial := avisoNativosDevuelve(nil, cuatro, []intentoCargaNativa{{
+		Biblioteca: "libgodot.so", Estado: "cargada",
+	}})
+	if len(parcial) != 1 || !strings.Contains(parcial[0], "nativos-ejecucion-parcial:") ||
+		!strings.Contains(parcial[0], "guest Go ARM64 cargó 1 biblioteca(s)") {
+		t.Errorf("la ejecución parcial no se declaró con precisión: %v", parcial)
 	}
 	// el singular se conjuga y los demás campos del modelo quedan como estaban
 	uno := avisoNativosDevuelve(nil, cuatro[:1])
