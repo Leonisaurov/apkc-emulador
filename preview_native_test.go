@@ -3,6 +3,8 @@ package main
 import (
 	"archive/zip"
 	"bytes"
+	"debug/elf"
+	"encoding/binary"
 	"math"
 	"os"
 	"path/filepath"
@@ -34,6 +36,155 @@ func TestDescriptoresFirmaJNI(t *testing.T) {
 			t.Errorf("accepted malformed JNI signature %q", invalid)
 		}
 	}
+}
+
+func TestNombresSimboloJNIUsanEscapeYFirmaDeParametros(t *testing.T) {
+	got, err := nombresSimboloJNI("pkg/Conic_Converter", "a_b", "(Ljava/lang/String;[I)J", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"Java_pkg_Conic_1Converter_a_1b__Ljava_lang_String_2_3I",
+		"Java_pkg_Conic_1Converter_a_1b",
+	}
+	if len(got) != len(want) {
+		t.Fatalf("JNI names=%v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("JNI name[%d]=%q, want %q", i, got[i], want[i])
+		}
+	}
+	unicode, err := nombresSimboloJNI("pkg/😀", "mé", "(I)I", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(unicode) != 1 || unicode[0] != "Java_pkg__0d83d_0de00_m_000e9__I" {
+		t.Fatalf("Unicode or overloaded JNI name=%v", unicode)
+	}
+}
+
+func TestNativeDispatchResolvesJavaExportWithoutJNIOnLoad(t *testing.T) {
+	for _, test := range []struct {
+		name       string
+		fixture    string
+		proto      string
+		symbol     string
+		overloaded bool
+		args       []any
+	}{
+		{name: "short name for single native", fixture: "short.so", proto: "()I", symbol: "Java_prueba_Nativo_ping"},
+		{name: "long name for overload", fixture: "overload.so", proto: "(I)I", symbol: "Java_prueba_Nativo_ping__I", overloaded: true, args: []any{int32(7)}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			fixture := elfNativeSymbolFixture(test.symbol)
+			if directory := os.Getenv("APKC_NATIVE_SYMBOL_FIXTURE_DIR"); directory != "" {
+				if err := os.MkdirAll(directory, 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(directory, test.fixture), fixture, 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			class := "Lprueba/Nativo;"
+			method := &metodoDalvik{nombre: "ping", proto: test.proto, retorno: "I", acceso: 0x0108}
+			program := &programaDalvik{nativeLibrary: func(name string) ([]byte, error) {
+				if name != "libnative_symbol_fixture.so" {
+					t.Fatalf("unexpected native library name %q", name)
+				}
+				return fixture, nil
+			}}
+			if test.overloaded {
+				other := &metodoDalvik{nombre: "ping", proto: "(Ljava/lang/String;)I", retorno: "I", acceso: 0x0108}
+				program.clases = map[string]*claseDalvik{class: {
+					nombre: class,
+					metodos: map[string]*metodoDalvik{
+						method.nombre + method.proto: method,
+						other.nombre + other.proto:   other,
+					},
+				}}
+			}
+			m := nuevaMaquina(program, nil)
+			if err := m.cargaBibliotecaNativa("loadLibrary", "native_symbol_fixture"); err != nil {
+				t.Fatal(err)
+			}
+			if got := m.prog.nativeGuest.ClassRef("prueba/Nativo"); got != 0 {
+				t.Fatalf("JNI_OnLoad-less DSO unexpectedly initialized class ref %#x", got)
+			}
+			result, err := m.ejecutaNativoARM64(class, method, test.args)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if result != int32(42) {
+				t.Fatalf("native result=%v, want 42", result)
+			}
+			if got := m.prog.nativeGuest.ClassRef("prueba/Nativo"); got == 0 {
+				t.Fatal("static Java_* dispatch did not create its JNI jclass handle")
+			}
+		})
+	}
+}
+
+func elfNativeSymbolFixture(symbol string) []byte {
+	const (
+		textOffset   = 0x1000
+		dynsymOffset = 0x1040
+		dynstrOffset = 0x1080
+		shstrOffset  = 0x10c0
+		sectionTable = 0x1100
+		sectionCount = 5
+	)
+	dynstr := append([]byte{0}, []byte(symbol)...)
+	dynstr = append(dynstr, 0)
+	shstr := []byte("\x00.text\x00.dynsym\x00.dynstr\x00.shstrtab\x00")
+	file := make([]byte, sectionTable+sectionCount*64)
+	copy(file[:4], []byte{0x7f, 'E', 'L', 'F'})
+	file[4], file[5], file[6] = 2, 1, 1
+	binary.LittleEndian.PutUint16(file[16:], uint16(elf.ET_DYN))
+	binary.LittleEndian.PutUint16(file[18:], uint16(elf.EM_AARCH64))
+	binary.LittleEndian.PutUint32(file[20:], 1)
+	binary.LittleEndian.PutUint64(file[32:], 64)
+	binary.LittleEndian.PutUint64(file[40:], sectionTable)
+	binary.LittleEndian.PutUint16(file[52:], 64)
+	binary.LittleEndian.PutUint16(file[54:], 56)
+	binary.LittleEndian.PutUint16(file[56:], 1)
+	binary.LittleEndian.PutUint16(file[58:], 64)
+	binary.LittleEndian.PutUint16(file[60:], sectionCount)
+	binary.LittleEndian.PutUint16(file[62:], sectionCount-1)
+	programHeader := file[64:120]
+	binary.LittleEndian.PutUint32(programHeader, uint32(elf.PT_LOAD))
+	binary.LittleEndian.PutUint32(programHeader[4:], uint32(elf.PF_R|elf.PF_X))
+	binary.LittleEndian.PutUint64(programHeader[32:], uint64(len(file)))
+	binary.LittleEndian.PutUint64(programHeader[40:], uint64(len(file)))
+	binary.LittleEndian.PutUint64(programHeader[48:], 0x1000)
+	code := []byte{0x40, 0x05, 0x80, 0x52, 0xc0, 0x03, 0x5f, 0xd6} // mov w0, #42; ret
+	copy(file[textOffset:], code)
+	dynsym := file[dynsymOffset : dynsymOffset+48]
+	binary.LittleEndian.PutUint32(dynsym[24:], 1)
+	dynsym[28] = byte(elf.STB_GLOBAL)<<4 | byte(elf.STT_FUNC)
+	binary.LittleEndian.PutUint16(dynsym[30:], 1)
+	binary.LittleEndian.PutUint64(dynsym[32:], textOffset)
+	binary.LittleEndian.PutUint64(dynsym[40:], uint64(len(code)))
+	copy(file[dynstrOffset:], dynstr)
+	copy(file[shstrOffset:], shstr)
+	putSection := func(index int, name uint32, typ elf.SectionType, flags, address, offset, size uint64, link, info uint32, align, entrySize uint64) {
+		section := file[sectionTable+index*64 : sectionTable+(index+1)*64]
+		binary.LittleEndian.PutUint32(section, name)
+		binary.LittleEndian.PutUint32(section[4:], uint32(typ))
+		binary.LittleEndian.PutUint64(section[8:], flags)
+		binary.LittleEndian.PutUint64(section[16:], address)
+		binary.LittleEndian.PutUint64(section[24:], offset)
+		binary.LittleEndian.PutUint64(section[32:], size)
+		binary.LittleEndian.PutUint32(section[40:], link)
+		binary.LittleEndian.PutUint32(section[44:], info)
+		binary.LittleEndian.PutUint64(section[48:], align)
+		binary.LittleEndian.PutUint64(section[56:], entrySize)
+	}
+	putSection(1, 1, elf.SHT_PROGBITS, uint64(elf.SHF_ALLOC|elf.SHF_EXECINSTR), textOffset, textOffset, uint64(len(code)), 0, 0, 4, 0)
+	putSection(2, 7, elf.SHT_DYNSYM, 0, 0, dynsymOffset, 48, 3, 1, 8, 24)
+	putSection(3, 15, elf.SHT_STRTAB, 0, 0, dynstrOffset, uint64(len(dynstr)), 0, 0, 1, 0)
+	putSection(4, 23, elf.SHT_STRTAB, 0, 0, shstrOffset, uint64(len(shstr)), 0, 0, 1, 0)
+	return file
 }
 
 func TestPuenteJNICubreNulosYRechazaRetornosAntesDeEjecutar(t *testing.T) {
@@ -296,6 +447,98 @@ public class ConicActivity extends Activity {
 	}
 	if len(lines) < 2 || lines[len(lines)-2] != "2" || lines[len(lines)-1] != "1.6" {
 		t.Fatalf("DEX println observed %v, want native output [2 1.6]", lines)
+	}
+}
+
+func TestDexLoadLibraryYDespachaExportJavaSinJNIOnLoad(t *testing.T) {
+	native := elfNativeSymbolFixture("Java_prueba_nativefixture_NativeBridge_ping")
+	dexBytes := dexDeFuentes(t,
+		fuenteJava{nombre: "NativeBridge.java", contenido: `package prueba.nativefixture;
+public class NativeBridge {
+  public static native int ping();
+  public static void main(String[] args) {
+    System.loadLibrary("native_symbol_fixture");
+    System.out.println(ping());
+  }
+}`},
+		fuenteJava{nombre: "NativeActivity.java", contenido: `package prueba.nativefixture;
+import android.app.Activity;
+import android.os.Bundle;
+public class NativeActivity extends Activity {
+  public void onCreate(Bundle state) {
+    NativeBridge.main(new String[0]);
+  }
+}`},
+	)
+	manifest, err := escribeAXML(manifiestoConActividad("prueba.nativefixture.NativeActivity"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var apk bytes.Buffer
+	writer := zip.NewWriter(&apk)
+	for _, file := range []struct {
+		name string
+		data []byte
+	}{
+		{name: "AndroidManifest.xml", data: manifest},
+		{name: "classes.dex", data: dexBytes},
+		{name: "lib/arm64-v8a/libnative_symbol_fixture.so", data: native},
+	} {
+		entry, err := writer.Create(file.name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := entry.Write(file.data); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if path := os.Getenv("APKC_NATIVE_SYMBOL_APK_FIXTURE_OUT"); path != "" {
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, apk.Bytes(), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	archive, err := zip.NewReader(bytes.NewReader(apk.Bytes()), int64(apk.Len()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dex, err := readDex(dexBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	program, err := cargaPrograma(dex)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const owner = "Lprueba/nativefixture/NativeBridge;"
+	method := program.clases[owner].metodos["ping()I"]
+	if method == nil || method.acceso&0x0100 == 0 || method.item != nil {
+		t.Fatalf("compiler did not emit ACC_NATIVE without code: %+v", method)
+	}
+	program.nativeLibrary = cargadorNativoARM64DeAPK(archive)
+	m := nuevaMaquina(program, nil)
+	main := program.clases[owner].metodos["main([Ljava/lang/String;)V"]
+	if main == nil {
+		t.Fatal("compiled DEX has no NativeBridge.main")
+	}
+	if _, err := m.ejecutaCuerpo(owner, main,
+		[]any{&arregloDalvik{tipo: "[Ljava/lang/String;", datos: []any{}}},
+		[]string{"[Ljava/lang/String;"}); err != nil {
+		t.Fatalf("DEX + APK Java_* dispatch failed: %v; notices=%v", err, m.avisos)
+	}
+	if len(m.prog.nativeGuest.RegisteredMethods()) != 0 {
+		t.Fatalf("fixture unexpectedly registered JNI methods: %+v", m.prog.nativeGuest.RegisteredMethods())
+	}
+	if got := m.prog.nativeGuest.ClassRef("prueba/nativefixture/NativeBridge"); got == 0 {
+		t.Fatal("static Java_* call did not receive a resolved jclass handle")
+	}
+	if len(m.consola) != 1 || m.consola[0].Texto != "42" {
+		t.Fatalf("APK output=%v, want [42]", m.consola)
 	}
 }
 

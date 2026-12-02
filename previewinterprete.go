@@ -2730,6 +2730,96 @@ func validaRetornoJNI(retorno string) error {
 	}
 }
 
+func escapaNombreJNI(nombre string, separaPaquetes bool) string {
+	var salida strings.Builder
+	for _, unidad := range utf16.Encode([]rune(nombre)) {
+		if unidad == '/' && separaPaquetes {
+			salida.WriteByte('_')
+			continue
+		}
+		switch unidad {
+		case '_':
+			salida.WriteString("_1")
+		case ';':
+			salida.WriteString("_2")
+		case '[':
+			salida.WriteString("_3")
+		default:
+			if unidad >= 'a' && unidad <= 'z' || unidad >= 'A' && unidad <= 'Z' || unidad >= '0' && unidad <= '9' {
+				salida.WriteByte(byte(unidad))
+			} else {
+				salida.WriteString(fmt.Sprintf("_0%04x", unidad))
+			}
+		}
+	}
+	return salida.String()
+}
+
+func nombresSimboloJNI(clase, nombre, proto string, permitirCorto bool) ([]string, error) {
+	params, _, err := descriptoresFirmaJNI(proto)
+	if err != nil {
+		return nil, err
+	}
+	base := "Java_" + escapaNombreJNI(clase, true) + "_" + escapaNombreJNI(nombre, false)
+	argumentos := strings.Join(params, "")
+	nombres := []string{base + "__" + escapaNombreJNI(argumentos, true)}
+	if permitirCorto {
+		nombres = append(nombres, base)
+	}
+	return nombres, nil
+}
+
+func claseDeclaranteNativa(program *programaDalvik, clase string, met *metodoDalvik) string {
+	if program == nil || met == nil {
+		return clase
+	}
+	descriptor := clase
+	if !strings.HasPrefix(descriptor, "L") {
+		descriptor = "L" + descriptor
+	}
+	if !strings.HasSuffix(descriptor, ";") {
+		descriptor += ";"
+	}
+	for i := 0; i < 32; i++ {
+		actual := program.clases[descriptor]
+		if actual == nil {
+			break
+		}
+		if actual.metodos[met.nombre+met.proto] == met {
+			return strings.TrimSuffix(strings.TrimPrefix(descriptor, "L"), ";")
+		}
+		if actual.super == "" || actual.super == descriptor {
+			break
+		}
+		descriptor = actual.super
+	}
+	return strings.TrimSuffix(strings.TrimPrefix(clase, "L"), ";")
+}
+
+func permiteSimboloCortoJNI(program *programaDalvik, clase, nombre string) bool {
+	if program == nil {
+		return true
+	}
+	descriptor := clase
+	if !strings.HasPrefix(descriptor, "L") {
+		descriptor = "L" + descriptor
+	}
+	if !strings.HasSuffix(descriptor, ";") {
+		descriptor += ";"
+	}
+	actual := program.clases[descriptor]
+	if actual == nil {
+		return true
+	}
+	cuenta := 0
+	for _, met := range actual.metodos {
+		if met.nombre == nombre && met.acceso&0x0100 != 0 {
+			cuenta++
+		}
+	}
+	return cuenta <= 1
+}
+
 func esNuloFloatArrayJNI(value any) bool {
 	if value == nil {
 		return true
@@ -2750,11 +2840,20 @@ func (m *maquinaDalvik) ejecutaNativoARM64(clase string, met *metodoDalvik, args
 	if err := validaRetornoJNI(retorno); err != nil {
 		return nil, fmt.Errorf("JNI %s: %w", met.nombre, err)
 	}
-	className := strings.TrimSuffix(strings.TrimPrefix(clase, "L"), ";")
-	method, ok := m.prog.nativeGuest.RegisteredMethod(className, met.nombre, met.proto)
+	className := claseDeclaranteNativa(m.prog, clase, met)
+	symbols, err := nombresSimboloJNI(className, met.nombre, met.proto,
+		permiteSimboloCortoJNI(m.prog, className, met.nombre))
+	if err != nil {
+		return nil, err
+	}
+	guest := m.prog.nativeGuest
+	method, ok, err := guest.ResolveJavaNativeMethod(className, met.nombre, met.proto, symbols)
+	if err != nil {
+		return nil, fmt.Errorf("resolver JNI %s.%s%s: %w", claseCorta(clase), met.nombre, met.proto, err)
+	}
 	if !ok {
-		return nil, fmt.Errorf("%s.%s%s no está registrado por JNI_OnLoad de una DSO cargada",
-			claseCorta(clase), met.nombre, met.proto)
+		return nil, fmt.Errorf("%s.%s%s no está registrado por JNI_OnLoad ni exportado como %s",
+			claseCorta(clase), met.nombre, met.proto, strings.Join(symbols, " o "))
 	}
 	static := met.acceso&0x0008 != 0
 	expected := len(params)
@@ -2765,14 +2864,9 @@ func (m *maquinaDalvik) ejecutaNativoARM64(clase string, met *metodoDalvik, args
 		return nil, fmt.Errorf("%s.%s%s recibió %d argumento(s) Dalvik; JNI espera %d",
 			claseCorta(clase), met.nombre, met.proto, len(args), expected)
 	}
-	guest := m.prog.nativeGuest
 	guestArgs := []uint64{guest.JNIEnvHandle()}
 	if static {
-		classRef := guest.ClassRef(className)
-		if classRef == 0 {
-			return nil, fmt.Errorf("JNI_OnLoad no obtuvo jclass para %s", className)
-		}
-		guestArgs = append(guestArgs, classRef)
+		guestArgs = append(guestArgs, guest.EnsureClassRef(className))
 	} else {
 		return nil, fmt.Errorf("instancia jobject de %s requiere la tabla JNI de objetos, aún no implementada", claseCorta(clase))
 	}
