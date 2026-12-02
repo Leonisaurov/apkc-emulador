@@ -46,6 +46,40 @@ func dexDeFuentes(t *testing.T, fuentes ...fuenteJava) []byte {
 	return datos
 }
 
+func TestInvokeVirtualRespetaClaseRealTrasCheckCast(t *testing.T) {
+	dex := dexDeFuentes(t, fuenteJava{nombre: "Prueba.java", contenido: `package com.hola.despacho;
+class Base { int valor() { return 1; } }
+class Hija extends Base { @Override int valor() { return 2; } }
+public class Prueba {
+    public static int run() {
+        Object referencia = new Hija();
+        Base visible = (Base) referencia;
+        return visible.valor();
+    }
+}`})
+	d, err := readDex(dex)
+	if err != nil {
+		t.Fatal(err)
+	}
+	programa, err := cargaPrograma(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	clase := "Lcom/hola/despacho/Prueba;"
+	metodo := programa.clases[clase].metodos["run()I"]
+	if metodo == nil {
+		t.Fatal("Prueba.run()I no se encontró en el dex")
+	}
+	m := nuevaMaquina(programa, nil)
+	got, err := m.ejecutaCuerpo(clase, metodo, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != int32(2) {
+		t.Fatalf("virtual dispatch after check-cast = %v; want override result 2", got)
+	}
+}
+
 // tablaDelContador es la tabla de recursos de la plantilla Contador: los dos ids del layout y el
 // layout, con la ruta en el pool global, que es lo que resuelve un id de `R.layout`.
 func tablaDelContador() tablaEscribir {

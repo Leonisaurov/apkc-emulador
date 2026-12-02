@@ -2791,6 +2791,7 @@ func puntosDeLanzadora(actividad *elementoLeido, ctx *contextoVista) int {
 // `app_name` apunta a `app_name_full`, que es el que trae la cadena "F-Droid". La resolución general
 // de `resuelve` se queda en `string/app_name` porque solo sigue un enlace que ya es cadena.
 func (c *contextoVista) textoDeEtiqueta(v valor) string {
+	pool := c.axml.tabla.cadenas
 	for profundidad := 0; profundidad < profundidadMaxima; profundidad++ {
 		if v.tipo == tipoReferencia && c.tabla != nil {
 			enlace, ok := c.tabla.valorDeId(v.datos)
@@ -2798,15 +2799,12 @@ func (c *contextoVista) textoDeEtiqueta(v valor) string {
 				return ""
 			}
 			v = enlace
+			// Una vez que se sigue una referencia, el valor viene del resources.arsc, no
+			// del pool del AndroidManifest.xml. Ambos pools usan índices que empiezan en cero.
+			pool = c.tabla.global.cadenas
 			continue
 		}
-		if v.tipo == tipoCadena && c.tabla != nil {
-			if int(v.datos) < len(c.tabla.global.cadenas) {
-				return c.tabla.global.cadenas[v.datos]
-			}
-			return ""
-		}
-		return c.texto(v)
+		return c.resuelve(v, pool, profundidad)
 	}
 	return ""
 }
@@ -3212,6 +3210,14 @@ func publicaCompose(m *modeloVista, actividad string, comp *composicionActiva) {
 			declAncho: medidaWrap, declAlto: medidaWrap, layoutGravity: -1})
 	}
 	coloca(raiz, 0, 0, dpPantallaAncho, dpPantallaAlto)
+	for _, clic := range comp.clics {
+		if !clic.asociaTexto || clic.indiceTexto < 0 || clic.indiceTexto >= len(raiz.Hijos) {
+			continue
+		}
+		n := raiz.Hijos[clic.indiceTexto]
+		n.IDRef = clic.clave
+		n.Oyente = true
+	}
 	aplicaCentrosBarraFdroid(raiz, actividad, comp.emitidos, centrosBarraFdroid)
 	aplicaFidelidadCel(raiz, actividad, comp.emitidos, centrosBarraFdroid)
 	// La franja inferior del cell trae tres destinos medidos. El intérprete guardó los `Function0`

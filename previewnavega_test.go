@@ -700,9 +700,9 @@ func TestLanzadoraPriorizaActividadConDefault(t *testing.T) {
 func tablaDeLayoutsDePrueba() *tablaRecursos {
 	return &tablaRecursos{
 		idPaquete: 0x7f,
-		global: tablaCadenas{cadenas: []string{"res/v9.xml", "res/layout/activity_termux.xml"}},
+		global:    tablaCadenas{cadenas: []string{"res/v9.xml", "res/layout/activity_termux.xml"}},
 		claves:    []string{"v9", "activity_termux"},
-		bloques: []bloqueTipo{{id: 0x0b, nombre: "layout", config: make([]byte, 8),
+		bloques: []bloqueTipo{{id: 0x0b, idPaquete: 0x7f, nombre: "layout", config: make([]byte, 8),
 			entradas: []entradaRecurso{
 				{clave: 0, valor: valor{tipo: tipoCadena, datos: 0}},
 				{clave: 1, valor: valor{tipo: tipoCadena, datos: 1}},
@@ -779,7 +779,7 @@ func TestSinLayoutXmlNoInventaPantalla(t *testing.T) {
 				}}},
 			},
 		}},
-	}})
+		}})
 	if err != nil {
 		t.Fatalf("el manifiesto: %v", err)
 	}
@@ -834,7 +834,7 @@ func TestRutaDelLayoutDelExploradorSimple(t *testing.T) {
 		idPaquete: 0x7f,
 		global:    tablaCadenas{cadenas: []string{"res/R5.xml"}},
 		claves:    []string{"activity_main"},
-		bloques: []bloqueTipo{{id: 0x04, nombre: "layout", config: make([]byte, 8),
+		bloques: []bloqueTipo{{id: 0x04, idPaquete: 0x7f, nombre: "layout", config: make([]byte, 8),
 			entradas: []entradaRecurso{{clave: 0, valor: valor{tipo: tipoCadena, datos: 0}}}}},
 	}
 	datosZip := zipDeEntradas(t, map[string][]byte{"res/A1.xml": []byte("no")})
@@ -898,7 +898,7 @@ func TestElModeloPliegaUnIncludeDelLayoutReal(t *testing.T) {
 		idPaquete: 0x7f,
 		global:    tablaCadenas{cadenas: []string{"res/layout/incluido.xml"}},
 		claves:    []string{"incluido"},
-		bloques: []bloqueTipo{{id: 0x0b, nombre: "layout", config: make([]byte, 8),
+		bloques: []bloqueTipo{{id: 0x0b, idPaquete: 0x7f, nombre: "layout", config: make([]byte, 8),
 			entradas: []entradaRecurso{{clave: 0, valor: valor{tipo: tipoCadena, datos: 0}}}}},
 	}
 	axml, err := leeAXML(principal)
@@ -993,7 +993,7 @@ func TestElPlegadoDelIncludeDescartaVisibilidadYParametros(t *testing.T) {
 		idPaquete: 0x7f,
 		global:    tablaCadenas{cadenas: []string{"res/layout/incluido.xml"}},
 		claves:    []string{"incluido"},
-		bloques: []bloqueTipo{{id: 0x0b, nombre: "layout", config: make([]byte, 8),
+		bloques: []bloqueTipo{{id: 0x0b, idPaquete: 0x7f, nombre: "layout", config: make([]byte, 8),
 			entradas: []entradaRecurso{{clave: 0, valor: valor{tipo: tipoCadena, datos: 0}}}}},
 	}
 	axml, err := leeAXML(principal)

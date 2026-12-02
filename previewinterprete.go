@@ -484,12 +484,10 @@ func marcaRetiradas(v *objetoDalvik) {
 // le puso, la etiqueta de `setTag` y el listener que se registró sobre una view.
 type objetoDalvik struct {
 	clase string
-	// claseConcreta guarda la clase que tenía el objeto antes de un `check-cast`. En el dex un
-	// `check-cast` es una aserción de tipo, no un cambio de identidad: al sobrescribir `clase`
-	// con la interfaz pedida, la actividad de F-Droid pasaba a ser `LifecycleOwner` y el
-	// `instance-of Activity` de `AppCompatDelegateImpl.ensureWindow` daba falso, aunque el
-	// objeto fuera la actividad. Se conserva solo para `instance-of`; el despacho sigue usando
-	// `clase`, que es lo que esperan los stubs y la jerarquía del method_id.
+	// claseConcreta conserva el tipo de tiempo de ejecución cuando un `check-cast` actualiza `clase`
+	// al tipo visible en ese punto del dex. `check-cast` no cambia la identidad: la clase concreta
+	// gobierna `instance-of` y el despacho virtual/interfaz; la clase visible sigue disponible para
+	// validar el cast y buscar stubs declarados por el method_id.
 	claseConcreta string
 	campos        map[string]any
 	id            uint32
@@ -773,8 +771,15 @@ func anchoDe(tipo string) int {
 
 // clicCompose asocia un idRef sintético con el lambda que la app entregó a un modifier clicable.
 type clicCompose struct {
-	clave string
-	fn    *objetoDalvik
+	clave       string
+	fn          *objetoDalvik
+	asociaTexto bool
+	indiceTexto int
+}
+
+type ranuraCompose struct {
+	fn   any
+	args []any
 }
 
 // composicionActiva es el estado de una composición que nació de un `setContent` ejecutado desde el
@@ -807,15 +812,29 @@ type composicionActiva struct {
 	// enLambda cuenta las reentradas anidadas de un mismo lambda para cortar ciclos sin impedir
 	// el anidamiento legítimo de un composable.
 	enLambda map[*objetoDalvik]int
-	emitidos []string
+	// lazyBuilders evita volver a ejecutar un callsite de LazyColumn en la segunda pasada que el
+	// preview aún no modela como recomposición. Se reinicia con cada composición.
+	lazyBuilders map[string]bool
+	emitidos     []string
 	// clics guarda los `Function0` que el propio dex pasa a `selectable`/`clickable` de Compose,
 	// con un idRef sintético estable por orden de emisión. La barra del cell se publica con esos
 	// ids y `pulsa` invoca el lambda real: sin esto la portada se ve pero no responde.
 	clics []clicCompose
+	// ranuras conserva los callbacks actuales de Scaffold para actualizar un estado local sin volver
+	// a construir la Transition de Navigation, que el preview aún no conserva entre recomposiciones.
+	ranuras []ranuraCompose
 	// proveidos es la pila de marcos que los `CompositionLocalProvider` del dex entregan al
 	// Composer. Cada `startProviders`/`startProvider` abre un marco y su `end` lo cierra; `consume`
 	// busca de la cima al fondo para que el valor más reciente gane, sin mirar nombres de la APK.
 	proveidos [][]*objetoDalvik
+	// vistaRaiz es el ComposeView que el Android host pondría en el árbol. Sus propietarios son
+	// la Activity que arrancó setContent y lo reutilizan los CompositionLocal Android.
+	vistaRaiz *objetoDalvik
+	// composer es la instancia que recibió el contenido raíz y se reutiliza en una pasada síncrona.
+	composer *objetoDalvik
+	// transiciones son los AnimatedContent que ejecutaron el destino inicial; se habilitan de nuevo
+	// al comenzar una recomposición provocada por una acción del usuario.
+	transiciones []*objetoDalvik
 	// enDefecto corta la recursión: el valor por defecto de un local puede consumir otros locales.
 	enDefecto bool
 	// booleanoLocal guarda el ultimo valor booleano que un CompositionLocal entrego en esta
@@ -1013,6 +1032,9 @@ type maquinaDalvik struct {
 	menuSeleccionado string
 	// toast es el último texto que la app mostró con `Toast.show`, el aviso efímero del modelo
 	toast string
+	// uuidGenerados asigna ids estables dentro de una ejecución. Navigation solo necesita una
+	// identidad no nula para cada NavBackStackEntry; el preview no aporta entropía del sistema.
+	uuidGenerados uint64
 	// snackbar es el texto del último `Snackbar.make(...).show()` de esta ejecución. Se publica al
 	// terminar y no viaja en la instantánea: es efímero, no estado persistido de la sesión.
 	snackbar string
@@ -1414,10 +1436,38 @@ func (m *maquinaDalvik) aceptaHijoFiltro(filtro any, ruta string) bool {
 // llamada siga por el camino general y avise de lo que no supo resolver.
 func elementosDeListaModelada(v any) ([]any, bool) {
 	obj, ok := v.(*objetoDalvik)
-	if !ok || obj == nil || obj.lista == nil {
+	if !ok || obj == nil {
 		return nil, false
 	}
-	return append([]any(nil), obj.lista...), true
+	if obj.lista != nil {
+		return append([]any(nil), obj.lista...), true
+	}
+	// Kotlin's ArrayDeque es también la implementación de List que Navigation usa para el
+	// back stack. Su iterador lógico recorre el tramo [head, head+size) del arreglo circular.
+	// Se copian solo esos elementos vivos, no las celdas libres que el buffer conserva.
+	if strings.HasSuffix(obj.clase, "Lkotlin/collections/ArrayDeque;") ||
+		strings.HasSuffix(obj.claseConcreta, "Lkotlin/collections/ArrayDeque;") {
+		const owner = "Lkotlin/collections/ArrayDeque;."
+		data, _ := obj.campos[owner+"elementData"].(*arregloDalvik)
+		head, _ := aInt32(obj.campos[owner+"head"])
+		size, _ := aInt32(obj.campos[owner+"size"])
+		if data == nil || len(data.datos) == 0 || size <= 0 {
+			return []any{}, true
+		}
+		if size > int32(len(data.datos)) {
+			size = int32(len(data.datos))
+		}
+		items := make([]any, 0, size)
+		for i := int32(0); i < size; i++ {
+			indice := (head + i) % int32(len(data.datos))
+			if indice < 0 {
+				indice += int32(len(data.datos))
+			}
+			items = append(items, data.datos[indice])
+		}
+		return items, true
+	}
+	return nil, false
 }
 
 // elementosDeColeccionFramework lee lo que el propio dex puso en una colección antes de entregársela
@@ -3680,6 +3730,8 @@ func (m *maquinaDalvik) pulsa(id uint32) bool {
 			}
 			if _, err := m.ejecutaCuerpo(claseFn, met, []any{c.fn}, []string{claseFn}); err != nil {
 				m.avisa("compose:Click %s: %v (aproximación)", c.clave, err)
+			} else if err := m.recomponeCompose(c.asociaTexto); err != nil {
+				m.avisa("compose:recomposición tras clic: %v (aproximación)", err)
 			}
 			return true
 		}
@@ -3693,6 +3745,115 @@ func (m *maquinaDalvik) pulsa(id uint32) bool {
 		return m.ejecutaOnClick(reg, fmt.Sprintf("%#08x", id))
 	}
 	return false
+}
+
+// recomponeCompose vuelve a ejecutar la raíz del dex después de una acción Compose. Conserva los
+// estados recordados que el clic modificó y renueva textos, lambdas y callbacks de salida. No ejecuta
+// un Recomposer ni un scheduler real: es una pasada síncrona del modelo de vista previa.
+func (m *maquinaDalvik) recomponeCompose(soloContenido bool) error {
+	comp := m.composicion
+	if comp == nil || !comp.activa || comp.composer == nil || len(comp.raices) == 0 {
+		return nil
+	}
+	emitidosAntes := append([]string(nil), comp.emitidos...)
+	clicsAntes := append([]clicCompose(nil), comp.clics...)
+	ranurasAntes := append([]ranuraCompose(nil), comp.ranuras...)
+	transicionesAntes := append([]*objetoDalvik(nil), comp.transiciones...)
+	gruposAntes := append([]string(nil), comp.grupos...)
+	proveidosAntes := make([][]*objetoDalvik, len(comp.proveidos))
+	for i := range comp.proveidos {
+		proveidosAntes[i] = append([]*objetoDalvik(nil), comp.proveidos[i]...)
+	}
+	recordadosAntes := make(map[string]any, len(comp.recordados))
+	for clave, valor := range comp.recordados {
+		recordadosAntes[clave] = valor
+	}
+	booleanoAntes := comp.booleanoLocal
+	slotAntes := comp.slotActual
+	slotsSinGrupoAntes := comp.slotsSinGrupo
+	lazyBuildersAntes := comp.lazyBuilders
+	restaura := func() {
+		comp.emitidos = emitidosAntes
+		comp.clics = clicsAntes
+		comp.ranuras = ranurasAntes
+		comp.transiciones = transicionesAntes
+		comp.grupos = gruposAntes
+		comp.proveidos = proveidosAntes
+		comp.recordados = recordadosAntes
+		comp.booleanoLocal = booleanoAntes
+		comp.slotActual = slotAntes
+		comp.slotsSinGrupo = slotsSinGrupoAntes
+		comp.lazyBuilders = lazyBuildersAntes
+		for _, transicion := range transicionesAntes {
+			if transicion != nil {
+				transicion.campos["compose.animatedContentInicialEjecutado"] = true
+			}
+		}
+	}
+	if soloContenido && len(comp.ranuras) > 0 {
+		comp.emitidos = nil
+		comp.clics = nil
+		comp.lazyBuilders = nil
+		comp.grupos = nil
+		var raiz *objetoDalvik
+		for candidato := range comp.raices {
+			if candidato != nil {
+				raiz = candidato
+				break
+			}
+		}
+		if raiz != nil {
+			comp.pila = append(comp.pila, raiz)
+			defer func() { comp.pila = comp.pila[:len(comp.pila)-1] }()
+		}
+		for _, ranura := range comp.ranuras {
+			if err := m.ejecutaLambdaCompose(ranura.fn, ranura.args); err != nil {
+				restaura()
+				return fmt.Errorf("actualización del contenido Scaffold: %w", err)
+			}
+		}
+		return nil
+	}
+	raices := make([]*objetoDalvik, 0, len(comp.raices))
+	for raiz := range comp.raices {
+		if raiz != nil {
+			raices = append(raices, raiz)
+		}
+	}
+	sort.Slice(raices, func(i, j int) bool {
+		return fmt.Sprintf("%p", raices[i]) < fmt.Sprintf("%p", raices[j])
+	})
+	comp.emitidos = nil
+	comp.clics = nil
+	comp.lazyBuilders = nil
+	comp.grupos = nil
+	comp.ranuras = nil
+	for _, transicion := range comp.transiciones {
+		if transicion != nil {
+			delete(transicion.campos, "compose.animatedContentInicialEjecutado")
+		}
+	}
+	for _, raiz := range raices {
+		clase := raiz.clase
+		met := m.buscaMetodo(clase, "invoke", "(Landroidx/compose/runtime/Composer;I)Ljava/lang/Object;")
+		if met == nil && raiz.claseConcreta != "" {
+			clase = raiz.claseConcreta
+			met = m.buscaMetodo(clase, "invoke", "(Landroidx/compose/runtime/Composer;I)Ljava/lang/Object;")
+		}
+		if met == nil || met.item == nil {
+			restaura()
+			return fmt.Errorf("la raíz %s no declara invoke(Composer, int)", claseCorta(clase))
+		}
+		comp.pila = append(comp.pila, raiz)
+		_, err := m.ejecutaCuerpo(clase, met,
+			[]any{raiz, comp.composer, int32(0)}, []string{clase, "Landroidx/compose/runtime/Composer;", "I"})
+		comp.pila = comp.pila[:len(comp.pila)-1]
+		if err != nil {
+			restaura()
+			return fmt.Errorf("recomposición de %s: %w", claseCorta(clase), err)
+		}
+	}
+	return nil
 }
 
 // cortaFila separa la forma `id/lista:1` (o `0x7f010000:1`) en el id de la lista y la posición.
@@ -5159,7 +5320,7 @@ func (m *maquinaDalvik) ejecutaCuerpo(clase string, met *metodoDalvik, args []an
 				}
 				n, err := aInt32(regs[int(u>>12)])
 				if err != nil {
-					return nil, fmt.Errorf("new-array: %w", err)
+					return nil, fmt.Errorf("new-array en la instrucción %#04x: %w", pc, err)
 				}
 				if n < 0 || n > 1<<20 {
 					return nil, fmt.Errorf("new-array con longitud %d", n)
@@ -5313,7 +5474,7 @@ func (m *maquinaDalvik) ejecutaCuerpo(clase string, met *metodoDalvik, args []an
 				}
 				idx, err := aInt32(regs[int(w)>>8])
 				if err != nil {
-					return nil, err
+					return nil, fmt.Errorf("aget en la instrucción %#04x: %w", pc, err)
 				}
 				if int(idx) < 0 || int(idx) >= len(datos) {
 					return nil, fmt.Errorf("aget con el índice %d fuera del arreglo de %d", idx, len(datos))
@@ -5336,7 +5497,7 @@ func (m *maquinaDalvik) ejecutaCuerpo(clase string, met *metodoDalvik, args []an
 				}
 				idx, err := aInt32(regs[int(w)>>8])
 				if err != nil {
-					return nil, err
+					return nil, fmt.Errorf("aput en la instrucción %#04x: %w", pc, err)
 				}
 				if int(idx) < 0 || int(idx) >= len(arr.datos) {
 					return nil, fmt.Errorf("aput con el índice %d fuera del arreglo de %d", idx, len(arr.datos))
@@ -5406,6 +5567,11 @@ func (m *maquinaDalvik) ejecutaCuerpo(clase string, met *metodoDalvik, args []an
 				}
 				v, err := m.invoca(op, d, uint32(w), registros35c(u, t), regs, clase)
 				if err != nil {
+					if int(w) < len(d.methods) {
+						ref := d.methods[w]
+						return nil, fmt.Errorf("invoke en %#04x %s.%s%s: %w", pc,
+							claseCorta(ref.owner), ref.name, descDeProto(ref.proto), err)
+					}
 					return nil, err
 				}
 				resultado, hayResultado = v, true
@@ -5426,6 +5592,11 @@ func (m *maquinaDalvik) ejecutaCuerpo(clase string, met *metodoDalvik, args []an
 				}
 				v, err := m.invoca(op-6, d, uint32(w), regsArg, regs, clase)
 				if err != nil {
+					if int(w) < len(d.methods) {
+						ref := d.methods[w]
+						return nil, fmt.Errorf("invoke/range en %#04x %s.%s%s: %w", pc,
+							claseCorta(ref.owner), ref.name, descDeProto(ref.proto), err)
+					}
 					return nil, err
 				}
 				resultado, hayResultado = v, true
@@ -6802,6 +6973,34 @@ func (m *maquinaDalvik) invoca(op byte, d *dexFile, idx uint32, palabras []int, 
 		tipos = append(tipos, p)
 		pos += anchoDe(p)
 	}
+	if !esEstatico && ref.name != "" && len(vals) == 0 {
+		if annotation, ok := receptor.(*objetoDalvik); ok && annotation != nil &&
+			annotation.campos["reflection.annotation"] == true {
+			if ref.owner == annotation.clase || ref.owner == annotation.claseConcreta {
+				if value, found := annotation.campos["reflection.annotation.element:"+ref.name]; found {
+					return value, nil
+				}
+			}
+		}
+	}
+	if v, ok, err := m.atiendeRegex(&ref, receptor, vals); ok || err != nil {
+		return v, err
+	}
+	if v, ok, err := m.atiendeURI(&ref, receptor, vals); ok || err != nil {
+		return v, err
+	}
+	if v, ok, err := m.atiendeUUID(&ref, receptor, vals); ok || err != nil {
+		return v, err
+	}
+	// Las API ViewTree*Owner buscan el valor recorriendo la cadena de padres de la vista. El cuerpo
+	// de AndroidX implementa esa búsqueda con Sequence/Iterator, que no representa la ascendencia
+	// del árbol de vistas. El modelo conserva el propietario por vista y resuelve la misma búsqueda
+	// aquí, antes de ejecutar ese cuerpo.
+	if esEstatico {
+		if v, ok, err := m.atiendePropietarioVista(ref, vals); ok || err != nil {
+			return v, err
+		}
+	}
 	// En un arranque en frío el registry se consume antes de que el dex ejecute `performRestore`
 	// (la vista previa no pasa por `onRestoreInstanceState`). `leeCampo` siembra `isRestored`
 	// para que ese consumo no lance; aquí se deja que el `performRestore` del dex corra una vez,
@@ -6850,7 +7049,9 @@ func (m *maquinaDalvik) invoca(op byte, d *dexFile, idx uint32, palabras []int, 
 	if v, ok, err := m.atiendeCompose(&ref, receptor, vals); ok || err != nil {
 		return v, err
 	}
-
+	if v, ok, err := m.atiendeCopiaMapaKotlin(&ref, vals); ok || err != nil {
+		return v, err
+	}
 	// La convergencia de las transiciones se modela antes del cuerpo del dex: el cálculo del muelle
 	// y la conversión de color agotan el presupuesto de pasos sin cambiar el estado que el propio
 	// Compose necesita para dejar de recomponer.
@@ -7084,7 +7285,16 @@ func (m *maquinaDalvik) invoca(op byte, d *dexFile, idx uint32, palabras []int, 
 			}
 		} else if obj, ok := receptor.(*objetoDalvik); ok {
 			clase := obj.clase
+			if obj.claseConcreta != "" {
+				clase = obj.claseConcreta
+			}
 			met := m.buscaMetodo(clase, ref.name, proto)
+			if met == nil && obj.clase != "" && obj.clase != clase {
+				// El tipo concreto puede no estar en esta tabla (un stub sintético, por ejemplo),
+				// pero la clase visible del cast aún puede declarar una implementación.
+				clase = obj.clase
+				met = m.buscaMetodo(clase, ref.name, proto)
+			}
 			if met == nil && ref.owner != clase {
 				// Un `check-cast` puede dejar en el receptor una clase del proyecto cuya cadena
 				// de padres en este dex no alcanza la clase que declara el method_id: el cuerpo
@@ -7131,6 +7341,9 @@ func (m *maquinaDalvik) invoca(op byte, d *dexFile, idx uint32, palabras []int, 
 	// receptor (`new Tarea().execute()` llega como `Tarea.execute`, no como `AsyncTask.execute`).
 	candidatos := []string{ref.owner}
 	if obj, ok := receptor.(*objetoDalvik); ok {
+		if obj.claseConcreta != "" {
+			candidatos = append(m.jerarquiaDelDex(obj.claseConcreta), candidatos...)
+		}
 		candidatos = append(m.jerarquiaDelDex(obj.clase), candidatos...)
 	}
 	if v, ok, err := m.intentaStub(candidatos, nombre, proto, vals, receptor); ok || err != nil {
@@ -8122,17 +8335,23 @@ func (m *maquinaDalvik) composeSetContent(ref *dexMethod, vals []any) (any, bool
 	if raiz == nil {
 		return nil, false, nil
 	}
-	met := m.buscaMetodo(raiz.clase, "invoke", "(Landroidx/compose/runtime/Composer;I)Ljava/lang/Object;")
+	clase := raiz.clase
+	if raiz.claseConcreta != "" {
+		clase = raiz.claseConcreta
+	}
+	met := m.buscaMetodo(clase, "invoke", "(Landroidx/compose/runtime/Composer;I)Ljava/lang/Object;")
 	if met == nil {
 		return nil, false, nil
 	}
 	comp := m.composicionDe()
 	comp.activa = true
 	comp.raices[raiz] = true
+	comp.composer = m.composerSintetico()
+	comp.ranuras = nil
 	comp.pila = append(comp.pila, raiz)
 	defer func() { comp.pila = comp.pila[:len(comp.pila)-1] }()
-	if _, err := m.ejecutaCuerpo(raiz.clase, met, []any{raiz, m.composerSintetico(), int32(0)},
-		[]string{raiz.clase, "Landroidx/compose/runtime/Composer;", "I"}); err != nil {
+	if _, err := m.ejecutaCuerpo(clase, met, []any{raiz, comp.composer, int32(0)},
+		[]string{clase, "Landroidx/compose/runtime/Composer;", "I"}); err != nil {
 		return nil, true, fmt.Errorf("en compose setContent: %w", err)
 	}
 	return nil, true, nil
@@ -8222,6 +8441,43 @@ func (m *maquinaDalvik) consumeProveido(local any) (any, bool) {
 		}
 	}
 	return nil, false
+}
+
+const localVistaAndroidCompose = "Landroidx/compose/ui/platform/AndroidCompositionLocals_androidKt;.LocalView"
+
+// esLocalVistaAndroid reconoce por identidad el CompositionLocal que el código de AndroidX
+// declara como LocalView. El nombre de clase/archivo procede del framework de Compose incluido en
+// el DEX; no depende de nombres de la aplicación.
+func (m *maquinaDalvik) esLocalVistaAndroid(local any) bool {
+	obj, ok := local.(*objetoDalvik)
+	if !ok || obj == nil || m.prog == nil {
+		return false
+	}
+	cl, ok := m.prog.clases["Landroidx/compose/ui/platform/AndroidCompositionLocals_androidKt;"]
+	if !ok {
+		return false
+	}
+	vista, _ := cl.estaticos[localVistaAndroidCompose].(*objetoDalvik)
+	return vista != nil && vista == obj
+}
+
+// vistaComposeSintetica representa el ComposeView raíz del host Android y expone los propietarios
+// que AndroidX consulta con ViewTree*Owner.get(LocalView.current). Estos objetos son estado real de
+// la ejecución: la Activity que se ejecuta es quien implementa los tres contratos de propietario.
+func (m *maquinaDalvik) vistaComposeSintetica() *objetoDalvik {
+	comp := m.composicionDe()
+	if comp.vistaRaiz != nil {
+		return comp.vistaRaiz
+	}
+	vista := &objetoDalvik{clase: "Landroidx/compose/ui/platform/ComposeView;", campos: map[string]any{}}
+	if m.actividad != nil {
+		vista.campos["viewtree.owner:Landroidx/lifecycle/ViewTreeLifecycleOwner;"] = m.actividad
+		vista.campos["viewtree.owner:Landroidx/lifecycle/ViewTreeViewModelStoreOwner;"] = m.actividad
+		vista.campos["viewtree.owner:Landroidx/savedstate/ViewTreeSavedStateRegistryOwner;"] = m.actividad
+		vista.campos["viewtree.owner:Landroidx/activity/ViewTreeOnBackPressedDispatcherOwner;"] = m.actividad
+	}
+	comp.vistaRaiz = vista
+	return vista
 }
 
 // ejecutaContenidoMovible invoca el contenido que el propio dex guardó en un `MovableContent`
@@ -8422,6 +8678,11 @@ func (m *maquinaDalvik) modelaAnimacion(ref *dexMethod, receptor any, vals []any
 // `shouldExecute` y `changedInstance` deben dar verdadero para que no se salte al final del grupo.
 func (m *maquinaDalvik) composeComposer(obj *objetoDalvik, nombre, proto string, vals []any) (any, bool, error) {
 	switch nombre {
+	case "getApplyCoroutineContext":
+		// El Composer del host aporta un contexto base no nulo. El preview no instala dispatcher ni
+		// ejecuta tareas; LaunchedEffect publica esa frontera por separado, pero APIs como
+		// rememberCoroutineScope sí necesitan el EmptyCoroutineContext válido para construir su scope.
+		return &objetoDalvik{clase: "Lkotlin/coroutines/EmptyCoroutineContext;", campos: map[string]any{}}, true, nil
 	case "shouldExecute", "changed", "changedInstance", "getInserting":
 		return true, true, nil
 	case "getDefaultsInvalid":
@@ -8495,6 +8756,9 @@ func (m *maquinaDalvik) composeComposer(obj *objetoDalvik, nombre, proto string,
 				guardaBooleanoLocal(v)
 				return v, true, nil
 			}
+			if m.esLocalVistaAndroid(vals[0]) {
+				return m.vistaComposeSintetica(), true, nil
+			}
 			if v, hay := m.valorPorDefecto(vals[0]); hay {
 				guardaBooleanoLocal(v)
 				return v, true, nil
@@ -8544,6 +8808,223 @@ func (m *maquinaDalvik) composeComposer(obj *objetoDalvik, nombre, proto string,
 		}
 		return nil, true, nil
 	}
+}
+
+// valorDerivadoCompose calcula un DerivedState llamando al Function0 que el propio dex guardó.
+// Compose real registra lecturas y cachea según snapshots; el preview no tiene ese motor, pero la
+// primera lectura debe devolver el valor calculado por la lambda, en vez de ejecutar el getter de
+// snapshot sin sus registros y recibir nil. La lambda y sus dependencias salen del objeto de estado,
+// sin conocer Navigation ni la aplicación que lo use.
+func (m *maquinaDalvik) valorDerivadoCompose(receptor any) (any, bool, error) {
+	obj, ok := receptor.(*objetoDalvik)
+	if !ok || obj == nil || m.prog == nil {
+		return nil, false, nil
+	}
+	var calculo *objetoDalvik
+	for campo, valor := range obj.campos {
+		if strings.HasSuffix(campo, "DerivedSnapshotState;.calculation") {
+			calculo, _ = valor.(*objetoDalvik)
+			break
+		}
+	}
+	if calculo == nil {
+		return nil, false, nil
+	}
+	const calculando = "compose.derivedStateCalculating"
+	if obj.campos[calculando] == true {
+		return nil, false, nil
+	}
+	clase := calculo.clase
+	if calculo.claseConcreta != "" {
+		clase = calculo.claseConcreta
+	}
+	cl, existe := m.prog.clases[clase]
+	if !existe {
+		return nil, false, nil
+	}
+	var metodo *metodoDalvik
+	if candidato := cl.metodos["invoke()Ljava/lang/Object;"]; candidato != nil && candidato.item != nil {
+		metodo = candidato
+	} else {
+		claves := make([]string, 0, len(cl.metodos))
+		for clave, candidato := range cl.metodos {
+			if candidato != nil && candidato.nombre == "invoke" && candidato.item != nil &&
+				len(camposDelProto(candidato.proto)) == 0 {
+				claves = append(claves, clave)
+			}
+		}
+		sort.Strings(claves)
+		if len(claves) > 0 {
+			metodo = cl.metodos[claves[0]]
+		}
+	}
+	if metodo == nil {
+		return nil, false, nil
+	}
+	obj.campos[calculando] = true
+	defer delete(obj.campos, calculando)
+	valor, err := m.ejecutaCuerpo(clase, metodo, []any{calculo}, []string{clase})
+	if err != nil {
+		return nil, true, err
+	}
+	m.avisaCompose("compose:DerivedState: lambda del dex recalculada; no se modelan snapshots ni invalidación")
+	return valor, true, nil
+}
+
+// ejecutaLambdaCompose ejecuta el cuerpo tipado de una lambda composable que el DEX pasó a una API
+// diferida. Si el objeto es el wrapper estándar de Compose, se toma su bloque real; los argumentos
+// y sus tipos salen de la firma compilada, sin asumir una clase de app concreta.
+func (m *maquinaDalvik) ejecutaLambdaCompose(fn any, argumentos []any) error {
+	obj, ok := fn.(*objetoDalvik)
+	if !ok || obj == nil || m.prog == nil {
+		return fmt.Errorf("la lambda diferida no es un objeto Dalvik")
+	}
+	bloque := obj
+	for campo, valor := range obj.campos {
+		if strings.HasSuffix(campo, "ComposableLambdaImpl;._block") {
+			if real, ok := valor.(*objetoDalvik); ok && real != nil {
+				bloque = real
+			}
+			break
+		}
+	}
+	clase := bloque.clase
+	if bloque.claseConcreta != "" {
+		clase = bloque.claseConcreta
+	}
+	cl, existe := m.prog.clases[clase]
+	if !existe {
+		return fmt.Errorf("la clase concreta de la lambda %s no está en el dex", claseCorta(clase))
+	}
+	var elegido *metodoDalvik
+	mejorPuntuacion := -1
+	claves := make([]string, 0, len(cl.metodos))
+	for clave := range cl.metodos {
+		claves = append(claves, clave)
+	}
+	sort.Strings(claves)
+	for _, clave := range claves {
+		metodo := cl.metodos[clave]
+		if metodo == nil || metodo.item == nil || !strings.HasPrefix(metodo.nombre, "invoke") {
+			continue
+		}
+		parametros := camposDelProto(metodo.proto)
+		if len(parametros) != len(argumentos) {
+			continue
+		}
+		puntuacion := 0
+		coincide := true
+		for i, tipo := range parametros {
+			switch argumento := argumentos[i].(type) {
+			case *objetoDalvik:
+				if argumento == nil {
+					continue
+				}
+				claseArg := argumento.claseConcreta
+				if claseArg == "" {
+					claseArg = argumento.clase
+				}
+				if tipo == claseArg || tipo == argumento.clase {
+					puntuacion += 4
+				} else if tipo == "Ljava/lang/Object;" {
+					puntuacion++
+				} else if tipo == "Landroidx/compose/runtime/Composer;" &&
+					argumento.campos[marcadorComposer] == true {
+					puntuacion += 4
+				} else {
+					coincide = false
+				}
+			case int32:
+				if tipo == "I" {
+					puntuacion += 4
+				} else if tipo == "Ljava/lang/Object;" {
+					puntuacion++
+				} else {
+					coincide = false
+				}
+			case int64:
+				if tipo == "J" {
+					puntuacion += 4
+				} else {
+					coincide = false
+				}
+			default:
+				coincide = false
+			}
+		}
+		if coincide && puntuacion > mejorPuntuacion {
+			elegido, mejorPuntuacion = metodo, puntuacion
+		}
+	}
+	if elegido == nil {
+		return fmt.Errorf("%s no declara invoke con %d argumentos compatibles", claseCorta(clase), len(argumentos))
+	}
+	args := append([]any{bloque}, argumentos...)
+	tipos := append([]string{clase}, camposDelProto(elegido.proto)...)
+	_, err := m.ejecutaCuerpo(clase, elegido, args, tipos)
+	return err
+}
+
+// argumentosRanuraScaffold determina la forma de la ranura desde el invoke tipado de la lambda.
+// Este dato puede diferir del FunctionN declarado en un overload de Material3; el contenido de
+// Scaffold recibe PaddingValues y los slots visuales reciben solo Composer.
+func (m *maquinaDalvik) argumentosRanuraScaffold(fn any, padding, composer any) ([]any, error) {
+	obj, ok := fn.(*objetoDalvik)
+	if !ok || obj == nil || m.prog == nil {
+		return nil, fmt.Errorf("la ranura no es una lambda Dalvik")
+	}
+	bloque := obj
+	for campo, valor := range obj.campos {
+		if strings.HasSuffix(campo, "ComposableLambdaImpl;._block") {
+			if real, ok := valor.(*objetoDalvik); ok && real != nil {
+				bloque = real
+			}
+			break
+		}
+	}
+	clase := bloque.clase
+	if bloque.claseConcreta != "" {
+		clase = bloque.claseConcreta
+	}
+	cl, existe := m.prog.clases[clase]
+	if !existe {
+		return nil, fmt.Errorf("la clase concreta de la ranura %s no está en el dex", claseCorta(clase))
+	}
+	for _, met := range cl.metodos {
+		if met == nil || met.item == nil || !strings.HasPrefix(met.nombre, "invoke") {
+			continue
+		}
+		p := camposDelProto(met.proto)
+		if len(p) == 3 && p[0] == "Landroidx/compose/foundation/layout/PaddingValues;" &&
+			p[1] == "Landroidx/compose/runtime/Composer;" && p[2] == "I" {
+			return []any{padding, composer, int32(0)}, nil
+		}
+		if len(p) == 2 && p[0] == "Landroidx/compose/runtime/Composer;" && p[1] == "I" {
+			return []any{composer, int32(0)}, nil
+		}
+	}
+	return nil, fmt.Errorf("%s no declara una ranura Compose tipada como (Composer, flags) o (PaddingValues, Composer, flags)", claseCorta(clase))
+}
+
+// transicionComposeTarget lee el estado destino que el propio Transition dejó en su State. El
+// estado inicial es el único que se ejecuta aquí; el preview no tiene el reloj ni el applier para
+// mantener ambos extremos de una transición.
+func transicionComposeTarget(valor any) any {
+	transicion, ok := valor.(*objetoDalvik)
+	if !ok || transicion == nil {
+		return nil
+	}
+	for campo, estadoValor := range transicion.campos {
+		if !strings.HasSuffix(campo, "Transition;.targetState$delegate") {
+			continue
+		}
+		estado, ok := estadoValor.(*objetoDalvik)
+		if !ok || estado == nil {
+			return nil
+		}
+		return estado.campos["estado.valor"]
+	}
+	return nil
 }
 
 // composeText publica el texto que el dex entregó al composable `Text`. No elige ni escribe la cadena:
@@ -8600,6 +9081,100 @@ func (m *maquinaDalvik) atiendeCompose(ref *dexMethod, receptor any, vals []any)
 		}
 	}
 	switch {
+	case ref.owner == "Landroidx/compose/runtime/EffectsKt;" && ref.name == "LaunchedEffect":
+		// El preview no tiene un scheduler ni un runtime de coroutines. Ejecutar la lambda como una
+		// llamada ordinaria violaría su contrato de suspensión; se omite el efecto y se informa para
+		// que la pantalla no se presente como si sus tareas asíncronas hubieran corrido.
+		m.avisaCompose("compose:LaunchedEffect: coroutine no ejecutada en el preview")
+		return nil, true, nil
+	case ref.owner == "Landroidx/compose/animation/AnimatedContentKt;" &&
+		ref.name == "AnimatedContent" && len(vals) >= 7:
+		// AnimatedContent entrega el contenido de cada estado a un LayoutNode que el preview no
+		// mide. Para la primera instantánea se invoca el callback real del estado destino de su
+		// Transition, con el Composer actual. No se simulan transiciones, colocación ni medidas.
+		if vals[0] == nil || vals[5] == nil || vals[6] == nil {
+			return nil, false, nil
+		}
+		if transicion, ok := vals[0].(*objetoDalvik); ok && transicion != nil &&
+			transicion.campos["compose.animatedContentInicialEjecutado"] == true {
+			return nil, true, nil
+		}
+		estadoDestino := transicionComposeTarget(vals[0])
+		if estadoDestino == nil {
+			return nil, false, nil
+		}
+		var alcance any
+		for _, recordado := range m.composicionDe().recordados {
+			obj, ok := recordado.(*objetoDalvik)
+			if ok && obj != nil && strings.Contains(obj.clase, "AnimatedContentScope") {
+				alcance = obj
+				break
+			}
+		}
+		if alcance == nil {
+			alcance = &objetoDalvik{clase: "Landroidx/compose/animation/AnimatedContentScope;", campos: map[string]any{}}
+		}
+		transicion, _ := vals[0].(*objetoDalvik)
+		if transicion != nil {
+			transicion.campos["compose.animatedContentInicialEjecutado"] = true
+			registrada := false
+			for _, anterior := range m.composicionDe().transiciones {
+				if anterior == transicion {
+					registrada = true
+					break
+				}
+			}
+			if !registrada {
+				m.composicionDe().transiciones = append(m.composicionDe().transiciones, transicion)
+			}
+		}
+		if err := m.ejecutaLambdaCompose(vals[5], []any{alcance, estadoDestino, vals[6], int32(0)}); err != nil {
+			return nil, true, fmt.Errorf("AnimatedContent no pudo ejecutar el contenido inicial del dex: %w", err)
+		}
+		m.avisaCompose("compose:AnimatedContent: se ejecutó el estado destino inicial; no se modelan transición ni medición")
+		return nil, true, nil
+	case ref.owner == "Landroidx/compose/foundation/lazy/LazyDslKt;" &&
+		strings.HasPrefix(ref.name, "LazyColumn"):
+		if err := m.ejecutaBuilderLazyColumn(ref, vals); err != nil {
+			return nil, true, fmt.Errorf("LazyColumn no pudo ejecutar el builder del dex: %w", err)
+		}
+		m.avisaCompose("compose:LazyColumn: builder y primeros elementos ejecutados; no se modelan medida ni recorte del viewport")
+		return nil, true, nil
+	case strings.HasPrefix(ref.owner, "Landroidx/compose/foundation/lazy/LazyListScope") &&
+		(ref.name == "item$default" || ref.name == "item" || ref.name == "items"):
+		atendida, err := m.ejecutaRegistroLazy(ref, receptor, vals)
+		if atendida || err != nil {
+			return nil, true, err
+		}
+	case ref.owner == "Landroidx/compose/material3/ListItemKt;" && strings.HasPrefix(ref.name, "ListItem"):
+		if err := m.ejecutaRanurasComposable(ref, vals); err != nil {
+			return nil, true, fmt.Errorf("ListItem no pudo ejecutar sus ranuras: %w", err)
+		}
+		return nil, true, nil
+	case ref.owner == "Landroidx/compose/material3/ButtonKt;" && strings.HasPrefix(ref.name, "Button"):
+		m.registraClicDeButton(ref, vals)
+		if err := m.ejecutaRanurasComposable(ref, vals); err != nil {
+			return nil, true, fmt.Errorf("Button no pudo ejecutar su contenido: %w", err)
+		}
+		return nil, true, nil
+	case strings.HasPrefix(ref.owner, "Landroidx/compose/material3/") &&
+		strings.HasPrefix(ref.name, "Scaffold"):
+		// Material3 usa SubcomposeLayout para medir Scaffold. El preview aún no ejecuta políticas
+		// de medida; si espera al applier, ninguna ranura (ni el contenido principal) llega a correr.
+		// Ejecutamos las lambdas composables que declara la firma, con el Composer y una instancia
+		// neutra de PaddingValues para la ranura Function3. No se simulan medidas ni colocación.
+		if err := m.ejecutaRanurasScaffold(ref, vals); err != nil {
+			return nil, true, fmt.Errorf("Scaffold no pudo ejecutar sus ranuras composables: %w", err)
+		}
+		m.avisaCompose("compose:Scaffold: ranuras ejecutadas; medidas y colocación no modeladas")
+		return nil, true, nil
+	case ref.owner == "Landroidx/compose/runtime/ComposablesKt;" &&
+		ref.name == "getCurrentCompositeKeyHash" && len(vals) == 2:
+		// El modelo asigna identidad de slot por método y grupos Compose; no tiene el hash interno
+		// del Recomposer. Se devuelve una clave raíz estable para APIs que exigen un entero durante
+		// la composición y se declara la aproximación en el registro.
+		m.avisaCompose("compose:clave de composición: se usa la clave raíz estable 0 (aproximación)")
+		return int32(0), true, nil
 	case ref.owner == "Landroidx/compose/runtime/ComposerKt;" && ref.name == "isTraceInProgress":
 		return false, true, nil
 	case ref.owner == "Landroidx/compose/runtime/Composer$Companion;" && ref.name == "getEmpty":
@@ -8615,6 +9190,10 @@ func (m *maquinaDalvik) atiendeCompose(ref *dexMethod, receptor any, vals []any)
 			if v, hay := obj.campos["estado.valor"]; hay {
 				return v, true, nil
 			}
+		}
+
+		if valor, atendido, err := m.valorDerivadoCompose(receptor); atendido || err != nil {
+			return valor, atendido, err
 		}
 	case (ref.owner == "Landroidx/compose/runtime/State;" ||
 		ref.owner == "Landroidx/compose/runtime/MutableState;") &&
@@ -8706,6 +9285,343 @@ func (m *maquinaDalvik) atiendeCompose(ref *dexMethod, receptor any, vals []any)
 	}
 	if obj, ok := receptor.(*objetoDalvik); ok && obj.campos[marcadorComposer] == true {
 		return m.composeComposer(obj, ref.name, proto, vals)
+	}
+	return nil, false, nil
+}
+
+const clavePadreVista = "vista.parent"
+
+// atiendePropietarioVista implementa la búsqueda de propietario que AndroidX hace desde una View
+// hasta sus padres. El propietario es estado del árbol, no texto ni una heurística por aplicación.
+// ejecutaRanurasScaffold despacha las ranuras composables de Material3 desde la firma del método,
+// sin depender de la versión concreta de Scaffold ni de posiciones fijas de argumentos. Las
+// ranuras Function2 reciben Composer/flags; el contenido Function3 recibe PaddingValues, Composer
+// y flags. El objeto de padding solo permite ejecutar el DEX de contenido, no aporta geometría.
+func (m *maquinaDalvik) ejecutaRanurasScaffold(ref *dexMethod, vals []any) error {
+	if ref == nil || len(ref.proto.params) != len(vals) {
+		return fmt.Errorf("la firma de Scaffold no coincide con sus argumentos")
+	}
+	composerIndex := -1
+	for i, tipo := range ref.proto.params {
+		if tipo == "Landroidx/compose/runtime/Composer;" {
+			composerIndex = i
+			break
+		}
+	}
+	if composerIndex < 0 {
+		return fmt.Errorf("la firma no declara Composer")
+	}
+	composer, ok := vals[composerIndex].(*objetoDalvik)
+	if !ok || composer == nil || composer.campos[marcadorComposer] != true {
+		return fmt.Errorf("Scaffold recibió un Composer ajeno a la composición activa")
+	}
+	padding := &objetoDalvik{clase: "Landroidx/compose/foundation/layout/PaddingValues;", campos: map[string]any{}}
+	for i, tipo := range ref.proto.params {
+		switch tipo {
+		case "Lkotlin/jvm/functions/Function2;":
+		case "Lkotlin/jvm/functions/Function3;":
+		default:
+			continue
+		}
+		if vals[i] == nil || vals[i] == int32(0) {
+			continue
+		}
+		args, err := m.argumentosRanuraScaffold(vals[i], padding, composer)
+		if err != nil {
+			return fmt.Errorf("ranura %d (%s): %w", i, tipo, err)
+		}
+		comp := m.composicionDe()
+		comp.ranuras = append(comp.ranuras, ranuraCompose{
+			fn: vals[i], args: append([]any(nil), args...),
+		})
+		if err := m.ejecutaLambdaCompose(vals[i], args); err != nil {
+			return fmt.Errorf("ranura %d (%s): %w", i, tipo, err)
+		}
+	}
+	return nil
+}
+
+// ejecutaRanurasComposable publica las lambdas hijas de componentes material3 cuya implementación
+// normal queda diferida a SubcomposeLayout. La firma tipada de cada lambda determina su scope; los
+// scopes sintéticos son solo portadores, no una simulación de layout.
+func (m *maquinaDalvik) ejecutaRanurasComposable(ref *dexMethod, vals []any) error {
+	if ref == nil || len(ref.proto.params) != len(vals) {
+		return fmt.Errorf("la firma no coincide con los argumentos")
+	}
+	var composer *objetoDalvik
+	for i, tipo := range ref.proto.params {
+		if tipo == "Landroidx/compose/runtime/Composer;" {
+			composer, _ = vals[i].(*objetoDalvik)
+			break
+		}
+	}
+	if composer == nil || composer.campos[marcadorComposer] != true {
+		return fmt.Errorf("la ranura recibió un Composer ajeno a la composición activa")
+	}
+	for i, tipo := range ref.proto.params {
+		if tipo != "Lkotlin/jvm/functions/Function2;" && tipo != "Lkotlin/jvm/functions/Function3;" {
+			continue
+		}
+		if vals[i] == nil || vals[i] == int32(0) {
+			continue
+		}
+		args, err := m.argumentosRanuraCompose(vals[i], composer)
+		if err != nil {
+			return fmt.Errorf("ranura %d (%s): %w", i, tipo, err)
+		}
+		if err := m.ejecutaLambdaCompose(vals[i], args); err != nil {
+			return fmt.Errorf("ranura %d (%s): %w", i, tipo, err)
+		}
+	}
+	return nil
+}
+
+func (m *maquinaDalvik) registraClicDeButton(ref *dexMethod, vals []any) {
+	if ref == nil || len(ref.proto.params) != len(vals) {
+		return
+	}
+	indiceEnabled := -1
+	for i, tipo := range ref.proto.params {
+		if tipo == "Z" {
+			indiceEnabled = i
+			break
+		}
+	}
+	if indiceEnabled >= 0 {
+		enabled, _ := vals[indiceEnabled].(int32)
+		if enabled == 0 {
+			predeterminado := false
+			for i := len(ref.proto.params) - 1; i >= 0; i-- {
+				if ref.proto.params[i] != "I" {
+					continue
+				}
+				if mascara, ok := vals[i].(int32); ok && mascara&(1<<indiceEnabled) != 0 {
+					predeterminado = true
+				}
+				break
+			}
+			if !predeterminado {
+				return
+			}
+		}
+	}
+	for i, tipo := range ref.proto.params {
+		if tipo != "Lkotlin/jvm/functions/Function0;" || i >= len(vals) {
+			continue
+		}
+		fn, ok := vals[i].(*objetoDalvik)
+		if !ok || fn == nil {
+			continue
+		}
+		comp := m.composicionDe()
+		clave := fmt.Sprintf("%#08x", 0xfd000001+uint32(len(comp.clics)))
+		comp.clics = append(comp.clics, clicCompose{
+			clave: clave, fn: fn, asociaTexto: true, indiceTexto: len(comp.emitidos),
+		})
+		return
+	}
+}
+
+func (m *maquinaDalvik) argumentosRanuraCompose(fn any, composer *objetoDalvik) ([]any, error) {
+	obj, ok := fn.(*objetoDalvik)
+	if !ok || obj == nil {
+		return nil, fmt.Errorf("la ranura no es una lambda Dalvik")
+	}
+	bloque := obj
+	for campo, valor := range obj.campos {
+		if strings.HasSuffix(campo, "ComposableLambdaImpl;._block") {
+			if real, ok := valor.(*objetoDalvik); ok && real != nil {
+				bloque = real
+			}
+			break
+		}
+	}
+	clase := bloque.clase
+	if bloque.claseConcreta != "" {
+		clase = bloque.claseConcreta
+	}
+	cl := m.prog.clases[clase]
+	if cl == nil {
+		return nil, fmt.Errorf("la clase concreta %s no está en el dex", claseCorta(clase))
+	}
+	for _, met := range cl.metodos {
+		if met == nil || met.item == nil || !strings.HasPrefix(met.nombre, "invoke") {
+			continue
+		}
+		p := camposDelProto(met.proto)
+		if len(p) < 2 || p[len(p)-2] != "Landroidx/compose/runtime/Composer;" || p[len(p)-1] != "I" {
+			continue
+		}
+		args := make([]any, len(p))
+		for i := range p {
+			switch {
+			case i == len(p)-2:
+				args[i] = composer
+			case i == len(p)-1:
+				args[i] = int32(0)
+			case p[i] == "I":
+				args[i] = int32(0)
+			default:
+				args[i] = &objetoDalvik{clase: p[i], campos: map[string]any{}}
+			}
+		}
+		return args, nil
+	}
+	return nil, fmt.Errorf("%s no declara un invoke composable con Composer", claseCorta(clase))
+}
+
+// ejecutaBuilderLazyColumn corre el builder LazyListScope que la app escribió en el dex. El scope
+// almacena su Composer para que item/items despachen sus lambdas de contenido sin un applier.
+func (m *maquinaDalvik) ejecutaBuilderLazyColumn(ref *dexMethod, vals []any) error {
+	if ref == nil || len(ref.proto.params) != len(vals) {
+		return fmt.Errorf("la firma de LazyColumn no coincide con sus argumentos")
+	}
+	var composer *objetoDalvik
+	indiceContenido := -1
+	for i, tipo := range ref.proto.params {
+		if tipo == "Landroidx/compose/runtime/Composer;" {
+			composer, _ = vals[i].(*objetoDalvik)
+		}
+		if tipo == "Lkotlin/jvm/functions/Function1;" {
+			indiceContenido = i
+		}
+	}
+	if composer == nil || composer.campos[marcadorComposer] != true {
+		return fmt.Errorf("LazyColumn recibió un Composer ajeno a la composición activa")
+	}
+	if indiceContenido < 0 || vals[indiceContenido] == nil {
+		return fmt.Errorf("la firma no contiene el builder Function1 de LazyListScope")
+	}
+	if identidad, ok := vals[indiceContenido].(*objetoDalvik); !ok || identidad == nil {
+		return fmt.Errorf("el builder LazyListScope no es un objeto Dalvik")
+	}
+	comp := m.composicionDe()
+	if comp.lazyBuilders == nil {
+		comp.lazyBuilders = map[string]bool{}
+	}
+	claveCallsite := fmt.Sprintf("%s:%s:%d", comp.sitioIdentidad, m.metodoActual, comp.pcActual)
+	if comp.lazyBuilders[claveCallsite] {
+		return nil
+	}
+	comp.lazyBuilders[claveCallsite] = true
+	scope := &objetoDalvik{clase: "Landroidx/compose/foundation/lazy/LazyListScope;", campos: map[string]any{
+		"compose.lazyComposer": composer,
+	}}
+	if err := m.ejecutaLambdaCompose(vals[indiceContenido], []any{scope}); err != nil {
+		return fmt.Errorf("builder LazyListScope: %w", err)
+	}
+	return nil
+}
+
+// ejecutaRegistroLazy ejecuta los callbacks composables registrados por item/items. Las listas se
+// limitan a ocho filas de muestra: el preview aún no mide elementos ni conoce cuántos caben en el
+// viewport, y el tope acota trabajo para listas de tamaño arbitrario.
+func (m *maquinaDalvik) ejecutaRegistroLazy(ref *dexMethod, receptor any, vals []any) (bool, error) {
+	if ref == nil || len(ref.proto.params) != len(vals) {
+		return false, nil
+	}
+	scope, ok := receptor.(*objetoDalvik)
+	if !ok || scope == nil || scope.clase != "Landroidx/compose/foundation/lazy/LazyListScope;" {
+		return false, nil
+	}
+	composer, _ := scope.campos["compose.lazyComposer"].(*objetoDalvik)
+	if composer == nil {
+		return false, fmt.Errorf("LazyListScope no conserva el Composer del builder")
+	}
+	callbackTipo := "Lkotlin/jvm/functions/Function3;"
+	cantidad := 1
+	indiceCantidad := -1
+	if ref.name == "items" {
+		callbackTipo = "Lkotlin/jvm/functions/Function4;"
+		for i, tipo := range ref.proto.params {
+			if tipo == "I" && indiceCantidad < 0 {
+				indiceCantidad = i
+			}
+		}
+		if indiceCantidad >= 0 {
+			if n, ok := vals[indiceCantidad].(int32); ok && n >= 0 {
+				cantidad = int(n)
+			}
+		}
+		if cantidad > 8 {
+			cantidad = 8
+		}
+	}
+	var callback any
+	for i, tipo := range ref.proto.params {
+		if tipo == callbackTipo && i < len(vals) {
+			callback = vals[i]
+		}
+	}
+	if callback == nil || callback == int32(0) {
+		return true, nil
+	}
+	itemScope := &objetoDalvik{clase: "Landroidx/compose/foundation/lazy/LazyItemScope;", campos: map[string]any{}}
+	for i := 0; i < cantidad; i++ {
+		var args []any
+		if callbackTipo == "Lkotlin/jvm/functions/Function3;" {
+			args = []any{itemScope, composer, int32(0)}
+		} else {
+			args = []any{itemScope, int32(i), composer, int32(0)}
+		}
+		if err := m.ejecutaLambdaCompose(callback, args); err != nil {
+			return true, fmt.Errorf("callback %s[%d]: %w", ref.name, i, err)
+		}
+		if callbackTipo == "Lkotlin/jvm/functions/Function3;" {
+			break
+		}
+	}
+	return true, nil
+}
+
+func (m *maquinaDalvik) atiendePropietarioVista(ref dexMethod, vals []any) (any, bool, error) {
+	tipo, ok := map[string]string{
+		"Landroidx/lifecycle/ViewTreeLifecycleOwner;":              "Landroidx/lifecycle/LifecycleOwner;",
+		"Landroidx/lifecycle/ViewTreeViewModelStoreOwner;":         "Landroidx/lifecycle/ViewModelStoreOwner;",
+		"Landroidx/savedstate/ViewTreeSavedStateRegistryOwner;":    "Landroidx/savedstate/SavedStateRegistryOwner;",
+		"Landroidx/activity/ViewTreeOnBackPressedDispatcherOwner;": "Landroidx/activity/OnBackPressedDispatcherOwner;",
+	}[ref.owner]
+	if !ok {
+		return nil, false, nil
+	}
+	clave := "viewtree.owner:" + ref.owner
+	switch ref.name {
+	case "get":
+		if len(vals) != 1 || len(ref.proto.params) != 1 || ref.proto.params[0] != "Landroid/view/View;" ||
+			ref.proto.returnType != tipo {
+			return nil, false, nil
+		}
+		vista, ok := vals[0].(*objetoDalvik)
+		if !ok || vista == nil {
+			return nil, false, nil
+		}
+		vistos := map[*objetoDalvik]bool{}
+		for vista != nil && !vistos[vista] {
+			vistos[vista] = true
+			if propietario, existe := vista.campos[clave]; existe {
+				return propietario, true, nil
+			}
+			vista, _ = vista.campos[clavePadreVista].(*objetoDalvik)
+		}
+		return nil, true, nil
+	case "set":
+		if len(vals) != 2 || len(ref.proto.params) != 2 || ref.proto.params[0] != "Landroid/view/View;" ||
+			ref.proto.params[1] != tipo || ref.proto.returnType != "V" {
+			return nil, false, nil
+		}
+		vista, ok := vals[0].(*objetoDalvik)
+		if !ok || vista == nil {
+			return nil, false, nil
+		}
+		if vista.campos == nil {
+			vista.campos = map[string]any{}
+		}
+		if vals[1] == nil {
+			delete(vista.campos, clave)
+		} else {
+			vista.campos[clave] = vals[1]
+		}
+		return nil, true, nil
 	}
 	return nil, false, nil
 }
@@ -10244,9 +11160,13 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 		// registraban los hijos con id, así que las filas que la app construye en código —sin id—
 		// desaparecían. Ahora se guardan todos, y el contenedor se registra por su propio id para
 		// que `expandeListas` pueda publicarlos en el modelo.
-		if len(vals) == 1 && obj != nil &&
+		if len(vals) >= 1 && obj != nil &&
 			(es("Landroid/view/ViewGroup;", "Landroid/widget/ScrollView;") || esVista()) {
 			if hijo, ok := vals[0].(*objetoDalvik); ok {
+				if hijo.campos == nil {
+					hijo.campos = map[string]any{}
+				}
+				hijo.campos[clavePadreVista] = obj
 				obj.hijosCodigo = append(obj.hijosCodigo, hijo)
 				if hijo.id != 0 {
 					if obj.vistas == nil {
@@ -10272,6 +11192,17 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			(es("Landroid/view/ViewGroup;", "Landroid/widget/ScrollView;") || esVista()) {
 			marcaRetiradas(obj)
 			m.registraRetiradas(obj)
+			separaHijo := func(hijo *objetoDalvik) {
+				if hijo != nil && hijo.campos[clavePadreVista] == obj {
+					delete(hijo.campos, clavePadreVista)
+				}
+			}
+			for _, hijo := range obj.hijosCodigo {
+				separaHijo(hijo)
+			}
+			for _, hijo := range obj.vistas {
+				separaHijo(hijo)
+			}
 			obj.hijosCodigo = nil
 			if obj.vistas != nil {
 				obj.vistas = map[uint32]*objetoDalvik{}
@@ -10787,6 +11718,19 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			}
 			return boolAInt(false), true, nil
 		}
+		// `List.contains(Object)` compara con los elementos que guardó el dex. Navigation usa
+		// esta ruta al comprobar que cada argumento requerido aparece en el patrón de la ruta;
+		// devolver el cero del stub hacía que `details/{itemId}` pareciera inválida aunque el
+		// matcher ya hubiera extraído `itemId`.
+		if len(vals) == 1 && esLista() {
+			buscada := claveDeMapa(vals[0])
+			for _, elemento := range obj.lista {
+				if claveDeMapa(elemento) == buscada {
+					return boolAInt(true), true, nil
+				}
+			}
+			return boolAInt(false), true, nil
+		}
 	case "entrySet":
 		// `ImmutableBiMap.entrySet()` entrega las entradas del mapa del objeto, en el mismo orden
 		// determinista que `keySet`. Cada entrada es un `Map$Entry` con su clave y su valor, sin
@@ -10880,7 +11824,12 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 		// `List.listIterator(I)` recorre la lista que el propio modelo guardó, desde la posición
 		// pedida. Sin el stub el cero llegaba al `hasPrevious` siguiente como receptor nulo; los
 		// elementos no se inventan: son los que ya tiene la lista modelada.
-		if obj != nil && obj.lista != nil && len(vals) <= 1 {
+		if obj != nil && (obj.lista != nil || esLista() ||
+			es("Lkotlin/collections/ArrayDeque;")) && len(vals) <= 1 {
+			elementos, modelada := elementosDeListaModelada(obj)
+			if !modelada {
+				elementos = []any{}
+			}
 			inicio := 0
 			if len(vals) == 1 {
 				if i, err := aInt32(vals[0]); err == nil {
@@ -10890,11 +11839,11 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			if inicio < 0 {
 				inicio = 0
 			}
-			if inicio > len(obj.lista) {
-				inicio = len(obj.lista)
+			if inicio > len(elementos) {
+				inicio = len(elementos)
 			}
 			return &objetoDalvik{clase: "Ljava/util/ListIterator;", campos: map[string]any{},
-				iterando: append([]any(nil), obj.lista...), indice: inicio}, true, nil
+				iterando: elementos, indice: inicio}, true, nil
 		}
 	case "reload":
 		if len(vals) == 0 && obj != nil && obj.campos[markerServicioCargador] != nil {
@@ -10949,6 +11898,14 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			if esPropiedades() {
 				return &objetoDalvik{clase: "Ljava/util/Iterator;", campos: map[string]any{},
 					iterando: clavesPropiedades(propiedadesDe())}, true, nil
+			}
+			// Kotlin's ArrayDeque stores elements in a circular Object[] plus head and size. Its
+			// own iterator body is present in the APK, but this generic Iterable call reaches the
+			// framework boundary; iterate the live window in logical order instead of returning nil.
+			if obj != nil && es("Lkotlin/collections/ArrayDeque;") {
+				iterando, _ := elementosDeListaModelada(obj)
+				return &objetoDalvik{clase: "Ljava/util/Iterator;", campos: map[string]any{},
+					iterando: iterando}, true, nil
 			}
 			// el `for (X x : lista)` que emite javac llama a `List.iterator()` aunque el receptor
 			// sea un ArrayList: sin esto el iterador llegaba nulo y el bucle reventaba en hasNext.
@@ -11569,6 +12526,38 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 				}
 			}
 		}
+	case "getAnnotation", "getDeclaredAnnotation", "isAnnotationPresent":
+		// La reflexión de Class sobre una anotación de clase runtime se resuelve desde el
+		// annotations_directory_item del dex cargado. No se ejecuta código reflectivo ni se fabrican
+		// anotaciones que el APK no incluyó.
+		if len(vals) == 1 && obj != nil && es("Ljava/lang/Class;") &&
+			proto == "(Ljava/lang/Class;)Ljava/lang/annotation/Annotation;" &&
+			(nombre == "getAnnotation" || nombre == "getDeclaredAnnotation") {
+			classDescriptor := claseDeLiteral(obj)
+			annotationDescriptor := claseDeLiteral(vals[0])
+			if classDescriptor != "" && annotationDescriptor != "" {
+				annotation, found, err := m.classRuntimeAnnotation(classDescriptor, annotationDescriptor)
+				if err != nil {
+					return nil, true, fmt.Errorf("Class.%s(%s): %w", nombre, annotationDescriptor, err)
+				}
+				if !found {
+					return nil, true, nil
+				}
+				return m.objetoDeAnotacion(annotation), true, nil
+			}
+		}
+		if len(vals) == 1 && obj != nil && es("Ljava/lang/Class;") &&
+			proto == "(Ljava/lang/Class;)Z" && nombre == "isAnnotationPresent" {
+			classDescriptor := claseDeLiteral(obj)
+			annotationDescriptor := claseDeLiteral(vals[0])
+			if classDescriptor != "" && annotationDescriptor != "" {
+				_, found, err := m.classRuntimeAnnotation(classDescriptor, annotationDescriptor)
+				if err != nil {
+					return nil, true, fmt.Errorf("Class.isAnnotationPresent(%s): %w", annotationDescriptor, err)
+				}
+				return boolAInt(found), true, nil
+			}
+		}
 	case "getMethod", "getDeclaredMethod", "newInstance", "invoke":
 		// el resto de la reflexión sigue FUERA del subconjunto: `getDeclaredConstructor`,
 		// `isAccessible`/`setAccessible` y los `Field`/`Method` de ActivityRecreator tampoco
@@ -12052,7 +13041,7 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			return int64(0), true, nil
 		}
 		if len(vals) == 0 && es("Ljava/lang/StringBuilder;") && obj != nil && obj.cadena != nil {
-			return int32(obj.cadena.Len()), true, nil
+			return int32(len(unidadesDeCadena(obj.cadena.String()))), true, nil
 		}
 		// `length()` de String y de CharSequence cuenta unidades de 16 bits, no bytes: «á» es una
 		// unidad y dos bytes
@@ -12654,6 +13643,11 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			es("Ljava/lang/String;", "Ljava/lang/CharSequence;") &&
 			(len(vals) == 1 || proto == "(Ljava/lang/String;I)[Ljava/lang/String;") {
 			s, ok := cadenaDe(receptor)
+			if builder, esBuilder := receptor.(*objetoDalvik); esBuilder && builder != nil &&
+				(strings.HasSuffix(builder.clase, "Ljava/lang/StringBuilder;") ||
+					strings.HasSuffix(builder.claseConcreta, "Ljava/lang/StringBuilder;")) && builder.cadena != nil {
+				s, ok = builder.cadena.String(), true
+			}
 			if !ok {
 				return nil, true, fmt.Errorf("split sobre un receptor que no es una cadena")
 			}
@@ -12754,6 +13748,11 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 				return nil, true, err
 			}
 			s, ok := cadenaDe(receptor)
+			if builder, esBuilder := receptor.(*objetoDalvik); esBuilder && builder != nil &&
+				(strings.HasSuffix(builder.clase, "Ljava/lang/StringBuilder;") ||
+					strings.HasSuffix(builder.claseConcreta, "Ljava/lang/StringBuilder;")) && builder.cadena != nil {
+				s, ok = builder.cadena.String(), true
+			}
 			if !ok {
 				return nil, true, fmt.Errorf("charAt sobre un receptor que no es una cadena")
 			}
