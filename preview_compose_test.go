@@ -390,6 +390,9 @@ public @interface Name {
 		fuenteJava{nombre: "Marked.java", contenido: `package com.fixture;
 @Name(value = "compose-screen", rank = 7)
 public class Marked {}`},
+		fuenteJava{nombre: "DefaultMarked.java", contenido: `package com.fixture;
+@Name("compose-default")
+public class DefaultMarked {}`},
 	)
 	d, err := readDex(datos)
 	if err != nil {
@@ -402,6 +405,16 @@ public class Marked {}`},
 	if !found || annotation.elements["value"].text != "compose-screen" ||
 		annotation.elements["rank"].raw != 7 {
 		t.Fatalf("annotation = %+v, found=%v; want runtime Name(value=compose-screen, rank=7)", annotation, found)
+	}
+	var annotationType *dexClass
+	for i := range d.classes {
+		if d.classes[i].name == "Lcom/fixture/Name;" {
+			annotationType = &d.classes[i]
+			break
+		}
+	}
+	if annotationType == nil || annotationType.access&accAnnotation == 0 || annotationType.access&accInterface == 0 {
+		t.Fatalf("annotation type access flags = %+v; want ACC_INTERFACE|ACC_ANNOTATION", annotationType)
 	}
 
 	programa, err := cargaPrograma(d)
@@ -435,5 +448,33 @@ public class Marked {}`},
 	got, err := m.invoca(0x72, d, valueMethod, []int{0}, []any{proxy}, "Lcom/fixture/Caller;")
 	if err != nil || textoDe(got) != "compose-screen" {
 		t.Fatalf("Name.value() = %v, err=%v; want compose-screen", got, err)
+	}
+
+	defaultAnnotation, found, err := d.classAnnotation("Lcom/fixture/DefaultMarked;", "Lcom/fixture/Name;")
+	if err != nil || !found || defaultAnnotation.elements["value"].text != "compose-default" {
+		t.Fatalf("default annotation = %+v, found=%v err=%v", defaultAnnotation, found, err)
+	}
+	defaultClass := &objetoDalvik{clase: "Ljava/lang/Class;", campos: map[string]any{
+		"Ljava/lang/Class;.$tipo": "Lcom/fixture/DefaultMarked;",
+	}}
+	defaultProxyValue, ok, err := m.intentaStub([]string{"Ljava/lang/Class;"}, "getAnnotation",
+		"(Ljava/lang/Class;)Ljava/lang/annotation/Annotation;", []any{annotationClass}, defaultClass)
+	if err != nil || !ok {
+		t.Fatalf("Class.getAnnotation on DefaultMarked: ok=%v err=%v", ok, err)
+	}
+	defaultProxy, ok := defaultProxyValue.(*objetoDalvik)
+	if !ok || defaultProxy == nil {
+		t.Fatalf("default annotation proxy returned %T(%v)", defaultProxyValue, defaultProxyValue)
+	}
+	var rankMethod uint32
+	for i, ref := range d.methods {
+		if ref.owner == "Lcom/fixture/Name;" && ref.name == "rank" && descDeProto(ref.proto) == "()I" {
+			rankMethod = uint32(i)
+			break
+		}
+	}
+	got, err = m.invoca(0x72, d, rankMethod, []int{0}, []any{defaultProxy}, "Lcom/fixture/Caller;")
+	if err != nil || got != int32(2) {
+		t.Fatalf("Name.rank() default = %v, err=%v; want 2", got, err)
 	}
 }

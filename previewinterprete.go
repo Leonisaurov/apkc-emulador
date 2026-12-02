@@ -5181,8 +5181,12 @@ func (m *maquinaDalvik) ejecutaCuerpo(clase string, met *metodoDalvik, args []an
 	defer func() { m.profundidad-- }()
 	comp := m.composicionDe()
 	sitioAnterior := comp.sitioIdentidad
+	pcAnterior := comp.pcActual
 	comp.sitioIdentidad = fmt.Sprintf("%p", met.item)
-	defer func() { comp.sitioIdentidad = sitioAnterior }()
+	defer func() {
+		comp.sitioIdentidad = sitioAnterior
+		comp.pcActual = pcAnterior
+	}()
 	// El decodificador comprueba cada acceso a las palabras del code_item y rechaza por nombre lo que
 	// no cabe (payloads de switch incluidos). Este recover es la última red: si algo se escapa, se
 	// dice en qué unidad y con qué opcode, y se marca como dex malformado para que el comando lo
@@ -7150,6 +7154,9 @@ func (m *maquinaDalvik) invoca(op byte, d *dexFile, idx uint32, palabras []int, 
 			if ref.owner == annotation.clase || ref.owner == annotation.claseConcreta {
 				if value, found := annotation.campos["reflection.annotation.element:"+ref.name]; found {
 					return value, nil
+				}
+				if value, found, err := m.classRuntimeAnnotationElementDefault(annotation.clase, ref.name); err != nil || found {
+					return value, err
 				}
 			}
 		}
