@@ -328,6 +328,18 @@ func esperaObjetoDeStub(t *testing.T, v any, clase string) *objetoDalvik {
 	return o
 }
 
+func esperaArregloDeStub(t *testing.T, v any, tipo string) *arregloDalvik {
+	t.Helper()
+	a, ok := v.(*arregloDalvik)
+	if !ok || a == nil {
+		t.Fatalf("se esperaba un arreglo %s y llegó %T (%v)", tipo, v, v)
+	}
+	if a.tipo != tipo {
+		t.Errorf("el arreglo es %s y se esperaba %s", a.tipo, tipo)
+	}
+	return a
+}
+
 // esperaCadenaDeStub comprueba que el stub devolvió una cadena no nula con el texto esperado.
 func esperaCadenaDeStub(t *testing.T, v any, esperado string) {
 	t.Helper()
@@ -1974,6 +1986,337 @@ func TestIteradorDelSetVacioNoEsNulo(t *testing.T) {
 	}
 	if avisos := strings.Join(m.avisos, "\n"); strings.Contains(avisos, "no está en el dex ni en los stubs") {
 		t.Errorf("el conjunto vacío cayó en el aviso genérico: %s", avisos)
+	}
+}
+
+func TestCopyOnWriteArraySetAddYIteratorSnapshot(t *testing.T) {
+	m := maquinaDeStubs()
+	conjunto := &objetoDalvik{clase: "Ljava/util/concurrent/CopyOnWriteArraySet;", campos: map[string]any{}, conjunto: []any{}}
+	listenerUno := objDe("Landroidx/fragment/app/r;")
+	listenerDos := objDe("Landroidx/fragment/app/r;")
+	add := func(listener *objetoDalvik, esperado int32) {
+		t.Helper()
+		valor, atendida, err := m.intentaStub([]string{conjunto.clase}, "add", "(Ljava/lang/Object;)Z",
+			[]any{listener}, conjunto)
+		if err != nil || !atendida || valor != esperado {
+			t.Fatalf("CopyOnWriteArraySet.add = %v atendida=%v err=%v; se esperaba %d", valor, atendida, err, esperado)
+		}
+	}
+	add(listenerUno, 1)
+	valorIterador, atendida, err := m.intentaStub([]string{conjunto.clase}, "iterator", "()Ljava/util/Iterator;", nil, conjunto)
+	if err != nil || !atendida {
+		t.Fatalf("CopyOnWriteArraySet.iterator: atendida=%v err=%v", atendida, err)
+	}
+	iterador := esperaObjetoDeStub(t, valorIterador, "Ljava/util/Iterator;")
+	add(listenerUno, 0)
+	add(listenerDos, 1)
+	if len(conjunto.conjunto) != 2 {
+		t.Fatalf("el conjunto guardó %d listeners; se esperaban 2", len(conjunto.conjunto))
+	}
+	primero, atendida, err := m.intentaStub([]string{iterador.clase}, "next", "()Ljava/lang/Object;", nil, iterador)
+	if err != nil || !atendida || primero != listenerUno {
+		t.Fatalf("el snapshot del iterator devolvió %v; se esperaba la primera instancia; atendida=%v err=%v", primero, atendida, err)
+	}
+	haySiguiente, atendida, err := m.intentaStub([]string{iterador.clase}, "hasNext", "()Z", nil, iterador)
+	if err != nil || !atendida || haySiguiente != int32(0) {
+		t.Errorf("el iterator COW no conservó el snapshot: hasNext=%v atendida=%v err=%v", haySiguiente, atendida, err)
+	}
+}
+
+func TestCancellationExceptionDelDexEsThrowable(t *testing.T) {
+	m := maquinaDeStubs()
+	m.prog = &programaDalvik{clases: map[string]*claseDalvik{
+		"Lt7/z0;": {nombre: "Lt7/z0;", super: "Ljava/util/concurrent/CancellationException;"},
+	}}
+	if !m.esThrowableDe("Lt7/z0;") {
+		t.Fatal("la subclase DEX de CancellationException no se reconoce como Throwable")
+	}
+	for _, catch := range []string{"Ljava/util/concurrent/CancellationException;", "Ljava/lang/IllegalStateException;", "Ljava/lang/RuntimeException;", "Ljava/lang/Exception;", "Ljava/lang/Throwable;"} {
+		if !m.tipoAcepta(catch, "Lt7/z0;") {
+			t.Errorf("el catch %s no recibe a una CancellationException DEX", catch)
+		}
+	}
+	if m.tipoAcepta("Ljava/lang/Error;", "Lt7/z0;") {
+		t.Error("CancellationException se clasificó como Error")
+	}
+}
+
+func TestThreadUncaughtExceptionHandlerExponeElErrorOriginal(t *testing.T) {
+	m := maquinaDeStubs()
+	m.prog = &programaDalvik{clases: map[string]*claseDalvik{}}
+	hiloValor, atendida, err := m.intentaStub([]string{"Ljava/lang/Thread;"}, "currentThread",
+		"()Ljava/lang/Thread;", nil, nil)
+	if err != nil || !atendida {
+		t.Fatalf("Thread.currentThread: atendida=%v err=%v", atendida, err)
+	}
+	hilo := esperaObjetoDeStub(t, hiloValor, "Ljava/lang/Thread;")
+	handlerValor, atendida, err := m.intentaStub([]string{hilo.clase}, "getUncaughtExceptionHandler",
+		"()Ljava/lang/Thread$UncaughtExceptionHandler;", nil, hilo)
+	if err != nil || !atendida {
+		t.Fatalf("Thread.getUncaughtExceptionHandler: atendida=%v err=%v", atendida, err)
+	}
+	handler := esperaObjetoDeStub(t, handlerValor, "Ljava/lang/ThreadGroup;")
+	causa := objDe("Ljava/lang/NullPointerException;")
+	causa.mensajeExcepcion = "receptor nulo"
+	throwable := objDe("Ljava/lang/IllegalStateException;")
+	_, atendida, err = m.intentaStub([]string{"Ljava/lang/IllegalStateException;", "Ljava/lang/Throwable;"},
+		"<init>", "(Ljava/lang/String;Ljava/lang/Throwable;)V",
+		[]any{cadenaObjeto("fallo original"), causa}, throwable)
+	if err != nil || !atendida {
+		t.Fatalf("Throwable(String, Throwable): atendida=%v err=%v", atendida, err)
+	}
+	_, atendida, err = m.intentaStub([]string{"Ljava/lang/Thread$UncaughtExceptionHandler;"},
+		"uncaughtException", "(Ljava/lang/Thread;Ljava/lang/Throwable;)V", []any{hilo, throwable}, handler)
+	if !atendida || err == nil || !strings.Contains(err.Error(), "uncaught exception on main: java.lang.IllegalStateException: fallo original (caused by java.lang.NullPointerException: receptor nulo)") {
+		t.Fatalf("el handler no expuso la excepción original: atendida=%v err=%v", atendida, err)
+	}
+}
+
+func TestRuntimeYLooperSinteticosConservanIdentidadYValoresPorDefecto(t *testing.T) {
+	m := maquinaDeStubs()
+
+	looperA, ok, err := m.intentaStub([]string{"Landroid/os/Looper;"}, "getMainLooper",
+		"()Landroid/os/Looper;", nil, nil)
+	if err != nil || !ok {
+		t.Fatalf("Looper.getMainLooper: ok=%v err=%v", ok, err)
+	}
+	looperB, ok, err := m.intentaStub([]string{"Landroid/os/Looper;"}, "myLooper",
+		"()Landroid/os/Looper;", nil, nil)
+	if err != nil || !ok || looperA != looperB {
+		t.Fatalf("Looper.myLooper no conservó la identidad principal: a=%p b=%p ok=%v err=%v",
+			looperA, looperB, ok, err)
+	}
+	handler := objDe("Landroid/os/Handler;")
+	if _, ok, err := m.intentaStub([]string{handler.clase}, "<init>",
+		"(Landroid/os/Looper;)V", []any{looperA}, handler); err != nil || !ok {
+		t.Fatalf("Handler(Looper): ok=%v err=%v", ok, err)
+	}
+	looperHandler, ok, err := m.intentaStub([]string{handler.clase}, "getLooper",
+		"()Landroid/os/Looper;", nil, handler)
+	if err != nil || !ok || looperHandler != looperA {
+		t.Fatalf("Handler.getLooper no devolvió su Looper: %p != %p; ok=%v err=%v",
+			looperHandler, looperA, ok, err)
+	}
+
+	runtimeA, ok, err := m.intentaStub([]string{"Ljava/lang/Runtime;"}, "getRuntime",
+		"()Ljava/lang/Runtime;", nil, nil)
+	if err != nil || !ok {
+		t.Fatalf("Runtime.getRuntime: ok=%v err=%v", ok, err)
+	}
+	runtimeB, ok, err := m.intentaStub([]string{"Ljava/lang/Runtime;"}, "getRuntime",
+		"()Ljava/lang/Runtime;", nil, nil)
+	if err != nil || !ok || runtimeA != runtimeB {
+		t.Fatalf("Runtime.getRuntime no conservó la identidad: %p != %p; ok=%v err=%v",
+			runtimeA, runtimeB, ok, err)
+	}
+	cores, ok, err := m.intentaStub([]string{"Ljava/lang/Runtime;"}, "availableProcessors",
+		"()I", nil, runtimeA)
+	if err != nil || !ok || cores != int32(1) {
+		t.Fatalf("Runtime.availableProcessors: cores=%v ok=%v err=%v", cores, ok, err)
+	}
+
+	porDefecto, ok, err := m.intentaStub([]string{"Ljava/lang/System;"}, "getProperty",
+		"(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;",
+		[]any{cadenaObjeto("kotlinx.coroutines.scheduler.core.pool.size"), cadenaObjeto("1")}, nil)
+	if err != nil || !ok || textoDe(porDefecto) != "1" {
+		t.Fatalf("System.getProperty con default: valor=%v ok=%v err=%v", porDefecto, ok, err)
+	}
+
+	segundosA, err := m.leeEstatico(dexField{owner: "Ljava/util/concurrent/TimeUnit;", name: "SECONDS",
+		typeOf: "Ljava/util/concurrent/TimeUnit;"})
+	if err != nil {
+		t.Fatalf("TimeUnit.SECONDS: %v", err)
+	}
+	segundosB, err := m.leeEstatico(dexField{owner: "Ljava/util/concurrent/TimeUnit;", name: "SECONDS",
+		typeOf: "Ljava/util/concurrent/TimeUnit;"})
+	if err != nil || segundosA != segundosB {
+		t.Fatalf("TimeUnit.SECONDS no conservó identidad: %p != %p; err=%v", segundosA, segundosB, err)
+	}
+	nanos, ok, err := m.intentaStub([]string{"Ljava/util/concurrent/TimeUnit;"}, "toNanos",
+		"(J)J", []any{int64(60)}, segundosA)
+	if err != nil || !ok || nanos != int64(60_000_000_000) {
+		t.Fatalf("TimeUnit.SECONDS.toNanos: valor=%v ok=%v err=%v", nanos, ok, err)
+	}
+	maximo := int64(^uint64(0) >> 1)
+	nanos, ok, err = m.intentaStub([]string{"Ljava/util/concurrent/TimeUnit;"}, "toNanos",
+		"(J)J", []any{maximo}, segundosA)
+	if err != nil || !ok || nanos != maximo {
+		t.Fatalf("TimeUnit.toNanos no saturó el desbordamiento: valor=%v ok=%v err=%v", nanos, ok, err)
+	}
+
+	boxed, ok, err := m.intentaStub([]string{"Ljava/lang/Long;"}, "getLong",
+		"(Ljava/lang/String;J)Ljava/lang/Long;",
+		[]any{cadenaObjeto("kotlinx.coroutines.DefaultExecutor.keepAlive"), int64(1000)}, nil)
+	if err != nil || !ok {
+		t.Fatalf("Long.getLong: ok=%v err=%v", ok, err)
+	}
+	longValue, ok, err := m.intentaStub([]string{"Ljava/lang/Long;"}, "longValue", "()J", nil, boxed)
+	if err != nil || !ok || longValue != int64(1000) {
+		t.Fatalf("Long.longValue: valor=%v ok=%v err=%v", longValue, ok, err)
+	}
+}
+
+func TestCollectionsModelaSingletonRemoveAllYSynchronizedMap(t *testing.T) {
+	m := maquinaDeStubs()
+	valores := &objetoDalvik{clase: "Ljava/util/ArrayList;", campos: map[string]any{}, lista: []any{
+		cadenaObjeto("uno"), cadenaObjeto("dos"), cadenaObjeto("tres"),
+	}}
+	mapa := objDe("Ljava/util/HashMap;")
+	mapaSincronizado, ok, err := m.intentaStub([]string{"Ljava/util/Collections;"}, "synchronizedMap",
+		"(Ljava/util/Map;)Ljava/util/Map;", []any{mapa}, nil)
+	if err != nil || !ok || mapaSincronizado != mapa {
+		t.Fatalf("Collections.synchronizedMap no conservó el Map: resultado=%p mapa=%p ok=%v err=%v",
+			mapaSincronizado, mapa, ok, err)
+	}
+
+	singleton, ok, err := m.intentaStub([]string{"Ljava/util/Collections;"}, "singleton",
+		"(Ljava/lang/Object;)Ljava/util/Set;", []any{valores.lista[1]}, nil)
+	if err != nil || !ok {
+		t.Fatalf("Collections.singleton: ok=%v err=%v", ok, err)
+	}
+	set := esperaObjetoDeStub(t, singleton, "Ljava/util/Collections$SingletonSet;")
+	iterador, ok, err := m.intentaStub([]string{set.clase}, "iterator", "()Ljava/util/Iterator;", nil, set)
+	if err != nil || !ok {
+		t.Fatalf("SingletonSet.iterator: ok=%v err=%v", ok, err)
+	}
+	item, ok, err := m.intentaStub([]string{"Ljava/util/Iterator;"}, "next", "()Ljava/lang/Object;", nil, iterador)
+	if err != nil || !ok || item != valores.lista[1] {
+		t.Fatalf("SingletonSet.iterator.next: item=%p esperado=%p ok=%v err=%v", item, valores.lista[1], ok, err)
+	}
+
+	cambio, ok, err := m.intentaStub([]string{"Ljava/util/Collection;"}, "removeAll",
+		"(Ljava/util/Collection;)Z", []any{set}, valores)
+	if err != nil || !ok || cambio != int32(1) || len(valores.lista) != 2 ||
+		textoDe(valores.lista[0]) != "uno" || textoDe(valores.lista[1]) != "tres" {
+		t.Fatalf("Collection.removeAll: cambio=%v lista=%v ok=%v err=%v", cambio, valores.lista, ok, err)
+	}
+}
+
+func TestReflexionInstanciaClaseDexConConstructorPublico(t *testing.T) {
+	const descriptor = "Lkotlin/internal/Fixture;"
+	d := &dexFile{}
+	constructor := &metodoDalvik{nombre: "<init>", proto: "()V", retorno: "V", acceso: 0x0001,
+		dex: d, item: &codeItem{registersSize: 1, insSize: 1, insnsSize: 1, insns: []uint16{0x000e}}}
+	clase := &claseDalvik{nombre: descriptor, super: "Ljava/lang/Object;", acceso: 0x0001,
+		metodos: map[string]*metodoDalvik{"<init>()V": constructor}}
+	prog := &programaDalvik{dex: d, clases: map[string]*claseDalvik{descriptor: clase}}
+	m := nuevaMaquina(prog, nil)
+	literal := &objetoDalvik{clase: "Ljava/lang/Class;", campos: map[string]any{
+		"Ljava/lang/Class;.$tipo": descriptor,
+	}}
+	instancia, ok, err := m.intentaStub([]string{"Ljava/lang/Class;"}, "newInstance",
+		"()Ljava/lang/Object;", nil, literal)
+	if err != nil || !ok {
+		t.Fatalf("Class.newInstance: ok=%v err=%v", ok, err)
+	}
+	objeto := esperaObjetoDeStub(t, instancia, descriptor)
+	if objeto == nil || clase.clinitEstado != 2 {
+		t.Fatalf("Class.newInstance no creó la instancia o inicializó la clase: objeto=%v estado=%d",
+			objeto, clase.clinitEstado)
+	}
+
+	loaderA, ok, err := m.intentaStub([]string{"Ljava/lang/Class;"}, "getClassLoader",
+		"()Ljava/lang/ClassLoader;", nil, literal)
+	if err != nil || !ok {
+		t.Fatalf("Class.getClassLoader: ok=%v err=%v", ok, err)
+	}
+	loaderB, ok, err := m.intentaStub([]string{"Ljava/lang/Class;"}, "getClassLoader",
+		"()Ljava/lang/ClassLoader;", nil, literal)
+	if err != nil || !ok || loaderA != loaderB {
+		t.Fatalf("Class.getClassLoader no conservó el cargador de la APK: %p != %p; ok=%v err=%v",
+			loaderA, loaderB, ok, err)
+	}
+}
+
+// TestReflexionKotlinEncuentraAddSuppressed comprueba la ruta que Kotlin ExceptionsKt
+// ejecuta en la inicialización del APK Watch: Class.getMethods localiza addSuppressed y
+// Method.invoke lo aplica al Throwable real.
+func TestReflexionKotlinEncuentraAddSuppressed(t *testing.T) {
+	m := maquinaDeStubs()
+	m.prog = &programaDalvik{clases: map[string]*claseDalvik{}}
+	claseVersion := &objetoDalvik{clase: "Ljava/lang/Class;", campos: map[string]any{
+		"Ljava/lang/Class;.$tipo": "Landroid/os/Build$VERSION;",
+	}}
+	campoVersion, ok, err := m.intentaStub([]string{"Ljava/lang/Class;"}, "getField",
+		"(Ljava/lang/String;)Ljava/lang/reflect/Field;", []any{cadenaObjeto("SDK_INT")}, claseVersion)
+	if err != nil || !ok {
+		t.Fatalf("Build.VERSION.getField(SDK_INT): ok=%v err=%v", ok, err)
+	}
+	valorVersion, ok, err := m.intentaStub([]string{"Ljava/lang/reflect/Field;"}, "get",
+		"(Ljava/lang/Object;)Ljava/lang/Object;", []any{int32(0)}, esperaObjetoDeStub(t, campoVersion, "Ljava/lang/reflect/Field;"))
+	if err != nil || !ok {
+		t.Fatalf("Field.get(SDK_INT): ok=%v err=%v", ok, err)
+	}
+	version := esperaObjetoDeStub(t, valorVersion, "Ljava/lang/Integer;")
+	if _, ok := version.campos["Ljava/lang/Integer;.value"].(int32); !ok {
+		t.Fatalf("SDK_INT no se devolvió como Integer boxeado: %#v", version.campos)
+	}
+	claseThrowable := &objetoDalvik{clase: "Ljava/lang/Class;", campos: map[string]any{
+		"Ljava/lang/Class;.$tipo": "Ljava/lang/Throwable;",
+	}}
+	metodos, ok, err := m.intentaStub([]string{"Ljava/lang/Class;"}, "getMethods",
+		"()[Ljava/lang/reflect/Method;", nil, claseThrowable)
+	if err != nil || !ok {
+		t.Fatalf("Class.getMethods: ok=%v err=%v", ok, err)
+	}
+	arr := esperaArregloDeStub(t, metodos, "[Ljava/lang/reflect/Method;")
+	if len(arr.datos) != 1 {
+		t.Fatalf("se esperó un Method soportado, se recibieron %d", len(arr.datos))
+	}
+	metodo := esperaObjetoDeStub(t, arr.datos[0], "Ljava/lang/reflect/Method;")
+	nombre, ok, err := m.intentaStub([]string{"Ljava/lang/reflect/Method;"}, "getName",
+		"()Ljava/lang/String;", nil, metodo)
+	if err != nil || !ok || textoDe(nombre) != "addSuppressed" {
+		t.Fatalf("Method.getName: nombre=%v ok=%v err=%v", nombre, ok, err)
+	}
+	parametros, ok, err := m.intentaStub([]string{"Ljava/lang/reflect/Method;"}, "getParameterTypes",
+		"()[Ljava/lang/Class;", nil, metodo)
+	if err != nil || !ok {
+		t.Fatalf("Method.getParameterTypes: ok=%v err=%v", ok, err)
+	}
+	params := esperaArregloDeStub(t, parametros, "[Ljava/lang/Class;")
+	if len(params.datos) != 1 || claseDeLiteral(esperaObjetoDeStub(t, params.datos[0], "Ljava/lang/Class;")) != "Ljava/lang/Throwable;" {
+		t.Fatalf("parámetro de addSuppressed inesperado: %#v", params.datos)
+	}
+	principal := objDe("Ljava/lang/IllegalStateException;")
+	secundaria := objDe("Ljava/lang/RuntimeException;")
+	argumentos := &arregloDalvik{tipo: "[Ljava/lang/Object;", datos: []any{secundaria}}
+	_, ok, err = m.intentaStub([]string{"Ljava/lang/reflect/Method;"}, "invoke",
+		"(Ljava/lang/Object;[Ljava/lang/Object;)Ljava/lang/Object;", []any{principal, argumentos}, metodo)
+	if err != nil || !ok {
+		t.Fatalf("Method.invoke: ok=%v err=%v", ok, err)
+	}
+	suprimidas, ok, err := m.intentaStub([]string{"Ljava/lang/Throwable;"}, "getSuppressed",
+		"()[Ljava/lang/Throwable;", nil, principal)
+	if err != nil || !ok {
+		t.Fatalf("Throwable.getSuppressed: ok=%v err=%v", ok, err)
+	}
+	resultado := esperaArregloDeStub(t, suprimidas, "[Ljava/lang/Throwable;")
+	if len(resultado.datos) != 1 || resultado.datos[0] != secundaria {
+		t.Fatalf("la excepción suprimida no se conservó: %#v", resultado.datos)
+	}
+}
+
+func TestStringReplaceDeCharSequenceEsLiteral(t *testing.T) {
+	m := maquinaDeStubs()
+	v, ok, err := m.intentaStub([]string{"Ljava/lang/String;"}, "replace",
+		"(Ljava/lang/CharSequence;Ljava/lang/CharSequence;)Ljava/lang/String;",
+		[]any{cadenaObjeto("."), cadenaObjeto("$")}, cadenaObjeto("androidx.lifecycle.Fixture.Listener"))
+	if err != nil || !ok {
+		t.Fatalf("String.replace(CharSequence, CharSequence): ok=%v err=%v", ok, err)
+	}
+	expect := "androidx$lifecycle$Fixture$Listener"
+	if got := textoDe(v); got != expect {
+		t.Fatalf("replace devolvió %q; se esperaba %q", got, expect)
+	}
+	if len(m.diagnosticos) != 0 {
+		t.Fatalf("replace generó diagnóstico: %#v", m.diagnosticos)
+	}
+	_, ok, err = m.intentaStub([]string{"Ljava/lang/String;"}, "replace",
+		"(Ljava/lang/CharSequence;Ljava/lang/CharSequence;)Ljava/lang/String;",
+		[]any{int32(0), cadenaObjeto("$")}, cadenaObjeto("fixture"))
+	if ex := excepcionDe(err); !ok || ex == nil || ex.tipo != "Ljava/lang/NullPointerException;" {
+		t.Fatalf("replace(null, replacement) debió lanzar NullPointerException: ok=%v err=%v", ok, err)
 	}
 }
 

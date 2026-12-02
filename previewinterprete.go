@@ -1064,6 +1064,16 @@ type maquinaDalvik struct {
 	// en `enforceMainThreadIfNeeded` y con dos objetos distintos lanza «must be called on the main
 	// thread» (medido en newpipe y libre memory game).
 	hiloPrincipal *objetoDalvik
+	// mainLooper es el Looper estable de la única cola que representa esta vista previa. El SDK
+	// devuelve la misma identidad en getMainLooper(), myLooper() y Handler.getLooper().
+	mainLooper *objetoDalvik
+	// runtime sintetiza Runtime.getRuntime(); availableProcessors informa un procesador porque la
+	// máquina no crea trabajadores concurrentes y ejecuta las tareas en un solo hilo lógico.
+	runtime *objetoDalvik
+	// timeUnits conserva las instancias singleton de las constantes enum usadas por el JDK.
+	timeUnits map[string]*objetoDalvik
+	// classLoader es el cargador sintético común a las clases DEX de esta APK.
+	classLoader *objetoDalvik
 	// cola son las tareas diferidas que esta pantalla posteó. Al cubrir una actividad sus tareas
 	// dejan de correr, como el Handler de una pantalla que ya no está delante.
 	cola []tareaReloj
@@ -1499,6 +1509,9 @@ func elementosDeColeccionFramework(v any) ([]any, bool) {
 		return append([]any(nil), arr.datos...), true
 	}
 	if obj, ok := v.(*objetoDalvik); ok && obj != nil {
+		if obj.conjunto != nil {
+			return append([]any(nil), obj.conjunto...), true
+		}
 		for _, campo := range obj.campos {
 			if arr, ok := campo.(*arregloDalvik); ok && arr != nil {
 				return append([]any(nil), arr.datos...), true
@@ -5034,38 +5047,39 @@ func excepcionDe(err error) *excepcionDalvik {
 // trae las clases del proyecto, y un `catch (Exception e)` nombra un padre del framework mientras el
 // objeto lanzado es un hijo suyo. Las claves y los valores son descriptores del dex.
 var padresDeExcepcion = map[string]string{
-	"Ljava/lang/NumberFormatException;":           "Ljava/lang/IllegalArgumentException;",
-	"Ljava/lang/IllegalArgumentException;":        "Ljava/lang/RuntimeException;",
-	"Ljava/lang/IllegalStateException;":           "Ljava/lang/RuntimeException;",
-	"Ljava/lang/NullPointerException;":            "Ljava/lang/RuntimeException;",
-	"Ljava/lang/ArithmeticException;":             "Ljava/lang/RuntimeException;",
-	"Ljava/lang/ClassCastException;":              "Ljava/lang/RuntimeException;",
-	"Ljava/lang/IndexOutOfBoundsException;":       "Ljava/lang/RuntimeException;",
-	"Ljava/lang/ArrayIndexOutOfBoundsException;":  "Ljava/lang/IndexOutOfBoundsException;",
-	"Ljava/lang/StringIndexOutOfBoundsException;": "Ljava/lang/IndexOutOfBoundsException;",
-	"Ljava/lang/NegativeArraySizeException;":      "Ljava/lang/RuntimeException;",
-	"Ljava/lang/UnsupportedOperationException;":   "Ljava/lang/RuntimeException;",
-	"Ljava/lang/SecurityException;":               "Ljava/lang/RuntimeException;",
-	"Ljava/lang/RuntimeException;":                "Ljava/lang/Exception;",
-	"Ljava/io/IOException;":                       "Ljava/lang/Exception;",
-	"Ljava/io/FileNotFoundException;":             "Ljava/io/IOException;",
-	"Ljava/lang/InterruptedException;":            "Ljava/lang/Exception;",
-	"Ljava/lang/ReflectiveOperationException;":    "Ljava/lang/Exception;",
-	"Ljava/lang/ClassNotFoundException;":          "Ljava/lang/ReflectiveOperationException;",
-	"Ljava/lang/InstantiationException;":          "Ljava/lang/ReflectiveOperationException;",
-	"Ljava/lang/IllegalAccessException;":          "Ljava/lang/ReflectiveOperationException;",
-	"Ljava/lang/NoSuchMethodException;":           "Ljava/lang/ReflectiveOperationException;",
-	"Ljava/lang/NoSuchFieldException;":            "Ljava/lang/ReflectiveOperationException;",
-	"Ljava/lang/CloneNotSupportedException;":      "Ljava/lang/Exception;",
-	"Ljava/lang/ExceptionInInitializerError;":     "Ljava/lang/Error;",
-	"Ljava/util/ServiceConfigurationError;":       "Ljava/lang/Error;",
-	"Ljava/text/ParseException;":                  "Ljava/lang/Exception;",
-	"Ljava/lang/Exception;":                       "Ljava/lang/Throwable;",
-	"Ljava/lang/Error;":                           "Ljava/lang/Throwable;",
-	"Ljava/lang/AssertionError;":                  "Ljava/lang/Error;",
-	"Ljava/lang/VirtualMachineError;":             "Ljava/lang/Error;",
-	"Ljava/lang/OutOfMemoryError;":                "Ljava/lang/VirtualMachineError;",
-	"Ljava/lang/StackOverflowError;":              "Ljava/lang/VirtualMachineError;",
+	"Ljava/lang/NumberFormatException;":            "Ljava/lang/IllegalArgumentException;",
+	"Ljava/lang/IllegalArgumentException;":         "Ljava/lang/RuntimeException;",
+	"Ljava/lang/IllegalStateException;":            "Ljava/lang/RuntimeException;",
+	"Ljava/lang/NullPointerException;":             "Ljava/lang/RuntimeException;",
+	"Ljava/lang/ArithmeticException;":              "Ljava/lang/RuntimeException;",
+	"Ljava/lang/ClassCastException;":               "Ljava/lang/RuntimeException;",
+	"Ljava/lang/IndexOutOfBoundsException;":        "Ljava/lang/RuntimeException;",
+	"Ljava/lang/ArrayIndexOutOfBoundsException;":   "Ljava/lang/IndexOutOfBoundsException;",
+	"Ljava/lang/StringIndexOutOfBoundsException;":  "Ljava/lang/IndexOutOfBoundsException;",
+	"Ljava/lang/NegativeArraySizeException;":       "Ljava/lang/RuntimeException;",
+	"Ljava/lang/UnsupportedOperationException;":    "Ljava/lang/RuntimeException;",
+	"Ljava/lang/SecurityException;":                "Ljava/lang/RuntimeException;",
+	"Ljava/lang/RuntimeException;":                 "Ljava/lang/Exception;",
+	"Ljava/io/IOException;":                        "Ljava/lang/Exception;",
+	"Ljava/io/FileNotFoundException;":              "Ljava/io/IOException;",
+	"Ljava/lang/InterruptedException;":             "Ljava/lang/Exception;",
+	"Ljava/lang/ReflectiveOperationException;":     "Ljava/lang/Exception;",
+	"Ljava/lang/ClassNotFoundException;":           "Ljava/lang/ReflectiveOperationException;",
+	"Ljava/lang/InstantiationException;":           "Ljava/lang/ReflectiveOperationException;",
+	"Ljava/lang/IllegalAccessException;":           "Ljava/lang/ReflectiveOperationException;",
+	"Ljava/lang/NoSuchMethodException;":            "Ljava/lang/ReflectiveOperationException;",
+	"Ljava/lang/NoSuchFieldException;":             "Ljava/lang/ReflectiveOperationException;",
+	"Ljava/lang/CloneNotSupportedException;":       "Ljava/lang/Exception;",
+	"Ljava/util/concurrent/CancellationException;": "Ljava/lang/IllegalStateException;",
+	"Ljava/lang/ExceptionInInitializerError;":      "Ljava/lang/Error;",
+	"Ljava/util/ServiceConfigurationError;":        "Ljava/lang/Error;",
+	"Ljava/text/ParseException;":                   "Ljava/lang/Exception;",
+	"Ljava/lang/Exception;":                        "Ljava/lang/Throwable;",
+	"Ljava/lang/Error;":                            "Ljava/lang/Throwable;",
+	"Ljava/lang/AssertionError;":                   "Ljava/lang/Error;",
+	"Ljava/lang/VirtualMachineError;":              "Ljava/lang/Error;",
+	"Ljava/lang/OutOfMemoryError;":                 "Ljava/lang/VirtualMachineError;",
+	"Ljava/lang/StackOverflowError;":               "Ljava/lang/VirtualMachineError;",
 }
 
 // esThrowableDe dice si un descriptor es una excepción o un error: lo que un `catch` puede nombrar y
@@ -6380,6 +6394,11 @@ func (m *maquinaDalvik) errorDeInicializador(err error) error {
 }
 
 func (m *maquinaDalvik) leeEstatico(f dexField) (any, error) {
+	if f.owner == "Ljava/util/concurrent/TimeUnit;" {
+		if unidad := m.timeUnitSintetico(f.name); unidad != nil {
+			return unidad, nil
+		}
+	}
 	// `System.out` y `System.err` son el destino de println; se representan como el flujo que son
 	if f.owner == "Ljava/lang/System;" && (f.name == "out" || f.name == "err") {
 		return &objetoDalvik{clase: "Ljava/io/PrintStream;", campos: map[string]any{}}, nil
@@ -7920,6 +7939,60 @@ func clavesDelMapa(mapa map[string]any) []any {
 	return salida
 }
 
+func igualesEnCopyOnWriteSet(a, b any) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	switch izquierda := a.(type) {
+	case *objetoDalvik:
+		derecha, ok := b.(*objetoDalvik)
+		if !ok || izquierda == nil || derecha == nil {
+			return false
+		}
+		if izquierda == derecha {
+			return true
+		}
+		if strings.HasSuffix(izquierda.clase, "Ljava/lang/String;") ||
+			strings.HasSuffix(izquierda.clase, "Ljava/lang/CharSequence;") {
+			return (strings.HasSuffix(derecha.clase, "Ljava/lang/String;") ||
+				strings.HasSuffix(derecha.clase, "Ljava/lang/CharSequence;")) && izquierda.texto == derecha.texto
+		}
+		if strings.HasSuffix(izquierda.clase, "Ljava/lang/Integer;") {
+			return strings.HasSuffix(derecha.clase, "Ljava/lang/Integer;") &&
+				enteroDeEstado(izquierda.campos["Ljava/lang/Integer;.value"]) ==
+					enteroDeEstado(derecha.campos["Ljava/lang/Integer;.value"])
+		}
+		if strings.HasSuffix(izquierda.clase, "Ljava/lang/Boolean;") {
+			return strings.HasSuffix(derecha.clase, "Ljava/lang/Boolean;") &&
+				boolDe(izquierda.campos["Ljava/lang/Boolean;.value"]) ==
+					boolDe(derecha.campos["Ljava/lang/Boolean;.value"])
+		}
+		return false
+	case *arregloDalvik:
+		derecha, ok := b.(*arregloDalvik)
+		return ok && izquierda == derecha
+	case string:
+		derecha, ok := b.(string)
+		return ok && izquierda == derecha
+	case int32:
+		derecha, ok := b.(int32)
+		return ok && izquierda == derecha
+	case int64:
+		derecha, ok := b.(int64)
+		return ok && izquierda == derecha
+	case bool:
+		derecha, ok := b.(bool)
+		return ok && izquierda == derecha
+	case float32:
+		derecha, ok := b.(float32)
+		return ok && izquierda == derecha
+	case float64:
+		derecha, ok := b.(float64)
+		return ok && izquierda == derecha
+	}
+	return textoDe(a) == textoDe(b)
+}
+
 // recursosSinteticos construye el Resources que devuelve `Context.getResources`: un objeto no nulo
 // enlazado a la tabla del APK. No es el Resources del aparato: solo se atienden las lecturas que se
 // pueden resolver contra esa tabla, y cada entrega deja su aviso de familia.
@@ -8617,6 +8690,130 @@ func (m *maquinaDalvik) hiloPrincipalSintetico() *objetoDalvik {
 			campos: map[string]any{"thread.nombre": "main"}}
 	}
 	return m.hiloPrincipal
+}
+
+func (m *maquinaDalvik) looperPrincipalSintetico() *objetoDalvik {
+	if m.mainLooper == nil {
+		m.mainLooper = &objetoDalvik{clase: "Landroid/os/Looper;", campos: map[string]any{}}
+	}
+	return m.mainLooper
+}
+
+func (m *maquinaDalvik) runtimeSintetico() *objetoDalvik {
+	if m.runtime == nil {
+		m.runtime = &objetoDalvik{clase: "Ljava/lang/Runtime;", campos: map[string]any{}}
+	}
+	return m.runtime
+}
+
+func (m *maquinaDalvik) timeUnitSintetico(nombre string) *objetoDalvik {
+	factores := map[string]int64{
+		"NANOSECONDS":  1,
+		"MICROSECONDS": 1_000,
+		"MILLISECONDS": 1_000_000,
+		"SECONDS":      1_000_000_000,
+		"MINUTES":      60_000_000_000,
+		"HOURS":        3_600_000_000_000,
+		"DAYS":         86_400_000_000_000,
+	}
+	factor, ok := factores[nombre]
+	if !ok {
+		return nil
+	}
+	if m.timeUnits == nil {
+		m.timeUnits = map[string]*objetoDalvik{}
+	}
+	if unidad := m.timeUnits[nombre]; unidad != nil {
+		return unidad
+	}
+	unidad := &objetoDalvik{clase: "Ljava/util/concurrent/TimeUnit;", campos: map[string]any{
+		"timeUnit.nombre": nombre,
+		"timeUnit.nanos":  factor,
+	}}
+	m.timeUnits[nombre] = unidad
+	return unidad
+}
+
+func (m *maquinaDalvik) classLoaderSintetico() *objetoDalvik {
+	if m.classLoader == nil {
+		m.classLoader = &objetoDalvik{clase: "Ljava/lang/ClassLoader;", campos: map[string]any{
+			"classLoader.apk": true,
+		}}
+	}
+	return m.classLoader
+}
+
+func multiplicaInt64Saturado(valor, factor int64) int64 {
+	if valor == 0 || factor == 0 {
+		return 0
+	}
+	maximo := int64(^uint64(0) >> 1)
+	minimo := -maximo - 1
+	if valor > 0 && factor > 0 && valor > maximo/factor ||
+		valor < 0 && factor < 0 && valor < maximo/factor {
+		return maximo
+	}
+	if valor > 0 && factor < 0 && factor < minimo/valor ||
+		valor < 0 && factor > 0 && valor < minimo/factor {
+		return minimo
+	}
+	return valor * factor
+}
+
+func handlerNoCapturadoDelHilo(hilo *objetoDalvik) *objetoDalvik {
+	if hilo == nil {
+		return nil
+	}
+	if handler, ok := hilo.campos["thread.uncaughtExceptionHandler"].(*objetoDalvik); ok {
+		return handler
+	}
+	if hilo.campos == nil {
+		hilo.campos = map[string]any{}
+	}
+	// ThreadGroup implementa Thread.UncaughtExceptionHandler y es el handler del hilo cuando no se
+	// instala uno propio ni uno global. El modelo conserva una instancia con la misma identidad.
+	handler := &objetoDalvik{clase: "Ljava/lang/ThreadGroup;", campos: map[string]any{
+		"emulador.threadGroupDefault": true,
+	}}
+	hilo.campos["thread.uncaughtExceptionHandler"] = handler
+	return handler
+}
+
+func errorDeExcepcionNoCapturada(hilo, lanzada any) error {
+	threadName := "thread"
+	if t, ok := hilo.(*objetoDalvik); ok {
+		if nombre, existe := t.campos["thread.nombre"].(string); existe && nombre != "" {
+			threadName = nombre
+		}
+	}
+	obj, ok := lanzada.(*objetoDalvik)
+	if !ok || obj == nil {
+		return fmt.Errorf("uncaught exception on %s: Throwable nulo", threadName)
+	}
+	var describe func(*objetoDalvik, map[*objetoDalvik]bool) string
+	describe = func(actual *objetoDalvik, vistos map[*objetoDalvik]bool) string {
+		if actual == nil {
+			return "Throwable nulo"
+		}
+		if vistos[actual] {
+			return claseCorta(actual.clase) + " (ciclo en la causa)"
+		}
+		vistos[actual] = true
+		mensaje := actual.mensajeExcepcion
+		if mensaje == "" {
+			mensaje, _ = actual.campos["Ljava/lang/Throwable;.detailMessage"].(string)
+		}
+		descripcion := claseCorta(actual.clase)
+		if mensaje != "" {
+			descripcion += ": " + mensaje
+		}
+		if causa, ok := actual.campos["Ljava/lang/Throwable;.cause"].(*objetoDalvik); ok && causa != nil {
+			descripcion += " (caused by " + describe(causa, vistos) + ")"
+		}
+		return descripcion
+	}
+	descripcion := describe(obj, map[*objetoDalvik]bool{})
+	return fmt.Errorf("uncaught exception on %s: %s", threadName, descripcion)
 }
 
 // markerInerteNativo y markerInerteWeb son campos que los stubs ponen en los objetos sintéticos
@@ -11021,10 +11218,38 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			return b, true, nil
 		}
 	case "getMainLooper":
-		// `Looper.getMainLooper()` es estático y devuelve siempre el mismo objeto: el Handler que
-		// se construye con él solo necesita una referencia no nula para existir.
+		// `Looper.getMainLooper()` conserva identidad entre llamadas; coroutines compara esta
+		// instancia con la de Handler.getLooper() para decidir si puede ejecutar en el hilo principal.
 		if len(vals) == 0 && es("Landroid/os/Looper;") {
-			return &objetoDalvik{clase: "Landroid/os/Looper;", campos: map[string]any{}}, true, nil
+			return m.looperPrincipalSintetico(), true, nil
+		}
+	case "myLooper":
+		if len(vals) == 0 && es("Landroid/os/Looper;") {
+			return m.looperPrincipalSintetico(), true, nil
+		}
+	case "getLooper":
+		if len(vals) == 0 && obj != nil && es("Landroid/os/Handler;") {
+			if looper, ok := obj.campos["handler.looper"].(*objetoDalvik); ok && looper != nil {
+				return looper, true, nil
+			}
+			return m.looperPrincipalSintetico(), true, nil
+		}
+	case "getRuntime":
+		if len(vals) == 0 && es("Ljava/lang/Runtime;") {
+			return m.runtimeSintetico(), true, nil
+		}
+	case "availableProcessors":
+		if len(vals) == 0 && obj != nil && es("Ljava/lang/Runtime;") {
+			return int32(1), true, nil
+		}
+	case "toNanos":
+		if len(vals) == 1 && obj != nil && es("Ljava/util/concurrent/TimeUnit;") {
+			valor, err := aInt64(vals[0])
+			if err != nil {
+				return nil, true, err
+			}
+			factor, _ := aInt64(obj.campos["timeUnit.nanos"])
+			return multiplicaInt64Saturado(valor, factor), true, nil
 		}
 	case "getSingleton":
 		// `MimeTypeMap.getSingleton()` entrega la instancia del framework. Sin ella el
@@ -11043,6 +11268,15 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 				return cadenaObjeto(mime), true, nil
 			}
 			return nil, true, nil
+		}
+	case "getUncaughtExceptionHandler":
+		if len(vals) == 0 && obj != nil && es("Ljava/lang/Thread;") {
+			return handlerNoCapturadoDelHilo(obj), true, nil
+		}
+	case "uncaughtException":
+		if len(vals) == 2 && obj != nil && es("Ljava/lang/Thread$UncaughtExceptionHandler;") &&
+			boolDe(obj.campos["emulador.threadGroupDefault"]) {
+			return nil, true, errorDeExcepcionNoCapturada(vals[0], vals[1])
 		}
 	case "currentThread":
 		// `Thread.currentThread()` es estático y devuelve el hilo que ejecuta la app. La vista
@@ -11639,6 +11873,18 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 		// «1»). Solo esa forma: `StringBuilder(int)` es la CAPACIDAD, no contenido. `Bundle()` sí
 		// inicializa su mapa vacío: el framework real escribe ahí los argumentos que Navigation extrae
 		// de una ruta después de construirlo con `new-instance`.
+		if obj != nil && es("Landroid/os/Handler;") {
+			looper := m.looperPrincipalSintetico()
+			for _, argumento := range vals {
+				if candidato, ok := argumento.(*objetoDalvik); ok && candidato != nil &&
+					strings.HasSuffix(candidato.clase, "Landroid/os/Looper;") {
+					looper = candidato
+					break
+				}
+			}
+			obj.campos["handler.looper"] = looper
+			return nil, true, nil
+		}
 		if obj != nil && es("Landroid/os/Bundle;") && proto == "()V" && len(vals) == 0 {
 			obj.bundle = map[string]any{}
 			return nil, true, nil
@@ -11738,6 +11984,10 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 		if esThrowableObj() && len(vals) >= 1 &&
 			(proto == "(Ljava/lang/String;)V" || proto == "(Ljava/lang/String;Ljava/lang/Throwable;)V") {
 			obj.mensajeExcepcion = textoDe(vals[0])
+			obj.campos["Ljava/lang/Throwable;.detailMessage"] = obj.mensajeExcepcion
+			if proto == "(Ljava/lang/String;Ljava/lang/Throwable;)V" && len(vals) == 2 {
+				obj.campos["Ljava/lang/Throwable;.cause"] = vals[1]
+			}
 		}
 		// el ArrayList del framework nace con su lista vacía: así `add` puede empezar y `clear`
 		// puede dejarla vacía sin que se confunda con «este objeto no es una lista». El constructor
@@ -11940,6 +12190,18 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 				"preferencias.mapa": datos}}, true, nil
 		}
 	case "getInt", "getLong", "getBoolean":
+		if nombre == "getLong" && len(vals) == 2 && es("Ljava/lang/Long;") &&
+			strings.HasPrefix(textoDe(vals[0]), "kotlinx.coroutines.") {
+			valor, err := aInt64(vals[1])
+			if err != nil {
+				return nil, true, err
+			}
+			m.avisaAproximacionApi(candidatos, nombre, proto, "propiedades-del-scheduler-sinteticas",
+				"Long.getLong: la propiedad del scheduler no se hereda del host y usa su valor alternativo")
+			return &objetoDalvik{clase: "Ljava/lang/Long;", campos: map[string]any{
+				"Ljava/lang/Long;.value": valor,
+			}}, true, nil
+		}
 		if nombre == "getBoolean" && len(vals) == 2 && obj != nil && obj.campos["typedArray.sintetico"] == true {
 			porDefecto := boolAInt(boolDe(vals[1]))
 			indice, err := aInt32(vals[0])
@@ -12761,6 +13023,20 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			return obj, true, nil
 		}
 	case "getProperty":
+		// Kotlin coroutines consulta sus system properties para elegir los límites del scheduler.
+		// Este Runtime ejecuta en un solo hilo y no hereda propiedades del host: las opciones sin
+		// configurar se resuelven como null, o con el valor alternativo de la sobrecarga Java.
+		if es("Ljava/lang/System;") && len(vals) >= 1 &&
+			strings.HasPrefix(textoDe(vals[0]), "kotlinx.coroutines.") &&
+			(proto == "(Ljava/lang/String;)Ljava/lang/String;" ||
+				proto == "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;") {
+			m.avisaAproximacionApi(candidatos, nombre, proto, "propiedades-del-scheduler-sinteticas",
+				"System.getProperty: no se heredan propiedades del host; el scheduler usa sus valores por defecto")
+			if len(vals) == 2 {
+				return vals[1], true, nil
+			}
+			return nil, true, nil
+		}
 		if len(vals) >= 1 && esPropiedades() {
 			if v, ok := propiedadesDe()[textoDe(vals[0])]; ok {
 				return cadenaObjeto(v), true, nil
@@ -12769,6 +13045,56 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 				return vals[1], true, nil
 			}
 			return nil, true, nil
+		}
+	case "synchronizedMap":
+		// Con una sola cola no hay carreras que sincronizar: devolver el mismo Map conserva sus
+		// datos y su identidad, que es lo observable para las llamadas siguientes del framework.
+		if len(vals) == 1 && es("Ljava/util/Collections;") {
+			if _, ok := vals[0].(*objetoDalvik); ok {
+				return vals[0], true, nil
+			}
+		}
+	case "singleton":
+		if len(vals) == 1 && es("Ljava/util/Collections;") {
+			return &objetoDalvik{clase: "Ljava/util/Collections$SingletonSet;", campos: map[string]any{},
+				conjunto: []any{vals[0]}}, true, nil
+		}
+	case "removeAll":
+		if len(vals) == 1 && obj != nil && es("Ljava/util/Collection;") {
+			quitados, modelada := elementosDeColeccionFramework(vals[0])
+			if !modelada {
+				return nil, false, nil
+			}
+			elimina := func(elementos []any) ([]any, bool) {
+				salida := make([]any, 0, len(elementos))
+				cambio := false
+				for _, actual := range elementos {
+					coincide := false
+					for _, buscado := range quitados {
+						if igualesEnCopyOnWriteSet(actual, buscado) {
+							coincide = true
+							break
+						}
+					}
+					if coincide {
+						cambio = true
+					} else {
+						salida = append(salida, actual)
+					}
+				}
+				return salida, cambio
+			}
+			if esLista() {
+				nuevaLista, cambio := elimina(obj.lista)
+				obj.lista = nuevaLista
+				return boolAInt(cambio), true, nil
+			}
+			if obj.conjunto != nil || es("Ljava/util/Set;", "Ljava/util/HashSet;", "Ljava/util/LinkedHashSet;",
+				"Ljava/util/TreeSet;", "Ljava/util/AbstractSet;", "Ljava/util/concurrent/CopyOnWriteArraySet;") {
+				nuevoConjunto, cambio := elimina(obj.conjunto)
+				obj.conjunto = nuevoConjunto
+				return boolAInt(cambio), true, nil
+			}
 		}
 	case "put":
 		// `Hashtable.put` de Properties: la clave y el valor son Object, pero el mapa de la
@@ -12848,8 +13174,12 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 				return cursor, true, nil
 			}
 			if esConjunto() {
+				iterando := obj.conjunto
+				if es("Ljava/util/concurrent/CopyOnWriteArraySet;") {
+					iterando = append([]any(nil), obj.conjunto...)
+				}
 				return &objetoDalvik{clase: "Ljava/util/Iterator;", campos: map[string]any{},
-					iterando: obj.conjunto}, true, nil
+					iterando: iterando}, true, nil
 			}
 			// `Set.iterator()` sobre un mapa modelado recorre sus claves con `clavesDelMapa`, la
 			// misma fuente ordenada que publica `keySet`: no se escribe un segundo iterador y no se
@@ -12967,10 +13297,15 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 		// El receptor nulo ya lo corta `invoca` antes de llegar aquí, así que no se inventa uno.
 		if len(vals) == 1 && obj != nil && proto == "(Ljava/lang/Object;)Z" &&
 			es("Ljava/util/Set;", "Ljava/util/HashSet;", "Ljava/util/LinkedHashSet;",
-				"Ljava/util/TreeSet;", "Ljava/util/AbstractSet;") {
+				"Ljava/util/TreeSet;", "Ljava/util/AbstractSet;",
+				"Ljava/util/concurrent/CopyOnWriteArraySet;") {
 			valor := textoDe(vals[0])
 			for _, guardado := range obj.conjunto {
-				if textoDe(guardado) == valor {
+				iguales := textoDe(guardado) == valor
+				if es("Ljava/util/concurrent/CopyOnWriteArraySet;") {
+					iguales = igualesEnCopyOnWriteSet(guardado, vals[0])
+				}
+				if iguales {
 					return boolAInt(false), true, nil
 				}
 			}
@@ -13004,6 +13339,14 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			}
 		}
 	case "get":
+		if len(vals) == 1 && obj != nil && es("Ljava/lang/reflect/Field;") &&
+			proto == "(Ljava/lang/Object;)Ljava/lang/Object;" && (vals[0] == nil || vals[0] == int32(0)) &&
+			obj.campos["reflection.field.owner"] == "Landroid/os/Build$VERSION;" &&
+			obj.campos["reflection.field.name"] == "SDK_INT" {
+			return &objetoDalvik{clase: "Ljava/lang/Integer;", campos: map[string]any{
+				"Ljava/lang/Integer;.value": int32(sdkDelModelo),
+			}}, true, nil
+		}
 		// Bundle.get devuelve un Object boxeado: `NavArgument.verify` comprueba que el valor de
 		// `NavType.IntType` sea un Integer antes de leerlo. Los put* guardan valores normalizados en
 		// Go, así que esta frontera vuelve a empaquetarlos como los wrappers Java del framework.
@@ -13514,6 +13857,40 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 				nombreClase)
 			return nil, true, nuevaExcepcion("Ljava/lang/ClassNotFoundException;", "%s", nombreClase)
 		}
+	case "getClassLoader":
+		if len(vals) == 0 && obj != nil && es("Ljava/lang/Class;") && claseDeLiteral(obj) != "" {
+			return m.classLoaderSintetico(), true, nil
+		}
+	case "newInstance":
+		if len(vals) == 0 && obj != nil && es("Ljava/lang/Class;") && proto == "()Ljava/lang/Object;" {
+			descriptor := claseDeLiteral(obj)
+			clase := (*claseDalvik)(nil)
+			if m.prog != nil {
+				clase = m.prog.clases[descriptor]
+			}
+			if clase != nil {
+				if clase.acceso&0x0001 == 0 || clase.acceso&(0x0200|0x0400) != 0 {
+					return nil, true, nuevaExcepcion("Ljava/lang/InstantiationException;",
+						"class %s is not instantiable", claseCorta(descriptor))
+				}
+				constructor := clase.metodos["<init>()V"]
+				if constructor == nil || constructor.item == nil || constructor.acceso&0x0001 == 0 {
+					return nil, true, nuevaExcepcion("Ljava/lang/InstantiationException;",
+						"class %s has no public zero-argument constructor", claseCorta(descriptor))
+				}
+				if err := m.inicializaProveedorConJerarquia(clase); err != nil {
+					return nil, true, m.errorDeInicializador(err)
+				}
+				instancia := &objetoDalvik{clase: descriptor, campos: map[string]any{}}
+				if _, err := m.ejecutaCuerpo(descriptor, constructor, []any{instancia}, []string{descriptor}); err != nil {
+					return nil, true, err
+				}
+				return instancia, true, nil
+			}
+		}
+		return m.rechaza(candidatos, nombre, proto,
+			"solo se instancia por reflexión una clase pública del dex con constructor público ()V",
+			"Ljava/lang/Object;")
 	case "getDeclaredMethods":
 		// `Class.getDeclaredMethods` se atiende para el observador de Lifecycle (ClassesInfoCache),
 		// que pregunta por los métodos de una clase y espera un arreglo; con el cero del tipo
@@ -13540,6 +13917,18 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 					return &arregloDalvik{tipo: "[Ljava/lang/reflect/Method;", datos: []any{}}, true, nil
 				}
 			}
+		}
+	case "getField":
+		// Kotlin's Android PlatformImplementations reads Build.VERSION.SDK_INT reflectively
+		// before choosing its Java 7 exception support. Use the same SDK value as direct static
+		// field reads and represent only that public framework field.
+		if len(vals) == 1 && obj != nil && es("Ljava/lang/Class;") &&
+			proto == "(Ljava/lang/String;)Ljava/lang/reflect/Field;" &&
+			claseDeLiteral(obj) == "Landroid/os/Build$VERSION;" && textoDe(vals[0]) == "SDK_INT" {
+			return &objetoDalvik{clase: "Ljava/lang/reflect/Field;", campos: map[string]any{
+				"reflection.field.owner": "Landroid/os/Build$VERSION;",
+				"reflection.field.name":  "SDK_INT",
+			}}, true, nil
 		}
 	case "getDeclaredField":
 		// AppCompat busca el campo privado mFactory2 de LayoutInflater en Android anterior a 21 y
@@ -13607,7 +13996,7 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 				return boolAInt(found), true, nil
 			}
 		}
-	case "getMethod", "getDeclaredMethod", "newInstance", "invoke":
+	case "getMethod", "getDeclaredMethod":
 		// el resto de la reflexión sigue FUERA del subconjunto: `getDeclaredConstructor`,
 		// `isAccessible`/`setAccessible` y los `Field`/`Method` de ActivityRecreator tampoco
 		// se stubbean. Fabricar el adaptador inexistente sería un falso avance.
@@ -13809,6 +14198,27 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 				obj.campos["throwable.stackTrace"] = arr
 			}
 			return nil, true, nil
+		}
+	case "addSuppressed":
+		// Throwable.addSuppressed preserva el vínculo que usa la implementación Kotlin
+		// descubierta por reflexión. Se aplican las dos validaciones del framework: el valor no
+		// puede ser null ni la propia excepción.
+		if len(vals) == 1 && esThrowableObj() {
+			suprimida, ok := vals[0].(*objetoDalvik)
+			if !ok || suprimida == nil {
+				return nil, true, nuevaExcepcion("Ljava/lang/NullPointerException;", "exception")
+			}
+			if suprimida == obj {
+				return nil, true, nuevaExcepcion("Ljava/lang/IllegalArgumentException;", "Self-suppression not permitted")
+			}
+			supressions, _ := obj.campos["throwable.suppressed"].([]any)
+			obj.campos["throwable.suppressed"] = append(supressions, suprimida)
+			return nil, true, nil
+		}
+	case "getSuppressed":
+		if len(vals) == 0 && esThrowableObj() {
+			supressions, _ := obj.campos["throwable.suppressed"].([]any)
+			return &arregloDalvik{tipo: "[Ljava/lang/Throwable;", datos: append([]any(nil), supressions...)}, true, nil
 		}
 	case "getClassName", "getMethodName", "getLineNumber":
 		// los getters de StackTraceElement leen el objeto que sembró `getStackTrace`. Sin un campo
@@ -14095,6 +14505,57 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			ruta := strings.TrimSuffix(m.rutaDeFichero(obj), "/")
 			return cadenaObjeto(ruta[strings.LastIndex(ruta, "/")+1:]), true, nil
 		}
+		if nombre == "getName" && len(vals) == 0 && obj != nil && es("Ljava/lang/reflect/Method;") {
+			if name, ok := obj.campos["reflection.method.name"].(string); ok {
+				return cadenaObjeto(name), true, nil
+			}
+		}
+	case "getMethods":
+		// La inicialización de kotlin.ExceptionsKt detecta Throwable.addSuppressed mediante
+		// Class.getMethods(). Modelamos ese único método público con su parámetro real; enumerar
+		// todos los métodos heredados de la VM como si el intérprete ofreciera reflexión completa
+		// haría parecer soportadas búsquedas arbitrarias que no puede ejecutar.
+		if len(vals) == 0 && obj != nil && es("Ljava/lang/Class;") &&
+			proto == "()[Ljava/lang/reflect/Method;" && claseDeLiteral(obj) == "Ljava/lang/Throwable;" {
+			metodo := &objetoDalvik{clase: "Ljava/lang/reflect/Method;", campos: map[string]any{
+				"reflection.method.name":   "addSuppressed",
+				"reflection.method.owner":  "Ljava/lang/Throwable;",
+				"reflection.method.params": []string{"Ljava/lang/Throwable;"},
+			}}
+			m.avisaAproximacionApi(candidatos, nombre, proto, "reflexion-throwable-suppressed",
+				"Class.getMethods(Throwable): se expone addSuppressed(Throwable), usado por la inicialización de Kotlin; no se enumera la reflexión general")
+			return &arregloDalvik{tipo: "[Ljava/lang/reflect/Method;", datos: []any{metodo}}, true, nil
+		}
+	case "getParameterTypes":
+		if len(vals) == 0 && obj != nil && es("Ljava/lang/reflect/Method;") &&
+			proto == "()[Ljava/lang/Class;" && obj.campos["reflection.method.name"] == "addSuppressed" {
+			return &arregloDalvik{tipo: "[Ljava/lang/Class;", datos: []any{
+				&objetoDalvik{clase: "Ljava/lang/Class;", campos: map[string]any{
+					"Ljava/lang/Class;.$tipo": "Ljava/lang/Throwable;",
+				}},
+			}}, true, nil
+		}
+	case "invoke":
+		if len(vals) == 2 && obj != nil && es("Ljava/lang/reflect/Method;") &&
+			proto == "(Ljava/lang/Object;[Ljava/lang/Object;)Ljava/lang/Object;" &&
+			obj.campos["reflection.method.owner"] == "Ljava/lang/Throwable;" &&
+			obj.campos["reflection.method.name"] == "addSuppressed" {
+			receptor, ok := vals[0].(*objetoDalvik)
+			if !ok || receptor == nil || !m.esThrowableDe(receptor.clase) {
+				return nil, true, nuevaExcepcion("Ljava/lang/IllegalArgumentException;", "object is not an instance of declaring class")
+			}
+			args, ok := vals[1].(*arregloDalvik)
+			if !ok || args == nil || len(args.datos) != 1 {
+				return nil, true, nuevaExcepcion("Ljava/lang/IllegalArgumentException;", "wrong number of arguments")
+			}
+			_, handled, err := m.intentaStub([]string{"Ljava/lang/Throwable;"}, "addSuppressed",
+				"(Ljava/lang/Throwable;)V", []any{args.datos[0]}, receptor)
+			return nil, handled, err
+		}
+		if esReflexion(candidatos) {
+			return m.rechaza(candidatos, nombre, proto,
+				"solo se invoca por reflexión Throwable.addSuppressed(Throwable)", "")
+		}
 	case "toString":
 		// `Arrays.toString(Object[])` es estático: entrega `[a, b]` con el texto de cada hueco y
 		// `null` para los vacíos, como el framework. Termux lo usa al describir las propiedades.
@@ -14128,6 +14589,18 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 		}
 		if len(vals) == 0 && obj != nil {
 			return textoDe(obj), true, nil
+		}
+	case "replace":
+		// String.replace(CharSequence, CharSequence) es sustitución literal (no regex). AndroidX
+		// Lifecycle la usa para derivar el nombre de un LifecycleAdapter; devolver el cero antes
+		// convertía cualquier nombre en `null_LifecycleAdapter` y ocultaba los métodos reales.
+		if len(vals) == 2 && proto == "(Ljava/lang/CharSequence;Ljava/lang/CharSequence;)Ljava/lang/String;" {
+			if vals[0] == nil || vals[0] == int32(0) || vals[1] == nil || vals[1] == int32(0) {
+				return nil, true, nuevaExcepcion("Ljava/lang/NullPointerException;", "")
+			}
+			if original, ok := cadenaDe(receptor); ok {
+				return cadenaObjeto(strings.ReplaceAll(original, textoDe(vals[0]), textoDe(vals[1]))), true, nil
+			}
 		}
 	case "length":
 		if len(vals) == 0 && obj != nil && es("Ljava/io/File;") {
@@ -14699,6 +15172,15 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 				"Ljava/lang/Integer;.value": n,
 			}}, true, nil
 		}
+		if len(vals) == 1 && es("Ljava/lang/Long;") {
+			n, err := aInt64(vals[0])
+			if err != nil {
+				return nil, true, err
+			}
+			return &objetoDalvik{clase: "Ljava/lang/Long;", campos: map[string]any{
+				"Ljava/lang/Long;.value": n,
+			}}, true, nil
+		}
 		// `Boolean.valueOf(Z)` entrega el Boolean cacheado por la JVM: un objeto NO nulo con el bit
 		// en su campo. Sin este stub el cero de `Ljava/lang/Boolean;` llegaba como receptor nulo al
 		// `booleanValue()` siguiente y el guardián de `invoca` cortaba la ejecución en
@@ -14824,6 +15306,14 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 				return n, true, nil
 			}
 			return int32(0), true, nil
+		}
+	case "longValue":
+		if len(vals) == 0 && obj != nil && (strings.HasSuffix(obj.clase, "Ljava/lang/Long;") ||
+			strings.HasSuffix(obj.claseConcreta, "Ljava/lang/Long;")) {
+			if n, err := aInt64(obj.campos["Ljava/lang/Long;.value"]); err == nil {
+				return n, true, nil
+			}
+			return int64(0), true, nil
 		}
 	case "booleanValue":
 		// el bit que `Boolean.valueOf` guardó en el objeto. La ausencia del campo es el `false`
