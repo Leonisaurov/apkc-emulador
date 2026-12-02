@@ -8,6 +8,28 @@ import (
 	"testing"
 )
 
+func TestEncodedSignedStaticValuesSignExtendFromPayloadWidth(t *testing.T) {
+	casos := []struct {
+		tipo  byte
+		valor uint64
+		ancho byte
+		want  any
+	}{
+		{valueInt, 0x9c, 1, int32(-100)},
+		{valueInt, 0x809c, 2, int32(-32612)},
+		{valueShort, 0x9c, 1, int32(-100)},
+		{valueByte, 0x9c, 1, int32(-100)},
+		{valueLong, 0x9c, 1, int64(-100)},
+		{valueChar, 0x9c, 1, int32(156)},
+	}
+	for _, tc := range casos {
+		if got := valorCodificado(tc.tipo, tc.valor, tc.ancho); got != tc.want {
+			t.Errorf("valorCodificado(%#x, %#x, %d) = %v (%T), want %v (%T)",
+				tc.tipo, tc.valor, tc.ancho, got, got, tc.want, tc.want)
+		}
+	}
+}
+
 // TestComposeNavigationFixtureReal verifica Navigation, Scaffold, LazyColumn y una recomposición
 // local contra el APK compilado. Es opcional porque el APK de integración se conserva fuera del repo.
 func TestComposeNavigationFixtureReal(t *testing.T) {
@@ -696,5 +718,48 @@ func TestFloatingPointBitConversionsMatchJavaSemantics(t *testing.T) {
 		[]any{int64(-9223372036854775808)}, nil)
 	if err != nil || !ok || !math.Signbit(d.(float64)) {
 		t.Fatalf("Double.longBitsToDouble(-0) = %v, ok=%v err=%v; want negative zero", d, ok, err)
+	}
+}
+
+func TestAppCompatLayoutInflaterFactoryReflectionIsInMemory(t *testing.T) {
+	m := nuevaMaquina(nil, nil)
+	layoutInflaterClass := &objetoDalvik{clase: "Ljava/lang/Class;", campos: map[string]any{
+		"Ljava/lang/Class;.$tipo": "Landroid/view/LayoutInflater;",
+	}}
+	fieldValue, ok, err := m.intentaStub([]string{"Ljava/lang/Class;"}, "getDeclaredField",
+		"(Ljava/lang/String;)Ljava/lang/reflect/Field;", []any{cadenaObjeto("mFactory2")}, layoutInflaterClass)
+	field, isField := fieldValue.(*objetoDalvik)
+	if err != nil || !ok || !isField || field.clase != "Ljava/lang/reflect/Field;" {
+		t.Fatalf("LayoutInflater.getDeclaredField(mFactory2) = %v, ok=%v err=%v", fieldValue, ok, err)
+	}
+	if _, ok, err = m.intentaStub([]string{"Ljava/lang/reflect/Field;"}, "setAccessible",
+		"(Z)V", []any{int32(1)}, field); err != nil || !ok {
+		t.Fatalf("Field.setAccessible(true): ok=%v err=%v", ok, err)
+	}
+	inflater := &objetoDalvik{clase: "Landroid/view/LayoutInflater;", campos: map[string]any{}}
+	factory1 := objetoInerte("Landroid/view/LayoutInflater$Factory2;", markerInerteNativo)
+	if _, ok, err = m.intentaStub([]string{"Ljava/lang/reflect/Field;"}, "set",
+		"(Ljava/lang/Object;Ljava/lang/Object;)V", []any{inflater, factory1}, field); err != nil || !ok {
+		t.Fatalf("Field.set(LayoutInflater, Factory2): ok=%v err=%v", ok, err)
+	}
+	got, ok, err := m.intentaStub([]string{"Landroid/view/LayoutInflater;"}, "getFactory",
+		"()Landroid/view/LayoutInflater$Factory;", nil, inflater)
+	if err != nil || !ok || got != factory1 {
+		t.Fatalf("LayoutInflater.getFactory() = %v, ok=%v err=%v; want the reflected Factory2", got, ok, err)
+	}
+	factory2 := objetoInerte("Landroid/view/LayoutInflater$Factory2;", markerInerteNativo)
+	if _, ok, err = m.intentaStub([]string{"Landroid/view/LayoutInflater;"}, "setFactory2",
+		"(Landroid/view/LayoutInflater$Factory2;)V", []any{factory2}, inflater); err != nil || !ok {
+		t.Fatalf("LayoutInflater.setFactory2: ok=%v err=%v", ok, err)
+	}
+	got, ok, err = m.intentaStub([]string{"Landroid/view/LayoutInflater;"}, "getFactory",
+		"()Landroid/view/LayoutInflater$Factory;", nil, inflater)
+	if err != nil || !ok || got != factory2 {
+		t.Fatalf("LayoutInflater.getFactory() after setFactory2 = %v, ok=%v err=%v", got, ok, err)
+	}
+	_, ok, err = m.intentaStub([]string{"Ljava/lang/Class;"}, "getDeclaredField",
+		"(Ljava/lang/String;)Ljava/lang/reflect/Field;", []any{cadenaObjeto("unknown")}, layoutInflaterClass)
+	if err != nil || ok {
+		t.Fatalf("getDeclaredField(unknown): ok=%v err=%v; want unsupported field to remain unhandled", ok, err)
 	}
 }

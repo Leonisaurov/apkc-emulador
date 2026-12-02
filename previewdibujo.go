@@ -208,10 +208,29 @@ func (m *maquinaDalvik) heredaEstadoDeVista(desc string, obj *objetoDalvik) {
 	}
 }
 
-// construyeVistaPropia ejecuta el constructor de la clase con las formas que un inflado puede usar:
-// sin argumentos, con el Context de la actividad y con el AttributeSet nulo. El AttributeSet no se
-// simula: una vista que lea `android:...` del XML en su constructor recibirá nil, y eso queda como
-// frontera si el constructor falla.
+// attributeSetParaVista busca los atributos del nodo XML que corresponde a una vista propia. El
+// mapa por id tiene prioridad cuando findViewById ya materializó la vista; el mapa por clase cubre
+// la primera construcción de una vista custom del layout.
+func (m *maquinaDalvik) attributeSetParaVista(desc string) *objetoDalvik {
+	var mejor *objetoDalvik
+	for _, vista := range m.vistas {
+		if vista == nil || vista.clase != desc && vista.claseConcreta != desc {
+			continue
+		}
+		attrs, _ := vista.campos["vista.attributeSet"].(*objetoDalvik)
+		if attrs != nil && (mejor == nil || attrs.id < mejor.id) {
+			mejor = attrs
+		}
+	}
+	if mejor != nil {
+		return mejor
+	}
+	return m.attributeSetsPorClase[desc]
+}
+
+// construyeVistaPropia ejecuta el constructor de una vista custom con el AttributeSet sembrado
+// desde el AXML cuando existe. El constructor XML más completo tiene prioridad, como en el inflado;
+// si no hay nodo asociado se conserva el AttributeSet nulo de la ruta de dibujo sintético.
 func (m *maquinaDalvik) construyeVistaPropia(desc string, obj *objetoDalvik) error {
 	cl := m.prog.clases[desc]
 	if cl == nil {
@@ -221,18 +240,22 @@ func (m *maquinaDalvik) construyeVistaPropia(desc string, obj *objetoDalvik) err
 	if m.actividad != nil {
 		contexto = m.actividad
 	}
+	var attributeSet any
+	if attrs := m.attributeSetParaVista(desc); attrs != nil {
+		attributeSet = attrs
+	}
 	intentos := []struct {
 		proto string
 		args  []any
 		tipos []string
 	}{
-		{"()V", []any{obj}, []string{desc}},
-		{"(Landroid/content/Context;)V", []any{obj, contexto}, []string{desc, "Landroid/content/Context;"}},
-		{"(Landroid/content/Context;Landroid/util/AttributeSet;)V",
-			[]any{obj, contexto, nil}, []string{desc, "Landroid/content/Context;", "Landroid/util/AttributeSet;"}},
 		{"(Landroid/content/Context;Landroid/util/AttributeSet;I)V",
-			[]any{obj, contexto, nil, int32(0)},
+			[]any{obj, contexto, attributeSet, int32(0)},
 			[]string{desc, "Landroid/content/Context;", "Landroid/util/AttributeSet;", "I"}},
+		{"(Landroid/content/Context;Landroid/util/AttributeSet;)V",
+			[]any{obj, contexto, attributeSet}, []string{desc, "Landroid/content/Context;", "Landroid/util/AttributeSet;"}},
+		{"(Landroid/content/Context;)V", []any{obj, contexto}, []string{desc, "Landroid/content/Context;"}},
+		{"()V", []any{obj}, []string{desc}},
 	}
 	for _, intento := range intentos {
 		ctor := cl.metodos["<init>"+intento.proto]

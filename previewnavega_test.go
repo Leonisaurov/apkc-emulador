@@ -657,6 +657,46 @@ func TestLanzadoraNoEsAliasDeshabilitado(t *testing.T) {
 	}
 }
 
+func TestTemaDelManifiestoRespetaActivityAlias(t *testing.T) {
+	ctx := contextoDeLanzadoraDePrueba()
+	tema := func(id uint32) atributoLeido {
+		return atributoLeido{ns: uriDeRecursos, nombre: "theme", valor: valor{
+			tipo: tipoReferencia, datos: id,
+		}}
+	}
+	actividad := elementoDePrueba("activity",
+		atributoTextoDePrueba(ctx, uriDeRecursos, "name", "org.fdroid.MainActivity"),
+		tema(0x7f020001))
+	alias := elementoDePrueba("activity-alias",
+		atributoTextoDePrueba(ctx, uriDeRecursos, "name", "org.fdroid.IconActivity"),
+		atributoTextoDePrueba(ctx, uriDeRecursos, "targetActivity", "org.fdroid.MainActivity"),
+		tema(0x7f020002),
+		filtroDePrueba(ctx, []string{"android.intent.action.MAIN"},
+			[]string{"android.intent.category.LAUNCHER"}))
+	manifiesto := manifiestoCon(ctx, actividad, alias)
+	app := manifiesto.hijo("application")
+	app.attrs = append(app.attrs, tema(0x7f020000))
+
+	objetivo, componente, ok := componenteLanzadora(manifiesto, ctx)
+	if !ok || objetivo != actividad || componente != alias {
+		t.Fatalf("lanzador = (%v, %v, %v); want target activity and selected alias", objetivo, componente, ok)
+	}
+	if got := temaDelManifiesto(manifiesto, "org.fdroid.MainActivity", "org.fdroid", ctx); got != 0x7f020002 {
+		t.Fatalf("tema del manifiesto = %#x; want alias theme %#x", got, uint32(0x7f020002))
+	}
+	aliasSinTema := elementoDePrueba("activity-alias",
+		atributoTextoDePrueba(ctx, uriDeRecursos, "name", "org.fdroid.IconActivity"),
+		atributoTextoDePrueba(ctx, uriDeRecursos, "targetActivity", "org.fdroid.MainActivity"),
+		filtroDePrueba(ctx, []string{"android.intent.action.MAIN"},
+			[]string{"android.intent.category.LAUNCHER"}))
+	manifiestoSinOverride := manifiestoCon(ctx, actividad, aliasSinTema)
+	app = manifiestoSinOverride.hijo("application")
+	app.attrs = append(app.attrs, tema(0x7f020000))
+	if got := temaDelManifiesto(manifiestoSinOverride, "org.fdroid.MainActivity", "org.fdroid", ctx); got != 0x7f020001 {
+		t.Fatalf("activity-alias sin tema = %#x; want target activity theme %#x", got, uint32(0x7f020001))
+	}
+}
+
 // TestLanzadoraEnabledSoloEsBooleano falsifica la comparación de texto: `s != "false"` descartaría
 // un alias cuyo `enabled` es una cadena "false", cuando el valor tipado dice que no es booleano.
 func TestLanzadoraEnabledSoloEsBooleano(t *testing.T) {
