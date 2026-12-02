@@ -1912,11 +1912,11 @@ func (m *maquinaDalvik) vence(limite int64) bool {
 // retraso negativo se trata como cero, como hace Android: no puede adelantar el reloj ni dejar una
 // tarea antes del arranque. Un retraso que no cabe en el reloj se avisa y deja la tarea en el último
 // instante representable, en vez de envolver a un tiempo pasado que la ejecutaría de inmediato.
-func (m *maquinaDalvik) difiere(origen string, runnable any, espera int64) any {
+func (m *maquinaDalvik) difiere(origen string, runnable any, espera int64) bool {
 	r, ok := runnable.(*objetoDalvik)
 	if !ok {
 		m.avisa("%s con un Runnable que no es un objeto del dex: no hay código que ejecutar", origen)
-		return nil
+		return false
 	}
 	if espera < 0 {
 		espera = 0
@@ -1930,7 +1930,9 @@ func (m *maquinaDalvik) difiere(origen string, runnable any, espera int64) any {
 		instante += espera
 	}
 	m.programa(instante, origen, r, func() error { return m.ejecutaRunnable(r, origen) })
-	return nil
+	// Handler.post/postDelayed y View.post/postDelayed informan true cuando aceptan la tarea.
+	// AndroidX HandlerDispatcher usa ese resultado para detectar un Looper rechazado.
+	return true
 }
 
 // ejecutaRunnable llama al `run()V` de un Runnable del dex. Si el objeto no lo declara, se avisa:
@@ -12824,7 +12826,7 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 					return nil, true, err
 				}
 			}
-			return m.difiere(nombre, vals[0], espera), true, nil
+			return boolAInt(m.difiere(nombre, vals[0], espera)), true, nil
 		}
 	case "removeCallbacks":
 		// retira de la cola las tareas que ese mismo Runnable dejó pendientes: es el «parar» de un
@@ -13575,7 +13577,8 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 		// AsyncTask y conserva el orden y el determinismo del emulador.
 		if len(vals) == 1 && obj != nil && es("Ljava/util/concurrent/ExecutorService;",
 			"Ljava/util/concurrent/Executor;") {
-			return m.difiere("ExecutorService.execute", vals[0], 0), true, nil
+			m.difiere("ExecutorService.execute", vals[0], 0)
+			return nil, true, nil
 		}
 	case "executeOnExecutor":
 		if obj != nil && es("Landroid/os/AsyncTask;") {

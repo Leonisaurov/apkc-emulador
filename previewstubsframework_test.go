@@ -2072,6 +2072,31 @@ func TestThreadUncaughtExceptionHandlerExponeElErrorOriginal(t *testing.T) {
 	}
 }
 
+func TestHandlerPostDevuelveTrueAlEncolarRunnable(t *testing.T) {
+	m := maquinaDeStubs()
+	handler := objDe("Landroid/os/Handler;")
+	primero := objDe("Lfixture/Tarea;")
+	segundo := objDe("Lfixture/Tarea;")
+
+	valor, ok, err := m.intentaStub([]string{handler.clase}, "post",
+		"(Ljava/lang/Runnable;)Z", []any{primero}, handler)
+	if err != nil || !ok || valor != int32(1) {
+		t.Fatalf("Handler.post: valor=%v ok=%v err=%v; se esperaba true", valor, ok, err)
+	}
+	if len(m.cola) != 1 || m.cola[0].runnable != primero || m.cola[0].instante != 0 {
+		t.Fatalf("Handler.post no dejó la tarea aceptada en cola: %+v", m.cola)
+	}
+
+	valor, ok, err = m.intentaStub([]string{handler.clase}, "postDelayed",
+		"(Ljava/lang/Runnable;J)Z", []any{segundo, int64(25)}, handler)
+	if err != nil || !ok || valor != int32(1) {
+		t.Fatalf("Handler.postDelayed: valor=%v ok=%v err=%v; se esperaba true", valor, ok, err)
+	}
+	if len(m.cola) != 2 || m.cola[1].runnable != segundo || m.cola[1].instante != 25 {
+		t.Fatalf("Handler.postDelayed no guardó el retraso solicitado: %+v", m.cola)
+	}
+}
+
 func TestRuntimeYLooperSinteticosConservanIdentidadYValoresPorDefecto(t *testing.T) {
 	m := maquinaDeStubs()
 
