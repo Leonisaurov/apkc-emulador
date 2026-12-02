@@ -2825,6 +2825,81 @@ func claseDeLiteral(v any) string {
 	return tipo
 }
 
+func esTipoPrimitivoClass(descriptor string) bool {
+	switch descriptor {
+	case "V", "Z", "B", "C", "S", "I", "J", "F", "D":
+		return true
+	default:
+		return false
+	}
+}
+
+// claseAsignableDesdeDex responde Class.isAssignableFrom cuando las class_def del programa
+// contienen suficiente jerarquía para decidirlo. Devuelve conocido=false si una clase externa
+// interrumpe la cadena antes de poder probar el resultado; el llamador conserva entonces el aviso
+// de API no modelada en vez de convertir metadata ausente en un false inventado.
+func claseAsignableDesdeDex(prog *programaDalvik, destino, origen string) (asignable, conocido bool) {
+	if destino == "" || origen == "" {
+		return false, false
+	}
+	if destino == origen {
+		return true, true
+	}
+	destinoPrimitivo, origenPrimitivo := esTipoPrimitivoClass(destino), esTipoPrimitivoClass(origen)
+	if destinoPrimitivo || origenPrimitivo {
+		return false, true
+	}
+	if strings.HasPrefix(origen, "[") {
+		if destino == "Ljava/lang/Object;" || destino == "Ljava/lang/Cloneable;" ||
+			destino == "Ljava/io/Serializable;" {
+			return true, true
+		}
+		if !strings.HasPrefix(destino, "[") {
+			return false, true
+		}
+		return claseAsignableDesdeDex(prog, destino[1:], origen[1:])
+	}
+	if strings.HasPrefix(destino, "[") {
+		return false, true
+	}
+	if destino == "Ljava/lang/Object;" {
+		return true, true
+	}
+	if prog == nil {
+		return false, false
+	}
+	pendientes := []string{origen}
+	visitadas := map[string]bool{}
+	completo := true
+	for len(pendientes) > 0 {
+		tipo := pendientes[len(pendientes)-1]
+		pendientes = pendientes[:len(pendientes)-1]
+		if tipo == destino {
+			return true, true
+		}
+		if visitadas[tipo] {
+			continue
+		}
+		visitadas[tipo] = true
+		if tipo == "Ljava/lang/Object;" {
+			continue
+		}
+		clase := prog.clases[tipo]
+		if clase == nil {
+			completo = false
+			continue
+		}
+		if clase.super != "" {
+			pendientes = append(pendientes, clase.super)
+		} else if clase.acceso&accInterface == 0 && tipo != "Ljava/lang/Object;" {
+			// Una class_def normal debe declarar a su padre. La ausencia no permite probar un no.
+			completo = false
+		}
+		pendientes = append(pendientes, clase.interfaces...)
+	}
+	return false, completo
+}
+
 // esReflexion dice si alguno de los candidatos es de reflexión (java.lang.Class o su paquete
 // java.lang.reflect): ahí el intérprete no puede saber qué se va a llamar, así que se rechaza por
 // nombre.
@@ -8056,6 +8131,10 @@ func datosDelMapa(obj *objetoDalvik) map[string]any {
 	// Ljava/util/Set; y el `Set.iterator` siguiente reventaba. Se modela vacío, sin inventar claves.
 	if strings.HasSuffix(obj.clase, "Ljava/util/HashMap;") ||
 		strings.HasSuffix(obj.clase, "Ljava/util/LinkedHashMap;") ||
+		strings.HasSuffix(obj.clase, "Ljava/util/TreeMap;") ||
+		strings.HasSuffix(obj.clase, "Ljava/util/WeakHashMap;") ||
+		strings.HasSuffix(obj.clase, "Ljava/util/IdentityHashMap;") ||
+		strings.HasSuffix(obj.clase, "Ljava/util/concurrent/ConcurrentHashMap;") ||
 		strings.HasSuffix(obj.clase, "Ljava/util/Map;") {
 		if obj.campos == nil {
 			obj.campos = map[string]any{}
@@ -10058,6 +10137,9 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			case strings.HasSuffix(c, "Ljava/util/Map;"),
 				strings.HasSuffix(c, "Ljava/util/HashMap;"),
 				strings.HasSuffix(c, "Ljava/util/LinkedHashMap;"),
+				strings.HasSuffix(c, "Ljava/util/WeakHashMap;"),
+				strings.HasSuffix(c, "Ljava/util/IdentityHashMap;"),
+				strings.HasSuffix(c, "Ljava/util/concurrent/ConcurrentHashMap;"),
 				strings.HasSuffix(c, "Ljava/util/TreeMap;"),
 				strings.HasSuffix(c, "Ljava/util/AbstractMap;"):
 				return true
@@ -10215,6 +10297,128 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 	}
 
 	switch nombre {
+	case "floatToRawIntBits", "floatToIntBits":
+		if len(vals) == 1 && es("Ljava/lang/Float;") && proto == "(F)I" {
+			v, err := aFloat32(vals[0])
+			if err != nil {
+				return nil, true, err
+			}
+			bits := math.Float32bits(v)
+			if nombre == "floatToIntBits" && math.IsNaN(float64(v)) {
+				bits = 0x7fc00000
+			}
+			return int32(bits), true, nil
+		}
+	case "doubleToRawLongBits", "doubleToLongBits":
+		if len(vals) == 1 && es("Ljava/lang/Double;") && proto == "(D)J" {
+			v, err := aFloat64(vals[0])
+			if err != nil {
+				return nil, true, err
+			}
+			bits := math.Float64bits(v)
+			if nombre == "doubleToLongBits" && math.IsNaN(v) {
+				bits = 0x7ff8000000000000
+			}
+			return int64(bits), true, nil
+		}
+	case "intBitsToFloat":
+		if len(vals) == 1 && es("Ljava/lang/Float;") && proto == "(I)F" {
+			bits, err := aInt32(vals[0])
+			if err != nil {
+				return nil, true, err
+			}
+			return math.Float32frombits(uint32(bits)), true, nil
+		}
+	case "longBitsToDouble":
+		if len(vals) == 1 && es("Ljava/lang/Double;") && proto == "(J)D" {
+			bits, err := aInt64(vals[0])
+			if err != nil {
+				return nil, true, err
+			}
+			return math.Float64frombits(uint64(bits)), true, nil
+		}
+	case "compare":
+		if len(vals) == 2 && es("Ljava/lang/Double;") && proto == "(DD)I" {
+			a, err := aFloat64(vals[0])
+			if err != nil {
+				return nil, true, err
+			}
+			b, err := aFloat64(vals[1])
+			if err != nil {
+				return nil, true, err
+			}
+			if a < b {
+				return int32(-1), true, nil
+			}
+			if a > b {
+				return int32(1), true, nil
+			}
+			bitsA, bitsB := math.Float64bits(a), math.Float64bits(b)
+			if math.IsNaN(a) {
+				bitsA = 0x7ff8000000000000
+			}
+			if math.IsNaN(b) {
+				bitsB = 0x7ff8000000000000
+			}
+			if int64(bitsA) < int64(bitsB) {
+				return int32(-1), true, nil
+			}
+			if bitsA != bitsB {
+				return int32(1), true, nil
+			}
+			return int32(0), true, nil
+		}
+		if len(vals) == 2 && es("Ljava/lang/Float;") && proto == "(FF)I" {
+			a, err := aFloat32(vals[0])
+			if err != nil {
+				return nil, true, err
+			}
+			b, err := aFloat32(vals[1])
+			if err != nil {
+				return nil, true, err
+			}
+			if a < b {
+				return int32(-1), true, nil
+			}
+			if a > b {
+				return int32(1), true, nil
+			}
+			bitsA, bitsB := math.Float32bits(a), math.Float32bits(b)
+			if math.IsNaN(float64(a)) {
+				bitsA = 0x7fc00000
+			}
+			if math.IsNaN(float64(b)) {
+				bitsB = 0x7fc00000
+			}
+			if int32(bitsA) < int32(bitsB) {
+				return int32(-1), true, nil
+			}
+			if bitsA != bitsB {
+				return int32(1), true, nil
+			}
+			return int32(0), true, nil
+		}
+	case "isNaN", "isInfinite":
+		if len(vals) == 1 && es("Ljava/lang/Double;") && proto == "(D)Z" {
+			v, err := aFloat64(vals[0])
+			if err != nil {
+				return nil, true, err
+			}
+			if nombre == "isNaN" {
+				return boolAInt(math.IsNaN(v)), true, nil
+			}
+			return boolAInt(math.IsInf(v, 0)), true, nil
+		}
+		if len(vals) == 1 && es("Ljava/lang/Float;") && proto == "(F)Z" {
+			v, err := aFloat32(vals[0])
+			if err != nil {
+				return nil, true, err
+			}
+			if nombre == "isNaN" {
+				return boolAInt(math.IsNaN(float64(v))), true, nil
+			}
+			return boolAInt(math.IsInf(float64(v), 0)), true, nil
+		}
 	case "arraycopy":
 		// `System.arraycopy(src, srcPos, dst, dstPos, n)` copia los elementos reales del arreglo y
 		// comprueba los rangos antes de escribir, como hace el JDK.
@@ -10695,6 +10899,29 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 		if len(vals) == 0 && esContexto() {
 			return &objetoDalvik{clase: "Landroid/app/Application;",
 				campos: map[string]any{"esContexto": true}}, true, nil
+		}
+	case "getFragmentManager":
+		// Lifecycle inyecta ReportFragment desde Activity.onCreate. La vista previa ya despacha su
+		// ciclo de vida desde el modelo de pantallas, así que conserva un FragmentManager sintético
+		// que informa ese ReportFragment como instalado y evita correr una transacción de framework.
+		if len(vals) == 0 && obj != nil && es("Landroid/app/Activity;") &&
+			proto == "()Landroid/app/FragmentManager;" {
+			m.avisaAproximacionApi(candidatos, nombre, proto, "fragment-manager-lifecycle-sintetico",
+				"Activity.getFragmentManager: se modela el ReportFragment de Lifecycle sin transacciones reales (aproximación)")
+			return &objetoDalvik{clase: "Landroid/app/FragmentManager;", campos: map[string]any{
+				"fragment.manager.lifecycle.sintetico": true,
+			}}, true, nil
+		}
+	case "findFragmentByTag":
+		if len(vals) == 1 && obj != nil && obj.campos["fragment.manager.lifecycle.sintetico"] == true &&
+			proto == "(Ljava/lang/String;)Landroid/app/Fragment;" {
+			tag, _ := cadenaDe(vals[0])
+			if tag == "androidx.lifecycle.LifecycleDispatcher.report_fragment_tag" {
+				fragment := objetoInerte("Landroid/app/Fragment;", markerInerteNativo)
+				fragment.campos["fragment.tag"] = tag
+				return fragment, true, nil
+			}
+			return nil, true, nil
 		}
 	case "getSystemService":
 		// dexdump de classes14.dex, call site 013cf0-013d08 del constructor de TerminalView:
@@ -11212,6 +11439,27 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 				}
 			}
 			return nil, true, nil
+		}
+		// Map.putAll copia solo las entradas que ya contiene el argumento. El respaldo usa la
+		// misma clave normalizada de put/get, y la copia conserva el aislamiento del framework.
+		if obj != nil && esMapa() && proto == "(Ljava/util/Map;)V" && len(vals) == 1 {
+			if destino := datosDelMapa(obj); destino != nil {
+				if vals[0] == nil {
+					return nil, true, nuevaExcepcion("Ljava/lang/NullPointerException;", "Map.putAll called with null")
+				}
+				origen, ok := vals[0].(*objetoDalvik)
+				if !ok || origen == nil {
+					return nil, false, nil
+				}
+				datosOrigen := datosDelMapa(origen)
+				if datosOrigen == nil {
+					return nil, false, nil
+				}
+				for clave, valor := range datosOrigen {
+					destino[clave] = valor
+				}
+				return nil, true, nil
+			}
 		}
 	case "apply", "commit":
 		// `apply` y `commit` vuelcan el editor en el almacén: commit devuelve true, apply no devuelve
@@ -13121,14 +13369,67 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 				}}, true, nil
 			}
 		}
+	case "getSuperclass":
+		if len(vals) == 0 && obj != nil && es("Ljava/lang/Class;") &&
+			proto == "()Ljava/lang/Class;" {
+			descriptor := claseDeLiteral(obj)
+			if descriptor == "Ljava/lang/Object;" || esTipoPrimitivoClass(descriptor) {
+				return nil, true, nil
+			}
+			if strings.HasPrefix(descriptor, "[") {
+				return &objetoDalvik{clase: "Ljava/lang/Class;", campos: map[string]any{
+					"Ljava/lang/Class;.$tipo": "Ljava/lang/Object;",
+				}}, true, nil
+			}
+			if m.prog != nil {
+				if clase := m.prog.clases[descriptor]; clase != nil {
+					if clase.acceso&accInterface != 0 || clase.super == "" {
+						return nil, true, nil
+					}
+					return &objetoDalvik{clase: "Ljava/lang/Class;", campos: map[string]any{
+						"Ljava/lang/Class;.$tipo": clase.super,
+					}}, true, nil
+				}
+			}
+		}
+	case "isAssignableFrom":
+		if len(vals) == 1 && obj != nil && es("Ljava/lang/Class;") &&
+			proto == "(Ljava/lang/Class;)Z" {
+			if vals[0] == nil {
+				return nil, true, nuevaExcepcion("Ljava/lang/NullPointerException;",
+					"Class.isAssignableFrom called with null")
+			}
+			destino, origen := claseDeLiteral(obj), claseDeLiteral(vals[0])
+			if resultado, conocido := claseAsignableDesdeDex(m.prog, destino, origen); conocido {
+				return boolAInt(resultado), true, nil
+			}
+		}
 	case "getInterfaces":
-		// `ClassesInfoCache.createInfo` (AndroidX Lifecycle) recorre también los interfaces del
-		// observador. El cero de `[Ljava/lang/Class;` llegaba nulo al `array-length` siguiente de
-		// ESE cuerpo —que sí está en el dex de NewPipe y de F-Droid— y cortaba la ejecución. La
-		// vista previa no tiene la reflexión de la JVM: devuelve el arreglo VACÍO NO NULO y avisa,
-		// sin inventar interfaces. Un receptor nulo sigue cortando en `invoca` antes de llegar aquí.
+		// Cuando hay class_def, la jerarquía sale del propio DEX. Para arrays se aplican sus dos
+		// interfaces de la JVM. Los tipos sin definición conservan el aviso y el arreglo vacío
+		// aproximado: su metadata no está en la APK.
 		if len(vals) == 0 && obj != nil && es("Ljava/lang/Class;") &&
 			proto == "()[Ljava/lang/Class;" {
+			descriptor := claseDeLiteral(obj)
+			var interfaces []string
+			if strings.HasPrefix(descriptor, "[") {
+				interfaces = []string{"Ljava/lang/Cloneable;", "Ljava/io/Serializable;"}
+			} else if esTipoPrimitivoClass(descriptor) || descriptor == "Ljava/lang/Object;" {
+				interfaces = []string{}
+			} else if m.prog != nil {
+				if clase := m.prog.clases[descriptor]; clase != nil {
+					interfaces = append([]string{}, clase.interfaces...)
+				}
+			}
+			if interfaces != nil {
+				clases := make([]any, 0, len(interfaces))
+				for _, interfaz := range interfaces {
+					clases = append(clases, &objetoDalvik{clase: "Ljava/lang/Class;", campos: map[string]any{
+						"Ljava/lang/Class;.$tipo": interfaz,
+					}})
+				}
+				return &arregloDalvik{tipo: "[Ljava/lang/Class;", datos: clases}, true, nil
+			}
 			m.avisaAproximacionApi(candidatos, nombre, proto, "reflexion-sin-runtime",
 				"%s.getInterfaces: la vista previa no tiene reflexión; se devuelve un arreglo vacío no nulo (aproximación)",
 				claseCorta(obj.clase))

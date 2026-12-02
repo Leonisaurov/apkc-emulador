@@ -3,6 +3,7 @@ package main
 import (
 	"archive/zip"
 	"bytes"
+	"math"
 	"os"
 	"testing"
 )
@@ -476,5 +477,224 @@ public class DefaultMarked {}`},
 	got, err = m.invoca(0x72, d, rankMethod, []int{0}, []any{defaultProxy}, "Lcom/fixture/Caller;")
 	if err != nil || got != int32(2) {
 		t.Fatalf("Name.rank() default = %v, err=%v; want 2", got, err)
+	}
+}
+
+func TestClassHierarchyMethodsReadDex(t *testing.T) {
+	datos := dexDeFuentes(t,
+		fuenteJava{nombre: "Marker.java", contenido: `package com.fixture;
+public interface Marker {}`},
+		fuenteJava{nombre: "Base.java", contenido: `package com.fixture;
+public class Base {}`},
+		fuenteJava{nombre: "Child.java", contenido: `package com.fixture;
+public class Child extends Base implements Marker {}`},
+	)
+	d, err := readDex(datos)
+	if err != nil {
+		t.Fatal(err)
+	}
+	programa, err := cargaPrograma(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := nuevaMaquina(programa, nil)
+	literal := func(descriptor string) *objetoDalvik {
+		return &objetoDalvik{clase: "Ljava/lang/Class;", campos: map[string]any{
+			"Ljava/lang/Class;.$tipo": descriptor,
+		}}
+	}
+
+	superclass, ok, err := m.intentaStub([]string{"Ljava/lang/Class;"}, "getSuperclass",
+		"()Ljava/lang/Class;", nil, literal("Lcom/fixture/Child;"))
+	if err != nil || !ok || claseDeLiteral(superclass) != "Lcom/fixture/Base;" {
+		t.Fatalf("Child.getSuperclass() = %v, ok=%v err=%v; want Base.class", superclass, ok, err)
+	}
+	interfacesValue, ok, err := m.intentaStub([]string{"Ljava/lang/Class;"}, "getInterfaces",
+		"()[Ljava/lang/Class;", nil, literal("Lcom/fixture/Child;"))
+	if err != nil || !ok {
+		t.Fatalf("Child.getInterfaces(): ok=%v err=%v", ok, err)
+	}
+	interfaces, ok := interfacesValue.(*arregloDalvik)
+	if !ok || interfaces == nil || interfaces.tipo != "[Ljava/lang/Class;" || len(interfaces.datos) != 1 ||
+		claseDeLiteral(interfaces.datos[0]) != "Lcom/fixture/Marker;" {
+		t.Fatalf("Child.getInterfaces() = %v; want [Marker.class]", interfacesValue)
+	}
+	baseInterfaces, ok, err := m.intentaStub([]string{"Ljava/lang/Class;"}, "getInterfaces",
+		"()[Ljava/lang/Class;", nil, literal("Lcom/fixture/Base;"))
+	if err != nil || !ok {
+		t.Fatalf("Base.getInterfaces(): ok=%v err=%v", ok, err)
+	}
+	baseArray, ok := baseInterfaces.(*arregloDalvik)
+	if !ok || baseArray == nil || baseArray.datos == nil || len(baseArray.datos) != 0 {
+		t.Fatalf("Base.getInterfaces() = %v; want exact non-null empty array", baseInterfaces)
+	}
+	interfaceSuper, ok, err := m.intentaStub([]string{"Ljava/lang/Class;"}, "getSuperclass",
+		"()Ljava/lang/Class;", nil, literal("Lcom/fixture/Marker;"))
+	if err != nil || !ok || interfaceSuper != nil {
+		t.Fatalf("Marker.getSuperclass() = %v, ok=%v err=%v; want null", interfaceSuper, ok, err)
+	}
+	arraySuper, ok, err := m.intentaStub([]string{"Ljava/lang/Class;"}, "getSuperclass",
+		"()Ljava/lang/Class;", nil, literal("[I"))
+	if err != nil || !ok || claseDeLiteral(arraySuper) != "Ljava/lang/Object;" {
+		t.Fatalf("int[].getSuperclass() = %v, ok=%v err=%v; want Object.class", arraySuper, ok, err)
+	}
+	arrayInterfacesValue, ok, err := m.intentaStub([]string{"Ljava/lang/Class;"}, "getInterfaces",
+		"()[Ljava/lang/Class;", nil, literal("[I"))
+	if err != nil || !ok {
+		t.Fatalf("int[].getInterfaces(): ok=%v err=%v", ok, err)
+	}
+	arrayInterfaces, ok := arrayInterfacesValue.(*arregloDalvik)
+	if !ok || arrayInterfaces == nil || len(arrayInterfaces.datos) != 2 ||
+		claseDeLiteral(arrayInterfaces.datos[0]) != "Ljava/lang/Cloneable;" ||
+		claseDeLiteral(arrayInterfaces.datos[1]) != "Ljava/io/Serializable;" {
+		t.Fatalf("int[].getInterfaces() = %v; want [Cloneable.class, Serializable.class]", arrayInterfacesValue)
+	}
+	for _, tc := range []struct {
+		destino, origen string
+		want            int32
+	}{
+		{"Lcom/fixture/Base;", "Lcom/fixture/Child;", 1},
+		{"Lcom/fixture/Marker;", "Lcom/fixture/Child;", 1},
+		{"Lcom/fixture/Marker;", "Lcom/fixture/Base;", 0},
+		{"Ljava/lang/Object;", "[I", 1},
+		{"Ljava/lang/Cloneable;", "[I", 1},
+		{"[Ljava/lang/Object;", "[Ljava/lang/String;", 1},
+		{"[I", "[J", 0},
+	} {
+		got, ok, err := m.intentaStub([]string{"Ljava/lang/Class;"}, "isAssignableFrom",
+			"(Ljava/lang/Class;)Z", []any{literal(tc.origen)}, literal(tc.destino))
+		if err != nil || !ok || got != tc.want {
+			t.Errorf("%s.isAssignableFrom(%s) = %v, ok=%v err=%v; want %d",
+				tc.destino, tc.origen, got, ok, err, tc.want)
+		}
+	}
+	if _, conocido := claseAsignableDesdeDex(programa, "Lcom/fixture/Marker;", "Lexternal/Unknown;"); conocido {
+		t.Fatal("an unknown external class must keep the result unresolved")
+	}
+	if len(m.avisos) != 0 {
+		t.Fatalf("metadata available in the DEX produced approximation warnings: %v", m.avisos)
+	}
+}
+
+func TestMapPutAllCopiesOnlyExistingEntries(t *testing.T) {
+	m := nuevaMaquina(nil, nil)
+	destino := &objetoDalvik{clase: "Ljava/util/HashMap;", campos: map[string]any{
+		"mapa.datos": map[string]any{"kept": int32(1)},
+	}}
+	origen := &objetoDalvik{clase: "Ljava/util/LinkedHashMap;", campos: map[string]any{
+		"mapa.datos": map[string]any{"copied": int32(2)},
+	}}
+	got, ok, err := m.intentaStub([]string{"Ljava/util/Map;", "Ljava/util/HashMap;"},
+		"putAll", "(Ljava/util/Map;)V", []any{origen}, destino)
+	if err != nil || !ok || got != nil {
+		t.Fatalf("Map.putAll() = %v, ok=%v err=%v; want handled void call", got, ok, err)
+	}
+	data := datosDelMapa(destino)
+	if data["kept"] != int32(1) || data["copied"] != int32(2) {
+		t.Fatalf("Map.putAll destination = %#v; want original and copied entries", data)
+	}
+	datosDelMapa(origen)["later"] = int32(3)
+	if _, exists := data["later"]; exists {
+		t.Fatal("Map.putAll shared the source map instead of copying its entries")
+	}
+}
+
+func TestActivityFragmentManagerKeepsLifecycleReportFragmentInert(t *testing.T) {
+	m := nuevaMaquina(nil, nil)
+	activity := &objetoDalvik{clase: "Landroid/app/Activity;", campos: map[string]any{}}
+	managerValue, ok, err := m.intentaStub([]string{"Landroid/app/Activity;"}, "getFragmentManager",
+		"()Landroid/app/FragmentManager;", nil, activity)
+	manager, isManager := managerValue.(*objetoDalvik)
+	if err != nil || !ok || !isManager || manager.clase != "Landroid/app/FragmentManager;" {
+		t.Fatalf("Activity.getFragmentManager() = %v, ok=%v err=%v", managerValue, ok, err)
+	}
+	fragmentValue, ok, err := m.intentaStub([]string{"Landroid/app/FragmentManager;"}, "findFragmentByTag",
+		"(Ljava/lang/String;)Landroid/app/Fragment;",
+		[]any{cadenaObjeto("androidx.lifecycle.LifecycleDispatcher.report_fragment_tag")}, manager)
+	fragment, isFragment := fragmentValue.(*objetoDalvik)
+	if err != nil || !ok || !isFragment || fragment.clase != "Landroid/app/Fragment;" ||
+		fragment.campos["fragment.tag"] != "androidx.lifecycle.LifecycleDispatcher.report_fragment_tag" {
+		t.Fatalf("findFragmentByTag(ReportFragment) = %v, ok=%v err=%v", fragmentValue, ok, err)
+	}
+	other, ok, err := m.intentaStub([]string{"Landroid/app/FragmentManager;"}, "findFragmentByTag",
+		"(Ljava/lang/String;)Landroid/app/Fragment;", []any{cadenaObjeto("other")}, manager)
+	if err != nil || !ok || other != nil {
+		t.Fatalf("findFragmentByTag(other) = %v, ok=%v err=%v; want null in empty preview manager", other, ok, err)
+	}
+}
+
+func TestFloatingPointPredicatesMatchJavaSemantics(t *testing.T) {
+	m := nuevaMaquina(nil, nil)
+	for _, tc := range []struct {
+		class, proto, name string
+		value              any
+		want               int32
+	}{
+		{"Ljava/lang/Double;", "(D)Z", "isNaN", math.NaN(), 1},
+		{"Ljava/lang/Double;", "(D)Z", "isInfinite", math.Inf(1), 1},
+		{"Ljava/lang/Float;", "(F)Z", "isNaN", float32(1.5), 0},
+		{"Ljava/lang/Float;", "(F)Z", "isInfinite", float32(math.Inf(-1)), 1},
+	} {
+		got, ok, err := m.intentaStub([]string{tc.class}, tc.name, tc.proto,
+			[]any{tc.value}, nil)
+		if err != nil || !ok || got != tc.want {
+			t.Errorf("%s.%s(%v) = %v, ok=%v err=%v; want %d",
+				tc.class, tc.name, tc.value, got, ok, err, tc.want)
+		}
+	}
+}
+
+func TestFloatingPointCompareMatchesJavaOrdering(t *testing.T) {
+	m := nuevaMaquina(nil, nil)
+	for _, tc := range []struct {
+		class, proto string
+		a, b         any
+		want         int32
+	}{
+		{"Ljava/lang/Double;", "(DD)I", float64(0), math.Copysign(0, -1), 1},
+		{"Ljava/lang/Double;", "(DD)I", math.NaN(), math.Inf(1), 1},
+		{"Ljava/lang/Double;", "(DD)I", float64(-2), float64(1), -1},
+		{"Ljava/lang/Float;", "(FF)I", float32(0), float32(math.Copysign(0, -1)), 1},
+		{"Ljava/lang/Float;", "(FF)I", math.Float32frombits(0xff800001), float32(math.NaN()), 0},
+		{"Ljava/lang/Float;", "(FF)I", float32(3), float32(3), 0},
+	} {
+		got, ok, err := m.intentaStub([]string{tc.class}, "compare", tc.proto,
+			[]any{tc.a, tc.b}, nil)
+		if err != nil || !ok || got != tc.want {
+			t.Errorf("%s.compare(%v, %v) = %v, ok=%v err=%v; want %d",
+				tc.class, tc.a, tc.b, got, ok, err, tc.want)
+		}
+	}
+}
+
+func TestFloatingPointBitConversionsMatchJavaSemantics(t *testing.T) {
+	m := nuevaMaquina(nil, nil)
+	floatNaN := math.Float32frombits(0xffc00001)
+	doubleNaN := math.Float64frombits(0xfff8000000000001)
+	checks := []struct {
+		class, name, proto string
+		arg                any
+		want               any
+	}{
+		{"Ljava/lang/Float;", "floatToRawIntBits", "(F)I", floatNaN, int32(-4194303)},
+		{"Ljava/lang/Float;", "floatToIntBits", "(F)I", floatNaN, int32(0x7fc00000)},
+		{"Ljava/lang/Double;", "doubleToRawLongBits", "(D)J", doubleNaN, int64(-2251799813685247)},
+		{"Ljava/lang/Double;", "doubleToLongBits", "(D)J", doubleNaN, int64(0x7ff8000000000000)},
+	}
+	for _, tc := range checks {
+		got, ok, err := m.intentaStub([]string{tc.class}, tc.name, tc.proto, []any{tc.arg}, nil)
+		if err != nil || !ok || got != tc.want {
+			t.Errorf("%s.%s(%v) = %v, ok=%v err=%v; want %v", tc.class, tc.name, tc.arg, got, ok, err, tc.want)
+		}
+	}
+	f, ok, err := m.intentaStub([]string{"Ljava/lang/Float;"}, "intBitsToFloat", "(I)F",
+		[]any{int32(-2147483648)}, nil)
+	if err != nil || !ok || !math.Signbit(float64(f.(float32))) {
+		t.Fatalf("Float.intBitsToFloat(-0) = %v, ok=%v err=%v; want negative zero", f, ok, err)
+	}
+	d, ok, err := m.intentaStub([]string{"Ljava/lang/Double;"}, "longBitsToDouble", "(J)D",
+		[]any{int64(-9223372036854775808)}, nil)
+	if err != nil || !ok || !math.Signbit(d.(float64)) {
+		t.Fatalf("Double.longBitsToDouble(-0) = %v, ok=%v err=%v; want negative zero", d, ok, err)
 	}
 }
