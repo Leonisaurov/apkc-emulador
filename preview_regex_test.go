@@ -53,6 +53,23 @@ func TestRegexPatternYMatcherParaRutasDeNavigation(t *testing.T) {
 	}
 }
 
+func TestRegexPatternQuoteEscapaLiteralJava(t *testing.T) {
+	m := nuevaMaquina(&programaDalvik{dex: &dexFile{}, clases: map[string]*claseDalvik{}}, nil)
+	ref := dexMethod{owner: "Ljava/util/regex/Pattern;", name: "quote",
+		proto: dexProto{params: []string{"Ljava/lang/String;"}, returnType: "Ljava/lang/String;"}}
+	quoted, ok, err := m.atiendeRegex(&ref, nil, []any{`details/a+b\E[7]`})
+	if err != nil || !ok {
+		t.Fatalf("Pattern.quote: atendida=%v err=%v", ok, err)
+	}
+	pattern, err := compilaRegexJava(textoDe(quoted), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !pattern.MatchString(`details/a+b\E[7]`) || pattern.MatchString(`details/abbbE7`) {
+		t.Fatalf("Pattern.quote no conserva el literal: patrón %q", pattern.String())
+	}
+}
+
 func TestCharSequenceStubLeeStringBuilder(t *testing.T) {
 	m := nuevaMaquina(&programaDalvik{dex: &dexFile{}, clases: map[string]*claseDalvik{}}, nil)
 	builder := &objetoDalvik{clase: "Ljava/lang/StringBuilder;", campos: map[string]any{}, cadena: &strings.Builder{}}

@@ -12,6 +12,10 @@ func (m *maquinaDalvik) atiendeURI(ref *dexMethod, receptor any, vals []any) (an
 		return nil, false, nil
 	}
 	proto := descDeProto(ref.proto)
+	if ref.owner == "Landroid/net/Uri;" && ref.name == "decode" &&
+		proto == "(Ljava/lang/String;)Ljava/lang/String;" && len(vals) == 1 {
+		return cadenaObjeto(uriDecode(textoDe(vals[0]))), true, nil
+	}
 	if ref.owner == "Landroid/net/Uri;" && ref.name == "parse" &&
 		proto == "(Ljava/lang/String;)Landroid/net/Uri;" && len(vals) == 1 {
 		return &objetoDalvik{clase: ref.owner, campos: map[string]any{

@@ -3711,6 +3711,12 @@ func (m *maquinaDalvik) ejecutaOnClick(reg oyenteRegistrado, etiqueta string) bo
 // `setOnClickListener` que sustituye al anterior. Devuelve falso cuando ninguna vista con ese id
 // tiene oyente, que es lo que distingue «no hay a quién pulsar» de «se pulsó y no hizo nada».
 func (m *maquinaDalvik) pulsa(id uint32) bool {
+	// Cada gesto es una unidad de trabajo: una composición grande no debe consumir el presupuesto
+	// del clic que llega después. `pasos` sigue siendo acumulado para el diagnóstico de la sesión;
+	// solo el corte se mide desde el comienzo de este evento.
+	basePasos := m.pasosBase
+	m.pasosBase = m.pasos
+	defer func() { m.pasosBase = basePasos }()
 	// Los destinos de la barra de Compose no registran `setOnClickListener`: su acción es el
 	// `Function0` que el dex pasó a `selectable`. Se invoca el cuerpo real del lambda, igual que
 	// en `rememberSaveable`, sin fabricar pantalla ni texto.
@@ -3730,8 +3736,15 @@ func (m *maquinaDalvik) pulsa(id uint32) bool {
 			}
 			if _, err := m.ejecutaCuerpo(claseFn, met, []any{c.fn}, []string{claseFn}); err != nil {
 				m.avisa("compose:Click %s: %v (aproximación)", c.clave, err)
-			} else if err := m.recomponeCompose(c.asociaTexto); err != nil {
-				m.avisa("compose:recomposición tras clic: %v (aproximación)", err)
+			} else {
+				cambioDestino := m.actualizaDestinoNavCompose()
+				if cambioDestino {
+					if err := m.renderDestinoNavCompose(m.entradaVisibleNavCompose()); err != nil {
+						m.avisa("compose:navegación a destino: %v (aproximación)", err)
+					}
+				} else if err := m.recomponeCompose(c.asociaTexto); err != nil {
+					m.avisa("compose:recomposición tras clic: %v (aproximación)", err)
+				}
 			}
 			return true
 		}
@@ -3745,6 +3758,164 @@ func (m *maquinaDalvik) pulsa(id uint32) bool {
 		return m.ejecutaOnClick(reg, fmt.Sprintf("%#08x", id))
 	}
 	return false
+}
+
+// entradaVisibleNavCompose obtiene la última entrada visible que publicó en su StateFlow un
+// NavController capturado por un callback Compose. La entrada y sus argumentos vienen del DEX y
+// del back stack real de Navigation; el preview no inventa rutas ni destinos.
+func (m *maquinaDalvik) entradaVisibleNavCompose() *objetoDalvik {
+	comp := m.composicion
+	if comp == nil {
+		return nil
+	}
+	leeListaFlujo := func(valor any) []any {
+		flujo, ok := valor.(*objetoDalvik)
+		if !ok || flujo == nil {
+			return nil
+		}
+		for clave, delegado := range flujo.campos {
+			if strings.HasSuffix(clave, "ReadonlyStateFlow;.$$delegate_0") {
+				if obj, ok := delegado.(*objetoDalvik); ok && obj != nil {
+					flujo = obj
+				}
+				break
+			}
+		}
+		for clave, estado := range flujo.campos {
+			if strings.HasSuffix(clave, "StateFlowImpl;._state") {
+				if elementos, ok := elementosDeListaModelada(estado); ok {
+					return elementos
+				}
+				return nil
+			}
+		}
+		return nil
+	}
+	for _, clic := range comp.clics {
+		if clic.fn == nil {
+			continue
+		}
+		for _, capturado := range clic.fn.campos {
+			controlador, ok := capturado.(*objetoDalvik)
+			if !ok || controlador == nil ||
+				!(strings.HasSuffix(controlador.clase, "NavController;") ||
+					strings.HasSuffix(controlador.clase, "NavHostController;") ||
+					strings.HasSuffix(controlador.claseConcreta, "NavController;") ||
+					strings.HasSuffix(controlador.claseConcreta, "NavHostController;")) {
+				continue
+			}
+			entradas := leeListaFlujo(controlador.campos["Landroidx/navigation/NavController;.visibleEntries"])
+			if len(entradas) == 0 {
+				entradas = leeListaFlujo(controlador.campos["Landroidx/navigation/NavController;._currentBackStack"])
+			}
+			for i := len(entradas) - 1; i >= 0; i-- {
+				entrada, ok := entradas[i].(*objetoDalvik)
+				if ok && entrada != nil && entrada.campos["Landroidx/navigation/NavBackStackEntry;.destination"] != nil {
+					return entrada
+				}
+			}
+		}
+	}
+	return nil
+}
+
+// actualizaDestinoNavCompose sincroniza el target de AnimatedContent con la entrada visible. El
+// preview no tiene el colector ni el scheduler del Recomposer, así que descarta la animación y
+// presenta el contenido del destino visible en una pasada síncrona.
+func (m *maquinaDalvik) actualizaDestinoNavCompose() bool {
+	comp := m.composicion
+	destino := m.entradaVisibleNavCompose()
+	if comp == nil || destino == nil || len(comp.transiciones) == 0 {
+		return false
+	}
+	cambio := false
+	for _, transicion := range comp.transiciones {
+		if transicion == nil {
+			continue
+		}
+		for clave, valor := range transicion.campos {
+			if !strings.HasSuffix(clave, "Transition;.targetState$delegate") {
+				continue
+			}
+			estado, ok := valor.(*objetoDalvik)
+			if !ok || estado == nil {
+				continue
+			}
+			anterior, ok := estado.campos["estado.valor"].(*objetoDalvik)
+			if !ok || anterior == nil ||
+				anterior.campos["Landroidx/navigation/NavBackStackEntry;.destination"] == nil || anterior == destino {
+				continue
+			}
+			estado.campos["estado.valor"] = destino
+			cambio = true
+		}
+	}
+	return cambio
+}
+
+// renderDestinoNavCompose ejecuta la lambda que el destino registró en ComposeNavigator. Es la
+// composición síncrona de la pantalla visible: no corre transiciones ni measure/layout, pero deja
+// que el contenido y los callbacks de la app salgan del DEX como en la primera pantalla.
+func (m *maquinaDalvik) renderDestinoNavCompose(entrada *objetoDalvik) error {
+	comp := m.composicion
+	if comp == nil || entrada == nil || comp.composer == nil {
+		return nil
+	}
+	destino, _ := entrada.campos["Landroidx/navigation/NavBackStackEntry;.destination"].(*objetoDalvik)
+	if destino == nil {
+		return nil
+	}
+	var contenido *objetoDalvik
+	for campo, valor := range destino.campos {
+		if strings.HasSuffix(campo, "ComposeNavigator$Destination;.content") {
+			contenido, _ = valor.(*objetoDalvik)
+			break
+		}
+	}
+	if contenido == nil {
+		return fmt.Errorf("el destino visible no publicó su lambda Compose")
+	}
+	emitidosAntes := append([]string(nil), comp.emitidos...)
+	clicsAntes := append([]clicCompose(nil), comp.clics...)
+	ranurasAntes := append([]ranuraCompose(nil), comp.ranuras...)
+	gruposAntes := append([]string(nil), comp.grupos...)
+	lazyAntes := comp.lazyBuilders
+	slotAntes, slotsAntes := comp.slotActual, comp.slotsSinGrupo
+	restaura := func() {
+		comp.emitidos, comp.clics, comp.ranuras = emitidosAntes, clicsAntes, ranurasAntes
+		comp.grupos, comp.lazyBuilders = gruposAntes, lazyAntes
+		comp.slotActual, comp.slotsSinGrupo = slotAntes, slotsAntes
+	}
+	comp.emitidos, comp.clics, comp.ranuras = nil, nil, nil
+	comp.grupos, comp.lazyBuilders = nil, nil
+	comp.slotActual, comp.slotsSinGrupo = "", 0
+	var raiz *objetoDalvik
+	for candidato := range comp.raices {
+		if candidato != nil {
+			raiz = candidato
+			break
+		}
+	}
+	if raiz != nil {
+		comp.pila = append(comp.pila, raiz)
+		defer func() { comp.pila = comp.pila[:len(comp.pila)-1] }()
+	}
+	var alcance any
+	for _, recordado := range comp.recordados {
+		obj, ok := recordado.(*objetoDalvik)
+		if ok && obj != nil && strings.Contains(obj.clase, "AnimatedContentScope") {
+			alcance = obj
+			break
+		}
+	}
+	if alcance == nil {
+		alcance = &objetoDalvik{clase: "Landroidx/compose/animation/AnimatedContentScope;", campos: map[string]any{}}
+	}
+	if err := m.ejecutaLambdaCompose(contenido, []any{alcance, entrada, comp.composer, int32(0)}); err != nil {
+		restaura()
+		return fmt.Errorf("el contenido de %s falló: %w", claseCorta(destino.claseConcreta), err)
+	}
+	return nil
 }
 
 // recomponeCompose vuelve a ejecutar la raíz del dex después de una acción Compose. Conserva los
@@ -10787,7 +10958,23 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 		// cuerpo que ejecutar y no hay nada que capturar. La excepción es `StringBuilder(String)`,
 		// que javac usa con el primer trozo ya dentro (`new StringBuilder("Pulsos: ")`): sin esto,
 		// el `+` de javac salía sin su parte literal y el texto se quedaba en el número (medido:
-		// «1»). Solo esa forma: `StringBuilder(int)` es la CAPACIDAD, no contenido.
+		// «1»). Solo esa forma: `StringBuilder(int)` es la CAPACIDAD, no contenido. `Bundle()` sí
+		// inicializa su mapa vacío: el framework real escribe ahí los argumentos que Navigation extrae
+		// de una ruta después de construirlo con `new-instance`.
+		if obj != nil && es("Landroid/os/Bundle;") && proto == "()V" && len(vals) == 0 {
+			obj.bundle = map[string]any{}
+			return nil, true, nil
+		}
+		if obj != nil && es("Landroid/os/Bundle;") &&
+			proto == "(Landroid/os/Bundle;)V" && len(vals) == 1 {
+			obj.bundle = map[string]any{}
+			if source, ok := vals[0].(*objetoDalvik); ok && source != nil {
+				for key, value := range source.bundle {
+					obj.bundle[key] = value
+				}
+			}
+			return nil, true, nil
+		}
 		//
 		// `Enum.<init>(String, I)` guarda el ordinal que el compilador puso en la constante. Es el
 		// mismo índice que la constante ocupa en `$VALUES` y sirve de respaldo a `ordinal()` cuando
@@ -11004,6 +11191,21 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 				return nil, true, nil
 			}
 		}
+	case "putAll":
+		// `Bundle.putAll` copia los argumentos extraídos por Navigation al Bundle definitivo del
+		// destino antes de verificar sus tipos. Copiar el mapa (y no compartirlo) conserva el
+		// comportamiento del framework cuando luego una pantalla cambia un valor.
+		if obj != nil && es("Landroid/os/Bundle;") && proto == "(Landroid/os/Bundle;)V" && len(vals) == 1 {
+			if obj.bundle == nil {
+				obj.bundle = map[string]any{}
+			}
+			if source, ok := vals[0].(*objetoDalvik); ok && source != nil {
+				for key, value := range source.bundle {
+					obj.bundle[key] = value
+				}
+			}
+			return nil, true, nil
+		}
 	case "apply", "commit":
 		// `apply` y `commit` vuelcan el editor en el almacén: commit devuelve true, apply no devuelve
 		// nada, como en el framework. El almacén no toca el disco.
@@ -11039,6 +11241,34 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 				"preferencias.mapa": datos}}, true, nil
 		}
 	case "getInt", "getLong", "getBoolean":
+		if len(vals) >= 1 && len(vals) <= 2 && obj != nil && es("Landroid/os/Bundle;") {
+			valor, existe := obj.bundle[textoDe(vals[0])]
+			if !existe && len(vals) == 2 {
+				valor = vals[1]
+			}
+			switch nombre {
+			case "getInt":
+				if entero, ok := valor.(int32); ok {
+					return entero, true, nil
+				}
+				if envuelto, ok := valor.(*objetoDalvik); ok && envuelto != nil {
+					if entero, ok := envuelto.campos["Ljava/lang/Integer;.value"].(int32); ok {
+						return entero, true, nil
+					}
+				}
+				return int32(0), true, nil
+			case "getLong":
+				if entero, ok := valor.(int64); ok {
+					return entero, true, nil
+				}
+				if entero, ok := valor.(int32); ok {
+					return int64(entero), true, nil
+				}
+				return int64(0), true, nil
+			case "getBoolean":
+				return boolAInt(boolDe(valor)), true, nil
+			}
+		}
 		if len(vals) >= 1 && len(vals) <= 2 && esAlmacenDeEstado(obj) {
 			v, ok := m.valorDeEstado(obj, textoDe(vals[0]))
 			if !ok {
@@ -11677,6 +11907,12 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			}
 		}
 	case "containsKey":
+		// Bundle comparte su almacenamiento con put*; Navigation usa containsKey para descartar
+		// argumentos de ruta obligatorios que no llegaron a extraerse.
+		if len(vals) == 1 && obj != nil && es("Landroid/os/Bundle;") && obj.bundle != nil {
+			_, encontrada := obj.bundle[textoDe(vals[0])]
+			return boolAInt(encontrada), true, nil
+		}
 		// `Map.containsKey(Object)` mira las mismas claves que `keySet` publica: el mapa del objeto.
 		// No se inventa contenido; una clave que no se guardó responde falso.
 		if len(vals) == 1 {
@@ -12025,6 +12261,32 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			}
 		}
 	case "get":
+		// Bundle.get devuelve un Object boxeado: `NavArgument.verify` comprueba que el valor de
+		// `NavType.IntType` sea un Integer antes de leerlo. Los put* guardan valores normalizados en
+		// Go, así que esta frontera vuelve a empaquetarlos como los wrappers Java del framework.
+		if obj != nil && es("Landroid/os/Bundle;") && len(vals) == 1 {
+			if valor, existe := obj.bundle[textoDe(vals[0])]; existe {
+				switch v := valor.(type) {
+				case int32:
+					return &objetoDalvik{clase: "Ljava/lang/Integer;", campos: map[string]any{
+						"Ljava/lang/Integer;.value": v,
+					}}, true, nil
+				case int64:
+					return &objetoDalvik{clase: "Ljava/lang/Long;", campos: map[string]any{
+						"Ljava/lang/Long;.value": v,
+					}}, true, nil
+				case bool:
+					return &objetoDalvik{clase: "Ljava/lang/Boolean;", campos: map[string]any{
+						"Ljava/lang/Boolean;.value": boolAInt(v),
+					}}, true, nil
+				case string:
+					return cadenaObjeto(v), true, nil
+				default:
+					return valor, true, nil
+				}
+			}
+			return nil, true, nil
+		}
 		// `Reference.get()` devuelve el referente sembrado por el constructor. El modelo no
 		// recolecta: el objeto Dalvik sigue vivo mientras la ejecución lo necesita, que es lo
 		// que espera el código de framework que comprueba `owner == null` antes de cambiar el
@@ -12418,6 +12680,16 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			m.avisa("recursos-sinteticos: getString(%s) no está en la tabla del APK; se devuelve el cero",
 				textoDe(vals[0]))
 			return nil, true, nil
+		}
+		if len(vals) >= 1 && len(vals) <= 2 && obj != nil && es("Landroid/os/Bundle;") {
+			valor, existe := obj.bundle[textoDe(vals[0])]
+			if !existe && len(vals) == 2 {
+				valor = vals[1]
+			}
+			if valor == nil {
+				return nil, true, nil
+			}
+			return cadenaObjeto(textoDe(valor)), true, nil
 		}
 		// getString(clave, porDefecto) del Bundle o del SharedPreferences devuelve el texto guardado,
 		// y getString(clave) devuelve null si no está, como el framework

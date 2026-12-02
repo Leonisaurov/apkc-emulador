@@ -47,3 +47,13 @@ func TestUriParseYParametrosDeQuery(t *testing.T) {
 		t.Fatalf("getQueryParameter(name) = %q", got)
 	}
 }
+
+func TestUriDecodeDesescapaArgumentoDeRuta(t *testing.T) {
+	m := nuevaMaquina(&programaDalvik{dex: &dexFile{}, clases: map[string]*claseDalvik{}}, nil)
+	decode := dexMethod{owner: "Landroid/net/Uri;", name: "decode",
+		proto: dexProto{params: []string{"Ljava/lang/String;"}, returnType: "Ljava/lang/String;"}}
+	got, ok, err := m.atiendeURI(&decode, nil, []any{cadenaObjeto("uno%20dos%2F3")})
+	if err != nil || !ok || textoDe(got) != "uno dos/3" {
+		t.Fatalf("Uri.decode = %v, atendida=%v err=%v", got, ok, err)
+	}
+}

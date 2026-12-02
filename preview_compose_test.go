@@ -51,6 +51,12 @@ func TestComposeNavigationFixtureReal(t *testing.T) {
 	if !contieneTextoCompose(comp.emitidos, "Pulsos: 1") {
 		t.Fatalf("el estado no se actualizó al recomponer: %v", comp.emitidos)
 	}
+	if !res.maquina.pulsa(0xfd000002) {
+		t.Fatal("el onClick de Navigation Compose no se entregó")
+	}
+	if !contieneTextoCompose(comp.emitidos, "Detalle 7") || !contieneTextoCompose(comp.emitidos, "Volver") {
+		t.Fatalf("la ruta details/7 no publicó su destino con el argumento itemId=7: %v", comp.emitidos)
+	}
 }
 
 func contieneTextoCompose(textos []string, buscado string) bool {

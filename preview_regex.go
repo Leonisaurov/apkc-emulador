@@ -16,6 +16,11 @@ func (m *maquinaDalvik) atiendeRegex(ref *dexMethod, receptor any, vals []any) (
 	proto := descDeProto(ref.proto)
 	if ref.owner == "Ljava/util/regex/Pattern;" {
 		switch ref.name {
+		case "quote":
+			if proto != "(Ljava/lang/String;)Ljava/lang/String;" || len(vals) != 1 {
+				return nil, false, nil
+			}
+			return cadenaObjeto(citaRegexJava(textoDe(vals[0]))), true, nil
 		case "compile":
 			if (proto != "(Ljava/lang/String;)Ljava/util/regex/Pattern;" &&
 				proto != "(Ljava/lang/String;I)Ljava/util/regex/Pattern;") || len(vals) != len(ref.proto.params) || len(vals) == 0 {
@@ -163,6 +168,12 @@ func (m *maquinaDalvik) atiendeRegex(ref *dexMethod, receptor any, vals []any) (
 		}
 	}
 	return nil, false, nil
+}
+
+func citaRegexJava(literal string) string {
+	// Java Pattern.quote delimita el literal con \Q/\E y reabre el bloque después de una \E
+	// incluida en el texto. compilaRegexJava traduce esos bloques al escape literal de RE2.
+	return `\Q` + strings.ReplaceAll(literal, `\E`, `\E\\E\Q`) + `\E`
 }
 
 func guardaCoincidenciaRegex(matcher *objetoDalvik, input string, indices []int) {
