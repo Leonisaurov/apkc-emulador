@@ -5451,15 +5451,12 @@ func TestComposeSetContentPublicaTexto(t *testing.T) {
 		modelo.Ejecucion.Error, "compose:Text:"+texto, modelo.Nodos)
 }
 
-// TestAtomicUpdaterSinGuard falsifica los dos criterios que la auditoría añadió al modelo atómico,
-// sin APK ni dex real: (1) `get` sobre un campo nunca escrito devuelve nil por `valorAtomico`, no
-// el cero de `valorCero` ni el error genérico de `leeCampo`; (2) `compareAndSet` con
-// `act.clase != f.owner` escribe en la clave del field_id del dex, de modo que un `iget-object`
-// posterior sobre el mismo objeto y campo lea exactamente lo que CAS escribió. El tipo del campo
-// es primitivo a propósito: así el primer criterio distingue nil del int32 que devolvía `valorCero`.
+// TestAtomicUpdaterSinGuard comprueba que un campo referencia sin escribir conserva null y que
+// compareAndSet con `act.clase != f.owner` escribe en la clave del field_id del dex, de modo que un
+// `iget-object` posterior lea el mismo objeto.
 func TestAtomicUpdaterSinGuard(t *testing.T) {
 	m := maquinaDeStubs()
-	f := dexField{owner: "Lframework/Base;", name: "estado", typeOf: "I"}
+	f := dexField{owner: "Lframework/Base;", name: "estado", typeOf: "Ljava/lang/Object;"}
 	m.prog = &programaDalvik{
 		dex:    &dexFile{fields: []dexField{f}},
 		clases: map[string]*claseDalvik{},
@@ -5482,7 +5479,7 @@ func TestAtomicUpdaterSinGuard(t *testing.T) {
 	}
 
 	// `act.clase` (Lapp/Hijo;) no es `f.owner` (Lframework/Base;): la clave del dex manda.
-	valor := int32(7)
+	valor := objDe("Ljava/lang/Object;")
 	if v, ok, err := m.intentaAtomico(candidatos, "compareAndSet",
 		"(Ljava/lang/Object;Ljava/lang/Object;Ljava/lang/Object;)Z",
 		[]any{objetivo, nil, valor}, updater); err != nil || !ok || v != true {
@@ -5490,6 +5487,90 @@ func TestAtomicUpdaterSinGuard(t *testing.T) {
 	}
 	if v, err := m.leeCampo(m.prog.dex, 0, objetivo, false); err != nil || v != valor {
 		t.Fatalf("iget-object tras compareAndSet: v=%v (%T) err=%v; se esperaba %v", v, v, err, valor)
+	}
+}
+
+func TestAtomicFieldUpdatersUsanTipoRealDelCampo(t *testing.T) {
+	const owner = "Lfixture/BaseJob;"
+	const child = "Lfixture/ChildJob;"
+	dex := &dexFile{fields: []dexField{
+		{owner: owner, name: "_parent", typeOf: "Ljava/lang/Object;"},
+		{owner: owner, name: "_handled", typeOf: "I"},
+		{owner: owner, name: "_sequence", typeOf: "J"},
+	}}
+	base := &claseDalvik{nombre: owner, super: "Ljava/lang/Object;"}
+	hijo := &claseDalvik{nombre: child, super: owner}
+	m := maquinaDeStubs()
+	m.prog = &programaDalvik{dex: dex, clases: map[string]*claseDalvik{owner: base, child: hijo}}
+	classLiteral := func(descriptor string) *objetoDalvik {
+		return &objetoDalvik{clase: "Ljava/lang/Class;", campos: map[string]any{
+			"Ljava/lang/Class;.$tipo": descriptor,
+		}}
+	}
+	objetivo := objDe(child)
+
+	referencia, ok, err := m.intentaAtomico(
+		[]string{"Ljava/util/concurrent/atomic/AtomicReferenceFieldUpdater;"}, "newUpdater",
+		"(Ljava/lang/Class;Ljava/lang/Class;Ljava/lang/String;)Ljava/util/concurrent/atomic/AtomicReferenceFieldUpdater;",
+		[]any{classLiteral(owner), classLiteral("Ljava/lang/Object;"), cadenaObjeto("_parent")}, nil)
+	if err != nil || !ok {
+		t.Fatalf("ReferenceFieldUpdater.newUpdater: ok=%v err=%v", ok, err)
+	}
+	refUpdater := esperaObjetoDeStub(t, referencia, "Ljava/util/concurrent/atomic/AtomicReferenceFieldUpdater;")
+	if refUpdater.actualizador.tipo != "Ljava/lang/Object;" || refUpdater.actualizador.clase != owner {
+		t.Fatalf("newUpdater confundió dueña y tipo de campo: %#v", refUpdater.actualizador)
+	}
+	padre := objDe("Ljava/lang/Object;")
+	if valor, ok, err := m.intentaAtomico([]string{refUpdater.clase}, "compareAndSet",
+		"(Ljava/lang/Object;Ljava/lang/Object;Ljava/lang/Object;)Z", []any{objetivo, nil, padre}, refUpdater); err != nil || !ok || valor != true {
+		t.Fatalf("CAS heredado de referencia: valor=%v ok=%v err=%v", valor, ok, err)
+	}
+	if valor, err := m.leeCampo(dex, 0, objetivo, false); err != nil || valor != padre {
+		t.Fatalf("el CAS no escribió el field_id heredado: valor=%v err=%v", valor, err)
+	}
+
+	entero, ok, err := m.intentaAtomico(
+		[]string{"Ljava/util/concurrent/atomic/AtomicIntegerFieldUpdater;"}, "newUpdater",
+		"(Ljava/lang/Class;Ljava/lang/String;)Ljava/util/concurrent/atomic/AtomicIntegerFieldUpdater;",
+		[]any{classLiteral(owner), cadenaObjeto("_handled")}, nil)
+	if err != nil || !ok {
+		t.Fatalf("AtomicIntegerFieldUpdater.newUpdater: ok=%v err=%v", ok, err)
+	}
+	intUpdater := esperaObjetoDeStub(t, entero, "Ljava/util/concurrent/atomic/AtomicIntegerFieldUpdater;")
+	if intUpdater.actualizador.tipo != "I" {
+		t.Fatalf("AtomicIntegerFieldUpdater guardó el tipo %q, se esperaba I", intUpdater.actualizador.tipo)
+	}
+	valor, ok, err := m.intentaAtomico([]string{intUpdater.clase}, "get", "(Ljava/lang/Object;)I", []any{objetivo}, intUpdater)
+	if err != nil || !ok || valor != int32(0) {
+		t.Fatalf("AtomicIntegerFieldUpdater.get inicial: valor=%v ok=%v err=%v", valor, ok, err)
+	}
+	valor, ok, err = m.intentaAtomico([]string{intUpdater.clase}, "getAndIncrement",
+		"(Ljava/lang/Object;)I", []any{objetivo}, intUpdater)
+	if err != nil || !ok || valor != int32(0) {
+		t.Fatalf("getAndIncrement: valor=%v ok=%v err=%v", valor, ok, err)
+	}
+	if valor, err := m.leeCampo(dex, 1, objetivo, false); err != nil || valor != int32(1) {
+		t.Fatalf("AtomicIntegerFieldUpdater no escribió un int: valor=%v err=%v", valor, err)
+	}
+
+	largo, ok, err := m.intentaAtomico(
+		[]string{"Ljava/util/concurrent/atomic/AtomicLongFieldUpdater;"}, "newUpdater",
+		"(Ljava/lang/Class;Ljava/lang/String;)Ljava/util/concurrent/atomic/AtomicLongFieldUpdater;",
+		[]any{classLiteral(owner), cadenaObjeto("_sequence")}, nil)
+	if err != nil || !ok {
+		t.Fatalf("AtomicLongFieldUpdater.newUpdater: ok=%v err=%v", ok, err)
+	}
+	longUpdater := esperaObjetoDeStub(t, largo, "Ljava/util/concurrent/atomic/AtomicLongFieldUpdater;")
+	if longUpdater.actualizador.tipo != "J" {
+		t.Fatalf("AtomicLongFieldUpdater guardó el tipo %q, se esperaba J", longUpdater.actualizador.tipo)
+	}
+	valor, ok, err = m.intentaAtomico([]string{longUpdater.clase}, "addAndGet",
+		"(Ljava/lang/Object;J)J", []any{objetivo, int64(3)}, longUpdater)
+	if err != nil || !ok || valor != int64(3) {
+		t.Fatalf("AtomicLongFieldUpdater.addAndGet: valor=%v ok=%v err=%v", valor, ok, err)
+	}
+	if valor, err := m.leeCampo(dex, 2, objetivo, false); err != nil || valor != int64(3) {
+		t.Fatalf("AtomicLongFieldUpdater no escribió un long: valor=%v err=%v", valor, err)
 	}
 }
 

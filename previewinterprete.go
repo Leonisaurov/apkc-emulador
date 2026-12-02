@@ -6616,6 +6616,11 @@ func (m *maquinaDalvik) valorAtomico(objetivo *objetoDalvik, act *actualizadorAt
 	if v, hay := objetivo.campos[m.claveAtomica(objetivo, act)]; hay {
 		return v
 	}
+	// Los campos primitivos nacen en cero aunque ningún opcode los haya escrito. Una referencia
+	// atómica sin valor inicial, en cambio, sí es null.
+	if act.tipo == "I" || act.tipo == "J" {
+		return valorCero(act.tipo)
+	}
 	return nil
 }
 
@@ -6807,12 +6812,15 @@ func (m *maquinaDalvik) intentaAtomico(candidatos []string, nombre, proto string
 	esUpdater := false
 	esAtomicRef := false
 	esUpdaterLong := false
+	esUpdaterInt := false
 	for _, c := range candidatos {
 		switch {
 		case strings.HasSuffix(c, "Ljava/util/concurrent/atomic/AtomicReferenceFieldUpdater;"):
 			esUpdater = true
 		case strings.HasSuffix(c, "Ljava/util/concurrent/atomic/AtomicLongFieldUpdater;"):
 			esUpdater, esUpdaterLong = true, true
+		case strings.HasSuffix(c, "Ljava/util/concurrent/atomic/AtomicIntegerFieldUpdater;"):
+			esUpdater, esUpdaterInt = true, true
 		case strings.HasSuffix(c, "Ljava/util/concurrent/atomic/AtomicReference;"):
 			esAtomicRef = true
 		}
@@ -6825,21 +6833,29 @@ func (m *maquinaDalvik) intentaAtomico(candidatos []string, nombre, proto string
 	if esUpdater {
 		switch nombre {
 		case "newUpdater":
-			// La variante de referencia recibe (clase, tipo, campo); la de long recibe (clase, campo).
-			campo := ""
+			// ReferenceFieldUpdater recibe (claseDueña, claseDelCampo, campo); los actualizadores
+			// de int/long reciben (claseDueña, campo). La clase del valor no es la dueña: confundirlas
+			// hace que el CAS ignore el field_id correcto en las clases de Job de coroutines.
+			campo, tipo := "", ""
 			claseAct := "Ljava/util/concurrent/atomic/AtomicReferenceFieldUpdater;"
 			if esUpdaterLong && len(vals) >= 2 {
 				campo = textoDe(vals[1])
 				claseAct = "Ljava/util/concurrent/atomic/AtomicLongFieldUpdater;"
+				tipo = "J"
+			} else if esUpdaterInt && len(vals) >= 2 {
+				campo = textoDe(vals[1])
+				claseAct = "Ljava/util/concurrent/atomic/AtomicIntegerFieldUpdater;"
+				tipo = "I"
 			} else if len(vals) >= 3 {
 				campo = textoDe(vals[2])
+				tipo = claseDeLiteral(vals[1])
 			}
 			if campo == "" {
 				m.avisa("newUpdater: el dex no entregó clase y campo legibles; el actualizador no tiene clave")
 			}
 			act := &actualizadorAtomico{
 				clase: claseDeLiteral(vals[0]),
-				tipo:  claseDeLiteral(vals[0]),
+				tipo:  tipo,
 				campo: campo,
 			}
 			return &objetoDalvik{
@@ -6848,7 +6864,8 @@ func (m *maquinaDalvik) intentaAtomico(candidatos []string, nombre, proto string
 				actualizador: act,
 			}, true, nil
 		case "get", "set", "lazySet", "compareAndSet", "weakCompareAndSet", "weakCompareAndSetPlain",
-			"compareAndExchange", "getAndSet":
+			"compareAndExchange", "getAndSet", "getAndIncrement", "getAndDecrement", "incrementAndGet",
+			"decrementAndGet", "getAndAdd", "addAndGet":
 			if obj == nil || obj.actualizador == nil {
 				m.avisa("%s: el receptor no es un actualizador modelado; se devuelve el cero de %s",
 					nombre, retornoDeProto(proto))
@@ -6892,12 +6909,13 @@ func (m *maquinaDalvik) intentaAtomico(candidatos []string, nombre, proto string
 					m.guardaAtomico(objetivo, act, vals[1])
 					return anterior, true, nil
 				}
-			case "getAndIncrement", "getAndDecrement", "incrementAndGet", "decrementAndGet", "getAndAdd":
-				// Contadores atómicos de long que los canales de coroutines usan para sus segmentos.
+			case "getAndIncrement", "getAndDecrement", "incrementAndGet", "decrementAndGet",
+				"getAndAdd", "addAndGet":
+				// Contadores atómicos int/long de coroutines. Conserva el ancho del campo y el
+				// contrato de retorno de las formas `getAnd*` y `*AndGet`.
 				if len(vals) >= 1 {
 					objetivo, _ := vals[0].(*objetoDalvik)
 					anterior := m.valorAtomico(objetivo, act)
-					_delta, _ := aInt64(anterior)
 					delta := int64(1)
 					if strings.Contains(nombre, "Decrement") {
 						delta = -1
@@ -6907,10 +6925,20 @@ func (m *maquinaDalvik) intentaAtomico(candidatos []string, nombre, proto string
 							delta = d
 						}
 					}
-					nuevo := _delta + delta
+					if act.tipo == "I" {
+						previo, _ := aInt32(anterior)
+						nuevo := previo + int32(delta)
+						m.guardaAtomico(objetivo, act, nuevo)
+						if strings.HasPrefix(nombre, "getAnd") {
+							return previo, true, nil
+						}
+						return nuevo, true, nil
+					}
+					previo, _ := aInt64(anterior)
+					nuevo := previo + delta
 					m.guardaAtomico(objetivo, act, nuevo)
 					if strings.HasPrefix(nombre, "getAnd") {
-						return _delta, true, nil
+						return previo, true, nil
 					}
 					return nuevo, true, nil
 				}
