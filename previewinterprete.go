@@ -700,7 +700,7 @@ func cargaPrograma(dxs ...*dexFile) (*programaDalvik, error) {
 					continue
 				}
 				clave := claveCampo(d.fields[f.fieldIdx])
-				valor := valorCodificado(f.valueType, f.value)
+				valor := valorCodificado(f.valueType, f.value, f.valueWidth)
 				cl.estaticos[clave] = valor
 				cl.estaticosIniciales[clave] = valor
 			}
@@ -720,26 +720,37 @@ func descDeProto(p dexProto) string {
 func claveCampo(f dexField) string { return f.owner + "." + f.name }
 
 // valorCodificado traduce el encoded_value de un estático a un valor de la máquina.
-func valorCodificado(vf byte, v uint64) any {
+func valorCodificado(vf byte, v uint64, ancho byte) any {
 	switch vf & 0x1f {
 	case valueInt:
-		return int32(v)
+		return int32(valorConSigno(v, ancho))
 	case valueLong:
-		return int64(v)
+		return valorConSigno(v, ancho)
 	case valueFloat:
 		return math.Float32frombits(uint32(v))
 	case valueDouble:
 		return math.Float64frombits(v)
 	case valueShort:
-		return int32(int16(v))
+		return int32(valorConSigno(v, ancho))
 	case valueChar:
 		return int32(uint16(v))
 	case valueByte:
-		return int32(int8(v))
+		return int32(valorConSigno(v, ancho))
 	case valueBool:
 		return v != 0
 	}
 	return nil
+}
+
+// encoded_value almacena enteros con el menor número de bytes posible. El tamaño forma parte
+// del dato: 0x9c como VALUE_INT de un byte es -100, no 156. Mantener el ancho hasta aquí evita
+// confundir el payload sin signo con el valor Java ya extendido.
+func valorConSigno(v uint64, ancho byte) int64 {
+	if ancho == 0 || ancho >= 8 {
+		return int64(v)
+	}
+	bits := uint(ancho) * 8
+	return int64(v<<(64-bits)) >> (64 - bits)
 }
 
 // valorCero es el cero del tipo de un campo o de un retorno: así una lectura de algo que nadie
@@ -961,6 +972,11 @@ type maquinaDalvik struct {
 	// inflado (un `findViewById` dentro del `onClick`, por ejemplo): el framework no devuelve una
 	// vista vacía, devuelve la que ya trae su texto
 	textosDeLayout map[uint32]string
+	// attributeSetsDeLayout conserva los atributos tipados del AXML para la vista inflada. Los
+	// constructores de vistas propias y Context.obtainStyledAttributes consultan este objeto en
+	// vez de recibir un AttributeSet nulo cuando el layout sí lo declara.
+	attributeSetsDeLayout map[uint32]*objetoDalvik
+	attributeSetsPorClase map[string]*objetoDalvik
 	// lo que el layout dice de cada vista con id: su tipo (para rechazar por nombre una orden que no
 	// le corresponde), su `android:checked` y los RadioButton de cada RadioGroup
 	tiposVista map[uint32]string
@@ -2339,6 +2355,9 @@ func (m *maquinaDalvik) vista(id uint32) *objetoDalvik {
 	v := &objetoDalvik{clase: "Landroid/view/View;", campos: map[string]any{}, id: id,
 		texto: m.textosDeLayout[id], marcado: m.marcas[id], marcadoPuesto: m.marcasConocidas[id],
 		pista: m.pistas[id]}
+	if attrs := m.attributeSetsDeLayout[id]; attrs != nil {
+		v.campos["vista.attributeSet"] = attrs
+	}
 	m.siembraVisibilidad(v)
 	if m.vistas == nil {
 		m.vistas = map[uint32]*objetoDalvik{}
@@ -6200,6 +6219,16 @@ func (m *maquinaDalvik) leeCampo(d *dexFile, idx uint32, receptor any, estatico 
 	if v, ok := obj.campos[claveCampo(f)]; ok {
 		return v, nil
 	}
+	// ContentFrameLayout.h es su Rect de padding. La vista previa puede recibir este contenedor
+	// desde la inflación de AppCompat sin ejecutar el constructor Java de la vista; en Android el
+	// constructor lo crea siempre antes de que se aplique el padding.
+	if f.owner == "Landroidx/appcompat/widget/ContentFrameLayout;" && f.name == "h" &&
+		f.typeOf == "Landroid/graphics/Rect;" {
+		rect := &objetoDalvik{clase: f.typeOf, campos: map[string]any{}}
+		obj.campos[claveCampo(f)] = rect
+		m.avisa("aproximación: ContentFrameLayout recibió su Rect de padding vacío de la construcción del framework")
+		return rect, nil
+	}
 	// Un arranque en frío no trae estado guardado, pero AndroidX llama a `performRestore(null)`
 	// antes de dejar consumir el registry: eso pone `isRestored` a verdadero con un Bundle vacío.
 	// La vista previa no ejecuta `performRestore`, así que sin sembrar este campo el primer
@@ -7931,14 +7960,16 @@ func valorDeRecursosSinteticos(obj *objetoDalvik, id any) (valor, bool) {
 }
 
 // temaSintetico construye el Resources$Theme que devuelve `Activity.getTheme`: no nulo, enlazado a
-// la actividad y a la tabla del APK. El id de tema se toma del que la app puso con `setTheme`; si el
-// tema lo fija el manifiesto —como en Godot— el intérprete no lo recibe y se deja en cero: la
-// resolución busca entonces entre los estilos reales de la tabla y lo dice en su aviso. No se
-// construye ningún tema ni atributo nuevo.
+// la actividad y a la tabla del APK. El id se toma primero de setTheme y, si la app lo declaró en
+// el manifiesto, del estilo que seleccionó el cargador de recursos. No se construye ningún tema ni
+// atributo nuevo.
 func (m *maquinaDalvik) temaSintetico(act *objetoDalvik) *objetoDalvik {
 	var id int32
 	if act != nil {
 		id, _ = aInt32(act.campos["tema.id"])
+	}
+	if id == 0 && m.tabla != nil {
+		id = int32(m.tabla.temaManifiesto)
 	}
 	return &objetoDalvik{clase: "Landroid/content/res/Resources$Theme;", campos: map[string]any{
 		"tema.sintetico": true,
@@ -7997,6 +8028,162 @@ func valorDeAtributoTema(obj *objetoDalvik, id uint32) (valor, uint32, bool) {
 		}
 	}
 	return valor{}, 0, false
+}
+
+// valorDeTypedArray resuelve un atributo en las fuentes de estilo que la llamada a
+// obtainStyledAttributes seleccionó, en orden de precedencia, y luego en el tema base.
+func valorDeTypedArray(array *objetoDalvik, id uint32) (valor, uint32, bool) {
+	if array == nil {
+		return valor{}, 0, false
+	}
+	tema, _ := array.campos["typedArray.tema"].(*objetoDalvik)
+	attributeSet, _ := array.campos["typedArray.attributeSet"].(*objetoDalvik)
+	if attributeSet != nil {
+		if directos, _ := attributeSet.campos["attributeSet.valores"].(map[uint32]valor); directos != nil {
+			if v, ok := directos[id]; ok {
+				return v, 0, true
+			}
+		}
+	}
+	tabla := tablaDeTemaSintetico(tema)
+	if tabla != nil {
+		ctx := &contextoVista{tabla: tabla}
+		estilos, _ := array.campos["typedArray.estilos"].([]uint32)
+		for _, estilo := range estilos {
+			if v, ok := ctx.valoresDeEstilo(estilo, 0)[id]; ok {
+				return v, estilo, true
+			}
+		}
+	}
+	return valorDeAtributoTema(tema, id)
+}
+
+func atributoDeAttributeSet(set *objetoDalvik, namespace, nombre string) (atributoLeido, bool) {
+	atributo, _, ok := atributoDeAttributeSetConIndice(set, namespace, nombre)
+	return atributo, ok
+}
+
+func atributoDeAttributeSetConIndice(set *objetoDalvik, namespace, nombre string) (atributoLeido, int32, bool) {
+	if set == nil {
+		return atributoLeido{}, 0, false
+	}
+	atributos, _ := set.campos["attributeSet.atributos"].([]atributoLeido)
+	for indice, atributo := range atributos {
+		if atributo.ns == namespace && atributo.nombre == nombre {
+			return atributo, int32(indice), true
+		}
+	}
+	return atributoLeido{}, 0, false
+}
+
+func atributoDeAttributeSetPorIndice(set *objetoDalvik, indice int32) (atributoLeido, bool) {
+	if set == nil || indice < 0 {
+		return atributoLeido{}, false
+	}
+	atributos, _ := set.campos["attributeSet.atributos"].([]atributoLeido)
+	if int64(indice) >= int64(len(atributos)) {
+		return atributoLeido{}, false
+	}
+	return atributos[indice], true
+}
+
+func enteroDeAtributoXML(atributo atributoLeido) (int32, bool) {
+	if atributo.valor.tipo >= tipoEnteroDec && atributo.valor.tipo <= 0x1f {
+		return int32(atributo.valor.datos), true
+	}
+	return 0, false
+}
+
+func booleanoDeAtributoXML(atributo atributoLeido) (bool, bool) {
+	if atributo.valor.tipo >= tipoEnteroDec && atributo.valor.tipo <= 0x1f {
+		return atributo.valor.datos != 0, true
+	}
+	return false, false
+}
+
+func flotante32AStringJava(v float32) string {
+	if math.IsNaN(float64(v)) {
+		return "NaN"
+	}
+	if math.IsInf(float64(v), 1) {
+		return "Infinity"
+	}
+	if math.IsInf(float64(v), -1) {
+		return "-Infinity"
+	}
+	abs := math.Abs(float64(v))
+	formato := byte('f')
+	if v != 0 && (abs < 1e-3 || abs >= 1e7) {
+		formato = 'e'
+	}
+	texto := strconv.FormatFloat(float64(v), formato, -1, 32)
+	if formato == 'e' {
+		partes := strings.SplitN(texto, "e", 2)
+		if len(partes) != 2 {
+			return texto
+		}
+		if !strings.Contains(partes[0], ".") {
+			partes[0] += ".0"
+		}
+		exponente, err := strconv.Atoi(partes[1])
+		if err != nil {
+			return texto
+		}
+		return partes[0] + "E" + strconv.Itoa(exponente)
+	}
+	if !strings.Contains(texto, ".") {
+		texto += ".0"
+	}
+	return texto
+}
+
+func flotanteComplejoAXML(datos uint32) float32 {
+	radix := (datos >> 4) & 0x3
+	multiplicador := [...]float32{1.0 / 256, 1.0 / (1 << 15), 1.0 / (1 << 23), 1.0 / (1 << 31)}[radix]
+	return float32(int32(datos&0xffffff00)) * multiplicador
+}
+
+func textoDeAtributoXML(atributo atributoLeido) (string, bool) {
+	if atributo.hayRaw {
+		return atributo.raw, true
+	}
+	switch atributo.valor.tipo {
+	case tipoReferencia:
+		return "@" + strconv.FormatInt(int64(int32(atributo.valor.datos)), 10), true
+	case tipoAtributo:
+		return "?" + strconv.FormatInt(int64(int32(atributo.valor.datos)), 10), true
+	case tipoFlotante:
+		return flotante32AStringJava(math.Float32frombits(atributo.valor.datos)), true
+	case tipoDimension:
+		unidad := [...]string{"px", "dip", "sp", "pt", "in", "mm"}
+		indice := atributo.valor.datos & 0xf
+		if indice >= uint32(len(unidad)) {
+			return "", false
+		}
+		return flotante32AStringJava(flotanteComplejoAXML(atributo.valor.datos)) + unidad[indice], true
+	case tipoFraccion:
+		unidad := atributo.valor.datos & 0xf
+		if unidad > 1 {
+			return "", false
+		}
+		sufijo := "%"
+		if unidad == 1 {
+			sufijo = "%p"
+		}
+		return flotante32AStringJava(flotanteComplejoAXML(atributo.valor.datos)*100) + sufijo, true
+	case tipoEnteroDec:
+		return strconv.FormatInt(int64(int32(atributo.valor.datos)), 10), true
+	case tipoEnteroHex:
+		return "0x" + strconv.FormatUint(uint64(atributo.valor.datos), 16), true
+	case tipoBooleano:
+		if atributo.valor.datos != 0 {
+			return "true", true
+		}
+		return "false", true
+	case 0x1c, 0x1d, 0x1e, 0x1f:
+		return "#" + strconv.FormatUint(uint64(atributo.valor.datos), 16), true
+	}
+	return "", false
 }
 
 // escribeTypedValueDeTema llena los campos que el dex lee después de `resolveAttribute`: data,
@@ -10082,6 +10269,71 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			"Landroid/widget/CompoundButton;", "Landroid/widget/CheckedTextView;")
 	}
 	obj, _ := receptor.(*objetoDalvik)
+	// Rect is the value object AndroidX uses for decor and content padding. The preview stores its
+	// four coordinates in the same field names the DEX reads later, so set/measure calls share state.
+	if obj != nil && (es("Landroid/graphics/Rect;") ||
+		strings.HasSuffix(obj.clase, "Landroid/graphics/Rect;")) {
+		if obj.campos == nil {
+			obj.campos = map[string]any{}
+		}
+		lee := func(nombre string) int32 {
+			n, _ := aInt32(obj.campos["Landroid/graphics/Rect;."+nombre])
+			return n
+		}
+		escribe := func(nombre string, n int32) {
+			obj.campos["Landroid/graphics/Rect;."+nombre] = n
+		}
+		switch nombre {
+		case "set":
+			switch {
+			case proto == "(IIII)V" && len(vals) == 4:
+				for i, campo := range []string{"left", "top", "right", "bottom"} {
+					n, err := aInt32(vals[i])
+					if err != nil {
+						return nil, true, err
+					}
+					escribe(campo, n)
+				}
+				return nil, true, nil
+			case proto == "(Landroid/graphics/Rect;)V" && len(vals) == 1:
+				otro, _ := vals[0].(*objetoDalvik)
+				if otro == nil {
+					return nil, true, nuevaExcepcion("Ljava/lang/NullPointerException;", "Rect.set called with null")
+				}
+				for _, campo := range []string{"left", "top", "right", "bottom"} {
+					n, _ := aInt32(otro.campos["Landroid/graphics/Rect;."+campo])
+					escribe(campo, n)
+				}
+				return nil, true, nil
+			}
+		case "setEmpty":
+			if len(vals) == 0 {
+				for _, campo := range []string{"left", "top", "right", "bottom"} {
+					escribe(campo, 0)
+				}
+				return nil, true, nil
+			}
+		case "getWidth":
+			if len(vals) == 0 {
+				return lee("right") - lee("left"), true, nil
+			}
+		case "getHeight":
+			if len(vals) == 0 {
+				return lee("bottom") - lee("top"), true, nil
+			}
+		case "isEmpty":
+			if len(vals) == 0 {
+				return boolAInt(lee("left") >= lee("right") || lee("top") >= lee("bottom")), true, nil
+			}
+		case "contains":
+			if proto == "(II)Z" && len(vals) == 2 {
+				x, _ := aInt32(vals[0])
+				y, _ := aInt32(vals[1])
+				return boolAInt(x >= lee("left") && x < lee("right") &&
+					y >= lee("top") && y < lee("bottom")), true, nil
+			}
+		}
+	}
 	// esPortadorDeParametros añade el ViewPager de AndroidX: `findViewById` entrega una View
 	// genérica y el `check-cast` posterior la especializa, así que esa clase no está en esVista.
 	esPortadorDeParametros := func() bool {
@@ -10297,6 +10549,121 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 	}
 
 	switch nombre {
+	case "getAttributeBooleanValue":
+		if es("Landroid/util/AttributeSet;") && proto == "(IZ)Z" && len(vals) == 2 {
+			indice, err := aInt32(vals[0])
+			if err != nil {
+				return nil, true, err
+			}
+			if atributo, ok := atributoDeAttributeSetPorIndice(obj, indice); ok {
+				if valor, legible := booleanoDeAtributoXML(atributo); legible {
+					return boolAInt(valor), true, nil
+				}
+			}
+			return boolAInt(boolDe(vals[1])), true, nil
+		}
+		if es("Landroid/util/AttributeSet;") && proto == "(Ljava/lang/String;Ljava/lang/String;Z)Z" && len(vals) == 3 {
+			namespace := ""
+			if vals[0] != nil {
+				namespace = textoDe(vals[0])
+			}
+			if atributo, ok := atributoDeAttributeSet(obj, namespace, textoDe(vals[1])); ok {
+				if valor, legible := booleanoDeAtributoXML(atributo); legible {
+					return boolAInt(valor), true, nil
+				}
+			}
+			return boolAInt(boolDe(vals[2])), true, nil
+		}
+	case "getAttributeIntValue":
+		if es("Landroid/util/AttributeSet;") && proto == "(II)I" && len(vals) == 2 {
+			indice, err := aInt32(vals[0])
+			if err != nil {
+				return nil, true, err
+			}
+			if atributo, ok := atributoDeAttributeSetPorIndice(obj, indice); ok {
+				if valor, legible := enteroDeAtributoXML(atributo); legible {
+					return valor, true, nil
+				}
+			}
+			porDefecto, err := aInt32(vals[1])
+			return porDefecto, true, err
+		}
+		if es("Landroid/util/AttributeSet;") && proto == "(Ljava/lang/String;Ljava/lang/String;I)I" && len(vals) == 3 {
+			namespace := ""
+			if vals[0] != nil {
+				namespace = textoDe(vals[0])
+			}
+			if atributo, ok := atributoDeAttributeSet(obj, namespace, textoDe(vals[1])); ok {
+				if valor, legible := enteroDeAtributoXML(atributo); legible {
+					return valor, true, nil
+				}
+			}
+			porDefecto, err := aInt32(vals[2])
+			return porDefecto, true, err
+		}
+	case "getAttributeResourceValue":
+		if es("Landroid/util/AttributeSet;") && proto == "(II)I" && len(vals) == 2 {
+			indice, err := aInt32(vals[0])
+			if err != nil {
+				return nil, true, err
+			}
+			if atributo, ok := atributoDeAttributeSetPorIndice(obj, indice); ok && atributo.valor.tipo == tipoReferencia {
+				return int32(atributo.valor.datos), true, nil
+			}
+			porDefecto, err := aInt32(vals[1])
+			return porDefecto, true, err
+		}
+		if es("Landroid/util/AttributeSet;") && proto == "(Ljava/lang/String;Ljava/lang/String;I)I" && len(vals) == 3 {
+			namespace := ""
+			if vals[0] != nil {
+				namespace = textoDe(vals[0])
+			}
+			if atributo, ok := atributoDeAttributeSet(obj, namespace, textoDe(vals[1])); ok && atributo.valor.tipo == tipoReferencia {
+				return int32(atributo.valor.datos), true, nil
+			}
+			porDefecto, err := aInt32(vals[2])
+			return porDefecto, true, err
+		}
+	case "getAttributeValue":
+		if es("Landroid/util/AttributeSet;") && proto == "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;" && len(vals) == 2 {
+			namespace := ""
+			if vals[0] != nil {
+				namespace = textoDe(vals[0])
+			}
+			if atributo, indice, ok := atributoDeAttributeSetConIndice(obj, namespace, textoDe(vals[1])); ok {
+				if !atributo.hayRaw && atributo.valor.tipo == 0 {
+					return nil, true, nuevaExcepcion("Ljava/lang/IndexOutOfBoundsException;", "%d", indice)
+				}
+				if texto, legible := textoDeAtributoXML(atributo); legible {
+					return cadenaObjeto(texto), true, nil
+				}
+			}
+			return nil, true, nil
+		}
+		if es("Landroid/util/AttributeSet;") && proto == "(I)Ljava/lang/String;" && len(vals) == 1 {
+			indice, err := aInt32(vals[0])
+			if err != nil {
+				return nil, true, err
+			}
+			atributo, ok := atributoDeAttributeSetPorIndice(obj, indice)
+			if !ok {
+				return nil, true, nuevaExcepcion("Ljava/lang/IndexOutOfBoundsException;", "%d", indice)
+			}
+			if !atributo.hayRaw && atributo.valor.tipo == 0 {
+				return nil, true, nuevaExcepcion("Ljava/lang/IndexOutOfBoundsException;", "%d", indice)
+			}
+			if texto, legible := textoDeAtributoXML(atributo); legible {
+				return cadenaObjeto(texto), true, nil
+			}
+			return nil, true, nil
+		}
+	case "getStyleAttribute":
+		if es("Landroid/util/AttributeSet;") && proto == "()I" && len(vals) == 0 {
+			if id, err := aInt32(obj.campos["attributeSet.style"]); err == nil {
+				return id, true, nil
+			}
+			return int32(0), true, nil
+		}
 	case "floatToRawIntBits", "floatToIntBits":
 		if len(vals) == 1 && es("Ljava/lang/Float;") && proto == "(F)I" {
 			v, err := aFloat32(vals[0])
@@ -10743,6 +11110,27 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			dest, _ := vals[1].(*objetoDalvik)
 			return m.resolveAttributeDeTema(obj, vals[0], dest, boolDe(vals[2]))
 		}
+	case "hasValue":
+		// AppCompat comprueba que su tema esté configurado mediante TypedArray.hasValue. El array
+		// conserva los attr IDs del dex y el tema sintético consulta resources.arsc, de modo que la
+		// respuesta depende de los estilos del APK y no de una constante inventada.
+		if len(vals) == 1 && obj != nil && obj.campos["typedArray.sintetico"] == true {
+			indice, err := aInt32(vals[0])
+			attrs, _ := obj.campos["typedArray.attrs"].(*arregloDalvik)
+			if err != nil || indice < 0 || attrs == nil || int(indice) >= len(attrs.datos) {
+				return int32(0), true, nil
+			}
+			id, err := aInt32(attrs.datos[indice])
+			if err != nil {
+				return int32(0), true, nil
+			}
+			_, _, encontrado := valorDeTypedArray(obj, uint32(id))
+			return boolAInt(encontrado), true, nil
+		}
+	case "recycle":
+		if len(vals) == 0 && obj != nil && obj.campos["typedArray.sintetico"] == true {
+			return nil, true, nil
+		}
 	case "getSystem":
 		// los Resources del sistema: el intérprete no tiene gestor de recursos, pero la app
 		// necesita un objeto sobre el que pedir las métricas de la pantalla del modelo.
@@ -10772,14 +11160,70 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			return objetoInerte("Landroid/content/pm/ActivityInfo;", "pm.activityInfo"), true, nil
 		}
 	case "obtainStyledAttributes":
-		// `TintTypedArray.obtainStyledAttributes` (classes.dis, 1bf7ec) toma el TypedArray que
-		// devuelve este método del Context y lo guarda como `mWrapped`. El cero del framework
-		// llegaba nulo al `hasValue` de `getDrawableIfKnown`, dentro de `attachToWindow`. La vista
-		// previa no aplica estilos: se entrega un TypedArray inerte, sin valores, para que la
-		// consulta devuelva false y el dex siga. Las firmas son las tres que declara el dex.
-		if obj != nil && esContexto() &&
+		// Context.obtainStyledAttributes entrega los attrs solicitados y los vincula al tema del
+		// contexto. TypedArray.hasValue consulta después el estilo real del APK; la vista previa no
+		// fabrica colores o valores de sistema.
+		if obj != nil && (esContexto() || es("Landroid/content/res/Resources$Theme;")) &&
 			(strings.HasSuffix(proto, ")Landroid/content/res/TypedArray;")) {
-			return objetoInerte("Landroid/content/res/TypedArray;", "contexto.typedArray"), true, nil
+			var attrs *arregloDalvik
+			indiceAttrs := -1
+			for indice, valor := range vals {
+				if candidato, ok := valor.(*arregloDalvik); ok && candidato.tipo == "[I" {
+					attrs = candidato
+					indiceAttrs = indice
+					break
+				}
+			}
+			tema := m.temaSintetico(obj)
+			if es("Landroid/content/res/Resources$Theme;") {
+				tema = obj
+			}
+			var attributeSet *objetoDalvik
+			if indiceAttrs == 1 && len(vals) > 0 {
+				attributeSet, _ = vals[0].(*objetoDalvik)
+				if attributeSet != nil && !strings.HasSuffix(attributeSet.clase, "Landroid/util/AttributeSet;") {
+					attributeSet = nil
+				}
+			}
+			var estilos []uint32
+			agregaEstilo := func(id int32) {
+				if id > 0 {
+					estilos = append(estilos, uint32(id))
+				}
+			}
+			// obtainStyledAttributes(styleRes, attrs): el estilo explícito tiene precedencia
+			// sobre defStyleAttr/defStyleRes y sobre el tema base.
+			if indiceAttrs == 1 && len(vals) > 0 && strings.HasPrefix(proto, "(I[I)") {
+				if id, err := aInt32(vals[0]); err == nil {
+					agregaEstilo(id)
+				}
+			}
+			// El style declarado en el propio nodo XML precede a los defaults de la vista.
+			if attributeSet != nil {
+				if id, err := aInt32(attributeSet.campos["attributeSet.style"]); err == nil {
+					agregaEstilo(id)
+				}
+			}
+			// obtainStyledAttributes(set, attrs, defStyleAttr, defStyleRes): se resuelve el
+			// atributo de estilo contra el tema primero; el recurso por defecto queda después.
+			if indiceAttrs == 1 && len(vals) >= 4 &&
+				strings.HasPrefix(proto, "(Landroid/util/AttributeSet;[III)") {
+				if attr, err := aInt32(vals[2]); err == nil && attr > 0 {
+					if estilo, _, ok := valorDeAtributoTema(tema, uint32(attr)); ok && estilo.tipo == tipoReferencia {
+						agregaEstilo(int32(estilo.datos))
+					}
+				}
+				if id, err := aInt32(vals[3]); err == nil {
+					agregaEstilo(id)
+				}
+			}
+			return &objetoDalvik{clase: "Landroid/content/res/TypedArray;", campos: map[string]any{
+				"typedArray.sintetico":    true,
+				"typedArray.attrs":        attrs,
+				"typedArray.tema":         tema,
+				"typedArray.estilos":      estilos,
+				"typedArray.attributeSet": attributeSet,
+			}}, true, nil
 		}
 	case "getWindow":
 		// AppCompat observa la ventana de la actividad en `ensureWindow`; sin objeto llegaba a
@@ -11496,6 +11940,34 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 				"preferencias.mapa": datos}}, true, nil
 		}
 	case "getInt", "getLong", "getBoolean":
+		if nombre == "getBoolean" && len(vals) == 2 && obj != nil && obj.campos["typedArray.sintetico"] == true {
+			porDefecto := boolAInt(boolDe(vals[1]))
+			indice, err := aInt32(vals[0])
+			attrs, _ := obj.campos["typedArray.attrs"].(*arregloDalvik)
+			tema, _ := obj.campos["typedArray.tema"].(*objetoDalvik)
+			if err != nil || indice < 0 || attrs == nil || int(indice) >= len(attrs.datos) {
+				return porDefecto, true, nil
+			}
+			id, err := aInt32(attrs.datos[indice])
+			if err != nil {
+				return porDefecto, true, nil
+			}
+			v, _, encontrado := valorDeTypedArray(obj, uint32(id))
+			tabla := tablaDeTemaSintetico(tema)
+			if !encontrado || tabla == nil {
+				return porDefecto, true, nil
+			}
+			_, datos, tipo, resuelto := resuelveValorDeTema(tabla, v, true, 0)
+			if !resuelto {
+				return porDefecto, true, nil
+			}
+			switch byte(tipo) {
+			case tipoBooleano, tipoEnteroDec, tipoEnteroHex:
+				return boolAInt(datos != 0), true, nil
+			default:
+				return porDefecto, true, nil
+			}
+		}
 		if len(vals) >= 1 && len(vals) <= 2 && obj != nil && es("Landroid/os/Bundle;") {
 			valor, existe := obj.bundle[textoDe(vals[0])]
 			if !existe && len(vals) == 2 {
@@ -11859,6 +12331,22 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 	case "getLayoutInflater":
 		if len(vals) == 0 && obj != nil && obj == m.actividad {
 			return &objetoDalvik{clase: "Landroid/view/LayoutInflater;", campos: map[string]any{}}, true, nil
+		}
+	case "getFactory":
+		if len(vals) == 0 && obj != nil && es("Landroid/view/LayoutInflater;") {
+			if factory2 := obj.campos["layoutInflater.mFactory2"]; factory2 != nil {
+				return factory2, true, nil
+			}
+			return obj.campos["layoutInflater.factory"], true, nil
+		}
+	case "setFactory2":
+		if len(vals) == 1 && obj != nil && es("Landroid/view/LayoutInflater;") &&
+			proto == "(Landroid/view/LayoutInflater$Factory2;)V" {
+			if obj.campos == nil {
+				obj.campos = map[string]any{}
+			}
+			obj.campos["layoutInflater.mFactory2"] = vals[0]
+			return nil, true, nil
 		}
 	case "inflate":
 		// `inflate(layout, padre, attach)`: la fila nace con el layout que pide y un mapa de vistas
@@ -13052,6 +13540,40 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 					return &arregloDalvik{tipo: "[Ljava/lang/reflect/Method;", datos: []any{}}, true, nil
 				}
 			}
+		}
+	case "getDeclaredField":
+		// AppCompat busca el campo privado mFactory2 de LayoutInflater en Android anterior a 21 y
+		// lo escribe para conservar su Factory2. Este único campo se representa en el mismo objeto
+		// LayoutInflater del modelo; no se inventa reflexión para clases o campos ajenos.
+		if len(vals) == 1 && obj != nil && es("Ljava/lang/Class;") &&
+			proto == "(Ljava/lang/String;)Ljava/lang/reflect/Field;" &&
+			claseDeLiteral(obj) == "Landroid/view/LayoutInflater;" && textoDe(vals[0]) == "mFactory2" {
+			return &objetoDalvik{clase: "Ljava/lang/reflect/Field;", campos: map[string]any{
+				"reflection.field.owner": "Landroid/view/LayoutInflater;",
+				"reflection.field.name":  "mFactory2",
+			}}, true, nil
+		}
+	case "setAccessible":
+		if len(vals) == 1 && obj != nil && es("Ljava/lang/reflect/Field;") &&
+			proto == "(Z)V" && obj.campos["reflection.field.owner"] == "Landroid/view/LayoutInflater;" &&
+			obj.campos["reflection.field.name"] == "mFactory2" {
+			return nil, true, nil
+		}
+	case "set":
+		if len(vals) == 2 && obj != nil && es("Ljava/lang/reflect/Field;") &&
+			proto == "(Ljava/lang/Object;Ljava/lang/Object;)V" &&
+			obj.campos["reflection.field.owner"] == "Landroid/view/LayoutInflater;" &&
+			obj.campos["reflection.field.name"] == "mFactory2" {
+			inflater, ok := vals[0].(*objetoDalvik)
+			if !ok || inflater == nil || !strings.HasSuffix(inflater.clase, "Landroid/view/LayoutInflater;") {
+				return nil, true, nuevaExcepcion("Ljava/lang/IllegalArgumentException;",
+					"Field mFactory2 requires a LayoutInflater receiver")
+			}
+			if inflater.campos == nil {
+				inflater.campos = map[string]any{}
+			}
+			inflater.campos["layoutInflater.mFactory2"] = vals[1]
+			return nil, true, nil
 		}
 	case "getAnnotation", "getDeclaredAnnotation", "isAnnotationPresent":
 		// La reflexión de Class sobre una anotación de clase runtime se resuelve desde el

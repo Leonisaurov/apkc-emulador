@@ -72,6 +72,7 @@ const (
 	// tipos de Res_value que la colocación necesita y que axmlwriter.go no nombra
 	tipoFlotante  byte = 0x04
 	tipoDimension byte = 0x05
+	tipoFraccion  byte = 0x06
 	// TYPE_INT_COLOR_ARGB8: un `#aarrggbb` del layout o de un `@color/x` de la tabla
 	tipoColor byte = 0x1c
 	// TYPE_INT_COLOR_RGB8: lo que aapt2 escribe para un `#rrggbb` de res/values/colors.xml
@@ -673,6 +674,9 @@ type elementoLeido struct {
 type atributoLeido struct {
 	ns     string
 	nombre string
+	id     uint32
+	raw    string
+	hayRaw bool
 	valor  valor
 }
 
@@ -1655,8 +1659,11 @@ func modeloVistaDeAPKConOpciones(datos []byte, o opcionesPreview) (*modeloVista,
 		modelo.Actividad = nombreActividad
 	}
 	etiquetaApp := etiquetaDeLaApp(arbolManifiesto, ctxManifiesto)
-	coloresTema := ctxManifiesto.coloresDelTema(
-		temaDelManifiesto(arbolManifiesto, nombreActividad, modelo.Paquete, ctxManifiesto))
+	temaManifiesto := temaDelManifiesto(arbolManifiesto, nombreActividad, modelo.Paquete, ctxManifiesto)
+	if tabla != nil {
+		tabla.temaManifiesto = temaManifiesto
+	}
+	coloresTema := ctxManifiesto.coloresDelTema(temaManifiesto)
 	// La portada se decide en un solo sitio, compartido con la sesión viva. Aquí todavía no hay
 	// ejecución: esto fija el icono y deja cubierto el arranque sin dex; tras ejecutar se vuelve a
 	// llamar con el resultado para que la composición pueda tomar la pantalla.
@@ -1824,6 +1831,12 @@ func preparaVistasDelLayout(m *maquinaDalvik, zr *zip.Reader, tabla *tablaRecurs
 		return
 	}
 	textos := map[uint32]string{}
+	if m.attributeSetsDeLayout == nil {
+		m.attributeSetsDeLayout = map[uint32]*objetoDalvik{}
+	}
+	if m.attributeSetsPorClase == nil {
+		m.attributeSetsPorClase = map[string]*objetoDalvik{}
+	}
 	if m.visibilidadesDeLayout == nil {
 		m.visibilidadesDeLayout = map[uint32]int{}
 	}
@@ -1835,6 +1848,44 @@ func preparaVistasDelLayout(m *maquinaDalvik, zr *zip.Reader, tabla *tablaRecurs
 			recorre(h)
 		}
 		id, conID := e.atributo(uriDeRecursos, "id")
+		valores := map[uint32]valor{}
+		for _, attr := range e.attrs {
+			if attr.id != 0 {
+				valores[attr.id] = attr.valor
+			}
+		}
+		camposAttributeSet := map[string]any{
+			"attributeSet.valores":   valores,
+			"attributeSet.atributos": append([]atributoLeido(nil), e.attrs...),
+		}
+		if estilo, hay := e.atributo("", "style"); hay && estilo.tipo == tipoReferencia {
+			camposAttributeSet["attributeSet.style"] = int32(estilo.datos)
+		}
+		var vistaID uint32
+		if conID {
+			vistaID = id.datos
+		}
+		attributeSet := &objetoDalvik{clase: "Landroid/util/AttributeSet;", campos: camposAttributeSet, id: vistaID}
+		if conID && id.datos != 0 {
+			m.attributeSetsDeLayout[id.datos] = attributeSet
+		}
+		nombreClase := e.nombre
+		if nombreClase == "view" {
+			if clase, hay := e.atributo("", "class"); hay {
+				nombreClase = ctx.texto(clase)
+			}
+		}
+		if strings.Contains(nombreClase, ".") {
+			paquete := ""
+			if tabla != nil {
+				paquete = tabla.nombrePaquete
+			}
+			descriptor := descriptorDeActividad(paquete, nombreClase)
+			anterior := m.attributeSetsPorClase[descriptor]
+			if anterior == nil || anterior.id == 0 || vistaID != 0 && vistaID < anterior.id {
+				m.attributeSetsPorClase[descriptor] = attributeSet
+			}
+		}
 		if conID && id.datos != 0 {
 			// el texto se resuelve igual que en el modelo: un literal del pool del AXML o una
 			// referencia a `@string/x` de la tabla
@@ -2678,9 +2729,19 @@ func rutaDelLayout(tabla *tablaRecursos, zr *zip.Reader, nombres []string) (stri
 // se sigue `targetActivity`) y por último MAIN+LEANBACK_LAUNCHER. Un alias `enabled=false` nunca
 // cuenta, y sin ningún filtro se devuelve la primera actividad, como un `am start` sin nombre.
 func actividadLanzadora(arbol *elementoLeido, ctx *contextoVista) (*elementoLeido, bool) {
+	actividad, _, ok := componenteLanzadora(arbol, ctx)
+	return actividad, ok
+}
+
+// componenteLanzadora conserva tanto la actividad ejecutada como el componente del filtro que la
+// eligió. Un activity-alias puede sustituir atributos de la actividad objetivo, incluido su tema.
+func componenteLanzadora(arbol *elementoLeido, ctx *contextoVista) (actividad, componente *elementoLeido, ok bool) {
+	if arbol == nil || ctx == nil {
+		return nil, nil, false
+	}
 	app := arbol.hijo("application")
 	if app == nil {
-		return nil, false
+		return nil, nil, false
 	}
 	paquete := ctx.textoDeAtributo(arbol, "", "package")
 	var primera *elementoLeido
@@ -2701,9 +2762,9 @@ func actividadLanzadora(arbol *elementoLeido, ctx *contextoVista) (*elementoLeid
 	}
 	if elegida == nil {
 		if primera != nil {
-			return primera, true
+			return primera, primera, true
 		}
-		return nil, false
+		return nil, nil, false
 	}
 	if elegida.nombre == "activity-alias" {
 		objetivo := ctx.textoDeAtributo(elegida, uriDeRecursos, "targetActivity")
@@ -2714,11 +2775,11 @@ func actividadLanzadora(arbol *elementoLeido, ctx *contextoVista) (*elementoLeid
 			}
 			nombre := ctx.textoDeAtributo(h, uriDeRecursos, "name")
 			if descriptorDeActividad(paquete, nombre) == descriptor {
-				return h, true
+				return h, elegida, true
 			}
 		}
 	}
-	return elegida, true
+	return elegida, elegida, true
 }
 
 // habilitada decide `android:enabled` con el valor tipado: solo un booleano explícitamente falso
@@ -3349,9 +3410,21 @@ func (c *contextoVista) arbol() (*elementoLeido, error) {
 		case trozoInicioEtiqueta:
 			e := &elementoLeido{ns: c.uri(n.ns), nombre: c.axml.nombreDe(n.nombre)}
 			for _, at := range n.attrs {
+				var id uint32
+				if at.nombre >= 0 && int(at.nombre) < len(c.axml.idsMapa) {
+					id = c.axml.idsMapa[at.nombre]
+				}
+				var raw string
+				hayRaw := at.raw >= 0 && int(at.raw) < len(c.axml.tabla.cadenas)
+				if at.raw >= 0 && int(at.raw) < len(c.axml.tabla.cadenas) {
+					raw = c.axml.tabla.cadenas[at.raw]
+				}
 				e.attrs = append(e.attrs, atributoLeido{
 					ns:     c.uri(at.ns),
 					nombre: c.axml.nombreDe(at.nombre),
+					id:     id,
+					raw:    raw,
+					hayRaw: hayRaw,
 					valor:  at.valor,
 				})
 			}
@@ -3753,9 +3826,10 @@ func valorDeVista(e *elementoLeido, estilo map[uint32]valor, nombre string, idEs
 	return valor{}, false
 }
 
-// valoresDeEstilo aplana un `style="@style/x"` de la tabla: primero su padre (si es del mismo
-// paquete) y después sus propios registros. Un padre del framework se deja estar: los temas del
-// sistema quedan fuera de esta fase. La profundidad acota un linaje que se refiera a sí mismo.
+// valoresDeEstilo aplana un `style="@style/x"` de la tabla: primero su padre si la entrada está
+// disponible en resources.arsc y después sus propios registros. La resolución por ID permite
+// herencia entre paquetes de un AAB; los estilos del framework quedan fuera porque no están en la
+// tabla de la app. La profundidad acota un linaje que se refiera a sí mismo.
 func (c *contextoVista) valoresDeEstilo(id uint32, profundidad int) map[uint32]valor {
 	valores := map[uint32]valor{}
 	if c.tabla == nil || profundidad >= profundidadMaxima {
@@ -3765,7 +3839,7 @@ func (c *contextoVista) valoresDeEstilo(id uint32, profundidad int) map[uint32]v
 	if !ok || e.ausente || !e.compleja {
 		return valores
 	}
-	if e.padre != 0 && e.padre>>24 == c.tabla.idPaquete&0xff {
+	if e.padre != 0 {
 		valores = c.valoresDeEstilo(e.padre, profundidad+1)
 	}
 	for k := 0; k+12 <= len(e.crudo); k += 12 {
@@ -3801,23 +3875,22 @@ func temaDelManifiesto(arbol *elementoLeido, actividad, paquete string, ctx *con
 	if aplicacion == nil {
 		return 0
 	}
-	valor, ok := aplicacion.atributo(uriDeRecursos, "theme")
-	if !ok {
-		return 0
-	}
-	for _, h := range aplicacion.hijos {
-		if h.nombre != "activity" {
-			continue
-		}
-		nombre := ctx.textoDeAtributo(h, uriDeRecursos, "name")
+	tema, _ := aplicacion.atributo(uriDeRecursos, "theme")
+	objetivo, componente, lanzable := componenteLanzadora(arbol, ctx)
+	if lanzable && objetivo != nil && componente != nil {
+		nombre := ctx.textoDeAtributo(objetivo, uriDeRecursos, "name")
 		if nombreCoincideActividad(nombre, actividad, paquete) {
-			if propia, hay := h.atributo(uriDeRecursos, "theme"); hay {
-				valor = propia
+			// El alias solo sustituye el tema del target cuando declara uno propio; de otro
+			// modo conserva el tema efectivo de la activity que lanzó.
+			if propio, hay := componente.atributo(uriDeRecursos, "theme"); hay {
+				tema = propio
+			} else if propio, hay := objetivo.atributo(uriDeRecursos, "theme"); hay {
+				tema = propio
 			}
 		}
 	}
-	if valor.tipo == tipoReferencia {
-		return valor.datos
+	if tema.tipo == tipoReferencia {
+		return tema.datos
 	}
 	return 0
 }

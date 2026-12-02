@@ -21,6 +21,7 @@ import (
 	"go/parser"
 	"go/token"
 	"io"
+	"math"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -3877,6 +3878,19 @@ func TestTemaSplash(t *testing.T) {
 	}
 }
 
+func TestThemeSyntheticUsesManifestStyleFromResourceTable(t *testing.T) {
+	m := maquinaDeStubs()
+	m.tabla = tablaDeTemaSplash(t)
+	m.tabla.temaManifiesto = 0x7f020001
+	tema := m.temaSintetico(objDe("Lcom/prueba/GodotApp;"))
+	if got, _ := aInt32(tema.campos["tema.id"]); got != 0x7f020001 {
+		t.Fatalf("tema.id = %#x, want manifest style %#x", got, 0x7f020001)
+	}
+	if _, _, ok := valorDeAtributoTema(tema, 0x7f030015); !ok {
+		t.Fatal("el tema sintético no leyó el atributo del estilo declarado por el manifiesto")
+	}
+}
+
 // TestResolveAttribute comprueba las dos mitades del contrato: un id de la tabla se resuelve
 // escribiendo el TypedValue, y un id del framework ausente de resources.arsc devuelve false sin
 // escribir un color inventado.
@@ -3913,6 +3927,435 @@ func TestResolveAttribute(t *testing.T) {
 	if !strings.Contains(avisos, "resuelto desde style") ||
 		!strings.Contains(avisos, "apunta a un id ausente de resources.arsc") {
 		t.Errorf("faltaron los avisos de la tabla: %v", m.avisos)
+	}
+}
+
+func TestTypedArrayHasValueLeeAtributosDelEstiloReal(t *testing.T) {
+	m := maquinaDeStubs()
+	m.tabla = tablaDeTemaSplash(t)
+	actividad := objDe("Lcom/prueba/AppCompatActivity;")
+	m.actividad = actividad
+	attrs := &arregloDalvik{tipo: "[I", datos: []any{int32(0x7f030015), int32(0x7f030099)}}
+
+	v, ok, err := m.intentaStub([]string{actividad.clase}, "obtainStyledAttributes",
+		"([I)Landroid/content/res/TypedArray;", []any{attrs}, actividad)
+	if err != nil || !ok || v == nil {
+		t.Fatalf("obtainStyledAttributes: v=%v ok=%v err=%v", v, ok, err)
+	}
+	typedArray := esperaObjetoDeStub(t, v, "Landroid/content/res/TypedArray;")
+	for indice, want := range []int32{1, 0} {
+		got, atendida, err := m.intentaStub([]string{typedArray.clase}, "hasValue", "(I)Z",
+			[]any{int32(indice)}, typedArray)
+		if err != nil || !atendida || got != want {
+			t.Errorf("hasValue(%d) = %v atendida=%v err=%v; want %d", indice, got, atendida, err, want)
+		}
+	}
+	if _, atendida, err := m.intentaStub([]string{typedArray.clase}, "recycle", "()V", nil, typedArray); err != nil || !atendida {
+		t.Errorf("recycle: atendida=%v err=%v", atendida, err)
+	}
+}
+
+func TestTypedArrayGetBooleanResuelveTemaYConservaElValorPorDefecto(t *testing.T) {
+	registro := func(id, datos uint32) []byte {
+		b := make([]byte, 12)
+		binary.LittleEndian.PutUint32(b[0:4], id)
+		binary.LittleEndian.PutUint16(b[4:6], 8)
+		b[7] = tipoBooleano
+		binary.LittleEndian.PutUint32(b[8:12], datos)
+		return b
+	}
+	crudo := append(registro(0x01010054, 1), registro(0x01010055, 0)...)
+	tabla := &tablaRecursos{idPaquete: 0x7c, temaManifiesto: 0x7f020000,
+		bloques: []bloqueTipo{{id: 2, idPaquete: 0x7f, nombre: "style", entradas: []entradaRecurso{{
+			compleja: true, crudo: crudo,
+		}}}}}
+	m := maquinaDeStubs()
+	m.tabla = tabla
+	actividad := objDe("Lcom/prueba/AppCompatActivity;")
+	m.actividad = actividad
+	attrs := &arregloDalvik{tipo: "[I", datos: []any{
+		int32(0x01010054), int32(0x01010055), int32(0x01010056),
+	}}
+	v, ok, err := m.intentaStub([]string{actividad.clase}, "obtainStyledAttributes",
+		"([I)Landroid/content/res/TypedArray;", []any{attrs}, actividad)
+	if err != nil || !ok {
+		t.Fatalf("obtainStyledAttributes: ok=%v err=%v", ok, err)
+	}
+	typedArray := esperaObjetoDeStub(t, v, "Landroid/content/res/TypedArray;")
+	for _, tc := range []struct {
+		indice     int32
+		porDefecto int32
+		want       int32
+	}{{0, 0, 1}, {1, 1, 0}, {2, 1, 1}} {
+		got, atendida, err := m.intentaStub([]string{typedArray.clase}, "getBoolean", "(IZ)Z",
+			[]any{tc.indice, tc.porDefecto}, typedArray)
+		if err != nil || !atendida || got != tc.want {
+			t.Errorf("getBoolean(%d, %d) = %v atendida=%v err=%v; want %d",
+				tc.indice, tc.porDefecto, got, atendida, err, tc.want)
+		}
+	}
+}
+
+func TestTypedArrayPriorizaEstiloExplicitoYEstilosPorDefecto(t *testing.T) {
+	registro := func(id uint32, tipo byte, datos uint32) []byte {
+		b := make([]byte, 12)
+		binary.LittleEndian.PutUint32(b[0:4], id)
+		binary.LittleEndian.PutUint16(b[4:6], 8)
+		b[7] = tipo
+		binary.LittleEndian.PutUint32(b[8:12], datos)
+		return b
+	}
+	tabla := &tablaRecursos{temaManifiesto: 0x7f020000, bloques: []bloqueTipo{
+		{id: 2, idPaquete: 0x7f, nombre: "style", entradas: []entradaRecurso{
+			{compleja: true, crudo: registro(0x01010054, tipoBooleano, 1)},
+			{compleja: true, crudo: registro(0x01010054, tipoBooleano, 0)},
+			{compleja: true, crudo: registro(0x01010054, tipoBooleano, 1)},
+		}},
+	}}
+	// El tema base contiene defStyleAttr -> estilo 1; defStyleRes apunta al estilo 2.
+	base := tabla.bloques[0].entradas[0]
+	base.crudo = append(base.crudo, registro(0x7f030000, tipoReferencia, 0x7f020001)...)
+	tabla.bloques[0].entradas[0] = base
+	m := maquinaDeStubs()
+	m.tabla = tabla
+	actividad := objDe("Landroid/app/Activity;")
+	m.actividad = actividad
+	attrs := &arregloDalvik{tipo: "[I", datos: []any{int32(0x01010054)}}
+
+	obtener := func(proto string, args ...any) *objetoDalvik {
+		t.Helper()
+		v, atendida, err := m.intentaStub([]string{actividad.clase}, "obtainStyledAttributes", proto, args, actividad)
+		if err != nil || !atendida {
+			t.Fatalf("obtainStyledAttributes%s: atendida=%v err=%v", proto, atendida, err)
+		}
+		return esperaObjetoDeStub(t, v, "Landroid/content/res/TypedArray;")
+	}
+	leeBooleano := func(array *objetoDalvik, defecto int32) int32 {
+		t.Helper()
+		v, atendida, err := m.intentaStub([]string{array.clase}, "getBoolean", "(IZ)Z",
+			[]any{int32(0), defecto}, array)
+		if err != nil || !atendida {
+			t.Fatalf("TypedArray.getBoolean: atendida=%v err=%v", atendida, err)
+		}
+		return v.(int32)
+	}
+	if got := leeBooleano(obtener("(I[I)Landroid/content/res/TypedArray;", int32(0x7f020001), attrs), 1); got != 0 {
+		t.Errorf("el estilo explícito debe prevalecer sobre el tema base; got %d", got)
+	}
+	proto := "(Landroid/util/AttributeSet;[III)Landroid/content/res/TypedArray;"
+	if got := leeBooleano(obtener(proto, nil, attrs, int32(0x7f030000), int32(0x7f020002)), 1); got != 0 {
+		t.Errorf("defStyleAttr debe prevalecer sobre defStyleRes; got %d", got)
+	}
+	if got := leeBooleano(obtener(proto, nil, attrs, int32(0), int32(0x7f020002)), 0); got != 1 {
+		t.Errorf("defStyleRes debe resolver el atributo cuando defStyleAttr no aplica; got %d", got)
+	}
+}
+
+func TestTypedArrayUsaAtributosDirectosYStyleDelLayoutAXML(t *testing.T) {
+	const (
+		idFlag       = 0x7f030001
+		idLabel      = 0x7f030002
+		idCount      = 0x7f030003
+		idCountTexto = 0x7f030004
+		idFlagTexto  = 0x7f030005
+		idFloat      = 0x7f030006
+		idDimension  = 0x7f030007
+		idFraction   = 0x7f030008
+		idColor      = 0x7f030009
+		idNull       = 0x7f03000a
+		idUno        = 0x7f050001
+		idDos        = 0x7f050002
+	)
+	registro := func(valor uint32) []byte {
+		b := make([]byte, 12)
+		binary.LittleEndian.PutUint32(b[0:4], idFlag)
+		binary.LittleEndian.PutUint16(b[4:6], 8)
+		b[7] = tipoBooleano
+		binary.LittleEndian.PutUint32(b[8:12], valor)
+		return b
+	}
+	tabla := &tablaRecursos{temaManifiesto: 0x7f020000, nombrePaquete: "com.prueba", bloques: []bloqueTipo{{
+		id: 2, idPaquete: 0x7f, nombre: "style", entradas: []entradaRecurso{
+			{compleja: true, crudo: registro(0)},
+			{compleja: true, crudo: registro(1)},
+		},
+	}}}
+	doc := documentoAXML{
+		ns: []declaracionNS{
+			{prefijo: "android", uri: "http://schemas.android.com/apk/res/android"},
+			{prefijo: "app", uri: "http://schemas.android.com/apk/res-auto"},
+		},
+		raiz: &elementoEscribir{nombre: "LinearLayout", hijos: []*elementoEscribir{
+			{nombre: "com.prueba.FlagView", attrs: []atributoEscribir{
+				{ns: "android", nombre: "id", id: 0x010100d0, tipo: tipoReferencia, datos: idUno},
+				{ns: "app", nombre: "flag", id: idFlag, tipo: tipoBooleano, datos: 1},
+				{ns: "app", nombre: "count", id: idCount, tipo: tipoEnteroDec, datos: 7},
+				{ns: "app", nombre: "countText", id: idCountTexto, tipo: tipoCadena, texto: "7"},
+				{ns: "app", nombre: "flagText", id: idFlagTexto, tipo: tipoCadena, texto: "false"},
+				{ns: "app", nombre: "float", id: idFloat, tipo: tipoFlotante, datos: math.Float32bits(1)},
+				{ns: "app", nombre: "dimension", id: idDimension, tipo: tipoDimension, datos: 0x0000c012}, // 1.5sp
+				{ns: "app", nombre: "fraction", id: idFraction, tipo: tipoFraccion, datos: 0x00004010},    // 50%
+				{ns: "app", nombre: "color", id: idColor, tipo: 0x1c, datos: 0x00112233},
+				{ns: "app", nombre: "nullValue", id: idNull, tipo: 0},
+				{ns: "app", nombre: "label", id: idLabel, tipo: tipoCadena, texto: "texto directo"},
+				{nombre: "style", tipo: tipoReferencia, datos: 0x7f020000},
+			}},
+			{nombre: "com.prueba.FlagView", attrs: []atributoEscribir{
+				{ns: "android", nombre: "id", id: 0x010100d0, tipo: tipoReferencia, datos: idDos},
+				{nombre: "style", tipo: tipoReferencia, datos: 0x7f020001},
+			}},
+		}},
+	}
+	layout, err := escribeAXML(doc)
+	if err != nil {
+		t.Fatalf("escribeAXML: %v", err)
+	}
+	datos := zipDeEntradas(t, map[string][]byte{"res/layout/main.xml": layout})
+	zr, err := zip.NewReader(bytes.NewReader(datos), int64(len(datos)))
+	if err != nil {
+		t.Fatalf("zip de prueba: %v", err)
+	}
+	m := maquinaDeStubs()
+	m.tabla = tabla
+	m.vistas = map[uint32]*objetoDalvik{}
+	m.tiposVista = map[uint32]string{}
+	m.gruposRadio = map[uint32][]uint32{}
+	m.grupoDe = map[uint32]uint32{}
+	m.marcas = map[uint32]bool{}
+	m.marcasConocidas = map[uint32]bool{}
+	preparaVistasDelLayout(m, zr, tabla, "main", "")
+	actividad := objDe("Landroid/app/Activity;")
+	m.actividad = actividad
+	attrs := &arregloDalvik{tipo: "[I", datos: []any{int32(idFlag)}}
+	lee := func(id uint32) int32 {
+		t.Helper()
+		vista := m.vista(id)
+		set, _ := vista.campos["vista.attributeSet"].(*objetoDalvik)
+		if set == nil {
+			t.Fatalf("la vista %#x perdió su AttributeSet", id)
+		}
+		taValue, atendida, err := m.intentaStub([]string{actividad.clase}, "obtainStyledAttributes",
+			"(Landroid/util/AttributeSet;[I)Landroid/content/res/TypedArray;", []any{set, attrs}, actividad)
+		if err != nil || !atendida {
+			t.Fatalf("obtainStyledAttributes: atendida=%v err=%v", atendida, err)
+		}
+		array := esperaObjetoDeStub(t, taValue, "Landroid/content/res/TypedArray;")
+		value, atendida, err := m.intentaStub([]string{array.clase}, "getBoolean", "(IZ)Z",
+			[]any{int32(0), int32(0)}, array)
+		if err != nil || !atendida {
+			t.Fatalf("TypedArray.getBoolean: atendida=%v err=%v", atendida, err)
+		}
+		return value.(int32)
+	}
+	if got := lee(idUno); got != 1 {
+		t.Errorf("el valor booleano directo del AXML debe prevalecer sobre style: got %d", got)
+	}
+	if got := lee(idDos); got != 1 {
+		t.Errorf("el atributo style del AXML debe prevalecer sobre el tema base: got %d", got)
+	}
+	set := m.vista(idUno).campos["vista.attributeSet"].(*objetoDalvik)
+	valorBool, atendida, err := m.intentaStub([]string{set.clase}, "getAttributeBooleanValue",
+		"(Ljava/lang/String;Ljava/lang/String;Z)Z", []any{
+			cadenaObjeto("http://schemas.android.com/apk/res-auto"), cadenaObjeto("flag"), int32(0),
+		}, set)
+	if err != nil || !atendida || valorBool != int32(1) {
+		t.Errorf("AttributeSet.getAttributeBooleanValue = %v atendida=%v err=%v", valorBool, atendida, err)
+	}
+	valorBoolIndice, atendida, err := m.intentaStub([]string{set.clase}, "getAttributeBooleanValue",
+		"(IZ)Z", []any{int32(1), int32(0)}, set)
+	if err != nil || !atendida || valorBoolIndice != int32(1) {
+		t.Errorf("AttributeSet.getAttributeBooleanValue(index) = %v atendida=%v err=%v", valorBoolIndice, atendida, err)
+	}
+	valorBoolTexto, atendida, err := m.intentaStub([]string{set.clase}, "getAttributeBooleanValue",
+		"(IZ)Z", []any{int32(5), int32(1)}, set)
+	if err != nil || !atendida || valorBoolTexto != int32(1) {
+		t.Errorf("AttributeSet.getAttributeBooleanValue(TYPE_STRING, index) = %v atendida=%v err=%v", valorBoolTexto, atendida, err)
+	}
+	valorBoolTextoNombre, atendida, err := m.intentaStub([]string{set.clase}, "getAttributeBooleanValue",
+		"(Ljava/lang/String;Ljava/lang/String;Z)Z", []any{
+			cadenaObjeto("http://schemas.android.com/apk/res-auto"), cadenaObjeto("flagText"), int32(1),
+		}, set)
+	if err != nil || !atendida || valorBoolTextoNombre != int32(1) {
+		t.Errorf("AttributeSet.getAttributeBooleanValue(TYPE_STRING, name) = %v atendida=%v err=%v", valorBoolTextoNombre, atendida, err)
+	}
+	valorInt, atendida, err := m.intentaStub([]string{set.clase}, "getAttributeIntValue",
+		"(Ljava/lang/String;Ljava/lang/String;I)I", []any{
+			cadenaObjeto("http://schemas.android.com/apk/res-auto"), cadenaObjeto("count"), int32(-1),
+		}, set)
+	if err != nil || !atendida || valorInt != int32(7) {
+		t.Errorf("AttributeSet.getAttributeIntValue(nombre) = %v atendida=%v err=%v", valorInt, atendida, err)
+	}
+	valorIntIndice, atendida, err := m.intentaStub([]string{set.clase}, "getAttributeIntValue",
+		"(II)I", []any{int32(3), int32(-1)}, set)
+	if err != nil || !atendida || valorIntIndice != int32(7) {
+		t.Errorf("AttributeSet.getAttributeIntValue(index) = %v atendida=%v err=%v", valorIntIndice, atendida, err)
+	}
+	valorIntTexto, atendida, err := m.intentaStub([]string{set.clase}, "getAttributeIntValue",
+		"(II)I", []any{int32(4), int32(-1)}, set)
+	if err != nil || !atendida || valorIntTexto != int32(-1) {
+		t.Errorf("AttributeSet.getAttributeIntValue(TYPE_STRING, index) = %v atendida=%v err=%v", valorIntTexto, atendida, err)
+	}
+	valorIntTextoNombre, atendida, err := m.intentaStub([]string{set.clase}, "getAttributeIntValue",
+		"(Ljava/lang/String;Ljava/lang/String;I)I", []any{
+			cadenaObjeto("http://schemas.android.com/apk/res-auto"), cadenaObjeto("countText"), int32(-1),
+		}, set)
+	if err != nil || !atendida || valorIntTextoNombre != int32(-1) {
+		t.Errorf("AttributeSet.getAttributeIntValue(TYPE_STRING, name) = %v atendida=%v err=%v", valorIntTextoNombre, atendida, err)
+	}
+	valorTexto, atendida, err := m.intentaStub([]string{set.clase}, "getAttributeValue",
+		"(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;", []any{
+			cadenaObjeto("http://schemas.android.com/apk/res-auto"), cadenaObjeto("label"),
+		}, set)
+	if err != nil || !atendida || textoDe(valorTexto) != "texto directo" {
+		t.Errorf("AttributeSet.getAttributeValue = %q atendida=%v err=%v", textoDe(valorTexto), atendida, err)
+	}
+	valorTextoIndice, atendida, err := m.intentaStub([]string{set.clase}, "getAttributeValue",
+		"(I)Ljava/lang/String;", []any{int32(2)}, set)
+	if err != nil || !atendida || textoDe(valorTextoIndice) != "texto directo" {
+		t.Errorf("AttributeSet.getAttributeValue(index) = %q atendida=%v err=%v", textoDe(valorTextoIndice), atendida, err)
+	}
+	valorEnteroComoTexto, atendida, err := m.intentaStub([]string{set.clase}, "getAttributeValue",
+		"(I)Ljava/lang/String;", []any{int32(3)}, set)
+	if err != nil || !atendida || textoDe(valorEnteroComoTexto) != "7" {
+		t.Errorf("AttributeSet.getAttributeValue(typed int) = %q atendida=%v err=%v", textoDe(valorEnteroComoTexto), atendida, err)
+	}
+	valorEnteroComoTextoNombre, atendida, err := m.intentaStub([]string{set.clase}, "getAttributeValue",
+		"(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;", []any{
+			cadenaObjeto("http://schemas.android.com/apk/res-auto"), cadenaObjeto("count"),
+		}, set)
+	if err != nil || !atendida || textoDe(valorEnteroComoTextoNombre) != "7" {
+		t.Errorf("AttributeSet.getAttributeValue(typed int, name) = %q atendida=%v err=%v", textoDe(valorEnteroComoTextoNombre), atendida, err)
+	}
+	valorBooleanoComoTexto, atendida, err := m.intentaStub([]string{set.clase}, "getAttributeValue",
+		"(I)Ljava/lang/String;", []any{int32(1)}, set)
+	if err != nil || !atendida || textoDe(valorBooleanoComoTexto) != "true" {
+		t.Errorf("AttributeSet.getAttributeValue(typed boolean) = %q atendida=%v err=%v", textoDe(valorBooleanoComoTexto), atendida, err)
+	}
+	if _, atendida, err := m.intentaStub([]string{set.clase}, "getAttributeValue",
+		"(I)Ljava/lang/String;", []any{int32(99)}, set); !atendida || excepcionDe(err) == nil ||
+		excepcionDe(err).tipo != "Ljava/lang/IndexOutOfBoundsException;" {
+		t.Errorf("AttributeSet.getAttributeValue(invalid index) = atendida=%v err=%v", atendida, err)
+	}
+	if _, atendida, err := m.intentaStub([]string{set.clase}, "getAttributeValue",
+		"(I)Ljava/lang/String;", []any{int32(10)}, set); !atendida || excepcionDe(err) == nil ||
+		excepcionDe(err).tipo != "Ljava/lang/IndexOutOfBoundsException;" {
+		t.Errorf("AttributeSet.getAttributeValue(TYPE_NULL) = atendida=%v err=%v", atendida, err)
+	}
+	if _, atendida, err := m.intentaStub([]string{set.clase}, "getAttributeValue",
+		"(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;", []any{
+			cadenaObjeto("http://schemas.android.com/apk/res-auto"), cadenaObjeto("nullValue"),
+		}, set); !atendida || excepcionDe(err) == nil ||
+		excepcionDe(err).tipo != "Ljava/lang/IndexOutOfBoundsException;" {
+		t.Errorf("AttributeSet.getAttributeValue(TYPE_NULL, name) = atendida=%v err=%v", atendida, err)
+	}
+	segundoSet := m.vista(idDos).campos["vista.attributeSet"].(*objetoDalvik)
+	valorRecurso, atendida, err := m.intentaStub([]string{segundoSet.clase}, "getAttributeResourceValue",
+		"(Ljava/lang/String;Ljava/lang/String;I)I", []any{
+			cadenaObjeto(""), cadenaObjeto("style"), int32(-1),
+		}, segundoSet)
+	if err != nil || !atendida || valorRecurso != int32(0x7f020001) {
+		t.Errorf("AttributeSet.getAttributeResourceValue(style) = %v atendida=%v err=%v", valorRecurso, atendida, err)
+	}
+	valorRecursoIndice, atendida, err := m.intentaStub([]string{segundoSet.clase}, "getAttributeResourceValue",
+		"(II)I", []any{int32(1), int32(-1)}, segundoSet)
+	if err != nil || !atendida || valorRecursoIndice != int32(0x7f020001) {
+		t.Errorf("AttributeSet.getAttributeResourceValue(index) = %v atendida=%v err=%v", valorRecursoIndice, atendida, err)
+	}
+	valorReferenciaComoTexto, atendida, err := m.intentaStub([]string{segundoSet.clase}, "getAttributeValue",
+		"(I)Ljava/lang/String;", []any{int32(1)}, segundoSet)
+	if err != nil || !atendida || textoDe(valorReferenciaComoTexto) != "@2130837505" {
+		t.Errorf("AttributeSet.getAttributeValue(typed reference) = %q atendida=%v err=%v", textoDe(valorReferenciaComoTexto), atendida, err)
+	}
+	for _, caso := range []struct{ nombre, esperado string }{
+		{"float", "1.0"},
+		{"dimension", "1.5sp"},
+		{"fraction", "50.0%"},
+		{"color", "#112233"},
+	} {
+		valor, atendida, err := m.intentaStub([]string{set.clase}, "getAttributeValue",
+			"(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;", []any{
+				cadenaObjeto("http://schemas.android.com/apk/res-auto"), cadenaObjeto(caso.nombre),
+			}, set)
+		if err != nil || !atendida || textoDe(valor) != caso.esperado {
+			t.Errorf("AttributeSet.getAttributeValue(%s) = %q, want %q; atendida=%v err=%v",
+				caso.nombre, textoDe(valor), caso.esperado, atendida, err)
+		}
+	}
+	valorEstilo, atendida, err := m.intentaStub([]string{segundoSet.clase}, "getStyleAttribute", "()I", nil, segundoSet)
+	if err != nil || !atendida || valorEstilo != int32(0x7f020001) {
+		t.Errorf("AttributeSet.getStyleAttribute = %v atendida=%v err=%v", valorEstilo, atendida, err)
+	}
+}
+
+func TestContentFrameLayoutObtieneRectDePaddingYRectConservaSusLimites(t *testing.T) {
+	m := maquinaDeStubs()
+	contenedor := objDe("Landroidx/appcompat/widget/ContentFrameLayout;")
+	dex := &dexFile{fields: []dexField{{
+		owner:  "Landroidx/appcompat/widget/ContentFrameLayout;",
+		typeOf: "Landroid/graphics/Rect;",
+		name:   "h",
+	}}}
+	v, err := m.leeCampo(dex, 0, contenedor, false)
+	if err != nil || v == nil {
+		t.Fatalf("lectura del decor padding: v=%v err=%v", v, err)
+	}
+	rect := esperaObjetoDeStub(t, v, "Landroid/graphics/Rect;")
+	candidatos := []string{rect.clase}
+	if _, ok, err := m.intentaStub(candidatos, "set", "(IIII)V",
+		[]any{int32(2), int32(3), int32(12), int32(23)}, rect); err != nil || !ok {
+		t.Fatalf("Rect.set: ok=%v err=%v", ok, err)
+	}
+	for _, tc := range []struct {
+		metodo string
+		proto  string
+		want   int32
+	}{{"getWidth", "()I", 10}, {"getHeight", "()I", 20}, {"isEmpty", "()Z", 0}, {"contains", "(II)Z", 1}} {
+		args := []any(nil)
+		if tc.metodo == "contains" {
+			args = []any{int32(5), int32(8)}
+		}
+		got, ok, err := m.intentaStub(candidatos, tc.metodo, tc.proto, args, rect)
+		if err != nil || !ok || got != tc.want {
+			t.Errorf("Rect.%s = %v atendida=%v err=%v; want %d", tc.metodo, got, ok, err, tc.want)
+		}
+	}
+	if avisos := strings.Join(m.avisos, "\n"); !strings.Contains(avisos, "Rect de padding vacío") {
+		t.Errorf("la creación aproximada del padding no quedó avisada: %v", m.avisos)
+	}
+	if _, ok, err := m.intentaStub(candidatos, "set", "(Landroid/graphics/Rect;)V", []any{nil}, rect); err == nil || !ok {
+		t.Fatalf("Rect.set(null): atendida=%v err=%v; want NullPointerException", ok, err)
+	}
+	if got, ok, err := m.intentaStub(candidatos, "getWidth", "()I", nil, rect); err != nil || !ok || got != int32(10) {
+		t.Errorf("Rect.set(null) mutó el receptor antes de fallar: width=%v ok=%v err=%v", got, ok, err)
+	}
+}
+
+func TestValoresDeEstiloSiguePadresEnPaqueteDeModuloAAB(t *testing.T) {
+	registro := func(id uint32) []byte {
+		b := make([]byte, 12)
+		binary.LittleEndian.PutUint32(b[0:4], id)
+		binary.LittleEndian.PutUint16(b[4:6], 8)
+		return b
+	}
+	tabla := &tablaRecursos{
+		// En el AAB de muestra, assets usa 0x7c y el paquete base de la app usa 0x7f.
+		// La identidad del estilo, no el primer paquete, gobierna la herencia.
+		idPaquete: 0x7c,
+		bloques: []bloqueTipo{
+			{id: 2, idPaquete: 0x7c, nombre: "style", entradas: []entradaRecurso{
+				{compleja: true, recuentos: 1, crudo: registro(0x01010054)},
+			}},
+			{id: 2, idPaquete: 0x7f, nombre: "style", entradas: []entradaRecurso{
+				{compleja: true, padre: 0x7c020000, recuentos: 1, crudo: registro(0x7f030015)},
+			}},
+		},
+	}
+	valores := (&contextoVista{tabla: tabla}).valoresDeEstilo(0x7f020000, 0)
+	if _, ok := valores[0x01010054]; !ok {
+		t.Fatalf("la herencia no incluyó android:windowActionBar del padre: %#v", valores)
+	}
+	if _, ok := valores[0x7f030015]; !ok {
+		t.Fatalf("se perdió el atributo propio del hijo: %#v", valores)
 	}
 }
 
