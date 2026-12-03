@@ -1034,6 +1034,23 @@ func TestElPreviewDecodificaJPEGYWebP(t *testing.T) {
 	}
 }
 
+func TestDimensionesMuestreoImagenRespetanElPresupuesto(t *testing.T) {
+	for _, caso := range []struct {
+		ancho, alto int
+	}{
+		{1, 1}, {10000, 1}, {1, 10000}, {10000, 10000}, {10000, 100},
+	} {
+		ancho, alto := dimensionesMuestreoImagen(caso.ancho, caso.alto)
+		if ancho < 1 || alto < 1 || ancho > caso.ancho || alto > caso.alto ||
+			uint64(ancho)*uint64(alto) > uint64(pixelesDeImagenMaximos) {
+			t.Errorf("%dx%d produjo una cuadrícula no acotada %dx%d", caso.ancho, caso.alto, ancho, alto)
+		}
+	}
+	if ancho, alto := dimensionesMuestreoImagen(10000, 1); ancho != pixelesDeImagenMaximos || alto != 1 {
+		t.Fatalf("panorama 10000x1 produjo %dx%d, debe conservarse dentro del tope", ancho, alto)
+	}
+}
+
 func TestPreviewPublicaShapePredeterminadoDeSelectorXML(t *testing.T) {
 	for _, caso := range []struct {
 		name       string

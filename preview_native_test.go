@@ -9,6 +9,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -880,7 +881,7 @@ public class NativeBridge {
   public static void main(String[] args) {
     System.loadLibrary("glide-webp");
   }
-  public static void decodeSample() {
+  public static Bitmap decodeSample() {
     byte[] encoded = new byte[36];
     encoded[0] = 82; encoded[1] = 73; encoded[2] = 70; encoded[3] = 70;
     encoded[4] = 28; encoded[5] = 0; encoded[6] = 0; encoded[7] = 0;
@@ -891,7 +892,7 @@ public class NativeBridge {
     encoded[24] = 0; encoded[25] = 7; encoded[26] = 16; encoded[27] = (byte)-3;
     encoded[28] = (byte)-113; encoded[29] = (byte)-2; encoded[30] = 7; encoded[31] = 34;
     encoded[32] = (byte)-94; encoded[33] = (byte)-1; encoded[34] = 1; encoded[35] = 0;
-    decode(encoded, 0, 36, null, 1.0f, null);
+    return decode(encoded, 0, 36, null, 1.0f, null);
   }
   public static Bitmap decode(byte[] encoded, int offset, int length,
       BitmapFactory.Options options, float scale, byte[] tempStorage) {
@@ -908,17 +909,36 @@ public class NativeBridge {
 }`},
 		fuenteJava{nombre: "NativeActivity.java", contenido: `package prueba.nativefixture;
 import android.app.Activity;
+import android.widget.ImageView;
 import android.os.Bundle;
 public class NativeActivity extends Activity {
   public void onCreate(Bundle state) {
     NativeBridge.main(new String[0]);
-    NativeBridge.decodeSample();
+    setContentView(0x7f040000);
+    ImageView image = (ImageView)findViewById(0x7f030000);
+    image.setImageBitmap(NativeBridge.decodeSample());
   }
 }`},
 	)
 	manifest, err := escribeAXML(manifiestoConActividad("prueba.nativefixture.NativeActivity"))
 	if err != nil {
 		t.Fatal(err)
+	}
+	arsc, err := escribeTablaRecursos(tablaVisual())
+	if err != nil {
+		t.Fatalf("write native ImageView resources: %v", err)
+	}
+	layoutBytes, err := escribeAXML(documentoAXML{
+		ns:   []declaracionNS{{prefijo: "android", uri: uriAndroid, linea: 1}},
+		utf8: true,
+		raiz: &elementoEscribir{nombre: "ImageView", linea: 1, attrs: []atributoEscribir{
+			{ns: "android", nombre: "id", id: idAttrId, tipo: tipoReferencia, datos: 0x7f030000},
+			{ns: "android", nombre: "layout_width", id: idAttrLayoutWidth, tipo: tipoEnteroDec, datos: 0xfffffffe},
+			{ns: "android", nombre: "layout_height", id: idAttrLayoutHeight, tipo: tipoEnteroDec, datos: 0xfffffffe},
+		}},
+	})
+	if err != nil {
+		t.Fatalf("write native ImageView layout: %v", err)
 	}
 	var apk bytes.Buffer
 	writer := zip.NewWriter(&apk)
@@ -927,6 +947,8 @@ public class NativeActivity extends Activity {
 		data []byte
 	}{
 		{name: "AndroidManifest.xml", data: manifest},
+		{name: "resources.arsc", data: arsc},
+		{name: "res/layout/main.xml", data: layoutBytes},
 		{name: "classes.dex", data: dexBytes},
 		{name: "lib/arm64-v8a/libglide-webp.so", data: library},
 	} {
@@ -969,9 +991,9 @@ public class NativeActivity extends Activity {
 		[]any{&arregloDalvik{tipo: "[Ljava/lang/String;", datos: []any{}}}, []string{"[Ljava/lang/String;"}); err != nil {
 		t.Fatalf("real Glide byte-array decode failed: %v; notices=%v", err, machine.avisos)
 	}
-	sample := program.clases[class].metodos["decodeSample()V"]
+	sample := program.clases[class].metodos["decodeSample()Landroid/graphics/Bitmap;"]
 	if sample == nil {
-		t.Fatal("fixture DEX has no NativeBridge.decodeSample()V")
+		t.Fatal("fixture DEX has no NativeBridge.decodeSample()Bitmap")
 	}
 	if _, err := machine.ejecutaCuerpo(class, sample, nil, nil); err != nil {
 		t.Fatalf("real Glide decode from DEX byte-array stores failed: %v; notices=%v", err, machine.avisos)
@@ -1011,6 +1033,33 @@ public class NativeActivity extends Activity {
 	if len(machine.consola) != 2 || machine.consola[0].Texto != "DECODE_OK" ||
 		machine.consola[1].Texto != "DECODE_OK" {
 		t.Fatalf("decoded bitmap output=%v, want [DECODE_OK DECODE_OK]", machine.consola)
+	}
+	modelo, err := modeloVistaDeAPK(apk.Bytes(), "")
+	if err != nil {
+		t.Fatalf("preview of the APK with the native ImageView failed: %v", err)
+	}
+	var buscarImagen func(*nodoVista) *nodoVista
+	buscarImagen = func(n *nodoVista) *nodoVista {
+		if n == nil {
+			return nil
+		}
+		if n.IDRef == "0x7f030000" {
+			return n
+		}
+		for _, hijo := range n.Hijos {
+			if encontrado := buscarImagen(hijo); encontrado != nil {
+				return encontrado
+			}
+		}
+		return nil
+	}
+	nodo := buscarImagen(modelo.Raiz)
+	if nodo == nil || nodo.Tipo != "ImageView" || nodo.Imagen == nil {
+		t.Fatalf("preview node for id/raiz=%+v, want the native bitmap on its ImageView", nodo)
+	}
+	if nodo.Imagen.Ancho != 2 || nodo.Imagen.Alto != 2 || !reflect.DeepEqual(nodo.Imagen.Pixeles,
+		[]string{"#ff0000ff", "#ff0000ff", "#ff0000ff", "#ff0000ff"}) {
+		t.Fatalf("preview image=%+v, want a 2x2 grid of opaque red pixels", nodo.Imagen)
 	}
 }
 

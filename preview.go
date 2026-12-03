@@ -148,6 +148,31 @@ const (
 // El tamaño intrínseco declarado se conserva siempre para que la densidad fije su medida en dp.
 const pixelesDeImagenMaximos = 64 * 64
 
+// dimensionesMuestreoImagen conserva el dibujo completo y garantiza que la cuadrícula que se
+// serializa no pase el presupuesto, incluso para imágenes panorámicas. La comparación usa división
+// para no multiplicar dimensiones hostiles antes de reducirlas.
+func dimensionesMuestreoImagen(ancho, alto int) (int, int) {
+	if ancho <= 0 || alto <= 0 {
+		return 0, 0
+	}
+	maximos := uint64(pixelesDeImagenMaximos)
+	w, h := uint64(ancho), uint64(alto)
+	if w <= maximos/h {
+		return ancho, alto
+	}
+	factor := math.Sqrt(float64(maximos) / (float64(w) * float64(h)))
+	anchoSalida := int(math.Max(1, math.Floor(float64(ancho)*factor)))
+	altoSalida := int(math.Max(1, math.Floor(float64(alto)*factor)))
+	if uint64(anchoSalida) > maximos/uint64(altoSalida) {
+		if anchoSalida >= altoSalida {
+			anchoSalida = int(maximos / uint64(altoSalida))
+		} else {
+			altoSalida = int(maximos / uint64(anchoSalida))
+		}
+	}
+	return anchoSalida, altoSalida
+}
+
 // Los trozos de android:gravity que se aplican, con los valores de Gravity del framework: los tres
 // bits bajos son la gravedad horizontal y los del medio la vertical (CENTER es 0x11, medido en el
 // xmltree del layout del studio).
@@ -1811,6 +1836,9 @@ func modeloVistaDeAPKConOpciones(datos []byte, o opcionesPreview) (*modeloVista,
 	anotaRecursos(raiz, modelo.Ejecucion)
 	// las imágenes se decodifican antes de medir: el tamaño del bitmap es el contenido del ImageView
 	cargaImagenes(raiz, zr, tabla)
+	// setImageBitmap se ejecuta después de inflar el XML y sustituye su android:src, como en el
+	// framework. Se aplica al final para que una imagen nativa no quede tapada por la declarada.
+	anotaImagenes(raiz, modelo.Ejecucion)
 	coloca(raiz, 0, 0, dpPantallaAncho, dpPantallaAlto)
 	anotaTextoDinamico(raiz, modelo.Ejecucion)
 	anotaVisibilidad(raiz, modelo.Ejecucion)
@@ -2221,6 +2249,27 @@ func anotaRecursos(n *nodoVista, ejecucion *resultadoEjecucion) {
 	}
 	for _, h := range n.Hijos {
 		anotaRecursos(h, ejecucion)
+	}
+}
+
+// anotaImagenes copia los píxeles de una Bitmap que `setImageBitmap` dejó en una vista con id. Se
+// aplica tras `cargaImagenes`: una Bitmap asignada durante onCreate reemplaza el src del layout.
+func anotaImagenes(n *nodoVista, ejecucion *resultadoEjecucion) {
+	if n == nil || ejecucion == nil {
+		return
+	}
+	for _, r := range ejecucion.Recursos {
+		if r.IDRef == "" || r.IDRef != n.IDRef || r.Imagen == nil {
+			continue
+		}
+		n.Imagen = r.Imagen
+		n.Recurso = ""
+		n.srcRef = 0
+		n.imagenAncho = r.Imagen.Ancho
+		n.imagenAlto = r.Imagen.Alto
+	}
+	for _, h := range n.Hijos {
+		anotaImagenes(h, ejecucion)
 	}
 }
 
@@ -4407,15 +4456,7 @@ func imagenDeRecurso(zr *zip.Reader, tabla *tablaRecursos, id uint32) (*imagenVi
 	// La rejilla de salida conserva la relación de aspecto y cabe en el tope. Se deriva de la raíz
 	// del cociente y se ajusta hacia abajo hasta que el producto no exceda el límite. Es muestreo,
 	// no recorte: cada píxel de salida toma el centro de su celda en el bitmap original.
-	anchoSalida, altoSalida := ancho, alto
-	if ancho*alto > pixelesDeImagenMaximos {
-		factor := math.Sqrt(float64(pixelesDeImagenMaximos) / float64(ancho*alto))
-		anchoSalida = int(math.Max(1, math.Floor(float64(ancho)*factor)))
-		altoSalida = int(math.Max(1, math.Floor(float64(alto)*factor)))
-		for anchoSalida*altoSalida > pixelesDeImagenMaximos && altoSalida > 1 {
-			altoSalida--
-		}
-	}
+	anchoSalida, altoSalida := dimensionesMuestreoImagen(ancho, alto)
 	for y := 0; y < altoSalida; y++ {
 		for x := 0; x < anchoSalida; x++ {
 			pixX := limites.Min.X + int(math.Round((float64(x)+0.5)*float64(ancho)/float64(anchoSalida)-0.5))

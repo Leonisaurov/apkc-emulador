@@ -184,6 +184,9 @@ type recursoVista struct {
 	IDRef   string `json:"idRef,omitempty"`
 	Recurso string `json:"recurso"`
 	Nombre  string `json:"nombre,omitempty"`
+	// Imagen son los píxeles de una Bitmap que la app entregó a ImageView.setImageBitmap.
+	// El muestreo se limita al mismo presupuesto que los drawables del APK.
+	Imagen *imagenVista `json:"imagen,omitempty"`
 }
 
 // lineaConsola es una línea de la consola de la app: una llamada a `print`/`println` o a `Log.*`.
@@ -1002,6 +1005,9 @@ type maquinaDalvik struct {
 	// distintos: la clave es el puntero, no el id de recurso, para no confundirlas ni perder una
 	// ImageView creada en código, que no tiene id con el que emparejarla.
 	recursos map[*objetoDalvik]uint32
+	// bitmaps guarda el último Bitmap nativo que la app puso en cada ImageView. La identidad de la
+	// vista permite que un setImageBitmap posterior sustituya el drawable anterior sin mezclar filas.
+	bitmaps map[*objetoDalvik]*nativearm64.GuestBitmap
 	// marcasConocidas son las vistas cuyo estado se sabe (lo declaró el layout o alguien las tocó):
 	// las únicas que el resultado publica
 	marcasConocidas map[uint32]bool
@@ -1814,6 +1820,7 @@ func nuevaMaquina(p *programaDalvik, tabla *tablaRecursos) *maquinaDalvik {
 		vistas:                map[uint32]*objetoDalvik{}, almacen: nuevoAlmacenPreferencias(),
 		tiposVista: map[uint32]string{}, marcas: map[uint32]bool{}, pistas: map[uint32]string{},
 		recursos:        map[*objetoDalvik]uint32{},
+		bitmaps:         map[*objetoDalvik]*nativearm64.GuestBitmap{},
 		marcasConocidas: map[uint32]bool{}, gruposRadio: map[uint32][]uint32{},
 		grupoDe: map[uint32]uint32{}, reloj: &reloj, enArranque: true}
 }
@@ -2321,39 +2328,55 @@ func (m *maquinaDalvik) pistasDeVista() []pistaVista {
 	return salida
 }
 
-// recursosDeVista publica los drawables que la app puso con `setImageResource`. La clave del mapa es
-// la vista, no su id: así dos filas con el mismo id pero drawables distintos publican los dos, y una
-// ImageView creada en código, que no tiene id, también cuenta. El orden es determinista (id de vista
-// y drawable), se omiten las entradas repetidas y el tope evita volcar una lista larga en el JSON.
-// El nombre `drawable/x` se lee de la tabla del APK; sin tabla solo viaja el id hexadecimal.
+// recursosDeVista publica el drawable o Bitmap que la app dejó en cada ImageView. La clave del mapa
+// es la instancia, no su id: dos filas del mismo layout pueden enseñar imágenes distintas. El orden
+// es determinista (id, recurso y píxeles), se omiten entradas repetidas y se limita el JSON. El nombre
+// `drawable/x` se lee de la tabla del APK; las Bitmap nativas llevan una rejilla RGBA acotada.
 func (m *maquinaDalvik) recursosDeVista() []recursoVista {
 	type par struct {
 		vista    *objetoDalvik
 		drawable uint32
+		imagen   *imagenVista
+		clave    string
 	}
-	pares := make([]par, 0, len(m.recursos))
+	pares := make([]par, 0, len(m.recursos)+len(m.bitmaps))
 	for v, d := range m.recursos {
-		pares = append(pares, par{v, d})
+		pares = append(pares, par{vista: v, drawable: d,
+			clave: fmt.Sprintf("recurso/%08x", d)})
+	}
+	for v, bitmap := range m.bitmaps {
+		imagen := imagenDesdeBitmapNativo(bitmap)
+		if imagen == nil {
+			continue
+		}
+		clave := fmt.Sprintf("bitmap/%08x/%08x/%s", imagen.Ancho, imagen.Alto,
+			strings.Join(imagen.Pixeles, ","))
+		pares = append(pares, par{vista: v, imagen: imagen, clave: clave})
 	}
 	sort.Slice(pares, func(i, j int) bool {
 		if pares[i].vista.id != pares[j].vista.id {
 			return pares[i].vista.id < pares[j].vista.id
 		}
-		return pares[i].drawable < pares[j].drawable
+		return pares[i].clave < pares[j].clave
 	})
 	salida := make([]recursoVista, 0, len(pares))
 	for _, p := range pares {
-		entrada := recursoVista{Recurso: fmt.Sprintf("%#08x", p.drawable)}
+		entrada := recursoVista{Imagen: p.imagen}
+		if p.drawable != 0 {
+			entrada.Recurso = fmt.Sprintf("%#08x", p.drawable)
+		}
 		if p.vista.id != 0 {
 			entrada.IDRef = fmt.Sprintf("%#08x", p.vista.id)
 			if tipo, clave, ok := m.nombreDeID(p.vista.id); ok {
 				entrada.ID = tipo + "/" + clave
 			}
 		}
-		if tipo, clave, ok := m.nombreDeID(p.drawable); ok {
-			entrada.Nombre = tipo + "/" + clave
+		if p.drawable != 0 {
+			if tipo, clave, ok := m.nombreDeID(p.drawable); ok {
+				entrada.Nombre = tipo + "/" + clave
+			}
 		}
-		if len(salida) > 0 && salida[len(salida)-1] == entrada {
+		if len(salida) > 0 && reflect.DeepEqual(salida[len(salida)-1], entrada) {
 			continue
 		}
 		if len(salida) >= recursosPublicadosMaximos {
@@ -2362,6 +2385,46 @@ func (m *maquinaDalvik) recursosDeVista() []recursoVista {
 		salida = append(salida, entrada)
 	}
 	return salida
+}
+
+// imagenDesdeBitmapNativo exporta una cuadrícula muestreada, no la memoria completa del guest. Así
+// una foto de gran tamaño conserva sus dimensiones intrínsecas, pero el JSON se queda en el mismo
+// presupuesto de píxeles que un drawable del APK.
+func imagenDesdeBitmapNativo(bitmap *nativearm64.GuestBitmap) *imagenVista {
+	if bitmap == nil || bitmap.Width == 0 || bitmap.Height == 0 ||
+		uint64(bitmap.Stride) < uint64(bitmap.Width)*4 {
+		return nil
+	}
+	maxInt := uint64(^uint(0) >> 1)
+	if uint64(bitmap.Width) > maxInt || uint64(bitmap.Height) > maxInt {
+		return nil
+	}
+	ancho, alto := int(bitmap.Width), int(bitmap.Height)
+	anchoSalida, altoSalida := dimensionesMuestreoImagen(ancho, alto)
+	imagen := &imagenVista{Ancho: ancho, Alto: alto}
+	imagen.Pixeles = make([]string, 0, anchoSalida*altoSalida)
+	for y := 0; y < altoSalida; y++ {
+		py := int(math.Round((float64(y)+0.5)*float64(alto)/float64(altoSalida) - 0.5))
+		if py < 0 {
+			py = 0
+		} else if py >= alto {
+			py = alto - 1
+		}
+		for x := 0; x < anchoSalida; x++ {
+			px := int(math.Round((float64(x)+0.5)*float64(ancho)/float64(anchoSalida) - 0.5))
+			if px < 0 {
+				px = 0
+			} else if px >= ancho {
+				px = ancho - 1
+			}
+			r, g, b, a, ok := bitmap.RGBAAt(uint32(px), uint32(py))
+			if !ok {
+				return nil
+			}
+			imagen.Pixeles = append(imagen.Pixeles, fmt.Sprintf("#%02x%02x%02x%02x", r, g, b, a))
+		}
+	}
+	return imagen
 }
 
 // nombreDeID traduce un id de recurso a su tipo y su clave con la tabla del apk; sin tabla no hay
@@ -11008,7 +11071,7 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			"currentThread", "getThread", "getStackTrace", "uptimeMillis",
 			"getLifecycle", "getSavedStateRegistry", "getObserverConstructorType", "setView", "setCancelable",
 			"checkSelfPermission", "invalidate", "loadLibrary", "load", "Builder",
-			"getApplicationLabel", "loadLabel", "loadIcon", "getPackageArchiveInfo", "setImageDrawable",
+			"getApplicationLabel", "loadLabel", "loadIcon", "getPackageArchiveInfo", "setImageDrawable", "setImageBitmap",
 			"toLowerCase", "toUpperCase", "contains",
 			"newSimpleInstance", "build", "getSettings", "loadUrl", "loadData",
 			"loadDataWithBaseURL", "evaluateJavascript", "requestPermissions",
@@ -12464,10 +12527,12 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			return paqueteSembrado(appInstaladaSembrada{paquete: "", etiqueta: ""}), true, nil
 		}
 	case "setImageDrawable":
-		// el modelo no dibuja el drawable de una fila: se acepta la llamada sin huella para que la
-		// ausencia del stub no se confunda con una app que no pudo pintar sus iconos.
+		// Un Drawable opaco aún no se puede rasterizar, pero la llamada sí sustituye el contenido
+		// anterior del ImageView. Se acepta sin fingir que la imagen quedó pintada.
 		if len(vals) == 1 && obj != nil &&
 			(es("Landroid/widget/ImageView;", "Landroid/view/View;") || esVista()) {
+			delete(m.recursos, obj)
+			delete(m.bitmaps, obj)
 			return nil, true, nil
 		}
 	case "queryBroadcastReceivers":
@@ -14282,7 +14347,28 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			if m.recursos == nil {
 				m.recursos = map[*objetoDalvik]uint32{}
 			}
-			m.recursos[obj] = uint32(n)
+			delete(m.bitmaps, obj)
+			if n == 0 {
+				delete(m.recursos, obj)
+			} else {
+				m.recursos[obj] = uint32(n)
+			}
+			return nil, true, nil
+		}
+	case "setImageBitmap":
+		// Glide y otras bibliotecas entregan el resultado decodificado por esta API. Se conserva la
+		// referencia al mismo Bitmap que creó JNI; el modelo muestrea los píxeles al serializarlo.
+		if len(vals) == 1 && obj != nil && es("Landroid/widget/ImageView;") {
+			delete(m.recursos, obj)
+			bitmap, _ := vals[0].(*objetoDalvik)
+			if bitmap == nil || bitmap.nativeBitmap == nil {
+				delete(m.bitmaps, obj)
+			} else {
+				if m.bitmaps == nil {
+					m.bitmaps = map[*objetoDalvik]*nativearm64.GuestBitmap{}
+				}
+				m.bitmaps[obj] = bitmap.nativeBitmap
+			}
 			return nil, true, nil
 		}
 	case "setHint":
