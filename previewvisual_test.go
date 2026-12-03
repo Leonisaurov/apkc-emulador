@@ -1051,6 +1051,49 @@ func TestDimensionesMuestreoImagenRespetanElPresupuesto(t *testing.T) {
 	}
 }
 
+func TestImageViewReemplazoVacioLimpiaImagenDelLayout(t *testing.T) {
+	for _, caso := range []struct {
+		nombre, proto string
+		valor         any
+	}{
+		{nombre: "setImageBitmap null", proto: "(Landroid/graphics/Bitmap;)V", valor: nil},
+		{nombre: "setImageResource 0", proto: "(I)V", valor: int32(0)},
+		{nombre: "setImageDrawable opaco", proto: "(Landroid/graphics/drawable/Drawable;)V",
+			valor: &objetoDalvik{clase: "Landroid/graphics/drawable/Drawable;"}},
+	} {
+		t.Run(caso.nombre, func(t *testing.T) {
+			const id = uint32(0x7f030000)
+			vista := &objetoDalvik{clase: "Landroid/widget/ImageView;", id: id}
+			m := &maquinaDalvik{recursos: map[*objetoDalvik]uint32{vista: 0x7f020000}}
+			nombre := "setImageDrawable"
+			candidatos := []string{"Landroid/widget/ImageView;"}
+			if strings.HasPrefix(caso.nombre, "setImageBitmap") {
+				nombre = "setImageBitmap"
+			} else if strings.HasPrefix(caso.nombre, "setImageResource") {
+				nombre = "setImageResource"
+			}
+			_, atendido, err := m.intentaStub(candidatos, nombre, caso.proto, []any{caso.valor}, vista)
+			if err != nil || !atendido {
+				t.Fatalf("%s atendido=%t, error=%v", nombre, atendido, err)
+			}
+			recursos := m.recursosDeVista()
+			if len(recursos) != 1 || recursos[0].IDRef != "0x7f030000" ||
+				!recursos[0].ReemplazaImagen || recursos[0].Recurso != "" || recursos[0].Imagen != nil {
+				t.Fatalf("estado vacío de imagen=%+v", recursos)
+			}
+			raiz := &nodoVista{IDRef: "0x7f030000", Recurso: "0x7f020000", srcRef: 0x7f020000,
+				Imagen:      &imagenVista{Ancho: 2, Alto: 2, Pixeles: []string{"#ff0000ff"}},
+				imagenAncho: 2, imagenAlto: 2}
+			ejecucion := &resultadoEjecucion{Recursos: recursos}
+			anotaRecursos(raiz, ejecucion)
+			anotaImagenes(raiz, ejecucion)
+			if raiz.Imagen != nil || raiz.Recurso != "" || raiz.srcRef != 0 || raiz.imagenAncho != 0 || raiz.imagenAlto != 0 {
+				t.Fatalf("sobrevivió la imagen declarada en XML: %+v", raiz)
+			}
+		})
+	}
+}
+
 func TestPreviewPublicaShapePredeterminadoDeSelectorXML(t *testing.T) {
 	for _, caso := range []struct {
 		name       string

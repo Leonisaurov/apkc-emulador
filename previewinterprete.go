@@ -180,10 +180,11 @@ type pistaVista struct {
 // texto de la fila, sino por lo que la app pidió al framework. IDRef se omite en las vistas creadas
 // en código, que no tienen id con el que emparejarse.
 type recursoVista struct {
-	ID      string `json:"id,omitempty"`
-	IDRef   string `json:"idRef,omitempty"`
-	Recurso string `json:"recurso"`
-	Nombre  string `json:"nombre,omitempty"`
+	ID              string `json:"id,omitempty"`
+	IDRef           string `json:"idRef,omitempty"`
+	Recurso         string `json:"recurso"`
+	Nombre          string `json:"nombre,omitempty"`
+	ReemplazaImagen bool   `json:"reemplazaImagen,omitempty"`
 	// Imagen son los píxeles de una Bitmap que la app entregó a ImageView.setImageBitmap.
 	// El muestreo se limita al mismo presupuesto que los drawables del APK.
 	Imagen *imagenVista `json:"imagen,omitempty"`
@@ -1008,6 +1009,9 @@ type maquinaDalvik struct {
 	// bitmaps guarda el último Bitmap nativo que la app puso en cada ImageView. La identidad de la
 	// vista permite que un setImageBitmap posterior sustituya el drawable anterior sin mezclar filas.
 	bitmaps map[*objetoDalvik]*nativearm64.GuestBitmap
+	// imagenActualizada conserva incluso el reemplazo vacío de setImageBitmap(null),
+	// setImageResource(0) o setImageDrawable: el layout no debe resucitar un android:src anterior.
+	imagenActualizada map[*objetoDalvik]bool
 	// marcasConocidas son las vistas cuyo estado se sabe (lo declaró el layout o alguien las tocó):
 	// las únicas que el resultado publica
 	marcasConocidas map[uint32]bool
@@ -1819,9 +1823,10 @@ func nuevaMaquina(p *programaDalvik, tabla *tablaRecursos) *maquinaDalvik {
 		permisosResueltos:     map[string]bool{},
 		vistas:                map[uint32]*objetoDalvik{}, almacen: nuevoAlmacenPreferencias(),
 		tiposVista: map[uint32]string{}, marcas: map[uint32]bool{}, pistas: map[uint32]string{},
-		recursos:        map[*objetoDalvik]uint32{},
-		bitmaps:         map[*objetoDalvik]*nativearm64.GuestBitmap{},
-		marcasConocidas: map[uint32]bool{}, gruposRadio: map[uint32][]uint32{},
+		recursos:          map[*objetoDalvik]uint32{},
+		bitmaps:           map[*objetoDalvik]*nativearm64.GuestBitmap{},
+		imagenActualizada: map[*objetoDalvik]bool{},
+		marcasConocidas:   map[uint32]bool{}, gruposRadio: map[uint32][]uint32{},
 		grupoDe: map[uint32]uint32{}, reloj: &reloj, enArranque: true}
 }
 
@@ -2353,6 +2358,15 @@ func (m *maquinaDalvik) recursosDeVista() []recursoVista {
 			strings.Join(imagen.Pixeles, ","))
 		pares = append(pares, par{vista: v, imagen: imagen, clave: clave})
 	}
+	for v := range m.imagenActualizada {
+		if _, ok := m.recursos[v]; ok {
+			continue
+		}
+		if _, ok := m.bitmaps[v]; ok {
+			continue
+		}
+		pares = append(pares, par{vista: v, clave: "reemplazo/vacio"})
+	}
 	sort.Slice(pares, func(i, j int) bool {
 		if pares[i].vista.id != pares[j].vista.id {
 			return pares[i].vista.id < pares[j].vista.id
@@ -2361,7 +2375,7 @@ func (m *maquinaDalvik) recursosDeVista() []recursoVista {
 	})
 	salida := make([]recursoVista, 0, len(pares))
 	for _, p := range pares {
-		entrada := recursoVista{Imagen: p.imagen}
+		entrada := recursoVista{Imagen: p.imagen, ReemplazaImagen: true}
 		if p.drawable != 0 {
 			entrada.Recurso = fmt.Sprintf("%#08x", p.drawable)
 		}
@@ -12531,6 +12545,10 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 		// anterior del ImageView. Se acepta sin fingir que la imagen quedó pintada.
 		if len(vals) == 1 && obj != nil &&
 			(es("Landroid/widget/ImageView;", "Landroid/view/View;") || esVista()) {
+			if m.imagenActualizada == nil {
+				m.imagenActualizada = map[*objetoDalvik]bool{}
+			}
+			m.imagenActualizada[obj] = true
 			delete(m.recursos, obj)
 			delete(m.bitmaps, obj)
 			return nil, true, nil
@@ -14347,6 +14365,10 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			if m.recursos == nil {
 				m.recursos = map[*objetoDalvik]uint32{}
 			}
+			if m.imagenActualizada == nil {
+				m.imagenActualizada = map[*objetoDalvik]bool{}
+			}
+			m.imagenActualizada[obj] = true
 			delete(m.bitmaps, obj)
 			if n == 0 {
 				delete(m.recursos, obj)
@@ -14359,6 +14381,10 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 		// Glide y otras bibliotecas entregan el resultado decodificado por esta API. Se conserva la
 		// referencia al mismo Bitmap que creó JNI; el modelo muestrea los píxeles al serializarlo.
 		if len(vals) == 1 && obj != nil && es("Landroid/widget/ImageView;") {
+			if m.imagenActualizada == nil {
+				m.imagenActualizada = map[*objetoDalvik]bool{}
+			}
+			m.imagenActualizada[obj] = true
 			delete(m.recursos, obj)
 			bitmap, _ := vals[0].(*objetoDalvik)
 			if bitmap == nil || bitmap.nativeBitmap == nil {

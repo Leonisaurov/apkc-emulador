@@ -2227,11 +2227,9 @@ func anotaEstados(n *nodoVista, ejecucion *resultadoEjecucion) {
 	}
 }
 
-// anotaRecursos copia al árbol el drawable que la app puso con `setImageResource` sobre una vista
-// con id. El match es por id de recurso, como el de los textos, las marcas y la visibilidad. Solo
-// escribe cuando hubo llamada: lo que declaró el `android:src` del layout se conserva si la app no
-// tocó la vista. El id se guarda también como `srcRef` para que `cargaImagenes` traiga los píxeles
-// reales del APK en vez de dejar el marcador del pintor.
+// anotaRecursos aplica la asignación final de imagen que la app hizo a una vista con id. Un recurso
+// conserva su srcRef para que `cargaImagenes` lea el drawable real; un Bitmap o reemplazo vacío
+// borra el `android:src` del layout. Sin setter, el drawable declarado por XML se conserva.
 func anotaRecursos(n *nodoVista, ejecucion *resultadoEjecucion) {
 	if n == nil || ejecucion == nil {
 		return
@@ -2241,25 +2239,43 @@ func anotaRecursos(n *nodoVista, ejecucion *resultadoEjecucion) {
 			continue
 		}
 		id, err := strconv.ParseUint(strings.TrimPrefix(strings.ToLower(r.Recurso), "0x"), 16, 32)
-		if err != nil {
+		if err == nil {
+			n.Recurso = r.Recurso
+			n.srcRef = uint32(id)
 			continue
 		}
-		n.Recurso = r.Recurso
-		n.srcRef = uint32(id)
+		if r.ReemplazaImagen {
+			// Bitmap nula, recurso 0 o Drawable no rasterizable sustituyen el src del layout.
+			n.Imagen = nil
+			n.Recurso = ""
+			n.srcRef = 0
+			n.imagenAncho = 0
+			n.imagenAlto = 0
+		}
 	}
 	for _, h := range n.Hijos {
 		anotaRecursos(h, ejecucion)
 	}
 }
 
-// anotaImagenes copia los píxeles de una Bitmap que `setImageBitmap` dejó en una vista con id. Se
-// aplica tras `cargaImagenes`: una Bitmap asignada durante onCreate reemplaza el src del layout.
+// anotaImagenes aplica la Bitmap de `setImageBitmap` o el reemplazo vacío tras cargar las imágenes
+// del XML; así ninguna llamada de `onCreate` queda tapada ni revive el src declarado en el layout.
 func anotaImagenes(n *nodoVista, ejecucion *resultadoEjecucion) {
 	if n == nil || ejecucion == nil {
 		return
 	}
 	for _, r := range ejecucion.Recursos {
-		if r.IDRef == "" || r.IDRef != n.IDRef || r.Imagen == nil {
+		if r.IDRef == "" || r.IDRef != n.IDRef || !r.ReemplazaImagen {
+			continue
+		}
+		if r.Imagen == nil {
+			if r.Recurso == "" {
+				n.Imagen = nil
+				n.Recurso = ""
+				n.srcRef = 0
+				n.imagenAncho = 0
+				n.imagenAlto = 0
+			}
 			continue
 		}
 		n.Imagen = r.Imagen
