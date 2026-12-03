@@ -3288,6 +3288,60 @@ func (m *maquinaDalvik) ejecutaNativoARM64(clase string, met *metodoDalvik, args
 		}
 		return result, callErr
 	})
+	guest.SetConstructorInvoker(func(owner, signature string, values []any) (any, error) {
+		ownerDescriptor := owner
+		if !strings.HasPrefix(ownerDescriptor, "L") {
+			ownerDescriptor = "L" + ownerDescriptor + ";"
+		}
+		clase := m.prog.clases[ownerDescriptor]
+		if clase == nil {
+			return nil, fmt.Errorf("JNI constructor owner %s is absent from loaded DEX", ownerDescriptor)
+		}
+		method := clase.metodos["<init>"+signature]
+		if method == nil || method.acceso&0x0008 != 0 || method.item == nil {
+			return nil, fmt.Errorf("JNI constructor %s.<init>%s is absent or not executable in loaded DEX", ownerDescriptor, signature)
+		}
+		parameters, returnType, err := descriptoresFirmaJNI(signature)
+		if err != nil {
+			return nil, err
+		}
+		if returnType != "V" {
+			return nil, fmt.Errorf("JNI constructor %s.<init>%s does not return void", ownerDescriptor, signature)
+		}
+		if len(parameters) != len(values) {
+			return nil, fmt.Errorf("JNI constructor %s.<init>%s received %d arguments, want %d", ownerDescriptor, signature, len(values), len(parameters))
+		}
+		if err := m.inicializaProveedorConJerarquia(clase); err != nil {
+			if exception := excepcionDe(err); exception != nil {
+				message := ""
+				if exception.objeto != nil {
+					message = exception.objeto.mensajeExcepcion
+				}
+				guest.SetPendingException(nombreClaseJNI(exception.tipo), message)
+				return nil, nil
+			}
+			return nil, err
+		}
+		object := &objetoDalvik{clase: ownerDescriptor, claseConcreta: ownerDescriptor, campos: map[string]any{}}
+		arguments := make([]any, 1, len(values)+1)
+		arguments[0] = object
+		arguments = append(arguments, values...)
+		types := make([]string, 1, len(parameters)+1)
+		types[0] = ownerDescriptor
+		types = append(types, parameters...)
+		if _, callErr := m.ejecutaCuerpo(ownerDescriptor, method, arguments, types); callErr != nil {
+			if exception := excepcionDe(callErr); exception != nil {
+				message := ""
+				if exception.objeto != nil {
+					message = exception.objeto.mensajeExcepcion
+				}
+				guest.SetPendingException(nombreClaseJNI(exception.tipo), message)
+				return nil, nil
+			}
+			return nil, callErr
+		}
+		return object, nil
+	})
 	guest.SetStaticMethodInvoker(func(owner, name, signature string, values []any) (any, error) {
 		ownerName := nombreClaseJNI(owner)
 		ownerDescriptor := "L" + ownerName + ";"
