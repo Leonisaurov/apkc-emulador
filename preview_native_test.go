@@ -416,10 +416,15 @@ func TestPreviewDispatchesACCNativeIntoGoARM64Guest(t *testing.T) {
 		t.Fatal(err)
 	}
 	program := &programaDalvik{nativeLibrary: func(name string) ([]byte, error) {
-		if name != "libandroidx.graphics.path.so" {
+		switch name {
+		case "libandroidx.graphics.path.so":
+			return data, nil
+		case "libm.so", "libdl.so", "libc.so":
+			return nil, os.ErrNotExist
+		default:
 			t.Fatalf("unexpected System.loadLibrary target %q", name)
 		}
-		return data, nil
+		return nil, os.ErrNotExist
 	}}
 	m := nuevaMaquina(program, nil)
 	m.metodoActual = "androidx.graphics.path.ConicConverter.<clinit>()V"
@@ -752,6 +757,103 @@ public class NativeActivity extends Activity {
 	}
 }
 
+func TestDexLoadRealGlideWebpRegistersJNIFromAPK(t *testing.T) {
+	path := os.Getenv("APKC_NATIVE_GLIDE_WEBP_FIXTURE")
+	if path == "" {
+		t.Skip("set APKC_NATIVE_GLIDE_WEBP_FIXTURE to the ARM64 DSO extracted from the Watch runtime APK")
+	}
+	library, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dexBytes := dexDeFuentes(t,
+		fuenteJava{nombre: "NativeBridge.java", contenido: `package prueba.nativefixture;
+public class NativeBridge {
+  public static void main(String[] args) {
+    System.loadLibrary("glide-webp");
+    System.out.println("JNI_OK");
+  }
+}`},
+		fuenteJava{nombre: "NativeActivity.java", contenido: `package prueba.nativefixture;
+import android.app.Activity;
+import android.os.Bundle;
+public class NativeActivity extends Activity {
+  public void onCreate(Bundle state) {
+    NativeBridge.main(new String[0]);
+  }
+}`},
+	)
+	manifest, err := escribeAXML(manifiestoConActividad("prueba.nativefixture.NativeActivity"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var apk bytes.Buffer
+	writer := zip.NewWriter(&apk)
+	for _, file := range []struct {
+		name string
+		data []byte
+	}{
+		{name: "AndroidManifest.xml", data: manifest},
+		{name: "classes.dex", data: dexBytes},
+		{name: "lib/arm64-v8a/libglide-webp.so", data: library},
+	} {
+		entry, err := writer.Create(file.name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := entry.Write(file.data); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if output := os.Getenv("APKC_NATIVE_GLIDE_WEBP_APK_OUT"); output != "" {
+		if err := os.MkdirAll(filepath.Dir(output), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(output, apk.Bytes(), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	archive, err := zip.NewReader(bytes.NewReader(apk.Bytes()), int64(apk.Len()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dex, err := readDex(dexBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	program, err := cargaPrograma(dex)
+	if err != nil {
+		t.Fatal(err)
+	}
+	program.nativeLibrary = cargadorNativoARM64DeAPK(archive)
+	machine := nuevaMaquina(program, nil)
+	const owner = "Lprueba/nativefixture/NativeBridge;"
+	main := program.clases[owner].metodos["main([Ljava/lang/String;)V"]
+	if main == nil {
+		t.Fatal("fixture DEX has no NativeBridge.main")
+	}
+	if _, err := machine.ejecutaCuerpo(owner, main,
+		[]any{&arregloDalvik{tipo: "[Ljava/lang/String;", datos: []any{}}}, []string{"[Ljava/lang/String;"}); err != nil {
+		t.Fatalf("real Glide JNI load failed: %v; notices=%v", err, machine.avisos)
+	}
+	if len(machine.intentosNativos) != 1 || machine.intentosNativos[0].Biblioteca != "libglide-webp.so" || machine.intentosNativos[0].Estado != "cargada" {
+		t.Fatalf("real Glide load attempts=%+v", machine.intentosNativos)
+	}
+	const expected = "com/bumptech/glide/integration/webp/WebpBitmapFactory"
+	if len(machine.prog.nativeGuest.RegisteredMethods()) != 10 {
+		t.Fatalf("JNI_OnLoad registered %d methods, want 10: %+v", len(machine.prog.nativeGuest.RegisteredMethods()), machine.prog.nativeGuest.RegisteredMethods())
+	}
+	if _, ok := machine.prog.nativeGuest.RegisteredMethod(expected, "nativeDecodeByteArray", "([BIILandroid/graphics/BitmapFactory$Options;F[B)Landroid/graphics/Bitmap;"); !ok {
+		t.Fatalf("real JNI_OnLoad did not register %s.nativeDecodeByteArray", expected)
+	}
+	if len(machine.consola) != 1 || machine.consola[0].Texto != "JNI_OK" {
+		t.Fatalf("DEX output=%v, want [JNI_OK] after loading the real DSO", machine.consola)
+	}
+}
+
 func TestGuestDependencyLoadRejectsMissingLibraryAndSymbol(t *testing.T) {
 	const (
 		consumerName = "libnative_consumer_fixture.so"
@@ -813,6 +915,49 @@ func TestAPKNativeLibraryResolverRejectsDuplicateBasenames(t *testing.T) {
 	}
 	if _, err := cargadorNativoARM64DeAPK(archive)("libduplicate.so"); err == nil || !strings.Contains(err.Error(), "aparece 2 veces") {
 		t.Fatalf("duplicate APK library resolver error=%v, want ambiguity", err)
+	}
+}
+
+func TestGuestTreatsAndroidNDKLibstdcAsSystemDependency(t *testing.T) {
+	const library = "libndk_consumer.so"
+	data := elfNativeDependencyFixture("libstdc++.so", "Java_fixture_Ndk_answer", "malloc")
+	guest, err := nativearm64.NewGuest(34)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _, err = guest.LoadLibraryWithResolver(library, data, func(name string) ([]byte, error) {
+		if name != "libstdc++.so" {
+			t.Fatalf("requested dependency=%q, want libstdc++.so", name)
+		}
+		return nil, os.ErrNotExist
+	})
+	if err != nil {
+		t.Fatalf("the Android NDK system libstdc++ import should be linkable through Go stubs: %v", err)
+	}
+}
+
+func TestGuestBindsKnownDeferredImportToFailClosedTrap(t *testing.T) {
+	const library = "libndk_consumer.so"
+	data := elfNativeDependencyFixture("libstdc++.so", "Java_fixture_Ndk_answer", "pthread_create")
+	guest, err := nativearm64.NewGuest(34)
+	if err != nil {
+		t.Fatal(err)
+	}
+	image, _, err := guest.LoadLibraryWithResolver(library, data, func(name string) ([]byte, error) {
+		if name != "libstdc++.so" {
+			t.Fatalf("requested dependency=%q, want libstdc++.so", name)
+		}
+		return nil, os.ErrNotExist
+	})
+	if err != nil {
+		t.Fatalf("known deferred Bionic imports should link: %v", err)
+	}
+	entry := image.ExportedSymbols["Java_fixture_Ndk_answer"]
+	if entry == 0 {
+		t.Fatal("fixture export is missing")
+	}
+	if _, err := guest.Call(entry, nil, nil); err == nil || !strings.Contains(err.Error(), `unimplemented guest import "pthread_create"`) {
+		t.Fatalf("deferred import execution error=%v, want an explicit pthread_create trap", err)
 	}
 }
 
