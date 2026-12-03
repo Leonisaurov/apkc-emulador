@@ -190,6 +190,117 @@ func elfNativeSymbolFixtureCode(symbol string, code []byte) []byte {
 	return file
 }
 
+// elfNativeDependencyFixture is a consumer DSO with one DT_NEEDED entry and one JUMP_SLOT
+// relocation. Its exported JNI method loads the provider's function pointer and returns it.
+func elfNativeDependencyFixture(needed, exported, imported string) []byte {
+	const (
+		textOffset    = 0x1000
+		dynsymOffset  = 0x1100
+		dynstrOffset  = 0x1180
+		relaOffset    = 0x1240
+		dynamicOffset = 0x1280
+		shstrOffset   = 0x1340
+		sectionTable  = 0x1400
+		sectionCount  = 7
+	)
+	dynstr := []byte{0}
+	addString := func(value string) uint32 {
+		offset := uint32(len(dynstr))
+		dynstr = append(dynstr, value...)
+		dynstr = append(dynstr, 0)
+		return offset
+	}
+	neededIndex := addString(needed)
+	exportedIndex := addString(exported)
+	importedIndex := addString(imported)
+	shstr := []byte("\x00.text\x00.dynsym\x00.dynstr\x00.rela.dyn\x00.dynamic\x00.shstrtab\x00")
+	file := make([]byte, sectionTable+sectionCount*64)
+	copy(file[:4], []byte{0x7f, 'E', 'L', 'F'})
+	file[4], file[5], file[6] = 2, 1, 1
+	binary.LittleEndian.PutUint16(file[16:], uint16(elf.ET_DYN))
+	binary.LittleEndian.PutUint16(file[18:], uint16(elf.EM_AARCH64))
+	binary.LittleEndian.PutUint32(file[20:], 1)
+	binary.LittleEndian.PutUint64(file[32:], 64)
+	binary.LittleEndian.PutUint64(file[40:], sectionTable)
+	binary.LittleEndian.PutUint16(file[52:], 64)
+	binary.LittleEndian.PutUint16(file[54:], 56)
+	binary.LittleEndian.PutUint16(file[56:], 2)
+	binary.LittleEndian.PutUint16(file[58:], 64)
+	binary.LittleEndian.PutUint16(file[60:], sectionCount)
+	binary.LittleEndian.PutUint16(file[62:], sectionCount-1)
+	programHeader := file[64:120]
+	binary.LittleEndian.PutUint32(programHeader, uint32(elf.PT_LOAD))
+	binary.LittleEndian.PutUint32(programHeader[4:], uint32(elf.PF_R|elf.PF_W|elf.PF_X))
+	binary.LittleEndian.PutUint64(programHeader[32:], uint64(len(file)))
+	binary.LittleEndian.PutUint64(programHeader[40:], uint64(len(file)))
+	binary.LittleEndian.PutUint64(programHeader[48:], 0x1000)
+	dynamicProgramHeader := file[120:176]
+	binary.LittleEndian.PutUint32(dynamicProgramHeader, uint32(elf.PT_DYNAMIC))
+	binary.LittleEndian.PutUint32(dynamicProgramHeader[4:], uint32(elf.PF_R|elf.PF_W))
+	binary.LittleEndian.PutUint64(dynamicProgramHeader[8:], dynamicOffset)
+	binary.LittleEndian.PutUint64(dynamicProgramHeader[16:], dynamicOffset)
+	binary.LittleEndian.PutUint64(dynamicProgramHeader[32:], 9*16)
+	binary.LittleEndian.PutUint64(dynamicProgramHeader[40:], 9*16)
+	binary.LittleEndian.PutUint64(dynamicProgramHeader[48:], 8)
+	// Save the caller's LR around the indirect provider call; the literal load reads the relocated
+	// JUMP_SLOT at 0x1040 from PC 0x1004.
+	copy(file[textOffset:], []byte{
+		0xf3, 0x7b, 0xbf, 0xa9, // stp x19, x30, [sp, #-16]!
+		0xe8, 0x01, 0x00, 0x58, // ldr x8, 0x1040
+		0x00, 0x01, 0x3f, 0xd6, // blr x8
+		0xf3, 0x7b, 0xc1, 0xa8, // ldp x19, x30, [sp], #16
+		0xc0, 0x03, 0x5f, 0xd6, // ret
+	})
+	dynsym := file[dynsymOffset : dynsymOffset+72]
+	binary.LittleEndian.PutUint32(dynsym[24:], exportedIndex)
+	dynsym[28] = byte(elf.STB_GLOBAL)<<4 | byte(elf.STT_FUNC)
+	binary.LittleEndian.PutUint16(dynsym[30:], 1)
+	binary.LittleEndian.PutUint64(dynsym[32:], textOffset)
+	binary.LittleEndian.PutUint64(dynsym[40:], 20)
+	binary.LittleEndian.PutUint32(dynsym[48:], importedIndex)
+	dynsym[52] = byte(elf.STB_GLOBAL)<<4 | byte(elf.STT_FUNC)
+	copy(file[dynstrOffset:], dynstr)
+	rela := file[relaOffset : relaOffset+24]
+	binary.LittleEndian.PutUint64(rela, 0x1040)
+	binary.LittleEndian.PutUint64(rela[8:], uint64(2)<<32|1026) // R_AARCH64_JUMP_SLOT, dynsym 2
+	dynamic := file[dynamicOffset : dynamicOffset+9*16]
+	putDynamic := func(index int, tag elf.DynTag, value uint64) {
+		entry := dynamic[index*16 : (index+1)*16]
+		binary.LittleEndian.PutUint64(entry, uint64(tag))
+		binary.LittleEndian.PutUint64(entry[8:], value)
+	}
+	putDynamic(0, elf.DT_NEEDED, uint64(neededIndex))
+	putDynamic(1, elf.DT_STRTAB, dynstrOffset)
+	putDynamic(2, elf.DT_STRSZ, uint64(len(dynstr)))
+	putDynamic(3, elf.DT_SYMTAB, dynsymOffset)
+	putDynamic(4, elf.DT_SYMENT, 24)
+	putDynamic(5, elf.DT_RELA, relaOffset)
+	putDynamic(6, elf.DT_RELASZ, 24)
+	putDynamic(7, elf.DT_RELAENT, 24)
+	putDynamic(8, elf.DT_NULL, 0)
+	copy(file[shstrOffset:], shstr)
+	putSection := func(index int, name uint32, typ elf.SectionType, flags, address, offset, size uint64, link, info uint32, align, entrySize uint64) {
+		section := file[sectionTable+index*64 : sectionTable+(index+1)*64]
+		binary.LittleEndian.PutUint32(section, name)
+		binary.LittleEndian.PutUint32(section[4:], uint32(typ))
+		binary.LittleEndian.PutUint64(section[8:], flags)
+		binary.LittleEndian.PutUint64(section[16:], address)
+		binary.LittleEndian.PutUint64(section[24:], offset)
+		binary.LittleEndian.PutUint64(section[32:], size)
+		binary.LittleEndian.PutUint32(section[40:], link)
+		binary.LittleEndian.PutUint32(section[44:], info)
+		binary.LittleEndian.PutUint64(section[48:], align)
+		binary.LittleEndian.PutUint64(section[56:], entrySize)
+	}
+	putSection(1, 1, elf.SHT_PROGBITS, uint64(elf.SHF_ALLOC|elf.SHF_EXECINSTR), textOffset, textOffset, 20, 0, 0, 4, 0)
+	putSection(2, 7, elf.SHT_DYNSYM, 0, 0, dynsymOffset, 72, 3, 1, 8, 24)
+	putSection(3, 15, elf.SHT_STRTAB, 0, 0, dynstrOffset, uint64(len(dynstr)), 0, 0, 1, 0)
+	putSection(4, 23, elf.SHT_RELA, 0, 0, relaOffset, 24, 2, 1, 8, 24)
+	putSection(5, 33, elf.SHT_DYNAMIC, uint64(elf.SHF_ALLOC|elf.SHF_WRITE), dynamicOffset, dynamicOffset, 9*16, 3, 0, 8, 16)
+	putSection(6, 42, elf.SHT_STRTAB, 0, 0, shstrOffset, uint64(len(shstr)), 0, 0, 1, 0)
+	return file
+}
+
 func TestPuenteJNICubreNulosYRechazaRetornosAntesDeEjecutar(t *testing.T) {
 	var typedNil *arregloDalvik
 	if !esNuloFloatArrayJNI(nil) || !esNuloFloatArrayJNI(typedNil) {
@@ -542,6 +653,166 @@ public class NativeActivity extends Activity {
 	}
 	if len(m.consola) != 1 || m.consola[0].Texto != "42" {
 		t.Fatalf("APK output=%v, want [42]", m.consola)
+	}
+}
+
+func TestDexLoadLibraryResuelveDependenciaDTNeededDeAPK(t *testing.T) {
+	const (
+		consumerName = "libnative_consumer_fixture.so"
+		providerName = "libnative_provider_fixture.so"
+		imported     = "native_provider_answer"
+	)
+	consumer := elfNativeDependencyFixture(providerName, "Java_prueba_nativefixture_NativeBridge_answer", imported)
+	provider := elfNativeSymbolFixture(imported)
+	dexBytes := dexDeFuentes(t,
+		fuenteJava{nombre: "NativeBridge.java", contenido: `package prueba.nativefixture;
+public class NativeBridge {
+  public static native int answer();
+  public static void main(String[] args) {
+    System.loadLibrary("native_consumer_fixture");
+    System.out.println(answer());
+  }
+}`},
+		fuenteJava{nombre: "NativeActivity.java", contenido: `package prueba.nativefixture;
+import android.app.Activity;
+import android.os.Bundle;
+public class NativeActivity extends Activity {
+  public void onCreate(Bundle state) {
+    NativeBridge.main(new String[0]);
+  }
+}`},
+	)
+	manifest, err := escribeAXML(manifiestoConActividad("prueba.nativefixture.NativeActivity"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var apk bytes.Buffer
+	writer := zip.NewWriter(&apk)
+	for _, file := range []struct {
+		name string
+		data []byte
+	}{
+		{name: "AndroidManifest.xml", data: manifest},
+		{name: "classes.dex", data: dexBytes},
+		{name: "lib/arm64-v8a/" + consumerName, data: consumer},
+		{name: "lib/arm64-v8a/" + providerName, data: provider},
+	} {
+		entry, err := writer.Create(file.name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := entry.Write(file.data); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if path := os.Getenv("APKC_NATIVE_DEPENDENCY_APK_FIXTURE_OUT"); path != "" {
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, apk.Bytes(), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	archive, err := zip.NewReader(bytes.NewReader(apk.Bytes()), int64(apk.Len()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dex, err := readDex(dexBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	program, err := cargaPrograma(dex)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const class = "Lprueba/nativefixture/NativeBridge;"
+	method := program.clases[class].metodos["answer()I"]
+	if method == nil || method.acceso&0x0100 == 0 || method.item != nil {
+		t.Fatalf("compiler did not emit native answer method: %+v", method)
+	}
+	program.nativeLibrary = cargadorNativoARM64DeAPK(archive)
+	m := nuevaMaquina(program, nil)
+	main := program.clases[class].metodos["main([Ljava/lang/String;)V"]
+	if main == nil {
+		t.Fatal("compiled DEX has no NativeBridge.main")
+	}
+	if _, err := m.ejecutaCuerpo(class, main,
+		[]any{&arregloDalvik{tipo: "[Ljava/lang/String;", datos: []any{}}},
+		[]string{"[Ljava/lang/String;"}); err != nil {
+		t.Fatalf("DEX + APK DT_NEEDED dispatch failed: %v; notices=%v", err, m.avisos)
+	}
+	if len(m.consola) != 1 || m.consola[0].Texto != "42" {
+		t.Fatalf("transitive native output=%v, want [42] from the provider DSO", m.consola)
+	}
+	if len(m.intentosNativos) != 1 || m.intentosNativos[0].Estado != "cargada" {
+		t.Fatalf("consumer DSO did not finish System.loadLibrary: %+v", m.intentosNativos)
+	}
+}
+
+func TestGuestDependencyLoadRejectsMissingLibraryAndSymbol(t *testing.T) {
+	const (
+		consumerName = "libnative_consumer_fixture.so"
+		providerName = "libnative_provider_fixture.so"
+		imported     = "native_provider_answer"
+	)
+	consumer := elfNativeDependencyFixture(providerName, "Java_prueba_Native_answer", imported)
+	for _, test := range []struct {
+		name     string
+		provider []byte
+		contains string
+	}{
+		{name: "missing DT_NEEDED", contains: "needs missing APK library " + providerName},
+		{name: "unresolved import", provider: elfNativeSymbolFixture("different_export"), contains: `unresolved ELF import "` + imported + `"`},
+		{name: "DT_NEEDED cycle", provider: elfNativeDependencyFixture(consumerName, "native_provider_answer", "native_consumer_answer"), contains: "DT_NEEDED dependency cycle"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			runtime, err := nativearm64.NewGuest(34)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, _, err = runtime.LoadLibraryWithResolver(consumerName, consumer, func(name string) ([]byte, error) {
+				if name == consumerName && test.name == "DT_NEEDED cycle" {
+					return consumer, nil
+				}
+				if name != providerName {
+					t.Fatalf("requested dependency=%q, want %q", name, providerName)
+				}
+				if test.provider == nil {
+					return nil, os.ErrNotExist
+				}
+				return test.provider, nil
+			})
+			if err == nil || !strings.Contains(err.Error(), test.contains) {
+				t.Fatalf("LoadLibraryWithResolver error=%v, want substring %q", err, test.contains)
+			}
+		})
+	}
+}
+
+func TestAPKNativeLibraryResolverRejectsDuplicateBasenames(t *testing.T) {
+	var apk bytes.Buffer
+	writer := zip.NewWriter(&apk)
+	for _, data := range [][]byte{{1}, {2}} {
+		entry, err := writer.Create("lib/arm64-v8a/libduplicate.so")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := entry.Write(data); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	archive, err := zip.NewReader(bytes.NewReader(apk.Bytes()), int64(apk.Len()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cargadorNativoARM64DeAPK(archive)("libduplicate.so"); err == nil || !strings.Contains(err.Error(), "aparece 2 veces") {
+		t.Fatalf("duplicate APK library resolver error=%v, want ambiguity", err)
 	}
 }
 

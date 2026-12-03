@@ -2654,7 +2654,7 @@ func (m *maquinaDalvik) cargaBibliotecaNativa(funcion, solicitada string) error 
 			return falla("fallida", "guest-no-inicializado", err)
 		}
 	}
-	_, version, err := m.prog.nativeGuest.LoadLibrary(nombre, data)
+	_, version, err := m.prog.nativeGuest.LoadLibraryWithResolver(nombre, data, m.prog.nativeLibrary)
 	if err != nil {
 		return falla("fallida", "elf-o-jni-onload-fallido", err)
 	}

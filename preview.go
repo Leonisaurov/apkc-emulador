@@ -43,6 +43,7 @@ import (
 	"image/jpeg"
 	"image/png"
 	"io"
+	"io/fs"
 	"math"
 	"os"
 	"sort"
@@ -668,21 +669,23 @@ func inventarioNativoDeLaAPK(zr *zip.Reader) []libreriaNativaVista {
 // bibliotecas no solicitadas y limita tanto el tamaño declarado como los bytes leídos, algo
 // importante para que abrir una APK en WASM no multiplique el consumo de memoria por todas sus ABI.
 func cargadorNativoARM64DeAPK(zr *zip.Reader) func(string) ([]byte, error) {
-	porNombre := make(map[string]*zip.File)
+	porNombre := make(map[string][]*zip.File)
 	for _, f := range zr.File {
 		partes := strings.Split(f.Name, "/")
 		if len(partes) == 3 && partes[0] == "lib" && partes[1] == "arm64-v8a" &&
 			strings.HasSuffix(partes[2], ".so") {
-			if _, existe := porNombre[partes[2]]; !existe {
-				porNombre[partes[2]] = f
-			}
+			porNombre[partes[2]] = append(porNombre[partes[2]], f)
 		}
 	}
 	return func(nombre string) ([]byte, error) {
-		f := porNombre[nombre]
-		if f == nil {
-			return nil, fmt.Errorf("%s no existe en lib/arm64-v8a de la APK", nombre)
+		archivos := porNombre[nombre]
+		if len(archivos) == 0 {
+			return nil, fmt.Errorf("%s no existe en lib/arm64-v8a de la APK: %w", nombre, fs.ErrNotExist)
 		}
+		if len(archivos) > 1 {
+			return nil, fmt.Errorf("%s aparece %d veces en lib/arm64-v8a de la APK", nombre, len(archivos))
+		}
+		f := archivos[0]
 		if f.UncompressedSize64 > limiteNativaEjecutable {
 			return nil, fmt.Errorf("%s mide %d bytes descomprimido; el límite Go/WASM es %d",
 				nombre, f.UncompressedSize64, limiteNativaEjecutable)
