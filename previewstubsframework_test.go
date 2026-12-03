@@ -2345,6 +2345,36 @@ func TestStringReplaceDeCharSequenceEsLiteral(t *testing.T) {
 	}
 }
 
+func TestStringStartsWithComparaPrefijoUTF16YValidaNull(t *testing.T) {
+	m := maquinaDeStubs()
+	for _, caso := range []struct {
+		texto, prefijo string
+		quiere         bool
+	}{
+		{"Hola ñ", "Hola", true},
+		{"Hola ñ", "ola", false},
+		{"A😀", "A😀", true},
+		{"A😀", "😀", false},
+		{"A😀", "", true},
+	} {
+		valor, atendida, err := m.intentaStub([]string{"Ljava/lang/String;"}, "startsWith",
+			"(Ljava/lang/String;)Z", []any{cadenaObjeto(caso.prefijo)}, cadenaObjeto(caso.texto))
+		if err != nil || !atendida {
+			t.Fatalf("String.startsWith(%q, %q): atendida=%v err=%v", caso.texto, caso.prefijo, atendida, err)
+		}
+		if got := valor != int32(0); got != caso.quiere {
+			t.Errorf("String.startsWith(%q, %q)=%v, se esperaba %v", caso.texto, caso.prefijo, got, caso.quiere)
+		}
+	}
+	for _, nulo := range []any{nil, int32(0)} {
+		_, atendida, err := m.intentaStub([]string{"Ljava/lang/String;"}, "startsWith",
+			"(Ljava/lang/String;)Z", []any{nulo}, cadenaObjeto("Hola"))
+		if ex := excepcionDe(err); !atendida || ex == nil || ex.tipo != "Ljava/lang/NullPointerException;" {
+			t.Errorf("String.startsWith(null) debe lanzar NullPointerException: atendida=%v err=%v", atendida, err)
+		}
+	}
+}
+
 // TestStackTraceSetStackTraceGuardaLaTraza comprueba el camino de ida y vuelta: lo que la app pone
 // con setStackTrace es exactamente lo que devuelve getStackTrace, sin una casilla inventada.
 func TestStackTraceSetStackTraceGuardaLaTraza(t *testing.T) {

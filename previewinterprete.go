@@ -16355,6 +16355,31 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 				return boolAInt(a == b), true, nil
 			}
 		}
+	case "startsWith":
+		// String.startsWith(String) compara unidades UTF-16 desde la posición cero. Comparar
+		// bytes UTF-8 aquí da resultados distintos cuando el prefijo contiene caracteres no ASCII.
+		if es("Ljava/lang/String;") && proto == "(Ljava/lang/String;)Z" && len(vals) == 1 {
+			texto, ok := cadenaDe(receptor)
+			if !ok {
+				return nil, true, fmt.Errorf("startsWith sobre un receptor que no es una cadena")
+			}
+			if vals[0] == nil || vals[0] == int32(0) {
+				return nil, true, nuevaExcepcion("Ljava/lang/NullPointerException;", "")
+			}
+			prefijo, ok := cadenaDe(vals[0])
+			if !ok {
+				return nil, true, fmt.Errorf("startsWith recibió un prefijo que no es una cadena")
+			}
+			unidades, prefijoUnidades := unidadesDeCadena(texto), unidadesDeCadena(prefijo)
+			coincide := len(prefijoUnidades) <= len(unidades)
+			for i, unidad := range prefijoUnidades {
+				if !coincide || unidades[i] != unidad {
+					coincide = false
+					break
+				}
+			}
+			return boolAInt(coincide), true, nil
+		}
 	case "setColor":
 		// `Paint.setColor(int)`: el color con el que se pintará el trazo siguiente. Sin esto, el
 		// dibujo de una vista propia saldría con el negro por defecto y no con lo que pide la app.
