@@ -3286,6 +3286,14 @@ func (m *maquinaDalvik) ejecutaNativoARM64(clase string, met *metodoDalvik, args
 			if !handled {
 				return nil, fmt.Errorf("JNI callback method %s.%s%s is not implemented for external String", owner, name, signature)
 			}
+			if close := strings.IndexByte(signature, ')'); close >= 0 &&
+				signature[close+1:] == "Ljava/lang/String;" && result != nil {
+				if text, isString := textoDeStringJNI(result); isString {
+					// CallObjectMethod recibe el texto Java del host y lo convierte a una referencia
+					// GuestString; al volver a DEX esa referencia recupera el objeto String.
+					return text, nil
+				}
+			}
 			return result, nil
 		}
 		object, ok := receiver.(*objetoDalvik)
