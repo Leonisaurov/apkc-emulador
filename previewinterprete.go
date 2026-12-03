@@ -1299,6 +1299,9 @@ type maquinaDalvik struct {
 	nativeIntArrays map[*arregloDalvik]uint64
 	// nativeLongArrays mantiene la identidad de los long[] empaquetados al entrar en una DSO.
 	nativeLongArrays map[*arregloDalvik]uint64
+	// nativeCharArrays y nativeShortArrays conservan los handles de los arreglos UTF-16 de JNI.
+	nativeCharArrays  map[*arregloDalvik]uint64
+	nativeShortArrays map[*arregloDalvik]uint64
 	// metodoActual es el cuerpo Dalvik activo, para dar contexto a avisos tipados.
 	metodoActual string
 	// origenAPIActual es el owner simbólico del method_id en invoca. La jerarquía del receptor
@@ -3238,6 +3241,8 @@ func (m *maquinaDalvik) ejecutaNativoARM64(clase string, met *metodoDalvik, args
 	booleanArrayBackrefs := map[*arregloDalvik]uint64{}
 	intArrayBackrefs := map[*arregloDalvik]uint64{}
 	longArrayBackrefs := map[*arregloDalvik]uint64{}
+	charArrayBackrefs := map[*arregloDalvik]uint64{}
+	shortArrayBackrefs := map[*arregloDalvik]uint64{}
 	stringObjectBackrefs := map[*objetoDalvik]uint64{}
 	guestStringBackrefs := map[*nativearm64.GuestString]uint64{}
 	stringValueBackrefs := map[string]uint64{}
@@ -3261,6 +3266,14 @@ func (m *maquinaDalvik) ejecutaNativoARM64(clase string, met *metodoDalvik, args
 		for array, ref := range longArrayBackrefs {
 			guest.DeleteLongArray(ref)
 			delete(m.nativeLongArrays, array)
+		}
+		for array, ref := range charArrayBackrefs {
+			guest.DeleteCharArray(ref)
+			delete(m.nativeCharArrays, array)
+		}
+		for array, ref := range shortArrayBackrefs {
+			guest.DeleteShortArray(ref)
+			delete(m.nativeShortArrays, array)
 		}
 	}()
 	for i, descriptor := range params {
@@ -3455,6 +3468,76 @@ func (m *maquinaDalvik) ejecutaNativoARM64(clase string, met *metodoDalvik, args
 			}
 			longArrayBackrefs[array] = ref
 			guestArgs = append(guestArgs, ref)
+		case "[C":
+			if esNuloDalvikRef(value) {
+				guestArgs = append(guestArgs, 0)
+				continue
+			}
+			array, isArray := value.(*arregloDalvik)
+			if !isArray {
+				return nil, fmt.Errorf("JNI %s parámetro %d: se esperaba char[]", met.nombre, i)
+			}
+			values := make([]uint16, len(array.datos))
+			for j, item := range array.datos {
+				number, convErr := aInt32(item)
+				if convErr != nil {
+					return nil, fmt.Errorf("JNI %s char[][%d] (%T %#v): %w", met.nombre, j, item, item, convErr)
+				}
+				values[j] = uint16(number)
+			}
+			ref := m.nativeCharArrays[array]
+			if ref == 0 {
+				ref, err = guest.NewCharArray(values)
+				if err != nil {
+					return nil, fmt.Errorf("JNI %s char[] parámetro %d: %w", met.nombre, i, err)
+				}
+				if err = guest.BindObjectRef(ref, array, array.tipo); err != nil {
+					return nil, fmt.Errorf("JNI %s char[] parámetro %d: %w", met.nombre, i, err)
+				}
+				if m.nativeCharArrays == nil {
+					m.nativeCharArrays = map[*arregloDalvik]uint64{}
+				}
+				m.nativeCharArrays[array] = ref
+			} else if err = guest.SetCharArray(ref, values); err != nil {
+				return nil, err
+			}
+			charArrayBackrefs[array] = ref
+			guestArgs = append(guestArgs, ref)
+		case "[S":
+			if esNuloDalvikRef(value) {
+				guestArgs = append(guestArgs, 0)
+				continue
+			}
+			array, isArray := value.(*arregloDalvik)
+			if !isArray {
+				return nil, fmt.Errorf("JNI %s parámetro %d: se esperaba short[]", met.nombre, i)
+			}
+			values := make([]int16, len(array.datos))
+			for j, item := range array.datos {
+				number, convErr := aInt32(item)
+				if convErr != nil {
+					return nil, fmt.Errorf("JNI %s short[][%d] (%T %#v): %w", met.nombre, j, item, item, convErr)
+				}
+				values[j] = int16(number)
+			}
+			ref := m.nativeShortArrays[array]
+			if ref == 0 {
+				ref, err = guest.NewShortArray(values)
+				if err != nil {
+					return nil, fmt.Errorf("JNI %s short[] parámetro %d: %w", met.nombre, i, err)
+				}
+				if err = guest.BindObjectRef(ref, array, array.tipo); err != nil {
+					return nil, fmt.Errorf("JNI %s short[] parámetro %d: %w", met.nombre, i, err)
+				}
+				if m.nativeShortArrays == nil {
+					m.nativeShortArrays = map[*arregloDalvik]uint64{}
+				}
+				m.nativeShortArrays[array] = ref
+			} else if err = guest.SetShortArray(ref, values); err != nil {
+				return nil, err
+			}
+			shortArrayBackrefs[array] = ref
+			guestArgs = append(guestArgs, ref)
 		case "Ljava/lang/String;":
 			if esNuloDalvikRef(value) {
 				guestArgs = append(guestArgs, 0)
@@ -3587,6 +3670,18 @@ func (m *maquinaDalvik) ejecutaNativoARM64(clase string, met *metodoDalvik, args
 		actualizado := guest.LongArray(ref)
 		for i := range array.datos {
 			array.datos[i] = actualizado[i]
+		}
+	}
+	for array, ref := range charArrayBackrefs {
+		actualizado := guest.CharArray(ref)
+		for i := range array.datos {
+			array.datos[i] = int32(actualizado[i])
+		}
+	}
+	for array, ref := range shortArrayBackrefs {
+		actualizado := guest.ShortArray(ref)
+		for i := range array.datos {
+			array.datos[i] = int32(actualizado[i])
 		}
 	}
 	switch retorno {
