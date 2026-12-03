@@ -603,6 +603,7 @@ type objetoDalvik struct {
 
 var _ nativearm64.JNIFieldAccess = (*objetoDalvik)(nil)
 var _ nativearm64.JNIObjectField = (*objetoDalvik)(nil)
+var _ nativearm64.JNIStaticFieldAccess = (*maquinaDalvik)(nil)
 
 func (o *objetoDalvik) GetJNIField(owner, name, signature string) (any, bool, error) {
 	if o == nil {
@@ -619,20 +620,51 @@ func (o *objetoDalvik) SetJNIField(owner, name, signature string, value any) err
 	if o.campos == nil {
 		o.campos = map[string]any{}
 	}
+	o.campos[owner+"."+name] = valorDalvikDesdeJNI(value)
+	return nil
+}
+
+func (m *maquinaDalvik) GetJNIStaticField(owner, name, signature string) (any, bool, error) {
+	if m == nil || m.prog == nil {
+		return nil, false, fmt.Errorf("JNI static field read without a DEX program")
+	}
+	cl := m.prog.clases[owner]
+	if cl == nil {
+		return nil, false, nil
+	}
+	value, ok := cl.estaticos[owner+"."+name]
+	return value, ok, nil
+}
+
+func (m *maquinaDalvik) SetJNIStaticField(owner, name, signature string, value any) error {
+	if m == nil || m.prog == nil {
+		return fmt.Errorf("JNI static field write without a DEX program")
+	}
+	cl := m.prog.clases[owner]
+	if cl == nil {
+		return fmt.Errorf("DEX class %s is not loaded", owner)
+	}
+	if cl.estaticos == nil {
+		cl.estaticos = map[string]any{}
+	}
+	cl.estaticos[owner+"."+name] = valorDalvikDesdeJNI(value)
+	return nil
+}
+
+func valorDalvikDesdeJNI(value any) any {
 	switch object := value.(type) {
 	case *nativearm64.GuestString:
 		if object != nil {
-			value = &objetoDalvik{clase: "Ljava/lang/String;", claseConcreta: "Ljava/lang/String;",
+			return &objetoDalvik{clase: "Ljava/lang/String;", claseConcreta: "Ljava/lang/String;",
 				campos: map[string]any{}, texto: object.String(), nativeString: object}
 		}
 	case *nativearm64.GuestBitmap:
 		if object != nil {
-			value = &objetoDalvik{clase: "Landroid/graphics/Bitmap;", claseConcreta: "Landroid/graphics/Bitmap;",
+			return &objetoDalvik{clase: "Landroid/graphics/Bitmap;", claseConcreta: "Landroid/graphics/Bitmap;",
 				campos: map[string]any{}, nativeBitmap: object}
 		}
 	}
-	o.campos[owner+"."+name] = value
-	return nil
+	return value
 }
 
 func (o *objetoDalvik) JNIObjectField() (any, string, error) {
@@ -2792,6 +2824,7 @@ func (m *maquinaDalvik) cargaBibliotecaNativa(funcion, solicitada string) error 
 			return falla("fallida", "guest-no-inicializado", err)
 		}
 	}
+	m.prog.nativeGuest.SetStaticFieldAccess(m)
 	_, version, err := m.prog.nativeGuest.LoadLibraryWithResolver(nombre, data, m.prog.nativeLibrary)
 	if err != nil {
 		return falla("fallida", "elf-o-jni-onload-fallido", err)
@@ -3088,6 +3121,7 @@ func (m *maquinaDalvik) ejecutaNativoARM64(clase string, met *metodoDalvik, args
 		return nil, err
 	}
 	guest := m.prog.nativeGuest
+	guest.SetStaticFieldAccess(m)
 	method, ok, err := guest.ResolveJavaNativeMethod(className, met.nombre, met.proto, symbols)
 	if err != nil {
 		return nil, fmt.Errorf("resolver JNI %s.%s%s: %w", claseCorta(clase), met.nombre, met.proto, err)
