@@ -492,6 +492,8 @@ func marcaRetiradas(v *objetoDalvik) {
 // le puso, la etiqueta de `setTag` y el listener que se registró sobre una view.
 type objetoDalvik struct {
 	clase string
+	// nativeString conserva la identidad UTF-16 que originó la DEX String cuando vuelve por JNI.
+	nativeString *nativearm64.GuestString
 	// nativeBitmap conserva el bitmap que creó una llamada JNI/AndroidBitmap, para que el objeto
 	// siga siendo una referencia Dalvik y pueda volver a entrar al guest con el mismo jobject.
 	nativeBitmap *nativearm64.GuestBitmap
@@ -600,6 +602,7 @@ type objetoDalvik struct {
 }
 
 var _ nativearm64.JNIFieldAccess = (*objetoDalvik)(nil)
+var _ nativearm64.JNIObjectField = (*objetoDalvik)(nil)
 
 func (o *objetoDalvik) GetJNIField(owner, name, signature string) (any, bool, error) {
 	if o == nil {
@@ -616,8 +619,40 @@ func (o *objetoDalvik) SetJNIField(owner, name, signature string, value any) err
 	if o.campos == nil {
 		o.campos = map[string]any{}
 	}
+	switch object := value.(type) {
+	case *nativearm64.GuestString:
+		if object != nil {
+			value = &objetoDalvik{clase: "Ljava/lang/String;", claseConcreta: "Ljava/lang/String;",
+				campos: map[string]any{}, texto: object.String(), nativeString: object}
+		}
+	case *nativearm64.GuestBitmap:
+		if object != nil {
+			value = &objetoDalvik{clase: "Landroid/graphics/Bitmap;", claseConcreta: "Landroid/graphics/Bitmap;",
+				campos: map[string]any{}, nativeBitmap: object}
+		}
+	}
 	o.campos[owner+"."+name] = value
 	return nil
+}
+
+func (o *objetoDalvik) JNIObjectField() (any, string, error) {
+	if o == nil {
+		return nil, "", fmt.Errorf("JNI object field contains a nil Dalvik object")
+	}
+	class := o.claseConcreta
+	if class == "" {
+		class = o.clase
+	}
+	if class == "" {
+		return nil, "", fmt.Errorf("JNI object field has no runtime class")
+	}
+	if o.nativeBitmap != nil {
+		return o.nativeBitmap, nombreClaseJNI(class), nil
+	}
+	if o.nativeString != nil {
+		return o.nativeString, "java/lang/String", nil
+	}
+	return o, nombreClaseJNI(class), nil
 }
 
 // actualizadorAtomico guarda lo que `AtomicReferenceFieldUpdater.newUpdater` recibe: la clase
@@ -2948,6 +2983,10 @@ func esNuloDalvikRef(value any) bool {
 		return v == nil
 	case *arregloDalvik:
 		return v == nil
+	case *nativearm64.GuestString:
+		return v == nil
+	case *nativearm64.GuestBitmap:
+		return v == nil
 	}
 	return false
 }
@@ -2968,12 +3007,25 @@ func referenciaObjetoJNI(value any) (any, string, bool) {
 		if object.nativeBitmap != nil {
 			return object.nativeBitmap, descriptor, descriptor != ""
 		}
+		if object.nativeString != nil {
+			return object.nativeString, "Ljava/lang/String;", true
+		}
 		return object, descriptor, descriptor != ""
 	case *arregloDalvik:
 		if object == nil {
 			return nil, "", true
 		}
 		return object, object.tipo, object.tipo != ""
+	case *nativearm64.GuestString:
+		if object == nil {
+			return nil, "", true
+		}
+		return object, "Ljava/lang/String;", true
+	case *nativearm64.GuestBitmap:
+		if object == nil {
+			return nil, "", true
+		}
+		return object, "Landroid/graphics/Bitmap;", true
 	default:
 		return nil, "", false
 	}
@@ -2987,8 +3039,15 @@ func textoDeStringJNI(value any) (string, bool) {
 		if texto == nil {
 			return "", false
 		}
+		if texto.nativeString != nil {
+			return texto.nativeString.String(), true
+		}
 		if texto.clase == "Ljava/lang/String;" || texto.claseConcreta == "Ljava/lang/String;" {
 			return texto.texto, true
+		}
+	case *nativearm64.GuestString:
+		if texto != nil {
+			return texto.String(), true
 		}
 	}
 	return "", false
@@ -2999,7 +3058,8 @@ func objetoDalvikDesdeStringJNI(value any) (*objetoDalvik, bool) {
 	if !ok || texto == nil {
 		return nil, false
 	}
-	return cadenaObjeto(texto.String()), true
+	return &objetoDalvik{clase: "Ljava/lang/String;", claseConcreta: "Ljava/lang/String;",
+		campos: map[string]any{}, texto: texto.String(), nativeString: texto}, true
 }
 
 func nombreClaseJNI(descriptor string) string {
@@ -3067,6 +3127,7 @@ func (m *maquinaDalvik) ejecutaNativoARM64(clase string, met *metodoDalvik, args
 	arrayBackrefs := map[*arregloDalvik]uint64{}
 	byteArrayBackrefs := map[*arregloDalvik]uint64{}
 	stringObjectBackrefs := map[*objetoDalvik]uint64{}
+	guestStringBackrefs := map[*nativearm64.GuestString]uint64{}
 	stringValueBackrefs := map[string]uint64{}
 	defer func() {
 		for array, ref := range arrayBackrefs {
@@ -3177,13 +3238,33 @@ func (m *maquinaDalvik) ejecutaNativoARM64(clase string, met *metodoDalvik, args
 			}
 			var ref uint64
 			if objeto, ok := value.(*objetoDalvik); ok {
-				ref = stringObjectBackrefs[objeto]
+				if objeto.nativeString != nil {
+					ref = guestStringBackrefs[objeto.nativeString]
+					if ref == 0 {
+						ref, err = guest.NewObjectRef(objeto.nativeString, "java/lang/String")
+						if err != nil {
+							return nil, fmt.Errorf("JNI %s parámetro %d: %w", met.nombre, i, err)
+						}
+						guestStringBackrefs[objeto.nativeString] = ref
+					}
+				} else {
+					ref = stringObjectBackrefs[objeto]
+				}
 				if ref == 0 {
 					ref, err = guest.NewStringRef(texto)
 					if err != nil {
 						return nil, fmt.Errorf("JNI %s parámetro %d: %w", met.nombre, i, err)
 					}
 					stringObjectBackrefs[objeto] = ref
+				}
+			} else if objeto, ok := value.(*nativearm64.GuestString); ok {
+				ref = guestStringBackrefs[objeto]
+				if ref == 0 {
+					ref, err = guest.NewObjectRef(objeto, "java/lang/String")
+					if err != nil {
+						return nil, fmt.Errorf("JNI %s parámetro %d: %w", met.nombre, i, err)
+					}
+					guestStringBackrefs[objeto] = ref
 				}
 			} else {
 				ref = stringValueBackrefs[texto]
