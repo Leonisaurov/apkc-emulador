@@ -701,6 +701,39 @@ func valorDalvikDesdeJNI(value any) any {
 	return value
 }
 
+func arregloDalvikDesdeObjectArrayJNI(descriptor string, values []any) *arregloDalvik {
+	result := &arregloDalvik{tipo: descriptor, datos: make([]any, len(values))}
+	strings := map[*nativearm64.GuestString]*objetoDalvik{}
+	bitmaps := map[*nativearm64.GuestBitmap]*objetoDalvik{}
+	for index, value := range values {
+		switch object := value.(type) {
+		case *nativearm64.GuestString:
+			if object == nil {
+				continue
+			}
+			wrapped := strings[object]
+			if wrapped == nil {
+				wrapped, _ = objetoDalvikDesdeStringJNI(object)
+				strings[object] = wrapped
+			}
+			result.datos[index] = wrapped
+		case *nativearm64.GuestBitmap:
+			if object == nil {
+				continue
+			}
+			wrapped := bitmaps[object]
+			if wrapped == nil {
+				wrapped, _ = valorDalvikDesdeJNI(object).(*objetoDalvik)
+				bitmaps[object] = wrapped
+			}
+			result.datos[index] = wrapped
+		default:
+			result.datos[index] = value
+		}
+	}
+	return result
+}
+
 func (o *objetoDalvik) JNIObjectField() (any, string, error) {
 	if o == nil {
 		return nil, "", fmt.Errorf("JNI object field contains a nil Dalvik object")
@@ -3755,6 +3788,12 @@ func (m *maquinaDalvik) ejecutaNativoARM64(clase string, met *metodoDalvik, args
 		if strings.HasPrefix(retorno, "L") || strings.HasPrefix(retorno, "[") {
 			if integerResult == 0 {
 				return nil, nil
+			}
+			if descriptor, values, isObjectArray := guest.ObjectArray(integerResult); isObjectArray {
+				if descriptor != retorno {
+					return nil, fmt.Errorf("JNI %s devolvió %s, pero declara %s", met.nombre, descriptor, retorno)
+				}
+				return arregloDalvikDesdeObjectArrayJNI(descriptor, values), nil
 			}
 			object, ok := guest.ObjectRef(integerResult)
 			if ok {
