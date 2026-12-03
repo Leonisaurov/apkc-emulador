@@ -973,6 +973,66 @@ func elfNativeNoArgCallbackFixture(symbol, methodName, signature string, slot in
 	return elfNativeSymbolFixtureCode(symbol, code)
 }
 
+func elfNativeStringLengthCallbackFixture(symbol string) []byte {
+	words := []uint32{}
+	emit := func(instruction uint32) int {
+		words = append(words, instruction)
+		return len(words) - 1
+	}
+	adrName, adrSignature := -1, -1
+	emit(0xa9bf53f3)                  // stp x19, x20, [sp, #-16]!
+	emit(0xa9bf5bf5)                  // stp x21, x22, [sp, #-16]!
+	emit(0xa9bf63f7)                  // stp x23, x24, [sp, #-16]!
+	emit(0xaa0003f3)                  // mov x19, x0 (JNIEnv)
+	emit(0xaa0203f4)                  // mov x20, x2 (jstring argument)
+	emit(0xaa1e03f5)                  // mov x21, x30 (native caller return address)
+	emit(0xaa1303e0)                  // mov x0, x19
+	emit(0xaa1403e1)                  // mov x1, x20
+	emit(0xf9400008)                  // ldr x8, [x0] (JNIEnv table)
+	emit(0xf9400108 | uint32(31)<<10) // ldr x8, [x8, #248] (GetObjectClass)
+	emit(0xd63f0100)                  // blr x8
+	emit(0xaa0003f6)                  // mov x22, x0 (String jclass)
+	emit(0xaa1303e0)                  // mov x0, x19
+	emit(0xaa1603e1)                  // mov x1, x22
+	adrName = emit(0)                 // adr x2, "length"
+	adrSignature = emit(0)            // adr x3, "()I"
+	emit(0xf9400008)                  // ldr x8, [x0] (JNIEnv table)
+	emit(0xf9400108 | uint32(33)<<10) // ldr x8, [x8, #264] (GetMethodID)
+	emit(0xd63f0100)                  // blr x8
+	emit(0xaa0003f7)                  // mov x23, x0 (jmethodID)
+	emit(0xaa1303e0)                  // mov x0, x19
+	emit(0xaa1403e1)                  // mov x1, x20
+	emit(0xaa1703e2)                  // mov x2, x23
+	emit(0xaa1f03e3)                  // mov x3, xzr (empty jvalue array)
+	emit(0xf9400008)                  // ldr x8, [x0] (JNIEnv table)
+	emit(0xf9400108 | uint32(51)<<10) // ldr x8, [x8, #408] (CallIntMethodA)
+	emit(0xd63f0100)                  // blr x8
+	emit(0xaa1503fe)                  // mov x30, x21 (restore native caller return address)
+	emit(0xa8c163f7)                  // ldp x23, x24, [sp], #16
+	emit(0xa8c15bf5)                  // ldp x21, x22, [sp], #16
+	emit(0xa8c153f3)                  // ldp x19, x20, [sp], #16
+	emit(0xd65f03c0)                  // ret (jint result remains in w0)
+	nameOffset := len(words) * 4
+	data := []byte("length\x00()I\x00")
+	signatureOffset := nameOffset + len("length") + 1
+	adr := func(register, instruction, target int) uint32 {
+		delta := int64(target - instruction*4)
+		if delta < -(1<<20) || delta >= 1<<20 {
+			panic("JNI String callback fixture ADR target is out of range")
+		}
+		immediate := uint32(delta) & 0x1fffff
+		return 0x10000000 | (immediate&3)<<29 | ((immediate>>2)&0x7ffff)<<5 | uint32(register)
+	}
+	words[adrName] = adr(2, adrName, nameOffset)
+	words[adrSignature] = adr(3, adrSignature, signatureOffset)
+	code := make([]byte, len(words)*4+len(data))
+	for index, word := range words {
+		binary.LittleEndian.PutUint32(code[index*4:], word)
+	}
+	copy(code[len(words)*4:], data)
+	return elfNativeSymbolFixtureCode(symbol, code)
+}
+
 func elfNativeBooleanCallbackFixture(symbol string) []byte {
 	words := []uint32{}
 	emit := func(instruction uint32) int {
@@ -3087,6 +3147,95 @@ public class NativeActivity extends Activity {
 	}
 	if len(m.intentosNativos) != 1 || m.intentosNativos[0].Estado != "cargada" {
 		t.Fatalf("failure DSO did not load: %+v", m.intentosNativos)
+	}
+}
+
+func TestDexJNILlamaStringLengthDesdeMetodoJavaExterno(t *testing.T) {
+	const libraryName = "libjni_string_method_fixture.so"
+	native := elfNativeStringLengthCallbackFixture(
+		"Java_prueba_nativefixture_NativeBridge_getLength")
+	dexBytes := dexDeFuentes(t,
+		fuenteJava{nombre: "NativeBridge.java", contenido: `package prueba.nativefixture;
+public class NativeBridge {
+  public native int getLength(String value);
+  public static void main(String[] args) {
+    System.loadLibrary("jni_string_method_fixture");
+    NativeBridge bridge = new NativeBridge();
+    System.out.println(bridge.getLength("Hola ñ"));
+    System.out.println(bridge.getLength("A😀"));
+  }
+}`},
+		fuenteJava{nombre: "NativeActivity.java", contenido: `package prueba.nativefixture;
+import android.app.Activity;
+import android.os.Bundle;
+public class NativeActivity extends Activity {
+  public void onCreate(Bundle state) { NativeBridge.main(new String[0]); }
+}`},
+	)
+	manifest, err := escribeAXML(manifiestoConActividad("prueba.nativefixture.NativeActivity"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var apk bytes.Buffer
+	writer := zip.NewWriter(&apk)
+	for _, file := range []struct {
+		name string
+		data []byte
+	}{
+		{name: "AndroidManifest.xml", data: manifest},
+		{name: "classes.dex", data: dexBytes},
+		{name: "lib/arm64-v8a/" + libraryName, data: native},
+	} {
+		entry, err := writer.Create(file.name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := entry.Write(file.data); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if path := os.Getenv("APKC_JNI_STRING_METHOD_APK_OUT"); path != "" {
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, apk.Bytes(), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	archive, err := zip.NewReader(bytes.NewReader(apk.Bytes()), int64(apk.Len()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dex, err := readDex(dexBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	program, err := cargaPrograma(dex)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const owner = "Lprueba/nativefixture/NativeBridge;"
+	program.nativeLibrary = cargadorNativoARM64DeAPK(archive)
+	m := nuevaMaquina(program, nil)
+	main := program.clases[owner].metodos["main([Ljava/lang/String;)V"]
+	if main == nil {
+		t.Fatal("fixture DEX has no NativeBridge.main")
+	}
+	if _, err := m.ejecutaCuerpo(owner, main,
+		[]any{&arregloDalvik{tipo: "[Ljava/lang/String;", datos: []any{}}},
+		[]string{"[Ljava/lang/String;"}); err != nil {
+		t.Fatalf("JNI GetMethodID/CallIntMethodA did not dispatch String.length: %v; output=%v; notices=%v",
+			err, m.consola, m.avisos)
+	}
+	if len(m.consola) != 2 || m.consola[0].Texto != "6" || m.consola[1].Texto != "3" {
+		t.Fatalf("String.length JNI output=%v, want UTF-16 lengths [6 3]", m.consola)
+	}
+	if len(m.intentosNativos) != 1 || m.intentosNativos[0].Biblioteca != libraryName ||
+		m.intentosNativos[0].Estado != "cargada" {
+		t.Fatalf("String callback DSO did not load: %+v", m.intentosNativos)
 	}
 }
 

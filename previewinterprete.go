@@ -3245,6 +3245,49 @@ func (m *maquinaDalvik) ejecutaNativoARM64(clase string, met *metodoDalvik, args
 		return claseAsignableDesdeDex(m.prog, target, source)
 	})
 	guest.SetInstanceMethodInvoker(func(owner, name, signature string, receiver any, values []any) (any, error) {
+		if nativeString, ok := receiver.(*nativearm64.GuestString); ok && nativeString != nil &&
+			(owner == "java/lang/String" || owner == "Ljava/lang/String;") {
+			stringObject, ok := objetoDalvikDesdeStringJNI(nativeString)
+			if !ok {
+				return nil, fmt.Errorf("JNI callback %s.%s%s could not adapt its String receiver", owner, name, signature)
+			}
+			arguments := append([]any(nil), values...)
+			for i, value := range arguments {
+				if argumentString, ok := value.(*nativearm64.GuestString); ok && argumentString != nil {
+					arguments[i], _ = objetoDalvikDesdeStringJNI(argumentString)
+				}
+			}
+			result, handled, callErr := m.intentaStub([]string{"Ljava/lang/String;"}, name, signature,
+				arguments, stringObject)
+			if exception := excepcionDe(callErr); exception != nil {
+				message := ""
+				if exception.objeto != nil {
+					message = exception.objeto.mensajeExcepcion
+				}
+				guest.SetPendingExceptionObject(nombreClaseJNI(exception.tipo), message, exception.objeto)
+				returnType := ""
+				if close := strings.IndexByte(signature, ')'); close >= 0 {
+					returnType = signature[close+1:]
+				}
+				switch returnType {
+				case "V":
+					return nil, nil
+				case "J":
+					return int64(0), nil
+				case "F", "D":
+					return float64(0), nil
+				default:
+					return int32(0), nil
+				}
+			}
+			if callErr != nil {
+				return nil, callErr
+			}
+			if !handled {
+				return nil, fmt.Errorf("JNI callback method %s.%s%s is not implemented for external String", owner, name, signature)
+			}
+			return result, nil
+		}
 		object, ok := receiver.(*objetoDalvik)
 		if !ok || object == nil {
 			return nil, fmt.Errorf("JNI callback %s.%s%s recibió receptor %T, no un objeto DEX", owner, name, signature, receiver)
