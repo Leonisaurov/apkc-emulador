@@ -488,6 +488,9 @@ func marcaRetiradas(v *objetoDalvik) {
 // le puso, la etiqueta de `setTag` y el listener que se registró sobre una view.
 type objetoDalvik struct {
 	clase string
+	// nativeBitmap conserva el bitmap que creó una llamada JNI/AndroidBitmap, para que el objeto
+	// siga siendo una referencia Dalvik y pueda volver a entrar al guest con el mismo jobject.
+	nativeBitmap *nativearm64.GuestBitmap
 	// claseConcreta conserva el tipo de tiempo de ejecución cuando un `check-cast` actualiza `clase`
 	// al tipo visible en ese punto del dex. `check-cast` no cambia la identidad: la clase concreta
 	// gobierna `instance-of` y el despacho virtual/interfaz; la clase visible sigue disponible para
@@ -1121,6 +1124,8 @@ type maquinaDalvik struct {
 	// nativeArrays mantiene la identidad Java↔JNI de los float[] ya pasados a una DSO; las
 	// llamadas sucesivas actualizan el mismo handle en vez de reservar copias por interacción.
 	nativeArrays map[*arregloDalvik]uint64
+	// nativeByteArrays mantiene la identidad de los byte[] empaquetados al entrar en una DSO.
+	nativeByteArrays map[*arregloDalvik]uint64
 	// metodoActual es el cuerpo Dalvik activo, para dar contexto a avisos tipados.
 	metodoActual string
 	// origenAPIActual es el owner simbólico del method_id en invoca. La jerarquía del receptor
@@ -2824,11 +2829,25 @@ func permiteSimboloCortoJNI(program *programaDalvik, clase, nombre string) bool 
 }
 
 func esNuloFloatArrayJNI(value any) bool {
-	if value == nil {
+	if esNuloDalvikRef(value) {
 		return true
 	}
 	array, ok := value.(*arregloDalvik)
 	return ok && array == nil
+}
+
+// Dalvik comparte el patrón cero entre el entero 0 y una referencia nula; el descriptor del
+// parámetro JNI es quien permite interpretar ese registro como null.
+func esNuloDalvikRef(value any) bool {
+	switch v := value.(type) {
+	case nil:
+		return true
+	case int32:
+		return v == 0
+	case int64:
+		return v == 0
+	}
+	return false
 }
 
 func referenciaObjetoJNI(value any) (any, string, bool) {
@@ -2843,6 +2862,9 @@ func referenciaObjetoJNI(value any) (any, string, bool) {
 		descriptor := object.claseConcreta
 		if descriptor == "" {
 			descriptor = object.clase
+		}
+		if object.nativeBitmap != nil {
+			return object.nativeBitmap, descriptor, descriptor != ""
 		}
 		return object, descriptor, descriptor != ""
 	case *arregloDalvik:
@@ -2918,10 +2940,15 @@ func (m *maquinaDalvik) ejecutaNativoARM64(clase string, met *metodoDalvik, args
 	}
 	var floatArgs []float32
 	arrayBackrefs := map[*arregloDalvik]uint64{}
+	byteArrayBackrefs := map[*arregloDalvik]uint64{}
 	defer func() {
 		for array, ref := range arrayBackrefs {
 			guest.DeleteFloatArray(ref)
 			delete(m.nativeArrays, array)
+		}
+		for array, ref := range byteArrayBackrefs {
+			guest.DeleteByteArray(ref)
+			delete(m.nativeByteArrays, array)
 		}
 	}()
 	for i, descriptor := range params {
@@ -2976,10 +3003,49 @@ func (m *maquinaDalvik) ejecutaNativoARM64(clase string, met *metodoDalvik, args
 			}
 			arrayBackrefs[array] = ref
 			guestArgs = append(guestArgs, ref)
+		case "[B":
+			if esNuloDalvikRef(value) {
+				guestArgs = append(guestArgs, 0)
+				continue
+			}
+			array, isArray := value.(*arregloDalvik)
+			if !isArray {
+				return nil, fmt.Errorf("JNI %s parámetro %d: se esperaba byte[]", met.nombre, i)
+			}
+			values := make([]byte, len(array.datos))
+			for j, item := range array.datos {
+				number, convErr := aInt32(item)
+				if convErr != nil {
+					return nil, fmt.Errorf("JNI %s byte[][%d] (%T %#v): %w", met.nombre, j, item, item, convErr)
+				}
+				values[j] = byte(number)
+			}
+			ref := m.nativeByteArrays[array]
+			if ref == 0 {
+				ref, err = guest.NewByteArray(values)
+				if err != nil {
+					return nil, fmt.Errorf("JNI %s byte[] parámetro %d: %w", met.nombre, i, err)
+				}
+				if err = guest.BindObjectRef(ref, array, array.tipo); err != nil {
+					return nil, fmt.Errorf("JNI %s byte[] parámetro %d: %w", met.nombre, i, err)
+				}
+				if m.nativeByteArrays == nil {
+					m.nativeByteArrays = map[*arregloDalvik]uint64{}
+				}
+				m.nativeByteArrays[array] = ref
+			} else if err = guest.SetByteArray(ref, values); err != nil {
+				return nil, err
+			}
+			byteArrayBackrefs[array] = ref
+			guestArgs = append(guestArgs, ref)
 		case "D":
 			return nil, fmt.Errorf("JNI %s: argumentos double aún no están conectados al guest", met.nombre)
 		default:
 			if strings.HasPrefix(descriptor, "L") || strings.HasPrefix(descriptor, "[") {
+				if esNuloDalvikRef(value) {
+					guestArgs = append(guestArgs, 0)
+					continue
+				}
 				identity, runtimeDescriptor, ok := referenciaObjetoJNI(value)
 				if !ok {
 					return nil, fmt.Errorf("JNI %s parámetro %d: se esperaba referencia %s, se recibió %T",
@@ -3027,6 +3093,12 @@ func (m *maquinaDalvik) ejecutaNativoARM64(clase string, met *metodoDalvik, args
 			array.datos[i] = actualizado[i]
 		}
 	}
+	for array, ref := range byteArrayBackrefs {
+		actualizado := guest.ByteArray(ref)
+		for i := range array.datos {
+			array.datos[i] = int32(int8(actualizado[i]))
+		}
+	}
 	switch retorno {
 	case "V":
 		return nil, nil
@@ -3055,6 +3127,11 @@ func (m *maquinaDalvik) ejecutaNativoARM64(clase string, met *metodoDalvik, args
 			object, ok := guest.ObjectRef(integerResult)
 			if !ok {
 				return nil, fmt.Errorf("JNI %s devolvió jobject desconocido o temporal %#x", met.nombre, integerResult)
+			}
+			if bitmap, isBitmap := object.(*nativearm64.GuestBitmap); isBitmap {
+				const bitmapDescriptor = "Landroid/graphics/Bitmap;"
+				return &objetoDalvik{clase: bitmapDescriptor, claseConcreta: bitmapDescriptor,
+					campos: map[string]any{}, nativeBitmap: bitmap}, nil
 			}
 			return object, nil
 		}
@@ -10982,6 +11059,87 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			"Landroid/widget/CompoundButton;", "Landroid/widget/CheckedTextView;")
 	}
 	obj, _ := receptor.(*objetoDalvik)
+	if obj != nil && obj.nativeBitmap != nil {
+		bitmap := obj.nativeBitmap
+		switch nombre {
+		case "getWidth":
+			if proto == "()I" && len(vals) == 0 {
+				return int32(bitmap.Width), true, nil
+			}
+		case "getHeight":
+			if proto == "()I" && len(vals) == 0 {
+				return int32(bitmap.Height), true, nil
+			}
+		case "getRowBytes":
+			if proto == "()I" && len(vals) == 0 {
+				return int32(bitmap.Stride), true, nil
+			}
+		case "getByteCount", "getAllocationByteCount":
+			if proto == "()I" && len(vals) == 0 {
+				return int32(bitmap.Stride * bitmap.Height), true, nil
+			}
+		case "hasAlpha", "isMutable":
+			if proto == "()Z" && len(vals) == 0 {
+				return int32(1), true, nil
+			}
+		case "getPixel":
+			if proto == "(II)I" && len(vals) == 2 {
+				x, err := aInt32(vals[0])
+				if err != nil {
+					return nil, true, err
+				}
+				y, err := aInt32(vals[1])
+				if err != nil {
+					return nil, true, err
+				}
+				r, g, b, a, ok := bitmap.RGBAAt(uint32(x), uint32(y))
+				if x < 0 || y < 0 || !ok {
+					return nil, true, nuevaExcepcion("Ljava/lang/IllegalArgumentException;",
+						"Bitmap.getPixel coordinates (%d,%d) are outside %dx%d", x, y,
+						bitmap.Width, bitmap.Height)
+				}
+				color := uint32(a)<<24 | uint32(r)<<16 | uint32(g)<<8 | uint32(b)
+				return int32(color), true, nil
+			}
+		case "setPixel":
+			if proto == "(III)V" && len(vals) == 3 {
+				x, err := aInt32(vals[0])
+				if err != nil {
+					return nil, true, err
+				}
+				y, err := aInt32(vals[1])
+				if err != nil {
+					return nil, true, err
+				}
+				color, err := aInt32(vals[2])
+				if err != nil {
+					return nil, true, err
+				}
+				c := uint32(color)
+				if x < 0 || y < 0 || !bitmap.SetRGBAAt(uint32(x), uint32(y),
+					byte(c>>16), byte(c>>8), byte(c), byte(c>>24)) {
+					return nil, true, nuevaExcepcion("Ljava/lang/IllegalArgumentException;",
+						"Bitmap.setPixel coordinates (%d,%d) are outside %dx%d", x, y,
+						bitmap.Width, bitmap.Height)
+				}
+				return nil, true, nil
+			}
+		case "eraseColor":
+			if proto == "(I)V" && len(vals) == 1 {
+				color, err := aInt32(vals[0])
+				if err != nil {
+					return nil, true, err
+				}
+				c := uint32(color)
+				for y := uint32(0); y < bitmap.Height; y++ {
+					for x := uint32(0); x < bitmap.Width; x++ {
+						bitmap.SetRGBAAt(x, y, byte(c>>16), byte(c>>8), byte(c), byte(c>>24))
+					}
+				}
+				return nil, true, nil
+			}
+		}
+	}
 	// Rect is the value object AndroidX uses for decor and content padding. The preview stores its
 	// four coordinates in the same field names the DEX reads later, so set/measure calls share state.
 	if obj != nil && (es("Landroid/graphics/Rect;") ||

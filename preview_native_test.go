@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"debug/elf"
+	"encoding/base64"
 	"encoding/binary"
 	"math"
 	"os"
@@ -851,6 +852,165 @@ public class NativeActivity extends Activity {
 	}
 	if len(machine.consola) != 1 || machine.consola[0].Texto != "JNI_OK" {
 		t.Fatalf("DEX output=%v, want [JNI_OK] after loading the real DSO", machine.consola)
+	}
+}
+
+func TestDexLoadRealGlideWebpDecodesByteArray(t *testing.T) {
+	path := os.Getenv("APKC_NATIVE_GLIDE_WEBP_FIXTURE")
+	if path == "" {
+		t.Skip("set APKC_NATIVE_GLIDE_WEBP_FIXTURE to the ARM64 DSO extracted from the Watch runtime APK")
+	}
+	library, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dexBytes := dexDeFuentes(t,
+		fuenteJava{nombre: "WebpBitmapFactory.java", contenido: `package com.bumptech.glide.integration.webp;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+public class WebpBitmapFactory {
+  public static native Bitmap nativeDecodeByteArray(byte[] data, int offset, int length,
+      BitmapFactory.Options options, float scale, byte[] tempStorage);
+}`},
+		fuenteJava{nombre: "NativeBridge.java", contenido: `package prueba.nativefixture;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import com.bumptech.glide.integration.webp.WebpBitmapFactory;
+public class NativeBridge {
+  public static void main(String[] args) {
+    System.loadLibrary("glide-webp");
+  }
+  public static void decodeSample() {
+    byte[] encoded = new byte[36];
+    encoded[0] = 82; encoded[1] = 73; encoded[2] = 70; encoded[3] = 70;
+    encoded[4] = 28; encoded[5] = 0; encoded[6] = 0; encoded[7] = 0;
+    encoded[8] = 87; encoded[9] = 69; encoded[10] = 66; encoded[11] = 80;
+    encoded[12] = 86; encoded[13] = 80; encoded[14] = 56; encoded[15] = 76;
+    encoded[16] = 15; encoded[17] = 0; encoded[18] = 0; encoded[19] = 0;
+    encoded[20] = 47; encoded[21] = 1; encoded[22] = 64; encoded[23] = 0;
+    encoded[24] = 0; encoded[25] = 7; encoded[26] = 16; encoded[27] = (byte)-3;
+    encoded[28] = (byte)-113; encoded[29] = (byte)-2; encoded[30] = 7; encoded[31] = 34;
+    encoded[32] = (byte)-94; encoded[33] = (byte)-1; encoded[34] = 1; encoded[35] = 0;
+    decode(encoded, 0, 36, null, 1.0f, null);
+  }
+  public static Bitmap decode(byte[] encoded, int offset, int length,
+      BitmapFactory.Options options, float scale, byte[] tempStorage) {
+    Bitmap bitmap = WebpBitmapFactory.nativeDecodeByteArray(
+        encoded, offset, length, options, scale, tempStorage);
+    if (bitmap == null) System.out.println("DECODE_NULL");
+    else if (bitmap.getWidth() != 2) System.out.println("DECODE_BAD_WIDTH");
+    else if (bitmap.getHeight() != 2) System.out.println("DECODE_BAD_HEIGHT");
+    else if (bitmap.getRowBytes() != 8) System.out.println("DECODE_BAD_STRIDE");
+    else if (bitmap.getPixel(0, 0) != 0xffff0000) System.out.println("DECODE_BAD_PIXEL");
+    else System.out.println("DECODE_OK");
+    return bitmap;
+  }
+}`},
+		fuenteJava{nombre: "NativeActivity.java", contenido: `package prueba.nativefixture;
+import android.app.Activity;
+import android.os.Bundle;
+public class NativeActivity extends Activity {
+  public void onCreate(Bundle state) {
+    NativeBridge.main(new String[0]);
+    NativeBridge.decodeSample();
+  }
+}`},
+	)
+	manifest, err := escribeAXML(manifiestoConActividad("prueba.nativefixture.NativeActivity"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var apk bytes.Buffer
+	writer := zip.NewWriter(&apk)
+	for _, file := range []struct {
+		name string
+		data []byte
+	}{
+		{name: "AndroidManifest.xml", data: manifest},
+		{name: "classes.dex", data: dexBytes},
+		{name: "lib/arm64-v8a/libglide-webp.so", data: library},
+	} {
+		entry, err := writer.Create(file.name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := entry.Write(file.data); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if outputPath := os.Getenv("APKC_NATIVE_GLIDE_WEBP_APK_OUT"); outputPath != "" {
+		if err := os.WriteFile(outputPath, apk.Bytes(), 0o600); err != nil {
+			t.Fatalf("write generated Glide decode APK %s: %v", outputPath, err)
+		}
+	}
+	archive, err := zip.NewReader(bytes.NewReader(apk.Bytes()), int64(apk.Len()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dex, err := readDex(dexBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	program, err := cargaPrograma(dex)
+	if err != nil {
+		t.Fatal(err)
+	}
+	program.nativeLibrary = cargadorNativoARM64DeAPK(archive)
+	machine := nuevaMaquina(program, nil)
+	class := "Lprueba/nativefixture/NativeBridge;"
+	main := program.clases[class].metodos["main([Ljava/lang/String;)V"]
+	if main == nil {
+		t.Fatal("fixture DEX has no NativeBridge.main")
+	}
+	if _, err := machine.ejecutaCuerpo(class, main,
+		[]any{&arregloDalvik{tipo: "[Ljava/lang/String;", datos: []any{}}}, []string{"[Ljava/lang/String;"}); err != nil {
+		t.Fatalf("real Glide byte-array decode failed: %v; notices=%v", err, machine.avisos)
+	}
+	sample := program.clases[class].metodos["decodeSample()V"]
+	if sample == nil {
+		t.Fatal("fixture DEX has no NativeBridge.decodeSample()V")
+	}
+	if _, err := machine.ejecutaCuerpo(class, sample, nil, nil); err != nil {
+		t.Fatalf("real Glide decode from DEX byte-array stores failed: %v; notices=%v", err, machine.avisos)
+	}
+	encoded, err := base64.StdEncoding.DecodeString("UklGRhwAAABXRUJQVlA4TA8AAAAvAUAAAAcQ/Y/+ByKi/wEA")
+	if err != nil {
+		t.Fatal(err)
+	}
+	input := &arregloDalvik{tipo: "[B", datos: make([]any, len(encoded))}
+	for i, value := range encoded {
+		input.datos[i] = int32(int8(value))
+	}
+	decode := program.clases[class].metodos["decode([BIILandroid/graphics/BitmapFactory$Options;F[B)Landroid/graphics/Bitmap;"]
+	if decode == nil {
+		t.Fatal("fixture DEX has no NativeBridge.decode([BIILandroid/graphics/BitmapFactory$Options;F[B)Bitmap")
+	}
+	decoded, err := machine.ejecutaCuerpo(class, decode,
+		[]any{input, int32(0), int32(len(encoded)), nil, float32(1), nil},
+		[]string{"[B", "I", "I", "Landroid/graphics/BitmapFactory$Options;", "F", "[B"})
+	if err != nil {
+		t.Fatalf("real Glide decode call failed: %v; notices=%v", err, machine.avisos)
+	}
+	bitmapObject, ok := decoded.(*objetoDalvik)
+	if !ok || bitmapObject.nativeBitmap == nil {
+		t.Fatalf("decoded result=%T %#v, want a Dalvik Bitmap backed by native pixel memory", decoded, decoded)
+	}
+	bitmap := bitmapObject.nativeBitmap
+	if bitmap.Width != 2 || bitmap.Height != 2 || bitmap.Stride != 8 {
+		t.Fatalf("decoded bitmap dimensions=%dx%d stride=%d, want 2x2 stride 8", bitmap.Width, bitmap.Height, bitmap.Stride)
+	}
+	pixels := bitmap.PixelBytes()
+	wantPixels := bytes.Repeat([]byte{0xff, 0x00, 0x00, 0xff}, 4)
+	if !bytes.Equal(pixels, wantPixels) {
+		t.Fatalf("decoded bitmap pixels=%x, want four opaque red RGBA pixels %x", pixels, wantPixels)
+	}
+	t.Logf("decoded real Glide bitmap: %dx%d RGBA bytes=%x", bitmap.Width, bitmap.Height, pixels)
+	if len(machine.consola) != 2 || machine.consola[0].Texto != "DECODE_OK" ||
+		machine.consola[1].Texto != "DECODE_OK" {
+		t.Fatalf("decoded bitmap output=%v, want [DECODE_OK DECODE_OK]", machine.consola)
 	}
 }
 
