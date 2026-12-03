@@ -378,6 +378,47 @@ func elfNativeIntArrayModifyFixture(symbol string) []byte {
 	return elfNativeSymbolFixtureCode(symbol, code)
 }
 
+func elfNativeLongArrayModifyFixture(symbol string) []byte {
+	words := []uint32{
+		0xa9bf53f3,                   // stp x19, x20, [sp, #-16]!
+		0xa9bf5bf5,                   // stp x21, x22, [sp, #-16]!
+		0xa9bf63f7,                   // stp x23, x24, [sp, #-16]!
+		0xaa0003f3,                   // mov x19, x0 (JNIEnv)
+		0xaa0203f4,                   // mov x20, x2 (long[])
+		0xaa1e03f6,                   // mov x22, x30 (caller return address)
+		0xaa1303e0,                   // mov x0, x19
+		0xaa1403e1,                   // mov x1, x20
+		0xd2800002,                   // mov x2, #0 (isCopy)
+		0xf9400008,                   // ldr x8, [x0]
+		0xf9400108 | uint32(188)<<10, // ldr x8, [x8, #1504] (JNIEnv.GetLongArrayElements)
+		0xd63f0100,                   // blr x8
+		0xaa1603fe,                   // mov x30, x22
+		0xaa0003f5,                   // mov x21, x0 (elements)
+		0xf94006a8,                   // ldr x8, [x21, #8]
+		0x91001d08,                   // add x8, x8, #7
+		0xf90006a8,                   // str x8, [x21, #8]
+		0xaa0803f7,                   // mov x23, x8 (result survives release)
+		0xaa1303e0,                   // mov x0, x19
+		0xaa1403e1,                   // mov x1, x20
+		0xaa1503e2,                   // mov x2, x21
+		0xd2800003,                   // mov x3, #0 (JNI_DEFAULT)
+		0xf9400008,                   // ldr x8, [x0]
+		0xf9400108 | uint32(196)<<10, // ldr x8, [x8, #1568] (JNIEnv.ReleaseLongArrayElements)
+		0xd63f0100,                   // blr x8
+		0xaa1603fe,                   // mov x30, x22
+		0xaa1703e0,                   // mov x0, x23
+		0xa8c163f7,                   // ldp x23, x24, [sp], #16
+		0xa8c15bf5,                   // ldp x21, x22, [sp], #16
+		0xa8c153f3,                   // ldp x19, x20, [sp], #16
+		0xd65f03c0,                   // ret
+	}
+	code := make([]byte, len(words)*4)
+	for index, word := range words {
+		binary.LittleEndian.PutUint32(code[index*4:], word)
+	}
+	return elfNativeSymbolFixtureCode(symbol, code)
+}
+
 func elfNativeStaticFieldIncrementFixture(symbol, fieldName, fieldType string, wide bool) []byte {
 	words := []uint32{}
 	emit := func(instruction uint32) int {
@@ -1219,6 +1260,8 @@ func TestDexNativoStringConsultaLongitudUTF8PorTablaJNI(t *testing.T) {
 		"Java_prueba_nativefixture_NativeBridge_bumpByte", "small", "B", 97, 106, 0x11000403)
 	nativeIntArray := elfNativeIntArrayModifyFixture(
 		"Java_prueba_nativefixture_NativeBridge_editIntArray")
+	nativeLongArray := elfNativeLongArrayModifyFixture(
+		"Java_prueba_nativefixture_NativeBridge_editLongArray")
 	nativeObjectField := elfNativeObjectFieldRoundTripFixture(
 		"Java_prueba_nativefixture_NativeBridge_roundTrip")
 	nativeStaticIntField := elfNativeStaticFieldIncrementFixture(
@@ -1240,6 +1283,7 @@ public class NativeBridge {
   public static long staticTicks;
   public Object[] items;
   public native int editIntArray(int[] values);
+  public native long editLongArray(long[] values);
   public native int readStaticFields();
   public native int length(String value);
   public native int bump();
@@ -1255,6 +1299,7 @@ public class NativeBridge {
     System.loadLibrary("native_long_field_fixture");
     System.loadLibrary("native_byte_field_fixture");
     System.loadLibrary("native_int_array_fixture");
+    System.loadLibrary("native_long_array_fixture");
     System.loadLibrary("native_object_field_fixture");
     System.loadLibrary("native_static_int_field_fixture");
     System.loadLibrary("native_static_long_field_fixture");
@@ -1288,6 +1333,9 @@ public class NativeBridge {
     int[] values = new int[]{4, 10, 2};
     System.out.println(bridge.editIntArray(values));
     System.out.println(values[1]);
+    long[] longValues = new long[]{4L, 1099511627786L, 2L};
+    System.out.println(bridge.editLongArray(longValues));
+    System.out.println(longValues[1]);
   }
 }`},
 		fuenteJava{nombre: "StaticFields.java", contenido: `package prueba.nativefixture;
@@ -1322,6 +1370,7 @@ public class NativeActivity extends Activity {
 		{name: "lib/arm64-v8a/libnative_long_field_fixture.so", data: nativeLongField},
 		{name: "lib/arm64-v8a/libnative_byte_field_fixture.so", data: nativeByteField},
 		{name: "lib/arm64-v8a/libnative_int_array_fixture.so", data: nativeIntArray},
+		{name: "lib/arm64-v8a/libnative_long_array_fixture.so", data: nativeLongArray},
 		{name: "lib/arm64-v8a/libnative_object_field_fixture.so", data: nativeObjectField},
 		{name: "lib/arm64-v8a/libnative_static_int_field_fixture.so", data: nativeStaticIntField},
 		{name: "lib/arm64-v8a/libnative_static_long_field_fixture.so", data: nativeStaticLongField},
@@ -1371,7 +1420,7 @@ public class NativeActivity extends Activity {
 		[]string{"[Ljava/lang/String;"}); err != nil {
 		t.Fatalf("native JNIEnv string-length call failed: %v; notices=%v", err, m.avisos)
 	}
-	want := []string{"7", "0", "1", "2", "1", "2", "1", "1", "1", "2", "2", "1", "2", "2", "39", "39", "39", "1", "2", "1", "127", "-128", "17", "17"}
+	want := []string{"7", "0", "1", "2", "1", "2", "1", "1", "1", "2", "2", "1", "2", "2", "39", "39", "39", "1", "2", "1", "127", "-128", "17", "17", "1099511627793", "1099511627793"}
 	if len(m.consola) != len(want) {
 		t.Fatalf("native JNI string + field output=%v, want %v", m.consola, want)
 	}
