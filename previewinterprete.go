@@ -1293,6 +1293,8 @@ type maquinaDalvik struct {
 	nativeArrays map[*arregloDalvik]uint64
 	// nativeByteArrays mantiene la identidad de los byte[] empaquetados al entrar en una DSO.
 	nativeByteArrays map[*arregloDalvik]uint64
+	// nativeBooleanArrays mantiene la identidad de los boolean[] empaquetados al entrar en una DSO.
+	nativeBooleanArrays map[*arregloDalvik]uint64
 	// nativeIntArrays mantiene la identidad de los int[] empaquetados al entrar en una DSO.
 	nativeIntArrays map[*arregloDalvik]uint64
 	// nativeLongArrays mantiene la identidad de los long[] empaquetados al entrar en una DSO.
@@ -3233,6 +3235,7 @@ func (m *maquinaDalvik) ejecutaNativoARM64(clase string, met *metodoDalvik, args
 	var floatArgs []float32
 	arrayBackrefs := map[*arregloDalvik]uint64{}
 	byteArrayBackrefs := map[*arregloDalvik]uint64{}
+	booleanArrayBackrefs := map[*arregloDalvik]uint64{}
 	intArrayBackrefs := map[*arregloDalvik]uint64{}
 	longArrayBackrefs := map[*arregloDalvik]uint64{}
 	stringObjectBackrefs := map[*objetoDalvik]uint64{}
@@ -3246,6 +3249,10 @@ func (m *maquinaDalvik) ejecutaNativoARM64(clase string, met *metodoDalvik, args
 		for array, ref := range byteArrayBackrefs {
 			guest.DeleteByteArray(ref)
 			delete(m.nativeByteArrays, array)
+		}
+		for array, ref := range booleanArrayBackrefs {
+			guest.DeleteBooleanArray(ref)
+			delete(m.nativeBooleanArrays, array)
 		}
 		for array, ref := range intArrayBackrefs {
 			guest.DeleteIntArray(ref)
@@ -3307,6 +3314,43 @@ func (m *maquinaDalvik) ejecutaNativoARM64(clase string, met *metodoDalvik, args
 				return nil, err
 			}
 			arrayBackrefs[array] = ref
+			guestArgs = append(guestArgs, ref)
+		case "[Z":
+			if esNuloDalvikRef(value) {
+				guestArgs = append(guestArgs, 0)
+				continue
+			}
+			array, isArray := value.(*arregloDalvik)
+			if !isArray {
+				return nil, fmt.Errorf("JNI %s parámetro %d: se esperaba boolean[]", met.nombre, i)
+			}
+			values := make([]byte, len(array.datos))
+			for j, item := range array.datos {
+				number, convErr := aInt32(item)
+				if convErr != nil {
+					return nil, fmt.Errorf("JNI %s boolean[][%d] (%T %#v): %w", met.nombre, j, item, item, convErr)
+				}
+				if number != 0 {
+					values[j] = 1
+				}
+			}
+			ref := m.nativeBooleanArrays[array]
+			if ref == 0 {
+				ref, err = guest.NewBooleanArray(values)
+				if err != nil {
+					return nil, fmt.Errorf("JNI %s boolean[] parámetro %d: %w", met.nombre, i, err)
+				}
+				if err = guest.BindObjectRef(ref, array, array.tipo); err != nil {
+					return nil, fmt.Errorf("JNI %s boolean[] parámetro %d: %w", met.nombre, i, err)
+				}
+				if m.nativeBooleanArrays == nil {
+					m.nativeBooleanArrays = map[*arregloDalvik]uint64{}
+				}
+				m.nativeBooleanArrays[array] = ref
+			} else if err = guest.SetBooleanArray(ref, values); err != nil {
+				return nil, err
+			}
+			booleanArrayBackrefs[array] = ref
 			guestArgs = append(guestArgs, ref)
 		case "[B":
 			if esNuloDalvikRef(value) {
@@ -3521,6 +3565,16 @@ func (m *maquinaDalvik) ejecutaNativoARM64(clase string, met *metodoDalvik, args
 		actualizado := guest.ByteArray(ref)
 		for i := range array.datos {
 			array.datos[i] = int32(int8(actualizado[i]))
+		}
+	}
+	for array, ref := range booleanArrayBackrefs {
+		actualizado := guest.BooleanArray(ref)
+		for i, value := range actualizado {
+			if value != 0 {
+				array.datos[i] = int32(1)
+			} else {
+				array.datos[i] = int32(0)
+			}
 		}
 	}
 	for array, ref := range intArrayBackrefs {
