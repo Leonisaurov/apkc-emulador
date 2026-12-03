@@ -6,6 +6,7 @@ import (
 	"debug/elf"
 	"encoding/base64"
 	"encoding/binary"
+	"fmt"
 	"math"
 	"os"
 	"path/filepath"
@@ -667,6 +668,100 @@ func elfNativeNewObjectAFixture(symbol, className string) []byte {
 		delta := int64(target - instruction*4)
 		if delta < -(1<<20) || delta >= 1<<20 {
 			panic("JNI NewObjectA fixture ADR target is out of range")
+		}
+		immediate := uint32(delta) & 0x1fffff
+		return 0x10000000 | (immediate&3)<<29 | ((immediate>>2)&0x7ffff)<<5 | uint32(register)
+	}
+	words[5] = adr(1, 5, classOffset)
+	words[13] = adr(2, 13, initOffset)
+	words[14] = adr(3, 14, signatureOffset)
+	code := make([]byte, len(words)*4+len(data))
+	for index, word := range words {
+		binary.LittleEndian.PutUint32(code[index*4:], word)
+	}
+	copy(code[len(words)*4:], data)
+	return elfNativeSymbolFixtureCode(symbol, code)
+}
+
+func elfNativeNewObjectVariadicFixture(symbol, className string, slot int) []byte {
+	words := []uint32{
+		0xa9bf53f3,                  // stp x19, x20, [sp, #-16]!
+		0xa9bf5bf5,                  // stp x21, x22, [sp, #-16]!
+		0xaa0003f3,                  // mov x19, x0 (JNIEnv)
+		0xaa1e03f6,                  // mov x22, x30 (native caller return address)
+		0xaa1303e0,                  // mov x0, x19
+		0,                           // adr x1, class name
+		0xf9400008,                  // ldr x8, [x0]
+		0xf9400108 | uint32(6)<<10,  // ldr x8, [x8, #48] (JNIEnv.FindClass)
+		0xd63f0100,                  // blr x8
+		0xaa1603fe,                  // mov x30, x22
+		0xaa0003f5,                  // mov x21, x0 (jclass)
+		0xaa1303e0,                  // mov x0, x19
+		0xaa1503e1,                  // mov x1, x21
+		0,                           // adr x2, "<init>"
+		0,                           // adr x3, "(I)V"
+		0xf9400008,                  // ldr x8, [x0]
+		0xf9400108 | uint32(33)<<10, // ldr x8, [x8, #264] (JNIEnv.GetMethodID)
+		0xd63f0100,                  // blr x8
+		0xaa1603fe,                  // mov x30, x22
+		0xaa0003f4,                  // mov x20, x0 (jmethodID)
+	}
+	switch slot {
+	case 28:
+		words = append(words,
+			0x52800000|uint32(73)<<5|3,  // mov w3, #73 (variadic jint)
+			0xaa1303e0,                  // mov x0, x19
+			0xaa1503e1,                  // mov x1, x21
+			0xaa1403e2,                  // mov x2, x20
+			0xf9400008,                  // ldr x8, [x0]
+			0xf9400108|uint32(slot)<<10, // ldr x8, [x8, #224] (JNIEnv.NewObject)
+			0xd63f0100,                  // blr x8
+		)
+	case 29:
+		words = append(words,
+			0xd10303ff,                  // sub sp, sp, #192 (AArch64 register save area + va_list)
+			0x52800000|uint32(73)<<5|8,  // mov w8, #73
+			0xf9000fe8,                  // str x8, [sp, #24] (saved x3: first variadic jint)
+			0x910303e9,                  // add x9, sp, #192
+			0xf90043e9,                  // str x9, [sp, #128] (va_list.stack)
+			0x910103e9,                  // add x9, sp, #64
+			0xf90047e9,                  // str x9, [sp, #136] (va_list.gr_top)
+			0x910303e9,                  // add x9, sp, #192
+			0xf9004be9,                  // str x9, [sp, #144] (va_list.vr_top)
+			0x128004ea,                  // movn w10, #39 (va_list.gr_offs = -40, next x3)
+			0xb9009bea,                  // str w10, [sp, #152]
+			0x12800fea,                  // movn w10, #127 (va_list.vr_offs = -128)
+			0xb9009fea,                  // str w10, [sp, #156]
+			0xaa1303e0,                  // mov x0, x19
+			0xaa1503e1,                  // mov x1, x21
+			0xaa1403e2,                  // mov x2, x20
+			0x910203e3,                  // add x3, sp, #128 (va_list)
+			0xf9400008,                  // ldr x8, [x0]
+			0xf9400108|uint32(slot)<<10, // ldr x8, [x8, #232] (JNIEnv.NewObjectV)
+			0xd63f0100,                  // blr x8
+			0x910303ff,                  // add sp, sp, #192
+		)
+	default:
+		panic(fmt.Sprintf("JNI NewObject variadic fixture does not support slot %d", slot))
+	}
+	words = append(words,
+		0xaa1603fe, // mov x30, x22
+		0xa8c15bf5, // ldp x21, x22, [sp], #16
+		0xa8c153f3, // ldp x19, x20, [sp], #16
+		0xd65f03c0, // ret
+	)
+	classOffset := len(words) * 4
+	initOffset := classOffset + len(className) + 1
+	signatureOffset := initOffset + len("<init>") + 1
+	data := append([]byte(className), 0)
+	data = append(data, "<init>"...)
+	data = append(data, 0)
+	data = append(data, "(I)V"...)
+	data = append(data, 0)
+	adr := func(register, instruction, target int) uint32 {
+		delta := int64(target - instruction*4)
+		if delta < -(1<<20) || delta >= 1<<20 {
+			panic("JNI NewObject variadic fixture ADR target is out of range")
 		}
 		immediate := uint32(delta) & 0x1fffff
 		return 0x10000000 | (immediate&3)<<29 | ((immediate>>2)&0x7ffff)<<5 | uint32(register)
@@ -2274,6 +2369,10 @@ func TestDexNativoStringConsultaLongitudUTF8PorTablaJNI(t *testing.T) {
 		"Java_prueba_nativefixture_NativeBridge_createStringArray")
 	nativeNewObjectA := elfNativeNewObjectAFixture(
 		"Java_prueba_nativefixture_NativeBridge_createPayload", "prueba/nativefixture/NativePayload")
+	nativeNewObject := elfNativeNewObjectVariadicFixture(
+		"Java_prueba_nativefixture_NativeBridge_createPayloadVariadic", "prueba/nativefixture/NativePayload", 28)
+	nativeNewObjectV := elfNativeNewObjectVariadicFixture(
+		"Java_prueba_nativefixture_NativeBridge_createPayloadVAList", "prueba/nativefixture/NativePayload", 29)
 	nativeObjectArrayStore := elfNativeObjectArrayStoreFixture(
 		"Java_prueba_nativefixture_NativeBridge_storeReference")
 	nativeObjectArrayStoreClear := elfNativeObjectArrayStoreClearFixture(
@@ -2359,6 +2458,8 @@ public class NativeBridge {
   public native double[] createDoubleArray();
   public native String[] createStringArray(String initial);
   public static native NativePayload createPayload();
+  public static native NativePayload createPayloadVariadic();
+  public static native NativePayload createPayloadVAList();
   public native void storeReference(Object[] values, Object value);
   public native int storeAndClearReference(Object[] values, Object value);
   public native int callDexCallbacks(int delta);
@@ -2415,6 +2516,8 @@ public class NativeBridge {
   public static void main(String[] args) {
     System.loadLibrary("native_string_length");
     System.loadLibrary("native_new_object_fixture");
+    System.loadLibrary("native_new_object_variadic_fixture");
+    System.loadLibrary("native_new_object_valist_fixture");
     System.loadLibrary("native_int_field_fixture");
     System.loadLibrary("native_long_field_fixture");
     System.loadLibrary("native_byte_field_fixture");
@@ -2460,6 +2563,8 @@ public class NativeBridge {
     Object payload = new Object();
     System.out.println(bridge.length("Hola ñ"));
     System.out.println(createPayload().value);
+    System.out.println(createPayloadVariadic().value);
+    System.out.println(createPayloadVAList().value);
     System.out.println(bridge.length(null));
     System.out.println(bridge.bump());
     System.out.println(bridge.bump());
@@ -2590,6 +2695,8 @@ public class NativeActivity extends Activity {
 		{name: "classes.dex", data: dexBytes},
 		{name: "lib/arm64-v8a/libnative_string_length.so", data: native},
 		{name: "lib/arm64-v8a/libnative_new_object_fixture.so", data: nativeNewObjectA},
+		{name: "lib/arm64-v8a/libnative_new_object_variadic_fixture.so", data: nativeNewObject},
+		{name: "lib/arm64-v8a/libnative_new_object_valist_fixture.so", data: nativeNewObjectV},
 		{name: "lib/arm64-v8a/libnative_int_field_fixture.so", data: nativeIntField},
 		{name: "lib/arm64-v8a/libnative_long_field_fixture.so", data: nativeLongField},
 		{name: "lib/arm64-v8a/libnative_byte_field_fixture.so", data: nativeByteField},
@@ -2690,7 +2797,7 @@ public class NativeActivity extends Activity {
 	if stringArray.datos[0] != nil {
 		t.Fatalf("rejected incompatible JNI store changed String[]: %#v", stringArray.datos)
 	}
-	want := []string{"7", "73", "0", "1", "2", "1", "2", "1", "1", "1", "2", "2", "1", "2", "2", "39", "39", "39", "1", "2", "1", "1", "1", "1", "1", "127", "-128", "17", "17", "1099511627793", "1099511627793", "1", "1", "65537", "1", "-32750", "-32750", "1", "1", "2", "1", "1", "2", "1", "4.125", "37", "37", "1", "1", "1", "37", "37", "1", "0", "1099511627793", "3.125", "1.625", "-128", "65535", "-32768", "42", "42", "42", "1", "1", "1", "1", "2.875", "9", "ArrayStoreException caught by DEX"}
+	want := []string{"7", "73", "73", "73", "0", "1", "2", "1", "2", "1", "1", "1", "2", "2", "1", "2", "2", "39", "39", "39", "1", "2", "1", "1", "1", "1", "1", "127", "-128", "17", "17", "1099511627793", "1099511627793", "1", "1", "65537", "1", "-32750", "-32750", "1", "1", "2", "1", "1", "2", "1", "4.125", "37", "37", "1", "1", "1", "37", "37", "1", "0", "1099511627793", "3.125", "1.625", "-128", "65535", "-32768", "42", "42", "42", "1", "1", "1", "1", "2.875", "9", "ArrayStoreException caught by DEX"}
 	if len(m.consola) != len(want) {
 		t.Fatalf("native JNI string + field output=%v, want %v", m.consola, want)
 	}
