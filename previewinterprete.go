@@ -656,18 +656,23 @@ func (m *maquinaDalvik) InitializeJNIStaticField(owner, name, signature string) 
 			cl.clinitEstado = 2
 		}
 	}
-	var err error
-	if cl.acceso&0x0200 != 0 {
-		// Inicializar una interfaz no inicializa automáticamente sus superinterfaces.
-		err = m.inicializaClaseConError(cl)
-	} else {
-		// Para una clase, Java ejecuta primero la superclase y las superinterfaces con defaults.
-		err = m.inicializaProveedorConJerarquia(cl)
-	}
+	err := m.inicializaParaAccesoEstatico(cl)
 	if err != nil {
-		return m.errorDeInicializador(err)
+		return err
 	}
 	return nil
+}
+
+func (m *maquinaDalvik) inicializaParaAccesoEstatico(cl *claseDalvik) error {
+	if cl == nil {
+		return nil
+	}
+	if cl.acceso&0x0200 != 0 {
+		// Inicializar una interfaz no inicializa automáticamente sus superinterfaces.
+		return m.inicializaClaseConError(cl)
+	}
+	// Para una clase, Java ejecuta primero la superclase y las superinterfaces con defaults.
+	return m.inicializaProveedorConJerarquia(cl)
 }
 
 func (m *maquinaDalvik) SetJNIStaticField(owner, name, signature string, value any) error {
@@ -827,9 +832,10 @@ type claseDalvik struct {
 	interfaces []string
 	metodos    map[string]*metodoDalvik
 	estaticos  map[string]any
-	// clinitEstado: 0 sin ejecutar, 1 en curso, 2 ejecutado y 3 fallido. Vive en la clase y no en la
-	// máquina porque los estáticos se comparten entre pantallas, como en el proceso de Android; el
-	// estado 1 corta la recursión cuando el propio `<clinit>` lee un estático suyo.
+	// clinitEstado: 0 sin ejecutar, 1 en curso, 2 ejecutado, 3 fallido antes de exponer el error y
+	// 4 fallido después del primer error. Vive en la clase y no en la máquina porque los estáticos se
+	// comparten entre pantallas, como en el proceso de Android; el estado 1 corta la recursión cuando
+	// el propio `<clinit>` lee un estático suyo.
 	clinitEstado uint8
 	clinitError  error
 	// estaticosIniciales guarda el valor que traía el dex al cargar la clase. Si una sesión ha
@@ -3274,7 +3280,7 @@ func (m *maquinaDalvik) ejecutaNativoARM64(clase string, met *metodoDalvik, args
 			if exception.objeto != nil {
 				message = exception.objeto.mensajeExcepcion
 			}
-			guest.SetPendingException(nombreClaseJNI(exception.tipo), message)
+			guest.SetPendingExceptionObject(nombreClaseJNI(exception.tipo), message, exception.objeto)
 			switch returnType {
 			case "V":
 				return nil, nil
@@ -3317,7 +3323,7 @@ func (m *maquinaDalvik) ejecutaNativoARM64(clase string, met *metodoDalvik, args
 				if exception.objeto != nil {
 					message = exception.objeto.mensajeExcepcion
 				}
-				guest.SetPendingException(nombreClaseJNI(exception.tipo), message)
+				guest.SetPendingExceptionObject(nombreClaseJNI(exception.tipo), message, exception.objeto)
 				return nil, nil
 			}
 			return nil, err
@@ -3335,7 +3341,7 @@ func (m *maquinaDalvik) ejecutaNativoARM64(clase string, met *metodoDalvik, args
 				if exception.objeto != nil {
 					message = exception.objeto.mensajeExcepcion
 				}
-				guest.SetPendingException(nombreClaseJNI(exception.tipo), message)
+				guest.SetPendingExceptionObject(nombreClaseJNI(exception.tipo), message, exception.objeto)
 				return nil, nil
 			}
 			return nil, callErr
@@ -3360,16 +3366,20 @@ func (m *maquinaDalvik) ejecutaNativoARM64(clase string, met *metodoDalvik, args
 			return nil, fmt.Errorf("JNI static callback %s.%s%s received %d arguments, want %d", ownerName, name, signature, len(values), len(parameters))
 		}
 		declaringClass := claseDeclaranteNativa(m.prog, ownerDescriptor, method)
+		var result any
+		var callErr error
 		if class := m.prog.clases["L"+declaringClass+";"]; class != nil {
-			m.inicializaClase(class)
+			callErr = m.inicializaParaAccesoEstatico(class)
 		}
-		result, callErr := m.ejecutaCuerpo(declaringClass, method, values, parameters)
+		if callErr == nil {
+			result, callErr = m.ejecutaCuerpo(declaringClass, method, values, parameters)
+		}
 		if exception := excepcionDe(callErr); exception != nil {
 			message := ""
 			if exception.objeto != nil {
 				message = exception.objeto.mensajeExcepcion
 			}
-			guest.SetPendingException(nombreClaseJNI(exception.tipo), message)
+			guest.SetPendingExceptionObject(nombreClaseJNI(exception.tipo), message, exception.objeto)
 			switch returnType {
 			case "V":
 				return nil, nil
@@ -3909,6 +3919,7 @@ func (m *maquinaDalvik) ejecutaNativoARM64(clase string, met *metodoDalvik, args
 		}
 	}
 	if exceptionClass, message, pending := guest.PendingException(); pending {
+		object := guest.PendingExceptionObject()
 		guest.ClearPendingException()
 		descriptor := exceptionClass
 		if !strings.HasPrefix(descriptor, "L") {
@@ -3916,6 +3927,9 @@ func (m *maquinaDalvik) ejecutaNativoARM64(clase string, met *metodoDalvik, args
 		}
 		if !strings.HasPrefix(descriptor, "L") || !strings.HasSuffix(descriptor, ";") {
 			return nil, fmt.Errorf("JNI %s left an invalid pending exception class %q", met.nombre, exceptionClass)
+		}
+		if exceptionObject, ok := object.(*objetoDalvik); ok && exceptionObject != nil {
+			return nil, &excepcionDalvik{tipo: descriptor, objeto: exceptionObject}
 		}
 		return nil, nuevaExcepcion(descriptor, "%s", message)
 	}
@@ -6410,6 +6424,24 @@ func (e *excepcionDalvik) Error() string {
 	return claseCorta(e.tipo)
 }
 
+func (e *excepcionDalvik) JNIExceptionDetails() (class, message string) {
+	if e == nil {
+		return "", ""
+	}
+	class = strings.TrimSuffix(strings.TrimPrefix(e.tipo, "L"), ";")
+	if e.objeto != nil {
+		message = e.objeto.mensajeExcepcion
+	}
+	return class, message
+}
+
+func (e *excepcionDalvik) JNIExceptionObject() any {
+	if e == nil {
+		return nil
+	}
+	return e.objeto
+}
+
 // nuevaExcepcion arma la excepción de un tipo con su mensaje, que es lo que `getMessage()` devuelve si
 // un catch la captura y lo que enseña el aviso cuando nadie la captura.
 func nuevaExcepcion(tipo, formato string, args ...any) *excepcionDalvik {
@@ -6463,7 +6495,9 @@ var padresDeExcepcion = map[string]string{
 	"Ljava/lang/NoSuchFieldException;":             "Ljava/lang/ReflectiveOperationException;",
 	"Ljava/lang/CloneNotSupportedException;":       "Ljava/lang/Exception;",
 	"Ljava/util/concurrent/CancellationException;": "Ljava/lang/IllegalStateException;",
-	"Ljava/lang/ExceptionInInitializerError;":      "Ljava/lang/Error;",
+	"Ljava/lang/ExceptionInInitializerError;":      "Ljava/lang/LinkageError;",
+	"Ljava/lang/NoClassDefFoundError;":             "Ljava/lang/LinkageError;",
+	"Ljava/lang/LinkageError;":                     "Ljava/lang/Error;",
 	"Ljava/util/ServiceConfigurationError;":        "Ljava/lang/Error;",
 	"Ljava/text/ParseException;":                   "Ljava/lang/Exception;",
 	"Ljava/lang/Exception;":                        "Ljava/lang/Throwable;",
@@ -7694,7 +7728,10 @@ func (m *maquinaDalvik) inicializaClaseConError(cl *claseDalvik) error {
 		return nil
 	}
 	if cl.clinitEstado == 3 {
-		return cl.clinitError
+		return m.exponePrimerErrorDeInicializacion(cl)
+	}
+	if cl.clinitEstado == 4 {
+		return errorDeClaseNoInicializable(cl)
 	}
 	if cl.clinitEstado != 0 {
 		return nil
@@ -7709,10 +7746,32 @@ func (m *maquinaDalvik) inicializaClaseConError(cl *claseDalvik) error {
 	if err != nil {
 		cl.clinitError = err
 		cl.clinitEstado = 3
-		return err
+		return m.exponePrimerErrorDeInicializacion(cl)
 	}
 	cl.clinitEstado = 2
 	return nil
+}
+
+func (m *maquinaDalvik) exponePrimerErrorDeInicializacion(cl *claseDalvik) error {
+	if cl == nil {
+		return nil
+	}
+	err := m.errorDeInicializador(cl.clinitError)
+	cl.clinitError = err
+	cl.clinitEstado = 4
+	return err
+}
+
+func errorDeClaseNoInicializable(cl *claseDalvik) error {
+	nombre := "<desconocida>"
+	if cl != nil {
+		nombre = claseCorta(cl.nombre)
+	}
+	ex := nuevaExcepcion("Ljava/lang/NoClassDefFoundError;", "Could not initialize class %s", nombre)
+	if causa := excepcionDe(cl.clinitError); causa != nil && causa.objeto != nil {
+		ex.objeto.campos["Ljava/lang/Throwable;.cause"] = causa.objeto
+	}
+	return ex
 }
 
 // inicializaProveedorConJerarquia aplica el orden de inicialización de Java para un proveedor:
@@ -7732,7 +7791,7 @@ func (m *maquinaDalvik) inicializaProveedorConJerarquia(proveedor *claseDalvik) 
 			cl.clinitEstado = 3
 			cl.clinitError = err
 		}
-		return err
+		return m.inicializaClaseConError(cl)
 	}
 	iniciaInterfaz = func(nombre string) error {
 		if interfacesVistas[nombre] {
@@ -7834,7 +7893,26 @@ func (m *maquinaDalvik) leeEstatico(f dexField) (any, error) {
 				cl.clinitEstado = 2
 			}
 		}
-		m.inicializaClase(cl)
+		if err := m.inicializaParaAccesoEstatico(cl); err != nil {
+			if exception := excepcionDe(err); exception != nil {
+				if exception.tipo == "Ljava/lang/NoClassDefFoundError;" && exception.objeto != nil &&
+					exception.objeto.campos["Ljava/lang/Throwable;.cause"] == nil {
+					// Clases cuya primera inicialización terminó en un fallo interno no Java no tienen
+					// Throwable que el modelo pueda re-lanzar. Mantén el fallback histórico del preview
+					// en ese caso; una causa Java real siempre conserva el NCDFE y su cadena.
+					m.avisa("el <clinit> de %s falló antes de producir una excepción Java; se conserva la vista previa",
+						claseCorta(cl.nombre))
+				} else {
+					return nil, err
+				}
+			} else {
+				// Un inicializador puede alcanzar una API/framework que esta vista previa aún no modela.
+				// Se conserva su política tolerante para errores del intérprete sin objeto Java; los
+				// Throwable reales sí recorren la tabla catch y la cadena EIIE/NCDFE.
+				m.avisa("el <clinit> de %s falló: %v; se sigue con los estáticos que dejó",
+					claseCorta(cl.nombre), err)
+			}
+		}
 		// un valor guardado a nil no es un valor: es lo que deja un `<clinit>` que no corrió o que
 		// asignó el cero del tipo. No debe ganarle al modelo de abajo.
 		if v, ok := cl.estaticos[clave]; ok && v != nil {
@@ -7924,6 +8002,12 @@ func (m *maquinaDalvik) escribeCampo(d *dexFile, idx uint32, receptor any, v any
 		if !ok {
 			m.avisa("se escribió el estático %s.%s sin cargar su clase", claseCorta(f.owner), f.name)
 			return nil
+		}
+		if err := m.inicializaParaAccesoEstatico(cl); err != nil {
+			return err
+		}
+		if cl.estaticos == nil {
+			cl.estaticos = map[string]any{}
 		}
 		cl.estaticos[claveCampo(f)] = v
 		return nil

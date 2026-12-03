@@ -241,3 +241,58 @@ func TestElEstadoConservaCortesYDiagnosticosTipados(t *testing.T) {
 		t.Errorf("rehidratar duplicó el intento nativo: %+v", restaurada.intentosNativos)
 	}
 }
+
+func TestElEstadoConservaLaCausaDelFalloDeClinit(t *testing.T) {
+	const owner = "Lcom/estado/Fallo;"
+	datosDex := dexDeFuentes(t, fuenteJava{nombre: "Fallo.java", contenido: `package com.estado;
+public class Fallo { public static int value; }`})
+	dex, err := readDex(datosDex)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prog, err := cargaPrograma(dex)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cl := prog.clases[owner]
+	if cl == nil {
+		t.Fatalf("falta la clase %s", owner)
+	}
+	original := nuevaExcepcion("Ljava/lang/ArithmeticException;", "/ by zero")
+	falloInicializador := nuevaExcepcion("Ljava/lang/ExceptionInInitializerError;", "Fallo.<clinit>")
+	falloInicializador.objeto.campos["Ljava/lang/Throwable;.cause"] = original.objeto
+	cl.clinitEstado = 4
+	cl.clinitError = falloInicializador
+	m := nuevaMaquina(prog, nil)
+
+	estado := capturaEstado(m)
+	serializado, err := json.Marshal(estado)
+	if err != nil {
+		t.Fatalf("el estado con inicializador fallido no se serializa: %v", err)
+	}
+	var decodificado estadoWasm
+	if err := json.Unmarshal(serializado, &decodificado); err != nil {
+		t.Fatalf("el estado con inicializador fallido no se decodifica: %v", err)
+	}
+	restaurada, err := restauraEstado(&decodificado)
+	if err != nil {
+		t.Fatalf("el estado con inicializador fallido no se restaura: %v", err)
+	}
+
+	recuperada := excepcionDe(restaurada.prog.clases[owner].clinitError)
+	if recuperada == nil || recuperada.tipo != falloInicializador.tipo || recuperada.objeto == nil {
+		t.Fatalf("el estado perdió el error inicial: %#v", recuperada)
+	}
+	causa, ok := recuperada.objeto.campos["Ljava/lang/Throwable;.cause"].(*objetoDalvik)
+	if !ok || causa.clase != original.tipo || causa.mensajeExcepcion != original.objeto.mensajeExcepcion {
+		t.Fatalf("la causa no sobrevivió al estado WASM: %#v", recuperada.objeto.campos)
+	}
+	posterior := excepcionDe(restaurada.InitializeJNIStaticField(owner, "value", "I"))
+	if posterior == nil || posterior.tipo != "Ljava/lang/NoClassDefFoundError;" {
+		t.Fatalf("el siguiente acceso no lanzó NoClassDefFoundError: %#v", posterior)
+	}
+	causaPosterior, ok := posterior.objeto.campos["Ljava/lang/Throwable;.cause"].(*objetoDalvik)
+	if !ok || causaPosterior != recuperada.objeto {
+		t.Fatalf("NoClassDefFoundError no retuvo la excepción restaurada como causa: %#v", posterior.objeto.campos)
+	}
+}

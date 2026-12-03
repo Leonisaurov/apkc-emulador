@@ -93,6 +93,7 @@ type claseEstado struct {
 	ClinitEstado       uint8                   `json:"clinit_estado,omitempty"`
 	ClinitErrorTipo    string                  `json:"clinit_error_tipo,omitempty"`
 	ClinitErrorMensaje string                  `json:"clinit_error_mensaje,omitempty"`
+	ClinitErrorObjeto  *int                    `json:"clinit_error_objeto,omitempty"`
 	Metodos            map[string]metodoEstado `json:"metodos"`
 	Estaticos          map[string]nodoValor    `json:"estaticos"`
 }
@@ -309,6 +310,8 @@ func capturaEstado(m *maquinaDalvik) *estadoWasm {
 				ce.ClinitErrorTipo = ex.tipo
 				if ex.objeto != nil {
 					ce.ClinitErrorMensaje = ex.objeto.mensajeExcepcion
+					id := idObjeto(ex.objeto, to)
+					ce.ClinitErrorObjeto = &id
 				}
 			} else if cl.clinitError != nil {
 				ce.ClinitErrorMensaje = cl.clinitError.Error()
@@ -353,6 +356,9 @@ func registraMaquina(m *maquinaDalvik, to *tablaObjetos) {
 	if m.prog != nil {
 		for _, nombre := range clavesString(m.prog.clases) {
 			cl := m.prog.clases[nombre]
+			if ex := excepcionDe(cl.clinitError); ex != nil {
+				registraObjeto(ex.objeto, to)
+			}
 			for _, k := range clavesString(cl.estaticos) {
 				registraValor(cl.estaticos[k], to)
 			}
@@ -699,7 +705,7 @@ func restauraEstado(e *estadoWasm) (*maquinaDalvik, error) {
 			metodos: map[string]*metodoDalvik{}, estaticos: map[string]any{}}
 		if ce.ClinitErrorTipo != "" {
 			cl.clinitError = nuevaExcepcion(ce.ClinitErrorTipo, "%s", ce.ClinitErrorMensaje)
-		} else if ce.ClinitErrorMensaje != "" && cl.clinitEstado == 3 {
+		} else if ce.ClinitErrorMensaje != "" && (cl.clinitEstado == 3 || cl.clinitEstado == 4) {
 			cl.clinitError = fmt.Errorf("%s", ce.ClinitErrorMensaje)
 		}
 		for k, me := range ce.Metodos {
@@ -730,6 +736,15 @@ func restauraEstado(e *estadoWasm) (*maquinaDalvik, error) {
 
 	for i, oe := range e.Objetos {
 		rellenaObjeto(objs[i], oe, objs, arrs)
+	}
+	for _, nombre := range clavesString(e.Clases) {
+		ce := e.Clases[nombre]
+		if ce.ClinitErrorObjeto == nil || *ce.ClinitErrorObjeto < 0 || *ce.ClinitErrorObjeto >= len(objs) {
+			continue
+		}
+		if ex := excepcionDe(prog.clases[nombre].clinitError); ex != nil {
+			ex.objeto = objs[*ce.ClinitErrorObjeto]
+		}
 	}
 	for i, ae := range e.Arreglos {
 		rellenaArreglo(arrs[i], ae, objs, arrs)

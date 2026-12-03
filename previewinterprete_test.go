@@ -2080,6 +2080,87 @@ func TestClinitPerezosoSinCuerpoNoSeReintenta(t *testing.T) {
 	}
 }
 
+func claseConClinitAritmetico(nombre string, d *dexFile) *claseDalvik {
+	return &claseDalvik{nombre: nombre, super: "Ljava/lang/Object;", acceso: 0x0001,
+		metodos: map[string]*metodoDalvik{
+			"<clinit>()V": {nombre: "<clinit>", proto: "()V", retorno: "V", acceso: 0x0008,
+				item: &codeItem{registersSize: 3, insnsSize: 5,
+					insns: []uint16{0x1012, 0x0112, 0x0093, 0x0100, 0x000e}}, dex: d},
+		}, estaticos: map[string]any{}, estaticosIniciales: map[string]any{}}
+}
+
+func TestClinitFallaUnaVezYAccesosPosterioresLanzanNoClassDefFoundError(t *testing.T) {
+	const (
+		padre = "Ltest/FallaDeInicializacion;"
+		hija  = "Ltest/HijaDeFalla;"
+	)
+	d := &dexFile{fields: []dexField{{owner: hija, name: "value", typeOf: "I"}}}
+	base := claseConClinitAritmetico(padre, d)
+	claseHija := &claseDalvik{nombre: hija, super: padre, acceso: 0x0001,
+		metodos: map[string]*metodoDalvik{}, estaticos: map[string]any{hija + ".value": int32(0)},
+		estaticosIniciales: map[string]any{hija + ".value": int32(0)}}
+	prog := &programaDalvik{dex: d, clases: map[string]*claseDalvik{padre: base, hija: claseHija}}
+	m := nuevaMaquina(prog, nil)
+	first := m.InitializeJNIStaticField(hija, "value", "I")
+	firstException := excepcionDe(first)
+	if firstException == nil || firstException.tipo != "Ljava/lang/ExceptionInInitializerError;" {
+		t.Fatalf("primer acceso devolvió %v, se esperaba ExceptionInInitializerError", first)
+	}
+	if base.clinitEstado != 4 || claseHija.clinitEstado != 4 {
+		t.Fatalf("la cadena de clases fallidas no quedó marcada: padre=%d hija=%d",
+			base.clinitEstado, claseHija.clinitEstado)
+	}
+	firstCause, ok := firstException.objeto.campos["Ljava/lang/Throwable;.cause"].(*objetoDalvik)
+	if !ok || firstCause.clase != "Ljava/lang/ArithmeticException;" {
+		t.Fatalf("ExceptionInInitializerError perdió ArithmeticException: %#v", firstException.objeto.campos)
+	}
+	if !m.tipoAcepta("Ljava/lang/LinkageError;", firstException.tipo) {
+		t.Fatalf("ExceptionInInitializerError no hereda de Error: %s", firstException.tipo)
+	}
+
+	for intento := 2; intento <= 3; intento++ {
+		err := m.InitializeJNIStaticField(hija, "value", "I")
+		actual := excepcionDe(err)
+		if actual == nil || actual.tipo != "Ljava/lang/NoClassDefFoundError;" {
+			t.Fatalf("acceso JNI %d devolvió %v, se esperaba NoClassDefFoundError", intento, err)
+		}
+		causa, ok := actual.objeto.campos["Ljava/lang/Throwable;.cause"].(*objetoDalvik)
+		if !ok || causa != firstException.objeto {
+			t.Fatalf("NoClassDefFoundError %d no conserva como causa el primer error: %#v", intento, actual.objeto.campos)
+		}
+		if !m.tipoAcepta("Ljava/lang/LinkageError;", actual.tipo) || !m.tipoAcepta("Ljava/lang/Error;", actual.tipo) {
+			t.Fatalf("NoClassDefFoundError no hereda de LinkageError/Error: %s", actual.tipo)
+		}
+	}
+
+	if _, err := m.leeEstatico(d.fields[0]); excepcionDe(err) == nil ||
+		excepcionDe(err).tipo != "Ljava/lang/NoClassDefFoundError;" {
+		t.Fatalf("sget después del fallo no propagó NoClassDefFoundError: %v", err)
+	}
+	if err := m.escribeCampo(d, 0, nil, int32(7), true); excepcionDe(err) == nil ||
+		excepcionDe(err).tipo != "Ljava/lang/NoClassDefFoundError;" {
+		t.Fatalf("sput después del fallo no propagó NoClassDefFoundError: %v", err)
+	}
+
+	const directa = "Ltest/FalloDirecto;"
+	d.fields = append(d.fields, dexField{owner: directa, name: "value", typeOf: "I"})
+	claseDirecta := claseConClinitAritmetico(directa, d)
+	claseDirecta.estaticos[directa+".value"] = int32(0)
+	claseDirecta.estaticosIniciales[directa+".value"] = int32(0)
+	mDirecto := nuevaMaquina(&programaDalvik{dex: d, clases: map[string]*claseDalvik{directa: claseDirecta}}, nil)
+	field := d.fields[1]
+	_, err := mDirecto.leeEstatico(field)
+	primerSGet := excepcionDe(err)
+	if primerSGet == nil || primerSGet.tipo != "Ljava/lang/ExceptionInInitializerError;" {
+		t.Fatalf("sget inicial devolvió %#v, se esperaba ExceptionInInitializerError", primerSGet)
+	}
+	_, err = mDirecto.leeEstatico(field)
+	segundoSGet := excepcionDe(err)
+	if segundoSGet == nil || segundoSGet.tipo != "Ljava/lang/NoClassDefFoundError;" {
+		t.Fatalf("sget posterior devolvió %#v, se esperaba NoClassDefFoundError", segundoSGet)
+	}
+}
+
 // ejecutaFillArrayData arma un método con `new-array` + `fill-array-data` + `return-object` sobre un
 // dex sintético (el emisor del fork no genera este opcode: escribe la cadena dup/astore) y devuelve
 // el arreglo que dejó el payload. El payload empieza en la unidad 6, tres palabras después del
