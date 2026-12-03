@@ -1178,6 +1178,81 @@ func elfNativeStaticIntCallbackFixture(symbol string) []byte {
 	return elfNativeSymbolFixtureCode(symbol, code)
 }
 
+func elfNativeStaticIntVariadicCallbackFixture(symbol string, slot int, useVAList bool) []byte {
+	words := []uint32{}
+	emit := func(instruction uint32) int {
+		words = append(words, instruction)
+		return len(words) - 1
+	}
+	adrName, adrSignature := -1, -1
+	emit(0xa9bf53f3)                   // stp x19, x20, [sp, #-16]!
+	emit(0xa9bf5bf5)                   // stp x21, x22, [sp, #-16]!
+	emit(0xa9bf63f7)                   // stp x23, x24, [sp, #-16]!
+	emit(0xaa0003f3)                   // mov x19, x0 (JNIEnv)
+	emit(0xaa0103f4)                   // mov x20, x1 (jclass)
+	emit(0xaa1e03f6)                   // mov x22, x30 (native caller return address)
+	emit(0xaa1303e0)                   // mov x0, x19
+	emit(0xaa1403e1)                   // mov x1, x20
+	adrName = emit(0)                  // adr x2, "sumStatic"
+	adrSignature = emit(0)             // adr x3, "(II)I"
+	emit(0xf9400008)                   // ldr x8, [x0] (JNIEnv table)
+	emit(0xf9400108 | uint32(113)<<10) // ldr x8, [x8, #904] (GetStaticMethodID)
+	emit(0xd63f0100)                   // blr x8
+	emit(0xaa0003f7)                   // mov x23, x0 (jmethodID)
+	if useVAList {
+		emit(0xd10203ff) // sub sp, sp, #128
+		emit(0x910103e9) // add x9, sp, #64 (stack and save-area base)
+		emit(0xf90003e9) // str x9, [sp] (va_list.__stack)
+		emit(0xf90007e9) // str x9, [sp, #8] (va_list.__gr_top)
+		emit(0xf9000be9) // str x9, [sp, #16] (va_list.__vr_top)
+		emit(0xb9001bff) // str wzr, [sp, #24] (va_list.__gr_offs)
+		emit(0xb9001fff) // str wzr, [sp, #28] (va_list.__vr_offs)
+		emit(0x52800175) // mov w21, #11
+		emit(0x528003f8) // mov w24, #31
+		emit(0xb90043f5) // str w21, [sp, #64] (first stack argument)
+		emit(0xb9004bf8) // str w24, [sp, #72] (second stack argument)
+	}
+	emit(0xaa1303e0) // mov x0, x19
+	emit(0xaa1403e1) // mov x1, x20
+	emit(0xaa1703e2) // mov x2, x23
+	if useVAList {
+		emit(0x910003e3) // mov x3, sp (va_list pointer)
+	} else {
+		emit(0x52800163) // mov w3, #11 (first variadic argument)
+		emit(0x528003e4) // mov w4, #31 (second variadic argument)
+	}
+	emit(0xf9400008)                    // ldr x8, [x0] (JNIEnv table)
+	emit(0xf9400108 | uint32(slot)<<10) // load CallStaticIntMethod or MethodV
+	emit(0xd63f0100)                    // blr x8
+	if useVAList {
+		emit(0x910203ff) // add sp, sp, #128
+	}
+	emit(0xaa1603fe) // restore native caller return address
+	emit(0xa8c163f7) // ldp x23, x24, [sp], #16
+	emit(0xa8c15bf5) // ldp x21, x22, [sp], #16
+	emit(0xa8c153f3) // ldp x19, x20, [sp], #16
+	emit(0xd65f03c0) // ret (jint result remains in w0)
+	nameOffset := len(words) * 4
+	data := []byte("sumStatic\x00(II)I\x00")
+	signatureOffset := nameOffset + len("sumStatic") + 1
+	adr := func(register, instruction, target int) uint32 {
+		delta := int64(target - instruction*4)
+		if delta < -(1<<20) || delta >= 1<<20 {
+			panic("JNI variadic callback fixture ADR target is out of range")
+		}
+		immediate := uint32(delta) & 0x1fffff
+		return 0x10000000 | (immediate&3)<<29 | ((immediate>>2)&0x7ffff)<<5 | uint32(register)
+	}
+	words[adrName] = adr(2, adrName, nameOffset)
+	words[adrSignature] = adr(3, adrSignature, signatureOffset)
+	code := make([]byte, len(words)*4+len(data))
+	for index, word := range words {
+		binary.LittleEndian.PutUint32(code[index*4:], word)
+	}
+	copy(code[len(words)*4:], data)
+	return elfNativeSymbolFixtureCode(symbol, code)
+}
+
 func elfNativeStaticNoArgCallbackFixture(symbol, methodName, signature string, slot int) []byte {
 	words := []uint32{}
 	emit := func(instruction uint32) int {
@@ -2127,6 +2202,10 @@ func TestDexNativoStringConsultaLongitudUTF8PorTablaJNI(t *testing.T) {
 		"Java_prueba_nativefixture_NativeBridge_shortViaCallback", "readCallbackShort", "()S", 48)
 	nativeStaticIntCallback := elfNativeStaticIntCallbackFixture(
 		"Java_prueba_nativefixture_NativeBridge_staticSumViaCallback")
+	nativeStaticIntVariadicCallback := elfNativeStaticIntVariadicCallbackFixture(
+		"Java_prueba_nativefixture_NativeBridge_staticSumVariadicViaCallback", 129, false)
+	nativeStaticIntVAListCallback := elfNativeStaticIntVariadicCallbackFixture(
+		"Java_prueba_nativefixture_NativeBridge_staticSumVAListViaCallback", 130, true)
 	nativeStaticObjectCallback := elfNativeStaticNoArgCallbackFixture(
 		"Java_prueba_nativefixture_NativeBridge_staticObjectViaCallback", "readStaticCallbackObject",
 		"()Ljava/lang/Object;", 116)
@@ -2181,6 +2260,8 @@ public class NativeBridge {
   public native char charViaCallback();
   public native short shortViaCallback();
   public static native int staticSumViaCallback();
+  public static native int staticSumVariadicViaCallback();
+  public static native int staticSumVAListViaCallback();
   public static native Object staticObjectViaCallback();
   public static native boolean staticBooleanViaCallback();
   public static native double staticDoubleViaCallback();
@@ -2239,6 +2320,8 @@ public class NativeBridge {
     System.loadLibrary("native_char_callback_fixture");
     System.loadLibrary("native_short_callback_fixture");
     System.loadLibrary("native_static_int_callback_fixture");
+    System.loadLibrary("native_static_int_variadic_callback_fixture");
+    System.loadLibrary("native_static_int_valist_callback_fixture");
     System.loadLibrary("native_static_object_callback_fixture");
     System.loadLibrary("native_static_boolean_callback_fixture");
     System.loadLibrary("native_static_double_callback_fixture");
@@ -2321,6 +2404,8 @@ public class NativeBridge {
     System.out.println(bridge.charCallbackAsInt());
     System.out.println(bridge.shortViaCallback());
     System.out.println(staticSumViaCallback());
+    System.out.println(staticSumVariadicViaCallback());
+    System.out.println(staticSumVAListViaCallback());
     if (staticObjectViaCallback() == callbackObject) System.out.println(1); else System.out.println(0);
     if (staticBooleanViaCallback()) System.out.println(1); else System.out.println(0);
     System.out.println(staticDoubleViaCallback());
@@ -2391,6 +2476,8 @@ public class NativeActivity extends Activity {
 		{name: "lib/arm64-v8a/libnative_char_callback_fixture.so", data: nativeCharCallback},
 		{name: "lib/arm64-v8a/libnative_short_callback_fixture.so", data: nativeShortCallback},
 		{name: "lib/arm64-v8a/libnative_static_int_callback_fixture.so", data: nativeStaticIntCallback},
+		{name: "lib/arm64-v8a/libnative_static_int_variadic_callback_fixture.so", data: nativeStaticIntVariadicCallback},
+		{name: "lib/arm64-v8a/libnative_static_int_valist_callback_fixture.so", data: nativeStaticIntVAListCallback},
 		{name: "lib/arm64-v8a/libnative_static_object_callback_fixture.so", data: nativeStaticObjectCallback},
 		{name: "lib/arm64-v8a/libnative_static_boolean_callback_fixture.so", data: nativeStaticBooleanCallback},
 		{name: "lib/arm64-v8a/libnative_static_double_callback_fixture.so", data: nativeStaticDoubleCallback},
@@ -2460,7 +2547,7 @@ public class NativeActivity extends Activity {
 	if stringArray.datos[0] != nil {
 		t.Fatalf("rejected incompatible JNI store changed String[]: %#v", stringArray.datos)
 	}
-	want := []string{"7", "0", "1", "2", "1", "2", "1", "1", "1", "2", "2", "1", "2", "2", "39", "39", "39", "1", "2", "1", "1", "1", "1", "1", "127", "-128", "17", "17", "1099511627793", "1099511627793", "1", "1", "65537", "1", "-32750", "-32750", "1", "1", "2", "1", "1", "2", "1", "4.125", "37", "37", "1", "1", "0", "1099511627793", "3.125", "1.625", "-128", "65535", "-32768", "42", "1", "1", "2.875", "9", "ArrayStoreException caught by DEX"}
+	want := []string{"7", "0", "1", "2", "1", "2", "1", "1", "1", "2", "2", "1", "2", "2", "39", "39", "39", "1", "2", "1", "1", "1", "1", "1", "127", "-128", "17", "17", "1099511627793", "1099511627793", "1", "1", "65537", "1", "-32750", "-32750", "1", "1", "2", "1", "1", "2", "1", "4.125", "37", "37", "1", "1", "0", "1099511627793", "3.125", "1.625", "-128", "65535", "-32768", "42", "42", "42", "1", "1", "2.875", "9", "ArrayStoreException caught by DEX"}
 	if len(m.consola) != len(want) {
 		t.Fatalf("native JNI string + field output=%v, want %v", m.consola, want)
 	}
