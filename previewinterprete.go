@@ -3007,7 +3007,7 @@ func descriptoresFirmaJNI(proto string) ([]string, string, error) {
 
 func validaRetornoJNI(retorno string) error {
 	switch retorno {
-	case "V", "Z", "B", "C", "S", "I", "J", "F":
+	case "V", "Z", "B", "C", "S", "I", "J", "F", "D":
 		return nil
 	default:
 		if strings.HasPrefix(retorno, "L") || strings.HasPrefix(retorno, "[") {
@@ -3270,7 +3270,7 @@ func (m *maquinaDalvik) ejecutaNativoARM64(clase string, met *metodoDalvik, args
 		guestArgs = append(guestArgs, ref)
 		argOffset = 1
 	}
-	var floatArgs []float32
+	var floatArgs []nativearm64.ScalarFloatArgument
 	arrayBackrefs := map[*arregloDalvik]uint64{}
 	byteArrayBackrefs := map[*arregloDalvik]uint64{}
 	booleanArrayBackrefs := map[*arregloDalvik]uint64{}
@@ -3336,7 +3336,7 @@ func (m *maquinaDalvik) ejecutaNativoARM64(clase string, met *metodoDalvik, args
 			if convErr != nil {
 				return nil, fmt.Errorf("JNI %s parámetro %d: %w", met.nombre, i, convErr)
 			}
-			floatArgs = append(floatArgs, number)
+			floatArgs = append(floatArgs, nativearm64.Float32Argument(number))
 		case "[F":
 			if esNuloFloatArrayJNI(value) {
 				guestArgs = append(guestArgs, 0)
@@ -3664,7 +3664,11 @@ func (m *maquinaDalvik) ejecutaNativoARM64(clase string, met *metodoDalvik, args
 			}
 			guestArgs = append(guestArgs, ref)
 		case "D":
-			return nil, fmt.Errorf("JNI %s: argumentos double aún no están conectados al guest", met.nombre)
+			number, convErr := aFloat64(value)
+			if convErr != nil {
+				return nil, fmt.Errorf("JNI %s parámetro %d: %w", met.nombre, i, convErr)
+			}
+			floatArgs = append(floatArgs, nativearm64.Float64Argument(number))
 		default:
 			if strings.HasPrefix(descriptor, "L") || strings.HasPrefix(descriptor, "[") {
 				if esNuloDalvikRef(value) {
@@ -3698,16 +3702,7 @@ func (m *maquinaDalvik) ejecutaNativoARM64(clase string, met *metodoDalvik, args
 	if len(guestArgs) > 8 || len(floatArgs) > 8 {
 		return nil, fmt.Errorf("JNI %s excede los ocho registros de argumento AAPCS64 soportados", met.nombre)
 	}
-	var integerResult uint64
-	if retorno == "F" {
-		var floatResult float32
-		floatResult, err = guest.CallFloat32(method.Entry, guestArgs, floatArgs)
-		if err == nil {
-			integerResult = uint64(math.Float32bits(floatResult))
-		}
-	} else {
-		integerResult, err = guest.Call(method.Entry, guestArgs, floatArgs)
-	}
+	integerResult, floatResultBits, err := guest.CallWithFP(method.Entry, guestArgs, floatArgs)
 	if err != nil {
 		return nil, fmt.Errorf("JNI %s.%s%s en %s: %w", claseCorta(clase), met.nombre,
 			met.proto, method.Class, err)
@@ -3783,7 +3778,9 @@ func (m *maquinaDalvik) ejecutaNativoARM64(clase string, met *metodoDalvik, args
 	case "J":
 		return int64(integerResult), nil
 	case "F":
-		return math.Float32frombits(uint32(integerResult)), nil
+		return math.Float32frombits(uint32(floatResultBits)), nil
+	case "D":
+		return math.Float64frombits(floatResultBits), nil
 	default:
 		if strings.HasPrefix(retorno, "L") || strings.HasPrefix(retorno, "[") {
 			if integerResult == 0 {

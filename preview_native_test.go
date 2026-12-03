@@ -617,6 +617,19 @@ func elfNativeStringArrayCreateFixture(symbol string) []byte {
 	return elfNativeSymbolFixtureCode(symbol, code)
 }
 
+func elfNativeScalarDoubleFixture(symbol string) []byte {
+	words := []uint32{
+		0x1e22c002, // fcvt d2, s0 (first JNI FP argument: float)
+		0x1e612840, // fadd d0, d2, d1 (second JNI FP argument: double)
+		0xd65f03c0, // ret (scalar double result remains in d0)
+	}
+	code := make([]byte, len(words)*4)
+	for index, word := range words {
+		binary.LittleEndian.PutUint32(code[index*4:], word)
+	}
+	return elfNativeSymbolFixtureCode(symbol, code)
+}
+
 func elfNativeStaticFieldIncrementFixture(symbol, fieldName, fieldType string, wide bool) []byte {
 	words := []uint32{}
 	emit := func(instruction uint32) int {
@@ -1029,12 +1042,12 @@ func TestPuenteJNICubreNulosYRechazaRetornosAntesDeEjecutar(t *testing.T) {
 	if esNuloFloatArrayJNI(&arregloDalvik{tipo: "[F"}) {
 		t.Fatal("non-null JNI float[] was classified as null")
 	}
-	for _, retorno := range []string{"V", "Z", "B", "C", "S", "I", "J", "F", "Ljava/lang/Object;", "[F"} {
+	for _, retorno := range []string{"V", "Z", "B", "C", "S", "I", "J", "F", "D", "Ljava/lang/Object;", "[F"} {
 		if err := validaRetornoJNI(retorno); err != nil {
 			t.Errorf("supported return %s: %v", retorno, err)
 		}
 	}
-	for _, retorno := range []string{"D"} {
+	for _, retorno := range []string{"Q"} {
 		if err := validaRetornoJNI(retorno); err == nil {
 			t.Errorf("unsupported return %s was allowed to reach guest execution", retorno)
 		}
@@ -1472,6 +1485,8 @@ func TestDexNativoStringConsultaLongitudUTF8PorTablaJNI(t *testing.T) {
 		"Java_prueba_nativefixture_NativeBridge_createDoubleArray")
 	nativeStringArrayCreate := elfNativeStringArrayCreateFixture(
 		"Java_prueba_nativefixture_NativeBridge_createStringArray")
+	nativeScalarDouble := elfNativeScalarDoubleFixture(
+		"Java_prueba_nativefixture_NativeBridge_mixDouble")
 	nativeObjectField := elfNativeObjectFieldRoundTripFixture(
 		"Java_prueba_nativefixture_NativeBridge_roundTrip")
 	nativeStaticIntField := elfNativeStaticFieldIncrementFixture(
@@ -1500,6 +1515,7 @@ public class NativeBridge {
   public native int editDoubleArray(double[] values);
   public native double[] createDoubleArray();
   public native String[] createStringArray(String initial);
+  public native double mixDouble(float value, double addend);
   public native int readStaticFields();
   public native int length(String value);
   public native int bump();
@@ -1522,6 +1538,7 @@ public class NativeBridge {
     System.loadLibrary("native_double_array_fixture");
     System.loadLibrary("native_double_array_create_fixture");
     System.loadLibrary("native_string_array_create_fixture");
+    System.loadLibrary("native_scalar_double_fixture");
     System.loadLibrary("native_object_field_fixture");
     System.loadLibrary("native_static_int_field_fixture");
     System.loadLibrary("native_static_long_field_fixture");
@@ -1577,6 +1594,7 @@ public class NativeBridge {
     String[] nativeStrings = bridge.createStringArray("jni-array");
     System.out.println(nativeStrings.length);
     if (nativeStrings[0] == nativeStrings[1]) System.out.println(1); else System.out.println(0);
+    System.out.println(bridge.mixDouble(1.5f, 2.625));
   }
 }`},
 		fuenteJava{nombre: "StaticFields.java", contenido: `package prueba.nativefixture;
@@ -1618,6 +1636,7 @@ public class NativeActivity extends Activity {
 		{name: "lib/arm64-v8a/libnative_double_array_fixture.so", data: nativeDoubleArray},
 		{name: "lib/arm64-v8a/libnative_double_array_create_fixture.so", data: nativeDoubleArrayCreate},
 		{name: "lib/arm64-v8a/libnative_string_array_create_fixture.so", data: nativeStringArrayCreate},
+		{name: "lib/arm64-v8a/libnative_scalar_double_fixture.so", data: nativeScalarDouble},
 		{name: "lib/arm64-v8a/libnative_object_field_fixture.so", data: nativeObjectField},
 		{name: "lib/arm64-v8a/libnative_static_int_field_fixture.so", data: nativeStaticIntField},
 		{name: "lib/arm64-v8a/libnative_static_long_field_fixture.so", data: nativeStaticLongField},
@@ -1667,7 +1686,7 @@ public class NativeActivity extends Activity {
 		[]string{"[Ljava/lang/String;"}); err != nil {
 		t.Fatalf("native JNIEnv string-length call failed: %v; notices=%v", err, m.avisos)
 	}
-	want := []string{"7", "0", "1", "2", "1", "2", "1", "1", "1", "2", "2", "1", "2", "2", "39", "39", "39", "1", "2", "1", "127", "-128", "17", "17", "1099511627793", "1099511627793", "1", "1", "65537", "1", "-32750", "-32750", "1", "1", "2", "1", "1", "2", "1"}
+	want := []string{"7", "0", "1", "2", "1", "2", "1", "1", "1", "2", "2", "1", "2", "2", "39", "39", "39", "1", "2", "1", "127", "-128", "17", "17", "1099511627793", "1099511627793", "1", "1", "65537", "1", "-32750", "-32750", "1", "1", "2", "1", "1", "2", "1", "4.125"}
 	if len(m.consola) != len(want) {
 		t.Fatalf("native JNI string + field output=%v, want %v", m.consola, want)
 	}
