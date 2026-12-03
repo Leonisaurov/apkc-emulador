@@ -3238,6 +3238,56 @@ func (m *maquinaDalvik) ejecutaNativoARM64(clase string, met *metodoDalvik, args
 	guest.SetReferenceAssignability(func(target, source string) (bool, bool) {
 		return claseAsignableDesdeDex(m.prog, target, source)
 	})
+	guest.SetInstanceMethodInvoker(func(owner, name, signature string, receiver any, values []any) (any, error) {
+		object, ok := receiver.(*objetoDalvik)
+		if !ok || object == nil {
+			return nil, fmt.Errorf("JNI callback %s.%s%s recibió receptor %T, no un objeto DEX", owner, name, signature, receiver)
+		}
+		ownerDescriptor := owner
+		if !strings.HasPrefix(ownerDescriptor, "L") {
+			ownerDescriptor = "L" + ownerDescriptor + ";"
+		}
+		assignable, known := claseAsignableDesdeDex(m.prog, ownerDescriptor, object.clase)
+		if known && !assignable {
+			return nil, fmt.Errorf("JNI callback receiver %s is not assignable to method owner %s", object.clase, ownerDescriptor)
+		}
+		method := m.buscaMetodo(object.clase, name, signature)
+		if method == nil {
+			return nil, fmt.Errorf("JNI callback method %s.%s%s is absent from loaded DEX", object.clase, name, signature)
+		}
+		parameters, returnType, err := descriptoresFirmaJNI(signature)
+		if err != nil {
+			return nil, err
+		}
+		if len(parameters) != len(values) {
+			return nil, fmt.Errorf("JNI callback %s.%s%s received %d arguments, want %d", object.clase, name, signature, len(values), len(parameters))
+		}
+		arguments := make([]any, 1, len(values)+1)
+		arguments[0] = object
+		arguments = append(arguments, values...)
+		types := make([]string, 1, len(parameters)+1)
+		types[0] = object.clase
+		types = append(types, parameters...)
+		result, callErr := m.ejecutaCuerpo(object.clase, method, arguments, types)
+		if exception := excepcionDe(callErr); exception != nil {
+			message := ""
+			if exception.objeto != nil {
+				message = exception.objeto.mensajeExcepcion
+			}
+			guest.SetPendingException(nombreClaseJNI(exception.tipo), message)
+			switch returnType {
+			case "V":
+				return nil, nil
+			case "J":
+				return int64(0), nil
+			case "F", "D":
+				return float64(0), nil
+			default:
+				return int32(0), nil
+			}
+		}
+		return result, callErr
+	})
 	method, ok, err := guest.ResolveJavaNativeMethod(className, met.nombre, met.proto, symbols)
 	if err != nil {
 		return nil, fmt.Errorf("resolver JNI %s.%s%s: %w", claseCorta(clase), met.nombre, met.proto, err)
