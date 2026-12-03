@@ -257,6 +257,14 @@ func elfNativeSymbolFixtureCode(symbol string, code []byte) []byte {
 }
 
 func elfNativeFieldIncrementFixture(symbol, fieldName, fieldType string, wide bool) []byte {
+	getFieldSlot, setFieldSlot, increment := 100, 109, uint32(0x11000403)
+	if wide {
+		getFieldSlot, setFieldSlot, increment = 101, 110, 0x91000403
+	}
+	return elfNativeFieldIncrementBySlotFixture(symbol, fieldName, fieldType, getFieldSlot, setFieldSlot, increment)
+}
+
+func elfNativeFieldIncrementBySlotFixture(symbol, fieldName, fieldType string, getFieldSlot, setFieldSlot int, increment uint32) []byte {
 	words := []uint32{}
 	emit := func(instruction uint32) int {
 		words = append(words, instruction)
@@ -264,10 +272,6 @@ func elfNativeFieldIncrementFixture(symbol, fieldName, fieldType string, wide bo
 	}
 	adrName := -1
 	adrSignature := -1
-	getFieldSlot, setFieldSlot, increment := 100, 109, uint32(0x11000403)
-	if wide {
-		getFieldSlot, setFieldSlot, increment = 101, 110, 0x91000403
-	}
 	emit(0xa9bf53f3)                            // stp x19, x20, [sp, #-16]!
 	emit(0xa9bf5bf5)                            // stp x21, x22, [sp, #-16]!
 	emit(0xaa0003f3)                            // mov x19, x0 (JNIEnv)
@@ -1170,6 +1174,8 @@ func TestDexNativoStringConsultaLongitudUTF8PorTablaJNI(t *testing.T) {
 		"Java_prueba_nativefixture_NativeBridge_bump", "count", "I", false)
 	nativeLongField := elfNativeFieldIncrementFixture(
 		"Java_prueba_nativefixture_NativeBridge_bumpLong", "ticks", "J", true)
+	nativeByteField := elfNativeFieldIncrementBySlotFixture(
+		"Java_prueba_nativefixture_NativeBridge_bumpByte", "small", "B", 97, 106, 0x11000403)
 	nativeObjectField := elfNativeObjectFieldRoundTripFixture(
 		"Java_prueba_nativefixture_NativeBridge_roundTrip")
 	nativeStaticIntField := elfNativeStaticFieldIncrementFixture(
@@ -1185,6 +1191,7 @@ func TestDexNativoStringConsultaLongitudUTF8PorTablaJNI(t *testing.T) {
 public class NativeBridge {
   public int count;
   public long ticks;
+  public byte small = (byte)126;
   public Object payload;
   public static int staticCount;
   public static long staticTicks;
@@ -1193,6 +1200,7 @@ public class NativeBridge {
   public native int length(String value);
   public native int bump();
   public native long bumpLong();
+  public native byte bumpByte();
   public native int roundTrip(Object value);
   public static native int bumpStatic();
   public static native long bumpStaticLong();
@@ -1201,6 +1209,7 @@ public class NativeBridge {
     System.loadLibrary("native_string_length");
     System.loadLibrary("native_int_field_fixture");
     System.loadLibrary("native_long_field_fixture");
+    System.loadLibrary("native_byte_field_fixture");
     System.loadLibrary("native_object_field_fixture");
     System.loadLibrary("native_static_int_field_fixture");
     System.loadLibrary("native_static_long_field_fixture");
@@ -1229,6 +1238,8 @@ public class NativeBridge {
     bridge.items = new Object[]{payload, null};
     System.out.println(bridge.arrayRoundTrip());
     if (bridge.items[1] == payload) System.out.println(1); else System.out.println(0);
+    System.out.println(bridge.bumpByte());
+    System.out.println(bridge.bumpByte());
   }
 }`},
 		fuenteJava{nombre: "StaticFields.java", contenido: `package prueba.nativefixture;
@@ -1261,6 +1272,7 @@ public class NativeActivity extends Activity {
 		{name: "lib/arm64-v8a/libnative_string_length.so", data: native},
 		{name: "lib/arm64-v8a/libnative_int_field_fixture.so", data: nativeIntField},
 		{name: "lib/arm64-v8a/libnative_long_field_fixture.so", data: nativeLongField},
+		{name: "lib/arm64-v8a/libnative_byte_field_fixture.so", data: nativeByteField},
 		{name: "lib/arm64-v8a/libnative_object_field_fixture.so", data: nativeObjectField},
 		{name: "lib/arm64-v8a/libnative_static_int_field_fixture.so", data: nativeStaticIntField},
 		{name: "lib/arm64-v8a/libnative_static_long_field_fixture.so", data: nativeStaticLongField},
@@ -1310,7 +1322,7 @@ public class NativeActivity extends Activity {
 		[]string{"[Ljava/lang/String;"}); err != nil {
 		t.Fatalf("native JNIEnv string-length call failed: %v; notices=%v", err, m.avisos)
 	}
-	want := []string{"7", "0", "1", "2", "1", "2", "1", "1", "1", "2", "2", "1", "2", "2", "39", "39", "39", "1", "2", "1"}
+	want := []string{"7", "0", "1", "2", "1", "2", "1", "1", "1", "2", "2", "1", "2", "2", "39", "39", "39", "1", "2", "1", "127", "-128"}
 	if len(m.consola) != len(want) {
 		t.Fatalf("native JNI string + field output=%v, want %v", m.consola, want)
 	}
