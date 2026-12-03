@@ -2385,6 +2385,9 @@ func TestDexNativoStringConsultaLongitudUTF8PorTablaJNI(t *testing.T) {
 		"Java_prueba_nativefixture_NativeBridge_getPayloadViaCallbackVariadic", "readPayload", "()Ljava/lang/Object;", 34)
 	nativeObjectVAListCallback := elfNativeNoArgCallbackFixture(
 		"Java_prueba_nativefixture_NativeBridge_getPayloadViaCallbackVAList", "readPayload", "()Ljava/lang/Object;", 35)
+	nativeCovariantObjectCallback := elfNativeNoArgCallbackFixture(
+		"Java_prueba_nativefixture_NativeBridge_getCovariantPayloadViaCallback", "readCovariantPayload",
+		"()Lprueba/nativefixture/CovariantBase;", 36)
 	nativeIntVariadicCallback := elfNativeNoArgCallbackFixture(
 		"Java_prueba_nativefixture_NativeBridge_readNativeValueViaCallbackVariadic", "readNativeValue", "()I", 49)
 	nativeIntVAListCallback := elfNativeNoArgCallbackFixture(
@@ -2418,6 +2421,9 @@ func TestDexNativoStringConsultaLongitudUTF8PorTablaJNI(t *testing.T) {
 	nativeStaticObjectVAListCallback := elfNativeStaticNoArgCallbackFixture(
 		"Java_prueba_nativefixture_NativeBridge_staticObjectVAListViaCallback", "readStaticCallbackObject",
 		"()Ljava/lang/Object;", 115)
+	nativeStaticCovariantObjectCallback := elfNativeStaticNoArgCallbackFixture(
+		"Java_prueba_nativefixture_NativeBridge_staticCovariantPayloadViaCallback", "readStaticCovariantPayload",
+		"()Lprueba/nativefixture/CovariantBase;", 116)
 	nativeStaticBooleanCallback := elfNativeStaticNoArgCallbackFixture(
 		"Java_prueba_nativefixture_NativeBridge_staticBooleanViaCallback", "staticIsReady", "()Z", 119)
 	nativeStaticDoubleCallback := elfNativeStaticNoArgCallbackFixture(
@@ -2466,6 +2472,7 @@ public class NativeBridge {
   public native Object getPayloadViaCallback();
   public native Object getPayloadViaCallbackVariadic();
   public native Object getPayloadViaCallbackVAList();
+  public native CovariantBase getCovariantPayloadViaCallback();
   public native int readNativeValueViaCallbackVariadic();
   public native int readNativeValueViaCallbackVAList();
   public native boolean checkPositiveViaCallback(int value);
@@ -2481,6 +2488,7 @@ public class NativeBridge {
   public static native Object staticObjectViaCallback();
   public static native Object staticObjectVariadicViaCallback();
   public static native Object staticObjectVAListViaCallback();
+  public static native CovariantBase staticCovariantPayloadViaCallback();
   public static native boolean staticBooleanViaCallback();
   public static native double staticDoubleViaCallback();
   public static native void staticVoidViaCallback();
@@ -2498,6 +2506,7 @@ public class NativeBridge {
   public void recordNative(int delta) { callbackValue += delta; }
   public int readNativeValue() { return callbackValue; }
   public Object readPayload() { return payload; }
+  public CovariantBase readCovariantPayload() { return new CovariantChild(); }
   public boolean isPositive(int value) { return value > 0; }
   public long addSeven(long value) { return value + 7L; }
   public double readCallbackDouble() { return 3.125; }
@@ -2510,6 +2519,7 @@ public class NativeBridge {
     if (callbackObject == null) callbackObject = new Object();
     return callbackObject;
   }
+  public static CovariantBase readStaticCovariantPayload() { return new CovariantChild(); }
   public static boolean staticIsReady() { return true; }
   public static double staticCallbackDouble() { return 2.875; }
   public static void markStaticCallback() { staticCallbackMarker = 9; }
@@ -2535,6 +2545,7 @@ public class NativeBridge {
     System.loadLibrary("native_object_callback_fixture");
     System.loadLibrary("native_object_variadic_callback_fixture");
     System.loadLibrary("native_object_valist_callback_fixture");
+    System.loadLibrary("native_covariant_object_callback_fixture");
     System.loadLibrary("native_int_variadic_callback_fixture");
     System.loadLibrary("native_int_valist_callback_fixture");
     System.loadLibrary("native_boolean_callback_fixture");
@@ -2550,6 +2561,7 @@ public class NativeBridge {
     System.loadLibrary("native_static_object_callback_fixture");
     System.loadLibrary("native_static_object_variadic_callback_fixture");
     System.loadLibrary("native_static_object_valist_callback_fixture");
+    System.loadLibrary("native_static_covariant_object_callback_fixture");
     System.loadLibrary("native_static_boolean_callback_fixture");
     System.loadLibrary("native_static_double_callback_fixture");
     System.loadLibrary("native_static_void_callback_fixture");
@@ -2648,6 +2660,12 @@ public class NativeBridge {
     staticVoidViaCallback();
     System.out.println(staticCallbackMarker);
     try {
+      CovariantBase covariant = bridge.getCovariantPayloadViaCallback();
+      System.out.println(covariant.value);
+      System.out.println(covariant.marker());
+      CovariantBase staticCovariant = staticCovariantPayloadViaCallback();
+      System.out.println(staticCovariant.value);
+      System.out.println(staticCovariant.marker());
       bridge.storeReference(incompatibleValues, new Object());
       System.out.println("ArrayStoreException not caught");
     } catch (ArrayStoreException expected) {
@@ -2657,6 +2675,10 @@ public class NativeBridge {
 }`},
 		fuenteJava{nombre: "Base.java", contenido: `package prueba.nativefixture;
 public class Base {}`},
+		fuenteJava{nombre: "CovariantBase.java", contenido: `package prueba.nativefixture;
+public class CovariantBase { public int value = 91; public int marker() { return 1; } }`},
+		fuenteJava{nombre: "CovariantChild.java", contenido: `package prueba.nativefixture;
+public class CovariantChild extends CovariantBase { public int marker() { return 2; } }`},
 		fuenteJava{nombre: "Marker.java", contenido: `package prueba.nativefixture;
 public interface Marker {}`},
 		fuenteJava{nombre: "Child.java", contenido: `package prueba.nativefixture;
@@ -2738,6 +2760,8 @@ public class NativeActivity extends Activity {
 		{name: "lib/arm64-v8a/libnative_static_long_field_fixture.so", data: nativeStaticLongField},
 		{name: "lib/arm64-v8a/libnative_static_field_init_fixture.so", data: nativeStaticFieldInit},
 		{name: "lib/arm64-v8a/libnative_object_array_fixture.so", data: nativeObjectArray},
+		{name: "lib/arm64-v8a/libnative_covariant_object_callback_fixture.so", data: nativeCovariantObjectCallback},
+		{name: "lib/arm64-v8a/libnative_static_covariant_object_callback_fixture.so", data: nativeStaticCovariantObjectCallback},
 	} {
 		entry, err := writer.Create(file.name)
 		if err != nil {
@@ -2797,7 +2821,7 @@ public class NativeActivity extends Activity {
 	if stringArray.datos[0] != nil {
 		t.Fatalf("rejected incompatible JNI store changed String[]: %#v", stringArray.datos)
 	}
-	want := []string{"7", "73", "73", "73", "0", "1", "2", "1", "2", "1", "1", "1", "2", "2", "1", "2", "2", "39", "39", "39", "1", "2", "1", "1", "1", "1", "1", "127", "-128", "17", "17", "1099511627793", "1099511627793", "1", "1", "65537", "1", "-32750", "-32750", "1", "1", "2", "1", "1", "2", "1", "4.125", "37", "37", "1", "1", "1", "37", "37", "1", "0", "1099511627793", "3.125", "1.625", "-128", "65535", "-32768", "42", "42", "42", "1", "1", "1", "1", "2.875", "9", "ArrayStoreException caught by DEX"}
+	want := []string{"7", "73", "73", "73", "0", "1", "2", "1", "2", "1", "1", "1", "2", "2", "1", "2", "2", "39", "39", "39", "1", "2", "1", "1", "1", "1", "1", "127", "-128", "17", "17", "1099511627793", "1099511627793", "1", "1", "65537", "1", "-32750", "-32750", "1", "1", "2", "1", "1", "2", "1", "4.125", "37", "37", "1", "1", "1", "37", "37", "1", "0", "1099511627793", "3.125", "1.625", "-128", "65535", "-32768", "42", "42", "42", "1", "1", "1", "1", "2.875", "9", "91", "2", "91", "2", "ArrayStoreException caught by DEX"}
 	if len(m.consola) != len(want) {
 		t.Fatalf("native JNI string + field output=%v, want %v", m.consola, want)
 	}
