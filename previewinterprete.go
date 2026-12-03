@@ -3235,6 +3235,9 @@ func (m *maquinaDalvik) ejecutaNativoARM64(clase string, met *metodoDalvik, args
 	}
 	guest := m.prog.nativeGuest
 	guest.SetStaticFieldAccess(m)
+	guest.SetReferenceAssignability(func(target, source string) (bool, bool) {
+		return claseAsignableDesdeDex(m.prog, target, source)
+	})
 	method, ok, err := guest.ResolveJavaNativeMethod(className, met.nombre, met.proto, symbols)
 	if err != nil {
 		return nil, fmt.Errorf("resolver JNI %s.%s%s: %w", claseCorta(clase), met.nombre, met.proto, err)

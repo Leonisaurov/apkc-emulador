@@ -617,6 +617,21 @@ func elfNativeStringArrayCreateFixture(symbol string) []byte {
 	return elfNativeSymbolFixtureCode(symbol, code)
 }
 
+func elfNativeObjectArrayStoreFixture(symbol string) []byte {
+	words := []uint32{
+		0xf9400008,                   // ldr x8, [x0] (JNIEnv table)
+		0xaa0203e1,                   // mov x1, x2 (jobjectArray)
+		0xd2800002,                   // mov x2, #0 (first element)
+		0xf9400108 | uint32(174)<<10, // ldr x8, [x8, #1392] (JNIEnv.SetObjectArrayElement)
+		0xd61f0100,                   // br x8 (tail-call; preserve the native return address)
+	}
+	code := make([]byte, len(words)*4)
+	for index, word := range words {
+		binary.LittleEndian.PutUint32(code[index*4:], word)
+	}
+	return elfNativeSymbolFixtureCode(symbol, code)
+}
+
 func elfNativeScalarDoubleFixture(symbol string) []byte {
 	words := []uint32{
 		0x1e22c002, // fcvt d2, s0 (first JNI FP argument: float)
@@ -1485,6 +1500,8 @@ func TestDexNativoStringConsultaLongitudUTF8PorTablaJNI(t *testing.T) {
 		"Java_prueba_nativefixture_NativeBridge_createDoubleArray")
 	nativeStringArrayCreate := elfNativeStringArrayCreateFixture(
 		"Java_prueba_nativefixture_NativeBridge_createStringArray")
+	nativeObjectArrayStore := elfNativeObjectArrayStoreFixture(
+		"Java_prueba_nativefixture_NativeBridge_storeReference")
 	nativeScalarDouble := elfNativeScalarDoubleFixture(
 		"Java_prueba_nativefixture_NativeBridge_mixDouble")
 	nativeObjectField := elfNativeObjectFieldRoundTripFixture(
@@ -1515,6 +1532,7 @@ public class NativeBridge {
   public native int editDoubleArray(double[] values);
   public native double[] createDoubleArray();
   public native String[] createStringArray(String initial);
+  public native void storeReference(Object[] values, Object value);
   public native double mixDouble(float value, double addend);
   public native int readStaticFields();
   public native int length(String value);
@@ -1538,6 +1556,7 @@ public class NativeBridge {
     System.loadLibrary("native_double_array_fixture");
     System.loadLibrary("native_double_array_create_fixture");
     System.loadLibrary("native_string_array_create_fixture");
+    System.loadLibrary("native_object_array_store_fixture");
     System.loadLibrary("native_scalar_double_fixture");
     System.loadLibrary("native_object_field_fixture");
     System.loadLibrary("native_static_int_field_fixture");
@@ -1567,6 +1586,12 @@ public class NativeBridge {
     bridge.items = new Object[]{payload, null};
     System.out.println(bridge.arrayRoundTrip());
     if (bridge.items[1] == payload) System.out.println(1); else System.out.println(0);
+    Base[] baseValues = new Base[1];
+    bridge.storeReference(baseValues, new Child());
+    if (baseValues[0] != null) System.out.println(1); else System.out.println(0);
+    Marker[] markerValues = new Marker[1];
+    bridge.storeReference(markerValues, new Child());
+    if (markerValues[0] != null) System.out.println(1); else System.out.println(0);
     System.out.println(bridge.bumpByte());
     System.out.println(bridge.bumpByte());
     int[] values = new int[]{4, 10, 2};
@@ -1597,6 +1622,12 @@ public class NativeBridge {
     System.out.println(bridge.mixDouble(1.5f, 2.625));
   }
 }`},
+		fuenteJava{nombre: "Base.java", contenido: `package prueba.nativefixture;
+public class Base {}`},
+		fuenteJava{nombre: "Marker.java", contenido: `package prueba.nativefixture;
+public interface Marker {}`},
+		fuenteJava{nombre: "Child.java", contenido: `package prueba.nativefixture;
+public class Child extends Base implements Marker {}`},
 		fuenteJava{nombre: "StaticFields.java", contenido: `package prueba.nativefixture;
 public class StaticFields {
   public static int initialized = initialize();
@@ -1636,6 +1667,7 @@ public class NativeActivity extends Activity {
 		{name: "lib/arm64-v8a/libnative_double_array_fixture.so", data: nativeDoubleArray},
 		{name: "lib/arm64-v8a/libnative_double_array_create_fixture.so", data: nativeDoubleArrayCreate},
 		{name: "lib/arm64-v8a/libnative_string_array_create_fixture.so", data: nativeStringArrayCreate},
+		{name: "lib/arm64-v8a/libnative_object_array_store_fixture.so", data: nativeObjectArrayStore},
 		{name: "lib/arm64-v8a/libnative_scalar_double_fixture.so", data: nativeScalarDouble},
 		{name: "lib/arm64-v8a/libnative_object_field_fixture.so", data: nativeObjectField},
 		{name: "lib/arm64-v8a/libnative_static_int_field_fixture.so", data: nativeStaticIntField},
@@ -1686,7 +1718,22 @@ public class NativeActivity extends Activity {
 		[]string{"[Ljava/lang/String;"}); err != nil {
 		t.Fatalf("native JNIEnv string-length call failed: %v; notices=%v", err, m.avisos)
 	}
-	want := []string{"7", "0", "1", "2", "1", "2", "1", "1", "1", "2", "2", "1", "2", "2", "39", "39", "39", "1", "2", "1", "127", "-128", "17", "17", "1099511627793", "1099511627793", "1", "1", "65537", "1", "-32750", "-32750", "1", "1", "2", "1", "1", "2", "1", "4.125"}
+	storeReference := program.clases[class].metodos["storeReference([Ljava/lang/Object;Ljava/lang/Object;)V"]
+	if storeReference == nil {
+		t.Fatal("fixture DEX has no native Object[] store method")
+	}
+	stringArray := &arregloDalvik{tipo: "[Ljava/lang/String;", datos: []any{nil}}
+	plainObject := &objetoDalvik{clase: "Ljava/lang/Object;", claseConcreta: "Ljava/lang/Object;", campos: map[string]any{}}
+	_, err = m.ejecutaNativoARM64(class, storeReference, []any{
+		&objetoDalvik{clase: class, claseConcreta: class, campos: map[string]any{}}, stringArray, plainObject,
+	})
+	if err == nil || (!strings.Contains(err.Error(), "not assignable") && !strings.Contains(err.Error(), "cannot determine")) {
+		t.Fatalf("JNI stored Object in String[] without a type error: %v", err)
+	}
+	if stringArray.datos[0] != nil {
+		t.Fatalf("rejected incompatible JNI store changed String[]: %#v", stringArray.datos)
+	}
+	want := []string{"7", "0", "1", "2", "1", "2", "1", "1", "1", "2", "2", "1", "2", "2", "39", "39", "39", "1", "2", "1", "1", "1", "127", "-128", "17", "17", "1099511627793", "1099511627793", "1", "1", "65537", "1", "-32750", "-32750", "1", "1", "2", "1", "1", "2", "1", "4.125"}
 	if len(m.consola) != len(want) {
 		t.Fatalf("native JNI string + field output=%v, want %v", m.consola, want)
 	}
