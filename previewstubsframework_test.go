@@ -2375,6 +2375,44 @@ func TestStringStartsWithComparaPrefijoUTF16YValidaNull(t *testing.T) {
 	}
 }
 
+func TestStringIndexOfStringCuentaUnidadesUTF16(t *testing.T) {
+	m := maquinaDeStubs()
+	texto := cadenaObjeto("A😀B😀")
+	for _, caso := range []struct {
+		proto  string
+		args   []any
+		quiere int32
+	}{
+		{"(Ljava/lang/String;)I", []any{cadenaObjeto("😀")}, 1},
+		{"(Ljava/lang/String;I)I", []any{cadenaObjeto("😀"), int32(2)}, 4},
+		{"(Ljava/lang/String;)I", []any{cadenaObjeto("x")}, -1},
+		{"(Ljava/lang/String;)I", []any{cadenaObjeto("")}, 0},
+		{"(Ljava/lang/String;I)I", []any{cadenaObjeto(""), int32(99)}, 6},
+	} {
+		valor, atendida, err := m.intentaStub([]string{"Ljava/lang/String;"}, "indexOf", caso.proto,
+			caso.args, texto)
+		if err != nil || !atendida {
+			t.Fatalf("String.indexOf%v(%v): atendida=%v err=%v", caso.proto, caso.args, atendida, err)
+		}
+		if got, ok := valor.(int32); !ok || got != caso.quiere {
+			t.Errorf("String.indexOf%v(%v)=%#v, se esperaba %d", caso.proto, caso.args, valor, caso.quiere)
+		}
+	}
+	for _, caso := range []struct {
+		proto string
+		args  []any
+	}{
+		{"(Ljava/lang/String;)I", []any{nil}},
+		{"(Ljava/lang/String;I)I", []any{int32(0), int32(0)}},
+	} {
+		_, atendida, err := m.intentaStub([]string{"Ljava/lang/String;"}, "indexOf", caso.proto,
+			caso.args, texto)
+		if ex := excepcionDe(err); !atendida || ex == nil || ex.tipo != "Ljava/lang/NullPointerException;" {
+			t.Errorf("String.indexOf(null) debe lanzar NullPointerException: atendida=%v err=%v", atendida, err)
+		}
+	}
+}
+
 // TestStackTraceSetStackTraceGuardaLaTraza comprueba el camino de ida y vuelta: lo que la app pone
 // con setStackTrace es exactamente lo que devuelve getStackTrace, sin una casilla inventada.
 func TestStackTraceSetStackTraceGuardaLaTraza(t *testing.T) {

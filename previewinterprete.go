@@ -15358,16 +15358,25 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			return obj, true, nil
 		}
 	case "indexOf":
-		// `String.indexOf(String, fromIndex)` busca desde un desplazamiento en unidades de 16
-		// bits, como el índice que la propia cadena cuenta.
-		if len(vals) == 2 && es("Ljava/lang/String;", "Ljava/lang/CharSequence;") {
+		// Las sobrecargas de String.indexOf(String) buscan en unidades de 16 bits, como el índice
+		// que la propia cadena cuenta; la variante con fromIndex parte de su posición acotada.
+		firmaIndexOf := proto == "(Ljava/lang/String;)I" && len(vals) == 1 ||
+			proto == "(Ljava/lang/String;I)I" && len(vals) == 2
+		if firmaIndexOf && es("Ljava/lang/String;", "Ljava/lang/CharSequence;") {
 			s, ok := cadenaDe(receptor)
 			if !ok {
 				return nil, true, fmt.Errorf("indexOf sobre un receptor que no es una cadena")
 			}
-			desde, err := aInt32(vals[1])
-			if err != nil {
-				return nil, true, err
+			if vals[0] == nil || vals[0] == int32(0) {
+				return nil, true, nuevaExcepcion("Ljava/lang/NullPointerException;", "")
+			}
+			desde := int32(0)
+			if len(vals) == 2 {
+				var err error
+				desde, err = aInt32(vals[1])
+				if err != nil {
+					return nil, true, err
+				}
 			}
 			unidades := unidadesDeCadena(s)
 			aguja := unidadesDeCadena(textoDe(vals[0]))
