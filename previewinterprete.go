@@ -3757,18 +3757,24 @@ func (m *maquinaDalvik) ejecutaNativoARM64(clase string, met *metodoDalvik, args
 				return nil, nil
 			}
 			object, ok := guest.ObjectRef(integerResult)
-			if !ok {
-				return nil, fmt.Errorf("JNI %s devolvió jobject desconocido o temporal %#x", met.nombre, integerResult)
+			if ok {
+				if texto, isString := objetoDalvikDesdeStringJNI(object); isString {
+					return texto, nil
+				}
+				if bitmap, isBitmap := object.(*nativearm64.GuestBitmap); isBitmap {
+					const bitmapDescriptor = "Landroid/graphics/Bitmap;"
+					return &objetoDalvik{clase: bitmapDescriptor, claseConcreta: bitmapDescriptor,
+						campos: map[string]any{}, nativeBitmap: bitmap}, nil
+				}
+				return object, nil
 			}
-			if texto, isString := objetoDalvikDesdeStringJNI(object); isString {
-				return texto, nil
+			if descriptor, values, isPrimitiveArray := guest.PrimitiveArray(integerResult); isPrimitiveArray {
+				if descriptor != retorno {
+					return nil, fmt.Errorf("JNI %s devolvió %s, pero declara %s", met.nombre, descriptor, retorno)
+				}
+				return &arregloDalvik{tipo: descriptor, datos: values}, nil
 			}
-			if bitmap, isBitmap := object.(*nativearm64.GuestBitmap); isBitmap {
-				const bitmapDescriptor = "Landroid/graphics/Bitmap;"
-				return &objetoDalvik{clase: bitmapDescriptor, claseConcreta: bitmapDescriptor,
-					campos: map[string]any{}, nativeBitmap: bitmap}, nil
-			}
-			return object, nil
+			return nil, fmt.Errorf("JNI %s devolvió jobject desconocido o temporal %#x", met.nombre, integerResult)
 		}
 		return nil, fmt.Errorf("JNI %s: %w", met.nombre, validaRetornoJNI(retorno))
 	}
