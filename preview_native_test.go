@@ -747,36 +747,36 @@ func elfNativeObjectCallbackFixture(symbol string) []byte {
 	}
 	adrName := -1
 	adrSignature := -1
-	emit(0xa9bf53f3)                   // stp x19, x20, [sp, #-16]!
-	emit(0xa9bf5bf5)                   // stp x21, x22, [sp, #-16]!
-	emit(0xaa0003f3)                   // mov x19, x0 (JNIEnv)
-	emit(0xaa0103f4)                   // mov x20, x1 (receiver)
-	emit(0xaa1e03f6)                   // mov x22, x30 (native caller return address)
-	emit(0xaa1303e0)                   // mov x0, x19
-	emit(0xaa1403e1)                   // mov x1, x20
-	emit(0xf9400008)                   // ldr x8, [x0] (JNIEnv table)
+	emit(0xa9bf53f3)                  // stp x19, x20, [sp, #-16]!
+	emit(0xa9bf5bf5)                  // stp x21, x22, [sp, #-16]!
+	emit(0xaa0003f3)                  // mov x19, x0 (JNIEnv)
+	emit(0xaa0103f4)                  // mov x20, x1 (receiver)
+	emit(0xaa1e03f6)                  // mov x22, x30 (native caller return address)
+	emit(0xaa1303e0)                  // mov x0, x19
+	emit(0xaa1403e1)                  // mov x1, x20
+	emit(0xf9400008)                  // ldr x8, [x0] (JNIEnv table)
 	emit(0xf9400108 | uint32(31)<<10) // ldr x8, [x8, #248] (GetObjectClass)
-	emit(0xd63f0100)                   // blr x8
-	emit(0xaa0003f5)                   // mov x21, x0 (jclass)
-	emit(0xaa1303e0)                   // mov x0, x19
-	emit(0xaa1503e1)                   // mov x1, x21
-	adrName = emit(0)                  // adr x2, "readPayload"
-	adrSignature = emit(0)             // adr x3, "()Ljava/lang/Object;"
-	emit(0xf9400008)                   // ldr x8, [x0] (JNIEnv table)
+	emit(0xd63f0100)                  // blr x8
+	emit(0xaa0003f5)                  // mov x21, x0 (jclass)
+	emit(0xaa1303e0)                  // mov x0, x19
+	emit(0xaa1503e1)                  // mov x1, x21
+	adrName = emit(0)                 // adr x2, "readPayload"
+	adrSignature = emit(0)            // adr x3, "()Ljava/lang/Object;"
+	emit(0xf9400008)                  // ldr x8, [x0] (JNIEnv table)
 	emit(0xf9400108 | uint32(33)<<10) // ldr x8, [x8, #264] (GetMethodID)
-	emit(0xd63f0100)                   // blr x8
-	emit(0xaa0003f5)                   // mov x21, x0 (jmethodID)
-	emit(0xaa1303e0)                   // mov x0, x19
-	emit(0xaa1403e1)                   // mov x1, x20
-	emit(0xaa1503e2)                   // mov x2, x21
-	emit(0xd2800003)                   // mov x3, #0 (no jvalue arguments)
-	emit(0xf9400008)                   // ldr x8, [x0] (JNIEnv table)
+	emit(0xd63f0100)                  // blr x8
+	emit(0xaa0003f5)                  // mov x21, x0 (jmethodID)
+	emit(0xaa1303e0)                  // mov x0, x19
+	emit(0xaa1403e1)                  // mov x1, x20
+	emit(0xaa1503e2)                  // mov x2, x21
+	emit(0xd2800003)                  // mov x3, #0 (no jvalue arguments)
+	emit(0xf9400008)                  // ldr x8, [x0] (JNIEnv table)
 	emit(0xf9400108 | uint32(36)<<10) // ldr x8, [x8, #288] (CallObjectMethodA)
-	emit(0xd63f0100)                   // blr x8
-	emit(0xaa1603fe)                   // restore the native caller return address
-	emit(0xa8c15bf5)                   // ldp x21, x22, [sp], #16
-	emit(0xa8c153f3)                   // ldp x19, x20, [sp], #16
-	emit(0xd65f03c0)                   // ret; jobject result remains in x0
+	emit(0xd63f0100)                  // blr x8
+	emit(0xaa1603fe)                  // restore the native caller return address
+	emit(0xa8c15bf5)                  // ldp x21, x22, [sp], #16
+	emit(0xa8c153f3)                  // ldp x19, x20, [sp], #16
+	emit(0xd65f03c0)                  // ret; jobject result remains in x0
 	nameOffset := len(words) * 4
 	data := []byte("readPayload\x00()Ljava/lang/Object;\x00")
 	signatureOffset := nameOffset + len("readPayload") + 1
@@ -784,6 +784,71 @@ func elfNativeObjectCallbackFixture(symbol string) []byte {
 		delta := int64(target - instruction*4)
 		if delta < -(1<<20) || delta >= 1<<20 {
 			panic("JNI object callback fixture ADR target is out of range")
+		}
+		immediate := uint32(delta) & 0x1fffff
+		return 0x10000000 | (immediate&3)<<29 | ((immediate>>2)&0x7ffff)<<5 | uint32(register)
+	}
+	words[adrName] = adr(2, adrName, nameOffset)
+	words[adrSignature] = adr(3, adrSignature, signatureOffset)
+	code := make([]byte, len(words)*4+len(data))
+	for index, word := range words {
+		binary.LittleEndian.PutUint32(code[index*4:], word)
+	}
+	copy(code[len(words)*4:], data)
+	return elfNativeSymbolFixtureCode(symbol, code)
+}
+
+func elfNativeBooleanCallbackFixture(symbol string) []byte {
+	words := []uint32{}
+	emit := func(instruction uint32) int {
+		words = append(words, instruction)
+		return len(words) - 1
+	}
+	adrName := -1
+	adrSignature := -1
+	emit(0xa9bf53f3)                  // stp x19, x20, [sp, #-16]!
+	emit(0xa9bf5bf5)                  // stp x21, x22, [sp, #-16]!
+	emit(0xa9bf63f7)                  // stp x23, x24, [sp, #-16]!
+	emit(0xaa0003f3)                  // mov x19, x0 (JNIEnv)
+	emit(0xaa0103f4)                  // mov x20, x1 (receiver)
+	emit(0x2a0203f5)                  // mov w21, w2 (int argument)
+	emit(0xaa1e03f6)                  // mov x22, x30 (native caller return address)
+	emit(0xaa1303e0)                  // mov x0, x19
+	emit(0xaa1403e1)                  // mov x1, x20
+	emit(0xf9400008)                  // ldr x8, [x0] (JNIEnv table)
+	emit(0xf9400108 | uint32(31)<<10) // ldr x8, [x8, #248] (GetObjectClass)
+	emit(0xd63f0100)                  // blr x8
+	emit(0xaa0003f7)                  // mov x23, x0 (jclass)
+	emit(0xaa1303e0)                  // mov x0, x19
+	emit(0xaa1703e1)                  // mov x1, x23
+	adrName = emit(0)                 // adr x2, "isPositive"
+	adrSignature = emit(0)            // adr x3, "(I)Z"
+	emit(0xf9400008)                  // ldr x8, [x0] (JNIEnv table)
+	emit(0xf9400108 | uint32(33)<<10) // ldr x8, [x8, #264] (GetMethodID)
+	emit(0xd63f0100)                  // blr x8
+	emit(0xaa0003f7)                  // mov x23, x0 (jmethodID)
+	emit(0xd10043ff)                  // sub sp, sp, #16
+	emit(0xb90003f5)                  // str w21, [sp] (jvalue.i)
+	emit(0xaa1303e0)                  // mov x0, x19
+	emit(0xaa1403e1)                  // mov x1, x20
+	emit(0xaa1703e2)                  // mov x2, x23
+	emit(0x910003e3)                  // mov x3, sp (jvalue array)
+	emit(0xf9400008)                  // ldr x8, [x0] (JNIEnv table)
+	emit(0xf9400108 | uint32(39)<<10) // ldr x8, [x8, #312] (CallBooleanMethodA)
+	emit(0xd63f0100)                  // blr x8
+	emit(0x910043ff)                  // add sp, sp, #16
+	emit(0xaa1603fe)                  // restore the native caller return address
+	emit(0xa8c163f7)                  // ldp x23, x24, [sp], #16
+	emit(0xa8c15bf5)                  // ldp x21, x22, [sp], #16
+	emit(0xa8c153f3)                  // ldp x19, x20, [sp], #16
+	emit(0xd65f03c0)                  // ret (jboolean result remains in x0)
+	nameOffset := len(words) * 4
+	data := []byte("isPositive\x00(I)Z\x00")
+	signatureOffset := nameOffset + len("isPositive") + 1
+	adr := func(register, instruction, target int) uint32 {
+		delta := int64(target - instruction*4)
+		if delta < -(1<<20) || delta >= 1<<20 {
+			panic("JNI boolean callback fixture ADR target is out of range")
 		}
 		immediate := uint32(delta) & 0x1fffff
 		return 0x10000000 | (immediate&3)<<29 | ((immediate>>2)&0x7ffff)<<5 | uint32(register)
@@ -1674,6 +1739,8 @@ func TestDexNativoStringConsultaLongitudUTF8PorTablaJNI(t *testing.T) {
 		"Java_prueba_nativefixture_NativeBridge_callDexCallbacks")
 	nativeObjectCallback := elfNativeObjectCallbackFixture(
 		"Java_prueba_nativefixture_NativeBridge_getPayloadViaCallback")
+	nativeBooleanCallback := elfNativeBooleanCallbackFixture(
+		"Java_prueba_nativefixture_NativeBridge_checkPositiveViaCallback")
 	nativeScalarDouble := elfNativeScalarDoubleFixture(
 		"Java_prueba_nativefixture_NativeBridge_mixDouble")
 	nativeObjectField := elfNativeObjectFieldRoundTripFixture(
@@ -1709,6 +1776,7 @@ public class NativeBridge {
   public native int storeAndClearReference(Object[] values, Object value);
   public native int callDexCallbacks(int delta);
   public native Object getPayloadViaCallback();
+  public native boolean checkPositiveViaCallback(int value);
   public native double mixDouble(float value, double addend);
   public native int readStaticFields();
   public native int length(String value);
@@ -1722,6 +1790,7 @@ public class NativeBridge {
   public void recordNative(int delta) { callbackValue += delta; }
   public int readNativeValue() { return callbackValue; }
   public Object readPayload() { return payload; }
+  public boolean isPositive(int value) { return value > 0; }
   public static void main(String[] args) {
     System.loadLibrary("native_string_length");
     System.loadLibrary("native_int_field_fixture");
@@ -1739,6 +1808,7 @@ public class NativeBridge {
     System.loadLibrary("native_object_array_store_clear_fixture");
     System.loadLibrary("native_instance_callback_fixture");
     System.loadLibrary("native_object_callback_fixture");
+    System.loadLibrary("native_boolean_callback_fixture");
     System.loadLibrary("native_scalar_double_fixture");
     System.loadLibrary("native_object_field_fixture");
     System.loadLibrary("native_static_int_field_fixture");
@@ -1808,6 +1878,8 @@ public class NativeBridge {
     System.out.println(bridge.callDexCallbacks(37));
     System.out.println(bridge.callbackValue);
     if (bridge.getPayloadViaCallback() == payload) System.out.println(1); else System.out.println(0);
+    if (bridge.checkPositiveViaCallback(5)) System.out.println(1); else System.out.println(0);
+    if (bridge.checkPositiveViaCallback(0)) System.out.println(1); else System.out.println(0);
     try {
       bridge.storeReference(incompatibleValues, new Object());
       System.out.println("ArrayStoreException not caught");
@@ -1865,6 +1937,7 @@ public class NativeActivity extends Activity {
 		{name: "lib/arm64-v8a/libnative_object_array_store_clear_fixture.so", data: nativeObjectArrayStoreClear},
 		{name: "lib/arm64-v8a/libnative_instance_callback_fixture.so", data: nativeInstanceCallback},
 		{name: "lib/arm64-v8a/libnative_object_callback_fixture.so", data: nativeObjectCallback},
+		{name: "lib/arm64-v8a/libnative_boolean_callback_fixture.so", data: nativeBooleanCallback},
 		{name: "lib/arm64-v8a/libnative_scalar_double_fixture.so", data: nativeScalarDouble},
 		{name: "lib/arm64-v8a/libnative_object_field_fixture.so", data: nativeObjectField},
 		{name: "lib/arm64-v8a/libnative_static_int_field_fixture.so", data: nativeStaticIntField},
@@ -1930,7 +2003,7 @@ public class NativeActivity extends Activity {
 	if stringArray.datos[0] != nil {
 		t.Fatalf("rejected incompatible JNI store changed String[]: %#v", stringArray.datos)
 	}
-	want := []string{"7", "0", "1", "2", "1", "2", "1", "1", "1", "2", "2", "1", "2", "2", "39", "39", "39", "1", "2", "1", "1", "1", "1", "1", "127", "-128", "17", "17", "1099511627793", "1099511627793", "1", "1", "65537", "1", "-32750", "-32750", "1", "1", "2", "1", "1", "2", "1", "4.125", "37", "37", "1", "ArrayStoreException caught by DEX"}
+	want := []string{"7", "0", "1", "2", "1", "2", "1", "1", "1", "2", "2", "1", "2", "2", "39", "39", "39", "1", "2", "1", "1", "1", "1", "1", "127", "-128", "17", "17", "1099511627793", "1099511627793", "1", "1", "65537", "1", "-32750", "-32750", "1", "1", "2", "1", "1", "2", "1", "4.125", "37", "37", "1", "1", "0", "ArrayStoreException caught by DEX"}
 	if len(m.consola) != len(want) {
 		t.Fatalf("native JNI string + field output=%v, want %v", m.consola, want)
 	}
