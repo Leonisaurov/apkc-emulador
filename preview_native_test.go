@@ -16,6 +16,24 @@ import (
 	"github.com/ajinasokan/apkc/nativearm64"
 )
 
+func TestObjetoDalvikComparteCamposConGuestJNI(t *testing.T) {
+	object := &objetoDalvik{campos: map[string]any{"Lfixture/NativeBridge;.count": int32(17)}}
+	access, ok := any(object).(nativearm64.JNIFieldAccess)
+	if !ok {
+		t.Fatal("Dalvik object does not implement the guest field adapter")
+	}
+	value, found, err := access.GetJNIField("Lfixture/NativeBridge;", "count", "I")
+	if err != nil || !found || value != int32(17) {
+		t.Fatalf("GetJNIField=%#v, found=%v, error=%v", value, found, err)
+	}
+	if err := access.SetJNIField("Lfixture/NativeBridge;", "count", "I", int32(42)); err != nil {
+		t.Fatal(err)
+	}
+	if value := object.campos["Lfixture/NativeBridge;.count"]; value != int32(42) {
+		t.Fatalf("SetJNIField stored %#v, want int32(42)", value)
+	}
+}
+
 func TestTextoDeStringJNIConservaNullYContenidoDalvik(t *testing.T) {
 	const value = "Hola, mundo 👋"
 	casos := []struct {
@@ -223,6 +241,83 @@ func elfNativeSymbolFixtureCode(symbol string, code []byte) []byte {
 	putSection(3, 15, elf.SHT_STRTAB, 0, 0, dynstrOffset, uint64(len(dynstr)), 0, 0, 1, 0)
 	putSection(4, 23, elf.SHT_STRTAB, 0, 0, shstrOffset, uint64(len(shstr)), 0, 0, 1, 0)
 	return file
+}
+
+func elfNativeFieldIncrementFixture(symbol, fieldName, fieldType string, wide bool) []byte {
+	words := []uint32{}
+	emit := func(instruction uint32) int {
+		words = append(words, instruction)
+		return len(words) - 1
+	}
+	adrName := -1
+	adrSignature := -1
+	getFieldSlot, setFieldSlot, increment := 100, 109, uint32(0x11000403)
+	if wide {
+		getFieldSlot, setFieldSlot, increment = 101, 110, 0x91000403
+	}
+	emit(0xa9bf53f3)                            // stp x19, x20, [sp, #-16]!
+	emit(0xa9bf5bf5)                            // stp x21, x22, [sp, #-16]!
+	emit(0xaa0003f3)                            // mov x19, x0 (JNIEnv)
+	emit(0xaa0103f4)                            // mov x20, x1 (this)
+	emit(0xaa1e03f6)                            // mov x22, x30 (caller return address)
+	emit(0xaa1303e0)                            // mov x0, x19
+	emit(0xaa1403e1)                            // mov x1, x20
+	emit(0xf9400008)                            // ldr x8, [x0]
+	emit(0xf9407d08)                            // ldr x8, [x8, #248] (JNIEnv.GetObjectClass)
+	emit(0xd63f0100)                            // blr x8
+	emit(0xaa1603fe)                            // mov x30, x22
+	emit(0xaa0003f5)                            // mov x21, x0 (jclass)
+	emit(0xaa1303e0)                            // mov x0, x19
+	emit(0xaa1503e1)                            // mov x1, x21
+	adrName = emit(0)                           // adr x2, "count"
+	adrSignature = emit(0)                      // adr x3, "I"
+	emit(0xf9400008)                            // ldr x8, [x0]
+	emit(0xf9417908)                            // ldr x8, [x8, #752] (JNIEnv.GetFieldID)
+	emit(0xd63f0100)                            // blr x8
+	emit(0xaa1603fe)                            // mov x30, x22
+	emit(0xaa0003f5)                            // mov x21, x0 (jfieldID)
+	emit(0xaa1303e0)                            // mov x0, x19
+	emit(0xaa1403e1)                            // mov x1, x20
+	emit(0xaa1503e2)                            // mov x2, x21
+	emit(0xf9400008)                            // ldr x8, [x0]
+	emit(0xf9400108 | uint32(getFieldSlot)<<10) // load selected Get*Field slot
+	emit(0xd63f0100)                            // blr x8
+	emit(0xaa1603fe)                            // mov x30, x22
+	emit(increment)                             // add w3/x3, w0/x0, #1
+	emit(0xaa1303e0)                            // mov x0, x19
+	emit(0xaa1403e1)                            // mov x1, x20
+	emit(0xaa1503e2)                            // mov x2, x21
+	emit(0xf9400008)                            // ldr x8, [x0]
+	emit(0xf9400108 | uint32(setFieldSlot)<<10) // load selected Set*Field slot
+	emit(0xd63f0100)                            // blr x8
+	emit(0xaa1603fe)                            // mov x30, x22
+	emit(0xaa1303e0)                            // mov x0, x19
+	emit(0xaa1403e1)                            // mov x1, x20
+	emit(0xaa1503e2)                            // mov x2, x21
+	emit(0xf9400008)                            // ldr x8, [x0]
+	emit(0xf9400108 | uint32(getFieldSlot)<<10) // load selected Get*Field slot
+	emit(0xd63f0100)                            // blr x8
+	emit(0xaa1603fe)                            // mov x30, x22
+	emit(0xa8c15bf5)                            // ldp x21, x22, [sp], #16
+	emit(0xa8c153f3)                            // ldp x19, x20, [sp], #16
+	emit(0xd65f03c0)                            // ret
+	nameOffset := len(words) * 4
+	data := append([]byte(fieldName), 0)
+	signatureOffset := len(data) + nameOffset
+	data = append(data, fieldType...)
+	data = append(data, 0)
+	adr := func(register int, delta int) uint32 {
+		immediate := uint32(delta) & 0x1fffff
+		return 0x10000000 | (immediate&3)<<29 | ((immediate>>2)&0x7ffff)<<5 | uint32(register)
+	}
+	words[adrName] = adr(2, nameOffset-adrName*4)
+	words[adrSignature] = adr(3, signatureOffset-adrSignature*4)
+	code := make([]byte, len(words)*4+len(data))
+	for index, word := range words {
+		binary.LittleEndian.PutUint32(code[index*4:], word)
+	}
+	copy(code[len(words)*4:], data)
+	return elfNativeSymbolFixtureCode(symbol, code)
 }
 
 // elfNativeDependencyFixture is a consumer DSO with one DT_NEEDED entry and one JUMP_SLOT
@@ -765,15 +860,29 @@ func TestDexNativoStringConsultaLongitudUTF8PorTablaJNI(t *testing.T) {
 	native := elfNativeSymbolFixtureCode("Java_prueba_nativefixture_NativeBridge_length",
 		[]byte{0x08, 0x00, 0x40, 0xf9, 0x08, 0xa1, 0x42, 0xf9,
 			0xe1, 0x03, 0x02, 0xaa, 0x00, 0x01, 0x1f, 0xd6})
+	nativeIntField := elfNativeFieldIncrementFixture(
+		"Java_prueba_nativefixture_NativeBridge_bump", "count", "I", false)
+	nativeLongField := elfNativeFieldIncrementFixture(
+		"Java_prueba_nativefixture_NativeBridge_bumpLong", "ticks", "J", true)
 	dexBytes := dexDeFuentes(t,
 		fuenteJava{nombre: "NativeBridge.java", contenido: `package prueba.nativefixture;
 public class NativeBridge {
+  public int count;
+  public long ticks;
   public native int length(String value);
+  public native int bump();
+  public native long bumpLong();
   public static void main(String[] args) {
     System.loadLibrary("native_string_length");
+    System.loadLibrary("native_int_field_fixture");
+    System.loadLibrary("native_long_field_fixture");
     NativeBridge bridge = new NativeBridge();
     System.out.println(bridge.length("Hola ñ"));
     System.out.println(bridge.length(null));
+    System.out.println(bridge.bump());
+    System.out.println(bridge.bump());
+    System.out.println(bridge.bumpLong());
+    System.out.println(bridge.bumpLong());
   }
 }`},
 		fuenteJava{nombre: "NativeActivity.java", contenido: `package prueba.nativefixture;
@@ -798,6 +907,8 @@ public class NativeActivity extends Activity {
 		{name: "AndroidManifest.xml", data: manifest},
 		{name: "classes.dex", data: dexBytes},
 		{name: "lib/arm64-v8a/libnative_string_length.so", data: native},
+		{name: "lib/arm64-v8a/libnative_int_field_fixture.so", data: nativeIntField},
+		{name: "lib/arm64-v8a/libnative_long_field_fixture.so", data: nativeLongField},
 	} {
 		entry, err := writer.Create(file.name)
 		if err != nil {
@@ -842,8 +953,14 @@ public class NativeActivity extends Activity {
 		[]string{"[Ljava/lang/String;"}); err != nil {
 		t.Fatalf("native JNIEnv string-length call failed: %v; notices=%v", err, m.avisos)
 	}
-	if len(m.consola) != 2 || m.consola[0].Texto != "7" || m.consola[1].Texto != "0" {
-		t.Fatalf("native UTF length output=%v, want [7 0]", m.consola)
+	want := []string{"7", "0", "1", "2", "1", "2"}
+	if len(m.consola) != len(want) {
+		t.Fatalf("native JNI string + field output=%v, want %v", m.consola, want)
+	}
+	for i, line := range want {
+		if m.consola[i].Texto != line {
+			t.Fatalf("native JNI output[%d]=%q, want %q; all=%v", i, m.consola[i].Texto, line, m.consola)
+		}
 	}
 }
 

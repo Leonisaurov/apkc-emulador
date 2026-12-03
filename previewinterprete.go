@@ -599,6 +599,27 @@ type objetoDalvik struct {
 	atomicoPuesto bool
 }
 
+var _ nativearm64.JNIFieldAccess = (*objetoDalvik)(nil)
+
+func (o *objetoDalvik) GetJNIField(owner, name, signature string) (any, bool, error) {
+	if o == nil {
+		return nil, false, fmt.Errorf("JNI field read from a nil Dalvik object")
+	}
+	value, ok := o.campos[owner+"."+name]
+	return value, ok, nil
+}
+
+func (o *objetoDalvik) SetJNIField(owner, name, signature string, value any) error {
+	if o == nil {
+		return fmt.Errorf("JNI field write to a nil Dalvik object")
+	}
+	if o.campos == nil {
+		o.campos = map[string]any{}
+	}
+	o.campos[owner+"."+name] = value
+	return nil
+}
+
 // actualizadorAtomico guarda lo que `AtomicReferenceFieldUpdater.newUpdater` recibe: la clase
 // dueña del campo, el tipo del valor y el nombre del campo. No lleva nombre de aplicación ni un
 // valor propio: dos updaters distintos sobre el mismo objeto y campo comparten el estado, como en
