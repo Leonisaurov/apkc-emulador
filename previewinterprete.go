@@ -16372,6 +16372,23 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 				return boolAInt(a == b), true, nil
 			}
 		}
+	case "concat":
+		// String.concat devuelve un String nuevo con el contenido unido; su argumento null lanza
+		// NullPointerException como en java.lang.String, no la cadena literal "null".
+		if es("Ljava/lang/String;") && proto == "(Ljava/lang/String;)Ljava/lang/String;" && len(vals) == 1 {
+			texto, ok := cadenaDe(receptor)
+			if !ok {
+				return nil, true, fmt.Errorf("concat sobre un receptor que no es una cadena")
+			}
+			if vals[0] == nil || vals[0] == int32(0) {
+				return nil, true, nuevaExcepcion("Ljava/lang/NullPointerException;", "")
+			}
+			sufijo, ok := cadenaDe(vals[0])
+			if !ok {
+				return nil, true, fmt.Errorf("concat recibió un argumento que no es una cadena")
+			}
+			return cadenaObjeto(texto + sufijo), true, nil
+		}
 	case "startsWith":
 		// String.startsWith(String) compara unidades UTF-16 desde la posición cero. Comparar
 		// bytes UTF-8 aquí da resultados distintos cuando el prefijo contiene caracteres no ASCII.

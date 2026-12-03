@@ -2413,6 +2413,33 @@ func TestStringIndexOfStringCuentaUnidadesUTF16(t *testing.T) {
 	}
 }
 
+func TestStringConcatUneContenidoYRechazaNull(t *testing.T) {
+	m := maquinaDeStubs()
+	for _, caso := range []struct {
+		texto, sufijo, quiere string
+	}{
+		{"Hola ", "ñ", "Hola ñ"},
+		{"A", "😀", "A😀"},
+		{"", "fin", "fin"},
+	} {
+		valor, atendida, err := m.intentaStub([]string{"Ljava/lang/String;"}, "concat",
+			"(Ljava/lang/String;)Ljava/lang/String;", []any{cadenaObjeto(caso.sufijo)}, cadenaObjeto(caso.texto))
+		if err != nil || !atendida {
+			t.Fatalf("String.concat(%q, %q): atendida=%v err=%v", caso.texto, caso.sufijo, atendida, err)
+		}
+		if got := textoDe(valor); got != caso.quiere {
+			t.Errorf("String.concat(%q, %q)=%q, se esperaba %q", caso.texto, caso.sufijo, got, caso.quiere)
+		}
+	}
+	for _, nulo := range []any{nil, int32(0)} {
+		_, atendida, err := m.intentaStub([]string{"Ljava/lang/String;"}, "concat",
+			"(Ljava/lang/String;)Ljava/lang/String;", []any{nulo}, cadenaObjeto("texto"))
+		if ex := excepcionDe(err); !atendida || ex == nil || ex.tipo != "Ljava/lang/NullPointerException;" {
+			t.Errorf("String.concat(null) debe lanzar NullPointerException: atendida=%v err=%v", atendida, err)
+		}
+	}
+}
+
 // TestStackTraceSetStackTraceGuardaLaTraza comprueba el camino de ida y vuelta: lo que la app pone
 // con setStackTrace es exactamente lo que devuelve getStackTrace, sin una casilla inventada.
 func TestStackTraceSetStackTraceGuardaLaTraza(t *testing.T) {
