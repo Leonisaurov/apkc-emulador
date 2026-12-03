@@ -126,12 +126,16 @@ func TestNativeDispatchResolvesJavaExportWithoutJNIOnLoad(t *testing.T) {
 }
 
 func elfNativeSymbolFixture(symbol string) []byte {
+	return elfNativeSymbolFixtureCode(symbol, []byte{0x40, 0x05, 0x80, 0x52, 0xc0, 0x03, 0x5f, 0xd6})
+}
+
+func elfNativeSymbolFixtureCode(symbol string, code []byte) []byte {
 	const (
 		textOffset   = 0x1000
-		dynsymOffset = 0x1040
-		dynstrOffset = 0x1080
-		shstrOffset  = 0x10c0
-		sectionTable = 0x1100
+		dynsymOffset = 0x1100
+		dynstrOffset = 0x1140
+		shstrOffset  = 0x1180
+		sectionTable = 0x1200
 		sectionCount = 5
 	)
 	dynstr := append([]byte{0}, []byte(symbol)...)
@@ -157,7 +161,6 @@ func elfNativeSymbolFixture(symbol string) []byte {
 	binary.LittleEndian.PutUint64(programHeader[32:], uint64(len(file)))
 	binary.LittleEndian.PutUint64(programHeader[40:], uint64(len(file)))
 	binary.LittleEndian.PutUint64(programHeader[48:], 0x1000)
-	code := []byte{0x40, 0x05, 0x80, 0x52, 0xc0, 0x03, 0x5f, 0xd6} // mov w0, #42; ret
 	copy(file[textOffset:], code)
 	dynsym := file[dynsymOffset : dynsymOffset+48]
 	binary.LittleEndian.PutUint32(dynsym[24:], 1)
@@ -195,12 +198,12 @@ func TestPuenteJNICubreNulosYRechazaRetornosAntesDeEjecutar(t *testing.T) {
 	if esNuloFloatArrayJNI(&arregloDalvik{tipo: "[F"}) {
 		t.Fatal("non-null JNI float[] was classified as null")
 	}
-	for _, retorno := range []string{"V", "Z", "B", "C", "S", "I", "J", "F"} {
+	for _, retorno := range []string{"V", "Z", "B", "C", "S", "I", "J", "F", "Ljava/lang/Object;", "[F"} {
 		if err := validaRetornoJNI(retorno); err != nil {
 			t.Errorf("supported return %s: %v", retorno, err)
 		}
 	}
-	for _, retorno := range []string{"D", "Ljava/lang/Object;", "[F"} {
+	for _, retorno := range []string{"D"} {
 		if err := validaRetornoJNI(retorno); err == nil {
 			t.Errorf("unsupported return %s was allowed to reach guest execution", retorno)
 		}
@@ -539,6 +542,149 @@ public class NativeActivity extends Activity {
 	}
 	if len(m.consola) != 1 || m.consola[0].Texto != "42" {
 		t.Fatalf("APK output=%v, want [42]", m.consola)
+	}
+}
+
+func TestDexLoadLibraryYDespachaNativoDeInstanciaConJobject(t *testing.T) {
+	const symbol = "Java_prueba_nativefixture_NativeBridge_same"
+	// Calls GetObjectClass, NewLocalRef, IsSameObject(this, alias), DeleteLocalRef(alias), then
+	// IsSameObject(this, other). The caller return address survives each indirect JNI call.
+	native := elfNativeSymbolFixtureCode(symbol, []byte{
+		0xf3, 0x53, 0xbf, 0xa9, // stp x19, x20, [sp, #-16]!
+		0xf5, 0x5b, 0xbf, 0xa9, // stp x21, x22, [sp, #-16]!
+		0xf3, 0x03, 0x00, 0xaa, // mov x19, x0 (JNIEnv)
+		0xf4, 0x03, 0x01, 0xaa, // mov x20, x1 (this)
+		0xf5, 0x03, 0x02, 0xaa, // mov x21, x2 (other)
+		0xf6, 0x03, 0x1e, 0xaa, // mov x22, x30 (caller return address)
+		0xe0, 0x03, 0x13, 0xaa, // mov x0, x19
+		0xe1, 0x03, 0x14, 0xaa, // mov x1, x20
+		0x08, 0x00, 0x40, 0xf9, // ldr x8, [x0]
+		0x08, 0x7d, 0x40, 0xf9, // ldr x8, [x8, #248] (JNIEnv.GetObjectClass)
+		0x00, 0x01, 0x3f, 0xd6, // blr x8
+		0xfe, 0x03, 0x16, 0xaa, // mov x30, x22
+		0xe0, 0x03, 0x13, 0xaa, // mov x0, x19
+		0xe1, 0x03, 0x14, 0xaa, // mov x1, x20
+		0x08, 0x00, 0x40, 0xf9, // ldr x8, [x0]
+		0x08, 0x65, 0x40, 0xf9, // ldr x8, [x8, #200] (JNIEnv.NewLocalRef)
+		0x00, 0x01, 0x3f, 0xd6, // blr x8
+		0xfe, 0x03, 0x16, 0xaa, // mov x30, x22
+		0xec, 0x03, 0x00, 0xaa, // mov x12, x0 (local alias)
+		0xe0, 0x03, 0x13, 0xaa, // mov x0, x19
+		0xe1, 0x03, 0x14, 0xaa, // mov x1, x20
+		0xe2, 0x03, 0x0c, 0xaa, // mov x2, x12
+		0x08, 0x00, 0x40, 0xf9, // ldr x8, [x0]
+		0x08, 0x61, 0x40, 0xf9, // ldr x8, [x8, #192] (JNIEnv.IsSameObject)
+		0x00, 0x01, 0x3f, 0xd6, // blr x8
+		0xfe, 0x03, 0x16, 0xaa, // mov x30, x22
+		0xe0, 0x03, 0x13, 0xaa, // mov x0, x19
+		0xe1, 0x03, 0x0c, 0xaa, // mov x1, x12
+		0x08, 0x00, 0x40, 0xf9, // ldr x8, [x0]
+		0x08, 0x5d, 0x40, 0xf9, // ldr x8, [x8, #184] (JNIEnv.DeleteLocalRef)
+		0x00, 0x01, 0x3f, 0xd6, // blr x8
+		0xfe, 0x03, 0x16, 0xaa, // mov x30, x22
+		0xe0, 0x03, 0x13, 0xaa, // mov x0, x19
+		0xe1, 0x03, 0x14, 0xaa, // mov x1, x20
+		0xe2, 0x03, 0x15, 0xaa, // mov x2, x21
+		0x08, 0x00, 0x40, 0xf9, // ldr x8, [x0]
+		0x08, 0x61, 0x40, 0xf9, // ldr x8, [x8, #192] (JNIEnv.IsSameObject)
+		0x00, 0x01, 0x3f, 0xd6, // blr x8
+		0xfe, 0x03, 0x16, 0xaa, // mov x30, x22
+		0xf5, 0x5b, 0xc1, 0xa8, // ldp x21, x22, [sp], #16
+		0xf3, 0x53, 0xc1, 0xa8, // ldp x19, x20, [sp], #16
+		0xc0, 0x03, 0x5f, 0xd6, // ret
+	})
+	dexBytes := dexDeFuentes(t,
+		fuenteJava{nombre: "NativeBridge.java", contenido: `package prueba.nativefixture;
+public class NativeBridge {
+  public native int same(NativeBridge other);
+  public native Object echo();
+  public static void main(String[] args) {
+    System.loadLibrary("native_instance_fixture");
+    System.loadLibrary("native_echo_fixture");
+    NativeBridge first = new NativeBridge();
+    NativeBridge second = new NativeBridge();
+    System.out.println(first.same(first));
+    System.out.println(first.same(second));
+    System.out.println(first.echo() == first);
+  }
+}`},
+		fuenteJava{nombre: "NativeActivity.java", contenido: `package prueba.nativefixture;
+import android.app.Activity;
+import android.os.Bundle;
+public class NativeActivity extends Activity {
+  public void onCreate(Bundle state) {
+    NativeBridge.main(new String[0]);
+  }
+}`},
+	)
+	manifest, err := escribeAXML(manifiestoConActividad("prueba.nativefixture.NativeActivity"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var apk bytes.Buffer
+	writer := zip.NewWriter(&apk)
+	for _, file := range []struct {
+		name string
+		data []byte
+	}{
+		{name: "AndroidManifest.xml", data: manifest},
+		{name: "classes.dex", data: dexBytes},
+		{name: "lib/arm64-v8a/libnative_instance_fixture.so", data: native},
+		{name: "lib/arm64-v8a/libnative_echo_fixture.so", data: elfNativeSymbolFixtureCode(
+			"Java_prueba_nativefixture_NativeBridge_echo", []byte{0xe0, 0x03, 0x01, 0xaa, 0xc0, 0x03, 0x5f, 0xd6})},
+	} {
+		entry, err := writer.Create(file.name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := entry.Write(file.data); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if path := os.Getenv("APKC_NATIVE_INSTANCE_APK_FIXTURE_OUT"); path != "" {
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, apk.Bytes(), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	archive, err := zip.NewReader(bytes.NewReader(apk.Bytes()), int64(apk.Len()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dex, err := readDex(dexBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	program, err := cargaPrograma(dex)
+	if err != nil {
+		t.Fatal(err)
+	}
+	class := "Lprueba/nativefixture/NativeBridge;"
+	method := program.clases[class].metodos["same(Lprueba/nativefixture/NativeBridge;)I"]
+	if method == nil || method.acceso&0x0100 == 0 || method.acceso&0x0008 != 0 || method.item != nil {
+		t.Fatalf("compiler did not emit an instance ACC_NATIVE method without code: %+v", method)
+	}
+	program.nativeLibrary = cargadorNativoARM64DeAPK(archive)
+	m := nuevaMaquina(program, nil)
+	main := program.clases[class].metodos["main([Ljava/lang/String;)V"]
+	if main == nil {
+		t.Fatal("compiled DEX has no NativeBridge.main")
+	}
+	if _, err := m.ejecutaCuerpo(class, main,
+		[]any{&arregloDalvik{tipo: "[Ljava/lang/String;", datos: []any{}}},
+		[]string{"[Ljava/lang/String;"}); err != nil {
+		t.Fatalf("DEX + APK instance JNI dispatch failed: %v; notices=%v", err, m.avisos)
+	}
+	if len(m.consola) != 3 || m.consola[0].Texto != "1" || m.consola[1].Texto != "0" || m.consola[2].Texto != "1" {
+		t.Fatalf("instance object JNI output=%v, want [1 0 1]", m.consola)
+	}
+	if len(m.prog.nativeGuest.RegisteredMethods()) != 0 {
+		t.Fatalf("fixture unexpectedly registered JNI methods: %+v", m.prog.nativeGuest.RegisteredMethods())
 	}
 }
 

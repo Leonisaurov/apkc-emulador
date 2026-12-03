@@ -2726,6 +2726,9 @@ func validaRetornoJNI(retorno string) error {
 	case "V", "Z", "B", "C", "S", "I", "J", "F":
 		return nil
 	default:
+		if strings.HasPrefix(retorno, "L") || strings.HasPrefix(retorno, "[") {
+			return nil
+		}
 		return fmt.Errorf("retorno JNI %s requiere un tipo/handle que el puente aún no implementa", retorno)
 	}
 }
@@ -2828,6 +2831,37 @@ func esNuloFloatArrayJNI(value any) bool {
 	return ok && array == nil
 }
 
+func referenciaObjetoJNI(value any) (any, string, bool) {
+	if value == nil {
+		return nil, "", true
+	}
+	switch object := value.(type) {
+	case *objetoDalvik:
+		if object == nil {
+			return nil, "", true
+		}
+		descriptor := object.claseConcreta
+		if descriptor == "" {
+			descriptor = object.clase
+		}
+		return object, descriptor, descriptor != ""
+	case *arregloDalvik:
+		if object == nil {
+			return nil, "", true
+		}
+		return object, object.tipo, object.tipo != ""
+	default:
+		return nil, "", false
+	}
+}
+
+func nombreClaseJNI(descriptor string) string {
+	if strings.HasPrefix(descriptor, "L") && strings.HasSuffix(descriptor, ";") {
+		return strings.TrimSuffix(strings.TrimPrefix(descriptor, "L"), ";")
+	}
+	return descriptor
+}
+
 func (m *maquinaDalvik) ejecutaNativoARM64(clase string, met *metodoDalvik, args []any) (any, error) {
 	if m.prog == nil || m.prog.nativeGuest == nil {
 		return nil, fmt.Errorf("%s.%s%s tiene ACC_NATIVE, pero no hay una biblioteca ARM64 cargada",
@@ -2864,11 +2898,23 @@ func (m *maquinaDalvik) ejecutaNativoARM64(clase string, met *metodoDalvik, args
 		return nil, fmt.Errorf("%s.%s%s recibió %d argumento(s) Dalvik; JNI espera %d",
 			claseCorta(clase), met.nombre, met.proto, len(args), expected)
 	}
+	localFrame := guest.BeginLocalRefFrame()
+	defer guest.EndLocalRefFrame(localFrame)
 	guestArgs := []uint64{guest.JNIEnvHandle()}
+	argOffset := 0
 	if static {
 		guestArgs = append(guestArgs, guest.EnsureClassRef(className))
 	} else {
-		return nil, fmt.Errorf("instancia jobject de %s requiere la tabla JNI de objetos, aún no implementada", claseCorta(clase))
+		receiver, descriptor, ok := referenciaObjetoJNI(args[0])
+		if !ok || receiver == nil {
+			return nil, fmt.Errorf("JNI %s: el receptor de instancia debe ser un objeto Dalvik no nulo", met.nombre)
+		}
+		ref, refErr := guest.NewObjectRef(receiver, nombreClaseJNI(descriptor))
+		if refErr != nil {
+			return nil, fmt.Errorf("JNI %s receptor: %w", met.nombre, refErr)
+		}
+		guestArgs = append(guestArgs, ref)
+		argOffset = 1
 	}
 	var floatArgs []float32
 	arrayBackrefs := map[*arregloDalvik]uint64{}
@@ -2879,7 +2925,7 @@ func (m *maquinaDalvik) ejecutaNativoARM64(clase string, met *metodoDalvik, args
 		}
 	}()
 	for i, descriptor := range params {
-		value := args[i]
+		value := args[i+argOffset]
 		switch descriptor {
 		case "Z", "B", "C", "S", "I":
 			number, convErr := aInt32(value)
@@ -2918,6 +2964,9 @@ func (m *maquinaDalvik) ejecutaNativoARM64(clase string, met *metodoDalvik, args
 			}
 			if ref == 0 {
 				ref = guest.NewFloatArray(values)
+				if err = guest.BindObjectRef(ref, array, array.tipo); err != nil {
+					return nil, fmt.Errorf("JNI %s float[] parámetro %d: %w", met.nombre, i, err)
+				}
 				if m.nativeArrays == nil {
 					m.nativeArrays = map[*arregloDalvik]uint64{}
 				}
@@ -2930,7 +2979,24 @@ func (m *maquinaDalvik) ejecutaNativoARM64(clase string, met *metodoDalvik, args
 		case "D":
 			return nil, fmt.Errorf("JNI %s: argumentos double aún no están conectados al guest", met.nombre)
 		default:
-			if value == nil && (strings.HasPrefix(descriptor, "L") || strings.HasPrefix(descriptor, "[")) {
+			if strings.HasPrefix(descriptor, "L") || strings.HasPrefix(descriptor, "[") {
+				identity, runtimeDescriptor, ok := referenciaObjetoJNI(value)
+				if !ok {
+					return nil, fmt.Errorf("JNI %s parámetro %d: se esperaba referencia %s, se recibió %T",
+						met.nombre, i, descriptor, value)
+				}
+				if identity == nil {
+					guestArgs = append(guestArgs, 0)
+					continue
+				}
+				ref, refErr := guest.NewObjectRef(identity, nombreClaseJNI(runtimeDescriptor))
+				if refErr != nil {
+					return nil, fmt.Errorf("JNI %s parámetro %d: %w", met.nombre, i, refErr)
+				}
+				guestArgs = append(guestArgs, ref)
+				continue
+			}
+			if value == nil {
 				guestArgs = append(guestArgs, 0)
 				continue
 			}
@@ -2982,6 +3048,16 @@ func (m *maquinaDalvik) ejecutaNativoARM64(clase string, met *metodoDalvik, args
 	case "F":
 		return math.Float32frombits(uint32(integerResult)), nil
 	default:
+		if strings.HasPrefix(retorno, "L") || strings.HasPrefix(retorno, "[") {
+			if integerResult == 0 {
+				return nil, nil
+			}
+			object, ok := guest.ObjectRef(integerResult)
+			if !ok {
+				return nil, fmt.Errorf("JNI %s devolvió jobject desconocido o temporal %#x", met.nombre, integerResult)
+			}
+			return object, nil
+		}
 		return nil, fmt.Errorf("JNI %s: %w", met.nombre, validaRetornoJNI(retorno))
 	}
 }
