@@ -604,6 +604,8 @@ type objetoDalvik struct {
 var _ nativearm64.JNIFieldAccess = (*objetoDalvik)(nil)
 var _ nativearm64.JNIObjectField = (*objetoDalvik)(nil)
 var _ nativearm64.JNIStaticFieldAccess = (*maquinaDalvik)(nil)
+var _ nativearm64.JNIObjectField = (*arregloDalvik)(nil)
+var _ nativearm64.JNIObjectArrayField = (*arregloDalvik)(nil)
 
 func (o *objetoDalvik) GetJNIField(owner, name, signature string) (any, bool, error) {
 	if o == nil {
@@ -685,6 +687,41 @@ func (o *objetoDalvik) JNIObjectField() (any, string, error) {
 		return o.nativeString, "java/lang/String", nil
 	}
 	return o, nombreClaseJNI(class), nil
+}
+
+func (a *arregloDalvik) JNIObjectField() (any, string, error) {
+	if a == nil || !strings.HasPrefix(a.tipo, "[") {
+		return nil, "", fmt.Errorf("JNI object field contains an invalid DEX array")
+	}
+	return a, a.tipo, nil
+}
+
+func (a *arregloDalvik) JNIArrayLength() (int, error) {
+	if a == nil || !strings.HasPrefix(a.tipo, "[") {
+		return 0, fmt.Errorf("JNI array has an invalid DEX descriptor")
+	}
+	return len(a.datos), nil
+}
+
+func (a *arregloDalvik) GetJNIObjectArrayElement(index int) (any, bool, error) {
+	if a == nil || (!strings.HasPrefix(a.tipo, "[L") && !strings.HasPrefix(a.tipo, "[[")) {
+		return nil, false, fmt.Errorf("array descriptor %q is not a reference array", a.tipo)
+	}
+	if index < 0 || index >= len(a.datos) {
+		return nil, false, fmt.Errorf("index %d outside array length %d", index, len(a.datos))
+	}
+	return a.datos[index], true, nil
+}
+
+func (a *arregloDalvik) SetJNIObjectArrayElement(index int, value any) error {
+	if a == nil || (!strings.HasPrefix(a.tipo, "[L") && !strings.HasPrefix(a.tipo, "[[")) {
+		return fmt.Errorf("array descriptor %q is not a reference array", a.tipo)
+	}
+	if index < 0 || index >= len(a.datos) {
+		return fmt.Errorf("index %d outside array length %d", index, len(a.datos))
+	}
+	a.datos[index] = valorDalvikDesdeJNI(value)
+	return nil
 }
 
 // actualizadorAtomico guarda lo que `AtomicReferenceFieldUpdater.newUpdater` recibe: la clase
