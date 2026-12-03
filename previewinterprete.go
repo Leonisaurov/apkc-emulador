@@ -2923,6 +2923,10 @@ func esNuloDalvikRef(value any) bool {
 		return v == 0
 	case int64:
 		return v == 0
+	case *objetoDalvik:
+		return v == nil
+	case *arregloDalvik:
+		return v == nil
 	}
 	return false
 }
@@ -2952,6 +2956,29 @@ func referenciaObjetoJNI(value any) (any, string, bool) {
 	default:
 		return nil, "", false
 	}
+}
+
+func textoDeStringJNI(value any) (string, bool) {
+	switch texto := value.(type) {
+	case string:
+		return texto, true
+	case *objetoDalvik:
+		if texto == nil {
+			return "", false
+		}
+		if texto.clase == "Ljava/lang/String;" || texto.claseConcreta == "Ljava/lang/String;" {
+			return texto.texto, true
+		}
+	}
+	return "", false
+}
+
+func objetoDalvikDesdeStringJNI(value any) (*objetoDalvik, bool) {
+	texto, ok := value.(*nativearm64.GuestString)
+	if !ok || texto == nil {
+		return nil, false
+	}
+	return cadenaObjeto(texto.String()), true
 }
 
 func nombreClaseJNI(descriptor string) string {
@@ -3018,6 +3045,8 @@ func (m *maquinaDalvik) ejecutaNativoARM64(clase string, met *metodoDalvik, args
 	var floatArgs []float32
 	arrayBackrefs := map[*arregloDalvik]uint64{}
 	byteArrayBackrefs := map[*arregloDalvik]uint64{}
+	stringObjectBackrefs := map[*objetoDalvik]uint64{}
+	stringValueBackrefs := map[string]uint64{}
 	defer func() {
 		for array, ref := range arrayBackrefs {
 			guest.DeleteFloatArray(ref)
@@ -3115,6 +3144,37 @@ func (m *maquinaDalvik) ejecutaNativoARM64(clase string, met *metodoDalvik, args
 			}
 			byteArrayBackrefs[array] = ref
 			guestArgs = append(guestArgs, ref)
+		case "Ljava/lang/String;":
+			if esNuloDalvikRef(value) {
+				guestArgs = append(guestArgs, 0)
+				continue
+			}
+			texto, isString := textoDeStringJNI(value)
+			if !isString {
+				return nil, fmt.Errorf("JNI %s parámetro %d: se esperaba java.lang.String, se recibió %T",
+					met.nombre, i, value)
+			}
+			var ref uint64
+			if objeto, ok := value.(*objetoDalvik); ok {
+				ref = stringObjectBackrefs[objeto]
+				if ref == 0 {
+					ref, err = guest.NewStringRef(texto)
+					if err != nil {
+						return nil, fmt.Errorf("JNI %s parámetro %d: %w", met.nombre, i, err)
+					}
+					stringObjectBackrefs[objeto] = ref
+				}
+			} else {
+				ref = stringValueBackrefs[texto]
+				if ref == 0 {
+					ref, err = guest.NewStringRef(texto)
+					if err != nil {
+						return nil, fmt.Errorf("JNI %s parámetro %d: %w", met.nombre, i, err)
+					}
+					stringValueBackrefs[texto] = ref
+				}
+			}
+			guestArgs = append(guestArgs, ref)
 		case "D":
 			return nil, fmt.Errorf("JNI %s: argumentos double aún no están conectados al guest", met.nombre)
 		default:
@@ -3204,6 +3264,9 @@ func (m *maquinaDalvik) ejecutaNativoARM64(clase string, met *metodoDalvik, args
 			object, ok := guest.ObjectRef(integerResult)
 			if !ok {
 				return nil, fmt.Errorf("JNI %s devolvió jobject desconocido o temporal %#x", met.nombre, integerResult)
+			}
+			if texto, isString := objetoDalvikDesdeStringJNI(object); isString {
+				return texto, nil
 			}
 			if bitmap, isBitmap := object.(*nativearm64.GuestBitmap); isBitmap {
 				const bitmapDescriptor = "Landroid/graphics/Bitmap;"

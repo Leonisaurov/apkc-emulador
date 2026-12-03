@@ -16,6 +16,39 @@ import (
 	"github.com/ajinasokan/apkc/nativearm64"
 )
 
+func TestTextoDeStringJNIConservaNullYContenidoDalvik(t *testing.T) {
+	const value = "Hola, mundo 👋"
+	casos := []struct {
+		name  string
+		value any
+		want  string
+		ok    bool
+	}{
+		{name: "const-string", value: value, want: value, ok: true},
+		{name: "objeto String", value: &objetoDalvik{clase: "Ljava/lang/String;", texto: value}, want: value, ok: true},
+		{name: "objeto no String", value: &objetoDalvik{clase: "Lexample/Value;", texto: value}},
+		{name: "referencia nula tipada", value: (*objetoDalvik)(nil)},
+	}
+	for _, caso := range casos {
+		t.Run(caso.name, func(t *testing.T) {
+			got, ok := textoDeStringJNI(caso.value)
+			if got != caso.want || ok != caso.ok {
+				t.Fatalf("textoDeStringJNI(%T)=(%q,%t), want (%q,%t)", caso.value, got, ok, caso.want, caso.ok)
+			}
+			if !caso.ok && !esNuloDalvikRef(caso.value) && got != "" {
+				t.Fatalf("unexpected text for a rejected reference: %q", got)
+			}
+		})
+	}
+	objeto, ok := objetoDalvikDesdeStringJNI(&nativearm64.GuestString{UTF16: []uint16{'H', 'i', ' ', 0xd83d, 0xdc4b}})
+	if !ok || objeto.clase != "Ljava/lang/String;" || objeto.texto != "Hi 👋" {
+		t.Fatalf("GuestString returned as DEX object=%+v, ok=%t", objeto, ok)
+	}
+	if _, ok := objetoDalvikDesdeStringJNI(&nativearm64.GuestBitmap{}); ok {
+		t.Fatal("native bitmap was accepted as a Java String")
+	}
+}
+
 func TestDescriptoresFirmaJNI(t *testing.T) {
 	params, retorno, err := descriptoresFirmaJNI("([FI[FFF)I")
 	if err != nil {
@@ -660,6 +693,157 @@ public class NativeActivity extends Activity {
 	}
 	if len(m.consola) != 1 || m.consola[0].Texto != "42" {
 		t.Fatalf("APK output=%v, want [42]", m.consola)
+	}
+}
+
+func TestDexNativoStringDevuelveElMismoObjetoDalvik(t *testing.T) {
+	native := elfNativeSymbolFixtureCode("Java_prueba_nativefixture_NativeBridge_echo",
+		[]byte{0xe0, 0x03, 0x02, 0xaa, 0xc0, 0x03, 0x5f, 0xd6}) // mov x0, x2; ret
+	dexBytes := dexDeFuentes(t,
+		fuenteJava{nombre: "NativeBridge.java", contenido: `package prueba.nativefixture;
+public class NativeBridge {
+  public native String echo(String value);
+  public static void main(String[] args) {
+    System.loadLibrary("native_string_fixture");
+    NativeBridge bridge = new NativeBridge();
+    System.out.println(bridge.echo("Hola ñ"));
+    System.out.println(bridge.echo(null));
+  }
+}`},
+	)
+	var apk bytes.Buffer
+	writer := zip.NewWriter(&apk)
+	for _, file := range []struct {
+		name string
+		data []byte
+	}{
+		{name: "classes.dex", data: dexBytes},
+		{name: "lib/arm64-v8a/libnative_string_fixture.so", data: native},
+	} {
+		entry, err := writer.Create(file.name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := entry.Write(file.data); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	archive, err := zip.NewReader(bytes.NewReader(apk.Bytes()), int64(apk.Len()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dex, err := readDex(dexBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	program, err := cargaPrograma(dex)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const class = "Lprueba/nativefixture/NativeBridge;"
+	program.nativeLibrary = cargadorNativoARM64DeAPK(archive)
+	m := nuevaMaquina(program, nil)
+	main := program.clases[class].metodos["main([Ljava/lang/String;)V"]
+	if main == nil {
+		t.Fatal("fixture DEX has no NativeBridge.main")
+	}
+	if _, err := m.ejecutaCuerpo(class, main,
+		[]any{&arregloDalvik{tipo: "[Ljava/lang/String;", datos: []any{}}},
+		[]string{"[Ljava/lang/String;"}); err != nil {
+		t.Fatalf("DEX native String round trip failed: %v; notices=%v", err, m.avisos)
+	}
+	if len(m.consola) != 2 || m.consola[0].Texto != "Hola ñ" || m.consola[1].Texto != "null" {
+		t.Fatalf("native string output=%v, want [Hola ñ null]", m.consola)
+	}
+}
+
+func TestDexNativoStringConsultaLongitudUTF8PorTablaJNI(t *testing.T) {
+	// ldr x8,[x0] ; ldr x8,[x8,#1344] ; mov x1,x2 ; br x8 (tail-call)
+	native := elfNativeSymbolFixtureCode("Java_prueba_nativefixture_NativeBridge_length",
+		[]byte{0x08, 0x00, 0x40, 0xf9, 0x08, 0xa1, 0x42, 0xf9,
+			0xe1, 0x03, 0x02, 0xaa, 0x00, 0x01, 0x1f, 0xd6})
+	dexBytes := dexDeFuentes(t,
+		fuenteJava{nombre: "NativeBridge.java", contenido: `package prueba.nativefixture;
+public class NativeBridge {
+  public native int length(String value);
+  public static void main(String[] args) {
+    System.loadLibrary("native_string_length");
+    NativeBridge bridge = new NativeBridge();
+    System.out.println(bridge.length("Hola ñ"));
+    System.out.println(bridge.length(null));
+  }
+}`},
+		fuenteJava{nombre: "NativeActivity.java", contenido: `package prueba.nativefixture;
+import android.app.Activity;
+import android.os.Bundle;
+public class NativeActivity extends Activity {
+  public void onCreate(Bundle state) {
+    NativeBridge.main(new String[0]);
+  }
+}`},
+	)
+	manifest, err := escribeAXML(manifiestoConActividad("prueba.nativefixture.NativeActivity"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var apk bytes.Buffer
+	writer := zip.NewWriter(&apk)
+	for _, file := range []struct {
+		name string
+		data []byte
+	}{
+		{name: "AndroidManifest.xml", data: manifest},
+		{name: "classes.dex", data: dexBytes},
+		{name: "lib/arm64-v8a/libnative_string_length.so", data: native},
+	} {
+		entry, err := writer.Create(file.name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := entry.Write(file.data); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if path := os.Getenv("APKC_NATIVE_STRING_APK_OUT"); path != "" {
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, apk.Bytes(), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	archive, err := zip.NewReader(bytes.NewReader(apk.Bytes()), int64(apk.Len()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dex, err := readDex(dexBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	program, err := cargaPrograma(dex)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const class = "Lprueba/nativefixture/NativeBridge;"
+	program.nativeLibrary = cargadorNativoARM64DeAPK(archive)
+	m := nuevaMaquina(program, nil)
+	main := program.clases[class].metodos["main([Ljava/lang/String;)V"]
+	if main == nil {
+		t.Fatal("fixture DEX has no NativeBridge.main")
+	}
+	if _, err := m.ejecutaCuerpo(class, main,
+		[]any{&arregloDalvik{tipo: "[Ljava/lang/String;", datos: []any{}}},
+		[]string{"[Ljava/lang/String;"}); err != nil {
+		t.Fatalf("native JNIEnv string-length call failed: %v; notices=%v", err, m.avisos)
+	}
+	if len(m.consola) != 2 || m.consola[0].Texto != "7" || m.consola[1].Texto != "0" {
+		t.Fatalf("native UTF length output=%v, want [7 0]", m.consola)
 	}
 }
 
