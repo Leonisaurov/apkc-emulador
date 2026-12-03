@@ -739,7 +739,7 @@ func elfNativeInstanceCallbackFixture(symbol string) []byte {
 	return elfNativeSymbolFixtureCode(symbol, code)
 }
 
-func elfNativeObjectCallbackFixture(symbol string) []byte {
+func elfNativeObjectCallbackFixture(symbol string, slot int) []byte {
 	words := []uint32{}
 	emit := func(instruction uint32) int {
 		words = append(words, instruction)
@@ -769,14 +769,28 @@ func elfNativeObjectCallbackFixture(symbol string) []byte {
 	emit(0xaa1303e0)                  // mov x0, x19
 	emit(0xaa1403e1)                  // mov x1, x20
 	emit(0xaa1503e2)                  // mov x2, x21
-	emit(0xd2800003)                  // mov x3, #0 (no jvalue arguments)
-	emit(0xf9400008)                  // ldr x8, [x0] (JNIEnv table)
-	emit(0xf9400108 | uint32(36)<<10) // ldr x8, [x8, #288] (CallObjectMethodA)
-	emit(0xd63f0100)                  // blr x8
-	emit(0xaa1603fe)                  // restore the native caller return address
-	emit(0xa8c15bf5)                  // ldp x21, x22, [sp], #16
-	emit(0xa8c153f3)                  // ldp x19, x20, [sp], #16
-	emit(0xd65f03c0)                  // ret; jobject result remains in x0
+	if slot == 35 {
+		emit(0xd10083ff) // sub sp, sp, #32 (empty va_list)
+		emit(0x910083e9) // add x9, sp, #32 (valid empty stack/save areas)
+		emit(0xf90003e9) // str x9, [sp] (va_list.__stack)
+		emit(0xf90007e9) // str x9, [sp, #8] (va_list.__gr_top)
+		emit(0xf9000be9) // str x9, [sp, #16] (va_list.__vr_top)
+		emit(0xb9001bff) // str wzr, [sp, #24] (va_list.__gr_offs)
+		emit(0xb9001fff) // str wzr, [sp, #28] (va_list.__vr_offs)
+		emit(0x910003e3) // mov x3, sp (va_list)
+	} else {
+		emit(0xd2800003) // mov x3, #0 (no jvalue or variadic arguments)
+	}
+	emit(0xf9400008)                    // ldr x8, [x0] (JNIEnv table)
+	emit(0xf9400108 | uint32(slot)<<10) // ldr x8, [x8, #slot*8] (CallObjectMethod variant)
+	emit(0xd63f0100)                    // blr x8
+	if slot == 35 {
+		emit(0x910083ff) // add sp, sp, #32
+	}
+	emit(0xaa1603fe) // restore the native caller return address
+	emit(0xa8c15bf5) // ldp x21, x22, [sp], #16
+	emit(0xa8c153f3) // ldp x19, x20, [sp], #16
+	emit(0xd65f03c0) // ret; jobject result remains in x0
 	nameOffset := len(words) * 4
 	data := []byte("readPayload\x00()Ljava/lang/Object;\x00")
 	signatureOffset := nameOffset + len("readPayload") + 1
@@ -2199,7 +2213,11 @@ func TestDexNativoStringConsultaLongitudUTF8PorTablaJNI(t *testing.T) {
 	nativeInstanceCallback := elfNativeInstanceCallbackFixture(
 		"Java_prueba_nativefixture_NativeBridge_callDexCallbacks")
 	nativeObjectCallback := elfNativeObjectCallbackFixture(
-		"Java_prueba_nativefixture_NativeBridge_getPayloadViaCallback")
+		"Java_prueba_nativefixture_NativeBridge_getPayloadViaCallback", 36)
+	nativeObjectVariadicCallback := elfNativeObjectCallbackFixture(
+		"Java_prueba_nativefixture_NativeBridge_getPayloadViaCallbackVariadic", 34)
+	nativeObjectVAListCallback := elfNativeObjectCallbackFixture(
+		"Java_prueba_nativefixture_NativeBridge_getPayloadViaCallbackVAList", 35)
 	nativeBooleanCallback := elfNativeBooleanCallbackFixture(
 		"Java_prueba_nativefixture_NativeBridge_checkPositiveViaCallback")
 	nativeLongCallback := elfNativeLongCallbackFixture(
@@ -2272,6 +2290,8 @@ public class NativeBridge {
   public native int storeAndClearReference(Object[] values, Object value);
   public native int callDexCallbacks(int delta);
   public native Object getPayloadViaCallback();
+  public native Object getPayloadViaCallbackVariadic();
+  public native Object getPayloadViaCallbackVAList();
   public native boolean checkPositiveViaCallback(int value);
   public native long addSevenViaCallback(long value);
   public native double doubleViaCallback();
@@ -2334,6 +2354,8 @@ public class NativeBridge {
     System.loadLibrary("native_object_array_store_clear_fixture");
     System.loadLibrary("native_instance_callback_fixture");
     System.loadLibrary("native_object_callback_fixture");
+    System.loadLibrary("native_object_variadic_callback_fixture");
+    System.loadLibrary("native_object_valist_callback_fixture");
     System.loadLibrary("native_boolean_callback_fixture");
     System.loadLibrary("native_long_callback_fixture");
     System.loadLibrary("native_double_callback_fixture");
@@ -2419,6 +2441,8 @@ public class NativeBridge {
     System.out.println(bridge.callDexCallbacks(37));
     System.out.println(bridge.callbackValue);
     if (bridge.getPayloadViaCallback() == payload) System.out.println(1); else System.out.println(0);
+    if (bridge.getPayloadViaCallbackVariadic() == payload) System.out.println(1); else System.out.println(0);
+    if (bridge.getPayloadViaCallbackVAList() == payload) System.out.println(1); else System.out.println(0);
     if (bridge.checkPositiveViaCallback(5)) System.out.println(1); else System.out.println(0);
     if (bridge.checkPositiveViaCallback(0)) System.out.println(1); else System.out.println(0);
     System.out.println(bridge.addSevenViaCallback(1099511627786L));
@@ -2494,6 +2518,8 @@ public class NativeActivity extends Activity {
 		{name: "lib/arm64-v8a/libnative_object_array_store_clear_fixture.so", data: nativeObjectArrayStoreClear},
 		{name: "lib/arm64-v8a/libnative_instance_callback_fixture.so", data: nativeInstanceCallback},
 		{name: "lib/arm64-v8a/libnative_object_callback_fixture.so", data: nativeObjectCallback},
+		{name: "lib/arm64-v8a/libnative_object_variadic_callback_fixture.so", data: nativeObjectVariadicCallback},
+		{name: "lib/arm64-v8a/libnative_object_valist_callback_fixture.so", data: nativeObjectVAListCallback},
 		{name: "lib/arm64-v8a/libnative_boolean_callback_fixture.so", data: nativeBooleanCallback},
 		{name: "lib/arm64-v8a/libnative_long_callback_fixture.so", data: nativeLongCallback},
 		{name: "lib/arm64-v8a/libnative_double_callback_fixture.so", data: nativeDoubleCallback},
@@ -2575,7 +2601,7 @@ public class NativeActivity extends Activity {
 	if stringArray.datos[0] != nil {
 		t.Fatalf("rejected incompatible JNI store changed String[]: %#v", stringArray.datos)
 	}
-	want := []string{"7", "0", "1", "2", "1", "2", "1", "1", "1", "2", "2", "1", "2", "2", "39", "39", "39", "1", "2", "1", "1", "1", "1", "1", "127", "-128", "17", "17", "1099511627793", "1099511627793", "1", "1", "65537", "1", "-32750", "-32750", "1", "1", "2", "1", "1", "2", "1", "4.125", "37", "37", "1", "1", "0", "1099511627793", "3.125", "1.625", "-128", "65535", "-32768", "42", "42", "42", "1", "1", "1", "1", "2.875", "9", "ArrayStoreException caught by DEX"}
+	want := []string{"7", "0", "1", "2", "1", "2", "1", "1", "1", "2", "2", "1", "2", "2", "39", "39", "39", "1", "2", "1", "1", "1", "1", "1", "127", "-128", "17", "17", "1099511627793", "1099511627793", "1", "1", "65537", "1", "-32750", "-32750", "1", "1", "2", "1", "1", "2", "1", "4.125", "37", "37", "1", "1", "1", "1", "0", "1099511627793", "3.125", "1.625", "-128", "65535", "-32768", "42", "42", "42", "1", "1", "1", "1", "2.875", "9", "ArrayStoreException caught by DEX"}
 	if len(m.consola) != len(want) {
 		t.Fatalf("native JNI string + field output=%v, want %v", m.consola, want)
 	}
