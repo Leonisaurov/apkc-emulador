@@ -3257,6 +3257,7 @@ func (m *maquinaDalvik) ejecutaNativoARM64(clase string, met *metodoDalvik, args
 	}
 	localFrame := guest.BeginLocalRefFrame()
 	defer guest.EndLocalRefFrame(localFrame)
+	defer guest.ClearPendingException()
 	guestArgs := []uint64{guest.JNIEnvHandle()}
 	argOffset := 0
 	if static {
@@ -3761,6 +3762,17 @@ func (m *maquinaDalvik) ejecutaNativoARM64(clase string, met *metodoDalvik, args
 		for i := range array.datos {
 			array.datos[i] = actualizado[i]
 		}
+	}
+	if exceptionClass, message, pending := guest.PendingException(); pending {
+		guest.ClearPendingException()
+		descriptor := exceptionClass
+		if !strings.HasPrefix(descriptor, "L") {
+			descriptor = "L" + descriptor + ";"
+		}
+		if !strings.HasPrefix(descriptor, "L") || !strings.HasSuffix(descriptor, ";") {
+			return nil, fmt.Errorf("JNI %s left an invalid pending exception class %q", met.nombre, exceptionClass)
+		}
+		return nil, nuevaExcepcion(descriptor, "%s", message)
 	}
 	switch retorno {
 	case "V":
@@ -6289,6 +6301,7 @@ var padresDeExcepcion = map[string]string{
 	"Ljava/lang/ClassCastException;":               "Ljava/lang/RuntimeException;",
 	"Ljava/lang/IndexOutOfBoundsException;":        "Ljava/lang/RuntimeException;",
 	"Ljava/lang/ArrayIndexOutOfBoundsException;":   "Ljava/lang/IndexOutOfBoundsException;",
+	"Ljava/lang/ArrayStoreException;":              "Ljava/lang/RuntimeException;",
 	"Ljava/lang/StringIndexOutOfBoundsException;":  "Ljava/lang/IndexOutOfBoundsException;",
 	"Ljava/lang/NegativeArraySizeException;":       "Ljava/lang/RuntimeException;",
 	"Ljava/lang/UnsupportedOperationException;":    "Ljava/lang/RuntimeException;",

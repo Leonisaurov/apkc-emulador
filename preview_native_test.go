@@ -632,6 +632,37 @@ func elfNativeObjectArrayStoreFixture(symbol string) []byte {
 	return elfNativeSymbolFixtureCode(symbol, code)
 }
 
+func elfNativeObjectArrayStoreClearFixture(symbol string) []byte {
+	words := []uint32{
+		0xa9bf53f3,                   // stp x19, x20, [sp, #-16]!
+		0xa9bf7bf5,                   // stp x21, x30, [sp, #-16]!
+		0xaa0003f3,                   // mov x19, x0 (JNIEnv)
+		0xaa0203e1,                   // mov x1, x2 (jobjectArray)
+		0xd2800002,                   // mov x2, #0 (first element)
+		0xf9400008,                   // ldr x8, [x0] (JNIEnv table)
+		0xf9400108 | uint32(174)<<10, // ldr x8, [x8, #1392] (JNIEnv.SetObjectArrayElement)
+		0xd63f0100,                   // blr x8
+		0xaa1303e0,                   // mov x0, x19 (JNIEnv)
+		0xf9400008,                   // ldr x8, [x0]
+		0xf9400108 | uint32(228)<<10, // ldr x8, [x8, #1824] (JNIEnv.ExceptionCheck)
+		0xd63f0100,                   // blr x8
+		0xaa0003f4,                   // mov x20, x0 (jboolean pending)
+		0xaa1303e0,                   // mov x0, x19 (JNIEnv)
+		0xf9400008,                   // ldr x8, [x0]
+		0xf9400108 | uint32(17)<<10,  // ldr x8, [x8, #136] (JNIEnv.ExceptionClear)
+		0xd63f0100,                   // blr x8
+		0xaa1403e0,                   // mov x0, x20 (return jboolean)
+		0xa8c17bf5,                   // ldp x21, x30, [sp], #16
+		0xa8c153f3,                   // ldp x19, x20, [sp], #16
+		0xd65f03c0,                   // ret
+	}
+	code := make([]byte, len(words)*4)
+	for index, word := range words {
+		binary.LittleEndian.PutUint32(code[index*4:], word)
+	}
+	return elfNativeSymbolFixtureCode(symbol, code)
+}
+
 func elfNativeScalarDoubleFixture(symbol string) []byte {
 	words := []uint32{
 		0x1e22c002, // fcvt d2, s0 (first JNI FP argument: float)
@@ -1502,6 +1533,8 @@ func TestDexNativoStringConsultaLongitudUTF8PorTablaJNI(t *testing.T) {
 		"Java_prueba_nativefixture_NativeBridge_createStringArray")
 	nativeObjectArrayStore := elfNativeObjectArrayStoreFixture(
 		"Java_prueba_nativefixture_NativeBridge_storeReference")
+	nativeObjectArrayStoreClear := elfNativeObjectArrayStoreClearFixture(
+		"Java_prueba_nativefixture_NativeBridge_storeAndClearReference")
 	nativeScalarDouble := elfNativeScalarDoubleFixture(
 		"Java_prueba_nativefixture_NativeBridge_mixDouble")
 	nativeObjectField := elfNativeObjectFieldRoundTripFixture(
@@ -1533,6 +1566,7 @@ public class NativeBridge {
   public native double[] createDoubleArray();
   public native String[] createStringArray(String initial);
   public native void storeReference(Object[] values, Object value);
+  public native int storeAndClearReference(Object[] values, Object value);
   public native double mixDouble(float value, double addend);
   public native int readStaticFields();
   public native int length(String value);
@@ -1557,6 +1591,7 @@ public class NativeBridge {
     System.loadLibrary("native_double_array_create_fixture");
     System.loadLibrary("native_string_array_create_fixture");
     System.loadLibrary("native_object_array_store_fixture");
+    System.loadLibrary("native_object_array_store_clear_fixture");
     System.loadLibrary("native_scalar_double_fixture");
     System.loadLibrary("native_object_field_fixture");
     System.loadLibrary("native_static_int_field_fixture");
@@ -1592,6 +1627,9 @@ public class NativeBridge {
     Marker[] markerValues = new Marker[1];
     bridge.storeReference(markerValues, new Child());
     if (markerValues[0] != null) System.out.println(1); else System.out.println(0);
+    String[] incompatibleValues = new String[1];
+    System.out.println(bridge.storeAndClearReference(incompatibleValues, new Object()));
+    if (incompatibleValues[0] == null) System.out.println(1); else System.out.println(0);
     System.out.println(bridge.bumpByte());
     System.out.println(bridge.bumpByte());
     int[] values = new int[]{4, 10, 2};
@@ -1620,6 +1658,12 @@ public class NativeBridge {
     System.out.println(nativeStrings.length);
     if (nativeStrings[0] == nativeStrings[1]) System.out.println(1); else System.out.println(0);
     System.out.println(bridge.mixDouble(1.5f, 2.625));
+    try {
+      bridge.storeReference(incompatibleValues, new Object());
+      System.out.println("ArrayStoreException not caught");
+    } catch (ArrayStoreException expected) {
+      System.out.println("ArrayStoreException caught by DEX");
+    }
   }
 }`},
 		fuenteJava{nombre: "Base.java", contenido: `package prueba.nativefixture;
@@ -1668,6 +1712,7 @@ public class NativeActivity extends Activity {
 		{name: "lib/arm64-v8a/libnative_double_array_create_fixture.so", data: nativeDoubleArrayCreate},
 		{name: "lib/arm64-v8a/libnative_string_array_create_fixture.so", data: nativeStringArrayCreate},
 		{name: "lib/arm64-v8a/libnative_object_array_store_fixture.so", data: nativeObjectArrayStore},
+		{name: "lib/arm64-v8a/libnative_object_array_store_clear_fixture.so", data: nativeObjectArrayStoreClear},
 		{name: "lib/arm64-v8a/libnative_scalar_double_fixture.so", data: nativeScalarDouble},
 		{name: "lib/arm64-v8a/libnative_object_field_fixture.so", data: nativeObjectField},
 		{name: "lib/arm64-v8a/libnative_static_int_field_fixture.so", data: nativeStaticIntField},
@@ -1727,13 +1772,13 @@ public class NativeActivity extends Activity {
 	_, err = m.ejecutaNativoARM64(class, storeReference, []any{
 		&objetoDalvik{clase: class, claseConcreta: class, campos: map[string]any{}}, stringArray, plainObject,
 	})
-	if err == nil || (!strings.Contains(err.Error(), "not assignable") && !strings.Contains(err.Error(), "cannot determine")) {
-		t.Fatalf("JNI stored Object in String[] without a type error: %v", err)
+	if exception := excepcionDe(err); exception == nil || exception.tipo != "Ljava/lang/ArrayStoreException;" {
+		t.Fatalf("JNI invalid store returned exception %v, want ArrayStoreException", err)
 	}
 	if stringArray.datos[0] != nil {
 		t.Fatalf("rejected incompatible JNI store changed String[]: %#v", stringArray.datos)
 	}
-	want := []string{"7", "0", "1", "2", "1", "2", "1", "1", "1", "2", "2", "1", "2", "2", "39", "39", "39", "1", "2", "1", "1", "1", "127", "-128", "17", "17", "1099511627793", "1099511627793", "1", "1", "65537", "1", "-32750", "-32750", "1", "1", "2", "1", "1", "2", "1", "4.125"}
+	want := []string{"7", "0", "1", "2", "1", "2", "1", "1", "1", "2", "2", "1", "2", "2", "39", "39", "39", "1", "2", "1", "1", "1", "1", "1", "127", "-128", "17", "17", "1099511627793", "1099511627793", "1", "1", "65537", "1", "-32750", "-32750", "1", "1", "2", "1", "1", "2", "1", "4.125", "ArrayStoreException caught by DEX"}
 	if len(m.consola) != len(want) {
 		t.Fatalf("native JNI string + field output=%v, want %v", m.consola, want)
 	}
