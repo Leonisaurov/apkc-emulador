@@ -3288,6 +3288,47 @@ func (m *maquinaDalvik) ejecutaNativoARM64(clase string, met *metodoDalvik, args
 		}
 		return result, callErr
 	})
+	guest.SetStaticMethodInvoker(func(owner, name, signature string, values []any) (any, error) {
+		ownerName := nombreClaseJNI(owner)
+		ownerDescriptor := "L" + ownerName + ";"
+		method := m.buscaMetodo(ownerDescriptor, name, signature)
+		if method == nil {
+			return nil, fmt.Errorf("JNI static callback method %s.%s%s is absent from loaded DEX", ownerName, name, signature)
+		}
+		if method.acceso&0x0008 == 0 {
+			return nil, fmt.Errorf("JNI static callback %s.%s%s is not static", ownerName, name, signature)
+		}
+		parameters, returnType, err := descriptoresFirmaJNI(signature)
+		if err != nil {
+			return nil, err
+		}
+		if len(parameters) != len(values) {
+			return nil, fmt.Errorf("JNI static callback %s.%s%s received %d arguments, want %d", ownerName, name, signature, len(values), len(parameters))
+		}
+		declaringClass := claseDeclaranteNativa(m.prog, ownerDescriptor, method)
+		if class := m.prog.clases["L"+declaringClass+";"]; class != nil {
+			m.inicializaClase(class)
+		}
+		result, callErr := m.ejecutaCuerpo(declaringClass, method, values, parameters)
+		if exception := excepcionDe(callErr); exception != nil {
+			message := ""
+			if exception.objeto != nil {
+				message = exception.objeto.mensajeExcepcion
+			}
+			guest.SetPendingException(nombreClaseJNI(exception.tipo), message)
+			switch returnType {
+			case "V":
+				return nil, nil
+			case "J":
+				return int64(0), nil
+			case "F", "D":
+				return float64(0), nil
+			default:
+				return int32(0), nil
+			}
+		}
+		return result, callErr
+	})
 	method, ok, err := guest.ResolveJavaNativeMethod(className, met.nombre, met.proto, symbols)
 	if err != nil {
 		return nil, fmt.Errorf("resolver JNI %s.%s%s: %w", claseCorta(clase), met.nombre, met.proto, err)
