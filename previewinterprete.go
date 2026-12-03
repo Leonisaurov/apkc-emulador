@@ -604,6 +604,7 @@ type objetoDalvik struct {
 var _ nativearm64.JNIFieldAccess = (*objetoDalvik)(nil)
 var _ nativearm64.JNIObjectField = (*objetoDalvik)(nil)
 var _ nativearm64.JNIStaticFieldAccess = (*maquinaDalvik)(nil)
+var _ nativearm64.JNIStaticFieldInitializer = (*maquinaDalvik)(nil)
 var _ nativearm64.JNIObjectField = (*arregloDalvik)(nil)
 var _ nativearm64.JNIObjectArrayField = (*arregloDalvik)(nil)
 
@@ -636,6 +637,37 @@ func (m *maquinaDalvik) GetJNIStaticField(owner, name, signature string) (any, b
 	}
 	value, ok := cl.estaticos[owner+"."+name]
 	return value, ok, nil
+}
+
+func (m *maquinaDalvik) InitializeJNIStaticField(owner, name, signature string) error {
+	if m == nil || m.prog == nil {
+		return fmt.Errorf("JNI static field initialization without a DEX program")
+	}
+	cl := m.prog.clases[owner]
+	if cl == nil {
+		return nil
+	}
+	key := owner + "." + name
+	if value, exists := cl.estaticos[key]; exists && cl.clinitEstado == 0 {
+		initial, known := cl.estaticosIniciales[key]
+		if !known || !reflect.DeepEqual(value, initial) {
+			// Un estado restaurado o de hot swap que ya movió este campo es una clase inicializada;
+			// no se permite que el primer acceso JNI lo restablezca desde <clinit>.
+			cl.clinitEstado = 2
+		}
+	}
+	var err error
+	if cl.acceso&0x0200 != 0 {
+		// Inicializar una interfaz no inicializa automáticamente sus superinterfaces.
+		err = m.inicializaClaseConError(cl)
+	} else {
+		// Para una clase, Java ejecuta primero la superclase y las superinterfaces con defaults.
+		err = m.inicializaProveedorConJerarquia(cl)
+	}
+	if err != nil {
+		return m.errorDeInicializador(err)
+	}
+	return nil
 }
 
 func (m *maquinaDalvik) SetJNIStaticField(owner, name, signature string, value any) error {
