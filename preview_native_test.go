@@ -2854,9 +2854,8 @@ func TestPreviewDispatchesACCNativeIntoGoARM64Guest(t *testing.T) {
 	}
 }
 
-// TestTermuxRealAPKLoadsItsNativeLibraryThroughDex exercises the real JNI class initializer and
-// native method dispatch from Termux's shipped DEX against its shipped ARM64 library. The process
-// creation exports remain outside this test: they require the virtual process backend.
+// TestTermuxRealAPKLoadsItsNativeLibraryThroughDex exercises the real JNI class initializer,
+// createSubprocess and PTY lifecycle from Termux's shipped DEX against its shipped ARM64 library.
 func TestTermuxRealAPKLoadsItsNativeLibraryThroughDex(t *testing.T) {
 	path := os.Getenv("APKC_TERMUX_APK_FIXTURE")
 	if path == "" {
@@ -2911,52 +2910,83 @@ func TestTermuxRealAPKLoadsItsNativeLibraryThroughDex(t *testing.T) {
 		program.nativeGuest == nil {
 		t.Fatalf("Termux class initializer did not load libtermux.so into the Go guest: attempts=%+v", machine.intentosNativos)
 	}
+	createSubprocess := class.metodos["createSubprocess(Ljava/lang/String;Ljava/lang/String;[Ljava/lang/String;[Ljava/lang/String;[IIIII)I"]
+	if createSubprocess == nil || createSubprocess.acceso&0x0100 == 0 {
+		t.Fatal("Termux JNI DEX has no native createSubprocess(String,String,String[],String[],int[],IIII)I")
+	}
+	processIDs := &arregloDalvik{tipo: "[I", datos: []any{int32(0)}}
+	guestString := func(value string) *nativearm64.GuestString {
+		units := make([]uint16, len(value))
+		for index := range value {
+			units[index] = uint16(value[index])
+		}
+		return &nativearm64.GuestString{UTF16: units}
+	}
+	commandArgs := &arregloDalvik{tipo: "[Ljava/lang/String;", datos: []any{
+		guestString("sh"), guestString("-c"), guestString("printf Termux"),
+	}}
+	commandEnv := &arregloDalvik{tipo: "[Ljava/lang/String;", datos: []any{guestString("PATH=/system/bin")}}
+	processFD, err := machine.ejecutaCuerpo(owner, createSubprocess,
+		[]any{"/system/bin/sh", "/", commandArgs, commandEnv, processIDs,
+			int32(37), int32(113), int32(8), int32(16)},
+		[]string{"Ljava/lang/String;", "Ljava/lang/String;", "[Ljava/lang/String;", "[Ljava/lang/String;", "[I",
+			"I", "I", "I", "I"})
+	if err != nil {
+		t.Fatalf("Termux DEX createSubprocess failed: %v", err)
+	}
+	processFDValue, ok := processFD.(int32)
+	if !ok || processFDValue < 0 {
+		t.Fatalf("Termux DEX createSubprocess returned fd %T %v, want nonnegative int32", processFD, processFD)
+	}
+	if len(processIDs.datos) != 1 {
+		t.Fatalf("Termux DEX createSubprocess pid array has %d entries, want 1: %v", len(processIDs.datos), processIDs.datos)
+	}
+	childPID, ok := processIDs.datos[0].(int32)
+	if !ok || childPID <= 0 {
+		t.Fatalf("Termux DEX createSubprocess pid array=%v, want a positive int32 child PID", processIDs.datos)
+	}
+	masterFD := int(processFDValue)
 	setWindow := class.metodos["setPtyWindowSize(IIIII)V"]
 	if setWindow == nil || setWindow.acceso&0x0100 == 0 {
 		t.Fatal("Termux JNI DEX has no native setPtyWindowSize(IIIII)V")
 	}
-	ptyFD, err := program.nativeGuest.OpenVirtualPTY()
-	if err != nil {
-		t.Fatal(err)
-	}
 	if _, err := machine.ejecutaCuerpo(owner, setWindow,
-		[]any{int32(ptyFD), int32(37), int32(113), int32(8), int32(16)},
+		[]any{processFDValue, int32(37), int32(113), int32(8), int32(16)},
 		[]string{"I", "I", "I", "I", "I"}); err != nil {
 		t.Fatalf("Termux DEX native dispatch to setPtyWindowSize failed: %v", err)
 	}
-	rows, columns, xPixels, yPixels, ok := program.nativeGuest.VirtualPTYWindowSize(ptyFD)
+	rows, columns, xPixels, yPixels, ok := program.nativeGuest.VirtualPTYWindowSize(masterFD)
 	if !ok || rows != 37 || columns != 113 || xPixels != 904 || yPixels != 592 {
 		t.Fatalf("real Termux JNI stored winsize %dx%d (%dx%d px), want 113x37 (904x592)",
 			columns, rows, xPixels, yPixels)
-	}
-	childPID, err := program.nativeGuest.RegisterVirtualChild(37)
-	if err != nil {
-		t.Fatal(err)
 	}
 	waitFor := class.metodos["waitFor(I)I"]
 	if waitFor == nil || waitFor.acceso&0x0100 == 0 {
 		t.Fatal("Termux JNI DEX has no native waitFor(I)I")
 	}
 	waitResult, err := machine.ejecutaCuerpo(owner, waitFor, []any{int32(childPID)}, []string{"I"})
-	if err != nil || waitResult != int32(37) {
-		t.Fatalf("Termux DEX native waitFor(%d)=%v, want exit code 37; err=%v", childPID, waitResult, err)
+	if err != nil || waitResult != int32(0) {
+		t.Fatalf("Termux DEX native waitFor(%d)=%v, want exit code 0; err=%v", childPID, waitResult, err)
 	}
-	closeFD, err := program.nativeGuest.OpenVirtualFileDescriptor("test-close")
+	output, err := program.nativeGuest.ReadVirtualPTYOutput(masterFD, 64)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("drain Termux createSubprocess PTY: %v", err)
+	}
+	if string(output) != "Termux" {
+		t.Fatalf("Termux virtual shell PTY output=%q, want %q", output, "Termux")
 	}
 	closeMethod := class.metodos["close(I)V"]
 	if closeMethod == nil || closeMethod.acceso&0x0100 == 0 {
 		t.Fatal("Termux JNI DEX has no native close(I)V")
 	}
-	if _, err := machine.ejecutaCuerpo(owner, closeMethod, []any{int32(closeFD)}, []string{"I"}); err != nil {
+	if _, err := machine.ejecutaCuerpo(owner, closeMethod, []any{processFDValue}, []string{"I"}); err != nil {
 		t.Fatalf("Termux DEX native dispatch to close failed: %v", err)
 	}
-	if program.nativeGuest.VirtualFileDescriptorOpen(closeFD) {
-		t.Fatalf("Termux DEX native close left guest fd %d open", closeFD)
+	if program.nativeGuest.VirtualFileDescriptorOpen(masterFD) {
+		t.Fatalf("Termux DEX native close left guest fd %d open", masterFD)
 	}
-	t.Logf("Termux 0.118.3 APK DEX classes14.dex initialized JNI.<clinit>, loaded libtermux.so through System.loadLibrary, dispatched setPtyWindowSize to %dx%d (%dx%d px), waitFor returned exit code %d and close closed fd %d through DEX native methods",
-		columns, rows, xPixels, yPixels, waitResult, closeFD)
+	t.Logf("Termux 0.118.3 APK DEX classes14.dex ran /system/bin/sh -c 'printf Termux': pid=%d fd=%d output=%q; dispatched setPtyWindowSize to %dx%d (%dx%d px), waitFor returned %d and close released the PTY through real DEX native methods",
+		childPID, masterFD, output, columns, rows, xPixels, yPixels, waitResult)
 }
 
 func TestDexLoadLibraryYDespachaMetodoNativoDeAPK(t *testing.T) {

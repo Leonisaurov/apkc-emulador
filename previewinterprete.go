@@ -4073,8 +4073,19 @@ func (m *maquinaDalvik) ejecutaNativoARM64(clase string, met *metodoDalvik, args
 				met.nombre, i, descriptor)
 		}
 	}
-	if len(guestArgs) > 8 || len(floatArgs) > 8 {
-		return nil, fmt.Errorf("JNI %s excede los ocho registros de argumento AAPCS64 soportados", met.nombre)
+	if len(floatArgs) > 8 {
+		return nil, fmt.Errorf("JNI %s excede los ocho registros de argumento escalar FP AAPCS64 soportados", met.nombre)
+	}
+	if className == "com/termux/terminal/JNI" && met.nombre == "createSubprocess" &&
+		met.proto == "(Ljava/lang/String;Ljava/lang/String;[Ljava/lang/String;[Ljava/lang/String;[IIIII)I" {
+		request, requestErr := termuxVirtualSubprocessRequest(args)
+		if requestErr != nil {
+			return nil, fmt.Errorf("JNI Termux createSubprocess arguments: %w", requestErr)
+		}
+		if requestErr := guest.SetNextVirtualSubprocess(request); requestErr != nil {
+			return nil, fmt.Errorf("JNI Termux createSubprocess request: %w", requestErr)
+		}
+		defer guest.CancelNextVirtualSubprocess()
 	}
 	integerResult, floatResultBits, err := guest.CallWithFP(method.Entry, guestArgs, floatArgs)
 	if err != nil {
@@ -4214,6 +4225,51 @@ type claveAviso struct {
 	formato string
 	n       uint8
 	args    [3]any
+}
+
+func termuxVirtualSubprocessRequest(arguments []any) (nativearm64.VirtualSubprocessRequest, error) {
+	if len(arguments) != 9 {
+		return nativearm64.VirtualSubprocessRequest{}, fmt.Errorf("received %d arguments, want 9", len(arguments))
+	}
+	executable, ok := textoDeStringJNI(arguments[0])
+	if !ok || executable == "" {
+		return nativearm64.VirtualSubprocessRequest{}, fmt.Errorf("shell executable is null or not a String")
+	}
+	workingDirectory, ok := textoDeStringJNI(arguments[1])
+	if !ok {
+		return nativearm64.VirtualSubprocessRequest{}, fmt.Errorf("working directory is null or not a String")
+	}
+	argumentsList, err := termuxVirtualStringArray(arguments[2], "arguments")
+	if err != nil {
+		return nativearm64.VirtualSubprocessRequest{}, err
+	}
+	environment, err := termuxVirtualStringArray(arguments[3], "environment")
+	if err != nil {
+		return nativearm64.VirtualSubprocessRequest{}, err
+	}
+	return nativearm64.VirtualSubprocessRequest{
+		Executable: executable, WorkingDirectory: workingDirectory,
+		Arguments: argumentsList, Environment: environment,
+	}, nil
+}
+
+func termuxVirtualStringArray(value any, name string) ([]string, error) {
+	array, ok := value.(*arregloDalvik)
+	if !ok || array == nil || array.tipo != "[Ljava/lang/String;" {
+		return nil, fmt.Errorf("%s are not a String[]", name)
+	}
+	values := make([]string, len(array.datos))
+	for index, item := range array.datos {
+		if item == nil {
+			return nil, fmt.Errorf("%s[%d] is null", name, index)
+		}
+		text, ok := textoDeStringJNI(item)
+		if !ok {
+			return nil, fmt.Errorf("%s[%d] is not a String", name, index)
+		}
+		values[index] = text
+	}
+	return values, nil
 }
 
 func claveAvisoDe(formato string, args []any) (claveAviso, bool) {
