@@ -383,6 +383,8 @@ type configuracionPreview struct {
 	NivelAPI    *int            `json:"nivelApi"`
 	Locale      string          `json:"locale"`
 	Runtime     string          `json:"runtime"`
+	// Caracteristicas son las funciones que PackageManager.hasSystemFeature expone en este perfil.
+	Caracteristicas []string `json:"caracteristicas,omitempty"`
 }
 
 type pantallaDpVista struct {
@@ -455,7 +457,7 @@ type abiELFEsperada struct {
 
 func abiELFDeRuta(abi string) (abiELFEsperada, bool) {
 	switch abi {
-	case "armeabi-v7a":
+	case "armeabi", "armeabi-v7a":
 		return abiELFEsperada{clase: 1, orden: 1, maquina: 40}, true // ELF32, little-endian, EM_ARM
 	case "arm64-v8a":
 		return abiELFEsperada{clase: 2, orden: 1, maquina: 183}, true // ELF64, little-endian, EM_AARCH64
@@ -764,10 +766,11 @@ type contextoVista struct {
 // opcionesPreview es lo que el parseo de `preview` produce. Separarlo del comando permite que la
 // sesión viva parse una orden sin que un error llame a os.Exit y se lleve la máquina por delante.
 type opcionesPreview struct {
-	layout      string
-	locale      string
-	sinEjecutar bool
-	guion       []eventoUsuario
+	layout          string
+	locale          string
+	sinEjecutar     bool
+	guion           []eventoUsuario
+	caracteristicas []string
 	// rom es el fichero de la ROM que se quiere usar; vacío significa la ROM sembrada por defecto.
 	rom string
 	// guardarRom, si no está vacío, vuelca el árbol resultante al terminar. Por defecto no se escribe.
@@ -1221,6 +1224,33 @@ func (l listaDePermisos) Set(valor string) error {
 	return nil
 }
 
+// listaDeCaracteristicas configura las funciones de hardware visibles para la app. Un perfil vacío
+// no anuncia cámara, reloj, NFC ni otras capacidades por suposición.
+type listaDeCaracteristicas struct {
+	destino *[]string
+}
+
+func (l listaDeCaracteristicas) String() string {
+	if l.destino == nil {
+		return ""
+	}
+	return strings.Join(*l.destino, ",")
+}
+
+func (l listaDeCaracteristicas) Set(valor string) error {
+	valor = strings.TrimSpace(valor)
+	if valor == "" {
+		return fmt.Errorf("--caracteristica necesita un nombre, como android.hardware.type.watch")
+	}
+	for _, existente := range *l.destino {
+		if existente == valor {
+			return nil
+		}
+	}
+	*l.destino = append(*l.destino, valor)
+	return nil
+}
+
 // registrarBanderasPreview registra las banderas comunes del comando y de cada orden de la sesión.
 func registrarBanderasPreview(set *flag.FlagSet, o *opcionesPreview) {
 	set.StringVar(&o.layout, "layout", "", "nombre del recurso layout que se lee (por defecto main)")
@@ -1248,6 +1278,8 @@ func registrarBanderasPreview(set *flag.FlagSet, o *opcionesPreview) {
 	set.StringVar(&o.guardarRom, "guardar-rom", "", "fichero donde volcar la ROM al terminar (desactivado por defecto)")
 	set.Var(listaDePermisos{destino: &o.permisos}, "permiso",
 		"permiso concedido a la sesión (repetible); la denegación es el valor por defecto")
+	set.Var(listaDeCaracteristicas{destino: &o.caracteristicas}, "caracteristica",
+		"nombre de una función de dispositivo disponible para hasSystemFeature (repetible)")
 }
 
 // parsePreview es puro: devuelve opciones, los argumentos posicionales y el error del flag, sin
@@ -1300,7 +1332,7 @@ func preview() {
 	set := flag.NewFlagSet("preview", flag.ContinueOnError)
 	set.SetOutput(os.Stderr)
 	set.Usage = func() {
-		fmt.Fprint(os.Stderr, `usage: apkc preview [--layout nombre] [--locale idioma] [--sin-ejecutar] [--pulsar id]… [--recrear]… [--menu]… [--menu-item menu/N]… [--escribir id/texto]… [--marcar id]… [--desmarcar id]… [--avanzar ms]… [--intercambiar clase/metodo(proto)=fichero.dex]… [--rom fichero.json] [--guardar-rom fichero.json] [--permiso android.permission.…]… app.apk
+		fmt.Fprint(os.Stderr, `usage: apkc preview [--layout nombre] [--locale idioma] [--sin-ejecutar] [--pulsar id]… [--recrear]… [--menu]… [--menu-item menu/N]… [--escribir id/texto]… [--marcar id]… [--desmarcar id]… [--avanzar ms]… [--intercambiar clase/metodo(proto)=fichero.dex]… [--rom fichero.json] [--guardar-rom fichero.json] [--permiso android.permission.…]… [--caracteristica android.hardware.…]… app.apk
 
 Read one apk and print, as one line of JSON on stdout, the model of its first screen: type, id,
 text, children and an approximate rectangle for every node. --locale idioma reads the values from
@@ -1378,6 +1410,9 @@ process is started and nothing is written, so it runs inside the tab.
 	permisos := []string{}
 	set.Var(listaDePermisos{destino: &permisos}, "permiso",
 		"permiso concedido a la sesión (repetible); la denegación es el valor por defecto")
+	caracteristicas := []string{}
+	set.Var(listaDeCaracteristicas{destino: &caracteristicas}, "caracteristica",
+		"nombre de una función de dispositivo disponible para hasSystemFeature (repetible)")
 	// flag ya imprimió el error; el único os.Exit del comando está aquí al final, para que quien
 	// lee la última línea vea la causa y no el cierre de la ayuda.
 	var salida string
@@ -1386,7 +1421,7 @@ process is started and nothing is written, so it runs inside the tab.
 		err = e
 	} else {
 		o := opcionesPreview{layout: *layout, locale: *locale, sinEjecutar: *sinEjecutar, guion: guion,
-			rom: *romFichero, guardarRom: *guardarRom, permisos: permisos}
+			rom: *romFichero, guardarRom: *guardarRom, permisos: permisos, caracteristicas: caracteristicas}
 		salida, err = ejecutaPreviewValidado(o, set.Args())
 	}
 	if err != nil {
@@ -1720,6 +1755,10 @@ func modeloVistaDeAPKConOpciones(datos []byte, o opcionesPreview) (*modeloVista,
 		Configuracion: configuracionPreviewBase(rectVista{Ancho: dpPantallaAncho, Alto: dpPantallaAlto}, o.locale),
 		Nativos:       nativos,
 	}
+	if len(o.caracteristicas) > 0 {
+		modelo.Configuracion.Caracteristicas = append([]string(nil), o.caracteristicas...)
+		sort.Strings(modelo.Configuracion.Caracteristicas)
+	}
 	nombreActividad := ""
 	if paquete, ok := arbolManifiesto.atributo("", "package"); ok {
 		modelo.Paquete = ctxManifiesto.texto(paquete)
@@ -1757,7 +1796,12 @@ func modeloVistaDeAPKConOpciones(datos []byte, o opcionesPreview) (*modeloVista,
 			var errEventos error
 			modelo.Ejecucion, layoutID, errEventos = ejecutaOnCreateConEventosConRom(dxs, tabla, preferida, o.guion,
 				func(m *maquinaDalvik) { preparaVistasDelLayout(m, zr, tabla, o.layout, nombreActividad) },
-				declaradas, rom, modelo.Paquete, cargadorNativoARM64DeAPK(zr))
+				declaradas, rom, modelo.Paquete, func(prog *programaDalvik) {
+					prog.caracteristicasSistema = make(map[string]bool, len(o.caracteristicas))
+					for _, caracteristica := range o.caracteristicas {
+						prog.caracteristicasSistema[caracteristica] = true
+					}
+				}, cargadorNativoARM64DeAPK(zr))
 			if errEventos != nil {
 				return nil, errEventos
 			}

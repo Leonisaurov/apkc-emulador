@@ -510,8 +510,10 @@ type objetoDalvik struct {
 	// del layout no pisa un texto vacío que la app escribió a propósito
 	textoEscrito bool
 	tag          any
-	cadena       *strings.Builder
-	oyente       any
+	// tags conserva los tags de View.setTag(id, value), separados del tag sin clave.
+	tags   map[int32]any
+	cadena *strings.Builder
+	oyente any
 	// marcado es el estado de un CompoundButton y `marcadoPuesto` recuerda si alguien lo fijó (la
 	// siembra del layout, un `setChecked` o un toque); sin ese segundo campo no se distingue un
 	// «sin marcar» de un «nadie dijo nada» a la hora de sembrar.
@@ -848,7 +850,14 @@ type claseDalvik struct {
 // programaDalvik es el dex cargado como programa: clases con sus métodos y sus estáticos.
 type programaDalvik struct {
 	dex    *dexFile
+	dexes  []*dexFile
 	clases map[string]*claseDalvik
+	// caracteristicasSistema modela las funciones de dispositivo visibles mediante
+	// PackageManager.hasSystemFeature; vacío significa que el perfil no anuncia ninguna.
+	caracteristicasSistema map[string]bool
+	// jobTransicionesCache evita volver a escanear fields/methods de todos los DEXes en cada invoke.
+	jobTransicionesCache  map[string]bool
+	jobTransicionesVistas map[string]bool
 	// Los índices viven en el programa, no en la máquina: varias pantallas comparten el mismo
 	// `programaDalvik` y un hot swap en una de ellas debe invalidar lo que recuerdan todas.
 	metodosPorFirma map[string]*metodoDalvik
@@ -868,7 +877,10 @@ func cargaPrograma(dxs ...*dexFile) (*programaDalvik, error) {
 	if len(dxs) == 0 {
 		return nil, fmt.Errorf("no hay classes.dex que cargar")
 	}
-	p := &programaDalvik{dex: dxs[0], clases: map[string]*claseDalvik{}}
+	p := &programaDalvik{
+		dex: dxs[0], dexes: append([]*dexFile(nil), dxs...), clases: map[string]*claseDalvik{},
+		jobTransicionesCache: map[string]bool{}, jobTransicionesVistas: map[string]bool{},
+	}
 	for _, d := range dxs {
 		datos, err := d.methodsDeCadaClase()
 		if err != nil {
@@ -4572,7 +4584,7 @@ func ejecutaOnCreateNavegando(d *dexFile, tabla *tablaRecursos, actividad string
 // se lanza, como en el aparato.
 func ejecutaOnCreateConEventos(dxs []*dexFile, tabla *tablaRecursos, actividad string, eventos []eventoUsuario,
 	preparar func(m *maquinaDalvik), declaradas map[string]bool) (*resultadoEjecucion, uint32, error) {
-	return ejecutaOnCreateConEventosConRom(dxs, tabla, actividad, eventos, preparar, declaradas, nil, "")
+	return ejecutaOnCreateConEventosConRom(dxs, tabla, actividad, eventos, preparar, declaradas, nil, "", nil)
 }
 
 // ejecutaOnCreateConEventosConRom es el mismo cuerpo con la ROM de la corrida. Las máquinas nuevas
@@ -4581,12 +4593,16 @@ func ejecutaOnCreateConEventos(dxs []*dexFile, tabla *tablaRecursos, actividad s
 // que el modelo ya leyó: se pasa aquí para rotular las peticiones de permisos sin releer el manifiesto.
 func ejecutaOnCreateConEventosConRom(dxs []*dexFile, tabla *tablaRecursos, actividad string, eventos []eventoUsuario,
 	preparar func(m *maquinaDalvik), declaradas map[string]bool, rom *romDalvik, paqueteReal string,
+	configurarPrograma func(*programaDalvik),
 	nativeLibraries ...func(string) ([]byte, error)) (*resultadoEjecucion, uint32, error) {
 	res := &resultadoEjecucion{Metodo: "onCreate"}
 	prog, err := cargaPrograma(dxs...)
 	if err != nil {
 		res.falla(err)
 		return res, 0, nil
+	}
+	if configurarPrograma != nil {
+		configurarPrograma(prog)
 	}
 	if len(nativeLibraries) > 0 {
 		prog.nativeLibrary = nativeLibraries[0]
@@ -9136,21 +9152,20 @@ func (m *maquinaDalvik) invoca(op byte, d *dexFile, idx uint32, palabras []int, 
 		}
 	}
 
-	// Modelo general de la transición de estado de un Job de coroutines. El dex decide si el
-	// estado actual es incompleto con `instance-of Incomplete`, una interfaz que la jerarquía del
-	// emulador no seguía: un `Empty` activo se tomaba por estado ya cerrado, `tryMakeCompleting`
-	// devolvía COMPLETING_ALREADY y `makeCompletingOnce` lanzaba IllegalStateException. Se modela
-	// la transición sobre el campo atómico del Job, sin nombres de aplicación: un estado incompleto
-	// se completa registrando la propuesta y un estado ya completado no se completa dos veces.
-	if !esEstatico && ref.name == "tryMakeCompleting" && len(vals) == 2 &&
-		strings.HasSuffix(ref.owner, "Lkotlinx/coroutines/JobSupport;") {
+	// Modelo general de la transición de estado de un Job de coroutines. R8 puede renombrar
+	// JobSupport, Empty y CompletedExceptionally; las formas minificadas se reconocen por sus
+	// campos DEX y sus descriptores, y se modela la misma transición atómica.
+	esTryMakeCompleting := !esEstatico && len(vals) == 2 &&
+		((ref.name == "tryMakeCompleting" && strings.HasSuffix(ref.owner, "Lkotlinx/coroutines/JobSupport;")) ||
+			esTransicionDeCompletadoJob(m.prog, ref))
+	if esTryMakeCompleting {
 		if job, ok := receptor.(*objetoDalvik); ok && job != nil {
-			if propuesta, ok := vals[1].(*objetoDalvik); ok && propuesta != nil &&
-				strings.HasSuffix(propuesta.clase, "Lkotlinx/coroutines/CompletedExceptionally;") {
+			if propuesta, ok := vals[1].(*objetoDalvik); ok && esPropuestaExcepcionalJob(m.prog, propuesta) {
 				estado := vals[0]
-				if eo, esObj := estado.(*objetoDalvik); esObj && eo != nil &&
-					strings.HasSuffix(eo.clase, "Lkotlinx/coroutines/Empty;") {
-					job.campos["Lkotlinx/coroutines/JobSupport;._state$volatile"] = propuesta
+				if eo, esObj := estado.(*objetoDalvik); esObj && esEstadoVacioActivoJob(m.prog, eo) {
+					if clave := campoEstadoJob(m.prog, ref.owner); clave != "" {
+						job.campos[clave] = propuesta
+					}
 					return propuesta, nil
 				}
 				// Segunda completación: el estado ya está cerrado, se devuelve sin lanzar.
@@ -13285,6 +13300,37 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			return &objetoDalvik{clase: "Landroid/content/pm/PackageManager;",
 				campos: map[string]any{}}, true, nil
 		}
+	case "hasSystemFeature":
+		if obj != nil && len(vals) == 1 && es("Landroid/content/pm/PackageManager;") &&
+			proto == "(Ljava/lang/String;)Z" {
+			caracteristica := textoDe(vals[0])
+			disponible := m.prog != nil && m.prog.caracteristicasSistema[caracteristica]
+			if !disponible {
+				m.avisaAproximacionApi(candidatos, nombre, proto, "caracteristicas-dispositivo-del-perfil",
+					"PackageManager.hasSystemFeature(%q): no está seleccionada en el perfil; devuelve false",
+					caracteristica)
+			}
+			return boolAInt(disponible), true, nil
+		}
+	case "registerActivityLifecycleCallbacks":
+		// Android entrega estos callbacks alrededor del ciclo de vida real de cada Activity. La
+		// vista previa ejecuta una sola actividad por orden y aún no modela ese observador; aceptar
+		// el registro evita confundir una API ausente con un fallo de arranque.
+		if obj != nil && len(vals) == 1 && es("Landroid/app/Activity;") &&
+			proto == "(Landroid/app/Application$ActivityLifecycleCallbacks;)V" {
+			m.avisaAproximacionApi(candidatos, nombre, proto, "callbacks-ciclo-vida-sinteticos",
+				"Activity.registerActivityLifecycleCallbacks: se acepta el registro sin despachar eventos")
+			return nil, true, nil
+		}
+	case "getMainExecutor":
+		// Context.getMainExecutor entrega tareas a la cola del hilo de interfaz. El preview tiene un
+		// solo hilo lógico, así que el Executor conserva esa cola y difiere el Runnable hasta avanzar
+		// el reloj; nunca crea un hilo del host ni ejecuta callbacks de forma reentrante.
+		if len(vals) == 0 && esContexto() &&
+			proto == "()Ljava/util/concurrent/Executor;" {
+			return &objetoDalvik{clase: "Ljava/util/concurrent/Executor;",
+				campos: map[string]any{"executor.principal": true}}, true, nil
+		}
 	case "getViewModelStore":
 		// `ViewModelProvider.<init>` (classes.dis, 4f8148) pide el store al dueño y el cero ía
 		// directo al `getClass()` del constructor con CreationExtras. La vista previa no crea
@@ -13561,6 +13607,13 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 		if len(vals) >= minArgs && es("Ljava/util/concurrent/Executors;") {
 			return &objetoDalvik{clase: "Ljava/util/concurrent/ExecutorService;",
 				campos: map[string]any{}}, true, nil
+		}
+	case "postponeEnterTransition", "startPostponedEnterTransition":
+		if len(vals) == 0 && obj != nil && obj == m.actividad &&
+			proto == "()V" {
+			m.avisaAproximacionApi(candidatos, nombre, proto, "transicion-actividad-sintetica",
+				"Activity.%s: las transiciones de entrada no se animan en la vista previa", nombre)
+			return nil, true, nil
 		}
 	case "startActivity":
 		if len(vals) == 1 && obj != nil && obj == m.actividad {
@@ -14803,6 +14856,19 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			}
 			return nil, true, nil
 		}
+		// Java también permite consultar cualquier propiedad propia con el mismo contrato: no se
+		// filtran las propiedades del navegador/host y, si el proyecto no fijó una, se devuelve el
+		// default de la sobrecarga o null. El aviso identifica que no hay un perfil de propiedades.
+		if es("Ljava/lang/System;") && len(vals) >= 1 &&
+			(proto == "(Ljava/lang/String;)Ljava/lang/String;" ||
+				proto == "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;") {
+			m.avisaAproximacionApi(candidatos, nombre, proto, "propiedad-sistema-sintetica",
+				"System.getProperty: no se heredan propiedades del host; se usa el valor por defecto")
+			if len(vals) == 2 {
+				return vals[1], true, nil
+			}
+			return nil, true, nil
+		}
 		if len(vals) >= 1 && esPropiedades() {
 			if v, ok := propiedadesDe()[textoDe(vals[0])]; ok {
 				return cadenaObjeto(v), true, nil
@@ -15667,11 +15733,29 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			obj.tag = vals[0]
 			return nil, true, nil
 		}
+		if len(vals) == 2 && obj != nil && esVista() && proto == "(ILjava/lang/Object;)V" {
+			id, err := aInt32(vals[0])
+			if err != nil {
+				return nil, true, err
+			}
+			if obj.tags == nil {
+				obj.tags = map[int32]any{}
+			}
+			obj.tags[id] = vals[1]
+			return nil, true, nil
+		}
 	case "getTag":
 		// la etiqueta puede no estar puesta y entonces el framework devuelve null: aquí también,
 		// porque encadenar `getTag().toString()` sin mirarla revienta igual en el aparato
 		if len(vals) == 0 && obj != nil && esVista() {
 			return obj.tag, true, nil
+		}
+		if len(vals) == 1 && obj != nil && esVista() && proto == "(I)Ljava/lang/Object;" {
+			id, err := aInt32(vals[0])
+			if err != nil {
+				return nil, true, err
+			}
+			return obj.tags[id], true, nil
 		}
 	case "getEditableText":
 		// EditText.getEditableText() devuelve un Editable; aquí se emula como el texto plano de la
@@ -17193,6 +17277,19 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			}
 			return &objetoDalvik{clase: "Ljava/lang/Float;", campos: map[string]any{
 				"Ljava/lang/Float;.value": n,
+			}}, true, nil
+		}
+	case "parseBoolean":
+		if len(vals) == 1 && es("Ljava/lang/Boolean;") && proto == "(Ljava/lang/String;)Z" {
+			return boolAInt(strings.EqualFold(textoDe(vals[0]), "true")), true, nil
+		}
+	case "getLogger":
+		if len(vals) == 1 && es("Ljava/util/logging/Logger;") &&
+			proto == "(Ljava/lang/String;)Ljava/util/logging/Logger;" {
+			m.avisaAproximacionApi(candidatos, nombre, proto, "java-util-logging-sintetico",
+				"Logger.getLogger: se crea un logger local sin handlers del host")
+			return &objetoDalvik{clase: "Ljava/util/logging/Logger;", campos: map[string]any{
+				"logger.nombre": textoDe(vals[0]),
 			}}, true, nil
 		}
 	case "parseInt":

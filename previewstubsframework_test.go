@@ -247,6 +247,190 @@ func TestElEjecutorEncolaElRunnable(t *testing.T) {
 	}
 }
 
+func TestContextGetMainExecutorEntregaLaColaLogica(t *testing.T) {
+	m := maquinaDeStubs()
+	reloj := int64(0)
+	m.reloj = &reloj
+	m.prog = &programaDalvik{clases: map[string]*claseDalvik{}}
+	contexto := objDe("Landroid/content/Context;")
+
+	ejecutorValor, ok, err := m.intentaStub([]string{"Landroid/content/Context;"},
+		"getMainExecutor", "()Ljava/util/concurrent/Executor;", nil, contexto)
+	if err != nil || !ok {
+		t.Fatalf("getMainExecutor: ok=%v err=%v", ok, err)
+	}
+	ejecutor := esperaObjetoDeStub(t, ejecutorValor, "Ljava/util/concurrent/Executor;")
+	runnable := objDe("Ltest/MainActivity$1;")
+	v, ok, err := m.intentaStub([]string{"Ljava/util/concurrent/Executor;"},
+		"execute", "(Ljava/lang/Runnable;)V", []any{runnable}, ejecutor)
+	if err != nil || !ok || v != nil {
+		t.Fatalf("Executor.execute: valor=%v ok=%v err=%v", v, ok, err)
+	}
+	if len(m.cola) != 1 || m.cola[0].runnable != runnable || m.tareas != 0 {
+		t.Fatalf("getMainExecutor no difirió el Runnable a la cola lógica: cola=%+v tareas=%d",
+			m.cola, m.tareas)
+	}
+}
+
+func TestJavaPropertiesLoggingAndLifecycleCallbacksHaveExplicitFallbacks(t *testing.T) {
+	m := maquinaDeStubs()
+	m.prog = &programaDalvik{clases: map[string]*claseDalvik{}}
+
+	porDefecto, ok, err := m.intentaStub([]string{"Ljava/lang/System;"}, "getProperty",
+		"(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;",
+		[]any{cadenaObjeto("app.setting"), cadenaObjeto("fallback")}, nil)
+	if err != nil || !ok || textoDe(porDefecto) != "fallback" {
+		t.Fatalf("System.getProperty default: valor=%v ok=%v err=%v", porDefecto, ok, err)
+	}
+	propiedad, ok, err := m.intentaStub([]string{"Ljava/lang/System;"}, "getProperty",
+		"(Ljava/lang/String;)Ljava/lang/String;", []any{cadenaObjeto("app.setting")}, nil)
+	if err != nil || !ok || propiedad != nil {
+		t.Fatalf("System.getProperty sin default: valor=%v ok=%v err=%v", propiedad, ok, err)
+	}
+
+	for _, c := range []struct {
+		texto  string
+		quiere int32
+	}{{"true", 1}, {"TrUe", 1}, {"true ", 0}, {"false", 0}} {
+		v, ok, err := m.intentaStub([]string{"Ljava/lang/Boolean;"}, "parseBoolean",
+			"(Ljava/lang/String;)Z", []any{cadenaObjeto(c.texto)}, nil)
+		if err != nil || !ok || v != c.quiere {
+			t.Errorf("Boolean.parseBoolean(%q) = %v, ok=%v err=%v; quiere %d",
+				c.texto, v, ok, err, c.quiere)
+		}
+	}
+
+	logger, ok, err := m.intentaStub([]string{"Ljava/util/logging/Logger;"}, "getLogger",
+		"(Ljava/lang/String;)Ljava/util/logging/Logger;", []any{cadenaObjeto("app")}, nil)
+	loggerObjeto, esObjeto := logger.(*objetoDalvik)
+	if err != nil || !ok || !esObjeto || textoDe(loggerObjeto.campos["logger.nombre"]) != "app" {
+		t.Fatalf("Logger.getLogger: valor=%v ok=%v err=%v", logger, ok, err)
+	}
+
+	activity := objDe("Landroid/app/Activity;")
+	m.actividad = activity
+	callback := objDe("Ltest/Callbacks;")
+	_, ok, err = m.intentaStub([]string{"Landroid/app/Activity;"}, "registerActivityLifecycleCallbacks",
+		"(Landroid/app/Application$ActivityLifecycleCallbacks;)V", []any{callback}, activity)
+	if err != nil || !ok {
+		t.Fatalf("Activity.registerActivityLifecycleCallbacks: ok=%v err=%v", ok, err)
+	}
+	_, ok, err = m.intentaStub([]string{activity.clase}, "postponeEnterTransition", "()V", nil, activity)
+	if err != nil || !ok {
+		t.Fatalf("Activity.postponeEnterTransition: ok=%v err=%v", ok, err)
+	}
+
+	view := objDe("Landroid/view/View;")
+	uno, dos := objDe("Ltest/TagUno;"), objDe("Ltest/TagDos;")
+	for _, tag := range []struct {
+		id    int32
+		valor any
+	}{{10, uno}, {20, dos}} {
+		_, ok, err = m.intentaStub([]string{view.clase}, "setTag", "(ILjava/lang/Object;)V",
+			[]any{tag.id, tag.valor}, view)
+		if err != nil || !ok {
+			t.Fatalf("View.setTag(%d): ok=%v err=%v", tag.id, ok, err)
+		}
+	}
+	for _, tag := range []struct {
+		id    int32
+		valor any
+	}{{10, uno}, {20, dos}} {
+		v, ok, err := m.intentaStub([]string{view.clase}, "getTag", "(I)Ljava/lang/Object;",
+			[]any{tag.id}, view)
+		if err != nil || !ok || v != tag.valor {
+			t.Errorf("View.getTag(%d) = %v, ok=%v err=%v", tag.id, v, ok, err)
+		}
+	}
+	packageManager := objDe("Landroid/content/pm/PackageManager;")
+	v, ok, err := m.intentaStub([]string{packageManager.clase}, "hasSystemFeature",
+		"(Ljava/lang/String;)Z", []any{cadenaObjeto("android.hardware.type.watch")}, packageManager)
+	if err != nil || !ok || v != int32(0) {
+		t.Fatalf("hasSystemFeature sin perfil: valor=%v ok=%v err=%v", v, ok, err)
+	}
+	m.prog.caracteristicasSistema = map[string]bool{"android.hardware.type.watch": true}
+	v, ok, err = m.intentaStub([]string{packageManager.clase}, "hasSystemFeature",
+		"(Ljava/lang/String;)Z", []any{cadenaObjeto("android.hardware.type.watch")}, packageManager)
+	if err != nil || !ok || v != int32(1) {
+		t.Fatalf("hasSystemFeature con perfil Wear: valor=%v ok=%v err=%v", v, ok, err)
+	}
+
+	opciones, argumentos, err := parsePreview([]string{"--caracteristica", "android.hardware.type.watch",
+		"--caracteristica", "android.hardware.type.watch", "app.apk"})
+	if err != nil || len(argumentos) != 1 || len(opciones.caracteristicas) != 1 ||
+		opciones.caracteristicas[0] != "android.hardware.type.watch" {
+		t.Fatalf("--caracteristica no fue parseada/deduplicada: opciones=%+v argumentos=%v err=%v",
+			opciones, argumentos, err)
+	}
+	codigos := map[string]bool{}
+	for _, d := range m.diagnosticos {
+		codigos[d.Codigo] = true
+	}
+	for _, want := range []string{"propiedad-sistema-sintetica", "java-util-logging-sintetico",
+		"callbacks-ciclo-vida-sinteticos", "caracteristicas-dispositivo-del-perfil",
+		"transicion-actividad-sintetica"} {
+		if !codigos[want] {
+			t.Errorf("el fallback no publicó el diagnóstico %q: %+v", want, m.diagnosticos)
+		}
+	}
+}
+
+func TestTransicionJobSupportR8ReconoceSuEstructuraMinificada(t *testing.T) {
+	const (
+		job     = "Lt7/d1;"
+		estado  = "Lt7/n0;"
+		exc     = "Lt7/q;"
+		objeto  = "Ljava/lang/Object;"
+		updater = "Ljava/util/concurrent/atomic/AtomicReferenceFieldUpdater;"
+	)
+	d := &dexFile{fields: []dexField{
+		{owner: job, typeOf: objeto, name: "_state"},
+		{owner: job, typeOf: updater, name: "f"},
+		{owner: estado, typeOf: "Z", name: "f"},
+		{owner: exc, typeOf: "I", name: "_handled"},
+		{owner: exc, typeOf: "Ljava/lang/Throwable;", name: "a"},
+		{owner: exc, typeOf: "Ljava/util/concurrent/atomic/AtomicIntegerFieldUpdater;", name: "b"},
+	}}
+	proto := "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;"
+	p := &programaDalvik{
+		dex: d, dexes: []*dexFile{d},
+		clases: map[string]*claseDalvik{
+			job: {metodos: map[string]*metodoDalvik{"g0" + proto: {proto: proto}}},
+			estado: {
+				interfaces: []string{"Lt7/v0;"},
+				metodos:    map[string]*metodoDalvik{"b()Z": {proto: "()Z"}},
+			},
+			exc: {metodos: map[string]*metodoDalvik{}},
+		},
+	}
+	ref := dexMethod{owner: job, name: "g0", proto: dexProto{
+		returnType: objeto, params: []string{objeto, objeto},
+	}}
+	if !esTransicionDeCompletadoJob(p, ref) {
+		t.Fatal("la firma R8 de JobSupport no se reconoció por _state y el updater atómico")
+	}
+	if got := campoEstadoJob(p, job); got != job+"._state" {
+		t.Fatalf("el campo de estado minificado es %q", got)
+	}
+	empty := &objetoDalvik{clase: estado, campos: map[string]any{estado + ".f": int32(1)}}
+	if !esEstadoVacioActivoJob(p, empty) {
+		t.Fatal("el Empty activo minificado no se reconoció")
+	}
+	if esEstadoVacioActivoJob(p, &objetoDalvik{clase: estado, campos: map[string]any{estado + ".f": int32(0)}}) {
+		t.Fatal("un Empty inactivo se confundió con el Empty activo")
+	}
+	propuesta := &objetoDalvik{clase: exc, campos: map[string]any{
+		exc + "._handled": int32(0), exc + ".a": &objetoDalvik{clase: "Ljava/lang/Throwable;"},
+	}}
+	if !esPropuestaExcepcionalJob(p, propuesta) {
+		t.Fatal("CompletedExceptionally minificado no se reconoció por su causa y flag")
+	}
+	delete(propuesta.campos, exc+".a")
+	if esPropuestaExcepcionalJob(p, propuesta) {
+		t.Fatal("una propuesta sin causa Throwable se confundió con CompletedExceptionally")
+	}
+}
+
 // TestLaListaDePaquetesSembrados: la ROM por defecto entrega las seis apps del oráculo del cell,
 // no una lista vacía, y su `iterator()` recorre las seis sin receptor nulo. Es la fuente con la que
 // ApkShare llena su adaptador desde el `for (PackageInfo info : pm.getInstalledPackages(...))`.
@@ -6037,6 +6221,7 @@ func TestGetParentFileDevuelveElPadreSembrado(t *testing.T) {
 func TestInventarioNativoInspeccionaCabecerasSinLeerCuerpo(t *testing.T) {
 	const (
 		arm64           = "lib/arm64-v8a/libarm64.so"
+		armeabiLegacy   = "lib/armeabi/liblegacy.so"
 		x86             = "lib/x86/libx86.so"
 		classMismatch   = "lib/arm64-v8a/libclase.so"
 		endianMismatch  = "lib/arm64-v8a/libendian.so"
@@ -6070,6 +6255,7 @@ func TestInventarioNativoInspeccionaCabecerasSinLeerCuerpo(t *testing.T) {
 		return b
 	}
 	arm64Valido := append(cabecera(2, 1, 3, 183), []byte(cola)...)
+	armeabiValido := cabecera(1, 1, 3, 40)
 	x86Valido := cabecera(1, 1, 3, 3)
 	elfClase32 := cabecera(1, 1, 3, 183)
 	elfBigEndian := cabecera(2, 2, 3, 183)
@@ -6086,6 +6272,7 @@ func TestInventarioNativoInspeccionaCabecerasSinLeerCuerpo(t *testing.T) {
 		contenido []byte
 	}{
 		{arm64, arm64Valido},
+		{armeabiLegacy, armeabiValido},
 		{x86, x86Valido},
 		{classMismatch, elfClase32},
 		{endianMismatch, elfBigEndian},
@@ -6149,6 +6336,7 @@ func TestInventarioNativoInspeccionaCabecerasSinLeerCuerpo(t *testing.T) {
 		estadoELF string
 	}{
 		{arm64, "arm64-v8a", uint64(len(arm64Valido)), "compatible"},
+		{armeabiLegacy, "armeabi", uint64(len(armeabiValido)), "compatible"},
 		{x86, "x86", uint64(len(x86Valido)), "compatible"},
 		{classMismatch, "arm64-v8a", uint64(len(elfClase32)), "mismatch"},
 		{endianMismatch, "arm64-v8a", uint64(len(elfBigEndian)), "mismatch"},
@@ -6174,11 +6362,13 @@ func TestInventarioNativoInspeccionaCabecerasSinLeerCuerpo(t *testing.T) {
 		inventario[0].Inspeccion.Maquina != 183 || inventario[0].Inspeccion.Tipo != 3 {
 		t.Errorf("la cabecera ELF64 arm64 se publicó incorrectamente: %+v", inventario[0].Inspeccion)
 	}
-	if inventario[2].Inspeccion.Formato != "ELF32" || inventario[2].Inspeccion.Maquina != 183 ||
-		!strings.Contains(inventario[2].Inspeccion.Motivo, "espera ELF64 little e_machine=183") ||
-		inventario[3].Inspeccion.Orden != "big" ||
-		inventario[4].Inspeccion.Maquina != 62 || inventario[5].Inspeccion.Tipo != 2 {
-		t.Errorf("un mismatch no publica la clase, endian, máquina y tipo medidos: %+v", inventario[2:6])
+	if inventario[1].Inspeccion.Formato != "ELF32" || inventario[1].Inspeccion.Maquina != 40 ||
+		inventario[2].Inspeccion.Formato != "ELF32" || inventario[2].Inspeccion.Maquina != 3 ||
+		inventario[3].Inspeccion.Formato != "ELF32" || inventario[3].Inspeccion.Maquina != 183 ||
+		!strings.Contains(inventario[3].Inspeccion.Motivo, "espera ELF64 little e_machine=183") ||
+		inventario[4].Inspeccion.Orden != "big" ||
+		inventario[5].Inspeccion.Maquina != 62 || inventario[6].Inspeccion.Tipo != 2 {
+		t.Errorf("un mismatch no publica la clase, endian, máquina y tipo medidos: %+v", inventario[3:7])
 	}
 	publicado, err := json.Marshal(modeloVista{Nativos: inventario})
 	if err != nil || !strings.Contains(string(publicado), `"elf":{"estado":"compatible"`) ||

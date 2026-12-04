@@ -5340,6 +5340,24 @@ public class NativeActivity extends Activity {
 	if err != nil {
 		t.Fatalf("preview of the APK with the native ImageView failed: %v", err)
 	}
+	if modelo.Ejecucion == nil {
+		t.Fatal("preview of the native ImageView did not execute the Activity")
+	}
+	if modelo.Ejecucion.Error != "" {
+		t.Fatalf("Activity failed while loading and calling real Glide: %s", modelo.Ejecucion.Error)
+	}
+	if len(modelo.Ejecucion.Consola) != 1 || modelo.Ejecucion.Consola[0].Texto != "DECODE_OK" {
+		t.Fatalf("Activity output=%v, want [DECODE_OK] from the real native decode", modelo.Ejecucion.Consola)
+	}
+	cargadaEnPreview := false
+	for _, intento := range modelo.Ejecucion.IntentosNativos {
+		if intento.Biblioteca == "libglide-webp.so" && intento.Estado == "cargada" {
+			cargadaEnPreview = true
+		}
+	}
+	if !cargadaEnPreview {
+		t.Fatalf("preview did not load the real Glide DSO: %+v", modelo.Ejecucion.IntentosNativos)
+	}
 	var buscarImagen func(*nodoVista) *nodoVista
 	buscarImagen = func(n *nodoVista) *nodoVista {
 		if n == nil {
