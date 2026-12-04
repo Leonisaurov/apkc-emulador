@@ -1680,6 +1680,23 @@ func applicationInfoDelApk(m *maquinaDalvik) *objetoDalvik {
 	}}
 }
 
+// uidInvitadoDeAplicacion lee el UID del mismo ApplicationInfo virtual que expone Android.
+// Nunca consulta la identidad del proceso que hospeda el emulador.
+func uidInvitadoDeAplicacion(m *maquinaDalvik) int32 {
+	info := applicationInfoDelApk(m)
+	if info == nil {
+		return 0
+	}
+	switch uid := info.campos["Landroid/content/pm/ApplicationInfo;.uid"].(type) {
+	case int32:
+		return uid
+	case int:
+		return int32(uid)
+	default:
+		return 0
+	}
+}
+
 // etiquetaDeAplicacion lee la etiqueta sembrada de un `ApplicationInfo` sin confundir un receptor
 // nulo con una etiqueta vacía: en ese caso no hay texto que publicar.
 func etiquetaDeAplicacion(info *objetoDalvik) string {
@@ -4346,6 +4363,7 @@ func (m *maquinaDalvik) ejecutaNativoARM64(clase string, met *metodoDalvik, args
 			return nil, fmt.Errorf("JNI Termux createSubprocess arguments: %w", requestErr)
 		}
 		request.Filesystem = filesystemVirtualDalvik{maquina: m}
+		request.GuestUID = uidInvitadoDeAplicacion(m)
 		if requestErr := guest.SetNextVirtualSubprocess(request); requestErr != nil {
 			return nil, fmt.Errorf("JNI Termux createSubprocess request: %w", requestErr)
 		}
@@ -11165,7 +11183,8 @@ func (m *maquinaDalvik) ejecutaProcesoVirtual(request nativearm64.VirtualSubproc
 	resultado := nativearm64.RunVirtualProcess(request)
 	registro := nativearm64.VirtualSubprocessExecution{
 		Executable: request.Executable, WorkingDirectory: request.WorkingDirectory,
-		Arguments: append([]string(nil), request.Arguments...), ExitCode: resultado.ExitCode,
+		Arguments: append([]string(nil), request.Arguments...), GuestUID: request.GuestUID,
+		ExitCode: resultado.ExitCode, Dispatched: append([]nativearm64.VirtualShellCommandTrace(nil), resultado.Dispatched...),
 	}
 	registro.Stdout = copiaSalidaProceso(resultado.Stdout)
 	registro.Stderr = copiaSalidaProceso(resultado.Stderr)
@@ -14123,6 +14142,7 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			proceso := m.ejecutaProcesoVirtual(nativearm64.VirtualSubprocessRequest{
 				Executable: argumentos[0], Arguments: argumentos,
 				Environment: entorno, WorkingDirectory: directorio,
+				GuestUID: uidInvitadoDeAplicacion(m),
 			})
 			m.avisaAproximacionApi(candidatos, nombre, proto, "runtime-exec-virtual-go",
 				"Runtime.exec ejecutó %q en el shell virtual Go; no se inició un proceso del host", argumentos[0])
@@ -16458,6 +16478,7 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			}
 			proceso := m.ejecutaProcesoVirtual(nativearm64.VirtualSubprocessRequest{
 				Executable: argumentos[0], Arguments: argumentos, WorkingDirectory: directorio,
+				GuestUID: uidInvitadoDeAplicacion(m),
 			})
 			if boolDe(obj.campos["processBuilder.redirectErrorStream"]) {
 				stdout, _ := proceso.campos["process.stdout"].([]byte)

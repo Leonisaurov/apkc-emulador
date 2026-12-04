@@ -762,7 +762,23 @@ func TestTermuxAPKIniciaYEnlazaSuServicio(t *testing.T) {
 			if proceso.Executable != prefijoBootstrap+"etc/termux/bootstrap/termux-bootstrap-second-stage.sh" {
 				continue
 			}
-			if proceso.ExitCode != 2 || !strings.Contains(string(proceso.Stderr), "shell operator") {
+			if proceso.GuestUID != 10000 {
+				t.Fatalf("el proceso Bash recibió UID invitado %d; se esperaba ApplicationInfo.uid=10000", proceso.GuestUID)
+			}
+			idIndice, lnIndice := -1, -1
+			for indice, comando := range proceso.Dispatched {
+				if comando.Name == "id" && len(comando.Options) > 0 && comando.Options[0] == "-u" {
+					idIndice = indice
+				}
+				if comando.Name == "ln" && len(comando.Options) > 0 && comando.Options[0] == "-s" {
+					lnIndice = indice
+				}
+			}
+			if idIndice < 0 || lnIndice <= idIndice {
+				t.Fatalf("el bootstrap no despachó primero id -u y luego ln -s: %+v", proceso.Dispatched)
+			}
+			if proceso.ExitCode != 127 || !strings.Contains(string(proceso.Stderr), "ln: command not found") ||
+				!strings.Contains(string(proceso.Stderr), "Failed to create lock file for termux bootstrap second stage") {
 				t.Fatalf("Termux alcanzó su script de segunda etapa, pero dejó un resultado inesperado: exit=%d stderr=%q",
 					proceso.ExitCode, proceso.Stderr)
 			}
@@ -772,8 +788,8 @@ func TestTermuxAPKIniciaYEnlazaSuServicio(t *testing.T) {
 				t.Fatalf("Termux dejó archivos parciales después del error del bootstrap: usr=%+v staging=%+v",
 					usr, staging)
 			}
-			t.Logf("Termux ejecutó el script real de segunda etapa por shebang; el parser Go reportó %q y el instalador limpió usr y usr-staging",
-				proceso.Stderr)
+			t.Logf("Termux ejecutó el script real por shebang con UID invitado %d; despachó id -u y luego ln -s, que devolvió 127 porque ln aún no está implementado; el instalador limpió usr y usr-staging: %q",
+				proceso.GuestUID, proceso.Stderr)
 			return
 		}
 	}
