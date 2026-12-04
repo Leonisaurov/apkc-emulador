@@ -15459,6 +15459,50 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			return int32(-1), true, nil
 		}
 	case "lastIndexOf":
+		// String.lastIndexOf(String[, int]) busca hacia atrás por unidades UTF-16; el límite
+		// fromIndex es la posición inicial máxima, no un offset de bytes. La búsqueda del punto
+		// y la extensión de ApkShare usan estas sobrecargas además de lastIndexOf(int).
+		firmaLastIndexOfString := proto == "(Ljava/lang/String;)I" && len(vals) == 1 ||
+			proto == "(Ljava/lang/String;I)I" && len(vals) == 2
+		if firmaLastIndexOfString && es("Ljava/lang/String;", "Ljava/lang/CharSequence;") {
+			s, ok := cadenaDe(receptor)
+			if !ok {
+				return nil, true, fmt.Errorf("lastIndexOf sobre un receptor que no es una cadena")
+			}
+			if vals[0] == nil || vals[0] == int32(0) {
+				return nil, true, nuevaExcepcion("Ljava/lang/NullPointerException;", "")
+			}
+			aguja, ok := cadenaDe(vals[0])
+			if !ok {
+				return nil, true, fmt.Errorf("lastIndexOf recibió una aguja que no es una cadena")
+			}
+			unidades, buscadas := unidadesDeCadena(s), unidadesDeCadena(aguja)
+			from := len(unidades)
+			if len(vals) == 2 {
+				indice, err := aInt32(vals[1])
+				if err != nil {
+					return nil, true, err
+				}
+				from = int(indice)
+			}
+			inicio := len(unidades) - len(buscadas)
+			if from < inicio {
+				inicio = from
+			}
+			for i := inicio; i >= 0; i-- {
+				iguales := true
+				for j, unidad := range buscadas {
+					if unidades[i+j] != unidad {
+						iguales = false
+						break
+					}
+				}
+				if iguales {
+					return int32(i), true, nil
+				}
+			}
+			return int32(-1), true, nil
+		}
 		// `String.lastIndexOf(I)` cuenta unidades de 16 bits y devuelve la última igual al código,
 		// o -1 si no aparece. El gestor recorta la extensión del fichero con él: devolver el cero
 		// le hacía ver «eeme.txt» donde está «txt». El receptor es la cadena real del intérprete,

@@ -2412,6 +2412,45 @@ func TestStringContainsCharSequenceBuscaUnidadesUTF16YValidaNull(t *testing.T) {
 	}
 }
 
+func TestStringLastIndexOfStringCuentaUnidadesUTF16(t *testing.T) {
+	m := maquinaDeStubs()
+	receptor := cadenaObjeto("a😀b😀")
+	for _, caso := range []struct {
+		proto  string
+		args   []any
+		quiere int32
+	}{
+		{"(Ljava/lang/String;)I", []any{cadenaObjeto("😀")}, 4},
+		{"(Ljava/lang/String;I)I", []any{cadenaObjeto("😀"), int32(2)}, 1},
+		{"(Ljava/lang/String;I)I", []any{cadenaObjeto("😀"), int32(0)}, -1},
+		{"(Ljava/lang/String;)I", []any{cadenaObjeto("x")}, -1},
+		{"(Ljava/lang/String;)I", []any{cadenaObjeto("")}, 6},
+		{"(Ljava/lang/String;I)I", []any{cadenaObjeto(""), int32(99)}, 6},
+		{"(Ljava/lang/String;I)I", []any{cadenaObjeto(""), int32(-1)}, -1},
+	} {
+		valor, atendida, err := m.intentaStub([]string{"Ljava/lang/String;"}, "lastIndexOf", caso.proto,
+			caso.args, receptor)
+		if err != nil || !atendida {
+			t.Fatalf("String.lastIndexOf%v(%v): atendida=%v err=%v", caso.proto, caso.args, atendida, err)
+		}
+		if got, ok := valor.(int32); !ok || got != caso.quiere {
+			t.Errorf("String.lastIndexOf%v(%v)=%#v, se esperaba %d", caso.proto, caso.args, valor, caso.quiere)
+		}
+	}
+	for _, nulo := range []any{nil, int32(0)} {
+		_, atendida, err := m.intentaStub([]string{"Ljava/lang/String;"}, "lastIndexOf",
+			"(Ljava/lang/String;)I", []any{nulo}, receptor)
+		if ex := excepcionDe(err); !atendida || ex == nil || ex.tipo != "Ljava/lang/NullPointerException;" {
+			t.Errorf("String.lastIndexOf(null) debe lanzar NullPointerException: atendida=%v err=%v", atendida, err)
+		}
+	}
+	valor, atendida, err := m.intentaStub([]string{"Ljava/lang/String;"}, "lastIndexOf",
+		"(I)I", []any{int32('.')}, cadenaObjeto("leeme.txt"))
+	if err != nil || !atendida || valor != int32(5) {
+		t.Errorf("String.lastIndexOf(int) de regresión=%#v, atendida=%v err=%v", valor, atendida, err)
+	}
+}
+
 func TestStringIndexOfStringCuentaUnidadesUTF16(t *testing.T) {
 	m := maquinaDeStubs()
 	texto := cadenaObjeto("A😀B😀")
