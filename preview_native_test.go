@@ -5383,6 +5383,302 @@ public class NativeActivity extends Activity {
 	}
 }
 
+func TestAABWatchGlideRealDexCargaYDecodificaPorInvokeStatic(t *testing.T) {
+	entrada := os.Getenv("APKC_AAB_RUNTIME_NATIVE")
+	if entrada == "" {
+		t.Skip("requiere el AAB Watch real vía APKC_AAB_RUNTIME_NATIVE")
+	}
+	apkPath := filepath.Join(t.TempDir(), "watch-sdk32.apk")
+	if err := convertirAABConPerfil(entrada, apkPath, 32, nil); err != nil {
+		t.Fatal(err)
+	}
+	apk, err := os.ReadFile(apkPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	archive, err := zip.NewReader(bytes.NewReader(apk), int64(len(apk)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	watchDEXes, _, _, err := dexDelApkConNombres(archive)
+	if err != nil {
+		t.Fatalf("parse Watch DEXes: %v", err)
+	}
+	const glideClass = "Lcom/bumptech/glide/integration/webp/WebpBitmapFactory;"
+	foundGlide := false
+	for _, dex := range watchDEXes {
+		for _, class := range dex.classes {
+			if class.name == glideClass {
+				foundGlide = true
+			}
+		}
+	}
+	if !foundGlide {
+		t.Fatal("the converted Watch AAB does not contain Glide's real DEX class")
+	}
+	// Compile a caller against a source stub, then remove the stub definition. Its invoke-static
+	// reference resolves to Glide's real DEX class from the AAB at runtime.
+	bridgeDEXBytes := dexDeFuentes(t,
+		fuenteJava{nombre: "WebpBitmapFactory.java", contenido: `package com.bumptech.glide.integration.webp;
+import android.graphics.Bitmap;
+public class WebpBitmapFactory {
+  public static native Bitmap nativeDecodeByteArray(byte[] data, int offset, int length,
+      android.graphics.BitmapFactory.Options options, float scale, byte[] tempStorage);
+}`},
+		fuenteJava{nombre: "NativeBridge.java", contenido: `package prueba.watchjni;
+import android.graphics.Bitmap;
+import com.bumptech.glide.integration.webp.WebpBitmapFactory;
+public class NativeBridge {
+  public static Bitmap decode(byte[] data) {
+    return WebpBitmapFactory.nativeDecodeByteArray(data, 0, data.length, null, 1.0f, null);
+  }
+}`},
+	)
+	bridgeDEX, err := readDex(bridgeDEXBytes)
+	if err != nil {
+		t.Fatalf("parse generated caller DEX: %v", err)
+	}
+	classes := bridgeDEX.classes[:0]
+	for _, class := range bridgeDEX.classes {
+		if class.name != glideClass {
+			classes = append(classes, class)
+		}
+	}
+	bridgeDEX.classes = classes
+	dexes := append(append([]*dexFile(nil), watchDEXes...), bridgeDEX)
+	program, err := cargaPrograma(dexes...)
+	if err != nil {
+		t.Fatalf("load Watch DEX and caller: %v", err)
+	}
+	program.nativeLibrary = cargadorNativoARM64DeAPK(archive)
+	machine := nuevaMaquina(program, nil)
+	encoded, err := base64.StdEncoding.DecodeString("UklGRhwAAABXRUJQVlA4TA8AAAAvAUAAAAcQ/Y/+ByKi/wEA")
+	if err != nil {
+		t.Fatal(err)
+	}
+	input := &arregloDalvik{tipo: "[B", datos: make([]any, len(encoded))}
+	for i, value := range encoded {
+		input.datos[i] = int32(int8(value))
+	}
+	const callerClass = "Lprueba/watchjni/NativeBridge;"
+	caller := program.clases[callerClass].metodos["decode([B)Landroid/graphics/Bitmap;"]
+	if caller == nil {
+		t.Fatal("generated bridge has no decode(byte[]) method")
+	}
+	decoded, err := machine.ejecutaCuerpo(callerClass, caller, []any{input}, []string{"[B"})
+	if err != nil {
+		t.Fatalf("real Watch DEX/DSO decode failed: %v; notices=%v", err, machine.avisos)
+	}
+	bitmapObject, ok := decoded.(*objetoDalvik)
+	if !ok || bitmapObject.nativeBitmap == nil {
+		glideState := program.clases[glideClass]
+		registered := 0
+		if program.nativeGuest != nil {
+			registered = len(program.nativeGuest.RegisteredMethods())
+		}
+		t.Fatalf("real Glide returned %T %#v, want a native-backed Dalvik Bitmap; attempts=%+v console=%+v notices=%v clinit=%d registered=%d",
+			decoded, decoded, machine.intentosNativos, machine.consola, machine.avisos,
+			glideState.clinitEstado, registered)
+	}
+	bitmap := bitmapObject.nativeBitmap
+	if bitmap.Width != 2 || bitmap.Height != 2 || bitmap.Stride != 8 {
+		t.Fatalf("Watch DEX/DSO bitmap=%dx%d stride=%d, want 2x2 stride 8", bitmap.Width, bitmap.Height, bitmap.Stride)
+	}
+	wantPixels := bytes.Repeat([]byte{0xff, 0x00, 0x00, 0xff}, 4)
+	if pixels := bitmap.PixelBytes(); !bytes.Equal(pixels, wantPixels) {
+		t.Fatalf("Watch DEX/DSO pixels=%x, want %x", pixels, wantPixels)
+	}
+	if len(machine.intentosNativos) != 1 || machine.intentosNativos[0].Biblioteca != "libglide-webp.so" ||
+		machine.intentosNativos[0].Estado != "cargada" {
+		t.Fatalf("actual Glide <clinit> load attempts=%+v", machine.intentosNativos)
+	}
+	if got := len(program.nativeGuest.RegisteredMethods()); got != 10 {
+		t.Fatalf("actual Watch JNI_OnLoad registered %d methods, want 10", got)
+	}
+}
+
+func TestAABWatchGlideRealDexDecodificaEnActividad(t *testing.T) {
+	entrada := os.Getenv("APKC_AAB_RUNTIME_NATIVE")
+	if entrada == "" {
+		t.Skip("requiere el AAB Watch real vía APKC_AAB_RUNTIME_NATIVE")
+	}
+	convertida := filepath.Join(t.TempDir(), "watch-sdk32.apk")
+	if err := convertirAABConPerfil(entrada, convertida, 32, nil); err != nil {
+		t.Fatal(err)
+	}
+	watchBytes, err := os.ReadFile(convertida)
+	if err != nil {
+		t.Fatal(err)
+	}
+	watchAPK, err := zip.NewReader(bytes.NewReader(watchBytes), int64(len(watchBytes)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _, watchDEXNames, err := dexDelApkConNombres(watchAPK)
+	if err != nil {
+		t.Fatalf("parse Watch DEXes: %v", err)
+	}
+	if _, err := entradaDeZip(watchAPK, "lib/arm64-v8a/libglide-webp.so"); err != nil {
+		t.Fatalf("read real Watch Glide DSO: %v", err)
+	}
+	// Build a small Activity caller against a compile-time declaration, then omit that declaration
+	// from its DEX. The calls resolve to WebpBitmapFactory and nativeDecodeByteArray in the actual
+	// Watch DEXes copied below.
+	factoryStub := `package com.bumptech.glide.integration.webp;
+import android.graphics.Bitmap;
+public class WebpBitmapFactory {
+  public static native Bitmap nativeDecodeByteArray(byte[] data, int offset, int length,
+      android.graphics.BitmapFactory.Options options, float scale, byte[] tempStorage);
+}`
+	bridgeActivity := `package prueba.watchjni;
+import android.app.Activity;
+import android.graphics.Bitmap;
+import android.os.Bundle;
+import android.widget.ImageView;
+import com.bumptech.glide.integration.webp.WebpBitmapFactory;
+public class NativeActivity extends Activity {
+  public void onCreate(Bundle state) {
+    byte[] encoded = new byte[36];
+    encoded[0] = 82; encoded[1] = 73; encoded[2] = 70; encoded[3] = 70;
+    encoded[4] = 28; encoded[5] = 0; encoded[6] = 0; encoded[7] = 0;
+    encoded[8] = 87; encoded[9] = 69; encoded[10] = 66; encoded[11] = 80;
+    encoded[12] = 86; encoded[13] = 80; encoded[14] = 56; encoded[15] = 76;
+    encoded[16] = 15; encoded[17] = 0; encoded[18] = 0; encoded[19] = 0;
+    encoded[20] = 47; encoded[21] = 1; encoded[22] = 64; encoded[23] = 0;
+    encoded[24] = 0; encoded[25] = 7; encoded[26] = 16; encoded[27] = (byte)-3;
+    encoded[28] = (byte)-113; encoded[29] = (byte)-2; encoded[30] = 7; encoded[31] = 34;
+    encoded[32] = (byte)-94; encoded[33] = (byte)-1; encoded[34] = 1; encoded[35] = 0;
+    Bitmap bitmap = WebpBitmapFactory.nativeDecodeByteArray(encoded, 0, encoded.length,
+        null, 1.0f, null);
+    setContentView(0x7f040000);
+    ImageView image = (ImageView)findViewById(0x7f030000);
+    image.setImageBitmap(bitmap);
+    System.out.println("WATCH_REAL_DEX_JNI_OK");
+  }
+}`
+	fuentes := []fuenteJava{
+		{nombre: "WebpBitmapFactory.java", contenido: factoryStub},
+		{nombre: "NativeActivity.java", contenido: bridgeActivity},
+	}
+	emitidas, err := compilarProyectoJava(fuentes, jarDelSDK(t))
+	if err != nil {
+		t.Fatalf("compile Watch DEX caller: %v", err)
+	}
+	clases := make([]classFull, 0, len(emitidas))
+	for _, emitida := range emitidas {
+		if emitida.interno == "com/bumptech/glide/integration/webp/WebpBitmapFactory" {
+			continue
+		}
+		clase, err := readClassFull(emitida.datos)
+		if err != nil {
+			t.Fatalf("read compiled class %s: %v", emitida.interno, err)
+		}
+		clases = append(clases, clase)
+	}
+	callerDEX, err := dexDeClases(clases)
+	if err != nil {
+		t.Fatalf("emit Activity caller DEX: %v", err)
+	}
+	manifest, err := escribeAXML(manifiestoConActividad("prueba.watchjni.NativeActivity"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resources, err := escribeTablaRecursos(tablaVisual())
+	if err != nil {
+		t.Fatalf("emit synthetic ImageView resources: %v", err)
+	}
+	layout, err := escribeAXML(documentoAXML{
+		ns: []declaracionNS{{prefijo: "android", uri: uriAndroid, linea: 1}}, utf8: true,
+		raiz: &elementoEscribir{nombre: "ImageView", linea: 1, attrs: []atributoEscribir{
+			{ns: "android", nombre: "id", id: idAttrId, tipo: tipoReferencia, datos: 0x7f030000},
+			{ns: "android", nombre: "layout_width", id: idAttrLayoutWidth, tipo: tipoEnteroDec, datos: 0xfffffffe},
+			{ns: "android", nombre: "layout_height", id: idAttrLayoutHeight, tipo: tipoEnteroDec, datos: 0xfffffffe},
+		}},
+	})
+	if err != nil {
+		t.Fatalf("emit ImageView layout: %v", err)
+	}
+	var fixture bytes.Buffer
+	writer := zip.NewWriter(&fixture)
+	add := func(name string, data []byte) {
+		t.Helper()
+		entry, err := writer.Create(name)
+		if err != nil {
+			t.Fatalf("create fixture APK entry %s: %v", name, err)
+		}
+		if _, err := entry.Write(data); err != nil {
+			t.Fatalf("write fixture APK entry %s: %v", name, err)
+		}
+	}
+	add("AndroidManifest.xml", manifest)
+	add("resources.arsc", resources)
+	add("res/layout/main.xml", layout)
+	add("classes.dex", callerDEX)
+	for i, name := range watchDEXNames {
+		data, err := entradaDeZip(watchAPK, name)
+		if err != nil {
+			t.Fatalf("read Watch DEX %s: %v", name, err)
+		}
+		add(fmt.Sprintf("classes%d.dex", i+2), data)
+	}
+	glide, err := entradaDeZip(watchAPK, "lib/arm64-v8a/libglide-webp.so")
+	if err != nil {
+		t.Fatal(err)
+	}
+	add("lib/arm64-v8a/libglide-webp.so", glide)
+	if err := writer.Close(); err != nil {
+		t.Fatalf("close fixture APK: %v", err)
+	}
+	if output := os.Getenv("APKC_AAB_RUNTIME_NATIVE_APK_OUT"); output != "" {
+		if err := os.MkdirAll(filepath.Dir(output), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(output, fixture.Bytes(), 0o600); err != nil {
+			t.Fatalf("write Go/WASM fixture APK %s: %v", output, err)
+		}
+	}
+	model, err := modeloVistaDeAPK(fixture.Bytes(), "")
+	if err != nil {
+		t.Fatalf("preview Activity using the real Watch DEX/DSO: %v", err)
+	}
+	if model.Ejecucion == nil || model.Ejecucion.Actividad != "prueba.watchjni.NativeActivity" ||
+		model.Ejecucion.Error != "" {
+		t.Fatalf("Watch DEX JNI Activity execution=%+v", model.Ejecucion)
+	}
+	if len(model.Ejecucion.Consola) != 1 || model.Ejecucion.Consola[0].Texto != "WATCH_REAL_DEX_JNI_OK" {
+		t.Fatalf("Watch DEX JNI Activity output=%+v", model.Ejecucion.Consola)
+	}
+	loaded := false
+	for _, attempt := range model.Ejecucion.IntentosNativos {
+		if attempt.Biblioteca == "libglide-webp.so" && attempt.Estado == "cargada" {
+			loaded = true
+		}
+	}
+	if !loaded {
+		t.Fatalf("Activity did not load the actual Glide DSO: %+v", model.Ejecucion.IntentosNativos)
+	}
+	var imageNode func(*nodoVista) *nodoVista
+	imageNode = func(node *nodoVista) *nodoVista {
+		if node == nil {
+			return nil
+		}
+		if node.IDRef == "0x7f030000" {
+			return node
+		}
+		for _, child := range node.Hijos {
+			if found := imageNode(child); found != nil {
+				return found
+			}
+		}
+		return nil
+	}
+	node := imageNode(model.Raiz)
+	if node == nil || node.Imagen == nil || node.Imagen.Ancho != 2 || node.Imagen.Alto != 2 ||
+		!reflect.DeepEqual(node.Imagen.Pixeles, []string{"#ff0000ff", "#ff0000ff", "#ff0000ff", "#ff0000ff"}) {
+		t.Fatalf("Activity ImageView=%+v; want real Glide's 2x2 red WebP", node)
+	}
+}
+
 func TestGuestDependencyLoadRejectsMissingLibraryAndSymbol(t *testing.T) {
 	const (
 		consumerName = "libnative_consumer_fixture.so"

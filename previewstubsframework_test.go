@@ -764,6 +764,9 @@ func TestLaEvidenciaDelCuartoApk(t *testing.T) {
 	ruta := filepath.Join(casa, ".cache", "apkc-web", "fase-d-evidencia", "preview-post.json")
 	datos, err := os.ReadFile(ruta)
 	if err != nil {
+		if os.IsNotExist(err) {
+			t.Skipf("falta el artefacto externo de evidencia %s", ruta)
+		}
 		t.Fatalf("no se pudo leer %s: %v", ruta, err)
 	}
 	var modelo struct {
@@ -1103,6 +1106,35 @@ func TestForNameConNombreAusenteLanzaClassNotFoundException(t *testing.T) {
 				t.Errorf("el aviso de forName(%q) es %v y tenía que registrar la excepción", nombre, m.avisos)
 			}
 		})
+	}
+}
+
+func TestClassLoaderLoadClassSoloResuelveTiposDelDex(t *testing.T) {
+	m := maquinaConTiposDeForName()
+	loader := m.classLoaderSintetico()
+	for _, tc := range []struct {
+		proto string
+		args  []any
+	}{
+		{"(Ljava/lang/String;)Ljava/lang/Class;", []any{"androidx.lifecycle.GeneratedAdapter"}},
+		{"(Ljava/lang/String;Z)Ljava/lang/Class;", []any{"com.godot.game.GodotApp", int32(1)}},
+	} {
+		v, ok, err := m.intentaStub([]string{"Ljava/lang/ClassLoader;"}, "loadClass", tc.proto, tc.args, loader)
+		if err != nil || !ok {
+			t.Fatalf("loadClass%s: ok=%v err=%v", tc.proto, ok, err)
+		}
+		if _, ok := v.(*objetoDalvik); !ok || claseDeLiteral(v) == "" {
+			t.Fatalf("loadClass%s devolvió %T %#v, se esperaba un Class del DEX", tc.proto, v, v)
+		}
+	}
+	v, ok, err := m.intentaStub([]string{"Ljava/lang/ClassLoader;"}, "loadClass",
+		"(Ljava/lang/String;)Ljava/lang/Class;", []any{"com.example.NotInDex"}, loader)
+	if !ok || v != nil {
+		t.Fatalf("loadClass de tipo ausente: ok=%v valor=%#v err=%v", ok, v, err)
+	}
+	ex := excepcionDe(err)
+	if ex == nil || ex.tipo != "Ljava/lang/ClassNotFoundException;" {
+		t.Fatalf("loadClass de tipo ausente devolvió %v, se esperaba ClassNotFoundException", err)
 	}
 }
 
@@ -5902,7 +5934,7 @@ func TestComposeSetContentPublicaTexto(t *testing.T) {
 	aíslaLosServiciosDelPreview(t)
 	ruta := os.Getenv("APK_FDROID")
 	if ruta == "" {
-		t.Fatal("falta APK_FDROID: la prueba de Compose exige la APK medida")
+		t.Skip("falta APK_FDROID: la prueba de Compose exige la APK medida")
 	}
 	datos, err := os.ReadFile(ruta)
 	if err != nil {

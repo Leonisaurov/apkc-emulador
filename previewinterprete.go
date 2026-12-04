@@ -1613,9 +1613,13 @@ func (m *maquinaDalvik) entregaPermisosRespuesta(actividad *objetoDalvik, codigo
 		m.avisa("permisos-respuesta: no hay actividad con la que entregar onRequestPermissionsResult")
 		return
 	}
-	met := m.buscaMetodo(actividad.clase, "onRequestPermissionsResult", "(I[Ljava/lang/String;[I)V")
+	clase := actividad.clase
+	if actividad.claseConcreta != "" {
+		clase = actividad.claseConcreta
+	}
+	met := m.buscaMetodo(clase, "onRequestPermissionsResult", "(I[Ljava/lang/String;[I)V")
 	if met == nil {
-		m.avisa("permisos-respuesta: %s no declara onRequestPermissionsResult", claseCorta(actividad.clase))
+		m.avisa("permisos-respuesta: %s no declara onRequestPermissionsResult", claseCorta(clase))
 		return
 	}
 	nombres := &arregloDalvik{tipo: "[Ljava/lang/String;", datos: make([]any, 0, len(pedidos))}
@@ -1628,12 +1632,12 @@ func (m *maquinaDalvik) entregaPermisosRespuesta(actividad *objetoDalvik, codigo
 	}
 	// El callback corre como cualquier otro método del dex: su `super` lo atiende el stub inerte
 	// de Activity y su cuerpo decide qué pinta la app con la concesión o denegación recibida.
-	_, err := m.ejecutaCuerpo(actividad.clase, met,
+	_, err := m.ejecutaCuerpo(clase, met,
 		[]any{actividad, codigo, nombres, valores},
-		[]string{actividad.clase, "I", "[Ljava/lang/String;", "[I"})
+		[]string{clase, "I", "[Ljava/lang/String;", "[I"})
 	if err != nil {
 		m.avisa("permisos-respuesta: onRequestPermissionsResult de %s falló: %v",
-			claseCorta(actividad.clase), err)
+			claseCorta(clase), err)
 		return
 	}
 	pendiente.entregada = true
@@ -2127,7 +2131,7 @@ func (m *maquinaDalvik) vence(limite int64) bool {
 		detalle := fmt.Sprintf("la cola del reloj lógico se detuvo a las %d tareas ejecutadas", tareasMaximas)
 		actividad := ""
 		if m.actividad != nil {
-			actividad = claseCorta(m.actividad.clase)
+			actividad = claseCorta(m.claseActividad())
 		}
 		tarea := m.cola[i]
 		m.agregaCorte(corteEjecucion{
@@ -2822,7 +2826,7 @@ func (m *maquinaDalvik) avisa(formato string, args ...any) bool {
 func (m *maquinaDalvik) avisaConCategoria(categoria, codigo, origen, formato string, args ...any) {
 	actividad := ""
 	if m.actividad != nil {
-		actividad = claseCorta(m.actividad.clase)
+		actividad = claseCorta(m.claseActividad())
 	}
 	clave := claveDiagnosticoEjecucion{
 		Categoria: categoria, Codigo: codigo, Origen: origen, Actividad: actividad, Metodo: m.metodoActual,
@@ -2892,7 +2896,7 @@ func (m *maquinaDalvik) registraIntentoCargaNativa(funcion, solicitada string) {
 		Metodo:     m.metodoActual, Estado: "no_cargada",
 	}
 	if m.actividad != nil {
-		intento.Actividad = claseCorta(m.actividad.clase)
+		intento.Actividad = claseCorta(m.claseActividad())
 	}
 	for _, previo := range m.intentosNativos {
 		if previo.Funcion == intento.Funcion && previo.Solicitada == intento.Solicitada &&
@@ -4266,6 +4270,19 @@ func claseCorta(descriptor string) string {
 	return strings.ReplaceAll(s, "/", ".")
 }
 
+// claseActividad devuelve el tipo de ejecución de la actividad aunque un check-cast haya dejado
+// en `clase` el tipo estático solicitado por el código Dalvik. El objeto sigue siendo la misma
+// Activity: el ciclo, la navegación y el diagnóstico deben consultar su clase original.
+func (m *maquinaDalvik) claseActividad() string {
+	if m == nil || m.actividad == nil {
+		return ""
+	}
+	if m.actividad.claseConcreta != "" {
+		return m.actividad.claseConcreta
+	}
+	return m.actividad.clase
+}
+
 // cadenaDe devuelve el texto de un receptor de cadena: un literal del dex o un objeto String que
 // devolvió un stub (`getText`, `getString`, `toString`). Es lo que comparten `length`, `charAt`,
 // `equals` e `isEmpty`.
@@ -4681,7 +4698,7 @@ func ejecutaOnCreateConEventosConRom(dxs []*dexFile, tabla *tablaRecursos, activ
 						claseCorta(destino), pantallasMaximas)
 					actividad := ""
 					if m.actividad != nil {
-						actividad = claseCorta(m.actividad.clase)
+						actividad = claseCorta(m.claseActividad())
 					}
 					m.agregaCorte(corteEjecucion{
 						Tipo: "limite_pantallas", Actividad: actividad, Destino: claseCorta(destino),
@@ -4725,7 +4742,7 @@ func ejecutaOnCreateConEventosConRom(dxs []*dexFile, tabla *tablaRecursos, activ
 					pila = pila[:len(pila)-1]
 					m = pila[len(pila)-1]
 					m.reanuda()
-					res.Pantallas = append(res.Pantallas, claseCorta(m.actividad.clase))
+					res.Pantallas = append(res.Pantallas, claseCorta(m.claseActividad()))
 					continue
 				}
 				m.avisa("finish() en la única actividad: la app se queda sin pantalla")
@@ -4740,10 +4757,10 @@ func ejecutaOnCreateConEventosConRom(dxs []*dexFile, tabla *tablaRecursos, activ
 	// recibe ese Bundle no nulo. Las actividades cubiertas no se tocan: la pila conserva su sitio y
 	// solo la recreada repite su `onCreate`.
 	recreaActual := func() error {
-		if m.actividad == nil || m.actividad.clase == "" {
+		if m.actividad == nil || m.claseActividad() == "" {
 			return fmt.Errorf("--recrear sin actividad que recrear")
 		}
-		claseRecreada := m.actividad.clase
+		claseRecreada := m.claseActividad()
 		bundle := m.despideParaRecrear()
 		nueva := nuevaMaquina(prog, tabla)
 		nueva.declaradas = m.declaradas
@@ -4901,7 +4918,7 @@ func ejecutaOnCreateConEventosConRom(dxs []*dexFile, tabla *tablaRecursos, activ
 	}
 
 	// el resultado es el de la pantalla actual, con la suma de lo que hicieron las que se visitaron
-	res.Actividad = claseCorta(m.actividad.clase)
+	res.Actividad = claseCorta(m.claseActividad())
 	res.Capturas = m.capturas
 	res.Oyentes = m.oyentesDeVista()
 	res.Marcas = m.marcasDeVista()
@@ -5110,14 +5127,14 @@ func (m *maquinaDalvik) cicloDeCon(nombre, proto string, extra []any, tipos []st
 	if m.actividad == nil {
 		return nil
 	}
-	met := m.buscaMetodo(m.actividad.clase, nombre, proto)
+	met := m.buscaMetodo(m.claseActividad(), nombre, proto)
 	if met == nil {
 		return nil
 	}
 	m.anotaCiclo(nombre)
 	args := append([]any{m.actividad}, extra...)
-	argTipos := append([]string{m.actividad.clase}, tipos...)
-	if _, err := m.ejecutaCuerpo(m.actividad.clase, met, args, argTipos); err != nil {
+	argTipos := append([]string{m.claseActividad()}, tipos...)
+	if _, err := m.ejecutaCuerpo(m.claseActividad(), met, args, argTipos); err != nil {
 		return err
 	}
 	return nil
@@ -5126,7 +5143,7 @@ func (m *maquinaDalvik) cicloDeCon(nombre, proto string, extra []any, tipos []st
 func (m *maquinaDalvik) anotaCiclo(nombre string) {
 	clase := ""
 	if m.actividad != nil {
-		clase = claseCorta(m.actividad.clase) + "."
+		clase = claseCorta(m.claseActividad()) + "."
 	}
 	m.ciclo = append(m.ciclo, clase+nombre)
 	if m.registro != nil {
@@ -5140,10 +5157,10 @@ func (m *maquinaDalvik) pausa() {
 		return
 	}
 	if err := m.cicloDe("onPause", "()V"); err != nil {
-		m.avisa("onPause de %s falló: %v", claseCorta(m.actividad.clase), err)
+		m.avisa("onPause de %s falló: %v", claseCorta(m.claseActividad()), err)
 	}
 	if err := m.cicloDe("onStop", "()V"); err != nil {
-		m.avisa("onStop de %s falló: %v", claseCorta(m.actividad.clase), err)
+		m.avisa("onStop de %s falló: %v", claseCorta(m.claseActividad()), err)
 	}
 	m.arrancada = false
 }
@@ -5155,13 +5172,13 @@ func (m *maquinaDalvik) reanuda() {
 		return
 	}
 	if err := m.cicloDe("onRestart", "()V"); err != nil {
-		m.avisa("onRestart de %s falló: %v", claseCorta(m.actividad.clase), err)
+		m.avisa("onRestart de %s falló: %v", claseCorta(m.claseActividad()), err)
 	}
 	if err := m.cicloDe("onStart", "()V"); err != nil {
-		m.avisa("onStart de %s falló: %v", claseCorta(m.actividad.clase), err)
+		m.avisa("onStart de %s falló: %v", claseCorta(m.claseActividad()), err)
 	}
 	if err := m.cicloDe("onResume", "()V"); err != nil {
-		m.avisa("onResume de %s falló: %v", claseCorta(m.actividad.clase), err)
+		m.avisa("onResume de %s falló: %v", claseCorta(m.claseActividad()), err)
 	}
 	m.arrancada = true
 }
@@ -5173,15 +5190,15 @@ func (m *maquinaDalvik) cierra() {
 	}
 	if m.arrancada {
 		if err := m.cicloDe("onPause", "()V"); err != nil {
-			m.avisa("onPause de %s falló: %v", claseCorta(m.actividad.clase), err)
+			m.avisa("onPause de %s falló: %v", claseCorta(m.claseActividad()), err)
 		}
 		if err := m.cicloDe("onStop", "()V"); err != nil {
-			m.avisa("onStop de %s falló: %v", claseCorta(m.actividad.clase), err)
+			m.avisa("onStop de %s falló: %v", claseCorta(m.claseActividad()), err)
 		}
 		m.arrancada = false
 	}
 	if err := m.cicloDe("onDestroy", "()V"); err != nil {
-		m.avisa("onDestroy de %s falló: %v", claseCorta(m.actividad.clase), err)
+		m.avisa("onDestroy de %s falló: %v", claseCorta(m.claseActividad()), err)
 	}
 }
 
@@ -5194,18 +5211,18 @@ func (m *maquinaDalvik) despideParaRecrear() *objetoDalvik {
 	}
 	if m.arrancada {
 		if err := m.cicloDe("onPause", "()V"); err != nil {
-			m.avisa("onPause de %s falló: %v", claseCorta(m.actividad.clase), err)
+			m.avisa("onPause de %s falló: %v", claseCorta(m.claseActividad()), err)
 		}
 	}
 	bundle := m.guardaEstado()
 	if m.arrancada {
 		if err := m.cicloDe("onStop", "()V"); err != nil {
-			m.avisa("onStop de %s falló: %v", claseCorta(m.actividad.clase), err)
+			m.avisa("onStop de %s falló: %v", claseCorta(m.claseActividad()), err)
 		}
 		m.arrancada = false
 	}
 	if err := m.cicloDe("onDestroy", "()V"); err != nil {
-		m.avisa("onDestroy de %s falló: %v", claseCorta(m.actividad.clase), err)
+		m.avisa("onDestroy de %s falló: %v", claseCorta(m.claseActividad()), err)
 	}
 	return bundle
 }
@@ -5217,11 +5234,11 @@ func (m *maquinaDalvik) guardaEstado() *objetoDalvik {
 	bundle := &objetoDalvik{clase: "Landroid/os/Bundle;", campos: map[string]any{},
 		bundle: map[string]any{}}
 	if m.actividad != nil {
-		if met := m.buscaMetodo(m.actividad.clase, "onSaveInstanceState", "(Landroid/os/Bundle;)V"); met != nil {
+		if met := m.buscaMetodo(m.claseActividad(), "onSaveInstanceState", "(Landroid/os/Bundle;)V"); met != nil {
 			m.anotaCiclo("onSaveInstanceState")
-			if _, err := m.ejecutaCuerpo(m.actividad.clase, met, []any{m.actividad, bundle},
-				[]string{m.actividad.clase, "Landroid/os/Bundle;"}); err != nil {
-				m.avisa("onSaveInstanceState de %s falló: %v", claseCorta(m.actividad.clase), err)
+			if _, err := m.ejecutaCuerpo(m.claseActividad(), met, []any{m.actividad, bundle},
+				[]string{m.claseActividad(), "Landroid/os/Bundle;"}); err != nil {
+				m.avisa("onSaveInstanceState de %s falló: %v", claseCorta(m.claseActividad()), err)
 			}
 		}
 	}
@@ -6191,10 +6208,10 @@ func (m *maquinaDalvik) itemDeMenu(vals []any) (*objetoDalvik, error) {
 // desbordamiento: llama a `onCreateOptionsMenu` con un menú nuevo y, si existe, a
 // `onPrepareOptionsMenu`. El menú queda en la máquina y `--menu-item` entrega sus ítems.
 func (m *maquinaDalvik) abreMenuDeOpciones() error {
-	if m.actividad == nil || m.actividad.clase == "" {
+	if m.actividad == nil || m.claseActividad() == "" {
 		return fmt.Errorf("--menu sin actividad sobre la que abrir el menú")
 	}
-	clase := m.actividad.clase
+	clase := m.claseActividad()
 	crea := m.buscaMetodo(clase, "onCreateOptionsMenu", protoOpcionesMenu)
 	if crea == nil {
 		return fmt.Errorf("%s no tiene onCreateOptionsMenu(Menu): no hay menú de opciones que abrir",
@@ -6279,12 +6296,12 @@ func (m *maquinaDalvik) pulsaItemDeMenu(pedido string) error {
 	}
 	// 2) `onOptionsItemSelected`, si el ítem no lo consumió
 	if !consumido {
-		if met := m.buscaMetodo(m.actividad.clase, "onOptionsItemSelected", protoItemDeMenu); met != nil {
-			res, err := m.ejecutaCuerpo(m.actividad.clase, met, []any{m.actividad, item},
-				[]string{m.actividad.clase, "Landroid/view/MenuItem;"})
+		if met := m.buscaMetodo(m.claseActividad(), "onOptionsItemSelected", protoItemDeMenu); met != nil {
+			res, err := m.ejecutaCuerpo(m.claseActividad(), met, []any{m.actividad, item},
+				[]string{m.claseActividad(), "Landroid/view/MenuItem;"})
 			if err != nil {
 				return fmt.Errorf("onOptionsItemSelected de %s falló: %w",
-					claseCorta(m.actividad.clase), err)
+					claseCorta(m.claseActividad()), err)
 			}
 			consumido = boolDe(res)
 		}
@@ -6323,9 +6340,9 @@ func (m *maquinaDalvik) registraOnClickDeclarativo(id uint32, nombre string) str
 	if m.actividad == nil {
 		return fmt.Sprintf("android:onClick=%q no tiene actividad donde buscar el método", nombre)
 	}
-	if m.buscaMetodo(m.actividad.clase, nombre, "(Landroid/view/View;)V") == nil {
+	if m.buscaMetodo(m.claseActividad(), nombre, "(Landroid/view/View;)V") == nil {
 		return fmt.Sprintf("android:onClick=%q y %s no tiene %s(View)", nombre,
-			claseCorta(m.actividad.clase), nombre)
+			claseCorta(m.claseActividad()), nombre)
 	}
 	// precedencia de Android: el inflado enlaza el `android:onClick` y el `setOnClickListener` que
 	// corre después en `onCreate` lo sustituye. Este enlace se hace con la actividad ya creada, así
@@ -6921,7 +6938,7 @@ func (m *maquinaDalvik) ejecutaCuerpo(clase string, met *metodoDalvik, args []an
 					pasosMaximos)
 				actividad := ""
 				if m.actividad != nil {
-					actividad = claseCorta(m.actividad.clase)
+					actividad = claseCorta(m.claseActividad())
 				}
 				m.agregaCorte(corteEjecucion{
 					Tipo: "limite_pasos", Actividad: actividad,
@@ -9220,6 +9237,14 @@ func (m *maquinaDalvik) invoca(op byte, d *dexFile, idx uint32, palabras []int, 
 		m.substringRoto(d)
 	if !fuerzaStub {
 		if esEstatico {
+			// Dalvik inicializa la clase declaradora antes de entrar a cualquier método estático.
+			// En particular, la llamada real a Glide desde el AAB Watch debe ejecutar el
+			// WebpBitmapFactory.<clinit> del propio DEX, que solicita libglide-webp.
+			if clase := m.prog.clases[ref.owner]; clase != nil {
+				if err := m.inicializaParaAccesoEstatico(clase); err != nil {
+					return nil, err
+				}
+			}
 			if met := m.buscaMetodo(ref.owner, ref.name, proto); met != nil {
 				return en(ref.owner, met, vals, tipos)
 			}
@@ -15790,6 +15815,25 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 				nombreClase)
 			return nil, true, nuevaExcepcion("Ljava/lang/ClassNotFoundException;", "%s", nombreClase)
 		}
+	case "loadClass":
+		// `Class.getClassLoader().loadClass(name)` is used by the real
+		// `LocalLifecycleOwnerKt.<clinit>` in the Compose Navigation fixture to bridge two
+		// versions of `LocalLifecycleOwner`. Resolve only names already present in the APK DEX;
+		// unknown names retain ClassLoader's checked failure instead of becoming a null Class.
+		if obj != nil && es("Ljava/lang/ClassLoader;") &&
+			((len(vals) == 1 && proto == "(Ljava/lang/String;)Ljava/lang/Class;") ||
+				(len(vals) == 2 && proto == "(Ljava/lang/String;Z)Ljava/lang/Class;")) {
+			nombreClase := textoDe(vals[0])
+			descriptor := descriptorDeNombreBinario(nombreClase)
+			if descriptor != "" && m.tipoEnDex(descriptor) {
+				return &objetoDalvik{clase: "Ljava/lang/Class;", campos: map[string]any{
+					"Ljava/lang/Class;.$tipo": descriptor,
+				}}, true, nil
+			}
+			m.avisa("ClassLoader.loadClass(%s): el nombre no está en la tabla de tipos del dex; se lanza ClassNotFoundException",
+				nombreClase)
+			return nil, true, nuevaExcepcion("Ljava/lang/ClassNotFoundException;", "%s", nombreClase)
+		}
 	case "getClassLoader":
 		if len(vals) == 0 && obj != nil && es("Ljava/lang/Class;") && claseDeLiteral(obj) != "" {
 			return m.classLoaderSintetico(), true, nil
@@ -15930,9 +15974,53 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			}
 		}
 	case "getMethod", "getDeclaredMethod":
-		// el resto de la reflexión sigue FUERA del subconjunto: `getDeclaredConstructor`,
-		// `isAccessible`/`setAccessible` y los `Field`/`Method` de ActivityRecreator tampoco
-		// se stubbean. Fabricar el adaptador inexistente sería un falso avance.
+		// AndroidX Lifecycle Compose busca esta API con reflexión para compatibilidad entre
+		// versiones del artefacto. Se resuelve el método público real dentro del DEX y se entrega
+		// un handle que luego puede leer anotaciones runtime e invocar su cuerpo. Esto no enumera
+		// miembros externos ni abre reflexión arbitraria sobre clases del framework.
+		if len(vals) == 2 && obj != nil && es("Ljava/lang/Class;") &&
+			proto == "(Ljava/lang/String;[Ljava/lang/Class;)Ljava/lang/reflect/Method;" {
+			descriptor := claseDeLiteral(obj)
+			nombreMetodo := textoDe(vals[0])
+			parametros, ok := vals[1].(*arregloDalvik)
+			if descriptor != "" && ok && parametros != nil {
+				tipos := make([]string, len(parametros.datos))
+				validos := true
+				for i, parametro := range parametros.datos {
+					tipo, ok := parametro.(*objetoDalvik)
+					if !ok || tipo == nil || tipo.clase != "Ljava/lang/Class;" {
+						validos = false
+						break
+					}
+					tipos[i] = claseDeLiteral(tipo)
+				}
+				prefijo := "(" + strings.Join(tipos, "") + ")"
+				if validos {
+					for _, candidato := range m.jerarquiaDelDex(descriptor) {
+						clase := m.prog.clases[candidato]
+						if clase == nil {
+							continue
+						}
+						for _, metodo := range clase.metodos {
+							if metodo == nil || metodo.nombre != nombreMetodo ||
+								!strings.HasPrefix(metodo.proto, prefijo) ||
+								(metodo.acceso&0x0001 == 0 && nombre == "getMethod") {
+								continue
+							}
+							return &objetoDalvik{clase: "Ljava/lang/reflect/Method;", campos: map[string]any{
+								"reflection.method.owner":  candidato,
+								"reflection.method.name":   metodo.nombre,
+								"reflection.method.proto":  metodo.proto,
+								"reflection.method.params": tipos,
+								"reflection.method.static": metodo.acceso&0x0008 != 0,
+							}}, true, nil
+						}
+					}
+				}
+				return nil, true, nuevaExcepcion("Ljava/lang/NoSuchMethodException;", "%s.%s%s",
+					claseCorta(descriptor), nombreMetodo, prefijo)
+			}
+		}
 		if esReflexion(candidatos) {
 			return m.rechaza(candidatos, nombre, proto,
 				"la reflexión no está en el subconjunto", "")
@@ -16459,6 +16547,15 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 				"Class.getMethods(Throwable): se expone addSuppressed(Throwable), usado por la inicialización de Kotlin; no se enumera la reflexión general")
 			return &arregloDalvik{tipo: "[Ljava/lang/reflect/Method;", datos: []any{metodo}}, true, nil
 		}
+	case "getAnnotations":
+		if len(vals) == 0 && obj != nil && es("Ljava/lang/reflect/Method;") &&
+			obj.campos["reflection.method.owner"] == "Landroidx/compose/ui/platform/AndroidCompositionLocals_androidKt;" &&
+			obj.campos["reflection.method.name"] == "getLocalLifecycleOwner" &&
+			obj.campos["reflection.method.proto"] == "()Landroidx/compose/runtime/ProvidableCompositionLocal;" {
+			// Ese método del DEX real solo tiene una anotación Signature de visibilidad SYSTEM, que
+			// Method.getAnnotations no publica; no tiene anotaciones de retención RUNTIME.
+			return &arregloDalvik{tipo: "[Ljava/lang/annotation/Annotation;", datos: []any{}}, true, nil
+		}
 	case "getParameterTypes":
 		if len(vals) == 0 && obj != nil && es("Ljava/lang/reflect/Method;") &&
 			proto == "()[Ljava/lang/Class;" && obj.campos["reflection.method.name"] == "addSuppressed" {
@@ -16469,6 +16566,32 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			}}, true, nil
 		}
 	case "invoke":
+		if len(vals) == 2 && obj != nil && es("Ljava/lang/reflect/Method;") &&
+			proto == "(Ljava/lang/Object;[Ljava/lang/Object;)Ljava/lang/Object;" &&
+			obj.campos["reflection.method.owner"] == "Landroidx/compose/ui/platform/AndroidCompositionLocals_androidKt;" &&
+			obj.campos["reflection.method.name"] == "getLocalLifecycleOwner" &&
+			obj.campos["reflection.method.proto"] == "()Landroidx/compose/runtime/ProvidableCompositionLocal;" {
+			argumentos, ok := vals[1].(*arregloDalvik)
+			if vals[0] != nil || !ok || argumentos == nil || len(argumentos.datos) != 0 {
+				return nil, true, nuevaExcepcion("Ljava/lang/IllegalArgumentException;", "wrong number or receiver for static invocation")
+			}
+			clase := "Landroidx/compose/ui/platform/AndroidCompositionLocals_androidKt;"
+			definicion := m.prog.clases[clase]
+			if definicion == nil {
+				return nil, true, nuevaExcepcion("Ljava/lang/ClassNotFoundException;", "%s", claseCorta(clase))
+			}
+			if err := m.inicializaParaAccesoEstatico(definicion); err != nil {
+				return nil, true, err
+			}
+			metodo := m.buscaMetodo(clase, "getLocalLifecycleOwner",
+				"()Landroidx/compose/runtime/ProvidableCompositionLocal;")
+			if metodo == nil || metodo.item == nil || metodo.acceso&0x0008 == 0 {
+				return nil, true, nuevaExcepcion("Ljava/lang/NoSuchMethodException;", "%s.getLocalLifecycleOwner",
+					claseCorta(clase))
+			}
+			resultado, err := m.ejecutaCuerpo(clase, metodo, nil, nil)
+			return resultado, true, err
+		}
 		if len(vals) == 2 && obj != nil && es("Ljava/lang/reflect/Method;") &&
 			proto == "(Ljava/lang/Object;[Ljava/lang/Object;)Ljava/lang/Object;" &&
 			obj.campos["reflection.method.owner"] == "Ljava/lang/Throwable;" &&
