@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"fmt"
+	"io"
 	"math"
 	"os"
 	"path/filepath"
@@ -2851,6 +2852,111 @@ func TestPreviewDispatchesACCNativeIntoGoARM64Guest(t *testing.T) {
 			t.Fatalf("output[%d]=%v, want %g; output=%v", i, output.datos[i], expected, output.datos[:len(want)])
 		}
 	}
+}
+
+// TestTermuxRealAPKLoadsItsNativeLibraryThroughDex exercises the real JNI class initializer and
+// native method dispatch from Termux's shipped DEX against its shipped ARM64 library. The process
+// creation exports remain outside this test: they require the virtual process backend.
+func TestTermuxRealAPKLoadsItsNativeLibraryThroughDex(t *testing.T) {
+	path := os.Getenv("APKC_TERMUX_APK_FIXTURE")
+	if path == "" {
+		t.Skip("set APKC_TERMUX_APK_FIXTURE to the official Termux 0.118.3 ARM64 APK")
+	}
+	archive, err := zip.OpenReader(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer archive.Close()
+	var dexBytes []byte
+	for _, entry := range archive.File {
+		if entry.Name != "classes14.dex" {
+			continue
+		}
+		file, openErr := entry.Open()
+		if openErr != nil {
+			t.Fatal(openErr)
+		}
+		dexBytes, err = io.ReadAll(file)
+		closeErr := file.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if closeErr != nil {
+			t.Fatal(closeErr)
+		}
+		break
+	}
+	if len(dexBytes) == 0 {
+		t.Fatal("official Termux APK has no classes14.dex containing com.termux.terminal.JNI")
+	}
+	dex, err := readDex(dexBytes)
+	if err != nil {
+		t.Fatalf("read Termux JNI DEX: %v", err)
+	}
+	program, err := cargaPrograma(dex)
+	if err != nil {
+		t.Fatalf("load Termux JNI DEX: %v", err)
+	}
+	program.nativeLibrary = cargadorNativoARM64DeAPK(&archive.Reader)
+	machine := nuevaMaquina(program, nil)
+	const owner = "Lcom/termux/terminal/JNI;"
+	class := program.clases[owner]
+	if class == nil {
+		t.Fatal("Termux JNI class missing from classes14.dex")
+	}
+	if err := machine.inicializaClaseConError(class); err != nil {
+		t.Fatalf("Termux JNI.<clinit> System.loadLibrary failed: %v; notices=%v", err, machine.avisos)
+	}
+	if len(machine.intentosNativos) != 1 || machine.intentosNativos[0].Estado != "cargada" ||
+		program.nativeGuest == nil {
+		t.Fatalf("Termux class initializer did not load libtermux.so into the Go guest: attempts=%+v", machine.intentosNativos)
+	}
+	setWindow := class.metodos["setPtyWindowSize(IIIII)V"]
+	if setWindow == nil || setWindow.acceso&0x0100 == 0 {
+		t.Fatal("Termux JNI DEX has no native setPtyWindowSize(IIIII)V")
+	}
+	ptyFD, err := program.nativeGuest.OpenVirtualPTY()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := machine.ejecutaCuerpo(owner, setWindow,
+		[]any{int32(ptyFD), int32(37), int32(113), int32(8), int32(16)},
+		[]string{"I", "I", "I", "I", "I"}); err != nil {
+		t.Fatalf("Termux DEX native dispatch to setPtyWindowSize failed: %v", err)
+	}
+	rows, columns, xPixels, yPixels, ok := program.nativeGuest.VirtualPTYWindowSize(ptyFD)
+	if !ok || rows != 37 || columns != 113 || xPixels != 904 || yPixels != 592 {
+		t.Fatalf("real Termux JNI stored winsize %dx%d (%dx%d px), want 113x37 (904x592)",
+			columns, rows, xPixels, yPixels)
+	}
+	childPID, err := program.nativeGuest.RegisterVirtualChild(37)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitFor := class.metodos["waitFor(I)I"]
+	if waitFor == nil || waitFor.acceso&0x0100 == 0 {
+		t.Fatal("Termux JNI DEX has no native waitFor(I)I")
+	}
+	waitResult, err := machine.ejecutaCuerpo(owner, waitFor, []any{int32(childPID)}, []string{"I"})
+	if err != nil || waitResult != int32(37) {
+		t.Fatalf("Termux DEX native waitFor(%d)=%v, want exit code 37; err=%v", childPID, waitResult, err)
+	}
+	closeFD, err := program.nativeGuest.OpenVirtualFileDescriptor("test-close")
+	if err != nil {
+		t.Fatal(err)
+	}
+	closeMethod := class.metodos["close(I)V"]
+	if closeMethod == nil || closeMethod.acceso&0x0100 == 0 {
+		t.Fatal("Termux JNI DEX has no native close(I)V")
+	}
+	if _, err := machine.ejecutaCuerpo(owner, closeMethod, []any{int32(closeFD)}, []string{"I"}); err != nil {
+		t.Fatalf("Termux DEX native dispatch to close failed: %v", err)
+	}
+	if program.nativeGuest.VirtualFileDescriptorOpen(closeFD) {
+		t.Fatalf("Termux DEX native close left guest fd %d open", closeFD)
+	}
+	t.Logf("Termux 0.118.3 APK DEX classes14.dex initialized JNI.<clinit>, loaded libtermux.so through System.loadLibrary, dispatched setPtyWindowSize to %dx%d (%dx%d px), waitFor returned exit code %d and close closed fd %d through DEX native methods",
+		columns, rows, xPixels, yPixels, waitResult, closeFD)
 }
 
 func TestDexLoadLibraryYDespachaMetodoNativoDeAPK(t *testing.T) {
