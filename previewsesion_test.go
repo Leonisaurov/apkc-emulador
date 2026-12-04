@@ -6,6 +6,7 @@ package main
 import (
 	"archive/zip"
 	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -69,6 +70,46 @@ func entrega(t *testing.T, s *sesionPreview, id string, argv []string) (string, 
 		t.Fatalf("la orden %s no publicó una línea JSON", id)
 	}
 	return linea, codigo
+}
+
+func TestExtraeOrdenesEscribirPTYPreservesBinaryInput(t *testing.T) {
+	want := []byte{'p', 'w', 'd', '\r', '\n', 0x7f, 0}
+	encoded := base64.StdEncoding.EncodeToString(want)
+	argv, events, err := extraeOrdenesEscribirPTY([]string{
+		"--pulsar", "id/new_session_button", "--pty-escribir", "64:1000:" + encoded,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(argv) != 2 || argv[0] != "--pulsar" || argv[1] != "id/new_session_button" {
+		t.Fatalf("remaining preview argv=%v, want the unrelated click", argv)
+	}
+	if len(events) != 1 || events[0].Tipo != ordenEscribirPTYTipo || events[0].PTYFD != 64 || events[0].PTYPID != 1000 ||
+		!bytes.Equal(events[0].PTYBytes, want) {
+		t.Fatalf("decoded PTY events=%+v, want fd 64 pid 1000 and bytes %v", events, want)
+	}
+}
+
+func TestExtraeOrdenesEscribirPTYRejectsMalformedDescriptorsAndBase64(t *testing.T) {
+	for _, payload := range []string{"missing-separator", "x:1:YQ==", "64:-1:YQ==", "64:1:%%%", "64:1"} {
+		t.Run(payload, func(t *testing.T) {
+			if _, _, err := extraeOrdenesEscribirPTY([]string{"--pty-escribir", payload}); err == nil {
+				t.Fatalf("accepted malformed PTY payload %q", payload)
+			}
+		})
+	}
+}
+
+func TestTextoTerminalPreservesInvalidUTF8AsBase64(t *testing.T) {
+	input := []byte{'o', 'k', 0xff, 0}
+	text, encoded := textoTerminal(input)
+	if text != "" || encoded != base64.StdEncoding.EncodeToString(input) {
+		t.Fatalf("binary PTY output became text=%q base64=%q", text, encoded)
+	}
+	text, encoded = textoTerminal([]byte("Termux\r\n"))
+	if text != "Termux\r\n" || encoded != "" {
+		t.Fatalf("UTF-8 PTY output=%q base64=%q", text, encoded)
+	}
 }
 
 // totalDe lee el último texto del TextView del contador del modelo que publicó la orden.

@@ -6,6 +6,7 @@ import (
 	"debug/elf"
 	"encoding/base64"
 	"encoding/binary"
+	"encoding/json"
 	"fmt"
 	"io"
 	"math"
@@ -2963,28 +2964,50 @@ func TestTermuxRealAPKLoadsItsNativeLibraryThroughDex(t *testing.T) {
 	if !program.nativeGuest.VirtualChildRunning(int(childPID)) {
 		t.Fatalf("Termux interactive process %d exited before receiving PTY input", childPID)
 	}
-	output, err := program.nativeGuest.ReadVirtualPTYOutput(masterFD, 64)
-	if err != nil {
-		t.Fatalf("drain Termux interactive shell prompt: %v", err)
+	previewSession := &sesionPreview{m: machine, res: &resultadoEjecucion{}}
+	previewSession.actualizaTerminales()
+	if len(previewSession.res.Terminales) != 1 || previewSession.res.Terminales[0].FD != masterFD ||
+		previewSession.res.Terminales[0].PID != int(childPID) || previewSession.res.Terminales[0].Output != "$ " ||
+		!previewSession.res.Terminales[0].Connected {
+		t.Fatalf("preview session did not publish the live Termux PTY: %+v", previewSession.res.Terminales)
 	}
-	if string(output) != "$ " {
-		t.Fatalf("Termux virtual shell prompt=%q, want %q", output, "$ ")
+	enviarPTY := func(input []byte) terminalVista {
+		t.Helper()
+		argv := []string{"--pty-escribir", fmt.Sprintf("%d:%d:%s", masterFD, childPID, base64.StdEncoding.EncodeToString(input))}
+		_, events, parseErr := extraeOrdenesEscribirPTY(argv)
+		if parseErr != nil || len(events) != 1 {
+			t.Fatalf("parse Termux PTY input: events=%+v err=%v", events, parseErr)
+		}
+		if applyErr := previewSession.aplicaEvento(events[0]); applyErr != nil {
+			t.Fatalf("apply Termux PTY input: %v", applyErr)
+		}
+		previewSession.actualizaTerminales()
+		if len(previewSession.res.Terminales) != 1 {
+			t.Fatalf("preview session lost Termux terminal: %+v", previewSession.res.Terminales)
+		}
+		return previewSession.res.Terminales[0]
 	}
 	input := []byte("printf Termux\r")
-	if accepted, writeErr := program.nativeGuest.WriteVirtualPTYInput(masterFD, input); writeErr != nil || accepted != len(input) {
-		t.Fatalf("Termux virtual PTY accepted %d/%d input bytes; err=%v", accepted, len(input), writeErr)
+	terminal := enviarPTY(input)
+	if terminal.Output != "$ printf Termux\r\nTermux$ " || !terminal.Running {
+		t.Fatalf("Termux command through preview session produced %+v", terminal)
 	}
-	output, err = program.nativeGuest.ReadVirtualPTYOutput(masterFD, 64)
-	if err != nil || string(output) != "printf Termux\r\nTermux$ " {
-		t.Fatalf("Termux interactive command PTY output=%q, want command echo and Termux prompt; err=%v", output, err)
+	serialized, err := json.Marshal(previewSession.res)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var published struct {
+		Terminales []terminalVista `json:"terminales"`
+	}
+	if err := json.Unmarshal(serialized, &published); err != nil || len(published.Terminales) != 1 ||
+		published.Terminales[0].Output != terminal.Output || published.Terminales[0].OutputBase64 != "" ||
+		published.Terminales[0].FD != masterFD || !published.Terminales[0].Connected {
+		t.Fatalf("preview session JSON does not carry its PTY: %s; err=%v", serialized, err)
 	}
 	exitInput := []byte("exit 7\r")
-	if accepted, writeErr := program.nativeGuest.WriteVirtualPTYInput(masterFD, exitInput); writeErr != nil || accepted != len(exitInput) {
-		t.Fatalf("Termux virtual PTY accepted %d/%d exit bytes; err=%v", accepted, len(exitInput), writeErr)
-	}
-	output, err = program.nativeGuest.ReadVirtualPTYOutput(masterFD, 64)
-	if err != nil || string(output) != "exit 7\r\n" {
-		t.Fatalf("Termux shell exit PTY output=%q, want exit echo; err=%v", output, err)
+	terminal = enviarPTY(exitInput)
+	if terminal.Output != "$ printf Termux\r\nTermux$ exit 7\r\n" || terminal.Running {
+		t.Fatalf("Termux exit through preview session produced %+v", terminal)
 	}
 	waitFor := class.metodos["waitFor(I)I"]
 	if waitFor == nil || waitFor.acceso&0x0100 == 0 {
@@ -3004,7 +3027,16 @@ func TestTermuxRealAPKLoadsItsNativeLibraryThroughDex(t *testing.T) {
 	if program.nativeGuest.VirtualFileDescriptorOpen(masterFD) {
 		t.Fatalf("Termux DEX native close left guest fd %d open", masterFD)
 	}
-	t.Logf("Termux 0.118.3 APK DEX classes14.dex created interactive /system/bin/sh: pid=%d fd=%d; PTY input ran 'printf Termux' and 'exit 7'; setPtyWindowSize=%dx%d (%dx%d px), waitFor returned %d and close released the PTY through real DEX native methods",
+	previewSession.actualizaTerminales()
+	if len(previewSession.res.Terminales) != 1 || previewSession.res.Terminales[0].Connected ||
+		previewSession.res.Terminales[0].Running || previewSession.res.Terminales[0].Output != terminal.Output {
+		t.Fatalf("preview session did not preserve the closed Termux terminal transcript: %+v", previewSession.res.Terminales)
+	}
+	staleInput := eventoUsuario{Tipo: ordenEscribirPTYTipo, PTYFD: masterFD, PTYPID: int(childPID), PTYBytes: []byte("stale\r")}
+	if err := previewSession.aplicaEvento(staleInput); err == nil {
+		t.Fatal("preview session accepted input for a closed Termux PTY")
+	}
+	t.Logf("Termux 0.118.3 APK DEX classes14.dex created interactive /system/bin/sh: pid=%d fd=%d; preview --sesion transported PTY input 'printf Termux' and 'exit 7' and serialized output; setPtyWindowSize=%dx%d (%dx%d px), waitFor returned %d and close released the PTY through real DEX native methods",
 		childPID, masterFD, columns, rows, xPixels, yPixels, waitResult)
 }
 

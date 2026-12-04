@@ -133,10 +133,13 @@ type eventoUsuario struct {
 	// instala en la sesión viva. Viajan en el evento, no en una ruta: dentro de la pestaña no hay
 	// ficheros que leer, y así el guion es el mismo con bytes de un lado y de otro. `Metodo` vacío
 	// significa la clase entera.
-	Dex    []byte
-	Clase  string
-	Metodo string
-	Proto  string
+	Dex      []byte
+	Clase    string
+	Metodo   string
+	Proto    string
+	PTYFD    int
+	PTYPID   int
+	PTYBytes []byte
 }
 
 // tareaReloj es una tarea diferida: su instante en milisegundos del reloj lógico, el orden en que se
@@ -288,6 +291,20 @@ type respuestaRedWisp struct {
 	Cuerpo    string            `json:"cuerpo"`
 }
 
+// terminalVista es una instantánea serializable de una sesión PTY Go activa o recién terminada.
+type terminalVista struct {
+	FD           int    `json:"fd"`
+	PID          int    `json:"pid"`
+	Rows         uint16 `json:"rows"`
+	Columns      uint16 `json:"columns"`
+	XPixels      uint16 `json:"xPixels"`
+	YPixels      uint16 `json:"yPixels"`
+	Running      bool   `json:"running"`
+	Connected    bool   `json:"connected"`
+	Output       string `json:"output,omitempty"`
+	OutputBase64 string `json:"outputBase64,omitempty"`
+}
+
 // resultadoEjecucion viaja dentro del modelo de la vista. `error` no tumba el comando: un layout sin
 // intérprete sigue siendo útil, y el consumidor tiene que poder distinguir «no hay clases.dex» de
 // «el onCreate falló».
@@ -314,6 +331,8 @@ type resultadoEjecucion struct {
 	Diagnosticos []diagnosticoEjecucion `json:"diagnosticos,omitempty"`
 	// IntentosNativos registra solicitudes System.load* y su resultado: cargada, ausente, rechazada o fallida.
 	IntentosNativos []intentoCargaNativa `json:"intentosNativos,omitempty"`
+	// Terminales expone las PTY invitadas de la sesión Go persistente, con salida limitada para la vista.
+	Terminales []terminalVista `json:"terminales,omitempty"`
 	// PeticionesRed son las intenciones de red que la app registró. Sin ninguna llamada de red el
 	// campo se omite, para no añadir ruido a los JSON que el banco ya compara.
 	PeticionesRed []intencionRedWisp `json:"peticiones_red,omitempty"`

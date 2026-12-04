@@ -8,11 +8,16 @@ package main
 import (
 	"archive/zip"
 	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"os"
+	"sort"
 	"strconv"
 	"strings"
+	"unicode/utf8"
+
+	"github.com/ajinasokan/apkc/nativearm64"
 )
 
 // sesionPreview es el estado que sobrevive a todas las órdenes de una instancia.
@@ -33,6 +38,8 @@ type sesionPreview struct {
 	// actividad se cierra dentro del mismo clic que hizo la llamada.
 	intentosNativos       []intentoCargaNativa
 	intentosNativosVistos map[intentoCargaNativa]bool
+	terminalOutput        map[ptySessionKey][]byte
+	terminalSnapshots     map[ptySessionKey]terminalVista
 	// base es el dex contra el que se calcula el SIGUIENTE delta. Solo se cambia cuando aplicaDelta
 	// terminó bien; en un fallo la sesión sigue interpretando el dex anterior.
 	base *dexFile
@@ -57,7 +64,73 @@ type sesionPreview struct {
 const (
 	banderaIntercambiarRecursos   = "intercambiar-recursos"
 	ordenIntercambiarRecursosTipo = "intercambiar-recursos"
+	banderaEscribirPTY            = "pty-escribir"
+	ordenEscribirPTYTipo          = "pty-escribir"
+	maxTerminalesPublicadas       = 16
 )
+
+type ptySessionKey struct {
+	fd  int
+	pid int
+}
+
+func textoTerminal(output []byte) (string, string) {
+	if utf8.Valid(output) {
+		return string(output), ""
+	}
+	return "", base64.StdEncoding.EncodeToString(output)
+}
+
+// extraeOrdenesEscribirPTY separa bytes de terminal del parser de banderas de preview.
+// El payload usa FD:PID:base64 para conservar bytes arbitrarios y rechazar descriptores obsoletos.
+func extraeOrdenesEscribirPTY(argv []string) ([]string, []eventoUsuario, error) {
+	limpio := make([]string, 0, len(argv))
+	var eventos []eventoUsuario
+	for index := 0; index < len(argv); index++ {
+		argumento := argv[index]
+		valor, conIgual := strings.CutPrefix(argumento, "--"+banderaEscribirPTY+"=")
+		if !conIgual && argumento == "--"+banderaEscribirPTY {
+			if index+1 >= len(argv) {
+				return nil, nil, fmt.Errorf("--%s necesita FD:PID:base64", banderaEscribirPTY)
+			}
+			index++
+			valor = argv[index]
+			conIgual = true
+		}
+		if !conIgual {
+			limpio = append(limpio, argumento)
+			continue
+		}
+		fdTexto, resto, ok := strings.Cut(valor, ":")
+		if !ok || fdTexto == "" {
+			return nil, nil, fmt.Errorf("--%s necesita FD:PID:base64", banderaEscribirPTY)
+		}
+		fd, err := strconv.Atoi(fdTexto)
+		if err != nil || fd < 0 {
+			return nil, nil, fmt.Errorf("--%s tiene un descriptor inválido %q", banderaEscribirPTY, fdTexto)
+		}
+		pidTexto, encoded, ok := strings.Cut(resto, ":")
+		if !ok || pidTexto == "" {
+			return nil, nil, fmt.Errorf("--%s necesita FD:PID:base64", banderaEscribirPTY)
+		}
+		pid, err := strconv.Atoi(pidTexto)
+		if err != nil || pid <= 0 {
+			return nil, nil, fmt.Errorf("--%s tiene un PID inválido %q", banderaEscribirPTY, pidTexto)
+		}
+		if len(encoded) > base64.StdEncoding.EncodedLen(nativearm64.VirtualPTYBufferLimit) {
+			return nil, nil, fmt.Errorf("--%s supera el límite de %d bytes", banderaEscribirPTY, nativearm64.VirtualPTYBufferLimit)
+		}
+		input, err := base64.StdEncoding.DecodeString(encoded)
+		if err != nil {
+			return nil, nil, fmt.Errorf("--%s contiene base64 inválido: %w", banderaEscribirPTY, err)
+		}
+		if len(input) > nativearm64.VirtualPTYBufferLimit {
+			return nil, nil, fmt.Errorf("--%s supera el límite de %d bytes", banderaEscribirPTY, nativearm64.VirtualPTYBufferLimit)
+		}
+		eventos = append(eventos, eventoUsuario{Tipo: ordenEscribirPTYTipo, PTYFD: fd, PTYPID: pid, PTYBytes: input})
+	}
+	return limpio, eventos, nil
+}
 
 // extraeIntercambiarRecursos saca del argv de la orden `--intercambiar-recursos <ruta.apk>` (o su
 // forma `--intercambiar-recursos=<ruta.apk>`), lee el apk y devuelve el argv sin esa bandera. Se hace
@@ -287,6 +360,30 @@ func (s *sesionPreview) estabilizaSesion() {
 // aplicaEvento entrega UNA orden a la máquina viva. El intercambio pasa siempre por deltaDeDexes
 // y aplicaDelta; el dex base solo se sustituye después de un éxito.
 func (s *sesionPreview) aplicaEvento(ev eventoUsuario) error {
+	if ev.Tipo == ordenEscribirPTYTipo {
+		if s.m == nil || s.m.prog == nil || s.m.prog.nativeGuest == nil {
+			return fmt.Errorf("la sesión no tiene un guest nativo activo")
+		}
+		guest := s.m.prog.nativeGuest
+		pertenece := false
+		for _, terminal := range guest.VirtualPTYSessions() {
+			if terminal.FD == ev.PTYFD && terminal.PID == ev.PTYPID {
+				pertenece = true
+				break
+			}
+		}
+		if !pertenece {
+			return fmt.Errorf("la PTY %d ya no pertenece al proceso %d", ev.PTYFD, ev.PTYPID)
+		}
+		accepted, err := guest.WriteVirtualPTYInput(ev.PTYFD, ev.PTYBytes)
+		if err != nil {
+			return err
+		}
+		if accepted != len(ev.PTYBytes) {
+			return fmt.Errorf("la PTY aceptó %d de %d bytes", accepted, len(ev.PTYBytes))
+		}
+		return nil
+	}
 	if ev.Tipo == ordenIntercambiarRecursosTipo {
 		// Validar antes de mutar: un zip válido sin el layout de esta actividad también es un apk
 		// irrepresentable, y basta con mirar el zip para no verlo. Se construye el modelo contra
@@ -418,6 +515,7 @@ func (s *sesionPreview) actualizaRes() {
 	res.Cortes = append(res.Cortes[:0], m.cortes...)
 	res.Diagnosticos = append(res.Diagnosticos[:0], m.diagnosticos...)
 	res.IntentosNativos = append(res.IntentosNativos[:0], s.intentosNativos...)
+	s.actualizaTerminales()
 	res.Reloj = m.ahora()
 	if m.registro != nil {
 		res.Ciclo = append([]string(nil), *m.registro...)
@@ -430,6 +528,83 @@ func (s *sesionPreview) actualizaRes() {
 		res.Bundle = m.estadoGuardado
 	}
 	res.maquina = m
+}
+
+func (s *sesionPreview) actualizaTerminales() {
+	if s == nil || s.res == nil || s.m == nil || s.m.prog == nil || s.m.prog.nativeGuest == nil {
+		return
+	}
+	guest := s.m.prog.nativeGuest
+	if s.terminalOutput == nil {
+		s.terminalOutput = make(map[ptySessionKey][]byte)
+	}
+	if s.terminalSnapshots == nil {
+		s.terminalSnapshots = make(map[ptySessionKey]terminalVista)
+	}
+	terminales := guest.VirtualPTYSessions()
+	conectadas := make(map[ptySessionKey]bool, len(terminales))
+	for _, terminal := range terminales {
+		key := ptySessionKey{fd: terminal.FD, pid: terminal.PID}
+		conectadas[key] = true
+		chunk, err := guest.ReadVirtualPTYOutput(terminal.FD, nativearm64.VirtualPTYBufferLimit)
+		if err == nil && len(chunk) != 0 {
+			output := append(s.terminalOutput[key], chunk...)
+			if len(output) > nativearm64.VirtualPTYBufferLimit {
+				output = append([]byte(nil), output[len(output)-nativearm64.VirtualPTYBufferLimit:]...)
+			}
+			s.terminalOutput[key] = output
+		}
+		texto, salidaBase64 := textoTerminal(s.terminalOutput[key])
+		s.terminalSnapshots[key] = terminalVista{
+			FD: terminal.FD, PID: terminal.PID, Rows: terminal.Rows, Columns: terminal.Columns,
+			XPixels: terminal.XPixels, YPixels: terminal.YPixels, Running: terminal.Running,
+			Connected: true, Output: texto, OutputBase64: salidaBase64,
+		}
+	}
+	for key, snapshot := range s.terminalSnapshots {
+		if conectadas[key] {
+			continue
+		}
+		snapshot.Connected = false
+		snapshot.Running = guest.VirtualChildRunning(key.pid)
+		s.terminalSnapshots[key] = snapshot
+	}
+	// Keep terminal output bounded across repeated subprocess creation. Active PTYs take priority;
+	// among the rest retain the newest process IDs so an old fd cannot grow a permanent history.
+	if len(s.terminalSnapshots) > maxTerminalesPublicadas {
+		keys := make([]ptySessionKey, 0, len(s.terminalSnapshots))
+		for key := range s.terminalSnapshots {
+			keys = append(keys, key)
+		}
+		sort.Slice(keys, func(i, j int) bool {
+			iActive, jActive := conectadas[keys[i]], conectadas[keys[j]]
+			if iActive != jActive {
+				return iActive
+			}
+			if keys[i].pid != keys[j].pid {
+				return keys[i].pid > keys[j].pid
+			}
+			return keys[i].fd > keys[j].fd
+		})
+		for _, key := range keys[maxTerminalesPublicadas:] {
+			delete(s.terminalSnapshots, key)
+			delete(s.terminalOutput, key)
+		}
+	}
+	keys := make([]ptySessionKey, 0, len(s.terminalSnapshots))
+	for key := range s.terminalSnapshots {
+		keys = append(keys, key)
+	}
+	sort.Slice(keys, func(i, j int) bool {
+		if keys[i].pid != keys[j].pid {
+			return keys[i].pid < keys[j].pid
+		}
+		return keys[i].fd < keys[j].fd
+	})
+	s.res.Terminales = make([]terminalVista, 0, len(keys))
+	for _, key := range keys {
+		s.res.Terminales = append(s.res.Terminales, s.terminalSnapshots[key])
+	}
 }
 
 // modeloConResultado vuelve a pintar el layout con el resultado acumulado; es la cola de
@@ -623,8 +798,12 @@ func (s *sesionPreview) ejecutaOrden(id any, argv []string, escribir func(string
 		publica(2)
 		return 2
 	}
-	argvLimpio, recursos, errRecursos := extraeIntercambiarRecursos(argv)
+	argvSinPTY, eventosPTY, errPTY := extraeOrdenesEscribirPTY(argv)
+	argvLimpio, recursos, errRecursos := extraeIntercambiarRecursos(argvSinPTY)
 	o, posicionales, err := parsePreview(argvLimpio)
+	if err == nil && errPTY != nil {
+		err = errPTY
+	}
 	if err == nil && errRecursos != nil {
 		err = errRecursos
 	}
@@ -635,6 +814,13 @@ func (s *sesionPreview) ejecutaOrden(id any, argv []string, escribir func(string
 	if err == nil && recursos != nil {
 		// al final del guion: si el dex o cualquier orden anterior falla, no se sustituye el apk
 		o.guion = append(o.guion, eventoUsuario{Tipo: ordenIntercambiarRecursosTipo, Dex: recursos})
+	}
+	if err == nil && len(eventosPTY) != 0 {
+		if len(o.guion) != 0 || recursos != nil {
+			err = fmt.Errorf("--%s debe enviarse en una orden separada", banderaEscribirPTY)
+		} else {
+			o.guion = append(o.guion, eventosPTY...)
+		}
 	}
 	// Una orden viva también puede fijar los permisos de la sesión. La lista que entrega la
 	// interfaz es la completa, así que sustituye a la anterior: conceder y denegar son la misma
