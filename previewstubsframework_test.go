@@ -28,7 +28,10 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
+
+	"github.com/ajinasokan/apkc/nativearm64"
 )
 
 // maquinaDeStubs es una máquina mínima con el mapa de avisos puesto: `avisa` lo necesita.
@@ -286,10 +289,11 @@ func TestListToArrayPreservaTipoDelArregloSolicitado(t *testing.T) {
 }
 
 func TestFilesystemVirtualDalvikResuelveEnlacesSoloEnLaROM(t *testing.T) {
-	const directorio = "/virtual/app/files/scripts"
+	const directorio = "/data/data/com.termux/files/scripts"
 	const destino = directorio + "/second-stage.sh"
 	const enlace = directorio + "/current.sh"
 	m := maquinaDeStubs()
+	m.apkPackage = "com.termux"
 	m.rom = &romDalvik{arbol: map[string]*romNodo{
 		destino: {ruta: destino, contenido: "#!/system/bin/sh\necho guest\n", modo: 0700},
 		enlace:  {ruta: enlace, enlace: "second-stage.sh", modo: 0777},
@@ -299,8 +303,306 @@ func TestFilesystemVirtualDalvikResuelveEnlacesSoloEnLaROM(t *testing.T) {
 	if err != nil || string(contenido) != "#!/system/bin/sh\necho guest\n" {
 		t.Fatalf("ReadFile(%q) = %q, err=%v", enlace, contenido, err)
 	}
-	if _, err := filesystem.ReadFile("/etc/passwd"); !errors.Is(err, fs.ErrNotExist) {
-		t.Fatalf("una ruta ausente de la ROM debe fallar sin consultar al host: %v", err)
+	if _, err := filesystem.ReadFile("/etc/passwd"); !errors.Is(err, fs.ErrPermission) {
+		t.Fatalf("una ruta fuera del paquete debe fallar sin consultar al host: %v", err)
+	}
+	if _, err := filesystem.ReadFile(directorio + "/missing"); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("una ruta ausente dentro del paquete debe devolver ENOENT: %v", err)
+	}
+}
+
+func TestFilesystemVirtualDalvikCreaSymlinksRelativosConfinadosYPersistibles(t *testing.T) {
+	const base = "/data/data/com.termux"
+	const directorio = base + "/files/usr/etc/termux/bootstrap"
+	const destino = directorio + "/termux-bootstrap-second-stage.sh"
+	const enlace = directorio + "/termux-bootstrap-second-stage.sh.lock"
+	m := maquinaDeStubs()
+	m.apkPackage = "com.termux"
+	rom := &romDalvik{almacen: "/storage/emulated/0", arbol: make(map[string]*romNodo)}
+	for _, ruta := range []string{
+		"/data", "/data/data", base, base + "/files", base + "/files/usr",
+		base + "/files/usr/etc", base + "/files/usr/etc/termux", directorio,
+	} {
+		rom.pone(ruta, true, "")
+	}
+	rom.pone(destino, false, "#!/system/bin/bash\necho bootstrap\n")
+	m.rom = rom
+	filesystem := filesystemVirtualDalvik{maquina: m}
+
+	if err := filesystem.Symlink("termux-bootstrap-second-stage.sh", enlace); err != nil {
+		t.Fatalf("create relative symlink: %v", err)
+	}
+	nodo := rom.arbol[enlace]
+	if nodo == nil || nodo.directorio || nodo.enlace != "termux-bootstrap-second-stage.sh" || nodo.modo != 0777 {
+		t.Fatalf("symlink node = %+v, want exact relative target and mode 0777", nodo)
+	}
+	contenido, err := filesystem.ReadFile(enlace)
+	if err != nil || string(contenido) != "#!/system/bin/bash\necho bootstrap\n" {
+		t.Fatalf("ReadFile(relative symlink) = %q, err=%v", contenido, err)
+	}
+	info, err := filesystem.Stat(enlace)
+	if err != nil || info.IsDir {
+		t.Fatalf("Stat(file symlink) = %+v, err=%v, want a regular file", info, err)
+	}
+	const subdirectorio = directorio + "/subdir"
+	const enlaceDirectorio = directorio + "/subdir-link"
+	rom.pone(subdirectorio, true, "")
+	if err := filesystem.Symlink("subdir", enlaceDirectorio); err != nil {
+		t.Fatalf("create directory symlink: %v", err)
+	}
+	info, err = filesystem.Stat(enlaceDirectorio)
+	if err != nil || !info.IsDir {
+		t.Fatalf("Stat(directory symlink) = %+v, err=%v, want directory", info, err)
+	}
+
+	volcado := rom.volcado()
+	var serializada romJSON
+	if err := json.Unmarshal(volcado, &serializada); err != nil {
+		t.Fatalf("unmarshal ROM dump: %v", err)
+	}
+	var guardada *romEntrada
+	for indice := range serializada.Arbol {
+		if serializada.Arbol[indice].Ruta == enlace {
+			guardada = &serializada.Arbol[indice]
+			break
+		}
+	}
+	if guardada == nil || guardada.Enlace != "termux-bootstrap-second-stage.sh" || guardada.Modo != 0777 {
+		t.Fatalf("serialized symlink = %+v, want target and mode 0777", guardada)
+	}
+	rutaROM := filepath.Join(t.TempDir(), "rom.json")
+	if err := os.WriteFile(rutaROM, volcado, 0600); err != nil {
+		t.Fatalf("write ROM dump: %v", err)
+	}
+	recargada, err := cargaRom(rutaROM, nil, "")
+	if err != nil {
+		t.Fatalf("reload ROM dump: %v", err)
+	}
+	recargado := recargada.arbol[enlace]
+	if recargado == nil || recargado.enlace != "termux-bootstrap-second-stage.sh" || recargado.modo != 0777 {
+		t.Fatalf("reloaded symlink = %+v, want target and mode 0777", recargado)
+	}
+	filesystemRecargado := filesystemVirtualDalvik{maquina: &maquinaDalvik{
+		apkPackage: "com.termux", rom: recargada,
+	}}
+	contenido, err = filesystemRecargado.ReadFile(enlace)
+	if err != nil || string(contenido) != "#!/system/bin/bash\necho bootstrap\n" {
+		t.Fatalf("ReadFile(reloaded relative symlink) = %q, err=%v", contenido, err)
+	}
+}
+
+func TestFilesystemVirtualDalvikSymlinkValidationIsAtomic(t *testing.T) {
+	const base = "/data/data/com.termux"
+	const directorio = base + "/files/usr/etc/termux/bootstrap"
+	const archivo = directorio + "/file"
+	m := maquinaDeStubs()
+	m.apkPackage = "com.termux"
+	rom := &romDalvik{almacen: "/storage/emulated/0", arbol: make(map[string]*romNodo)}
+	for _, ruta := range []string{"/data", "/data/data", base, base + "/files", base + "/files/usr",
+		base + "/files/usr/etc", base + "/files/usr/etc/termux", directorio} {
+		rom.pone(ruta, true, "")
+	}
+	rom.pone(archivo, false, "existing")
+	rom.arbol[archivo].modo = 0644
+	rom.pone("/system/passwd", false, "system-data")
+	m.rom = rom
+	filesystem := filesystemVirtualDalvik{maquina: m}
+
+	if err := filesystem.Symlink("missing-target", directorio+"/dangling"); err != nil {
+		t.Fatalf("creating dangling symlink should succeed: %v", err)
+	}
+	if _, err := filesystem.Stat(directorio + "/dangling"); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("Stat(dangling symlink) = %v, want ENOENT", err)
+	}
+	antes := rom.arbol[directorio+"/dangling"].enlace
+	if err := filesystem.Symlink("replacement", directorio+"/dangling"); !errors.Is(err, fs.ErrExist) {
+		t.Fatalf("dangling final symlink collision error = %v, want EEXIST", err)
+	}
+	if rom.arbol[directorio+"/dangling"].enlace != antes {
+		t.Fatal("EEXIST replaced the dangling link target")
+	}
+	if err := filesystem.Symlink("target", archivo); !errors.Is(err, fs.ErrExist) {
+		t.Fatalf("regular final path collision error = %v, want EEXIST", err)
+	}
+	if err := filesystem.Symlink("target", directorio+"/missing-parent/link"); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("missing parent error = %v, want ENOENT", err)
+	}
+	if err := filesystem.Symlink("target", archivo+"/child"); !errors.Is(err, syscall.ENOTDIR) {
+		t.Fatalf("file parent error = %v, want ENOTDIR", err)
+	}
+	for _, linkpath := range []string{
+		"/data/data/com.other/files/link",
+		base + "/files/../../com.other/link",
+		base,
+	} {
+		if err := filesystem.Symlink("target", linkpath); !errors.Is(err, fs.ErrPermission) {
+			t.Errorf("outside linkpath %q error = %v, want permission denied", linkpath, err)
+		}
+	}
+	if err := filesystem.Symlink("/system/passwd", directorio+"/outside"); err != nil {
+		t.Fatalf("absolute target is stored without resolving during creation: %v", err)
+	}
+	if _, err := filesystem.ReadFile(directorio + "/outside"); !errors.Is(err, fs.ErrPermission) {
+		t.Fatalf("ReadFile followed a link out of the app package: %v", err)
+	}
+	if _, err := filesystem.Stat(directorio + "/outside"); !errors.Is(err, fs.ErrPermission) {
+		t.Fatalf("Stat followed a link out of the app package: %v", err)
+	}
+	for _, ruta := range []string{"/system/passwd", "/etc/passwd", base + "/../../etc/passwd"} {
+		if _, err := filesystem.ReadFile(ruta); !errors.Is(err, fs.ErrPermission) {
+			t.Errorf("ReadFile outside app package %q error = %v, want permission denied", ruta, err)
+		}
+	}
+	if err := filesystem.Symlink(strings.Repeat("x", maxVirtualSymlinkTargetBytes+1), directorio+"/too-long"); !errors.Is(err, fs.ErrInvalid) {
+		t.Errorf("oversized target error = %v, want invalid argument", err)
+	}
+	if _, exists := rom.arbol[directorio+"/missing-parent"]; exists {
+		t.Error("symlink created a missing parent directory")
+	}
+	if _, exists := rom.arbol[directorio+"/too-long"]; exists {
+		t.Error("invalid symlink target mutated the ROM")
+	}
+}
+
+func TestFilesystemVirtualDalvikRejectsOversizedShellSourcesBeforeCopy(t *testing.T) {
+	const base = "/data/data/com.termux"
+	const texto = base + "/files/usr/bin/large-text.sh"
+	const binario = base + "/files/usr/bin/large-binary.sh"
+	m := maquinaDeStubs()
+	m.apkPackage = "com.termux"
+	rom := &romDalvik{arbol: make(map[string]*romNodo)}
+	rom.pone(texto, false, strings.Repeat("#", nativearm64.MaxVirtualShellSourceBytes+1))
+	rom.pone(binario, false, "")
+	rom.arbol[binario].binario = true
+	rom.arbol[binario].bytes = bytes.Repeat([]byte{'#'}, nativearm64.MaxVirtualShellSourceBytes+1)
+	m.rom = rom
+	filesystem := filesystemVirtualDalvik{maquina: m}
+	for _, ruta := range []string{texto, binario} {
+		contenido, err := filesystem.ReadFile(ruta)
+		if !errors.Is(err, nativearm64.ErrVirtualShellSourceTooLarge) || len(contenido) != 0 {
+			t.Errorf("ReadFile(%q) returned %d bytes and error %v; want no copy and the source limit error",
+				ruta, len(contenido), err)
+		}
+	}
+}
+
+func TestFilesystemVirtualDalvikGlobEnumeraSoloHijosROMConOrdenYLimites(t *testing.T) {
+	const base = "/data/data/com.termux"
+	const directorio = base + "/files/usr/var/lib/dpkg/info"
+	const patron = directorio + "/*.postinst"
+	m := maquinaDeStubs()
+	m.apkPackage = "com.termux"
+	rom := &romDalvik{arbol: make(map[string]*romNodo)}
+	for _, ruta := range []string{"/data", "/data/data", base, base + "/files", base + "/files/usr",
+		base + "/files/usr/var", base + "/files/usr/var/lib", base + "/files/usr/var/lib/dpkg", directorio} {
+		rom.pone(ruta, true, "")
+	}
+	rom.pone(directorio+"/zeta.postinst", false, "z")
+	rom.pone(directorio+"/alpha.postinst", false, "a")
+	rom.pone(directorio+"/ignored.list", false, "ignored")
+	rom.pone("/data/data/com.other/files/escape.postinst", false, "outside")
+	m.rom = rom
+	filesystem := filesystemVirtualDalvik{maquina: m}
+
+	got, err := filesystem.Glob(patron)
+	want := []string{directorio + "/alpha.postinst", directorio + "/zeta.postinst"}
+	if err != nil || strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("Glob(%q) = %q, err=%v; want ROM-only sorted matches %q", patron, got, err, want)
+	}
+	if got, err := filesystem.Glob(directorio + "/missing*.postinst"); err != nil || len(got) != 0 {
+		t.Fatalf("Glob(unmatched) = %q, err=%v; want empty", got, err)
+	}
+	for _, invalid := range []string{
+		"/data/data/com.other/files/*.postinst",
+		base + "/files/usr/../../../com.other/*.postinst",
+		directorio + "/bad[.postinst",
+		directorio + "/subdir/*.postinst",
+	} {
+		if matches, err := filesystem.Glob(invalid); err == nil || len(matches) != 0 {
+			t.Errorf("Glob(%q) = %q, err=%v; want bounded rejection", invalid, matches, err)
+		}
+	}
+}
+
+func TestFilesystemVirtualDalvikChmodOwnerExecuteConfinaYResuelveEnlace(t *testing.T) {
+	const base = "/data/data/com.termux"
+	const directorio = base + "/files/usr/var/lib/dpkg/info"
+	const archivo = directorio + "/nano.postinst"
+	const enlace = directorio + "/nano-current.postinst"
+	const fuera = "/system/bin/foreign-tool"
+	m := maquinaDeStubs()
+	m.apkPackage = "com.termux"
+	rom := &romDalvik{arbol: make(map[string]*romNodo)}
+	for _, ruta := range []string{"/data", "/data/data", base, base + "/files", base + "/files/usr",
+		base + "/files/usr/var", base + "/files/usr/var/lib", base + "/files/usr/var/lib/dpkg", directorio} {
+		rom.pone(ruta, true, "")
+	}
+	rom.pone(archivo, false, "#!/system/bin/sh\n")
+	rom.arbol[archivo].modo = 0644
+	rom.pone(enlace, false, "")
+	rom.arbol[enlace].enlace = "nano.postinst"
+	rom.arbol[enlace].modo = 0777
+	rom.pone(fuera, false, "system")
+	rom.arbol[fuera].modo = 0644
+	m.rom = rom
+	filesystem := filesystemVirtualDalvik{maquina: m}
+
+	if err := filesystem.ChmodOwnerExecute(enlace); err != nil {
+		t.Fatalf("ChmodOwnerExecute(relative symlink) = %v", err)
+	}
+	if got := rom.arbol[archivo].modo; got != 0744 {
+		t.Fatalf("resolved target mode = %#o, want 0744", got)
+	}
+	if got := rom.arbol[enlace].modo; got != 0777 {
+		t.Fatalf("symlink mode changed to %#o; chmod must follow the link", got)
+	}
+	if err := filesystem.ChmodOwnerExecute(directorio + "/missing.postinst"); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("missing path chmod error = %v, want ENOENT", err)
+	}
+	if err := filesystem.ChmodOwnerExecute(fuera); !errors.Is(err, fs.ErrPermission) {
+		t.Fatalf("outside path chmod error = %v, want EPERM", err)
+	}
+	if got := rom.arbol[fuera].modo; got != 0644 {
+		t.Fatalf("outside mode changed to %#o", got)
+	}
+	if err := filesystem.ChmodOwnerExecute(directorio); !errors.Is(err, syscall.EISDIR) {
+		t.Fatalf("directory chmod error = %v, want EISDIR", err)
+	}
+	rom.pone(directorio+"/escape.postinst", false, "")
+	rom.arbol[directorio+"/escape.postinst"].enlace = fuera
+	if err := filesystem.ChmodOwnerExecute(directorio + "/escape.postinst"); !errors.Is(err, fs.ErrPermission) {
+		t.Fatalf("escaping symlink chmod error = %v, want EPERM", err)
+	}
+}
+
+func TestFilesystemVirtualDalvikModelaRaizSinteticaSoloParaStat(t *testing.T) {
+	m := maquinaDeStubs()
+	m.apkPackage = "com.termux"
+	m.rom = &romDalvik{arbol: map[string]*romNodo{
+		"/data/data/com.termux/files/usr": {ruta: "/data/data/com.termux/files/usr", directorio: true},
+		"/system/passwd":                  {ruta: "/system/passwd", contenido: "host-like data"},
+	}}
+	filesystem := filesystemVirtualDalvik{maquina: m}
+	info, err := filesystem.Stat("/")
+	if err != nil || !info.IsDir {
+		t.Fatalf("Stat(/) = %+v, err=%v; want synthetic empty directory", info, err)
+	}
+	if _, err := filesystem.Stat("/system/passwd"); !errors.Is(err, fs.ErrPermission) {
+		t.Fatalf("Stat(/system/passwd) = %v, want permission denied", err)
+	}
+	for _, path := range []string{"/", "/system/passwd"} {
+		if _, err := filesystem.ReadFile(path); !errors.Is(err, fs.ErrPermission) {
+			t.Errorf("ReadFile(%q) = %v, want permission denied", path, err)
+		}
+	}
+	if _, err := filesystem.Glob("/system/*"); !errors.Is(err, fs.ErrPermission) {
+		t.Fatalf("Glob(/system/*) = %v, want permission denied", err)
+	}
+	if err := filesystem.ChmodOwnerExecute("/system/passwd"); !errors.Is(err, fs.ErrPermission) {
+		t.Fatalf("ChmodOwnerExecute(/system/passwd) = %v, want permission denied", err)
+	}
+	if err := filesystem.Symlink("target", "/system/link"); !errors.Is(err, fs.ErrPermission) {
+		t.Fatalf("Symlink(/system/link) = %v, want permission denied", err)
 	}
 }
 

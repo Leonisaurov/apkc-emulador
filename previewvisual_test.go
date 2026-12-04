@@ -17,6 +17,7 @@ package main
 import (
 	"archive/zip"
 	"bytes"
+	"crypto/sha256"
 	"encoding/json"
 	"image"
 	"image/color"
@@ -757,89 +758,74 @@ func TestTermuxAPKIniciaYEnlazaSuServicio(t *testing.T) {
 	}
 	rom := maquina.romActiva()
 	const prefijoBootstrap = "/data/data/com.termux/files/usr/"
-	if rom.arbol[prefijoBootstrap+"bin/bash"] == nil {
-		for _, proceso := range maquina.virtualProcesses {
-			if proceso.Executable != prefijoBootstrap+"etc/termux/bootstrap/termux-bootstrap-second-stage.sh" {
-				continue
-			}
-			if proceso.GuestUID != 10000 {
-				t.Fatalf("el proceso Bash recibió UID invitado %d; se esperaba ApplicationInfo.uid=10000", proceso.GuestUID)
-			}
-			idIndice, lnIndice := -1, -1
-			for indice, comando := range proceso.Dispatched {
-				if comando.Name == "id" && len(comando.Options) > 0 && comando.Options[0] == "-u" {
-					idIndice = indice
-				}
-				if comando.Name == "ln" && len(comando.Options) > 0 && comando.Options[0] == "-s" {
-					lnIndice = indice
-				}
-			}
-			if idIndice < 0 || lnIndice <= idIndice {
-				t.Fatalf("el bootstrap no despachó primero id -u y luego ln -s: %+v", proceso.Dispatched)
-			}
-			if proceso.ExitCode != 127 || !strings.Contains(string(proceso.Stderr), "ln: command not found") ||
-				!strings.Contains(string(proceso.Stderr), "Failed to create lock file for termux bootstrap second stage") {
-				t.Fatalf("Termux alcanzó su script de segunda etapa, pero dejó un resultado inesperado: exit=%d stderr=%q",
-					proceso.ExitCode, proceso.Stderr)
-			}
-			usr := rom.arbol["/data/data/com.termux/files/usr"]
-			staging := rom.arbol["/data/data/com.termux/files/usr-staging"]
-			if usr != nil || staging != nil {
-				t.Fatalf("Termux dejó archivos parciales después del error del bootstrap: usr=%+v staging=%+v",
-					usr, staging)
-			}
-			t.Logf("Termux ejecutó el script real por shebang con UID invitado %d; despachó id -u y luego ln -s, que devolvió 127 porque ln aún no está implementado; el instalador limpió usr y usr-staging: %q",
-				proceso.GuestUID, proceso.Stderr)
-			return
+	const scriptSegundaEtapa = prefijoBootstrap + "etc/termux/bootstrap/termux-bootstrap-second-stage.sh"
+	var procesoBootstrap *nativearm64.VirtualSubprocessExecution
+	for indice := range maquina.virtualProcesses {
+		if maquina.virtualProcesses[indice].Executable == scriptSegundaEtapa {
+			procesoBootstrap = &maquina.virtualProcesses[indice]
+			break
 		}
 	}
-	var archivosBootstrap, enlacesBootstrap int
-	for ruta, nodo := range rom.arbol {
-		if strings.HasPrefix(ruta, prefijoBootstrap) && nodo != nil && !nodo.directorio {
-			archivosBootstrap++
-			if nodo.enlace != "" {
-				enlacesBootstrap++
-			}
+	if procesoBootstrap == nil {
+		t.Fatalf("Termux no lanzó el script real de segunda etapa: procesos=%+v", maquina.virtualProcesses)
+	}
+	if procesoBootstrap.GuestUID != 10000 {
+		t.Fatalf("el proceso Bash recibió UID invitado %d; se esperaba ApplicationInfo.uid=10000", procesoBootstrap.GuestUID)
+	}
+	idIndice, lnIndice, dpkgIndice, headIndice, sedIndice, chmodIndice := -1, -1, -1, -1, -1, -1
+	for indice, comando := range procesoBootstrap.Dispatched {
+		if comando.Name == "id" && len(comando.Options) > 0 && comando.Options[0] == "-u" {
+			idIndice = indice
+		}
+		if comando.Name == "ln" && len(comando.Options) > 0 && comando.Options[0] == "-s" {
+			lnIndice = indice
+		}
+		if comando.Name == "dpkg" && len(comando.Options) > 0 && comando.Options[0] == "--version" {
+			dpkgIndice = indice
+		}
+		if comando.Name == "head" && len(comando.Options) > 0 && comando.Options[0] == "-n" {
+			headIndice = indice
+		}
+		if comando.Name == "sed" && len(comando.Options) > 0 && comando.Options[0] == "-E" {
+			sedIndice = indice
+		}
+		if comando.Name == "chmod" {
+			chmodIndice = indice
 		}
 	}
-	for _, nombre := range []string{"bin/bash", "bin/pkg"} {
-		ruta := prefijoBootstrap + nombre
-		nodo := rom.arbol[ruta]
-		if nodo == nil {
-			staging := rom.arbol["/data/data/com.termux/files/usr-staging"]
-			var symlinks int
-			for _, nodo := range rom.arbol {
-				if nodo != nil && nodo.enlace != "" {
-					symlinks++
-				}
-			}
-			var procesosScript []string
-			for _, proceso := range maquina.virtualProcesses {
-				if strings.Contains(proceso.Executable, "termux-bootstrap-second-stage") {
-					procesosScript = append(procesosScript, proceso.Executable+" exit="+
-						strconv.Itoa(proceso.ExitCode)+" stderr="+string(proceso.Stderr))
-				}
-			}
-			t.Fatalf("el worker DEX real no extrajo %s; usr=%+v usr-staging=%+v symlinks=%d cortes=%+v; proceso de segunda etapa=%v dialogos=%+v pantallas=%v error=%q avisos=%v",
-				ruta, rom.arbol["/data/data/com.termux/files/usr"], staging, symlinks,
-				modelo.Ejecucion.Cortes, procesosScript, modelo.Ejecucion.Dialogos,
-				modelo.Ejecucion.Pantallas, modelo.Ejecucion.Error, modelo.Ejecucion.Avisos)
-		}
-		if !nodo.binario || nodo.modo&0111 == 0 {
-			t.Errorf("el binario Termux %s perdió bytes o permisos ejecutables: binario=%v modo=%#o bytes=%d",
-				ruta, nodo.binario, nodo.modo, len(nodo.bytes))
-		}
+	if idIndice < 0 || lnIndice <= idIndice || dpkgIndice <= lnIndice ||
+		headIndice <= dpkgIndice || sedIndice <= headIndice || chmodIndice <= sedIndice {
+		t.Fatalf("el bootstrap no despachó id -u, ln -s y la pipeline dpkg/head/sed en ese orden: %+v",
+			procesoBootstrap.Dispatched)
 	}
-	for _, aviso := range modelo.Ejecucion.Avisos {
-		if strings.Contains(aviso, "la tarea de Thread.start falló") {
-			t.Errorf("el worker DEX real del bootstrap falló: %s", aviso)
-		}
+	const primerPostinst = prefijoBootstrap + "var/lib/dpkg/info/nano.postinst"
+	chmodTrace := procesoBootstrap.Dispatched[chmodIndice]
+	if len(chmodTrace.Options) != 1 || chmodTrace.Options[0] != "u+x" || chmodTrace.Path != primerPostinst {
+		t.Fatalf("la traza del primer chmod no coincide con `chmod u+x %s`: %+v", primerPostinst, chmodTrace)
 	}
+	if !strings.Contains(string(procesoBootstrap.Stdout), "Running postinst maintainer scripts") ||
+		strings.Contains(string(procesoBootstrap.Stderr), "ln: failed") {
+		t.Fatalf("ln -s no tuvo éxito: el script no alcanzó postinst; exit=%d stdout=%q stderr=%q",
+			procesoBootstrap.ExitCode, procesoBootstrap.Stdout, procesoBootstrap.Stderr)
+	}
+	if procesoBootstrap.ExitCode != 127 ||
+		!strings.Contains(string(procesoBootstrap.Stdout), "Running 'nano' package postinst") ||
+		!strings.Contains(string(procesoBootstrap.Stderr), primerPostinst+": command not found") ||
+		strings.Contains(string(procesoBootstrap.Stdout), "completed successfully") {
+		t.Fatalf("el siguiente corte real de Termux no fue la ejecución no implementada del primer postinst: exit=%d stdout=%q stderr=%q",
+			procesoBootstrap.ExitCode, procesoBootstrap.Stdout, procesoBootstrap.Stderr)
+	}
+	usr := rom.arbol["/data/data/com.termux/files/usr"]
+	staging := rom.arbol["/data/data/com.termux/files/usr-staging"]
+	if usr != nil || staging != nil {
+		t.Fatalf("el instalador no limpió el prefijo tras fallar postinst: usr=%+v staging=%+v",
+			usr, staging)
+	}
+	t.Logf("Termux ejecutó el script real por shebang con UID %d, pasó id -u y ln -s, leyó la versión dpkg real con dpkg --version | head -n 1 | sed -E, expandió el glob ROM, aplicó chmod u+x a nano.postinst y aceptó cd / como raíz sintética; ejecutar el postinst desde otro proceso Go aún no está implementado (exit %d), y la ROM eliminó usr/usr-staging, así que Termux no quedó instalado: %q",
+		procesoBootstrap.GuestUID, procesoBootstrap.ExitCode, procesoBootstrap.Stderr)
 	t.Logf("Termux ARM64 ejecutó TermuxService.onCreate, onStartCommand y onBind; Activity actual=%s; pantallas=%v; error=%q; avisos=%d; pasos=%d",
 		maquina.claseActividad(), modelo.Ejecucion.Pantallas, modelo.Ejecucion.Error,
 		len(modelo.Ejecucion.Avisos), modelo.Ejecucion.Pasos)
-	t.Logf("TermuxInstaller DEX dejó %d entradas no directorio (%d enlaces simbólicos) en el sandbox Go privado; bin/bash y bin/pkg son ejecutables",
-		archivosBootstrap, enlacesBootstrap)
 }
 
 // TestTermuxBootstrapDSOExportaSuZIPPorJNI ejecuta el export JNI del .so real incluido en la APK.
@@ -927,6 +913,43 @@ func TestTermuxBootstrapDSOExportaSuZIPPorJNI(t *testing.T) {
 	if fuenteBootstrap == nil {
 		t.Fatalf("el ZIP real de Termux no contiene %q", scriptBootstrap)
 	}
+	if !bytes.Contains(fuenteBootstrap, []byte("\"$script_path\" configure")) {
+		t.Fatal("el script bootstrap ya no invoca directamente el path del postinst con el argumento configure")
+	}
+	const nanoPostinstZIPPath = "var/lib/dpkg/info/nano.postinst"
+	var nanoPostinst []byte
+	for _, entrada := range archivoZip.File {
+		if entrada.Name != nanoPostinstZIPPath {
+			continue
+		}
+		archivo, err := entrada.Open()
+		if err != nil {
+			t.Fatalf("abrir %s del ZIP del DSO: %v", nanoPostinstZIPPath, err)
+		}
+		nanoPostinst, err = io.ReadAll(io.LimitReader(archivo, nativearm64.MaxVirtualShellSourceBytes+1))
+		cierreErr := archivo.Close()
+		if err != nil {
+			t.Fatalf("leer %s del ZIP del DSO: %v", nanoPostinstZIPPath, err)
+		}
+		if cierreErr != nil {
+			t.Fatalf("cerrar %s del ZIP del DSO: %v", nanoPostinstZIPPath, cierreErr)
+		}
+		break
+	}
+	if nanoPostinst == nil || len(nanoPostinst) > nativearm64.MaxVirtualShellSourceBytes {
+		t.Fatalf("el ZIP real no contiene %s como script acotado", nanoPostinstZIPPath)
+	}
+	primeraLinea := strings.SplitN(string(nanoPostinst), "\n", 2)[0]
+	if !strings.HasPrefix(primeraLinea, "#!") {
+		t.Fatalf("shebang de %s = %q; se esperaba un script interpretable", nanoPostinstZIPPath, primeraLinea)
+	}
+	sumaNano := sha256.Sum256(nanoPostinst)
+	lineasNano := strings.Split(string(nanoPostinst), "\n")
+	if len(lineasNano) > 3 {
+		lineasNano = lineasNano[:3]
+	}
+	t.Logf("postinst real del ZIP: path=%s size=%d sha256=%x shebang=%q primeras líneas=%q; bootstrap lo invoca directamente como \"$script_path\" configure",
+		nanoPostinstZIPPath, len(nanoPostinst), sumaNano, primeraLinea, strings.Join(lineasNano, "\\n"))
 	if len(fuenteBootstrap) != 17_225 {
 		t.Fatalf("el script bootstrap tiene %d bytes; se esperaban los 17,225 bytes de la fixture oficial", len(fuenteBootstrap))
 	}
