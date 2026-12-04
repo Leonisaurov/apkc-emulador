@@ -2923,7 +2923,7 @@ func TestTermuxRealAPKLoadsItsNativeLibraryThroughDex(t *testing.T) {
 		return &nativearm64.GuestString{UTF16: units}
 	}
 	commandArgs := &arregloDalvik{tipo: "[Ljava/lang/String;", datos: []any{
-		guestString("sh"), guestString("-c"), guestString("printf Termux"),
+		guestString("sh"), guestString("-l"),
 	}}
 	commandEnv := &arregloDalvik{tipo: "[Ljava/lang/String;", datos: []any{guestString("PATH=/system/bin")}}
 	processFD, err := machine.ejecutaCuerpo(owner, createSubprocess,
@@ -2960,20 +2960,39 @@ func TestTermuxRealAPKLoadsItsNativeLibraryThroughDex(t *testing.T) {
 		t.Fatalf("real Termux JNI stored winsize %dx%d (%dx%d px), want 113x37 (904x592)",
 			columns, rows, xPixels, yPixels)
 	}
+	if !program.nativeGuest.VirtualChildRunning(int(childPID)) {
+		t.Fatalf("Termux interactive process %d exited before receiving PTY input", childPID)
+	}
+	output, err := program.nativeGuest.ReadVirtualPTYOutput(masterFD, 64)
+	if err != nil {
+		t.Fatalf("drain Termux interactive shell prompt: %v", err)
+	}
+	if string(output) != "$ " {
+		t.Fatalf("Termux virtual shell prompt=%q, want %q", output, "$ ")
+	}
+	input := []byte("printf Termux\r")
+	if accepted, writeErr := program.nativeGuest.WriteVirtualPTYInput(masterFD, input); writeErr != nil || accepted != len(input) {
+		t.Fatalf("Termux virtual PTY accepted %d/%d input bytes; err=%v", accepted, len(input), writeErr)
+	}
+	output, err = program.nativeGuest.ReadVirtualPTYOutput(masterFD, 64)
+	if err != nil || string(output) != "printf Termux\r\nTermux$ " {
+		t.Fatalf("Termux interactive command PTY output=%q, want command echo and Termux prompt; err=%v", output, err)
+	}
+	exitInput := []byte("exit 7\r")
+	if accepted, writeErr := program.nativeGuest.WriteVirtualPTYInput(masterFD, exitInput); writeErr != nil || accepted != len(exitInput) {
+		t.Fatalf("Termux virtual PTY accepted %d/%d exit bytes; err=%v", accepted, len(exitInput), writeErr)
+	}
+	output, err = program.nativeGuest.ReadVirtualPTYOutput(masterFD, 64)
+	if err != nil || string(output) != "exit 7\r\n" {
+		t.Fatalf("Termux shell exit PTY output=%q, want exit echo; err=%v", output, err)
+	}
 	waitFor := class.metodos["waitFor(I)I"]
 	if waitFor == nil || waitFor.acceso&0x0100 == 0 {
 		t.Fatal("Termux JNI DEX has no native waitFor(I)I")
 	}
 	waitResult, err := machine.ejecutaCuerpo(owner, waitFor, []any{int32(childPID)}, []string{"I"})
-	if err != nil || waitResult != int32(0) {
-		t.Fatalf("Termux DEX native waitFor(%d)=%v, want exit code 0; err=%v", childPID, waitResult, err)
-	}
-	output, err := program.nativeGuest.ReadVirtualPTYOutput(masterFD, 64)
-	if err != nil {
-		t.Fatalf("drain Termux createSubprocess PTY: %v", err)
-	}
-	if string(output) != "Termux" {
-		t.Fatalf("Termux virtual shell PTY output=%q, want %q", output, "Termux")
+	if err != nil || waitResult != int32(7) {
+		t.Fatalf("Termux DEX native waitFor(%d)=%v, want exit code 7; err=%v", childPID, waitResult, err)
 	}
 	closeMethod := class.metodos["close(I)V"]
 	if closeMethod == nil || closeMethod.acceso&0x0100 == 0 {
@@ -2985,8 +3004,8 @@ func TestTermuxRealAPKLoadsItsNativeLibraryThroughDex(t *testing.T) {
 	if program.nativeGuest.VirtualFileDescriptorOpen(masterFD) {
 		t.Fatalf("Termux DEX native close left guest fd %d open", masterFD)
 	}
-	t.Logf("Termux 0.118.3 APK DEX classes14.dex ran /system/bin/sh -c 'printf Termux': pid=%d fd=%d output=%q; dispatched setPtyWindowSize to %dx%d (%dx%d px), waitFor returned %d and close released the PTY through real DEX native methods",
-		childPID, masterFD, output, columns, rows, xPixels, yPixels, waitResult)
+	t.Logf("Termux 0.118.3 APK DEX classes14.dex created interactive /system/bin/sh: pid=%d fd=%d; PTY input ran 'printf Termux' and 'exit 7'; setPtyWindowSize=%dx%d (%dx%d px), waitFor returned %d and close released the PTY through real DEX native methods",
+		childPID, masterFD, columns, rows, xPixels, yPixels, waitResult)
 }
 
 func TestDexLoadLibraryYDespachaMetodoNativoDeAPK(t *testing.T) {
