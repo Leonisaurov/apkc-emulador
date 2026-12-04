@@ -2375,6 +2375,39 @@ func TestStringStartsWithComparaPrefijoUTF16YValidaNull(t *testing.T) {
 	}
 }
 
+func TestStringEndsWithComparaSufijoUTF16YValidaNull(t *testing.T) {
+	m := maquinaDeStubs()
+	for _, caso := range []struct {
+		texto, sufijo string
+		quiere        bool
+	}{
+		{"Hola ñ", "ñ", true},
+		{"Hola ñ", "ola ñ", true},
+		{"Hola ñ", "Hola", false},
+		{"A😀", "😀", true},
+		{"A😀", "😁", false},
+		{"A😀", "A😀", true},
+		{"A😀", "", true},
+		{"A", "A😀", false},
+	} {
+		valor, atendida, err := m.intentaStub([]string{"Ljava/lang/String;"}, "endsWith",
+			"(Ljava/lang/String;)Z", []any{cadenaObjeto(caso.sufijo)}, cadenaObjeto(caso.texto))
+		if err != nil || !atendida {
+			t.Fatalf("String.endsWith(%q, %q): atendida=%v err=%v", caso.texto, caso.sufijo, atendida, err)
+		}
+		if got := valor != int32(0); got != caso.quiere {
+			t.Errorf("String.endsWith(%q, %q)=%v, se esperaba %v", caso.texto, caso.sufijo, got, caso.quiere)
+		}
+	}
+	for _, nulo := range []any{nil, int32(0)} {
+		_, atendida, err := m.intentaStub([]string{"Ljava/lang/String;"}, "endsWith",
+			"(Ljava/lang/String;)Z", []any{nulo}, cadenaObjeto("texto"))
+		if ex := excepcionDe(err); !atendida || ex == nil || ex.tipo != "Ljava/lang/NullPointerException;" {
+			t.Errorf("String.endsWith(null) debe lanzar NullPointerException: atendida=%v err=%v", atendida, err)
+		}
+	}
+}
+
 func TestStringContainsCharSequenceBuscaUnidadesUTF16YValidaNull(t *testing.T) {
 	m := maquinaDeStubs()
 	for _, caso := range []struct {

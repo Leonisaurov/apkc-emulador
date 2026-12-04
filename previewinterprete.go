@@ -16507,6 +16507,32 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			}
 			return boolAInt(coincide), true, nil
 		}
+	case "endsWith":
+		// String.endsWith(String) compara unidades UTF-16 alineadas al final; hacerlo por bytes
+		// puede partir un emoji o desplazar el inicio del sufijo. Un sufijo null lanza NPE.
+		if es("Ljava/lang/String;") && proto == "(Ljava/lang/String;)Z" && len(vals) == 1 {
+			texto, ok := cadenaDe(receptor)
+			if !ok {
+				return nil, true, fmt.Errorf("endsWith sobre un receptor que no es una cadena")
+			}
+			if vals[0] == nil || vals[0] == int32(0) {
+				return nil, true, nuevaExcepcion("Ljava/lang/NullPointerException;", "")
+			}
+			sufijo, ok := cadenaDe(vals[0])
+			if !ok {
+				return nil, true, fmt.Errorf("endsWith recibió un sufijo que no es una cadena")
+			}
+			unidades, buscadas := unidadesDeCadena(texto), unidadesDeCadena(sufijo)
+			coincide := len(buscadas) <= len(unidades)
+			inicio := len(unidades) - len(buscadas)
+			for i, unidad := range buscadas {
+				if !coincide || unidades[inicio+i] != unidad {
+					coincide = false
+					break
+				}
+			}
+			return boolAInt(coincide), true, nil
+		}
 	case "setColor":
 		// `Paint.setColor(int)`: el color con el que se pintará el trazo siguiente. Sin esto, el
 		// dibujo de una vista propia saldría con el negro por defecto y no con lo que pide la app.
