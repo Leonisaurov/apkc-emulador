@@ -14618,10 +14618,36 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 		}
 	case "contains":
 		// `String.contains(CharSequence)` es la otra mitad del filtro de ApkShare; el `contains`
-		// de un conjunto se resuelve aparte, sobre sus claves modeladas.
+		// de un conjunto se resuelve aparte, sobre sus claves modeladas. Java compara el contenido
+		// como unidades UTF-16 y exige NPE para null; convertir el argumento con textoDe(null)
+		// escondía ese error y `strings.Contains` comparaba bytes UTF-8.
 		if len(vals) == 1 {
 			if texto, esCadena := cadenaDe(receptor); esCadena {
-				return boolAInt(strings.Contains(texto, textoDe(vals[0]))), true, nil
+				if vals[0] == nil || vals[0] == int32(0) {
+					return nil, true, nuevaExcepcion("Ljava/lang/NullPointerException;", "")
+				}
+				parte, esCadena := cadenaDe(vals[0])
+				if !esCadena {
+					if secuencia, ok := vals[0].(*objetoDalvik); ok &&
+						secuencia.clase == "Ljava/lang/StringBuilder;" && secuencia.cadena != nil {
+						parte, esCadena = secuencia.cadena.String(), true
+					}
+				}
+				if !esCadena {
+					return nil, true, fmt.Errorf("String.contains recibió un CharSequence no modelado")
+				}
+				unidades, buscadas := unidadesDeCadena(texto), unidadesDeCadena(parte)
+				coincide := len(buscadas) == 0
+				for inicio := 0; !coincide && inicio+len(buscadas) <= len(unidades); inicio++ {
+					coincide = true
+					for i, unidad := range buscadas {
+						if unidades[inicio+i] != unidad {
+							coincide = false
+							break
+						}
+					}
+				}
+				return boolAInt(coincide), true, nil
 			}
 		}
 		// `Set.contains(Object)` recorre el conjunto ordenado que entregó `keySet` (o el de un

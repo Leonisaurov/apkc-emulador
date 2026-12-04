@@ -2375,6 +2375,43 @@ func TestStringStartsWithComparaPrefijoUTF16YValidaNull(t *testing.T) {
 	}
 }
 
+func TestStringContainsCharSequenceBuscaUnidadesUTF16YValidaNull(t *testing.T) {
+	m := maquinaDeStubs()
+	for _, caso := range []struct {
+		texto, parte string
+		quiere       bool
+	}{
+		{"A😀B", "😀", true},
+		{"A😀B", "😁", false},
+		{"A😀B", "😀B", true},
+		{"A😀B", "", true},
+		{"Hola ñ", "ñ", true},
+	} {
+		valor, atendida, err := m.intentaStub([]string{"Ljava/lang/String;"}, "contains",
+			"(Ljava/lang/CharSequence;)Z", []any{cadenaObjeto(caso.parte)}, cadenaObjeto(caso.texto))
+		if err != nil || !atendida {
+			t.Fatalf("String.contains(%q, %q): atendida=%v err=%v", caso.texto, caso.parte, atendida, err)
+		}
+		if got := valor != int32(0); got != caso.quiere {
+			t.Errorf("String.contains(%q, %q)=%v, se esperaba %v", caso.texto, caso.parte, got, caso.quiere)
+		}
+	}
+	construido := &objetoDalvik{clase: "Ljava/lang/StringBuilder;", cadena: &strings.Builder{}}
+	construido.cadena.WriteString("😀B")
+	valor, atendida, err := m.intentaStub([]string{"Ljava/lang/String;"}, "contains",
+		"(Ljava/lang/CharSequence;)Z", []any{construido}, cadenaObjeto("A😀B"))
+	if err != nil || !atendida || valor != int32(1) {
+		t.Errorf("String.contains(StringBuilder CharSequence)=%#v, atendida=%v err=%v", valor, atendida, err)
+	}
+	for _, nulo := range []any{nil, int32(0)} {
+		_, atendida, err := m.intentaStub([]string{"Ljava/lang/String;"}, "contains",
+			"(Ljava/lang/CharSequence;)Z", []any{nulo}, cadenaObjeto("texto"))
+		if ex := excepcionDe(err); !atendida || ex == nil || ex.tipo != "Ljava/lang/NullPointerException;" {
+			t.Errorf("String.contains(null) debe lanzar NullPointerException: atendida=%v err=%v", atendida, err)
+		}
+	}
+}
+
 func TestStringIndexOfStringCuentaUnidadesUTF16(t *testing.T) {
 	m := maquinaDeStubs()
 	texto := cadenaObjeto("A😀B😀")
