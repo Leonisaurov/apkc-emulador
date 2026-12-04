@@ -2442,6 +2442,56 @@ func TestStringEqualsIgnoreCaseAplicaCaseFoldingJavaYValidaNull(t *testing.T) {
 	}
 }
 
+func TestStringRegionMatchesComparaRegionesUTF16YCaseFoldingJava(t *testing.T) {
+	m := maquinaDeStubs()
+	for _, caso := range []struct {
+		texto, otro             string
+		offset, otroOffset, len int32
+		quiere                  bool
+	}{
+		{"A😀B", "😀B", 1, 0, 3, true},
+		{"A😀B", "😀B", 2, 1, 2, true}, // empieza en la unidad baja del par sustituto
+		{"alphabet", "xxpha", 2, 2, 3, true},
+		{"alphabet", "xxpHa", 2, 2, 3, false},
+		{"abc", "abc", -1, 0, 1, false},
+		{"abc", "a", 0, 0, 2, false},
+		{"abc", "x", 1, 1, 0, true},
+		{"abc", "bc", 1, 0, -1, true}, // JDK 17: región negativa vacía si los offsets pasan
+	} {
+		valor, atendida, err := m.intentaStub([]string{"Ljava/lang/String;"}, "regionMatches",
+			"(ILjava/lang/String;II)Z", []any{caso.offset, cadenaObjeto(caso.otro), caso.otroOffset, caso.len}, cadenaObjeto(caso.texto))
+		if err != nil || !atendida {
+			t.Fatalf("String.regionMatches(%q, %d, %q, %d, %d): atendida=%v err=%v", caso.texto, caso.offset, caso.otro, caso.otroOffset, caso.len, atendida, err)
+		}
+		if got := valor != int32(0); got != caso.quiere {
+			t.Errorf("String.regionMatches(%q, %d, %q, %d, %d)=%v, se esperaba %v", caso.texto, caso.offset, caso.otro, caso.otroOffset, caso.len, got, caso.quiere)
+		}
+	}
+	for _, caso := range []struct {
+		texto, otro             string
+		offset, otroOffset, len int32
+		quiere                  bool
+	}{
+		{"IΣK", "ıςK", 0, 0, 3, true},
+		{string(rune(0x10400)), string(rune(0x10428)), 0, 0, 2, true},
+		{"Hello", "world", 0, 0, 5, false},
+	} {
+		valor, atendida, err := m.intentaStub([]string{"Ljava/lang/String;"}, "regionMatches",
+			"(ZILjava/lang/String;II)Z", []any{int32(1), caso.offset, cadenaObjeto(caso.otro), caso.otroOffset, caso.len}, cadenaObjeto(caso.texto))
+		if err != nil || !atendida {
+			t.Fatalf("String.regionMatches(true, %q, %d, %q, %d, %d): atendida=%v err=%v", caso.texto, caso.offset, caso.otro, caso.otroOffset, caso.len, atendida, err)
+		}
+		if got := valor != int32(0); got != caso.quiere {
+			t.Errorf("String.regionMatches(true, %q, %d, %q, %d, %d)=%v, se esperaba %v", caso.texto, caso.offset, caso.otro, caso.otroOffset, caso.len, got, caso.quiere)
+		}
+	}
+	_, atendida, err := m.intentaStub([]string{"Ljava/lang/String;"}, "regionMatches",
+		"(ILjava/lang/String;II)Z", []any{int32(0), nil, int32(0), int32(0)}, cadenaObjeto("texto"))
+	if ex := excepcionDe(err); !atendida || ex == nil || ex.tipo != "Ljava/lang/NullPointerException;" {
+		t.Fatalf("String.regionMatches(null) debe lanzar NullPointerException: atendida=%v err=%v", atendida, err)
+	}
+}
+
 func TestStringContainsCharSequenceBuscaUnidadesUTF16YValidaNull(t *testing.T) {
 	m := maquinaDeStubs()
 	for _, caso := range []struct {

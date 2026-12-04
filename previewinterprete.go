@@ -4273,6 +4273,17 @@ func cadenaDe(v any) (string, bool) {
 // `charAt()`: ni bytes ni runes. «á» es una unidad y dos bytes, y un emoji son dos unidades.
 func unidadesDeCadena(s string) []uint16 { return utf16.Encode([]rune(s)) }
 
+func runasIgualesIgnorandoMayusculasJava(a, b rune) bool {
+	if a == b {
+		return true
+	}
+	mayusculaA, mayusculaB := unicode.ToUpper(a), unicode.ToUpper(b)
+	if mayusculaA == mayusculaB {
+		return true
+	}
+	return unicode.ToLower(mayusculaA) == unicode.ToLower(mayusculaB)
+}
+
 // cadenasIgualesIgnorandoMayusculasJava reproduce la comparación sin locale de String: primero
 // usa el mapeo simple a mayúsculas por punto de código y, si difiere, compara el mapeo a minúsculas
 // de esos resultados. No aplica expansiones como ß → SS; los índices de String siguen en UTF-16.
@@ -4285,16 +4296,42 @@ func cadenasIgualesIgnorandoMayusculasJava(izquierda, derecha string) bool {
 		return false
 	}
 	for i := range a {
-		if a[i] == b[i] {
-			continue
-		}
-		mayusculaA, mayusculaB := unicode.ToUpper(a[i]), unicode.ToUpper(b[i])
-		if mayusculaA == mayusculaB {
-			continue
-		}
-		if unicode.ToLower(mayusculaA) != unicode.ToLower(mayusculaB) {
+		if !runasIgualesIgnorandoMayusculasJava(a[i], b[i]) {
 			return false
 		}
+	}
+	return true
+}
+
+// regionesIgualesJava compara una región ya acotada en unidades UTF-16. Cuando se ignora el caso,
+// reconoce pares sustitutos completos como un único punto de código, igual que String.regionMatches.
+func regionesIgualesJava(izquierda, derecha []uint16, offsetIzq, offsetDer, longitud int64, ignorarMayusculas bool) bool {
+	for i := int64(0); i < longitud; {
+		a, b := izquierda[int(offsetIzq+i)], derecha[int(offsetDer+i)]
+		if ignorarMayusculas && a >= 0xd800 && a <= 0xdbff && b >= 0xd800 && b <= 0xdbff && i+1 < longitud {
+			bajaA, bajaB := izquierda[int(offsetIzq+i+1)], derecha[int(offsetDer+i+1)]
+			if bajaA >= 0xdc00 && bajaA <= 0xdfff && bajaB >= 0xdc00 && bajaB <= 0xdfff {
+				runaA := utf16.DecodeRune(rune(a), rune(bajaA))
+				runaB := utf16.DecodeRune(rune(b), rune(bajaB))
+				if runasIgualesIgnorandoMayusculasJava(runaA, runaB) {
+					i += 2
+					continue
+				}
+				return false
+			}
+		}
+		if a == b {
+			i++
+			continue
+		}
+		if !ignorarMayusculas {
+			return false
+		}
+		if runasIgualesIgnorandoMayusculasJava(rune(a), rune(b)) {
+			i++
+			continue
+		}
+		return false
 	}
 	return true
 }
@@ -16509,6 +16546,53 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 				return nil, true, fmt.Errorf("equalsIgnoreCase recibió un argumento que no es String")
 			}
 			return boolAInt(cadenasIgualesIgnorandoMayusculasJava(texto, otro)), true, nil
+		}
+	case "regionMatches":
+		if es("Ljava/lang/String;") {
+			ignorarMayusculas := false
+			indiceOffsetIzq, indiceCadena, indiceOffsetDer, indiceLongitud := 0, 1, 2, 3
+			switch proto {
+			case "(ILjava/lang/String;II)Z":
+				if len(vals) != 4 {
+					break
+				}
+			case "(ZILjava/lang/String;II)Z":
+				if len(vals) != 5 {
+					break
+				}
+				ignorarMayusculas = boolDe(vals[0])
+				indiceOffsetIzq, indiceCadena, indiceOffsetDer, indiceLongitud = 1, 2, 3, 4
+			default:
+				break
+			}
+			if proto == "(ILjava/lang/String;II)Z" && len(vals) == 4 ||
+				proto == "(ZILjava/lang/String;II)Z" && len(vals) == 5 {
+				texto, ok := cadenaDe(receptor)
+				if !ok {
+					return nil, true, fmt.Errorf("regionMatches sobre un receptor que no es una cadena")
+				}
+				offsetIzq := enteroDeEstado(vals[indiceOffsetIzq])
+				offsetDer := enteroDeEstado(vals[indiceOffsetDer])
+				longitud := enteroDeEstado(vals[indiceLongitud])
+				unidadesIzq := unidadesDeCadena(texto)
+				if offsetIzq < 0 || offsetDer < 0 || offsetIzq > int64(len(unidadesIzq))-longitud {
+					return boolAInt(false), true, nil
+				}
+				valorOtro := vals[indiceCadena]
+				if valorOtro == nil || valorOtro == int32(0) {
+					return nil, true, nuevaExcepcion("Ljava/lang/NullPointerException;", "")
+				}
+				otro, ok := cadenaDe(valorOtro)
+				if !ok {
+					return nil, true, fmt.Errorf("regionMatches recibió un argumento que no es String")
+				}
+				unidadesDer := unidadesDeCadena(otro)
+				if offsetDer > int64(len(unidadesDer))-longitud {
+					return boolAInt(false), true, nil
+				}
+				return boolAInt(regionesIgualesJava(unidadesIzq, unidadesDer,
+					offsetIzq, offsetDer, longitud, ignorarMayusculas)), true, nil
+			}
 		}
 	case "concat":
 		// String.concat devuelve un String nuevo con el contenido unido; su argumento null lanza

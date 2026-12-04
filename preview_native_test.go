@@ -1549,6 +1549,82 @@ func elfNativeStringBooleanMethodCallbackFixture(symbol, methodName, signature s
 	return elfNativeSymbolFixtureCode(symbol, code)
 }
 
+// elfNativeStringRegionMatchesCallbackFixture invokes the case-insensitive five-argument
+// String.regionMatches overload. The DEX supplies both strings; this ARM64 fixture builds the
+// jvalue slots for (true, 0, other, 0, 2) and calls CallBooleanMethodA.
+func elfNativeStringRegionMatchesCallbackFixture(symbol string) []byte {
+	words := []uint32{}
+	emit := func(instruction uint32) int {
+		words = append(words, instruction)
+		return len(words) - 1
+	}
+	adrName, adrSignature := -1, -1
+	emit(0xa9bf53f3)                  // stp x19, x20, [sp, #-16]!
+	emit(0xa9bf5bf5)                  // stp x21, x22, [sp, #-16]!
+	emit(0xa9bf63f7)                  // stp x23, x24, [sp, #-16]!
+	emit(0xaa0003f3)                  // mov x19, x0 (JNIEnv)
+	emit(0xaa0203f4)                  // mov x20, x2 (String receiver)
+	emit(0xaa0303f5)                  // mov x21, x3 (other jstring)
+	emit(0xaa1e03f6)                  // mov x22, x30 (native caller return address)
+	emit(0xaa1303e0)                  // mov x0, x19
+	emit(0xaa1403e1)                  // mov x1, x20
+	emit(0xf9400008)                  // ldr x8, [x0] (JNIEnv table)
+	emit(0xf9400108 | uint32(31)<<10) // ldr x8, [x8, #248] (GetObjectClass)
+	emit(0xd63f0100)                  // blr x8
+	emit(0xaa0003f7)                  // mov x23, x0 (String jclass)
+	emit(0xaa1303e0)                  // mov x0, x19
+	emit(0xaa1703e1)                  // mov x1, x23
+	adrName = emit(0)                 // adr x2, method name
+	adrSignature = emit(0)            // adr x3, method descriptor
+	emit(0xf9400008)                  // ldr x8, [x0] (JNIEnv table)
+	emit(0xf9400108 | uint32(33)<<10) // ldr x8, [x8, #264] (GetMethodID)
+	emit(0xd63f0100)                  // blr x8
+	emit(0xaa0003f8)                  // mov x24, x0 (jmethodID)
+	emit(0xd100c3ff)                  // sub sp, sp, #48
+	for offset := 0; offset <= 40; offset += 8 {
+		imm12 := uint32(offset / 8)
+		emit(0xf90003ff | imm12<<10) // str xzr, [sp, #offset] (clear each jvalue slot)
+	}
+	emit(0x52800039)                  // movz w25, #1 (JNI_TRUE)
+	emit(0xb90003f9)                  // str w25, [sp] (jvalue.z)
+	emit(0xf9000bf5)                  // str x21, [sp, #16] (jvalue.l: other String)
+	emit(0x5280005a)                  // movz w26, #2
+	emit(0xb90023fa)                  // str w26, [sp, #32] (jvalue.i: length)
+	emit(0xaa1303e0)                  // mov x0, x19
+	emit(0xaa1403e1)                  // mov x1, x20
+	emit(0xaa1803e2)                  // mov x2, x24
+	emit(0x910003e3)                  // mov x3, sp (jvalue array)
+	emit(0xf9400008)                  // ldr x8, [x0] (JNIEnv table)
+	emit(0xf9400108 | uint32(39)<<10) // ldr x8, [x8, #312] (CallBooleanMethodA)
+	emit(0xd63f0100)                  // blr x8
+	emit(0x9100c3ff)                  // add sp, sp, #48
+	emit(0xaa1603fe)                  // mov x30, x22 (restore native caller return address)
+	emit(0xa8c163f7)                  // ldp x23, x24, [sp], #16
+	emit(0xa8c15bf5)                  // ldp x21, x22, [sp], #16
+	emit(0xa8c153f3)                  // ldp x19, x20, [sp], #16
+	emit(0xd65f03c0)                  // ret (jboolean result remains in w0)
+	nameOffset := len(words) * 4
+	name, signature := "regionMatches", "(ZILjava/lang/String;II)Z"
+	data := []byte(name + "\x00" + signature + "\x00")
+	signatureOffset := nameOffset + len(name) + 1
+	adr := func(register, instruction, target int) uint32 {
+		delta := int64(target - instruction*4)
+		if delta < -(1<<20) || delta >= 1<<20 {
+			panic("JNI String.regionMatches fixture ADR target is out of range")
+		}
+		immediate := uint32(delta) & 0x1fffff
+		return 0x10000000 | (immediate&3)<<29 | ((immediate>>2)&0x7ffff)<<5 | uint32(register)
+	}
+	words[adrName] = adr(2, adrName, nameOffset)
+	words[adrSignature] = adr(3, adrSignature, signatureOffset)
+	code := make([]byte, len(words)*4+len(data))
+	for index, word := range words {
+		binary.LittleEndian.PutUint32(code[index*4:], word)
+	}
+	copy(code[len(words)*4:], data)
+	return elfNativeSymbolFixtureCode(symbol, code)
+}
+
 func elfNativeStringEndsWithCallbackFixture(symbol string) []byte {
 	return elfNativeStringBooleanMethodCallbackFixture(symbol, "endsWith", "(Ljava/lang/String;)Z")
 }
@@ -4784,6 +4860,102 @@ public class NativeActivity extends Activity {
 	for i, value := range want {
 		if m.consola[i].Texto != value {
 			t.Fatalf("String.equalsIgnoreCase JNI output[%d]=%q, want %q; all output=%v", i, m.consola[i].Texto, value, m.consola)
+		}
+	}
+	if len(m.intentosNativos) != 1 || m.intentosNativos[0].Biblioteca != libraryName ||
+		m.intentosNativos[0].Estado != "cargada" {
+		t.Fatalf("String callback DSO did not load: %+v", m.intentosNativos)
+	}
+}
+
+func TestDexJNILlamaStringRegionMatchesPorCallbackDesdeDSO(t *testing.T) {
+	const libraryName = "libjni_string_region_matches_fixture.so"
+	native := elfNativeStringRegionMatchesCallbackFixture(
+		"Java_prueba_nativefixture_NativeBridge_regionMatchesNative")
+	dexBytes := dexDeFuentes(t,
+		fuenteJava{nombre: "NativeBridge.java", contenido: `package prueba.nativefixture;
+public class NativeBridge {
+  public native boolean regionMatchesNative(String left, String right);
+  public static void main(String[] args) {
+    System.loadLibrary("jni_string_region_matches_fixture");
+    NativeBridge bridge = new NativeBridge();
+    System.out.println(bridge.regionMatchesNative("AΣ", "aς"));
+    System.out.println(bridge.regionMatchesNative("Iı", "iI"));
+    System.out.println(bridge.regionMatchesNative("ab", "ac"));
+  }
+}`},
+		fuenteJava{nombre: "NativeActivity.java", contenido: `package prueba.nativefixture;
+import android.app.Activity;
+import android.os.Bundle;
+public class NativeActivity extends Activity {
+  public void onCreate(Bundle state) { NativeBridge.main(new String[0]); }
+}`},
+	)
+	manifest, err := escribeAXML(manifiestoConActividad("prueba.nativefixture.NativeActivity"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var apk bytes.Buffer
+	writer := zip.NewWriter(&apk)
+	for _, file := range []struct {
+		name string
+		data []byte
+	}{
+		{name: "AndroidManifest.xml", data: manifest},
+		{name: "classes.dex", data: dexBytes},
+		{name: "lib/arm64-v8a/" + libraryName, data: native},
+	} {
+		entry, err := writer.Create(file.name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := entry.Write(file.data); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if path := os.Getenv("APKC_JNI_STRING_REGION_MATCHES_APK_OUT"); path != "" {
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, apk.Bytes(), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	archive, err := zip.NewReader(bytes.NewReader(apk.Bytes()), int64(apk.Len()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dex, err := readDex(dexBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	program, err := cargaPrograma(dex)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const owner = "Lprueba/nativefixture/NativeBridge;"
+	program.nativeLibrary = cargadorNativoARM64DeAPK(archive)
+	m := nuevaMaquina(program, nil)
+	main := program.clases[owner].metodos["main([Ljava/lang/String;)V"]
+	if main == nil {
+		t.Fatal("fixture DEX has no NativeBridge.main")
+	}
+	if _, err := m.ejecutaCuerpo(owner, main,
+		[]any{&arregloDalvik{tipo: "[Ljava/lang/String;", datos: []any{}}},
+		[]string{"[Ljava/lang/String;"}); err != nil {
+		t.Fatalf("JNI GetMethodID/CallBooleanMethodA did not dispatch String.regionMatches: %v; output=%v; notices=%v",
+			err, m.consola, m.avisos)
+	}
+	want := []string{"1", "1", "0"}
+	if len(m.consola) != len(want) {
+		t.Fatalf("String.regionMatches JNI output=%v, want %v", m.consola, want)
+	}
+	for i, value := range want {
+		if m.consola[i].Texto != value {
+			t.Fatalf("String.regionMatches JNI output[%d]=%q, want %q; all output=%v", i, m.consola[i].Texto, value, m.consola)
 		}
 	}
 	if len(m.intentosNativos) != 1 || m.intentosNativos[0].Biblioteca != libraryName ||
