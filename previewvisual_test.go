@@ -22,12 +22,15 @@ import (
 	"image/color"
 	"image/jpeg"
 	"image/png"
+	"io"
 	"math"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/ajinasokan/apkc/nativearm64"
 )
 
 // pngDeDosPorDos arma un PNG de 2x2 con cuatro colores distintos en orden de filas: rojo, verde,
@@ -885,6 +888,40 @@ func TestTermuxBootstrapDSOExportaSuZIPPorJNI(t *testing.T) {
 	if err != nil {
 		t.Fatalf("el byte[] devuelto por el DSO no es el ZIP real del bootstrap: %v", err)
 	}
+	const scriptBootstrap = "etc/termux/bootstrap/termux-bootstrap-second-stage.sh"
+	var fuenteBootstrap []byte
+	for _, entrada := range archivoZip.File {
+		if entrada.Name != scriptBootstrap {
+			continue
+		}
+		archivo, err := entrada.Open()
+		if err != nil {
+			t.Fatalf("abrir %s del ZIP del DSO: %v", scriptBootstrap, err)
+		}
+		fuenteBootstrap, err = io.ReadAll(archivo)
+		cierreErr := archivo.Close()
+		if err != nil {
+			t.Fatalf("leer %s del ZIP del DSO: %v", scriptBootstrap, err)
+		}
+		if cierreErr != nil {
+			t.Fatalf("cerrar %s del ZIP del DSO: %v", scriptBootstrap, cierreErr)
+		}
+		break
+	}
+	if fuenteBootstrap == nil {
+		t.Fatalf("el ZIP real de Termux no contiene %q", scriptBootstrap)
+	}
+	if len(fuenteBootstrap) != 17_225 {
+		t.Fatalf("el script bootstrap tiene %d bytes; se esperaban los 17,225 bytes de la fixture oficial", len(fuenteBootstrap))
+	}
+	ast, err := nativearm64.ParseVirtualShellScript(fuenteBootstrap, scriptBootstrap)
+	if err != nil {
+		t.Fatalf("analizar el script bootstrap obtenido por getZip JNI: %v", err)
+	}
+	if ast.Statements != 230 || ast.Nodes != 1_540 {
+		t.Fatalf("AST del bootstrap Termux = %d sentencias / %d nodos; se esperaban 230 / 1,540",
+			ast.Statements, ast.Nodes)
+	}
 	entradas := map[string]bool{}
 	for _, entrada := range archivoZip.File {
 		entradas[entrada.Name] = true
@@ -894,8 +931,8 @@ func TestTermuxBootstrapDSOExportaSuZIPPorJNI(t *testing.T) {
 			t.Errorf("el bootstrap real no contiene %q", nombre)
 		}
 	}
-	t.Logf("Termux cargó libtermux-bootstrap.so ARM64 en Go, ejecutó su export JNI getZip y devolvió %d bytes ZIP con %d entradas",
-		len(zipBytes), len(archivoZip.File))
+	t.Logf("Termux cargó libtermux-bootstrap.so ARM64 en Go, ejecutó su export JNI getZip y devolvió %d bytes ZIP con %d entradas; el parser aceptó %d bytes del script (%d sentencias, %d nodos)",
+		len(zipBytes), len(archivoZip.File), len(fuenteBootstrap), ast.Statements, ast.Nodes)
 }
 
 // TestNewPipeSinErrorDeHashCodeNulo cierra el corte observado en la corrida real: una cadena
