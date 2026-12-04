@@ -18,6 +18,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"image"
 	"image/color"
@@ -799,6 +800,7 @@ func TestTermuxAPKIniciaYEnlazaSuServicio(t *testing.T) {
 			procesoBootstrap.Dispatched)
 	}
 	const primerPostinst = prefijoBootstrap + "var/lib/dpkg/info/nano.postinst"
+	const updateAlternatives = prefijoBootstrap + "bin/update-alternatives"
 	chmodTrace := procesoBootstrap.Dispatched[chmodIndice]
 	if len(chmodTrace.Options) != 1 || chmodTrace.Options[0] != "u+x" || chmodTrace.Path != primerPostinst {
 		t.Fatalf("la traza del primer chmod no coincide con `chmod u+x %s`: %+v", primerPostinst, chmodTrace)
@@ -808,11 +810,11 @@ func TestTermuxAPKIniciaYEnlazaSuServicio(t *testing.T) {
 		t.Fatalf("ln -s no tuvo éxito: el script no alcanzó postinst; exit=%d stdout=%q stderr=%q",
 			procesoBootstrap.ExitCode, procesoBootstrap.Stdout, procesoBootstrap.Stderr)
 	}
-	if procesoBootstrap.ExitCode != 127 ||
+	if procesoBootstrap.ExitCode != 126 ||
 		!strings.Contains(string(procesoBootstrap.Stdout), "Running 'nano' package postinst") ||
-		!strings.Contains(string(procesoBootstrap.Stderr), primerPostinst+": command not found") ||
+		!strings.Contains(string(procesoBootstrap.Stderr), updateAlternatives+": guest ELF execution is not implemented") ||
 		strings.Contains(string(procesoBootstrap.Stdout), "completed successfully") {
-		t.Fatalf("el siguiente corte real de Termux no fue la ejecución no implementada del primer postinst: exit=%d stdout=%q stderr=%q",
+		t.Fatalf("el siguiente corte real de Termux no fue el ELF ARM de update-alternatives sin backend: exit=%d stdout=%q stderr=%q",
 			procesoBootstrap.ExitCode, procesoBootstrap.Stdout, procesoBootstrap.Stderr)
 	}
 	usr := rom.arbol["/data/data/com.termux/files/usr"]
@@ -821,7 +823,7 @@ func TestTermuxAPKIniciaYEnlazaSuServicio(t *testing.T) {
 		t.Fatalf("el instalador no limpió el prefijo tras fallar postinst: usr=%+v staging=%+v",
 			usr, staging)
 	}
-	t.Logf("Termux ejecutó el script real por shebang con UID %d, pasó id -u y ln -s, leyó la versión dpkg real con dpkg --version | head -n 1 | sed -E, expandió el glob ROM, aplicó chmod u+x a nano.postinst y aceptó cd / como raíz sintética; ejecutar el postinst desde otro proceso Go aún no está implementado (exit %d), y la ROM eliminó usr/usr-staging, así que Termux no quedó instalado: %q",
+	t.Logf("Termux ejecutó el script real por shebang con UID %d, pasó id -u y ln -s, leyó la versión dpkg real con dpkg --version | head -n 1 | sed -E, expandió el glob ROM, aplicó chmod u+x a nano.postinst, aceptó cd / como raíz sintética, ejecutó el postinst con Go y resolvió update-alternatives en PATH; el ELF ARM termina en exit %d sin backend, y la ROM eliminó usr/usr-staging, así que Termux no quedó instalado: %q",
 		procesoBootstrap.GuestUID, procesoBootstrap.ExitCode, procesoBootstrap.Stderr)
 	t.Logf("Termux ARM64 ejecutó TermuxService.onCreate, onStartCommand y onBind; Activity actual=%s; pantallas=%v; error=%q; avisos=%d; pasos=%d",
 		maquina.claseActividad(), modelo.Ejecucion.Pantallas, modelo.Ejecucion.Error,
@@ -944,12 +946,65 @@ func TestTermuxBootstrapDSOExportaSuZIPPorJNI(t *testing.T) {
 		t.Fatalf("shebang de %s = %q; se esperaba un script interpretable", nanoPostinstZIPPath, primeraLinea)
 	}
 	sumaNano := sha256.Sum256(nanoPostinst)
+	if len(nanoPostinst) != 338 || hex.EncodeToString(sumaNano[:]) != "43d8fc7d41a65081057c8daa9445109eb30390c73fa554a6f6419ade0f127c76" {
+		t.Fatalf("la fixture %s cambió: size=%d sha256=%x", nanoPostinstZIPPath, len(nanoPostinst), sumaNano)
+	}
 	lineasNano := strings.Split(string(nanoPostinst), "\n")
 	if len(lineasNano) > 3 {
 		lineasNano = lineasNano[:3]
 	}
 	t.Logf("postinst real del ZIP: path=%s size=%d sha256=%x shebang=%q primeras líneas=%q; bootstrap lo invoca directamente como \"$script_path\" configure",
-		nanoPostinstZIPPath, len(nanoPostinst), sumaNano, primeraLinea, strings.Join(lineasNano, "\\n"))
+		nanoPostinstZIPPath, len(nanoPostinst), sumaNano, primeraLinea, strings.Join(lineasNano, " | "))
+	const alternativesZIPPath = "bin/update-alternatives"
+	var alternativesEntry *zip.File
+	for _, entrada := range archivoZip.File {
+		if entrada.Name == alternativesZIPPath {
+			alternativesEntry = entrada
+			break
+		}
+	}
+	if alternativesEntry == nil {
+		t.Fatalf("el ZIP real de Termux no contiene %s", alternativesZIPPath)
+	}
+	archivoAlternatives, err := alternativesEntry.Open()
+	if err != nil {
+		t.Fatalf("abrir %s del ZIP: %v", alternativesZIPPath, err)
+	}
+	contenidoAlternatives, err := io.ReadAll(io.LimitReader(archivoAlternatives, nativearm64.MaxVirtualShellSourceBytes+1))
+	cierreAlternatives := archivoAlternatives.Close()
+	if err != nil || cierreAlternatives != nil {
+		t.Fatalf("leer %s del ZIP: read=%v close=%v", alternativesZIPPath, err, cierreAlternatives)
+	}
+	if len(contenidoAlternatives) > nativearm64.MaxVirtualShellSourceBytes {
+		t.Fatalf("%s excede el límite de inspección (%d bytes)", alternativesZIPPath, len(contenidoAlternatives))
+	}
+	primerasAlternatives := contenidoAlternatives
+	if len(primerasAlternatives) > 16 {
+		primerasAlternatives = primerasAlternatives[:16]
+	}
+	tipoAlternatives := "no-shebang"
+	if bytes.HasPrefix(primerasAlternatives, []byte("#!")) {
+		tipoAlternatives = "script"
+	} else if bytes.HasPrefix(contenidoAlternatives, []byte{0x7f, 'E', 'L', 'F'}) {
+		tipoAlternatives = "ELF"
+	}
+	sumaAlternatives := sha256.Sum256(contenidoAlternatives)
+	if len(contenidoAlternatives) != 42_480 || alternativesEntry.Mode().Perm() != 0700 || tipoAlternatives != "ELF" ||
+		hex.EncodeToString(sumaAlternatives[:]) != "48f05e7daa2a947e063bdc6d478eede77619ac7d5aa2114c5bc92cf9c04d43ce" {
+		t.Fatalf("la fixture %s cambió: size=%d mode=%#o type=%s sha256=%x", alternativesZIPPath,
+			len(contenidoAlternatives), alternativesEntry.Mode().Perm(), tipoAlternatives, sumaAlternatives)
+	}
+	metadataAlternatives := "header=" + hex.EncodeToString(primerasAlternatives)
+	if tipoAlternatives == "script" {
+		lineEnd := bytes.IndexByte(contenidoAlternatives, '\n')
+		if lineEnd < 0 || lineEnd > 256 {
+			lineEnd = min(len(contenidoAlternatives), 256)
+		}
+		metadataAlternatives = "shebang=" + strconv.Quote(string(contenidoAlternatives[:lineEnd]))
+	}
+	t.Logf("ejecutable Termux desde ZIP: path=%s size=%d mode=%#o tipo=%s sha256=%x %s",
+		alternativesZIPPath, len(contenidoAlternatives), alternativesEntry.Mode(), tipoAlternatives,
+		sumaAlternatives, metadataAlternatives)
 	if len(fuenteBootstrap) != 17_225 {
 		t.Fatalf("el script bootstrap tiene %d bytes; se esperaban los 17,225 bytes de la fixture oficial", len(fuenteBootstrap))
 	}

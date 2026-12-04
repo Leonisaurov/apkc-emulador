@@ -556,6 +556,10 @@ func TestFilesystemVirtualDalvikChmodOwnerExecuteConfinaYResuelveEnlace(t *testi
 	if got := rom.arbol[enlace].modo; got != 0777 {
 		t.Fatalf("symlink mode changed to %#o; chmod must follow the link", got)
 	}
+	info, err := filesystem.Stat(enlace)
+	if err != nil || info.IsDir || !info.IsExecutable {
+		t.Fatalf("Stat(chmodded symlink) = %+v, err=%v; want executable target metadata", info, err)
+	}
 	if err := filesystem.ChmodOwnerExecute(directorio + "/missing.postinst"); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("missing path chmod error = %v, want ENOENT", err)
 	}
@@ -572,6 +576,9 @@ func TestFilesystemVirtualDalvikChmodOwnerExecuteConfinaYResuelveEnlace(t *testi
 	rom.arbol[directorio+"/escape.postinst"].enlace = fuera
 	if err := filesystem.ChmodOwnerExecute(directorio + "/escape.postinst"); !errors.Is(err, fs.ErrPermission) {
 		t.Fatalf("escaping symlink chmod error = %v, want EPERM", err)
+	}
+	if _, err := filesystem.Stat(directorio + "/escape.postinst"); !errors.Is(err, fs.ErrPermission) {
+		t.Fatalf("Stat(escaping symlink) = %v, want EPERM", err)
 	}
 }
 

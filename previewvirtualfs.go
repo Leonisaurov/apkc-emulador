@@ -129,8 +129,8 @@ func (f filesystemVirtualDalvik) ReadFile(ruta string) ([]byte, error) {
 	return []byte(nodo.contenido), nil
 }
 
-// Stat follows the final symlink just like the shell's `test -d`; callers can only inspect paths
-// inside the owning app package, including links whose resolved target remains in that package.
+// Stat follows the final symlink like shell tests and executable dispatch. Callers can inspect only
+// paths inside the owning app package, including links whose resolved target remains in the package.
 func (f filesystemVirtualDalvik) Stat(ruta string) (nativearm64.VirtualPathInfo, error) {
 	if f.maquina == nil {
 		return nativearm64.VirtualPathInfo{}, fmt.Errorf("stat guest path: %w", fs.ErrNotExist)
@@ -143,7 +143,7 @@ func (f filesystemVirtualDalvik) Stat(ruta string) (nativearm64.VirtualPathInfo,
 	// Android root is modeled as an empty directory so guest scripts may `cd /`. This metadata-only
 	// sentinel does not grant reads, globbing, or mutations outside the app-private ROM.
 	if ruta == "/" {
-		return nativearm64.VirtualPathInfo{IsDir: true}, nil
+		return nativearm64.VirtualPathInfo{IsDir: true, IsExecutable: true}, nil
 	}
 	if !maquina.esRutaPrivadaPropia(ruta) {
 		return nativearm64.VirtualPathInfo{}, fmt.Errorf("stat guest path %q: %w", ruta, fs.ErrPermission)
@@ -157,11 +157,11 @@ func (f filesystemVirtualDalvik) Stat(ruta string) (nativearm64.VirtualPathInfo,
 	}
 	if nodo == nil {
 		if maquina.existeDirectorioPrivado(canonica) {
-			return nativearm64.VirtualPathInfo{IsDir: true}, nil
+			return nativearm64.VirtualPathInfo{IsDir: true, IsExecutable: true}, nil
 		}
 		return nativearm64.VirtualPathInfo{}, fmt.Errorf("stat guest path %q: %w", ruta, fs.ErrNotExist)
 	}
-	return nativearm64.VirtualPathInfo{IsDir: nodo.directorio}, nil
+	return nativearm64.VirtualPathInfo{IsDir: nodo.directorio, IsExecutable: nodo.modo&0100 != 0}, nil
 }
 
 // ChmodOwnerExecute adds only S_IXUSR to an existing file in the active app's private ROM. chmod
