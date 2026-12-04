@@ -51,6 +51,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode"
 	"unicode/utf16"
 
 	"github.com/ajinasokan/apkc/nativearm64"
@@ -4271,6 +4272,32 @@ func cadenaDe(v any) (string, bool) {
 // unidadesDeCadena es la cadena en unidades de 16 bits, que es lo que cuentan `length()` y
 // `charAt()`: ni bytes ni runes. «á» es una unidad y dos bytes, y un emoji son dos unidades.
 func unidadesDeCadena(s string) []uint16 { return utf16.Encode([]rune(s)) }
+
+// cadenasIgualesIgnorandoMayusculasJava reproduce la comparación sin locale de String: primero
+// usa el mapeo simple a mayúsculas por punto de código y, si difiere, compara el mapeo a minúsculas
+// de esos resultados. No aplica expansiones como ß → SS; los índices de String siguen en UTF-16.
+func cadenasIgualesIgnorandoMayusculasJava(izquierda, derecha string) bool {
+	if len(unidadesDeCadena(izquierda)) != len(unidadesDeCadena(derecha)) {
+		return false
+	}
+	a, b := []rune(izquierda), []rune(derecha)
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] == b[i] {
+			continue
+		}
+		mayusculaA, mayusculaB := unicode.ToUpper(a[i]), unicode.ToUpper(b[i])
+		if mayusculaA == mayusculaB {
+			continue
+		}
+		if unicode.ToLower(mayusculaA) != unicode.ToLower(mayusculaB) {
+			return false
+		}
+	}
+	return true
+}
 
 // subcadenaDe recorta las unidades de 16 bits de un CharSequence entre dos índices, que es lo que
 // `StringBuilder.append(CharSequence, start, end)` hace en el framework.
@@ -16464,6 +16491,24 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 				b, _ := vals[0].(*objetoDalvik)
 				return boolAInt(a == b), true, nil
 			}
+		}
+	case "equalsIgnoreCase":
+		// String.equalsIgnoreCase compara sin locale y conserva los mapeos simples de Java; null da
+		// false (a diferencia de métodos como startsWith/endsWith), y pares suplementarios como
+		// Deseret se comparan como puntos de código, sin expansión de ß a dos caracteres.
+		if es("Ljava/lang/String;") && proto == "(Ljava/lang/String;)Z" && len(vals) == 1 {
+			texto, ok := cadenaDe(receptor)
+			if !ok {
+				return nil, true, fmt.Errorf("equalsIgnoreCase sobre un receptor que no es una cadena")
+			}
+			if vals[0] == nil || vals[0] == int32(0) {
+				return boolAInt(false), true, nil
+			}
+			otro, ok := cadenaDe(vals[0])
+			if !ok {
+				return nil, true, fmt.Errorf("equalsIgnoreCase recibió un argumento que no es String")
+			}
+			return boolAInt(cadenasIgualesIgnorandoMayusculasJava(texto, otro)), true, nil
 		}
 	case "concat":
 		// String.concat devuelve un String nuevo con el contenido unido; su argumento null lanza

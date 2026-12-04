@@ -2408,6 +2408,40 @@ func TestStringEndsWithComparaSufijoUTF16YValidaNull(t *testing.T) {
 	}
 }
 
+func TestStringEqualsIgnoreCaseAplicaCaseFoldingJavaYValidaNull(t *testing.T) {
+	m := maquinaDeStubs()
+	for _, caso := range []struct {
+		izquierda, derecha string
+		quiere             bool
+	}{
+		{"MixedCase", "mIxEdCaSe", true},
+		{"ß", "ẞ", true},
+		{"Σ", "ς", true},
+		{"I", "ı", true},
+		{"K", "K", true},
+		{string(rune(0x10400)), string(rune(0x10428)), true},
+		{"", "", true},
+		{"ß", "SS", false},
+		{"Hello", "world", false},
+	} {
+		valor, atendida, err := m.intentaStub([]string{"Ljava/lang/String;"}, "equalsIgnoreCase",
+			"(Ljava/lang/String;)Z", []any{cadenaObjeto(caso.derecha)}, cadenaObjeto(caso.izquierda))
+		if err != nil || !atendida {
+			t.Fatalf("String.equalsIgnoreCase(%q, %q): atendida=%v err=%v", caso.izquierda, caso.derecha, atendida, err)
+		}
+		if got := valor != int32(0); got != caso.quiere {
+			t.Errorf("String.equalsIgnoreCase(%q, %q)=%v, se esperaba %v", caso.izquierda, caso.derecha, got, caso.quiere)
+		}
+	}
+	for _, nulo := range []any{nil, int32(0)} {
+		valor, atendida, err := m.intentaStub([]string{"Ljava/lang/String;"}, "equalsIgnoreCase",
+			"(Ljava/lang/String;)Z", []any{nulo}, cadenaObjeto("texto"))
+		if err != nil || !atendida || valor != int32(0) {
+			t.Errorf("String.equalsIgnoreCase(null) debe ser false: valor=%#v atendida=%v err=%v", valor, atendida, err)
+		}
+	}
+}
+
 func TestStringContainsCharSequenceBuscaUnidadesUTF16YValidaNull(t *testing.T) {
 	m := maquinaDeStubs()
 	for _, caso := range []struct {

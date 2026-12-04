@@ -4693,6 +4693,105 @@ public class NativeActivity extends Activity {
 	}
 }
 
+func TestDexJNILlamaStringEqualsIgnoreCasePorCallbackDesdeDSO(t *testing.T) {
+	const libraryName = "libjni_string_equals_ignore_case_fixture.so"
+	native := elfNativeStringBooleanMethodCallbackFixture(
+		"Java_prueba_nativefixture_NativeBridge_equalsIgnoreCaseNative",
+		"equalsIgnoreCase", "(Ljava/lang/String;)Z")
+	dexBytes := dexDeFuentes(t,
+		fuenteJava{nombre: "NativeBridge.java", contenido: `package prueba.nativefixture;
+public class NativeBridge {
+  public native boolean equalsIgnoreCaseNative(String left, String right);
+  public static void main(String[] args) {
+    System.loadLibrary("jni_string_equals_ignore_case_fixture");
+    NativeBridge bridge = new NativeBridge();
+    System.out.println(bridge.equalsIgnoreCaseNative("MixedCase", "mIxEdCaSe"));
+    System.out.println(bridge.equalsIgnoreCaseNative("Σ", "ς"));
+    System.out.println(bridge.equalsIgnoreCaseNative("I", "ı"));
+    System.out.println(bridge.equalsIgnoreCaseNative("K", "K"));
+    System.out.println(bridge.equalsIgnoreCaseNative("Hello", "world"));
+  }
+}`},
+		fuenteJava{nombre: "NativeActivity.java", contenido: `package prueba.nativefixture;
+import android.app.Activity;
+import android.os.Bundle;
+public class NativeActivity extends Activity {
+  public void onCreate(Bundle state) { NativeBridge.main(new String[0]); }
+}`},
+	)
+	manifest, err := escribeAXML(manifiestoConActividad("prueba.nativefixture.NativeActivity"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var apk bytes.Buffer
+	writer := zip.NewWriter(&apk)
+	for _, file := range []struct {
+		name string
+		data []byte
+	}{
+		{name: "AndroidManifest.xml", data: manifest},
+		{name: "classes.dex", data: dexBytes},
+		{name: "lib/arm64-v8a/" + libraryName, data: native},
+	} {
+		entry, err := writer.Create(file.name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := entry.Write(file.data); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if path := os.Getenv("APKC_JNI_STRING_EQUALS_IGNORE_CASE_APK_OUT"); path != "" {
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, apk.Bytes(), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	archive, err := zip.NewReader(bytes.NewReader(apk.Bytes()), int64(apk.Len()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dex, err := readDex(dexBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	program, err := cargaPrograma(dex)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const owner = "Lprueba/nativefixture/NativeBridge;"
+	program.nativeLibrary = cargadorNativoARM64DeAPK(archive)
+	m := nuevaMaquina(program, nil)
+	main := program.clases[owner].metodos["main([Ljava/lang/String;)V"]
+	if main == nil {
+		t.Fatal("fixture DEX has no NativeBridge.main")
+	}
+	if _, err := m.ejecutaCuerpo(owner, main,
+		[]any{&arregloDalvik{tipo: "[Ljava/lang/String;", datos: []any{}}},
+		[]string{"[Ljava/lang/String;"}); err != nil {
+		t.Fatalf("JNI GetMethodID/CallBooleanMethodA did not dispatch String.equalsIgnoreCase: %v; output=%v; notices=%v",
+			err, m.consola, m.avisos)
+	}
+	want := []string{"1", "1", "1", "1", "0"}
+	if len(m.consola) != len(want) {
+		t.Fatalf("String.equalsIgnoreCase JNI output=%v, want %v", m.consola, want)
+	}
+	for i, value := range want {
+		if m.consola[i].Texto != value {
+			t.Fatalf("String.equalsIgnoreCase JNI output[%d]=%q, want %q; all output=%v", i, m.consola[i].Texto, value, m.consola)
+		}
+	}
+	if len(m.intentosNativos) != 1 || m.intentosNativos[0].Biblioteca != libraryName ||
+		m.intentosNativos[0].Estado != "cargada" {
+		t.Fatalf("String callback DSO did not load: %+v", m.intentosNativos)
+	}
+}
+
 func TestDexJNILlamaStringLastIndexOfPorCallbackDesdeDSO(t *testing.T) {
 	const libraryName = "libjni_string_last_index_fixture.so"
 	native := elfNativeStringLastIndexOfCallbackFixture(
