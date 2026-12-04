@@ -12673,6 +12673,29 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			}
 		}
 	case "compareTo":
+		// String.compareTo compara unidades UTF-16 y devuelve la diferencia de la primera distinta
+		// (o de longitudes); una referencia null lanza NullPointerException como en Java.
+		if es("Ljava/lang/String;") && proto == "(Ljava/lang/String;)I" && len(vals) == 1 {
+			texto, ok := cadenaDe(receptor)
+			if !ok {
+				return nil, true, fmt.Errorf("compareTo sobre un receptor que no es una cadena")
+			}
+			if vals[0] == nil || vals[0] == int32(0) {
+				return nil, true, nuevaExcepcion("Ljava/lang/NullPointerException;", "")
+			}
+			otro, ok := cadenaDe(vals[0])
+			if !ok {
+				return nil, true, fmt.Errorf("compareTo recibió un argumento que no es una cadena")
+			}
+			izquierda, derecha := unidadesDeCadena(texto), unidadesDeCadena(otro)
+			limite := min(len(izquierda), len(derecha))
+			for i := 0; i < limite; i++ {
+				if izquierda[i] != derecha[i] {
+					return int32(izquierda[i]) - int32(derecha[i]), true, nil
+				}
+			}
+			return int32(len(izquierda) - len(derecha)), true, nil
+		}
 		// `Enum.compareTo` es puro: compara los ordinales que `Enum.<init>` guardó en cada objeto.
 		// Sin él el cuerpo del dex devuelve 0 para estados distintos y el guardián de
 		// `SavedStateRegistryController.performRestore` lanza aunque el dueño esté en INITIALIZED.

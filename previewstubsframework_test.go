@@ -2440,6 +2440,37 @@ func TestStringConcatUneContenidoYRechazaNull(t *testing.T) {
 	}
 }
 
+func TestStringCompareToComparaUnidadesUTF16(t *testing.T) {
+	m := maquinaDeStubs()
+	for _, caso := range []struct {
+		izquierda, derecha string
+		quiere             int32
+	}{
+		{"same", "same", 0},
+		{"a", "b", -1},
+		{"b", "a", 1},
+		{"a", "aa", -1},
+		{"aa", "a", 1},
+		{"A😀", "A😁", -1},
+	} {
+		valor, atendida, err := m.intentaStub([]string{"Ljava/lang/String;"}, "compareTo",
+			"(Ljava/lang/String;)I", []any{cadenaObjeto(caso.derecha)}, cadenaObjeto(caso.izquierda))
+		if err != nil || !atendida {
+			t.Fatalf("String.compareTo(%q, %q): atendida=%v err=%v", caso.izquierda, caso.derecha, atendida, err)
+		}
+		if got, ok := valor.(int32); !ok || got != caso.quiere {
+			t.Errorf("String.compareTo(%q, %q)=%#v, se esperaba %d", caso.izquierda, caso.derecha, valor, caso.quiere)
+		}
+	}
+	for _, nulo := range []any{nil, int32(0)} {
+		_, atendida, err := m.intentaStub([]string{"Ljava/lang/String;"}, "compareTo",
+			"(Ljava/lang/String;)I", []any{nulo}, cadenaObjeto("texto"))
+		if ex := excepcionDe(err); !atendida || ex == nil || ex.tipo != "Ljava/lang/NullPointerException;" {
+			t.Errorf("String.compareTo(null) debe lanzar NullPointerException: atendida=%v err=%v", atendida, err)
+		}
+	}
+}
+
 // TestStackTraceSetStackTraceGuardaLaTraza comprueba el camino de ida y vuelta: lo que la app pone
 // con setStackTrace es exactamente lo que devuelve getStackTrace, sin una casilla inventada.
 func TestStackTraceSetStackTraceGuardaLaTraza(t *testing.T) {
