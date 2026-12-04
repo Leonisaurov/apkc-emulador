@@ -4498,6 +4498,10 @@ func TestCargaProgramaConservaInterfacesYJerarquiaDEX(t *testing.T) {
 	if !implementaInterfazDex(prog, "Ltest/Proveedor;", "Ltest/Servicio;") {
 		t.Fatal("la búsqueda no siguió la interfaz que declara una superclase")
 	}
+	maquina := nuevaMaquina(prog, nil)
+	if !maquina.esDe(&objetoDalvik{clase: "Ltest/Proveedor;"}, "Ltest/Servicio;") {
+		t.Fatal("instance-of no reconoció la interfaz declarada por una superclase")
+	}
 	proveedor := prog.clases["Ltest/Proveedor;"]
 	if proveedor == nil || proveedor.acceso&0x0001 == 0 {
 		t.Fatalf("no se conservaron los flags públicos de la clase: %+v", proveedor)
@@ -5683,6 +5687,157 @@ func TestAccesibilidadReceptorNuloSigueCortando(t *testing.T) {
 		"sobre un objeto nulo"
 	if err.Error() != esperado {
 		t.Errorf("el error fue %q y se esperaba %q", err, esperado)
+	}
+}
+
+// TestKeyguardDelPerfilDesbloqueado mide las dos consultas que WatchFaceService usa al crear
+// su Engine en la APK real del AAB Watch. El perfil base no tiene pantalla de bloqueo; ambas
+// respuestas son falsas y dejan explícita la ausencia del estado Keyguard real.
+func TestKeyguardDelPerfilDesbloqueado(t *testing.T) {
+	m := maquinaDeStubs()
+	actividad := objDe("Lcom/watch/PreviewActivity;")
+	m.actividad = actividad
+	v, ok, err := m.intentaStub([]string{actividad.clase}, "getSystemService",
+		"(Ljava/lang/String;)Ljava/lang/Object;", []any{"keyguard"}, actividad)
+	if err != nil || !ok {
+		t.Fatalf("getSystemService(keyguard): v=%v ok=%v err=%v", v, ok, err)
+	}
+	manager, ok := v.(*objetoDalvik)
+	if !ok || manager == nil || manager.clase != "Landroid/app/KeyguardManager;" {
+		t.Fatalf("keyguard devolvió %T (%v), se esperaba KeyguardManager", v, v)
+	}
+	for _, metodo := range []string{"isDeviceLocked", "isKeyguardLocked"} {
+		v, ok, err := m.intentaStub([]string{manager.clase}, metodo, "()Z", nil, manager)
+		if err != nil || !ok || v != int32(0) {
+			t.Errorf("%s devolvió %T(%v), ok=%v err=%v; se esperaba falso", metodo, v, v, ok, err)
+		}
+	}
+	if avisos := strings.Join(m.avisos, "\n"); !strings.Contains(avisos, "perfil desbloqueado") {
+		t.Errorf("la aproximación de Keyguard no quedó avisada: %s", avisos)
+	}
+}
+
+func TestVisibilidadDelWallpaperServiceVieneDelPerfil(t *testing.T) {
+	m := maquinaDeStubs()
+	engine := objDe("Landroid/service/wallpaper/WallpaperService$Engine;")
+	for _, caso := range []struct {
+		visible bool
+		want    int32
+	}{{false, 0}, {true, 1}} {
+		m.wallpaperVisible = caso.visible
+		v, ok, err := m.intentaStub([]string{engine.clase}, "isVisible", "()Z", nil, engine)
+		if err != nil || !ok || v != caso.want {
+			t.Errorf("isVisible con perfil visible=%t devolvió %T(%v), ok=%v err=%v",
+				caso.visible, v, v, ok, err)
+		}
+	}
+	if avisos := strings.Join(m.avisos, "\n"); !strings.Contains(avisos, "visibilidad del perfil") {
+		t.Errorf("la ausencia de ventana real no quedó avisada: %s", avisos)
+	}
+}
+
+func TestPowerManagerWakeLockDelEngineWallpaper(t *testing.T) {
+	m := maquinaDeStubs()
+	actividad := objDe("Lcom/watch/PreviewActivity;")
+	m.actividad = actividad
+	power, ok, err := m.intentaStub([]string{actividad.clase}, "getSystemService",
+		"(Ljava/lang/String;)Ljava/lang/Object;", []any{"power"}, actividad)
+	if err != nil || !ok {
+		t.Fatalf("getSystemService(power): v=%v ok=%v err=%v", power, ok, err)
+	}
+	manager, ok := power.(*objetoDalvik)
+	if !ok || manager == nil || manager.clase != "Landroid/os/PowerManager;" {
+		t.Fatalf("power devolvió %T (%v), se esperaba PowerManager", power, power)
+	}
+	wake, ok, err := m.intentaStub([]string{manager.clase}, "newWakeLock",
+		"(ILjava/lang/String;)Landroid/os/PowerManager$WakeLock;",
+		[]any{int32(1), cadenaObjeto("wallpaper-test")}, manager)
+	if err != nil || !ok {
+		t.Fatalf("newWakeLock: v=%v ok=%v err=%v", wake, ok, err)
+	}
+	lock, ok := wake.(*objetoDalvik)
+	if !ok || lock == nil || lock.clase != "Landroid/os/PowerManager$WakeLock;" {
+		t.Fatalf("newWakeLock devolvió %T (%v)", wake, wake)
+	}
+	if _, ok, err := m.intentaStub([]string{lock.clase}, "setReferenceCounted", "(Z)V",
+		[]any{int32(0)}, lock); err != nil || !ok {
+		t.Fatalf("setReferenceCounted: ok=%v err=%v", ok, err)
+	}
+	if _, ok, err := m.intentaStub([]string{lock.clase}, "acquire", "()V", nil, lock); err != nil || !ok {
+		t.Fatalf("acquire: ok=%v err=%v", ok, err)
+	}
+	if held, ok, err := m.intentaStub([]string{lock.clase}, "isHeld", "()Z", nil, lock); err != nil || !ok || held != int32(1) {
+		t.Fatalf("isHeld tras acquire: %T(%v), ok=%v err=%v", held, held, ok, err)
+	}
+	if _, ok, err := m.intentaStub([]string{lock.clase}, "release", "()V", nil, lock); err != nil || !ok {
+		t.Fatalf("release: ok=%v err=%v", ok, err)
+	}
+	if held, ok, err := m.intentaStub([]string{lock.clase}, "isHeld", "()Z", nil, lock); err != nil || !ok || held != int32(0) {
+		t.Fatalf("isHeld tras release: %T(%v), ok=%v err=%v", held, held, ok, err)
+	}
+}
+
+func TestContextoDeviceProtectedYArchivoPrivadoAusente(t *testing.T) {
+	m := maquinaDeStubs()
+	ctx := &objetoDalvik{clase: "Lcom/watch/PreviewService;", campos: map[string]any{"esContexto": true}}
+	protegido, ok, err := m.intentaStub([]string{ctx.clase}, "createDeviceProtectedStorageContext",
+		"()Landroid/content/Context;", nil, ctx)
+	if err != nil || !ok || protegido != ctx {
+		t.Fatalf("createDeviceProtectedStorageContext devolvió %T(%v), ok=%v err=%v; se esperaba el mismo Context lógico",
+			protegido, protegido, ok, err)
+	}
+	_, ok, err = m.intentaStub([]string{ctx.clase}, "openFileInput",
+		"(Ljava/lang/String;)Ljava/io/FileInputStream;", []any{cadenaObjeto("directboot.prefs")}, protegido)
+	if !ok || excepcionDe(err) == nil || excepcionDe(err).tipo != "Ljava/io/FileNotFoundException;" {
+		t.Fatalf("openFileInput para un archivo privado ausente = ok=%v err=%v; se esperaba FileNotFoundException",
+			ok, err)
+	}
+}
+
+func TestActivityManagerMemoryInfoLeePerfilDeMaquina(t *testing.T) {
+	m := maquinaDeStubs()
+	m.memoriaTotalBytes = 1 << 30
+	m.memoriaDisponibleBytes = 96 << 20
+	m.memoriaUmbralBytes = 64 << 20
+	ctx := &objetoDalvik{clase: "Lcom/watch/PreviewService;", campos: map[string]any{"esContexto": true}}
+	managerValue, ok, err := m.intentaStub([]string{ctx.clase}, "getSystemService",
+		"(Ljava/lang/String;)Ljava/lang/Object;", []any{cadenaObjeto("activity")}, ctx)
+	manager, esObjeto := managerValue.(*objetoDalvik)
+	if err != nil || !ok || !esObjeto || manager.clase != "Landroid/app/ActivityManager;" {
+		t.Fatalf("getSystemService(activity) = %T(%v), ok=%v err=%v", managerValue, managerValue, ok, err)
+	}
+	info := &objetoDalvik{clase: "Landroid/app/ActivityManager$MemoryInfo;", campos: map[string]any{}}
+	if _, ok, err := m.intentaStub([]string{manager.clase}, "getMemoryInfo",
+		"(Landroid/app/ActivityManager$MemoryInfo;)V", []any{info}, manager); err != nil || !ok {
+		t.Fatalf("getMemoryInfo: ok=%v err=%v", ok, err)
+	}
+	if info.campos["Landroid/app/ActivityManager$MemoryInfo;.totalMem"] != int64(1<<30) ||
+		info.campos["Landroid/app/ActivityManager$MemoryInfo;.availMem"] != int64(96<<20) ||
+		info.campos["Landroid/app/ActivityManager$MemoryInfo;.threshold"] != int64(64<<20) ||
+		info.campos["Landroid/app/ActivityManager$MemoryInfo;.lowMemory"] != int32(0) {
+		t.Fatalf("ActivityManager.MemoryInfo no refleja el perfil: %#v", info.campos)
+	}
+	if avisos := strings.Join(m.avisos, "\n"); !strings.Contains(avisos, "memoria configurada en el perfil") {
+		t.Fatalf("la fuente sintética de memoria no quedó avisada: %s", avisos)
+	}
+}
+
+func TestPathsGetConstruyeRutaAndroidSinFSDelHost(t *testing.T) {
+	m := maquinaDeStubs()
+	partes := &arregloDalvik{tipo: "[Ljava/lang/String;", datos: []any{cadenaObjeto("watchface.xml")}}
+	value, ok, err := m.intentaStub([]string{"Ljava/nio/file/Paths;"}, "get",
+		"(Ljava/lang/String;[Ljava/lang/String;)Ljava/nio/file/Path;",
+		[]any{cadenaObjeto("res"), partes}, nil)
+	if err != nil || !ok {
+		t.Fatalf("Paths.get: value=%v ok=%v err=%v", value, ok, err)
+	}
+	ruta, ok := value.(*objetoDalvik)
+	if !ok || ruta == nil || ruta.clase != "Ljava/nio/file/Path;" || ruta.campos["nio.path"] != "res/watchface.xml" {
+		t.Fatalf("Paths.get construyó %T(%v); se esperaba res/watchface.xml", value, value)
+	}
+	str, ok, err := m.intentaStub([]string{ruta.clase}, "toString", "()Ljava/lang/String;", nil, ruta)
+	if err != nil || !ok || textoDe(str) != "res/watchface.xml" {
+		t.Fatalf("Path.toString = %T(%v), ok=%v err=%v", str, str, ok, err)
 	}
 }
 

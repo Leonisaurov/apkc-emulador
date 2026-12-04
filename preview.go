@@ -1795,7 +1795,12 @@ func modeloVistaDeAPKConOpciones(datos []byte, o opcionesPreview) (*modeloVista,
 			preferida := descriptorDeActividad(modelo.Paquete, nombreActividad)
 			var errEventos error
 			modelo.Ejecucion, layoutID, errEventos = ejecutaOnCreateConEventosConRom(dxs, tabla, preferida, o.guion,
-				func(m *maquinaDalvik) { preparaVistasDelLayout(m, zr, tabla, o.layout, nombreActividad) },
+				func(m *maquinaDalvik) {
+					m.apk = zr
+					m.apkPackage = modelo.Paquete
+					m.manifest = ctxManifiesto
+					preparaVistasDelLayout(m, zr, tabla, o.layout, nombreActividad)
+				},
 				declaradas, rom, modelo.Paquete, func(prog *programaDalvik) {
 					prog.caracteristicasSistema = make(map[string]bool, len(o.caracteristicas))
 					for _, caracteristica := range o.caracteristicas {

@@ -46,6 +46,7 @@ import (
 	"io"
 	"math"
 	"os"
+	"path"
 	"reflect"
 	"regexp"
 	"sort"
@@ -1136,12 +1137,22 @@ func (m *maquinaDalvik) composerSintetico() *objetoDalvik {
 
 // maquinaDalvik es el estado de una ejecución.
 type maquinaDalvik struct {
-	prog     *programaDalvik
-	tabla    *tablaRecursos
-	pasos    int
-	capturas []capturaTexto
-	consola  []lineaConsola
-	avisos   []string
+	prog  *programaDalvik
+	tabla *tablaRecursos
+	// apk y apkPackage permiten que Resources resuelva archivos del APK actual sin acceder al
+	// filesystem del host. La vista previa retiene el lector ZIP de la entrada que ya abrió.
+	apk                 *zip.Reader
+	apkPackage          string
+	manifest            *contextoVista
+	recursosRawAbiertos []string
+	elementosSAX        int
+	intentosSAX         int
+	callbacksSAX        int
+	errorSAX            string
+	pasos               int
+	capturas            []capturaTexto
+	consola             []lineaConsola
+	avisos              []string
 	// peticionesPermisos son las peticiones de permisos que la app hizo en esta ejecución, en orden.
 	// Cada una se anota al pedirse y se marca como entregada cuando su callback termina.
 	peticionesPermisos []peticionPermisosGuardada
@@ -1297,6 +1308,17 @@ type maquinaDalvik struct {
 	// mainLooper es el Looper estable de la única cola que representa esta vista previa. El SDK
 	// devuelve la misma identidad en getMainLooper(), myLooper() y Handler.getLooper().
 	mainLooper *objetoDalvik
+	// choreographer conserva la instancia del callback de frame del perfil. Sus cuadros entran en
+	// la misma cola de tiempo lógico que los Handler; no hay reloj ni pantalla del host.
+	choreographer *objetoDalvik
+	// wallpaperVisible es el estado de visibilidad que informa el perfil al WallpaperService. No hay
+	// una pantalla ni un Surface real; por defecto el servicio empieza oculto.
+	wallpaperVisible bool
+	// memoriaPerfilBytes es la capacidad determinista que ven las consultas de ActivityManager.
+	// Es un perfil lógico de preview, no una lectura de la memoria del navegador o del dispositivo.
+	memoriaTotalBytes      int64
+	memoriaDisponibleBytes int64
+	memoriaUmbralBytes     int64
 	// runtime sintetiza Runtime.getRuntime(); availableProcessors informa un procesador porque la
 	// máquina no crea trabajadores concurrentes y ejecuta las tareas en un solo hilo lógico.
 	runtime *objetoDalvik
@@ -1855,6 +1877,130 @@ func elementosDeFlujoModelado(obj *objetoDalvik) ([]any, bool) {
 	return elementos, ok
 }
 
+func objetoDeFlujoJavaModelado(elementos []any) *objetoDalvik {
+	return &objetoDalvik{clase: "Ljava/util/stream/Stream;", campos: map[string]any{
+		"flujo.elementos": append([]any(nil), elementos...),
+	}}
+}
+
+// intentaFlujoJava ejecuta operaciones de Stream del JDK sobre colecciones que el propio DEX creó.
+// Los predicados y consumidores siguen siendo métodos DEX de la aplicación.
+func (m *maquinaDalvik) intentaFlujoJava(ref *dexMethod, receptor any, vals []any) (any, bool, error) {
+	if ref == nil {
+		return nil, false, nil
+	}
+	proto := descDeProto(ref.proto)
+	const (
+		protoStreamCollection = "()Ljava/util/stream/Stream;"
+		protoPredicate        = "(Ljava/util/function/Predicate;)Z"
+		protoFilter           = "(Ljava/util/function/Predicate;)Ljava/util/stream/Stream;"
+		protoCollect          = "(Ljava/util/stream/Collector;)Ljava/lang/Object;"
+		protoForEach          = "(Ljava/util/function/Consumer;)V"
+	)
+	if (ref.owner == "Ljava/util/Collection;" || ref.owner == "Ljava/util/List;") &&
+		ref.name == "stream" && proto == protoStreamCollection && len(vals) == 0 {
+		if elementos, ok := elementosDeListaModelada(receptor); ok {
+			return objetoDeFlujoJavaModelado(elementos), true, nil
+		}
+		return nil, false, nil
+	}
+	if ref.owner == "Ljava/util/stream/Collectors;" && ref.name == "toList" &&
+		proto == "()Ljava/util/stream/Collector;" && len(vals) == 0 {
+		return &objetoDalvik{clase: "Ljava/util/stream/Collector;", campos: map[string]any{
+			"stream.collector.toList": true,
+		}}, true, nil
+	}
+	if ref.owner != "Ljava/util/stream/Stream;" {
+		return nil, false, nil
+	}
+	elementos, modelado := elementosDeFlujoModelado(func() *objetoDalvik {
+		obj, _ := receptor.(*objetoDalvik)
+		return obj
+	}())
+	if !modelado {
+		return nil, false, nil
+	}
+	ejecutaPredicado := func(pred any, elemento any) (bool, error) {
+		funcion, ok := pred.(*objetoDalvik)
+		if !ok || funcion == nil {
+			return false, fmt.Errorf("Stream.%s recibió un Predicate nulo", ref.name)
+		}
+		metodo := m.metodoDeBibliotecaDesugada(funcion.clase, "test", "(Ljava/lang/Object;)Z")
+		if metodo == nil {
+			return false, fmt.Errorf("Stream.%s: %s no implementa Predicate.test con cuerpo DEX", ref.name, claseCorta(funcion.clase))
+		}
+		res, err := m.ejecutaCuerpo(funcion.clase, metodo,
+			[]any{funcion, elemento}, []string{funcion.clase, "Ljava/lang/Object;"})
+		if err != nil {
+			return false, err
+		}
+		valor, err := aInt32(res)
+		return valor != 0, err
+	}
+	switch ref.name {
+	case "anyMatch":
+		if proto != protoPredicate || len(vals) != 1 {
+			return nil, false, nil
+		}
+		for _, elemento := range elementos {
+			coincide, err := ejecutaPredicado(vals[0], elemento)
+			if err != nil {
+				return nil, true, err
+			}
+			if coincide {
+				return int32(1), true, nil
+			}
+		}
+		return int32(0), true, nil
+	case "filter":
+		if proto != protoFilter || len(vals) != 1 {
+			return nil, false, nil
+		}
+		filtrados := make([]any, 0, len(elementos))
+		for _, elemento := range elementos {
+			coincide, err := ejecutaPredicado(vals[0], elemento)
+			if err != nil {
+				return nil, true, err
+			}
+			if coincide {
+				filtrados = append(filtrados, elemento)
+			}
+		}
+		return objetoDeFlujoJavaModelado(filtrados), true, nil
+	case "collect":
+		if proto != protoCollect || len(vals) != 1 {
+			return nil, false, nil
+		}
+		collector, ok := vals[0].(*objetoDalvik)
+		if !ok || collector == nil || collector.campos["stream.collector.toList"] != true {
+			return nil, false, nil
+		}
+		lista := &objetoDalvik{clase: "Ljava/util/ArrayList;", campos: map[string]any{},
+			lista: append([]any(nil), elementos...)}
+		return lista, true, nil
+	case "forEach":
+		if proto != protoForEach || len(vals) != 1 {
+			return nil, false, nil
+		}
+		consumidor, ok := vals[0].(*objetoDalvik)
+		if !ok || consumidor == nil {
+			return nil, true, nuevaExcepcion("Ljava/lang/NullPointerException;", "Stream.forEach action")
+		}
+		metodo := m.metodoDeBibliotecaDesugada(consumidor.clase, "accept", "(Ljava/lang/Object;)V")
+		if metodo == nil {
+			return nil, true, fmt.Errorf("Stream.forEach: %s no implementa Consumer.accept con cuerpo DEX", claseCorta(consumidor.clase))
+		}
+		for _, elemento := range elementos {
+			if _, err := m.ejecutaCuerpo(consumidor.clase, metodo,
+				[]any{consumidor, elemento}, []string{consumidor.clase, "Ljava/lang/Object;"}); err != nil {
+				return nil, true, err
+			}
+		}
+		return nil, true, nil
+	}
+	return nil, false, nil
+}
+
 // metodoDeBibliotecaDesugada busca el cuerpo de un método por su firma. El method_id de estas
 // clases en `classes.dex` de NewPipe trae el nombre corrupto (`, radius=`, `Bt2020`, `>;)I`), así
 // que el nombre canónico se prueba primero y, si no está, se elige el único método de ESA clase con
@@ -2051,7 +2197,8 @@ func nuevaMaquina(p *programaDalvik, tabla *tablaRecursos) *maquinaDalvik {
 		bitmaps:           map[*objetoDalvik]*nativearm64.GuestBitmap{},
 		imagenActualizada: map[*objetoDalvik]bool{},
 		marcasConocidas:   map[uint32]bool{}, gruposRadio: map[uint32][]uint32{},
-		grupoDe: map[uint32]uint32{}, reloj: &reloj, enArranque: true}
+		grupoDe: map[uint32]uint32{}, reloj: &reloj, enArranque: true,
+		memoriaTotalBytes: 512 << 20, memoriaDisponibleBytes: 256 << 20, memoriaUmbralBytes: 64 << 20}
 }
 
 // ahora lee el reloj lógico en milisegundos. Sin reloj (una máquina armada a mano en una prueba) el
@@ -7769,25 +7916,16 @@ func valorDeArrayData(tipo string, ancho int, bits uint64) any {
 
 // esCadenaDe sube por la jerarquía del dex desde una clase concreta.
 func (m *maquinaDalvik) esCadenaDe(clase, tipo string) bool {
-	for i := 0; i < 32; i++ {
-		if clase == tipo {
-			return true
-		}
-		cl, ok := m.prog.clases[clase]
-		if !ok {
-			break
-		}
-		if cl.super == "" || cl.super == clase {
-			break
-		}
-		clase = cl.super
+	if clase == tipo {
+		return true
 	}
-	return false
+	return implementaInterfazDex(m.prog, clase, tipo)
 }
 
-// esDe responde a `instance-of` subiendo por la jerarquía del dex. La clase concreta que un
-// `check-cast` dejó atrás vale también: sin ella el host de AppCompatDelegateImpl, castado a
-// LifecycleOwner, no era reconocido como Activity y ensureWindow lanzaba «not been given a Window».
+// esDe responde a `instance-of` siguiendo superclases e interfaces transitivas del dex. La clase
+// concreta que un `check-cast` dejó atrás vale también: sin ella el host de AppCompatDelegateImpl,
+// castado a LifecycleOwner, no era reconocido como Activity y ensureWindow lanzaba «not been given
+// a Window».
 func (m *maquinaDalvik) esDe(obj *objetoDalvik, tipo string) bool {
 	if obj.claseConcreta != "" && m.esCadenaDe(obj.claseConcreta, tipo) {
 		return true
@@ -9004,6 +9142,9 @@ func (m *maquinaDalvik) invoca(op byte, d *dexFile, idx uint32, palabras []int, 
 	// method_id de `stream` y `unmodifiableList` en classes.dex trae el nombre corrupto, y el
 	// predicado tiene que ejecutarse sobre los servicios reales, no devolver un nombre fijo.
 	if v, ok, err := m.intentaFlujoDesugado(&ref, receptor, vals); ok || err != nil {
+		return v, err
+	}
+	if v, ok, err := m.intentaFlujoJava(&ref, receptor, vals); ok || err != nil {
 		return v, err
 	}
 
@@ -12136,6 +12277,9 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			"Landroid/widget/CompoundButton;", "Landroid/widget/CheckedTextView;")
 	}
 	obj, _ := receptor.(*objetoDalvik)
+	if v, ok, err := m.intentaStubXML(candidatos, nombre, proto, vals, receptor); ok || err != nil {
+		return v, ok, err
+	}
 	if obj != nil && obj.nativeBitmap != nil {
 		bitmap := obj.nativeBitmap
 		switch nombre {
@@ -12997,6 +13141,42 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 		if len(vals) == 0 && es("Landroid/os/Looper;") {
 			return m.looperPrincipalSintetico(), true, nil
 		}
+	case "getInstance":
+		if len(vals) == 0 && es("Landroid/view/Choreographer;") {
+			if m.choreographer == nil {
+				m.choreographer = &objetoDalvik{clase: "Landroid/view/Choreographer;", campos: map[string]any{}}
+			}
+			return m.choreographer, true, nil
+		}
+	case "postFrameCallback":
+		if len(vals) == 1 && obj != nil && es("Landroid/view/Choreographer;") &&
+			proto == "(Landroid/view/Choreographer$FrameCallback;)V" {
+			callback, ok := vals[0].(*objetoDalvik)
+			if !ok || callback == nil {
+				return nil, true, fmt.Errorf("Choreographer.postFrameCallback recibió un callback nulo")
+			}
+			// El reloj lógico avanza a 60 Hz. La tarea no corre hasta que el perfil avanza el
+			// tiempo; un callback que pida otro frame se queda para el siguiente paso y no forma
+			// un bucle síncrono dentro de `postFrameCallback`.
+			m.programa(m.ahora()+16, "Choreographer.doFrame", callback, func() error {
+				met := m.buscaMetodo(callback.clase, "doFrame", "(J)V")
+				if met == nil {
+					return fmt.Errorf("%s no implementa Choreographer.FrameCallback.doFrame(J)V", claseCorta(callback.clase))
+				}
+				nanos := multiplicaInt64Saturado(m.ahora(), 1_000_000)
+				_, err := m.ejecutaCuerpo(callback.clase, met, []any{callback, nanos},
+					[]string{callback.clase, "J"})
+				return err
+			})
+			return nil, true, nil
+		}
+	case "removeFrameCallback":
+		if len(vals) == 1 && obj != nil && es("Landroid/view/Choreographer;") &&
+			proto == "(Landroid/view/Choreographer$FrameCallback;)V" {
+			callback, _ := vals[0].(*objetoDalvik)
+			m.quitaTareas(callback)
+			return nil, true, nil
+		}
 	case "myLooper":
 		if len(vals) == 0 && es("Landroid/os/Looper;") {
 			return m.looperPrincipalSintetico(), true, nil
@@ -13383,6 +13563,25 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			return &objetoDalvik{clase: "Landroid/app/Application;",
 				campos: map[string]any{"esContexto": true}}, true, nil
 		}
+	case "createDeviceProtectedStorageContext":
+		// Android devuelve otro Context con acceso al almacenamiento privado protegido por
+		// dispositivo. Este preview no mantiene dos sandboxes de archivos; conservar el Context
+		// permite que las llamadas posteriores produzcan la excepción real de archivo ausente en
+		// lugar de un receptor nulo. No se afirma que exista almacenamiento protegido real.
+		if len(vals) == 0 && esContexto() && proto == "()Landroid/content/Context;" {
+			m.avisaAproximacionApi(candidatos, nombre, proto, "contexto-storage-protegido",
+				"createDeviceProtectedStorageContext: se conserva el Context; no hay sandbox privado de Android")
+			return obj, true, nil
+		}
+	case "openFileInput":
+		// Context.openFileInput lanza FileNotFoundException cuando el archivo privado no existe.
+		// Devolver un error Go o el cero null evita que el try/catch DEX de AndroidX pueda tomar su
+		// ruta de ausencia normal (medido en WallpaperInteractiveWatchFaceInstanceParams).
+		if len(vals) == 1 && obj != nil && esContexto() &&
+			proto == "(Ljava/lang/String;)Ljava/io/FileInputStream;" {
+			return nil, true, nuevaExcepcion("Ljava/io/FileNotFoundException;",
+				"open failed: %s (No such file or directory)", textoDe(vals[0]))
+		}
 	case "getFragmentManager":
 		// Lifecycle inyecta ReportFragment desde Activity.onCreate. La vista previa ya despacha su
 		// ciclo de vida desde el modelo de pantallas, así que conserva un FragmentManager sintético
@@ -13422,6 +13621,73 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 				return objetoInerte("Landroid/view/accessibility/AccessibilityManager;",
 					markerInerteAccesibilidad), true, nil
 			}
+			if nombreServicio, ok := cadenaDe(vals[0]); ok && nombreServicio == "keyguard" {
+				m.avisaAproximacionApi(candidatos, nombre, proto, "estado-keyguard-sintetico",
+					"getSystemService(keyguard): se entrega un KeyguardManager del perfil desbloqueado; no hay pantalla de bloqueo real")
+				return &objetoDalvik{clase: "Landroid/app/KeyguardManager;", campos: map[string]any{
+					"keyguard.manager": true,
+				}}, true, nil
+			}
+			if nombreServicio, ok := cadenaDe(vals[0]); ok && nombreServicio == "power" {
+				m.avisaAproximacionApi(candidatos, nombre, proto, "power-manager-sintetico",
+					"getSystemService(power): se entrega un PowerManager sin hardware de energía real")
+				return &objetoDalvik{clase: "Landroid/os/PowerManager;", campos: map[string]any{
+					"power.manager": true,
+				}}, true, nil
+			}
+			if nombreServicio, ok := cadenaDe(vals[0]); ok && nombreServicio == "activity" {
+				m.avisaAproximacionApi(candidatos, nombre, proto, "activity-manager-memoria-perfil",
+					"getSystemService(activity): ActivityManager devuelve la memoria configurada en el perfil de preview")
+				return &objetoDalvik{clase: "Landroid/app/ActivityManager;", campos: map[string]any{
+					"activity.manager": true,
+				}}, true, nil
+			}
+		}
+	case "getMemoryInfo":
+		if len(vals) == 1 && obj != nil && es("Landroid/app/ActivityManager;") &&
+			proto == "(Landroid/app/ActivityManager$MemoryInfo;)V" {
+			info, ok := vals[0].(*objetoDalvik)
+			if !ok || info == nil {
+				return nil, true, nuevaExcepcion("Ljava/lang/NullPointerException;", "outInfo")
+			}
+			if info.campos == nil {
+				info.campos = map[string]any{}
+			}
+			const ownerMemoryInfo = "Landroid/app/ActivityManager$MemoryInfo;."
+			info.campos[ownerMemoryInfo+"availMem"] = m.memoriaDisponibleBytes
+			info.campos[ownerMemoryInfo+"totalMem"] = m.memoriaTotalBytes
+			info.campos[ownerMemoryInfo+"threshold"] = m.memoriaUmbralBytes
+			info.campos[ownerMemoryInfo+"lowMemory"] = boolAInt(m.memoriaDisponibleBytes <= m.memoriaUmbralBytes)
+			return nil, true, nil
+		}
+	case "addCallback":
+		if obj != nil && es("Landroid/view/SurfaceHolder;") && len(vals) == 1 &&
+			proto == "(Landroid/view/SurfaceHolder$Callback;)V" {
+			callback, _ := vals[0].(*objetoDalvik)
+			if callback != nil {
+				actuales, _ := obj.campos["surface.callbacks"].([]*objetoDalvik)
+				for _, actual := range actuales {
+					if actual == callback {
+						return nil, true, nil
+					}
+				}
+				obj.campos["surface.callbacks"] = append(actuales, callback)
+			}
+			return nil, true, nil
+		}
+	case "removeCallback":
+		if obj != nil && es("Landroid/view/SurfaceHolder;") && len(vals) == 1 &&
+			proto == "(Landroid/view/SurfaceHolder$Callback;)V" {
+			callback, _ := vals[0].(*objetoDalvik)
+			actuales, _ := obj.campos["surface.callbacks"].([]*objetoDalvik)
+			for i, actual := range actuales {
+				if actual == callback {
+					actuales = append(actuales[:i], actuales[i+1:]...)
+					break
+				}
+			}
+			obj.campos["surface.callbacks"] = actuales
+			return nil, true, nil
 		}
 	case "createPackageContext":
 		// Termux pide un contexto del paquete para leer sus propiedades. La vista previa no tiene
@@ -13701,6 +13967,26 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 				}
 			}
 			obj.campos["handler.looper"] = looper
+			return nil, true, nil
+		}
+		if obj != nil && es("Ljava/lang/String;") && proto == "([CII)V" && len(vals) == 3 {
+			caracteres, ok := vals[0].(*arregloDalvik)
+			inicio, errInicio := aInt32(vals[1])
+			cuenta, errCuenta := aInt32(vals[2])
+			if !ok || caracteres == nil || caracteres.tipo != "[C" || errInicio != nil || errCuenta != nil ||
+				inicio < 0 || cuenta < 0 || int(inicio+cuenta) > len(caracteres.datos) {
+				return nil, true, nuevaExcepcion("Ljava/lang/StringIndexOutOfBoundsException;",
+					"String(char[], %d, %d)", inicio, cuenta)
+			}
+			unidades := make([]uint16, cuenta)
+			for i := range unidades {
+				valor, err := aInt32(caracteres.datos[int(inicio)+i])
+				if err != nil {
+					return nil, true, err
+				}
+				unidades[i] = uint16(valor)
+			}
+			obj.texto = string(utf16.Decode(unidades))
 			return nil, true, nil
 		}
 		if obj != nil && es("Landroid/os/Bundle;") && proto == "()V" && len(vals) == 0 {
@@ -14516,6 +14802,11 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 		if len(vals) == 0 && obj != nil && es("Landroid/view/MenuItem;") {
 			return boolAInt(obj.itemVisible), true, nil
 		}
+		if len(vals) == 0 && obj != nil && es("Landroid/service/wallpaper/WallpaperService$Engine;") {
+			m.avisaAproximacionApi(candidatos, nombre, proto, "visibilidad-wallpaper-sintetica",
+				"WallpaperService.Engine.isVisible: se usa la visibilidad del perfil; no hay una ventana ni Surface del host")
+			return boolAInt(m.wallpaperVisible), true, nil
+		}
 	case "setEnabled":
 		if len(vals) == 1 && obj != nil && es("Landroid/view/MenuItem;") {
 			obj.itemHabilitado = boolDe(vals[0])
@@ -14676,6 +14967,36 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 				"(aproximación)")
 			return int32(0), true, nil
 		}
+	case "isDeviceLocked", "isKeyguardLocked":
+		if len(vals) == 0 && proto == "()Z" && obj != nil &&
+			es("Landroid/app/KeyguardManager;") && obj.campos["keyguard.manager"] == true {
+			m.avisaAproximacionApi(candidatos, nombre, proto, "estado-keyguard-sintetico",
+				"KeyguardManager.isDeviceLocked: el perfil de preview inicia desbloqueado; no hay estado de bloqueo real")
+			return int32(0), true, nil
+		}
+	case "newWakeLock":
+		if len(vals) == 2 && obj != nil && es("Landroid/os/PowerManager;") &&
+			proto == "(ILjava/lang/String;)Landroid/os/PowerManager$WakeLock;" {
+			return &objetoDalvik{clase: "Landroid/os/PowerManager$WakeLock;", campos: map[string]any{
+				"wakelock.held": false,
+			}}, true, nil
+		}
+	case "setReferenceCounted":
+		if len(vals) == 1 && obj != nil && es("Landroid/os/PowerManager$WakeLock;") && proto == "(Z)V" {
+			obj.campos["wakelock.referenceCounted"] = boolDe(vals[0])
+			return nil, true, nil
+		}
+	case "acquire", "release":
+		if obj != nil && es("Landroid/os/PowerManager$WakeLock;") &&
+			(proto == "()V" || nombre == "acquire" && proto == "(J)V") {
+			obj.campos["wakelock.held"] = nombre == "acquire"
+			return nil, true, nil
+		}
+	case "isHeld":
+		if len(vals) == 0 && proto == "()Z" && obj != nil &&
+			es("Landroid/os/PowerManager$WakeLock;") {
+			return boolAInt(obj.campos["wakelock.held"] == true), true, nil
+		}
 	case "getBondedDevices":
 		if len(vals) == 0 && obj != nil && es("Landroid/bluetooth/BluetoothAdapter;") {
 			return &objetoDalvik{clase: "Ljava/util/Set;", campos: map[string]any{},
@@ -14748,7 +15069,9 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 		// `AppAdapter.searchQuery` baja a minúsculas el `toString()` de cada app antes de filtrar.
 		// `cadenaDe` acepta tanto el String del dex como el literal Go que entrega `StringBuilder`;
 		// usar el objeto aquí dejaba un receptor nulo y la lista nunca se pintaba.
-		if len(vals) == 0 {
+		localeValido := len(vals) == 0 || (len(vals) == 1 &&
+			proto == "(Ljava/util/Locale;)Ljava/lang/String;")
+		if localeValido {
 			if texto, esCadena := cadenaDe(receptor); esCadena {
 				if nombre == "toLowerCase" {
 					texto = strings.ToLower(texto)
@@ -15196,6 +15519,29 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			}
 		}
 	case "get":
+		// Java NIO Paths.get(first, more...) es usado por el parser Watch para formar rutas de
+		// recursos (`res/watchface.xml`). Se conserva la ruta lógica Android; no se consulta el FS
+		// del host ni el del navegador.
+		if es("Ljava/nio/file/Paths;") && proto == "(Ljava/lang/String;[Ljava/lang/String;)Ljava/nio/file/Path;" &&
+			len(vals) == 2 {
+			primero, ok := cadenaDe(vals[0])
+			if !ok {
+				return nil, true, nuevaExcepcion("Ljava/lang/NullPointerException;", "first")
+			}
+			partes := []string{primero}
+			if mas, ok := vals[1].(*arregloDalvik); ok && mas != nil {
+				for _, valor := range mas.datos {
+					parte, ok := cadenaDe(valor)
+					if !ok {
+						return nil, true, nuevaExcepcion("Ljava/lang/NullPointerException;", "more")
+					}
+					partes = append(partes, parte)
+				}
+			}
+			return &objetoDalvik{clase: "Ljava/nio/file/Path;", campos: map[string]any{
+				"nio.path": path.Join(partes...),
+			}}, true, nil
+		}
 		if len(vals) == 1 && obj != nil && es("Ljava/lang/reflect/Field;") &&
 			proto == "(Ljava/lang/Object;)Ljava/lang/Object;" && (vals[0] == nil || vals[0] == int32(0)) &&
 			obj.campos["reflection.field.owner"] == "Landroid/os/Build$VERSION;" &&
@@ -16613,6 +16959,11 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 				"solo se invoca por reflexión Throwable.addSuppressed(Throwable)", "")
 		}
 	case "toString":
+		if len(vals) == 0 && obj != nil && es("Ljava/nio/file/Path;") {
+			if nombre, ok := obj.campos["nio.path"].(string); ok {
+				return cadenaObjeto(nombre), true, nil
+			}
+		}
 		// `Arrays.toString(Object[])` es estático: entrega `[a, b]` con el texto de cada hueco y
 		// `null` para los vacíos, como el framework. Termux lo usa al describir las propiedades.
 		if len(vals) == 1 && es("Ljava/util/Arrays;") {
@@ -16657,6 +17008,30 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			if original, ok := cadenaDe(receptor); ok {
 				return cadenaObjeto(strings.ReplaceAll(original, textoDe(vals[0]), textoDe(vals[1]))), true, nil
 			}
+		}
+	case "replaceAll":
+		// String.replaceAll usa una expresión regular. El manejador SAX del runtime Watch elimina
+		// los separadores Unicode y de línea antes de acumular el texto entre etiquetas.
+		if len(vals) == 2 && es("Ljava/lang/String;") &&
+			proto == "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;" {
+			original, ok := cadenaDe(receptor)
+			if !ok {
+				return nil, true, nuevaExcepcion("Ljava/lang/NullPointerException;", "replaceAll receiver")
+			}
+			patron := textoDe(vals[0])
+			re, err := compilaRegexJava(patron, 0)
+			if err != nil {
+				return nil, true, nuevaExcepcion("Ljava/util/regex/PatternSyntaxException;", "%v", err)
+			}
+			return cadenaObjeto(re.ReplaceAllString(original, textoDe(vals[1]))), true, nil
+		}
+	case "trim":
+		if len(vals) == 0 && es("Ljava/lang/String;") && proto == "()Ljava/lang/String;" {
+			original, ok := cadenaDe(receptor)
+			if !ok {
+				return nil, true, nuevaExcepcion("Ljava/lang/NullPointerException;", "trim receiver")
+			}
+			return cadenaObjeto(strings.Trim(original, "\x00\x01\x02\x03\x04\x05\x06\a\b\t\n\v\f\r\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f ")), true, nil
 		}
 	case "length":
 		if len(vals) == 0 && obj != nil && es("Ljava/io/File;") {
