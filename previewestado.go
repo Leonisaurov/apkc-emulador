@@ -114,6 +114,7 @@ type metodoEstado struct {
 type arregloEstado struct {
 	Tipo  string      `json:"tipo"`
 	Datos []nodoValor `json:"datos"`
+	Bytes []byte      `json:"bytes,omitempty"`
 }
 
 type objetoEstado struct {
@@ -533,7 +534,7 @@ func capturaValor(v any, to *tablaObjetos) nodoValor {
 }
 
 func capturaArreglo(a *arregloDalvik, to *tablaObjetos) arregloEstado {
-	ae := arregloEstado{Tipo: a.tipo}
+	ae := arregloEstado{Tipo: a.tipo, Bytes: append([]byte(nil), a.bytes...)}
 	for _, dato := range a.datos {
 		ae.Datos = append(ae.Datos, capturaValor(dato, to))
 	}
@@ -840,6 +841,7 @@ func decodificaLista(origen []nodoValor, objs []*objetoDalvik, arrs []*arregloDa
 func rellenaArreglo(a *arregloDalvik, ae arregloEstado, objs []*objetoDalvik, arrs []*arregloDalvik) {
 	a.tipo = ae.Tipo
 	a.datos = decodificaLista(ae.Datos, objs, arrs)
+	a.bytes = append([]byte(nil), ae.Bytes...)
 }
 
 func rellenaObjeto(o *objetoDalvik, oe objetoEstado, objs []*objetoDalvik, arrs []*arregloDalvik) {

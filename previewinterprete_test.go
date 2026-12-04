@@ -2080,6 +2080,99 @@ func TestClinitPerezosoSinCuerpoNoSeReintenta(t *testing.T) {
 	}
 }
 
+func TestOsConstantsExposeValoresPOSIXAndroid(t *testing.T) {
+	m := nuevaMaquina(&programaDalvik{clases: map[string]*claseDalvik{}}, nil)
+	casos := []struct {
+		campo string
+		valor int32
+	}{
+		{"S_IFMT", 0xf000}, {"S_IFDIR", 0x4000}, {"S_IFREG", 0x8000},
+		{"S_IRUSR", 0x100}, {"O_RDONLY", 0}, {"O_CREAT", 0x40},
+		{"ENOENT", 2}, {"EACCES", 13}, {"SIGKILL", 9},
+	}
+	for _, caso := range casos {
+		valor, err := m.leeEstatico(dexField{
+			owner: "Landroid/system/OsConstants;", name: caso.campo, typeOf: "I",
+		})
+		if err != nil || valor != caso.valor {
+			t.Errorf("OsConstants.%s = %v, %v; se esperaba %d", caso.campo, valor, err, caso.valor)
+		}
+	}
+	if valor, err := m.leeEstatico(dexField{
+		owner: "Landroid/system/OsConstants;", name: "NO_SUCH_CONSTANT", typeOf: "I",
+	}); err != nil || valor != int32(0) {
+		t.Errorf("la constante no modelada debe conservar el cero por defecto: %v, %v", valor, err)
+	}
+}
+
+func TestPerfilAndroid15InvitadoARM64(t *testing.T) {
+	m := nuevaMaquina(&programaDalvik{clases: map[string]*claseDalvik{}}, nil)
+	for _, caso := range []struct {
+		owner string
+		name  string
+		want  string
+	}{
+		{"Landroid/os/Build$VERSION;", "RELEASE", "15"},
+		{"Landroid/os/Build$VERSION;", "CODENAME", "REL"},
+		{"Landroid/os/Build;", "CPU_ABI", "arm64-v8a"},
+		{"Landroid/os/Build;", "HARDWARE", "apkc"},
+	} {
+		got, err := m.leeEstatico(dexField{owner: caso.owner, name: caso.name, typeOf: "Ljava/lang/String;"})
+		if err != nil || textoDe(got) != caso.want {
+			t.Errorf("%s.%s = %v, %v; want %q", caso.owner, caso.name, got, err, caso.want)
+		}
+	}
+	sdk, err := m.leeEstatico(dexField{owner: "Landroid/os/Build$VERSION;", name: "SDK_INT", typeOf: "I"})
+	if err != nil || sdk != int32(35) {
+		t.Errorf("Build.VERSION.SDK_INT = %v, %v; want 35", sdk, err)
+	}
+	abis, err := m.leeEstatico(dexField{owner: "Landroid/os/Build;", name: "SUPPORTED_ABIS", typeOf: "[Ljava/lang/String;"})
+	if err != nil {
+		t.Fatalf("Build.SUPPORTED_ABIS: %v", err)
+	}
+	array, ok := abis.(*arregloDalvik)
+	if !ok || array.tipo != "[Ljava/lang/String;" || len(array.datos) != 1 || textoDe(array.datos[0]) != "arm64-v8a" {
+		t.Fatalf("Build.SUPPORTED_ABIS = %#v", abis)
+	}
+}
+
+func TestOsLstatDevuelveNodoPrivadoOErrnoRealDelModelo(t *testing.T) {
+	m := nuevaMaquina(&programaDalvik{clases: map[string]*claseDalvik{}}, nil)
+	m.apkPackage = "com.termux"
+	candidatos := []string{"Landroid/system/Os;"}
+	proto := "(Ljava/lang/String;)Landroid/system/StructStat;"
+
+	valor, atendido, err := m.intentaStub(candidatos, "lstat", proto,
+		[]any{cadenaObjeto("/data/data/com.termux/files")}, nil)
+	if err != nil || !atendido {
+		t.Fatalf("Os.lstat de files: valor=%v atendido=%v err=%v", valor, atendido, err)
+	}
+	stat, ok := valor.(*objetoDalvik)
+	if !ok || stat == nil || stat.clase != "Landroid/system/StructStat;" {
+		t.Fatalf("Os.lstat de files devolvió %T(%v), se esperaba StructStat", valor, valor)
+	}
+	if modo := stat.campos["Landroid/system/StructStat;.st_mode"]; modo != int32(0x4000|0755) {
+		t.Errorf("modo de /data/data/com.termux/files = %v; se esperaba directorio 0755", modo)
+	}
+	for _, clave := range []string{
+		"Landroid/system/StructStat;.st_atim",
+		"Landroid/system/StructStat;.st_mtim",
+		"Landroid/system/StructStat;.st_ctim",
+	} {
+		if stat.campos[clave] == nil {
+			t.Errorf("StructStat no contiene %s", clave)
+		}
+	}
+
+	_, atendido, err = m.intentaStub(candidatos, "lstat", proto,
+		[]any{cadenaObjeto("/data/data/com.termux/files/usr")}, nil)
+	fallo := excepcionDe(err)
+	if !atendido || fallo == nil || fallo.tipo != "Landroid/system/ErrnoException;" ||
+		!strings.Contains(fallo.objeto.mensajeExcepcion, "ENOENT") {
+		t.Fatalf("Os.lstat de prefix inexistente = atendido:%v error:%v; se esperaba ErrnoException ENOENT", atendido, err)
+	}
+}
+
 func claseConClinitAritmetico(nombre string, d *dexFile) *claseDalvik {
 	return &claseDalvik{nombre: nombre, super: "Ljava/lang/Object;", acceso: 0x0001,
 		metodos: map[string]*metodoDalvik{

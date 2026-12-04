@@ -296,3 +296,34 @@ public class Fallo { public static int value; }`})
 		t.Fatalf("NoClassDefFoundError no retuvo la excepción restaurada como causa: %#v", posterior.objeto.campos)
 	}
 }
+
+func TestEstadoConservaByteArrayCompactoDeJNI(t *testing.T) {
+	want := []byte{0, 0x80, 0xff, 0x01}
+	arreglo := &arregloDalvik{tipo: "[B", bytes: append([]byte(nil), want...)}
+	m := nuevaMaquina(nil, nil)
+	m.actividad = &objetoDalvik{clase: "Lcom/termux/app/TermuxActivity;", campos: map[string]any{
+		"bootstrap": arreglo,
+	}}
+
+	estado := capturaEstado(m)
+	if len(estado.Arreglos) != 1 || len(estado.Arreglos[0].Datos) != 0 ||
+		string(estado.Arreglos[0].Bytes) != string(want) {
+		t.Fatalf("el snapshot expandió o perdió el byte[] compacto: %+v", estado.Arreglos)
+	}
+	serializado, err := json.Marshal(estado)
+	if err != nil {
+		t.Fatalf("el byte[] compacto no se serializa: %v", err)
+	}
+	var decodificado estadoWasm
+	if err := json.Unmarshal(serializado, &decodificado); err != nil {
+		t.Fatalf("el estado compacto no se decodifica: %v", err)
+	}
+	restaurada, err := restauraEstado(&decodificado)
+	if err != nil {
+		t.Fatalf("el estado compacto no se restaura: %v", err)
+	}
+	actual, ok := restaurada.actividad.campos["bootstrap"].(*arregloDalvik)
+	if !ok || actual == nil || string(actual.bytes) != string(want) || len(actual.datos) != 0 {
+		t.Fatalf("la restauración no conservó el byte[] compacto: %#v", restaurada.actividad.campos["bootstrap"])
+	}
+}

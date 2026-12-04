@@ -46,6 +46,7 @@ import (
 	"io/fs"
 	"math"
 	"os"
+	"path"
 	"sort"
 	"strconv"
 	"strings"
@@ -371,6 +372,105 @@ type modeloVista struct {
 	// central; inspecciona cabecera (64 bytes) y analiza símbolos con límites por archivo y APK. Nunca
 	// carga ni ejecuta la biblioteca.
 	Nativos []libreriaNativaVista `json:"nativos,omitempty"`
+}
+
+// certificadoFirmanteAPK devuelve el primer certificado X.509 del firmante v2 del APK. Android lo
+// entrega por PackageInfo.signatures; mantener los bytes originales permite que MessageDigest y las
+// utilidades de la app calculen el fingerprint real, sin iniciar jarsigner ni leer el filesystem.
+func certificadoFirmanteAPK(apk []byte) []byte {
+	const eocdFirma = uint32(0x06054b50)
+	const idV2 = uint32(0x7109871a)
+	if len(apk) < 22 {
+		return nil
+	}
+	minimo := len(apk) - (22 + 1<<16)
+	if minimo < 0 {
+		minimo = 0
+	}
+	eocd := -1
+	for i := len(apk) - 22; i >= minimo; i-- {
+		if binary.LittleEndian.Uint32(apk[i:i+4]) == eocdFirma {
+			comentario := int(binary.LittleEndian.Uint16(apk[i+20 : i+22]))
+			if i+22+comentario == len(apk) {
+				eocd = i
+				break
+			}
+		}
+	}
+	if eocd < 0 {
+		return nil
+	}
+	central := int(binary.LittleEndian.Uint32(apk[eocd+16 : eocd+20]))
+	if central < 24 || central > eocd || string(apk[central-16:central]) != "APK Sig Block 42" {
+		return nil
+	}
+	tamano := binary.LittleEndian.Uint64(apk[central-24 : central-16])
+	if tamano < 24 || tamano > uint64(central-8) {
+		return nil
+	}
+	inicio := central - int(tamano) - 8
+	if inicio < 0 || binary.LittleEndian.Uint64(apk[inicio:inicio+8]) != tamano {
+		return nil
+	}
+	leeLongitud := func(datos []byte, cursor *int) ([]byte, bool) {
+		if *cursor < 0 || *cursor+4 > len(datos) {
+			return nil, false
+		}
+		n := uint64(binary.LittleEndian.Uint32(datos[*cursor : *cursor+4]))
+		*cursor += 4
+		if n > uint64(len(datos)-*cursor) {
+			return nil, false
+		}
+		fin := *cursor + int(n)
+		salida := datos[*cursor:fin]
+		*cursor = fin
+		return salida, true
+	}
+	leeCertificado := func(valor []byte) []byte {
+		pos := 0
+		firmantes, ok := leeLongitud(valor, &pos)
+		if !ok {
+			return nil
+		}
+		posFirmantes := 0
+		firmante, ok := leeLongitud(firmantes, &posFirmantes)
+		if !ok {
+			return nil
+		}
+		posFirmante := 0
+		firmado, ok := leeLongitud(firmante, &posFirmante)
+		if !ok {
+			return nil
+		}
+		posFirmado := 0
+		if _, ok = leeLongitud(firmado, &posFirmado); !ok { // digests
+			return nil
+		}
+		certificados, ok := leeLongitud(firmado, &posFirmado)
+		if !ok {
+			return nil
+		}
+		posCert := 0
+		certificado, ok := leeLongitud(certificados, &posCert)
+		if !ok || len(certificado) == 0 {
+			return nil
+		}
+		return append([]byte(nil), certificado...)
+	}
+	for pos := inicio + 8; pos+12 <= central-24; {
+		longitud := binary.LittleEndian.Uint64(apk[pos : pos+8])
+		pos += 8
+		if longitud < 4 || longitud > uint64(central-24-pos) {
+			return nil
+		}
+		id := binary.LittleEndian.Uint32(apk[pos : pos+4])
+		valor := apk[pos+4 : pos+int(longitud)]
+		if id == idV2 {
+			return leeCertificado(valor)
+		}
+		pos += int(longitud)
+	}
+	return nil
 }
 
 // configuracionPreview describe los límites que sí usa el modelo visual y deja explícito lo que
@@ -849,9 +949,13 @@ type romRegla struct {
 // romEntrada es un nodo del árbol sembrado. `contenido` solo se usa en los ficheros: la ROM no lee
 // ficheros reales, así que lo que la app lee es exactamente lo que aquí se sembró.
 type romEntrada struct {
-	Ruta       string `json:"ruta"`
-	Directorio bool   `json:"directorio,omitempty"`
-	Contenido  string `json:"contenido,omitempty"`
+	Ruta            string `json:"ruta"`
+	Directorio      bool   `json:"directorio,omitempty"`
+	Contenido       string `json:"contenido,omitempty"`
+	Binario         bool   `json:"binario,omitempty"`
+	ContenidoBase64 string `json:"contenido_base64,omitempty"`
+	Modo            uint32 `json:"modo,omitempty"`
+	Enlace          string `json:"enlace,omitempty"`
 }
 
 // appRomJSON es una fila del `apps` del JSON: las apps instaladas reales que la página registró.
@@ -884,6 +988,10 @@ type romNodo struct {
 	ruta       string
 	directorio bool
 	contenido  string
+	binario    bool
+	bytes      []byte
+	modo       uint32
+	enlace     string
 	padre      string
 	hijos      []string
 }
@@ -1013,6 +1121,25 @@ func cargaRom(ruta string, permisos []string, guardar string) (*romDalvik, error
 	}
 	for _, e := range j.Arbol {
 		r.pone(e.Ruta, e.Directorio, e.Contenido)
+		if nodo := r.arbol[r.canonica(e.Ruta)]; nodo != nil {
+			if e.Modo != 0 {
+				nodo.modo = e.Modo & 07777
+			}
+			nodo.enlace = e.Enlace
+			if e.Enlace != "" {
+				nodo.modo = 0777
+			}
+		}
+		if e.Binario {
+			contenido, err := base64.StdEncoding.DecodeString(e.ContenidoBase64)
+			if err != nil {
+				return nil, fmt.Errorf("la ROM: contenido binario inválido en %q: %w", e.Ruta, err)
+			}
+			nodo := r.arbol[r.canonica(e.Ruta)]
+			nodo.binario = true
+			nodo.bytes = contenido
+			nodo.contenido = ""
+		}
 	}
 	if j.Apps != nil {
 		r.appsDefinidas = true
@@ -1073,6 +1200,25 @@ func (r *romDalvik) pone(ruta string, directorio bool, contenido string) {
 	}
 	n.directorio = directorio
 	n.contenido = contenido
+	n.binario = false
+	n.bytes = nil
+	n.enlace = ""
+	n.modo = 0644
+	if directorio {
+		n.modo = 0755
+	}
+}
+
+func (r *romDalvik) poneBinario(ruta string, contenido []byte) {
+	if r == nil {
+		return
+	}
+	r.pone(ruta, false, "")
+	if n := r.arbol[r.canonica(ruta)]; n != nil {
+		n.binario = true
+		n.bytes = append(n.bytes[:0], contenido...)
+		n.contenido = ""
+	}
 }
 
 // borra quita un nodo y su ruta de la lista de hijos del padre.
@@ -1099,6 +1245,85 @@ func (r *romDalvik) borra(ruta string) {
 		}
 	}
 	r.orden = resto
+}
+
+// renombra mueve un nodo y todo su subárbol sin perder metadatos. Las rutas ya llegan
+// canonicalizadas por el llamador; los directorios padre deben existir, como en rename(2).
+func (r *romDalvik) renombra(origen, destino string) bool {
+	if r == nil {
+		return false
+	}
+	origen, destino = path.Clean(origen), path.Clean(destino)
+	if origen == destino {
+		return r.arbol[origen] != nil
+	}
+	nodoOrigen := r.arbol[origen]
+	if nodoOrigen == nil || origen == "/" || destino == "/" || strings.HasPrefix(destino, origen+"/") {
+		return false
+	}
+	padreDestino := r.arbol[path.Dir(destino)]
+	if padreDestino == nil || !padreDestino.directorio {
+		return false
+	}
+	if existente := r.arbol[destino]; existente != nil {
+		if nodoOrigen.directorio != existente.directorio || existente.directorio && len(existente.hijos) != 0 {
+			return false
+		}
+		r.borra(destino)
+	}
+
+	// Gather by the canonical path prefix instead of walking hijos so malformed parent metadata
+	// cannot orphan a descendant during the move.
+	var rutas []string
+	nodos := make(map[string]*romNodo)
+	for ruta := range r.arbol {
+		if ruta == origen || strings.HasPrefix(ruta, origen+"/") {
+			rutas = append(rutas, ruta)
+			nodos[ruta] = r.arbol[ruta]
+		}
+	}
+	if len(rutas) == 0 {
+		return false
+	}
+	sort.Slice(rutas, func(i, j int) bool { return len(rutas[i]) < len(rutas[j]) })
+	if padre := r.arbol[nodoOrigen.padre]; padre != nil {
+		padre.hijos = quitaRutaHija(padre.hijos, origen)
+	}
+	for _, ruta := range rutas {
+		delete(r.arbol, ruta)
+	}
+	for _, ruta := range rutas {
+		nuevo := destino + strings.TrimPrefix(ruta, origen)
+		nodo := nodos[ruta]
+		nodo.ruta = nuevo
+		if ruta == origen {
+			nodo.padre = path.Dir(destino)
+		} else {
+			nodo.padre = destino + strings.TrimPrefix(nodo.padre, origen)
+		}
+		for i, hijo := range nodo.hijos {
+			nodo.hijos[i] = destino + strings.TrimPrefix(hijo, origen)
+		}
+		r.arbol[nuevo] = nodo
+	}
+	for i, ruta := range r.orden {
+		if ruta == origen || strings.HasPrefix(ruta, origen+"/") {
+			r.orden[i] = destino + strings.TrimPrefix(ruta, origen)
+		}
+	}
+	padreDestino.hijos = append(padreDestino.hijos, destino)
+	r.modificada = true
+	return true
+}
+
+func quitaRutaHija(hijos []string, ruta string) []string {
+	resto := make([]string, 0, len(hijos))
+	for _, hijo := range hijos {
+		if hijo != ruta {
+			resto = append(resto, hijo)
+		}
+	}
+	return resto
 }
 
 // concedido aplica la herencia legacy de targetSdk 29 o menos: escribir implicaba leer antes de que
@@ -1158,7 +1383,20 @@ func (r *romDalvik) volcado() []byte {
 	j.Reglas = append(j.Reglas, r.reglasOrden...)
 	for _, ruta := range r.orden {
 		if n := r.arbol[ruta]; n != nil {
-			j.Arbol = append(j.Arbol, romEntrada{Ruta: n.ruta, Directorio: n.directorio, Contenido: n.contenido})
+			entrada := romEntrada{Ruta: n.ruta, Directorio: n.directorio,
+				Contenido: n.contenido, Binario: n.binario, Enlace: n.enlace}
+			modoDefecto := uint32(0644)
+			if n.directorio {
+				modoDefecto = 0755
+			}
+			if n.modo != modoDefecto {
+				entrada.Modo = n.modo
+			}
+			if n.binario {
+				entrada.Contenido = ""
+				entrada.ContenidoBase64 = base64.StdEncoding.EncodeToString(n.bytes)
+			}
+			j.Arbol = append(j.Arbol, entrada)
 		}
 	}
 	// Solo se vuelcan las apps que la ROM traía. Sin campo `apps` la clave se omite: el volcado
@@ -1766,6 +2004,24 @@ func modeloVistaDeAPKConOpciones(datos []byte, o opcionesPreview) (*modeloVista,
 	if version, ok := arbolManifiesto.atributo(uriDeRecursos, "versionName"); ok {
 		modelo.Version = ctxManifiesto.texto(version)
 	}
+	var versionCode, targetSDK int32
+	if texto := ctxManifiesto.textoDeAtributo(arbolManifiesto, uriDeRecursos, "versionCode"); texto != "" {
+		if n, err := strconv.ParseInt(texto, 0, 32); err == nil {
+			versionCode = int32(n)
+		} else if n, err := strconv.ParseInt(texto, 10, 32); err == nil {
+			versionCode = int32(n)
+		}
+	}
+	if sdk := arbolManifiesto.hijo("uses-sdk"); sdk != nil {
+		if n, err := strconv.ParseInt(ctxManifiesto.textoDeAtributo(sdk, uriDeRecursos, "targetSdkVersion"), 10, 32); err == nil {
+			targetSDK = int32(n)
+		}
+	}
+	applicationFlags := int32(4) // ApplicationInfo.FLAG_HAS_CODE
+	if application := arbolManifiesto.hijo("application"); application != nil &&
+		strings.EqualFold(ctxManifiesto.textoDeAtributo(application, uriDeRecursos, "debuggable"), "true") {
+		applicationFlags |= 2 // ApplicationInfo.FLAG_DEBUGGABLE
+	}
 	if actividad, ok := actividadLanzadora(arbolManifiesto, ctxManifiesto); ok {
 		nombreActividad = ctxManifiesto.textoDeAtributo(actividad, uriDeRecursos, "name")
 		modelo.Actividad = nombreActividad
@@ -1786,6 +2042,8 @@ func modeloVistaDeAPKConOpciones(datos []byte, o opcionesPreview) (*modeloVista,
 	// Si no hay dex o los dex no se dejan cargar, el modelo de la Fase 1 sigue saliendo.
 	var layoutID uint32
 	declaradas := actividadesDeclaradas(arbolManifiesto, ctxManifiesto)
+	servicios := serviciosDeclarados(arbolManifiesto, ctxManifiesto)
+	certificado := certificadoFirmanteAPK(datos)
 	if !o.sinEjecutar {
 		dxs, _, dexCargados, errDex := dexDelApkConNombres(zr)
 		modelo.DexCargados = dexCargados
@@ -1798,10 +2056,16 @@ func modeloVistaDeAPKConOpciones(datos []byte, o opcionesPreview) (*modeloVista,
 				func(m *maquinaDalvik) {
 					m.apk = zr
 					m.apkPackage = modelo.Paquete
+					m.apkVersion = modelo.Version
+					m.apkVersionCode = versionCode
+					m.apkTargetSDK = targetSDK
+					m.apkApplicationFlags = applicationFlags
+					m.apkCertificate = certificado
 					m.manifest = ctxManifiesto
 					preparaVistasDelLayout(m, zr, tabla, o.layout, nombreActividad)
 				},
 				declaradas, rom, modelo.Paquete, func(prog *programaDalvik) {
+					prog.serviciosDeclarados = servicios
 					prog.caracteristicasSistema = make(map[string]bool, len(o.caracteristicas))
 					for _, caracteristica := range o.caracteristicas {
 						prog.caracteristicasSistema[caracteristica] = true
@@ -3578,6 +3842,29 @@ func actividadesDeclaradas(arbol *elementoLeido, ctx *contextoVista) map[string]
 		declaradas[descriptorDeActividad(paquete, nombre)] = true
 	}
 	return declaradas
+}
+
+// serviciosDeclarados recoge los Services del APK por descriptor. Context.startService y
+// bindService consultan esta lista para no instanciar clases que existen en DEX pero que Android
+// no expondría como componentes instalados.
+func serviciosDeclarados(arbol *elementoLeido, ctx *contextoVista) map[string]bool {
+	declarados := map[string]bool{}
+	app := arbol.hijo("application")
+	if app == nil {
+		return declarados
+	}
+	paquete := ctx.textoDeAtributo(arbol, "", "package")
+	for _, hijo := range app.hijos {
+		if hijo.nombre != "service" {
+			continue
+		}
+		nombre := ctx.textoDeAtributo(hijo, uriDeRecursos, "name")
+		if nombre == "" {
+			continue
+		}
+		declarados[descriptorDeActividad(paquete, nombre)] = true
+	}
+	return declarados
 }
 
 // esLanzadora responde si el componente puede abrir la app por un filtro MAIN+LAUNCHER (o su

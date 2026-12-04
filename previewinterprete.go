@@ -42,6 +42,10 @@ package main
 
 import (
 	"archive/zip"
+	"bytes"
+	"crypto/sha1"
+	"crypto/sha256"
+	"crypto/sha512"
 	"fmt"
 	"io"
 	"math"
@@ -62,8 +66,12 @@ const (
 	// La medición de la Fase F con la APK de Compose (intento39-modelo-500k.txt) terminó en
 	// 237486 pasos con el modelo de animación convergente: 200000 cortaba antes de publicar el
 	// texto. El tope sigue siendo una salvaguarda general de bucle sin salida, no un número de app.
-	pasosMaximos  = 256000
-	avisosMaximos = 24
+	pasosMaximos = 256000
+	// Una tarea de Thread que procesa un archivo puede abarcar miles de entradas DEX legítimas.
+	// La APK ARM64 real de Termux superó 1.000.000 de pasos mientras verificaba 3.490 archivos;
+	// los workers conservan un tope finito de 2.000.000, sin relajar callbacks ni métodos normales.
+	pasosMaximosWorker = 2000000
+	avisosMaximos      = 24
 	// La cadena de inicialización de un estado de Compose (una superficie compartida con
 	// transiciones, su ámbito, un Layout y el constructor del estado) mide 49 cuerpos encadenados:
 	// con 48 el intérprete cortaba en el último constructor antes de seguir hacia el contenido.
@@ -88,12 +96,10 @@ const (
 	// se alcanza, se avisa y el reloj no llega al destino: se queda en el instante de la última
 	// tarea ejecutada, porque publicar una hora que no corrió sería mentir.
 	tareasMaximas = 100000
-	// sdkDelModelo es el nivel mínimo que la propia app considera «suficiente» para seguir el tema
-	// del sistema (umbral 8 en su classes.dex). Build.VERSION.SDK_INT no está en el dex; sin modelo
-	// su lectura valía cero y el gestor elegía el tema oscuro por defecto en vez del del aparato.
-	// Se fija en ese umbral y no más alto para no abrir las demás ramas por API que el preview no
-	// modela (11, 16, 19, 26…): es el cambio general más pequeño que respeta el valor por defecto.
-	sdkDelModelo = 8
+	// sdkDelModelo define el dispositivo invitado, no un umbral leído de una APK: el perfil virtual
+	// actual usa Android 15/API 35 sobre arm64. Las ramas por API deben ver el SO modelado y sus
+	// límites se cubren en los stubs correspondientes, en vez de mentir con un nivel mínimo de app.
+	sdkDelModelo = 35
 )
 
 // mimePorExtension es el subconjunto de la tabla de Android que una app consulta al decidir el
@@ -387,6 +393,8 @@ type corteEjecucion struct {
 	Tipo            string `json:"tipo"`
 	Actividad       string `json:"actividad,omitempty"`
 	Metodo          string `json:"metodo,omitempty"`
+	Unidad          int    `json:"unidad,omitempty"`
+	Opcode          uint8  `json:"opcode,omitempty"`
 	Destino         string `json:"destino,omitempty"`
 	Ejecutados      int    `json:"ejecutados,omitempty"`
 	Limite          int    `json:"limite,omitempty"`
@@ -793,7 +801,7 @@ func (a *arregloDalvik) JNIArrayLength() (int, error) {
 	if a == nil || !strings.HasPrefix(a.tipo, "[") {
 		return 0, fmt.Errorf("JNI array has an invalid DEX descriptor")
 	}
-	return len(a.datos), nil
+	return longitudArregloDalvik(a), nil
 }
 
 func (a *arregloDalvik) GetJNIObjectArrayElement(index int) (any, bool, error) {
@@ -833,6 +841,55 @@ type actualizadorAtomico struct {
 type arregloDalvik struct {
 	tipo  string
 	datos []any
+	// bytes conserva byte[] grandes devueltos por JNI sin expandir cada byte a un any/int32.
+	// El resto de los arreglos y byte[] pequeños siguen usando datos.
+	bytes []byte
+}
+
+func arregloBytesDalvik(datos []byte) *arregloDalvik {
+	valores := make([]any, len(datos))
+	for i, valor := range datos {
+		valores[i] = int32(int8(valor))
+	}
+	return &arregloDalvik{tipo: "[B", datos: valores}
+}
+
+func bytesDeArregloDalvik(arreglo *arregloDalvik) ([]byte, error) {
+	if arreglo == nil || arreglo.tipo != "[B" {
+		return nil, fmt.Errorf("se esperaba un arreglo Dalvik [B")
+	}
+	if arreglo.bytes != nil {
+		return append([]byte(nil), arreglo.bytes...), nil
+	}
+	datos := make([]byte, len(arreglo.datos))
+	for i, valor := range arreglo.datos {
+		n, err := aInt32(valor)
+		if err != nil {
+			return nil, fmt.Errorf("byte %d: %w", i, err)
+		}
+		datos[i] = byte(n)
+	}
+	return datos, nil
+}
+
+func vistaBytesDeArregloDalvik(arreglo *arregloDalvik) ([]byte, error) {
+	if arreglo == nil || arreglo.tipo != "[B" {
+		return nil, fmt.Errorf("se esperaba un arreglo Dalvik [B")
+	}
+	if arreglo.bytes != nil {
+		return arreglo.bytes, nil
+	}
+	return bytesDeArregloDalvik(arreglo)
+}
+
+func longitudArregloDalvik(arreglo *arregloDalvik) int {
+	if arreglo == nil {
+		return 0
+	}
+	if arreglo.bytes != nil {
+		return len(arreglo.bytes)
+	}
+	return len(arreglo.datos)
 }
 
 // metodoDalvik es un método del dex listo para ejecutarse. `item` es nil cuando el método no tiene
@@ -854,7 +911,11 @@ type claseDalvik struct {
 	acceso     uint32
 	interfaces []string
 	metodos    map[string]*metodoDalvik
-	estaticos  map[string]any
+	// camposDeclarados conserva los campos de class_data para reflexión y comprobaciones de tipo;
+	// los field_ids de un DEX incluyen referencias externas, por lo que no bastan para getDeclaredField.
+	camposDeclarados map[string]dexField
+	camposEstaticos  map[string]bool
+	estaticos        map[string]any
 	// clinitEstado: 0 sin ejecutar, 1 en curso, 2 ejecutado, 3 fallido antes de exponer el error y
 	// 4 fallido después del primer error. Vive en la clase y no en la máquina porque los estáticos se
 	// comparten entre pantallas, como en el proceso de Android; el estado 1 corta la recursión cuando
@@ -872,6 +933,12 @@ type programaDalvik struct {
 	dex    *dexFile
 	dexes  []*dexFile
 	clases map[string]*claseDalvik
+	// serviciosDeclarados es la lista del manifiesto instalado. Context no puede crear servicios
+	// que el APK no declaró, aunque su clase esté presente en el DEX.
+	serviciosDeclarados map[string]bool
+	// servicios conserva instancias durante la vida del proceso, aunque la navegación cree otra
+	// máquina Dalvik para la actividad que queda delante.
+	servicios map[string]*servicioDalvik
 	// caracteristicasSistema modela las funciones de dispositivo visibles mediante
 	// PackageManager.hasSystemFeature; vacío significa que el perfil no anuncia ninguna.
 	caracteristicasSistema map[string]bool
@@ -913,6 +980,8 @@ func cargaPrograma(dxs ...*dexFile) (*programaDalvik, error) {
 				acceso:             c.access,
 				interfaces:         append([]string(nil), c.interfaces...),
 				metodos:            map[string]*metodoDalvik{},
+				camposDeclarados:   map[string]dexField{},
+				camposEstaticos:    map[string]bool{},
 				estaticos:          map[string]any{},
 				estaticosIniciales: map[string]any{},
 			}
@@ -943,10 +1012,21 @@ func cargaPrograma(dxs ...*dexFile) (*programaDalvik, error) {
 				if int(f.fieldIdx) >= len(d.fields) {
 					continue
 				}
-				clave := claveCampo(d.fields[f.fieldIdx])
+				declarado := d.fields[f.fieldIdx]
+				cl.camposDeclarados[declarado.name] = declarado
+				cl.camposEstaticos[declarado.name] = true
+				clave := claveCampo(declarado)
 				valor := valorCodificado(f.valueType, f.value, f.valueWidth)
 				cl.estaticos[clave] = valor
 				cl.estaticosIniciales[clave] = valor
+			}
+			for _, f := range cd.instanceFields {
+				if int(f.fieldIdx) >= len(d.fields) {
+					continue
+				}
+				declarado := d.fields[f.fieldIdx]
+				cl.camposDeclarados[declarado.name] = declarado
+				cl.camposEstaticos[declarado.name] = false
 			}
 			p.clases[c.name] = cl
 		}
@@ -1161,7 +1241,13 @@ type maquinaDalvik struct {
 	// apk y apkPackage permiten que Resources resuelva archivos del APK actual sin acceder al
 	// filesystem del host. La vista previa retiene el lector ZIP de la entrada que ya abrió.
 	apk                 *zip.Reader
+	zipReaders          map[*objetoDalvik]*zip.Reader
 	apkPackage          string
+	apkVersion          string
+	apkVersionCode      int32
+	apkTargetSDK        int32
+	apkApplicationFlags int32
+	apkCertificate      []byte
 	manifest            *contextoVista
 	recursosRawAbiertos []string
 	elementosSAX        int
@@ -1206,10 +1292,12 @@ type maquinaDalvik struct {
 	avisosRecortados int
 	layoutID         uint32
 	oyentes          []oyenteRegistrado
-	// conexiones son los ServiceConnection que `bindService` registró. La vista previa no levanta
-	// servicios: solo guarda la referencia para que `unbindService` y los callbacks hablen del mismo
-	// objeto, sin inventar un Servicio ni un IBinder reales.
+	// conexiones son los ServiceConnection activos de esta actividad. El servicio y su binder viven
+	// en programaDalvik; esta lista solo conserva el dueño del callback para `unbindService`.
 	conexiones []*objetoDalvik
+	// callbacks de bindService se entregan tras onResume, que es cuando el framework publica la
+	// conexión al hilo de UI. No se ejecutan dentro del onCreate que solicitó la ligadura.
+	vinculosServicioPendientes []vinculoServicioDalvik
 	// las listas que `setAdapter` dejó armadas y los `OnItemClickListener` que se registraron
 	// sobre ellas: es lo que convierte `--pulsar id/lista:fila` en un clic por posición.
 	listas      []*objetoDalvik
@@ -1340,7 +1428,9 @@ type maquinaDalvik struct {
 	memoriaUmbralBytes     int64
 	// runtime sintetiza Runtime.getRuntime(); availableProcessors informa un procesador porque la
 	// máquina no crea trabajadores concurrentes y ejecuta las tareas en un solo hilo lógico.
-	runtime *objetoDalvik
+	runtime          *objetoDalvik
+	virtualProcessID int32
+	virtualProcesses []nativearm64.VirtualSubprocessExecution
 	// timeUnits conserva las instancias singleton de las constantes enum usadas por el JDK.
 	timeUnits map[string]*objetoDalvik
 	// classLoader es el cargador sintético común a las clases DEX de esta APK.
@@ -1404,7 +1494,8 @@ type maquinaDalvik struct {
 	origenAPIActual string
 	// pasosBase es el valor de `pasos` al arrancar la tarea en curso: el límite de pasos se mide
 	// desde ahí, así que cada tarea de la cola tiene su propio presupuesto
-	pasosBase int
+	pasosBase        int
+	presupuestoPasos int
 	// dibujo es el lienzo que recoge las operaciones del `onDraw` de una vista propia mientras
 	// corre; fuera de una llamada de dibujo es nil y los stubs de Canvas no anotan nada.
 	dibujo *dibujoVista
@@ -1566,6 +1657,29 @@ func paqueteSembrado(app appInstaladaSembrada) *objetoDalvik {
 	}}
 }
 
+func applicationInfoDelApk(m *maquinaDalvik) *objetoDalvik {
+	if m == nil || m.apkPackage == "" {
+		return nil
+	}
+	paquete := m.apkPackage
+	ruta := "/data/app/" + paquete + "/base.apk"
+	base := "/data/data/" + paquete
+	return &objetoDalvik{clase: "Landroid/content/pm/ApplicationInfo;", campos: map[string]any{
+		"Landroid/content/pm/ApplicationInfo;.packageName":      cadenaObjeto(paquete),
+		"Landroid/content/pm/ApplicationInfo;.sourceDir":        cadenaObjeto(ruta),
+		"Landroid/content/pm/ApplicationInfo;.publicSourceDir":  cadenaObjeto(ruta),
+		"Landroid/content/pm/ApplicationInfo;.dataDir":          cadenaObjeto(base),
+		"Landroid/content/pm/ApplicationInfo;.nativeLibraryDir": cadenaObjeto("/data/app/" + paquete + "/lib"),
+		"Landroid/content/pm/ApplicationInfo;.flags":            m.apkApplicationFlags,
+		"Landroid/content/pm/ApplicationInfo;.targetSdkVersion": m.apkTargetSDK,
+		"Landroid/content/pm/ApplicationInfo;.seInfo":           cadenaObjeto(fmt.Sprintf("default:targetSdkVersion=%d:complete", m.apkTargetSDK)),
+		"Landroid/content/pm/ApplicationInfo;.seinfo":           cadenaObjeto(fmt.Sprintf("default:targetSdkVersion=%d:complete", m.apkTargetSDK)),
+		"Landroid/content/pm/ApplicationInfo;.seInfoUser":       cadenaObjeto(fmt.Sprintf("default:targetSdkVersion=%d:complete", m.apkTargetSDK)),
+		"Landroid/content/pm/ApplicationInfo;.uid":              int32(10000),
+		"Landroid/content/pm/ApplicationInfo;.enabled":          int32(1),
+	}}
+}
+
 // etiquetaDeAplicacion lee la etiqueta sembrada de un `ApplicationInfo` sin confundir un receptor
 // nulo con una etiqueta vacía: en ese caso no hay texto que publicar.
 func etiquetaDeAplicacion(info *objetoDalvik) string {
@@ -1692,6 +1806,133 @@ func (m *maquinaDalvik) rutaDeFichero(obj *objetoDalvik) string {
 	}
 	ruta, _ := obj.campos["file.ruta"].(string)
 	return ruta
+}
+
+func (m *maquinaDalvik) baseDatosPrivados() string {
+	paquete := ""
+	if m != nil {
+		paquete = m.apkPackage
+	}
+	if paquete == "" {
+		paquete = paqueteDeLaApp(m)
+	}
+	if paquete == "" {
+		return ""
+	}
+	return "/data/data/" + paquete
+}
+
+func (m *maquinaDalvik) esRutaPrivadaPropia(ruta string) bool {
+	base := path.Clean(m.baseDatosPrivados())
+	ruta = path.Clean(ruta)
+	return base != "." && base != "/" && (ruta == base || strings.HasPrefix(ruta, base+"/"))
+}
+
+// aseguraDirectoriosPadrePrivados materializa solo los directorios privados que pertenecen a esta
+// app. Android ya entrega /data/data/<paquete> y sus carpetas estándar; las carpetas hijas que una
+// app crea con File.mkdirs se añaden recursivamente al árbol del guest para que listFiles y los
+// streams de archivo vean la misma estructura.
+func (m *maquinaDalvik) aseguraDirectoriosPadrePrivados(ruta string) bool {
+	if m == nil || !m.esRutaPrivadaPropia(ruta) {
+		return false
+	}
+	rom := m.romActiva()
+	if rom == nil {
+		return false
+	}
+	base := path.Clean(m.baseDatosPrivados())
+	for _, directorio := range []string{"/data", "/data/data", base,
+		base + "/files", base + "/cache", base + "/code_cache", base + "/no_backup",
+		base + "/shared_prefs"} {
+		if nodo := rom.arbol[directorio]; nodo != nil {
+			if !nodo.directorio {
+				return false
+			}
+			continue
+		}
+		rom.pone(directorio, true, "")
+	}
+	limite := path.Dir(path.Clean(ruta))
+	if limite != base && !strings.HasPrefix(limite, base+"/") {
+		return false
+	}
+	relativo := strings.TrimPrefix(strings.TrimPrefix(limite, base), "/")
+	actual := base
+	if relativo == "" {
+		return true
+	}
+	for _, segmento := range strings.Split(relativo, "/") {
+		if segmento == "" || segmento == "." || segmento == ".." {
+			return false
+		}
+		actual = path.Join(actual, segmento)
+		if nodo := rom.arbol[actual]; nodo != nil {
+			if !nodo.directorio {
+				return false
+			}
+			continue
+		}
+		rom.pone(actual, true, "")
+	}
+	return true
+}
+
+func (m *maquinaDalvik) eliminaArbolPrivado(ruta string) {
+	if m == nil || !m.esRutaPrivadaPropia(ruta) {
+		return
+	}
+	rom := m.romActiva()
+	if rom == nil {
+		return
+	}
+	canonica := path.Clean(ruta)
+	nodo := rom.arbol[canonica]
+	if nodo == nil {
+		return
+	}
+	for _, hijo := range append([]string(nil), nodo.hijos...) {
+		m.eliminaArbolPrivado(hijo)
+	}
+	rom.borra(canonica)
+	rom.modificada = true
+}
+
+func (m *maquinaDalvik) existeDirectorioPrivado(ruta string) bool {
+	base := m.baseDatosPrivados()
+	switch ruta {
+	case "/data", "/data/data", base, base + "/files", base + "/cache",
+		base + "/code_cache", base + "/no_backup", base + "/shared_prefs":
+		return base != ""
+	default:
+		return false
+	}
+}
+
+func (m *maquinaDalvik) rutaCanonicaRom(ruta string) string {
+	if m.esRutaPrivadaPropia(ruta) {
+		return path.Clean(ruta)
+	}
+	return m.romActiva().canonica(ruta)
+}
+
+func (m *maquinaDalvik) nodoRom(ruta string, seguirEnlaces bool) (string, *romNodo, error) {
+	rom := m.romActiva()
+	canonica := m.rutaCanonicaRom(ruta)
+	for enlaces := 0; enlaces <= 40; enlaces++ {
+		nodo := rom.arbol[canonica]
+		if nodo == nil || nodo.enlace == "" || !seguirEnlaces {
+			return canonica, nodo, nil
+		}
+		if enlaces == 40 {
+			return "", nil, nuevaExcepcion("Ljava/io/IOException;", "Too many symbolic links")
+		}
+		destino := nodo.enlace
+		if !path.IsAbs(destino) {
+			destino = path.Join(path.Dir(canonica), destino)
+		}
+		canonica = m.rutaCanonicaRom(path.Clean(destino))
+	}
+	return "", nil, nuevaExcepcion("Ljava/io/IOException;", "Too many symbolic links")
 }
 
 // objetoDeRuta construye un File del framework con la ruta ya sembrada.
@@ -2317,11 +2558,18 @@ func (m *maquinaDalvik) vence(limite int64) bool {
 	// el límite se mide desde el arranque de esta tarea, así que una cola larga no agota el
 	// presupuesto de las siguientes ni deja tics sin ejecutar
 	m.pasosBase = m.pasos
+	presupuestoAnterior := m.presupuestoPasos
+	m.presupuestoPasos = pasosMaximos
+	if t.origen == "Thread.start" {
+		m.presupuestoPasos = pasosMaximosWorker
+	}
 	if t.ejecuta != nil {
-		if err := t.ejecuta(); err != nil {
-			m.avisa("la tarea de %s falló: %v", t.origen, err)
+		errTarea := t.ejecuta()
+		if errTarea != nil {
+			m.avisa("la tarea de %s falló: %v", t.origen, errTarea)
 		}
 	}
+	m.presupuestoPasos = presupuestoAnterior
 	return true
 }
 
@@ -3807,13 +4055,9 @@ func (m *maquinaDalvik) ejecutaNativoARM64(clase string, met *metodoDalvik, args
 			if !isArray {
 				return nil, fmt.Errorf("JNI %s parámetro %d: se esperaba byte[]", met.nombre, i)
 			}
-			values := make([]byte, len(array.datos))
-			for j, item := range array.datos {
-				number, convErr := aInt32(item)
-				if convErr != nil {
-					return nil, fmt.Errorf("JNI %s byte[][%d] (%T %#v): %w", met.nombre, j, item, item, convErr)
-				}
-				values[j] = byte(number)
+			values, bytesErr := vistaBytesDeArregloDalvik(array)
+			if bytesErr != nil {
+				return nil, fmt.Errorf("JNI %s parámetro %d: %w", met.nombre, i, bytesErr)
 			}
 			ref := m.nativeByteArrays[array]
 			if ref == 0 {
@@ -4101,6 +4345,7 @@ func (m *maquinaDalvik) ejecutaNativoARM64(clase string, met *metodoDalvik, args
 		if requestErr != nil {
 			return nil, fmt.Errorf("JNI Termux createSubprocess arguments: %w", requestErr)
 		}
+		request.Filesystem = filesystemVirtualDalvik{maquina: m}
 		if requestErr := guest.SetNextVirtualSubprocess(request); requestErr != nil {
 			return nil, fmt.Errorf("JNI Termux createSubprocess request: %w", requestErr)
 		}
@@ -4119,8 +4364,12 @@ func (m *maquinaDalvik) ejecutaNativoARM64(clase string, met *metodoDalvik, args
 	}
 	for array, ref := range byteArrayBackrefs {
 		actualizado := guest.ByteArray(ref)
-		for i := range array.datos {
-			array.datos[i] = int32(int8(actualizado[i]))
+		if array.bytes != nil {
+			copy(array.bytes, actualizado)
+		} else {
+			for i := range array.datos {
+				array.datos[i] = int32(int8(actualizado[i]))
+			}
 		}
 	}
 	for array, ref := range booleanArrayBackrefs {
@@ -4222,6 +4471,12 @@ func (m *maquinaDalvik) ejecutaNativoARM64(clase string, met *metodoDalvik, args
 						campos: map[string]any{}, nativeBitmap: bitmap}, nil
 				}
 				return object, nil
+			}
+			if values, isByteArray := guest.PrimitiveByteArray(integerResult); isByteArray {
+				if retorno != "[B" {
+					return nil, fmt.Errorf("JNI %s devolvió [B, pero declara %s", met.nombre, retorno)
+				}
+				return &arregloDalvik{tipo: "[B", bytes: values}, nil
 			}
 			if descriptor, values, isPrimitiveArray := guest.PrimitiveArray(integerResult); isPrimitiveArray {
 				if descriptor != retorno {
@@ -4622,6 +4877,136 @@ func claseDeLiteral(v any) string {
 	}
 	tipo, _ := o.campos["Ljava/lang/Class;.$tipo"].(string)
 	return tipo
+}
+
+type campoReflexivoDalvik struct {
+	referencia dexField
+	estatico   bool
+}
+
+// campoDeclaradoParaReflexion distingue los campos declarados en class_data de los field_ids que
+// solo son referencias. Para el framework se añaden únicamente los campos que esta ROM sintética
+// expone; una consulta no modelada sigue el despacho normal y no recibe un Field inventado.
+func (m *maquinaDalvik) campoDeclaradoParaReflexion(owner, name string) (campoReflexivoDalvik, bool) {
+	if m != nil && m.prog != nil {
+		if clase := m.prog.clases[owner]; clase != nil {
+			if campo, ok := clase.camposDeclarados[name]; ok {
+				return campoReflexivoDalvik{referencia: campo, estatico: clase.camposEstaticos[name]}, true
+			}
+		}
+	}
+	if owner == "Landroid/content/pm/ApplicationInfo;" &&
+		(name == "seInfo" || name == "seinfo" || name == "seInfoUser") {
+		return campoReflexivoDalvik{referencia: dexField{owner: owner, name: name,
+			typeOf: "Ljava/lang/String;"}}, true
+	}
+	if owner == "Ljava/lang/ProcessImpl;" && name == "pid" {
+		return campoReflexivoDalvik{referencia: dexField{owner: owner, name: name, typeOf: "I"}}, true
+	}
+	return campoReflexivoDalvik{}, false
+}
+
+func (m *maquinaDalvik) leeCampoReflexivo(field *objetoDalvik, receptor any) (campoReflexivoDalvik, any, error) {
+	if field == nil {
+		return campoReflexivoDalvik{}, nil, nuevaExcepcion("Ljava/lang/NullPointerException;", "Field")
+	}
+	owner, _ := field.campos["reflection.field.owner"].(string)
+	name, _ := field.campos["reflection.field.name"].(string)
+	campo, ok := m.campoDeclaradoParaReflexion(owner, name)
+	if !ok {
+		return campoReflexivoDalvik{}, nil, nuevaExcepcion("Ljava/lang/NoSuchFieldException;", "%s.%s", owner, name)
+	}
+	if campo.estatico {
+		valor, err := m.leeEstatico(campo.referencia)
+		return campo, valor, err
+	}
+	target, ok := receptor.(*objetoDalvik)
+	if !ok || target == nil {
+		return campoReflexivoDalvik{}, nil, nuevaExcepcion("Ljava/lang/NullPointerException;",
+			"Cannot read field %s on null", name)
+	}
+	claseTarget := target.claseConcreta
+	if claseTarget == "" {
+		claseTarget = target.clase
+	}
+	if claseTarget != owner && !implementaInterfazDex(m.prog, claseTarget, owner) {
+		return campoReflexivoDalvik{}, nil, nuevaExcepcion("Ljava/lang/IllegalArgumentException;",
+			"object %s is not an instance of %s", claseCorta(claseTarget), claseCorta(owner))
+	}
+	valor := target.campos[claveCampo(campo.referencia)]
+	if valor == nil {
+		valor = valorCero(campo.referencia.typeOf)
+	}
+	return campo, valor, nil
+}
+
+func empaquetaValorReflexivo(tipo string, valor any) any {
+	clase := ""
+	switch tipo {
+	case "Z":
+		clase = "Ljava/lang/Boolean;"
+	case "B":
+		clase = "Ljava/lang/Byte;"
+	case "C":
+		clase = "Ljava/lang/Character;"
+	case "S":
+		clase = "Ljava/lang/Short;"
+	case "I":
+		clase = "Ljava/lang/Integer;"
+	case "J":
+		clase = "Ljava/lang/Long;"
+	case "F":
+		clase = "Ljava/lang/Float;"
+	case "D":
+		clase = "Ljava/lang/Double;"
+	default:
+		return valor
+	}
+	return &objetoDalvik{clase: clase, campos: map[string]any{clase + ".value": valor}}
+}
+
+func desempaquetaValorReflexivo(tipo string, valor any) (any, error) {
+	if tipo == "" || tipo[0] != 'Z' && tipo[0] != 'B' && tipo[0] != 'C' && tipo[0] != 'S' &&
+		tipo[0] != 'I' && tipo[0] != 'J' && tipo[0] != 'F' && tipo[0] != 'D' {
+		if valor == int32(0) {
+			return nil, nil
+		}
+		return valor, nil
+	}
+	obj, ok := valor.(*objetoDalvik)
+	if !ok || obj == nil || obj.campos == nil {
+		return nil, nuevaExcepcion("Ljava/lang/IllegalArgumentException;", "cannot unbox %T as %s", valor, tipo)
+	}
+	crudo, existe := obj.campos[obj.clase+".value"]
+	if !existe {
+		return nil, nuevaExcepcion("Ljava/lang/IllegalArgumentException;", "cannot unbox %s as %s", obj.clase, tipo)
+	}
+	switch tipo {
+	case "Z":
+		return boolAInt(boolDe(crudo)), nil
+	case "B":
+		n, err := aInt32(crudo)
+		return int32(int8(n)), err
+	case "C":
+		n, err := aInt32(crudo)
+		return int32(uint16(n)), err
+	case "S":
+		n, err := aInt32(crudo)
+		return int32(int16(n)), err
+	case "I":
+		return aInt32(crudo)
+	case "J":
+		return aInt64(crudo)
+	case "F":
+		if n, ok := crudo.(float32); ok {
+			return n, nil
+		}
+	case "D":
+		if n, ok := crudo.(float64); ok {
+			return n, nil
+		}
+	}
+	return nil, nuevaExcepcion("Ljava/lang/IllegalArgumentException;", "cannot unbox %s as %s", obj.clase, tipo)
 }
 
 func esTipoPrimitivoClass(descriptor string) bool {
@@ -5334,6 +5719,9 @@ func (m *maquinaDalvik) abreActividad(clase string, preparar func(*maquinaDalvik
 			return err
 		}
 		m.arrancada = true
+		if err := m.entregaVinculosServicio(); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -7044,6 +7432,23 @@ func colocaArgumentos(regs []any, pos int, args []any, tipos []string) (err erro
 	return nil
 }
 
+// normalizaNuloDalvik convierte los punteros nulos tipados de Go en el null de Dalvik. Una API
+// como ZipInputStream.getNextEntry devuelve *objetoDalvik(nil) al final del ZIP; si queda dentro de
+// una interfaz, Go la considera no nula y `if-eqz` no toma la rama de fin del bucle.
+func normalizaNuloDalvik(valor any) any {
+	switch v := valor.(type) {
+	case *objetoDalvik:
+		if v == nil {
+			return nil
+		}
+	case *arregloDalvik:
+		if v == nil {
+			return nil
+		}
+	}
+	return valor
+}
+
 // ejecutaCuerpo interpreta el code_item de un método con los argumentos dados. `tipos` dice el tipo
 // de cada argumento, que es lo que decide cuántas palabras ocupa en los registros.
 func (m *maquinaDalvik) ejecutaCuerpo(clase string, met *metodoDalvik, args []any, tipos []string) (res any, err error) {
@@ -7080,6 +7485,7 @@ func (m *maquinaDalvik) ejecutaCuerpo(clase string, met *metodoDalvik, args []an
 		d = m.prog.dex
 	}
 	it := met.item
+	ins := it.insns
 	if m.profundidad >= profundidadMaximaDalvik {
 		return nil, fmt.Errorf("llamadas anidadas por encima de %d en %s.%s",
 			profundidadMaximaDalvik, claseCorta(clase), met.nombre)
@@ -7130,13 +7536,12 @@ func (m *maquinaDalvik) ejecutaCuerpo(clase string, met *metodoDalvik, args []an
 		return nil, fmt.Errorf("el método %s.%s: %v", claseCorta(clase), met.nombre, err)
 	}
 
-	ins := it.insns
 	pc := 0
 	var resultado any
 	var hayResultado bool
-	poner := func(i int, v any) { regs[i] = v }
+	poner := func(i int, v any) { regs[i] = normalizaNuloDalvik(v) }
 	ponerAncho := func(i int, v any) {
-		regs[i] = v
+		regs[i] = normalizaNuloDalvik(v)
 		if i+1 < len(regs) {
 			regs[i+1] = marcaAncha{}
 		}
@@ -7155,17 +7560,26 @@ func (m *maquinaDalvik) ejecutaCuerpo(clase string, met *metodoDalvik, args []an
 					claseCorta(clase), met.nombre, pc)
 			}
 			pasosMetodo := m.pasos - m.pasosBase
-			if pasosMetodo >= pasosMaximos {
+			limitePasos := m.presupuestoPasos
+			if limitePasos <= 0 {
+				limitePasos = pasosMaximos
+			}
+			if pasosMetodo >= limitePasos {
 				detalle := fmt.Sprintf("el intérprete se detuvo a los %d pasos (posible bucle sin salida)",
-					pasosMaximos)
+					limitePasos)
+				unidad, opcode := pc, uint8(0)
+				if pc >= 0 && pc < len(ins) {
+					opcode = byte(ins[pc])
+				}
 				actividad := ""
 				if m.actividad != nil {
 					actividad = claseCorta(m.claseActividad())
 				}
 				m.agregaCorte(corteEjecucion{
 					Tipo: "limite_pasos", Actividad: actividad,
-					Metodo:     claseCorta(clase) + "." + met.nombre + met.proto,
-					Ejecutados: pasosMetodo, Limite: pasosMaximos, Detalle: detalle,
+					Metodo: claseCorta(clase) + "." + met.nombre + met.proto,
+					Unidad: unidad, Opcode: opcode,
+					Ejecutados: pasosMetodo, Limite: limitePasos, Detalle: detalle,
 				})
 				return nil, fmt.Errorf("%s", detalle)
 			}
@@ -7375,7 +7789,7 @@ func (m *maquinaDalvik) ejecutaCuerpo(clase string, met *metodoDalvik, args []an
 				pc += 2
 			case 0x21: // array-length
 				if arr, ok := regs[int(u>>12)].(*arregloDalvik); ok {
-					poner(int(u>>8)&0xf, int32(len(arr.datos)))
+					poner(int(u>>8)&0xf, int32(longitudArregloDalvik(arr)))
 					pc++
 				} else if obj, ok := regs[int(u>>12)].(*objetoDalvik); ok && obj.lista != nil {
 					// los arreglos que devuelve una API inerte son objetos con `lista` vacía: su
@@ -7552,24 +7966,35 @@ func (m *maquinaDalvik) ejecutaCuerpo(clase string, met *metodoDalvik, args []an
 					return nil, err
 				}
 				var datos []any
+				var bytes []byte
 				switch a := regs[int(w)&0xff].(type) {
 				case *arregloDalvik:
 					datos = a.datos
+					bytes = a.bytes
 				case *objetoDalvik:
 					// el arreglo inerte de una API de reproductor lleva su contenido en `lista`
 					datos = a.lista
 				}
-				if datos == nil {
+				if datos == nil && bytes == nil {
 					return nil, fmt.Errorf("aget sobre un registro que no es arreglo")
 				}
 				idx, err := aInt32(regs[int(w)>>8])
 				if err != nil {
 					return nil, fmt.Errorf("aget en la instrucción %#04x: %w", pc, err)
 				}
-				if int(idx) < 0 || int(idx) >= len(datos) {
-					return nil, fmt.Errorf("aget con el índice %d fuera del arreglo de %d", idx, len(datos))
+				longitud := len(datos)
+				if bytes != nil {
+					longitud = len(bytes)
 				}
-				v := datos[idx]
+				if int(idx) < 0 || int(idx) >= longitud {
+					return nil, fmt.Errorf("aget con el índice %d fuera del arreglo de %d", idx, longitud)
+				}
+				var v any
+				if bytes != nil {
+					v = int32(int8(bytes[idx]))
+				} else {
+					v = datos[idx]
+				}
 				if op == 0x45 {
 					ponerAncho(aa, v)
 				} else {
@@ -7589,10 +8014,19 @@ func (m *maquinaDalvik) ejecutaCuerpo(clase string, met *metodoDalvik, args []an
 				if err != nil {
 					return nil, fmt.Errorf("aput en la instrucción %#04x: %w", pc, err)
 				}
-				if int(idx) < 0 || int(idx) >= len(arr.datos) {
-					return nil, fmt.Errorf("aput con el índice %d fuera del arreglo de %d", idx, len(arr.datos))
+				longitud := longitudArregloDalvik(arr)
+				if int(idx) < 0 || int(idx) >= longitud {
+					return nil, fmt.Errorf("aput con el índice %d fuera del arreglo de %d", idx, longitud)
 				}
-				arr.datos[idx] = regs[aa]
+				if arr.bytes != nil {
+					value, convErr := aInt32(regs[aa])
+					if convErr != nil {
+						return nil, fmt.Errorf("aput-byte: %w", convErr)
+					}
+					arr.bytes[idx] = byte(value)
+				} else {
+					arr.datos[idx] = regs[aa]
+				}
 				pc += 2
 
 			// --- campos ------------------------------------------------------------------------
@@ -7937,8 +8371,8 @@ func (m *maquinaDalvik) rellenaDesdeArrayData(ins []uint16, pc int, valor any) e
 	if !ok || arr == nil {
 		return fmt.Errorf("fill-array-data sobre un registro que no es arreglo")
 	}
-	if int(n) > len(arr.datos) {
-		return fmt.Errorf("fill-array-data con %d elementos sobre un arreglo de %d", n, len(arr.datos))
+	if int(n) > longitudArregloDalvik(arr) {
+		return fmt.Errorf("fill-array-data con %d elementos sobre un arreglo de %d", n, longitudArregloDalvik(arr))
 	}
 	// Los elementos se empaquetan en palabras: dos bytes por palabra cuando el ancho es 1. Se
 	// desempaqueta primero a bytes para que las cuatro anchuras compartan la misma lectura.
@@ -7952,7 +8386,11 @@ func (m *maquinaDalvik) rellenaDesdeArrayData(ins []uint16, pc int, valor any) e
 		for k := 0; k < ancho; k++ {
 			bits |= uint64(crudos[i*ancho+k]) << (8 * k)
 		}
-		arr.datos[i] = valorDeArrayData(arr.tipo, ancho, bits)
+		if arr.bytes != nil {
+			arr.bytes[i] = byte(bits)
+		} else {
+			arr.datos[i] = valorDeArrayData(arr.tipo, ancho, bits)
+		}
 	}
 	return nil
 }
@@ -8217,6 +8655,15 @@ func (m *maquinaDalvik) errorDeInicializador(err error) error {
 }
 
 func (m *maquinaDalvik) leeEstatico(f dexField) (any, error) {
+	// android.system.OsConstants es parte del framework y no aparece en el DEX de la app. Las
+	// apps que implementan stat(2) en Java suelen copiar estos valores a sus constantes propias
+	// desde <clinit>; devolver cero para el framework convertía directorios y archivos en tipos
+	// indistinguibles. Son los valores Linux/arm64 del Android invitado que modela este preview.
+	if f.owner == "Landroid/system/OsConstants;" {
+		if valor, ok := constanteOsAndroid(f.name); ok {
+			return int32(valor), nil
+		}
+	}
 	if f.owner == "Ljava/util/concurrent/TimeUnit;" {
 		if unidad := m.timeUnitSintetico(f.name); unidad != nil {
 			return unidad, nil
@@ -8235,14 +8682,49 @@ func (m *maquinaDalvik) leeEstatico(f dexField) (any, error) {
 			"Ljava/lang/Boolean;.value": boolAInt(f.name == "TRUE"),
 		}}, nil
 	}
-	// `Build.VERSION.SDK_INT` es un estático del framework, no del dex de la app: sin modelo su
-	// lectura daba cero y una app que elige su tema por API (como el gestor, con el umbral 8)
-	// calculaba un valor por defecto distinto del del aparato. Se modela con el mínimo nivel que
-	// la propia app considera suficiente y se avisa: no se inventa ninguna cadena de tema.
-	if f.owner == "Landroid/os/Build$VERSION;" && f.name == "SDK_INT" {
-		m.avisa("aproximación-estática: Build.VERSION.SDK_INT se modela como %d (umbral de la app)",
-			sdkDelModelo)
-		return int32(sdkDelModelo), nil
+	// Build pertenece al framework del Android invitado, no al DEX de la app. Sus valores forman
+	// un perfil coherente con el ABI que ejecuta el guest ARM64 y no se leen del host.
+	if f.owner == "Landroid/os/Build$VERSION;" {
+		switch f.name {
+		case "SDK_INT":
+			return int32(sdkDelModelo), nil
+		case "CODENAME":
+			return cadenaObjeto("REL"), nil
+		case "RELEASE":
+			return cadenaObjeto("15"), nil
+		case "INCREMENTAL":
+			return cadenaObjeto("apkc-virtual"), nil
+		}
+	}
+	if f.owner == "Landroid/os/Build;" {
+		switch f.name {
+		case "SUPPORTED_ABIS", "SUPPORTED_64_BIT_ABIS":
+			return &arregloDalvik{tipo: "[Ljava/lang/String;", datos: []any{cadenaObjeto("arm64-v8a")}}, nil
+		case "SUPPORTED_32_BIT_ABIS":
+			return &arregloDalvik{tipo: "[Ljava/lang/String;", datos: []any{}}, nil
+		case "ID":
+			return cadenaObjeto("APKC-VIRTUAL"), nil
+		case "DISPLAY":
+			return cadenaObjeto("APKC Android 15"), nil
+		case "MANUFACTURER", "BRAND":
+			return cadenaObjeto("APKC"), nil
+		case "MODEL":
+			return cadenaObjeto("APKC Virtual Device"), nil
+		case "PRODUCT", "DEVICE":
+			return cadenaObjeto("apkc_arm64"), nil
+		case "BOARD":
+			return cadenaObjeto("apkc"), nil
+		case "HARDWARE":
+			return cadenaObjeto("apkc"), nil
+		case "CPU_ABI":
+			return cadenaObjeto("arm64-v8a"), nil
+		case "CPU_ABI2":
+			return cadenaObjeto(""), nil
+		case "TYPE":
+			return cadenaObjeto("userdebug"), nil
+		case "TAGS":
+			return cadenaObjeto("test-keys"), nil
+		}
 	}
 	if cl, ok := m.prog.clases[f.owner]; ok {
 		clave := claveCampo(f)
@@ -8327,6 +8809,31 @@ func (m *maquinaDalvik) leeEstatico(f dexField) (any, error) {
 		return mapa, nil
 	}
 	return valorCero(f.typeOf), nil
+}
+
+// constanteOsAndroid modela las constantes POSIX expuestas por android.system.OsConstants en el
+// ABI Android arm64. Mantener la tabla en un solo sitio evita que <clinit> de una biblioteca
+// copie ceros silenciosamente a sus constantes de modo, permisos, errno o apertura de archivos.
+func constanteOsAndroid(nombre string) (int32, bool) {
+	valor, ok := constantesOsAndroidArm64[nombre]
+	return valor, ok
+}
+
+var constantesOsAndroidArm64 = map[string]int32{
+	"EACCES": 13, "EAGAIN": 11, "EEXIST": 17, "EINVAL": 22,
+	"EISDIR": 21, "ELOOP": 40, "EMFILE": 24, "ENODATA": 61,
+	"ENOENT": 2, "ENOSPC": 28, "ENOSYS": 38, "ENOTDIR": 20,
+	"ENOTEMPTY": 39, "ERANGE": 34, "EROFS": 30, "EXDEV": 18,
+	"F_OK": 0, "R_OK": 4, "W_OK": 2, "X_OK": 1,
+	"O_RDONLY": 0, "O_WRONLY": 1, "O_RDWR": 2, "O_APPEND": 0x400,
+	"O_CREAT": 0x40, "O_DSYNC": 0x1000, "O_EXCL": 0x80,
+	"O_NOFOLLOW": 0x20000, "O_SYNC": 0x101000, "O_TRUNC": 0x200,
+	"S_IFBLK": 0x6000, "S_IFCHR": 0x2000, "S_IFDIR": 0x4000,
+	"S_IFIFO": 0x1000, "S_IFLNK": 0xa000, "S_IFMT": 0xf000,
+	"S_IFREG": 0x8000, "S_IRGRP": 0x20, "S_IROTH": 0x4,
+	"S_IRUSR": 0x100, "S_IWGRP": 0x10, "S_IWOTH": 0x2,
+	"S_IWUSR": 0x80, "S_IXGRP": 0x8, "S_IXOTH": 0x1,
+	"S_IXUSR": 0x40, "SIGKILL": 9, "_SC_PAGESIZE": 30,
 }
 
 // bloqueApuntaAlReceptor reconoce el bloque de un envoltorio que delega en el lambda que lo recibe.
@@ -8516,14 +9023,33 @@ func (m *maquinaDalvik) intentaMatematica(candidatos []string, nombre, proto str
 	if !esMath {
 		return nil, false, nil
 	}
+	ps := camposDelProto(proto)
+	ret := retornoDeProto(proto)
+	// Math.round no depende de Compose ni de ningún estado del dispositivo. En Java los NaN se
+	// convierten a cero y la conversión satura en los extremos del tipo; la conversión Go directa
+	// de un float fuera de rango no ofrece ese contrato.
+	if nombre == "round" && len(vals) == 1 {
+		switch proto {
+		case "(F)I":
+			valor, err := aFloat32(vals[0])
+			if err != nil {
+				return nil, true, err
+			}
+			return javaMathRoundFloat32(valor), true, nil
+		case "(D)J":
+			valor, err := aFloat64(vals[0])
+			if err != nil {
+				return nil, true, err
+			}
+			return javaMathRoundFloat64(valor), true, nil
+		}
+	}
 	// El modelo solo se abre cuando el propio dex trae Compose: sin él las apps que no usan
 	// Compose conservan el cero del stub y su ejecución medida, y con él la curva numérica de los
 	// composables sigue convergiendo. La condición mira el dex, no el nombre de la app.
 	if m.prog == nil || m.prog.clases["Landroidx/compose/runtime/Composer;"] == nil {
 		return nil, false, nil
 	}
-	ps := camposDelProto(proto)
-	ret := retornoDeProto(proto)
 	num := func(i int) float64 {
 		if i >= len(vals) {
 			return 0
@@ -8649,6 +9175,32 @@ func (m *maquinaDalvik) intentaMatematica(candidatos []string, nombre, proto str
 		}
 	}
 	return nil, false, nil
+}
+
+func javaMathRoundFloat32(valor float32) int32 {
+	if math.IsNaN(float64(valor)) {
+		return 0
+	}
+	if math.IsInf(float64(valor), 1) || valor >= float32(math.MaxInt32) {
+		return math.MaxInt32
+	}
+	if math.IsInf(float64(valor), -1) || valor <= float32(math.MinInt32) {
+		return math.MinInt32
+	}
+	return int32(math.Floor(float64(float32(valor + 0.5))))
+}
+
+func javaMathRoundFloat64(valor float64) int64 {
+	if math.IsNaN(valor) {
+		return 0
+	}
+	if math.IsInf(valor, 1) || valor >= 0x1p63 {
+		return math.MaxInt64
+	}
+	if math.IsInf(valor, -1) || valor <= -0x1p63 {
+		return math.MinInt64
+	}
+	return int64(math.Floor(valor + 0.5))
 }
 
 // intentaAtomico modela la familia `java.util.concurrent.atomic` sin nombrar ninguna aplicación.
@@ -8982,7 +9534,7 @@ func (m *maquinaDalvik) invoca(op byte, d *dexFile, idx uint32, palabras []int, 
 		if len(palabras) == 0 {
 			return nil, fmt.Errorf("invoke-virtual de %s.%s sin registros", claseCorta(ref.owner), ref.name)
 		}
-		receptor = regs[palabras[0]]
+		receptor = normalizaNuloDalvik(regs[palabras[0]])
 		// El corte de reentrancia de `ComposableLambdaImpl.invoke` se aplica más abajo, con el resto
 		// de los parches de la tabla, una vez validados los registros; no mira la aridad: aplica a
 		// `invoke` con cualquier número de argumentos, igual que antes de consolidar la tabla.
@@ -9427,6 +9979,20 @@ func (m *maquinaDalvik) invoca(op byte, d *dexFile, idx uint32, palabras []int, 
 			candidatos := []string{ref.owner, "Ljava/util/Map;", mapa.clase, mapa.claseConcreta}
 			if v, ok, err := m.intentaStub(candidatos, nombre, proto, vals, receptor); ok || err != nil {
 				return v, err
+			}
+		}
+	}
+
+	// Guava MoreFiles usa java.nio.file.Files.walkFileTree para vaciar un directorio. Android no
+	// aporta el proveedor NIO de escritorio a este guest; la misma operación sobre el sandbox de la
+	// app se ejecuta directamente sobre el árbol Go, con recursión y límites de propiedad intactos.
+	if esEstatico && ref.owner == "Lcom/google/common/io/MoreFiles;" &&
+		ref.name == "deleteRecursively" && len(vals) == 2 {
+		if ruta, ok := vals[0].(*objetoDalvik); ok && ruta != nil &&
+			(ruta.clase == "Ljava/nio/file/Path;" || ruta.campos["path.ruta"] != nil) {
+			if privada, ok := ruta.campos["path.ruta"].(string); ok && m.esRutaPrivadaPropia(privada) {
+				m.eliminaArbolPrivado(privada)
+				return nil, nil
 			}
 		}
 	}
@@ -10592,6 +11158,171 @@ func (m *maquinaDalvik) runtimeSintetico() *objetoDalvik {
 	return m.runtime
 }
 
+func (m *maquinaDalvik) ejecutaProcesoVirtual(request nativearm64.VirtualSubprocessRequest) *objetoDalvik {
+	if request.Filesystem == nil {
+		request.Filesystem = filesystemVirtualDalvik{maquina: m}
+	}
+	resultado := nativearm64.RunVirtualProcess(request)
+	registro := nativearm64.VirtualSubprocessExecution{
+		Executable: request.Executable, WorkingDirectory: request.WorkingDirectory,
+		Arguments: append([]string(nil), request.Arguments...), ExitCode: resultado.ExitCode,
+	}
+	registro.Stdout = copiaSalidaProceso(resultado.Stdout)
+	registro.Stderr = copiaSalidaProceso(resultado.Stderr)
+	if len(m.virtualProcesses) == 16 {
+		copy(m.virtualProcesses, m.virtualProcesses[1:])
+		m.virtualProcesses = m.virtualProcesses[:15]
+	}
+	m.virtualProcesses = append(m.virtualProcesses, registro)
+	if m.virtualProcessID < 10000 {
+		m.virtualProcessID = 10000
+	} else {
+		m.virtualProcessID++
+	}
+	return &objetoDalvik{clase: "Ljava/lang/ProcessImpl;", campos: map[string]any{
+		"Ljava/lang/ProcessImpl;.pid": m.virtualProcessID,
+		"process.stdout":              append([]byte(nil), resultado.Stdout...),
+		"process.stderr":              append([]byte(nil), resultado.Stderr...),
+		"process.exitCode":            int32(resultado.ExitCode),
+	}}
+}
+
+func copiaSalidaProceso(salida []byte) []byte {
+	if len(salida) > 4096 {
+		salida = salida[:4096]
+	}
+	return append([]byte(nil), salida...)
+}
+
+func streamDeProcesoVirtual(proceso *objetoDalvik, clave string) *objetoDalvik {
+	bytes, _ := proceso.campos[clave].([]byte)
+	return &objetoDalvik{clase: "Ljava/io/ByteArrayInputStream;", campos: map[string]any{
+		"stream.bytes": append([]byte(nil), bytes...), "stream.offset": int32(0),
+	}}
+}
+
+func bytesDeStreamVirtual(stream *objetoDalvik) []byte {
+	if stream == nil {
+		return nil
+	}
+	if arreglo, ok := stream.campos["zipstream.current"].(*arregloDalvik); ok {
+		bytes, _ := vistaBytesDeArregloDalvik(arreglo)
+		return bytes
+	}
+	if arreglo, ok := stream.campos["stream.array"].(*arregloDalvik); ok {
+		bytes, _ := vistaBytesDeArregloDalvik(arreglo)
+		return bytes
+	}
+	bytes, _ := stream.campos["stream.bytes"].([]byte)
+	return bytes
+}
+
+const tamanoMaximoEntradaZipGuest = 256 << 20
+
+func (m *maquinaDalvik) lectorZipVirtual(stream *objetoDalvik) (*zip.Reader, error) {
+	if stream == nil {
+		return nil, fmt.Errorf("ZipInputStream nulo")
+	}
+	if lector := m.zipReaders[stream]; lector != nil {
+		return lector, nil
+	}
+	arreglo, _ := stream.campos["zipstream.archive"].(*arregloDalvik)
+	if arreglo == nil {
+		return nil, fmt.Errorf("ZipInputStream no conserva sus bytes de entrada")
+	}
+	contenido, err := vistaBytesDeArregloDalvik(arreglo)
+	if err != nil {
+		return nil, err
+	}
+	lector, err := zip.NewReader(bytes.NewReader(contenido), int64(len(contenido)))
+	if err != nil {
+		return nil, err
+	}
+	if m.zipReaders == nil {
+		m.zipReaders = map[*objetoDalvik]*zip.Reader{}
+	}
+	m.zipReaders[stream] = lector
+	return lector, nil
+}
+
+func (m *maquinaDalvik) siguienteEntradaZipVirtual(stream *objetoDalvik) (*objetoDalvik, error) {
+	if stream.campos["stream.closed"] == true {
+		return nil, nuevaExcepcion("Ljava/io/IOException;", "Stream closed")
+	}
+	lector, err := m.lectorZipVirtual(stream)
+	if err != nil {
+		return nil, nuevaExcepcion("Ljava/util/zip/ZipException;", "%v", err)
+	}
+	indice, _ := aInt32(stream.campos["zipstream.index"])
+	indice++
+	stream.campos["zipstream.index"] = indice
+	stream.campos["zipstream.offset"] = int32(0)
+	if int(indice) >= len(lector.File) {
+		delete(stream.campos, "zipstream.current")
+		delete(stream.campos, "zipstream.name")
+		return nil, nil
+	}
+	entrada := lector.File[indice]
+	if entrada.UncompressedSize64 > tamanoMaximoEntradaZipGuest {
+		return nil, nuevaExcepcion("Ljava/util/zip/ZipException;",
+			"entry %q exceeds the guest extraction limit", entrada.Name)
+	}
+	rc, err := entrada.Open()
+	if err != nil {
+		return nil, nuevaExcepcion("Ljava/util/zip/ZipException;", "%v", err)
+	}
+	contenido, err := io.ReadAll(io.LimitReader(rc, tamanoMaximoEntradaZipGuest+1))
+	errCierre := rc.Close()
+	if err != nil {
+		return nil, nuevaExcepcion("Ljava/util/zip/ZipException;", "%v", err)
+	}
+	if errCierre != nil {
+		return nil, nuevaExcepcion("Ljava/util/zip/ZipException;", "%v", errCierre)
+	}
+	if len(contenido) > tamanoMaximoEntradaZipGuest {
+		return nil, nuevaExcepcion("Ljava/util/zip/ZipException;",
+			"entry %q exceeds the guest extraction limit", entrada.Name)
+	}
+	stream.campos["zipstream.current"] = &arregloDalvik{tipo: "[B", bytes: contenido}
+	stream.campos["zipstream.name"] = entrada.Name
+	stream.campos["zipstream.directory"] = entrada.FileInfo().IsDir()
+	stream.campos["stream.offset"] = int32(0)
+	return &objetoDalvik{clase: "Ljava/util/zip/ZipEntry;", campos: map[string]any{
+		"zipentry.name": entrada.Name, "zipentry.directory": entrada.FileInfo().IsDir(),
+		"zipentry.size": int64(len(contenido)),
+	}}, nil
+}
+
+func leeBytesDeStreamVirtual(stream *objetoDalvik, buffer *arregloDalvik, inicio, cuenta int32) (int32, error) {
+	if stream == nil || buffer == nil || buffer.tipo != "[B" {
+		return 0, nuevaExcepcion("Ljava/lang/NullPointerException;", "buffer")
+	}
+	if inicio < 0 || cuenta < 0 || int64(inicio)+int64(cuenta) > int64(longitudArregloDalvik(buffer)) {
+		return 0, nuevaExcepcion("Ljava/lang/IndexOutOfBoundsException;", "offset=%d length=%d", inicio, cuenta)
+	}
+	if stream.campos["stream.closed"] == true {
+		return 0, nuevaExcepcion("Ljava/io/IOException;", "Stream closed")
+	}
+	bytes := bytesDeStreamVirtual(stream)
+	offset, _ := aInt32(stream.campos["stream.offset"])
+	if cuenta == 0 {
+		return 0, nil
+	}
+	if offset < 0 || int(offset) >= len(bytes) {
+		return -1, nil
+	}
+	n := min(int(cuenta), len(bytes)-int(offset))
+	for i := 0; i < n; i++ {
+		if buffer.bytes != nil {
+			buffer.bytes[int(inicio)+i] = bytes[int(offset)+i]
+		} else {
+			buffer.datos[int(inicio)+i] = int32(int8(bytes[int(offset)+i]))
+		}
+	}
+	stream.campos["stream.offset"] = offset + int32(n)
+	return int32(n), nil
+}
+
 func (m *maquinaDalvik) timeUnitSintetico(nombre string) *objetoDalvik {
 	factores := map[string]int64{
 		"NANOSECONDS":  1,
@@ -10788,8 +11519,7 @@ func (m *maquinaDalvik) registraConexion(conexion *objetoDalvik) {
 	conexion.campos[conexionLigada] = true
 }
 
-// desregistraConexion quita la marca y la referencia de un ServiceConnection ligado. Sigue siendo
-// inerte: no se detiene ningún servicio ni se notifica a la app.
+// desregistraConexion quita la marca y la referencia de un ServiceConnection ligado.
 func (m *maquinaDalvik) desregistraConexion(conexion *objetoDalvik) {
 	if conexion == nil {
 		return
@@ -10804,7 +11534,7 @@ func (m *maquinaDalvik) desregistraConexion(conexion *objetoDalvik) {
 }
 
 // esConexionServicio reconoce un ServiceConnection por la marca que puso bindService o por su tipo
-// del framework, para atender los callbacks sin fabricar un servicio.
+// del framework, para aceptar los callbacks vacíos heredados del framework.
 func esConexionServicio(obj *objetoDalvik) bool {
 	if obj == nil {
 		return false
@@ -12323,6 +13053,9 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 		}
 		return false
 	}
+	if valor, atendido, err := m.intentaRuntimeUnsafe(candidatos, nombre, proto, vals, receptor); atendido || err != nil {
+		return valor, atendido, err
+	}
 	// Los actualizadores atómicos van antes que el resto de stubs: `newUpdater` entrega el objeto
 	// sobre el que luego se llama a `get`, y un cero aquí bastaba para cortar la ejecución de
 	// `StateFlowImpl.updateState` en un receptor nulo.
@@ -12618,7 +13351,8 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 		}
 		_, marcado := obj.campos["esContexto"]
 		return marcado || strings.HasSuffix(obj.clase, "Landroid/app/Application;") ||
-			strings.HasSuffix(obj.clase, "Landroid/content/Context;")
+			strings.HasSuffix(obj.clase, "Landroid/content/Context;") ||
+			m.prog != nil && m.esDe(obj, "Landroid/app/Service;")
 	}
 	// Familia 5: las dos APIs de red que la app puede tocar se atienden sin abrir conexión. No hay
 	// transporte, socket ni llamada al navegador detrás: cada método deja el aviso de siempre
@@ -12974,12 +13708,35 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			if err != nil {
 				return nil, true, err
 			}
-			if desde < 0 || hasta < 0 || n < 0 || int(desde)+int(n) > len(origen.datos) ||
-				int(hasta)+int(n) > len(destino.datos) {
+			if desde < 0 || hasta < 0 || n < 0 || int(desde)+int(n) > longitudArregloDalvik(origen) ||
+				int(hasta)+int(n) > longitudArregloDalvik(destino) {
 				return nil, true, nuevaExcepcion("Ljava/lang/ArrayIndexOutOfBoundsException;",
-					"arraycopy: rangos fuera de los arreglos de %d y %d elementos", len(origen.datos), len(destino.datos))
+					"arraycopy: rangos fuera de los arreglos de %d y %d elementos",
+					longitudArregloDalvik(origen), longitudArregloDalvik(destino))
 			}
-			copy(destino.datos[hasta:hasta+n], origen.datos[desde:desde+n])
+			if origen.bytes != nil || destino.bytes != nil {
+				if origen.bytes == nil {
+					for i := int32(0); i < n; i++ {
+						value, convErr := aInt32(origen.datos[int(desde+i)])
+						if convErr != nil {
+							return nil, true, convErr
+						}
+						if destino.bytes != nil {
+							destino.bytes[int(hasta+i)] = byte(value)
+						} else {
+							destino.datos[int(hasta+i)] = int32(int8(byte(value)))
+						}
+					}
+				} else if destino.bytes != nil {
+					copy(destino.bytes[int(hasta):int(hasta+n)], origen.bytes[int(desde):int(desde+n)])
+				} else {
+					for i, value := range origen.bytes[int(desde):int(desde+n)] {
+						destino.datos[int(hasta)+i] = int32(int8(value))
+					}
+				}
+			} else {
+				copy(destino.datos[int(hasta):int(hasta+n)], origen.datos[int(desde):int(desde+n)])
+			}
 			return nil, true, nil
 		}
 	case "clone":
@@ -12990,6 +13747,9 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 		// Se modela por la forma del receptor, sin nombrar ninguna clase ni método concreto.
 		if proto == "()Ljava/lang/Object;" {
 			if arr, ok := receptor.(*arregloDalvik); ok && arr != nil {
+				if arr.bytes != nil {
+					return &arregloDalvik{tipo: arr.tipo, bytes: append([]byte(nil), arr.bytes...)}, true, nil
+				}
 				datos := make([]any, len(arr.datos))
 				copy(datos, arr.datos)
 				return &arregloDalvik{tipo: arr.tipo, datos: datos}, true, nil
@@ -13216,12 +13976,84 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 		if len(vals) == 0 && es("Landroid/os/Looper;") {
 			return m.looperPrincipalSintetico(), true, nil
 		}
+	case "myUserHandle":
+		if len(vals) == 0 && es("Landroid/os/Process;") && proto == "()Landroid/os/UserHandle;" {
+			return &objetoDalvik{clase: "Landroid/os/UserHandle;", campos: map[string]any{
+				"user.handle.id": int32(0),
+			}}, true, nil
+		}
+	case "getSerialNumberForUser":
+		if len(vals) == 1 && obj != nil && es("Landroid/os/UserManager;") &&
+			proto == "(Landroid/os/UserHandle;)J" {
+			user, ok := vals[0].(*objetoDalvik)
+			if !ok || user == nil || user.clase != "Landroid/os/UserHandle;" {
+				return int64(-1), true, nil
+			}
+			if id, _ := aInt32(user.campos["user.handle.id"]); id == 0 {
+				return int64(0), true, nil
+			}
+			return int64(-1), true, nil
+		}
+	case "getIdentifier":
+		if len(vals) == 0 && obj != nil && es("Landroid/os/UserHandle;") && proto == "()I" {
+			if id, ok := obj.campos["user.handle.id"].(int32); ok {
+				return id, true, nil
+			}
+			return int32(-1), true, nil
+		}
 	case "getInstance":
+		if len(vals) == 1 && es("Ljava/security/MessageDigest;") &&
+			proto == "(Ljava/lang/String;)Ljava/security/MessageDigest;" {
+			algoritmo := strings.ToUpper(strings.ReplaceAll(textoDe(vals[0]), "_", "-"))
+			switch algoritmo {
+			case "SHA-1", "SHA-256", "SHA-384", "SHA-512":
+				return &objetoDalvik{clase: "Ljava/security/MessageDigest;", campos: map[string]any{
+					"digest.algoritmo": algoritmo,
+				}}, true, nil
+			default:
+				return nil, true, nuevaExcepcion("Ljava/security/NoSuchAlgorithmException;",
+					"%s", algoritmo)
+			}
+		}
 		if len(vals) == 0 && es("Landroid/view/Choreographer;") {
 			if m.choreographer == nil {
 				m.choreographer = &objetoDalvik{clase: "Landroid/view/Choreographer;", campos: map[string]any{}}
 			}
 			return m.choreographer, true, nil
+		}
+	case "digest":
+		if len(vals) == 1 && obj != nil && es("Ljava/security/MessageDigest;") &&
+			proto == "([B)[B" {
+			entrada, _ := vals[0].(*arregloDalvik)
+			bytes, err := bytesDeArregloDalvik(entrada)
+			if err != nil {
+				return nil, true, err
+			}
+			algoritmo, _ := obj.campos["digest.algoritmo"].(string)
+			var salida []byte
+			switch algoritmo {
+			case "SHA-1":
+				digest := sha1.Sum(bytes)
+				salida = digest[:]
+			case "SHA-256":
+				digest := sha256.Sum256(bytes)
+				salida = digest[:]
+			case "SHA-384":
+				digest := sha512.Sum384(bytes)
+				salida = digest[:]
+			case "SHA-512":
+				digest := sha512.Sum512(bytes)
+				salida = digest[:]
+			default:
+				return nil, true, nuevaExcepcion("Ljava/security/IllegalStateException;",
+					"MessageDigest has no supported algorithm")
+			}
+			return arregloBytesDalvik(salida), true, nil
+		}
+	case "toByteArray":
+		if len(vals) == 0 && obj != nil && es("Landroid/content/pm/Signature;") && proto == "()[B" {
+			bytes, _ := obj.campos["firma.bytes"].([]byte)
+			return arregloBytesDalvik(bytes), true, nil
 		}
 	case "postFrameCallback":
 		if len(vals) == 1 && obj != nil && es("Landroid/view/Choreographer;") &&
@@ -13266,6 +14098,66 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 	case "getRuntime":
 		if len(vals) == 0 && es("Ljava/lang/Runtime;") {
 			return m.runtimeSintetico(), true, nil
+		}
+	case "exec":
+		if len(vals) == 3 && obj != nil && es("Ljava/lang/Runtime;") &&
+			proto == "([Ljava/lang/String;[Ljava/lang/String;Ljava/io/File;)Ljava/lang/Process;" {
+			argumentos, err := termuxVirtualStringArray(vals[0], "Runtime.exec command")
+			if err != nil {
+				return nil, true, nuevaExcepcion("Ljava/io/IOException;", "Runtime.exec command: %v", err)
+			}
+			if len(argumentos) == 0 || argumentos[0] == "" {
+				return nil, true, nuevaExcepcion("Ljava/io/IOException;", "Runtime.exec received no executable")
+			}
+			var entorno []string
+			if vals[1] != nil && vals[1] != int32(0) {
+				entorno, err = termuxVirtualStringArray(vals[1], "Runtime.exec environment")
+				if err != nil {
+					return nil, true, nuevaExcepcion("Ljava/io/IOException;", "%v", err)
+				}
+			}
+			directorio := ""
+			if archivo, ok := vals[2].(*objetoDalvik); ok && archivo != nil {
+				directorio, _ = archivo.campos["file.ruta"].(string)
+			}
+			proceso := m.ejecutaProcesoVirtual(nativearm64.VirtualSubprocessRequest{
+				Executable: argumentos[0], Arguments: argumentos,
+				Environment: entorno, WorkingDirectory: directorio,
+			})
+			m.avisaAproximacionApi(candidatos, nombre, proto, "runtime-exec-virtual-go",
+				"Runtime.exec ejecutó %q en el shell virtual Go; no se inició un proceso del host", argumentos[0])
+			return proceso, true, nil
+		}
+	case "command":
+		if obj != nil && es("Ljava/lang/ProcessBuilder;") {
+			if len(vals) == 1 && proto == "([Ljava/lang/String;)Ljava/lang/ProcessBuilder;" {
+				argumentos, err := termuxVirtualStringArray(vals[0], "ProcessBuilder.command")
+				if err != nil {
+					return nil, true, nuevaExcepcion("Ljava/lang/IllegalArgumentException;", "%v", err)
+				}
+				copia := make([]any, len(argumentos))
+				for i, argumento := range argumentos {
+					copia[i] = cadenaObjeto(argumento)
+				}
+				obj.campos["processBuilder.command"] = &arregloDalvik{tipo: "[Ljava/lang/String;", datos: copia}
+				return obj, true, nil
+			}
+			if len(vals) == 1 && proto == "()Ljava/util/List;" {
+				return &objetoDalvik{clase: "Ljava/util/List;", campos: map[string]any{
+					"processBuilder.command": obj.campos["processBuilder.command"],
+				}}, true, nil
+			}
+		}
+	case "directory":
+		if len(vals) == 1 && obj != nil && es("Ljava/lang/ProcessBuilder;") &&
+			proto == "(Ljava/io/File;)Ljava/lang/ProcessBuilder;" {
+			obj.campos["processBuilder.directory"] = vals[0]
+			return obj, true, nil
+		}
+	case "redirectErrorStream":
+		if len(vals) == 1 && obj != nil && es("Ljava/lang/ProcessBuilder;") && proto == "(Z)Ljava/lang/ProcessBuilder;" {
+			obj.campos["processBuilder.redirectErrorStream"] = boolDe(vals[0])
+			return obj, true, nil
 		}
 	case "availableProcessors":
 		if len(vals) == 0 && obj != nil && es("Ljava/lang/Runtime;") {
@@ -13412,6 +14304,143 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			(composeEnElDex && (esVista() || es("Landroid/view/View;")))) {
 			m.avisa("recursos-sinteticos: Context.getResources entrega los recursos de la tabla del APK")
 			return m.recursosSinteticos(), true, nil
+		}
+	case "sysconf":
+		if len(vals) == 1 && es("Landroid/system/Os;") && proto == "(I)J" {
+			opcion, err := aInt32(vals[0])
+			if err != nil {
+				return nil, true, err
+			}
+			if opcion == 30 { // _SC_PAGESIZE del perfil Android arm64
+				return int64(4096), true, nil
+			}
+			return int64(0), true, nil
+		}
+	case "chmod":
+		if es("Landroid/system/Os;") && len(vals) == 2 &&
+			proto == "(Ljava/lang/String;I)V" {
+			ruta := strings.TrimSpace(textoDe(vals[0]))
+			rom := m.romActiva()
+			if !m.esRutaPrivadaPropia(ruta) &&
+				!rom.accesoPermitido(ruta, "android.permission.WRITE_EXTERNAL_STORAGE") {
+				return nil, true, nuevaExcepcion("Landroid/system/ErrnoException;",
+					"Os.chmod(%s): EACCES (Permission denied)", ruta)
+			}
+			_, nodo, err := m.nodoRom(ruta, true)
+			if err != nil {
+				return nil, true, err
+			}
+			if nodo == nil {
+				return nil, true, nuevaExcepcion("Landroid/system/ErrnoException;",
+					"Os.chmod(%s): ENOENT (No such file or directory)", ruta)
+			}
+			modo, err := aInt32(vals[1])
+			if err != nil {
+				return nil, true, nuevaExcepcion("Ljava/lang/IllegalArgumentException;", "%v", err)
+			}
+			nodo.modo = uint32(modo) & 07777
+			rom.modificada = true
+			return nil, true, nil
+		}
+	case "symlink":
+		if es("Landroid/system/Os;") && len(vals) == 2 && proto == "(Ljava/lang/String;Ljava/lang/String;)V" {
+			destino := textoDe(vals[0])
+			ruta := strings.TrimSpace(textoDe(vals[1]))
+			rom := m.romActiva()
+			if !m.esRutaPrivadaPropia(ruta) &&
+				!rom.accesoPermitido(ruta, "android.permission.WRITE_EXTERNAL_STORAGE") {
+				return nil, true, nuevaExcepcion("Landroid/system/ErrnoException;",
+					"Os.symlink(%s): EACCES (Permission denied)", ruta)
+			}
+			canonica := m.rutaCanonicaRom(ruta)
+			if _, existe := rom.arbol[canonica]; existe || m.existeDirectorioPrivado(canonica) {
+				return nil, true, nuevaExcepcion("Landroid/system/ErrnoException;",
+					"Os.symlink(%s): EEXIST (File exists)", ruta)
+			}
+			if m.esRutaPrivadaPropia(ruta) && !m.aseguraDirectoriosPadrePrivados(canonica) {
+				return nil, true, nuevaExcepcion("Landroid/system/ErrnoException;",
+					"Os.symlink(%s): ENOENT (No such file or directory)", ruta)
+			}
+			rom.pone(canonica, false, "")
+			if nodo := rom.arbol[canonica]; nodo != nil {
+				nodo.enlace = destino
+				nodo.modo = 0777
+			}
+			rom.modificada = true
+			return nil, true, nil
+		}
+	case "stat", "lstat":
+		// Os.stat/Os.lstat no son ceros de objeto: Android devuelve atributos o lanza
+		// ErrnoException. FileAttributes de Termux lee inmediatamente st_mode y los tres tiempos;
+		// retornar nil hacía caer la Activity con una excepción distinta de la que su código maneja
+		// al comprobar el prefix. La ROM actual no modela enlaces simbólicos, así que ambos consultan
+		// el mismo conjunto de nodos existentes y nunca inventan un destino de enlace.
+		if proto == "(Ljava/lang/String;)Landroid/system/StructStat;" && len(vals) == 1 &&
+			es("Landroid/system/Os;") {
+			operacion := "stat"
+			if nombre == "lstat" {
+				operacion = "lstat"
+			}
+			ruta := strings.TrimSpace(textoDe(vals[0]))
+			rom := m.romActiva()
+			_, nodo, err := m.nodoRom(ruta, nombre == "stat")
+			if err != nil {
+				return nil, true, err
+			}
+			base := m.baseDatosPrivados()
+			privado := base != "" && (ruta == "/data" || ruta == "/data/data" || ruta == base ||
+				ruta == base+"/files" || ruta == base+"/cache" || ruta == base+"/code_cache" ||
+				ruta == base+"/no_backup" || ruta == base+"/shared_prefs" ||
+				strings.HasPrefix(ruta, base+"/") && nodo != nil)
+			if nodo == nil && !privado {
+				if strings.HasPrefix(ruta, "/storage/") &&
+					!rom.accesoPermitido(ruta, "android.permission.READ_EXTERNAL_STORAGE") {
+					return nil, true, nuevaExcepcion("Landroid/system/ErrnoException;",
+						"Os.%s(%s): EACCES (Permission denied)", operacion, ruta)
+				}
+				return nil, true, nuevaExcepcion("Landroid/system/ErrnoException;",
+					"Os.%s(%s): ENOENT (No such file or directory)", operacion, ruta)
+			}
+			directorio := nodo == nil || nodo.directorio
+			size := int64(0)
+			if nodo != nil && !nodo.directorio {
+				if nodo.enlace != "" && nombre == "lstat" {
+					size = int64(len(nodo.enlace))
+				} else if nodo.binario {
+					size = int64(len(nodo.bytes))
+				} else {
+					size = int64(len(nodo.contenido))
+				}
+			}
+			modo := int32(0x8000 | 0644)
+			if nodo != nil && nodo.enlace != "" && nombre == "lstat" {
+				modo = int32(0xa000 | nodo.modo)
+			} else if directorio {
+				modo = 0x4000 | 0755
+			} else if nodo != nil {
+				modo = int32(0x8000 | nodo.modo)
+			}
+			instante := func() *objetoDalvik {
+				return &objetoDalvik{clase: "Landroid/system/StructTimespec;", campos: map[string]any{
+					"Landroid/system/StructTimespec;.tv_sec":  int64(0),
+					"Landroid/system/StructTimespec;.tv_nsec": int64(0),
+				}}
+			}
+			return &objetoDalvik{clase: "Landroid/system/StructStat;", campos: map[string]any{
+				"Landroid/system/StructStat;.st_mode":    modo,
+				"Landroid/system/StructStat;.st_ino":     int64(1),
+				"Landroid/system/StructStat;.st_dev":     int64(1),
+				"Landroid/system/StructStat;.st_rdev":    int64(0),
+				"Landroid/system/StructStat;.st_nlink":   int64(1),
+				"Landroid/system/StructStat;.st_uid":     int32(10000),
+				"Landroid/system/StructStat;.st_gid":     int32(10000),
+				"Landroid/system/StructStat;.st_size":    size,
+				"Landroid/system/StructStat;.st_blksize": int64(4096),
+				"Landroid/system/StructStat;.st_blocks":  int64((size + 511) / 512),
+				"Landroid/system/StructStat;.st_atim":    instante(),
+				"Landroid/system/StructStat;.st_mtim":    instante(),
+				"Landroid/system/StructStat;.st_ctim":    instante(),
+			}}, true, nil
 		}
 	case "getActivityInfo":
 		// `NavUtils.getParentActivityName` (classes.dis, 4b9fe2) lee `parentActivityName` sobre
@@ -13569,9 +14598,57 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 		if len(vals) == 0 && obj != nil &&
 			(es("Landroid/content/res/Resources;") || esRecursosSinteticos(obj)) {
 			return &objetoDalvik{clase: "Landroid/util/DisplayMetrics;", campos: map[string]any{
-				"Landroid/util/DisplayMetrics;.widthPixels":  int32(360),
-				"Landroid/util/DisplayMetrics;.heightPixels": int32(640),
+				"Landroid/util/DisplayMetrics;.widthPixels":   int32(360),
+				"Landroid/util/DisplayMetrics;.heightPixels":  int32(640),
+				"Landroid/util/DisplayMetrics;.density":       float32(1),
+				"Landroid/util/DisplayMetrics;.scaledDensity": float32(1),
+				"Landroid/util/DisplayMetrics;.densityDpi":    int32(160),
+				"Landroid/util/DisplayMetrics;.xdpi":          float32(160),
+				"Landroid/util/DisplayMetrics;.ydpi":          float32(160),
 			}}, true, nil
+		}
+	case "applyDimension":
+		// TypedValue convierte unidades con las métricas que entrega Resources. El perfil del preview
+		// es mdpi (1 px por dp/sp y 160 dpi); se respeta también un DisplayMetrics DEX que la app
+		// haya creado y modificado.
+		if len(vals) == 3 && es("Landroid/util/TypedValue;") &&
+			proto == "(IFLandroid/util/DisplayMetrics;)F" {
+			unidad, err := aInt32(vals[0])
+			if err != nil {
+				return nil, true, err
+			}
+			valor, err := aFloat32(vals[1])
+			if err != nil {
+				return nil, true, err
+			}
+			metricas, ok := vals[2].(*objetoDalvik)
+			if !ok || metricas == nil {
+				return nil, true, nuevaExcepcion("Ljava/lang/NullPointerException;", "metrics")
+			}
+			leeMetrica := func(nombre string) float32 {
+				if medida, ok := metricas.campos["Landroid/util/DisplayMetrics;."+nombre]; ok {
+					if numero, err := aFloat32(medida); err == nil {
+						return numero
+					}
+				}
+				return 0
+			}
+			switch unidad {
+			case 0: // COMPLEX_UNIT_PX
+				return valor, true, nil
+			case 1: // COMPLEX_UNIT_DIP
+				return valor * leeMetrica("density"), true, nil
+			case 2: // COMPLEX_UNIT_SP
+				return valor * leeMetrica("scaledDensity"), true, nil
+			case 3: // COMPLEX_UNIT_PT
+				return valor * leeMetrica("xdpi") * (1.0 / 72.0), true, nil
+			case 4: // COMPLEX_UNIT_IN
+				return valor * leeMetrica("xdpi"), true, nil
+			case 5: // COMPLEX_UNIT_MM
+				return valor * leeMetrica("xdpi") * (1.0 / 25.4), true, nil
+			default:
+				return float32(0), true, nil
+			}
 		}
 	case "getPackageManager":
 		// el PackageManager de la app: un objeto con identidad que se pasa a los adaptadores y desde
@@ -13579,6 +14656,50 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 		if len(vals) == 0 && esContexto() {
 			return &objetoDalvik{clase: "Landroid/content/pm/PackageManager;",
 				campos: map[string]any{}}, true, nil
+		}
+	case "getApplicationInfo":
+		if len(vals) == 0 && esContexto() && proto == "()Landroid/content/pm/ApplicationInfo;" {
+			if info := applicationInfoDelApk(m); info != nil {
+				return info, true, nil
+			}
+		}
+		if len(vals) == 2 && obj != nil && es("Landroid/content/pm/PackageManager;") &&
+			proto == "(Ljava/lang/String;I)Landroid/content/pm/ApplicationInfo;" &&
+			textoDe(vals[0]) == m.apkPackage {
+			if info := applicationInfoDelApk(m); info != nil {
+				return info, true, nil
+			}
+		}
+	case "getPackageInfo":
+		if len(vals) == 2 && obj != nil && es("Landroid/content/pm/PackageManager;") &&
+			proto == "(Ljava/lang/String;I)Landroid/content/pm/PackageInfo;" {
+			paquete := textoDe(vals[0])
+			if paquete == m.apkPackage && paquete != "" {
+				ruta := "/data/app/" + paquete + "/base.apk"
+				firmas := &arregloDalvik{tipo: "[Landroid/content/pm/Signature;", datos: []any{}}
+				if len(m.apkCertificate) > 0 {
+					firmas.datos = append(firmas.datos, &objetoDalvik{
+						clase:  "Landroid/content/pm/Signature;",
+						campos: map[string]any{"firma.bytes": append([]byte(nil), m.apkCertificate...)},
+					})
+				}
+				return &objetoDalvik{clase: "Landroid/content/pm/PackageInfo;", campos: map[string]any{
+					"Landroid/content/pm/PackageInfo;.packageName":     cadenaObjeto(paquete),
+					"Landroid/content/pm/PackageInfo;.applicationInfo": applicationInfoDelApk(m),
+					"Landroid/content/pm/PackageInfo;.versionName":     cadenaObjeto(m.apkVersion),
+					"Landroid/content/pm/PackageInfo;.versionCode":     m.apkVersionCode,
+					"Landroid/content/pm/PackageInfo;.longVersionCode": int64(m.apkVersionCode),
+					"Landroid/content/pm/PackageInfo;.signatures":      firmas,
+					"Landroid/content/pm/PackageInfo;.sourceDir":       cadenaObjeto(ruta),
+				}}, true, nil
+			}
+			for _, instalada := range appsDelPackageManager(m) {
+				if instalada.paquete == paquete {
+					return paqueteSembrado(instalada), true, nil
+				}
+			}
+			return nil, true, nuevaExcepcion("Landroid/content/pm/PackageManager$NameNotFoundException;",
+				"Package %s was not found", paquete)
 		}
 	case "hasSystemFeature":
 		if obj != nil && len(vals) == 1 && es("Landroid/content/pm/PackageManager;") &&
@@ -13717,6 +14838,13 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 					"activity.manager": true,
 				}}, true, nil
 			}
+			if nombreServicio, ok := cadenaDe(vals[0]); ok && nombreServicio == "user" {
+				m.avisaAproximacionApi(candidatos, nombre, proto, "android-user-principal-sintetico",
+					"getSystemService(user): el perfil Android invitado expone un UserManager de un solo usuario principal")
+				return &objetoDalvik{clase: "Landroid/os/UserManager;", campos: map[string]any{
+					"user.manager": true,
+				}}, true, nil
+			}
 		}
 	case "getMemoryInfo":
 		if len(vals) == 1 && obj != nil && es("Landroid/app/ActivityManager;") &&
@@ -13772,18 +14900,32 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			return &objetoDalvik{clase: "Landroid/content/Context;",
 				campos: map[string]any{"esContexto": true}}, true, nil
 		}
+	case "startService":
+		if obj != nil && proto == "(Landroid/content/Intent;)Landroid/content/ComponentName;" &&
+			len(vals) == 1 && (esContexto() || es("Landroid/content/Context;", "Landroid/app/Activity;")) {
+			componente, valido, err := m.iniciaServicio(vals[0])
+			if err != nil {
+				return nil, true, err
+			}
+			if !valido {
+				m.avisa("startService-sin-componente: solo se inician Services explícitos declarados en el manifiesto")
+			}
+			return componente, true, nil
+		}
 	case "bindService":
-		// Termux encadena `startService` con `bindService` y lanza un RuntimeException si la
-		// ligadura devuelve falso (dexdump de classes20.dex, TermuxActivity.onCreate). La vista
-		// previa no levanta servicios ni despacha el Intent: registra la conexión y devuelve
-		// verdadero. El aviso deja claro que es una aproximación, no un servicio real.
+		// Android crea o reutiliza la instancia del Service y conserva el IBinder que devuelve
+		// onBind. El callback se difiere hasta que onResume acaba, como una entrega del hilo UI.
 		if obj != nil && proto == "(Landroid/content/Intent;Landroid/content/ServiceConnection;I)Z" &&
 			len(vals) == 3 && (esContexto() || es("Landroid/content/Context;", "Landroid/app/Activity;")) {
 			conexion, _ := vals[1].(*objetoDalvik)
-			m.registraConexion(conexion)
-			m.avisa("bindService-inerte: Context.bindService devuelve verdadero y registra la conexión " +
-				"sin iniciar ningún servicio real")
-			return int32(1), true, nil
+			ligada, err := m.ligaServicio(vals[0], conexion)
+			if err != nil {
+				return nil, true, err
+			}
+			if !ligada {
+				m.avisa("bindService-sin-componente: solo se ligan Services explícitos declarados en el manifiesto")
+			}
+			return boolAInt(ligada), true, nil
 		}
 	case "unbindService":
 		// El desligado es inerte: olvida la referencia registrada, sin detener nada ni avisar a la
@@ -13792,20 +14934,18 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 		if obj != nil && proto == "(Landroid/content/ServiceConnection;)V" && len(vals) == 1 &&
 			(esContexto() || es("Landroid/content/Context;", "Landroid/app/Activity;")) {
 			conexion, _ := vals[0].(*objetoDalvik)
-			m.desregistraConexion(conexion)
-			m.avisa("unbindService-inerte: Context.unbindService olvida la conexión sin detener ningún servicio")
+			m.desligaServicio(conexion)
 			return nil, true, nil
 		}
 	case "onServiceConnected", "onServiceDisconnected":
-		// Los callbacks de un ServiceConnection del framework no tienen servicio detrás: se aceptan
-		// y devuelven el cero de V. Si la app implementa la interfaz en el dex, su método propio gana
-		// en `invoca` y este stub no se alcanza.
+		// Si la aplicación implementa la interfaz en el dex, su método propio gana en `invoca` y este
+		// stub no se alcanza. Para un objeto del framework sin implementación, el callback por defecto
+		// es vacío.
 		if esConexionServicio(obj) &&
 			((nombre == "onServiceConnected" &&
 				proto == "(Landroid/content/ComponentName;Landroid/os/IBinder;)V" && len(vals) == 2) ||
 				(nombre == "onServiceDisconnected" &&
 					proto == "(Landroid/content/ComponentName;)V" && len(vals) == 1)) {
-			m.avisa("%s-inerte: el ServiceConnection no tiene ningún servicio real detrás", nombre)
 			return nil, true, nil
 		}
 	case "checkSelfPermission":
@@ -14017,6 +15157,11 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			if accion, ok := obj.campos["intent.accion"].(string); ok {
 				return cadenaObjeto(accion), true, nil
 			}
+			// Intent(Context, Class) selecciona un componente pero no define acción. Android devuelve
+			// null aquí; MAIN solo pertenece al Intent que el sistema entregó a la Activity lanzadora.
+			if obj.intentClase != "" {
+				return nil, true, nil
+			}
 			return cadenaObjeto("android.intent.action.MAIN"), true, nil
 		}
 	case "setClass":
@@ -14032,6 +15177,147 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 		// «1»). Solo esa forma: `StringBuilder(int)` es la CAPACIDAD, no contenido. `Bundle()` sí
 		// inicializa su mapa vacío: el framework real escribe ahí los argumentos que Navigation extrae
 		// de una ruta después de construirlo con `new-instance`.
+		if obj != nil && es("Ljava/util/zip/ZipInputStream;") &&
+			proto == "(Ljava/io/InputStream;)V" && len(vals) == 1 {
+			entrada, ok := vals[0].(*objetoDalvik)
+			if !ok || entrada == nil {
+				return nil, true, nuevaExcepcion("Ljava/lang/NullPointerException;", "in")
+			}
+			archivo, _ := entrada.campos["stream.array"].(*arregloDalvik)
+			if archivo == nil {
+				archivo = &arregloDalvik{tipo: "[B", bytes: append([]byte(nil), bytesDeStreamVirtual(entrada)...)}
+			}
+			obj.campos["zipstream.archive"] = archivo
+			obj.campos["zipstream.index"] = int32(-1)
+			obj.campos["zipstream.offset"] = int32(0)
+			if _, err := m.lectorZipVirtual(obj); err != nil {
+				return nil, true, nuevaExcepcion("Ljava/util/zip/ZipException;", "%v", err)
+			}
+			return nil, true, nil
+		}
+		if obj != nil && es("Ljava/io/FileInputStream;") && len(vals) == 1 &&
+			(proto == "(Ljava/lang/String;)V" || proto == "(Ljava/io/File;)V") {
+			ruta := ""
+			if archivo, ok := vals[0].(*objetoDalvik); ok && archivo != nil {
+				ruta = m.rutaDeFichero(archivo)
+			} else {
+				ruta = textoDe(vals[0])
+			}
+			rom := m.romActiva()
+			privado := m.esRutaPrivadaPropia(ruta)
+			if !privado && !rom.accesoPermitido(ruta, "android.permission.READ_EXTERNAL_STORAGE") {
+				return nil, true, nuevaExcepcion("Ljava/io/FileNotFoundException;", "%s (Permission denied)", ruta)
+			}
+			canonica := rom.canonica(ruta)
+			if privado {
+				canonica = path.Clean(ruta)
+			}
+			nodo := rom.arbol[canonica]
+			if nodo == nil || nodo.directorio {
+				return nil, true, nuevaExcepcion("Ljava/io/FileNotFoundException;", "%s (No such file)", ruta)
+			}
+			contenido := []byte(nodo.contenido)
+			if nodo.binario {
+				contenido = nodo.bytes
+			}
+			obj.campos["stream.array"] = &arregloDalvik{tipo: "[B", bytes: append([]byte(nil), contenido...)}
+			obj.campos["stream.offset"] = int32(0)
+			obj.campos["stream.closed"] = false
+			return nil, true, nil
+		}
+		if obj != nil && es("Ljava/io/FileOutputStream;") && len(vals) >= 1 &&
+			(proto == "(Ljava/io/File;)V" || proto == "(Ljava/io/File;Z)V" ||
+				proto == "(Ljava/lang/String;)V" || proto == "(Ljava/lang/String;Z)V") {
+			ruta := ""
+			if archivo, ok := vals[0].(*objetoDalvik); ok && archivo != nil {
+				ruta = m.rutaDeFichero(archivo)
+			} else {
+				ruta = textoDe(vals[0])
+			}
+			rom := m.romActiva()
+			privado := m.esRutaPrivadaPropia(ruta)
+			if !privado && !rom.accesoPermitido(ruta, "android.permission.WRITE_EXTERNAL_STORAGE") {
+				return nil, true, nuevaExcepcion("Ljava/io/FileNotFoundException;", "%s (Permission denied)", ruta)
+			}
+			canonica := rom.canonica(ruta)
+			if privado {
+				canonica = path.Clean(ruta)
+				if !m.aseguraDirectoriosPadrePrivados(canonica) {
+					return nil, true, nuevaExcepcion("Ljava/io/FileNotFoundException;", "%s (No such directory)", ruta)
+				}
+			}
+			appendModo := len(vals) == 2 && boolDe(vals[1])
+			if appendModo {
+				nodo := rom.arbol[canonica]
+				if nodo != nil && nodo.directorio {
+					return nil, true, nuevaExcepcion("Ljava/io/FileNotFoundException;", "%s (Is a directory)", ruta)
+				}
+				if nodo == nil {
+					rom.pone(canonica, false, "")
+					nodo = rom.arbol[canonica]
+				}
+				bytesPrevios := []byte(nodo.contenido)
+				if nodo.binario {
+					bytesPrevios = nodo.bytes
+				}
+				obj.campos["fileOutput.bytes"] = &arregloDalvik{tipo: "[B", bytes: append([]byte(nil), bytesPrevios...)}
+			} else {
+				rom.pone(canonica, false, "")
+				if n := rom.arbol[canonica]; n != nil {
+					n.binario = true
+					n.bytes = []byte{}
+				}
+			}
+			obj.campos["fileOutput.path"] = canonica
+			obj.campos["fileOutput.append"] = appendModo
+			if !appendModo {
+				obj.campos["fileOutput.bytes"] = &arregloDalvik{tipo: "[B", bytes: []byte{}}
+			}
+			obj.campos["fileOutput.closed"] = false
+			return nil, true, nil
+		}
+		if obj != nil && es("Ljava/io/InputStreamReader;") && len(vals) >= 1 {
+			stream, ok := vals[0].(*objetoDalvik)
+			if !ok || stream == nil {
+				return nil, true, nuevaExcepcion("Ljava/lang/NullPointerException;", "in")
+			}
+			obj.campos["reader.input"] = stream
+			return nil, true, nil
+		}
+		if obj != nil && es("Ljava/io/BufferedReader;") && len(vals) >= 1 {
+			lector, ok := vals[0].(*objetoDalvik)
+			if !ok || lector == nil {
+				return nil, true, nuevaExcepcion("Ljava/lang/NullPointerException;", "in")
+			}
+			obj.campos["buffered.reader"] = lector
+			return nil, true, nil
+		}
+		if obj != nil && es("Ljava/io/ByteArrayInputStream;") &&
+			proto == "([B)V" && len(vals) == 1 {
+			arreglo, ok := vals[0].(*arregloDalvik)
+			if !ok || arreglo == nil || arreglo.tipo != "[B" {
+				return nil, true, nuevaExcepcion("Ljava/lang/NullPointerException;", "buf")
+			}
+			obj.campos["stream.array"] = arreglo
+			obj.campos["stream.offset"] = int32(0)
+			return nil, true, nil
+		}
+		if obj != nil && es("Ljava/lang/ProcessBuilder;") &&
+			((proto == "([Ljava/lang/String;)V" && len(vals) == 1) || (proto == "()V" && len(vals) == 0)) {
+			obj.campos["processBuilder.command"] = &arregloDalvik{tipo: "[Ljava/lang/String;", datos: []any{}}
+			if proto == "([Ljava/lang/String;)V" {
+				argumentos, err := termuxVirtualStringArray(vals[0], "ProcessBuilder constructor command")
+				if err != nil {
+					return nil, true, nuevaExcepcion("Ljava/lang/IllegalArgumentException;", "%v", err)
+				}
+				copia := make([]any, len(argumentos))
+				for i, argumento := range argumentos {
+					copia[i] = cadenaObjeto(argumento)
+				}
+				obj.campos["processBuilder.command"] = &arregloDalvik{tipo: "[Ljava/lang/String;", datos: copia}
+			}
+			return nil, true, nil
+		}
 		if obj != nil && es("Landroid/os/Handler;") {
 			looper := m.looperPrincipalSintetico()
 			for _, argumento := range vals {
@@ -14044,10 +15330,18 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			obj.campos["handler.looper"] = looper
 			return nil, true, nil
 		}
-		if obj != nil && es("Ljava/lang/String;") && proto == "([CII)V" && len(vals) == 3 {
+		if obj != nil && es("Ljava/lang/String;") &&
+			(proto == "([C)V" && len(vals) == 1 || proto == "([CII)V" && len(vals) == 3) {
 			caracteres, ok := vals[0].(*arregloDalvik)
-			inicio, errInicio := aInt32(vals[1])
-			cuenta, errCuenta := aInt32(vals[2])
+			inicio, cuenta := int32(0), int32(0)
+			var errInicio, errCuenta error
+			if ok && caracteres != nil {
+				cuenta = int32(len(caracteres.datos))
+			}
+			if proto == "([CII)V" {
+				inicio, errInicio = aInt32(vals[1])
+				cuenta, errCuenta = aInt32(vals[2])
+			}
 			if !ok || caracteres == nil || caracteres.tipo != "[C" || errInicio != nil || errCuenta != nil ||
 				inicio < 0 || cuenta < 0 || int(inicio+cuenta) > len(caracteres.datos) {
 				return nil, true, nuevaExcepcion("Ljava/lang/StringIndexOutOfBoundsException;",
@@ -14166,6 +15460,24 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			obj.campos["Ljava/lang/Throwable;.detailMessage"] = obj.mensajeExcepcion
 			if proto == "(Ljava/lang/String;Ljava/lang/Throwable;)V" && len(vals) == 2 {
 				obj.campos["Ljava/lang/Throwable;.cause"] = vals[1]
+			}
+		}
+		// Throwable(Throwable) y ExceptionInInitializerError(Throwable) conservan la excepción
+		// original como causa. Algunas bibliotecas DEX vuelven a lanzar el fallo de su <clinit> con
+		// ese constructor; si se omite el campo, el error público pierde justo el dato que permite
+		// distinguir una API ausente de un defecto del intérprete.
+		if esThrowableObj() && proto == "(Ljava/lang/Throwable;)V" && len(vals) == 1 {
+			obj.campos["Ljava/lang/Throwable;.cause"] = vals[0]
+			if es("Ljava/lang/ExceptionInInitializerError;") {
+				obj.campos["Ljava/lang/ExceptionInInitializerError;.exception"] = vals[0]
+			}
+			if causa, ok := vals[0].(*objetoDalvik); ok && causa != nil {
+				mensaje := claseCorta(causa.clase)
+				if causa.mensajeExcepcion != "" {
+					mensaje += ": " + causa.mensajeExcepcion
+				}
+				obj.mensajeExcepcion = mensaje
+				obj.campos["Ljava/lang/Throwable;.detailMessage"] = mensaje
 			}
 		}
 		// el ArrayList del framework nace con su lista vacía: así `add` puede empezar y `clear`
@@ -14369,6 +15681,40 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 				"preferencias.mapa": datos}}, true, nil
 		}
 	case "getInt", "getLong", "getBoolean":
+		retorno := "I"
+		if nombre == "getLong" {
+			retorno = "J"
+		} else if nombre == "getBoolean" {
+			retorno = "Z"
+		}
+		if len(vals) == 1 && obj != nil && es("Ljava/lang/reflect/Field;") &&
+			proto == "(Ljava/lang/Object;)"+retorno {
+			if campo, ok := m.campoDeclaradoParaReflexion(
+				textoDe(obj.campos["reflection.field.owner"]), textoDe(obj.campos["reflection.field.name"])); ok {
+				_, valor, err := m.leeCampoReflexivo(obj, vals[0])
+				if err != nil {
+					return nil, true, err
+				}
+				switch nombre {
+				case "getInt":
+					if campo.referencia.typeOf == "I" {
+						n, err := aInt32(valor)
+						return n, true, err
+					}
+				case "getLong":
+					if campo.referencia.typeOf == "J" {
+						n, err := aInt64(valor)
+						return n, true, err
+					}
+				case "getBoolean":
+					if campo.referencia.typeOf == "Z" {
+						return boolAInt(boolDe(valor)), true, nil
+					}
+				}
+				return nil, true, nuevaExcepcion("Ljava/lang/IllegalArgumentException;",
+					"Field %s is not compatible with %s", campo.referencia.name, nombre)
+			}
+		}
 		if nombre == "getLong" && len(vals) == 2 && es("Ljava/lang/Long;") &&
 			strings.HasPrefix(textoDe(vals[0]), "kotlinx.coroutines.") {
 			valor, err := aInt64(vals[1])
@@ -15078,6 +16424,51 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 				conjunto: []any{}}, true, nil
 		}
 	case "start":
+		// La cola única del reloj también representa trabajadores de Java de forma serializable:
+		// Thread.start no ejecuta run en el mismo marco de llamada, pero el guion puede drenar el
+		// trabajo al terminar el arranque o al avanzar el reloj. Solo se acepta una subclase del
+		// Thread del framework que aporte run()V real en sus DEX; un hilo sin cuerpo no se marca como
+		// iniciado ni se le inventa una tarea.
+		if len(vals) == 0 && proto == "()V" && obj != nil && m.prog != nil &&
+			m.esDe(obj, "Ljava/lang/Thread;") {
+			if obj.campos["thread.started"] == true {
+				return nil, true, nuevaExcepcion("Ljava/lang/IllegalThreadStateException;",
+					"thread already started")
+			}
+			if m.buscaMetodo(obj.clase, "run", "()V") != nil {
+				obj.campos["thread.started"] = true
+				if !m.difiere("Thread.start", obj, 0) {
+					return nil, true, fmt.Errorf("Thread.start no pudo encolar run()V de %s", claseCorta(obj.clase))
+				}
+				m.avisaAproximacionApi(candidatos, nombre, proto, "thread-start-cola-determinista",
+					"Thread.start encoló run()V de %s desde %s en el reloj virtual; se ejecuta en serie, sin crear un hilo del navegador (tope %d pasos por worker)",
+					claseCorta(obj.clase), m.metodoActual, pasosMaximosWorker)
+				return nil, true, nil
+			}
+		}
+		if len(vals) == 0 && obj != nil && es("Ljava/lang/ProcessBuilder;") &&
+			proto == "()Ljava/lang/Process;" {
+			argumentos, err := termuxVirtualStringArray(obj.campos["processBuilder.command"], "ProcessBuilder.start command")
+			if err != nil || len(argumentos) == 0 || argumentos[0] == "" {
+				return nil, true, nuevaExcepcion("Ljava/io/IOException;", "ProcessBuilder has no executable")
+			}
+			directorio := ""
+			if archivo, ok := obj.campos["processBuilder.directory"].(*objetoDalvik); ok && archivo != nil {
+				directorio, _ = archivo.campos["file.ruta"].(string)
+			}
+			proceso := m.ejecutaProcesoVirtual(nativearm64.VirtualSubprocessRequest{
+				Executable: argumentos[0], Arguments: argumentos, WorkingDirectory: directorio,
+			})
+			if boolDe(obj.campos["processBuilder.redirectErrorStream"]) {
+				stdout, _ := proceso.campos["process.stdout"].([]byte)
+				stderr, _ := proceso.campos["process.stderr"].([]byte)
+				proceso.campos["process.stdout"] = append(append([]byte(nil), stdout...), stderr...)
+				proceso.campos["process.stderr"] = []byte(nil)
+			}
+			m.avisaAproximacionApi(candidatos, nombre, proto, "process-builder-virtual-go",
+				"ProcessBuilder.start ejecutó %q en el shell virtual Go; no se inició un proceso del host", argumentos[0])
+			return proceso, true, nil
+		}
 		// `ReportActivity$1.start()` lanza el hilo que Termux usa para tejer el informe de error.
 		// La vista previa no tiene hilos: se acepta en silencio y no se ejecuta nada, que es lo
 		// mismo que el cero que devolvía antes salvo por el aviso de stub ausente. Se acota al
@@ -15265,6 +16656,23 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			return obj, true, nil
 		}
 	case "getProperty":
+		// Android apps often branch on the runtime profile before making an API call. Keep these
+		// values inside the guest model and never inherit properties from the browser host.
+		if len(vals) >= 1 && es("Ljava/lang/System;") &&
+			(proto == "(Ljava/lang/String;)Ljava/lang/String;" ||
+				proto == "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;") {
+			if valor, ok := map[string]string{
+				"os.name":        "Linux",
+				"os.version":     "5.10-apkc-virtual",
+				"file.separator": "/",
+				"path.separator": ":",
+				"line.separator": "\n",
+				"user.dir":       "/",
+				"java.vm.name":   "Dalvik",
+			}[textoDe(vals[0])]; ok {
+				return cadenaObjeto(valor), true, nil
+			}
+		}
 		// Kotlin coroutines consulta sus system properties para elegir los límites del scheduler.
 		// Este Runtime ejecuta en un solo hilo y no hereda propiedades del host: las opciones sin
 		// configurar se resuelven como null, o con el valor alternativo de la sobrecarga Java.
@@ -15625,6 +17033,23 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 				"Ljava/lang/Integer;.value": int32(sdkDelModelo),
 			}}, true, nil
 		}
+		if len(vals) == 1 && obj != nil && es("Ljava/lang/reflect/Field;") &&
+			proto == "(Ljava/lang/Object;)Ljava/lang/Object;" {
+			owner, _ := obj.campos["reflection.field.owner"].(string)
+			name, _ := obj.campos["reflection.field.name"].(string)
+			if _, ok := m.campoDeclaradoParaReflexion(owner, name); ok {
+				campo, valor, err := m.leeCampoReflexivo(obj, vals[0])
+				if err != nil {
+					return nil, true, err
+				}
+				if campo.referencia.typeOf == "Ljava/lang/String;" &&
+					owner == "Landroid/content/pm/ApplicationInfo;" && (name == "seInfo" || name == "seinfo") {
+					m.avisaAproximacionApi(candidatos, nombre, proto, "seinfo-sintetico",
+						"ApplicationInfo.seInfo se modela para el runtime virtual; no se representa SELinux del host")
+				}
+				return empaquetaValorReflexivo(campo.referencia.typeOf, valor), true, nil
+			}
+		}
 		// Bundle.get devuelve un Object boxeado: `NavArgument.verify` comprueba que el valor de
 		// `NavType.IntType` sea un Integer antes de leerlo. Los put* guardan valores normalizados en
 		// Go, así que esta frontera vuelve a empaquetarlos como los wrappers Java del framework.
@@ -15759,11 +17184,26 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			}
 		}
 	case "toArray":
-		// Collection.toArray entregaba el cero y ese nulo llegaba al `getClass` con el que las
-		// utilidades de Kotlin eligen el iterador de un arreglo. Se devuelven los elementos que
-		// el propio dex guardó en la lista; si la colección no está modelada, un arreglo vacío
-		// no nulo, sin inventar contenido.
+		// `toArray(T[])` conserva el tipo de componente del arreglo que pide la API, mientras que
+		// `toArray()` produce Object[]. Runtime.exec exige String[] y Termux construye ambos arreglos
+		// tipados mediante esta sobrecarga. Devolver Object[] ocultaba el dato real y abortaba antes
+		// de que la APK lanzara su script de segunda etapa.
 		if obj != nil {
+			if len(vals) == 1 {
+				arreglo, ok := vals[0].(*arregloDalvik)
+				if !ok || arreglo == nil {
+					return nil, true, nuevaExcepcion("Ljava/lang/NullPointerException;", "array")
+				}
+				elementos, _ := elementosDeListaModelada(obj)
+				if len(arreglo.datos) >= len(elementos) {
+					copy(arreglo.datos, elementos)
+					if len(arreglo.datos) > len(elementos) {
+						arreglo.datos[len(elementos)] = nil
+					}
+					return arreglo, true, nil
+				}
+				return &arregloDalvik{tipo: arreglo.tipo, datos: append([]any(nil), elementos...)}, true, nil
+			}
 			if elems, ok := elementosDeListaModelada(obj); ok {
 				return &arregloDalvik{tipo: "[Ljava/lang/Object;", datos: elems}, true, nil
 			}
@@ -16329,6 +17769,21 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			}}, true, nil
 		}
 	case "getDeclaredField":
+		if len(vals) == 1 && obj != nil && es("Ljava/lang/Class;") &&
+			proto == "(Ljava/lang/String;)Ljava/lang/reflect/Field;" {
+			owner, name := claseDeLiteral(obj), textoDe(vals[0])
+			if campo, ok := m.campoDeclaradoParaReflexion(owner, name); ok {
+				return &objetoDalvik{clase: "Ljava/lang/reflect/Field;", campos: map[string]any{
+					"reflection.field.owner":  owner,
+					"reflection.field.name":   name,
+					"reflection.field.type":   campo.referencia.typeOf,
+					"reflection.field.static": campo.estatico,
+				}}, true, nil
+			}
+			if m.prog != nil && m.prog.clases[owner] != nil {
+				return nil, true, nuevaExcepcion("Ljava/lang/NoSuchFieldException;", "%s.%s", owner, name)
+			}
+		}
 		// AppCompat busca el campo privado mFactory2 de LayoutInflater en Android anterior a 21 y
 		// lo escribe para conservar su Factory2. Este único campo se representa en el mismo objeto
 		// LayoutInflater del modelo; no se inventa reflexión para clases o campos ajenos.
@@ -16342,8 +17797,8 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 		}
 	case "setAccessible":
 		if len(vals) == 1 && obj != nil && es("Ljava/lang/reflect/Field;") &&
-			proto == "(Z)V" && obj.campos["reflection.field.owner"] == "Landroid/view/LayoutInflater;" &&
-			obj.campos["reflection.field.name"] == "mFactory2" {
+			proto == "(Z)V" && obj.campos["reflection.field.owner"] != nil &&
+			obj.campos["reflection.field.name"] != nil {
 			return nil, true, nil
 		}
 	case "set":
@@ -16361,6 +17816,55 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			}
 			inflater.campos["layoutInflater.mFactory2"] = vals[1]
 			return nil, true, nil
+		}
+		if len(vals) == 2 && obj != nil && es("Ljava/lang/reflect/Field;") &&
+			proto == "(Ljava/lang/Object;Ljava/lang/Object;)V" {
+			owner, _ := obj.campos["reflection.field.owner"].(string)
+			name, _ := obj.campos["reflection.field.name"].(string)
+			if campo, ok := m.campoDeclaradoParaReflexion(owner, name); ok {
+				var valor any
+				if strings.HasPrefix(campo.referencia.typeOf, "L") || strings.HasPrefix(campo.referencia.typeOf, "[") {
+					valor = vals[1]
+					if valor == int32(0) {
+						valor = nil
+					}
+				} else {
+					var err error
+					valor, err = desempaquetaValorReflexivo(campo.referencia.typeOf, vals[1])
+					if err != nil {
+						return nil, true, err
+					}
+				}
+				if campo.estatico {
+					clase := m.prog.clases[owner]
+					if clase == nil {
+						return nil, true, nuevaExcepcion("Ljava/lang/NoClassDefFoundError;", "%s", owner)
+					}
+					if err := m.inicializaParaAccesoEstatico(clase); err != nil {
+						return nil, true, err
+					}
+					clase.estaticos[claveCampo(campo.referencia)] = valor
+				} else {
+					receptor, esObjeto := vals[0].(*objetoDalvik)
+					if !esObjeto || receptor == nil {
+						return nil, true, nuevaExcepcion("Ljava/lang/NullPointerException;",
+							"Cannot write field %s on null", name)
+					}
+					claseReceptora := receptor.claseConcreta
+					if claseReceptora == "" {
+						claseReceptora = receptor.clase
+					}
+					if claseReceptora != owner && !implementaInterfazDex(m.prog, claseReceptora, owner) {
+						return nil, true, nuevaExcepcion("Ljava/lang/IllegalArgumentException;",
+							"object %s is not an instance of %s", claseCorta(claseReceptora), claseCorta(owner))
+					}
+					if receptor.campos == nil {
+						receptor.campos = map[string]any{}
+					}
+					receptor.campos[claveCampo(campo.referencia)] = valor
+				}
+				return nil, true, nil
+			}
 		}
 	case "getAnnotation", "getDeclaredAnnotation", "isAnnotationPresent":
 		// La reflexión de Class sobre una anotación de clase runtime se resuelve desde el
@@ -16506,6 +18010,16 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			return obj, true, nil
 		}
 	case "create":
+		// android.util.Pair.create conserva ambos valores en los campos públicos `first` y `second`.
+		// Termux usa estos pares para retener las rutas de sus ligas simbólicas de bootstrap; si la
+		// fábrica devolvía null, el instalador abortaba antes de promover usr-staging a usr.
+		if len(vals) == 2 && proto == "(Ljava/lang/Object;Ljava/lang/Object;)Landroid/util/Pair;" &&
+			es("Landroid/util/Pair;") {
+			return &objetoDalvik{clase: "Landroid/util/Pair;", campos: map[string]any{
+				"Landroid/util/Pair;.first":  vals[0],
+				"Landroid/util/Pair;.second": vals[1],
+			}}, true, nil
+		}
 		if len(vals) == 0 && obj != nil && es("Landroid/app/AlertDialog$Builder;") {
 			return creaDialogo(obj), true, nil
 		}
@@ -16532,6 +18046,21 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			return controlador, true, nil
 		}
 	case "show":
+		// `ProgressDialog.show(Context, title, message, indeterminate, cancelable)` entrega un
+		// Dialog real que el llamador cierra en el finally. Mantenerlo como null rompe, por ejemplo,
+		// el instalador de Termux después de extraer su bootstrap y ocultaba el error real de la tarea.
+		if obj == nil && len(vals) == 5 &&
+			es("Landroid/app/ProgressDialog;") &&
+			proto == "(Landroid/content/Context;Ljava/lang/CharSequence;Ljava/lang/CharSequence;ZZ)Landroid/app/ProgressDialog;" {
+			dialogo := &objetoDalvik{clase: "Landroid/app/ProgressDialog;", campos: map[string]any{
+				campoDialogoTitulo:   m.textoDeArgumento(vals[1]),
+				campoDialogoMensaje:  m.textoDeArgumento(vals[2]),
+				"dialogo.mostrado":   true,
+				"dialogo.cancelable": boolDe(vals[4]),
+			}}
+			m.apilaDialogo(dialogo)
+			return dialogo, true, nil
+		}
 		// `show()` sobre el builder crea el diálogo y lo pone delante; sobre un Toast deja su línea
 		// de consola y el aviso efímero; sobre un Snackbar publica su texto del mismo modo; sobre
 		// un diálogo ya creado solo lo apila.
@@ -16565,12 +18094,12 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 	case "dismiss", "cancel", "hide":
 		// `hide` deja el diálogo vivo en el framework, pero en el modelo no hay diferencia visible
 		// entre ocultarlo y cerrarlo: los dos lo quitan de la capa que se pinta.
-		if len(vals) == 0 && obj != nil && es("Landroid/app/AlertDialog;", "Landroid/app/Dialog;") {
+		if len(vals) == 0 && obj != nil && es("Landroid/app/AlertDialog;", "Landroid/app/Dialog;", "Landroid/app/ProgressDialog;") {
 			m.cierraDialogo(obj)
 			return nil, true, nil
 		}
 	case "isShowing":
-		if len(vals) == 0 && obj != nil && es("Landroid/app/AlertDialog;", "Landroid/app/Dialog;") {
+		if len(vals) == 0 && obj != nil && es("Landroid/app/AlertDialog;", "Landroid/app/Dialog;", "Landroid/app/ProgressDialog;") {
 			return boolAInt(m.dialogoAbierto(obj)), true, nil
 		}
 	case "make":
@@ -16943,6 +18472,9 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			paquete, _ := obj.campos["Ljava/lang/Package;.name"].(string)
 			return cadenaObjeto(paquete), true, nil
 		}
+		if nombre == "getName" && len(vals) == 0 && obj != nil && es("Ljava/util/zip/ZipEntry;") {
+			return cadenaObjeto(textoDe(obj.campos["zipentry.name"])), true, nil
+		}
 		if nombre == "getName" && len(vals) == 0 && obj != nil && es("Ljava/io/File;") {
 			ruta := strings.TrimSuffix(m.rutaDeFichero(obj), "/")
 			return cadenaObjeto(ruta[strings.LastIndex(ruta, "/")+1:]), true, nil
@@ -17112,12 +18644,21 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 		if len(vals) == 0 && obj != nil && es("Ljava/io/File;") {
 			ruta := m.rutaDeFichero(obj)
 			rom := m.romActiva()
-			if !rom.accesoPermitido(ruta, "android.permission.READ_EXTERNAL_STORAGE") {
+			privado := m.esRutaPrivadaPropia(ruta)
+			if !privado && !rom.accesoPermitido(ruta, "android.permission.READ_EXTERNAL_STORAGE") {
 				m.avisoDenegado("length", "android.permission.READ_EXTERNAL_STORAGE", ruta)
 				return int64(0), true, nil
 			}
-			if n := rom.arbol[rom.canonica(ruta)]; n != nil && !n.directorio {
-				return int64(len(n.contenido)), true, nil
+			canonica := rom.canonica(ruta)
+			if privado {
+				canonica = path.Clean(ruta)
+			}
+			if n := rom.arbol[canonica]; n != nil && !n.directorio {
+				tamano := len(n.contenido)
+				if n.binario {
+					tamano = len(n.bytes)
+				}
+				return int64(tamano), true, nil
 			}
 			return int64(0), true, nil
 		}
@@ -17667,6 +19208,13 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			ruta, _ := obj.campos["file.ruta"].(string)
 			return cadenaObjeto(ruta), true, nil
 		}
+	case "toPath":
+		if len(vals) == 0 && obj != nil && es("Ljava/io/File;") &&
+			proto == "()Ljava/nio/file/Path;" {
+			return &objetoDalvik{clase: "Ljava/nio/file/Path;", campos: map[string]any{
+				"path.ruta": path.Clean(m.rutaDeFichero(obj)),
+			}}, true, nil
+		}
 	case "getAbsolutePath", "getParent":
 		if len(vals) == 0 && obj != nil && es("Ljava/io/File;") {
 			ruta := strings.TrimSuffix(m.rutaDeFichero(obj), "/")
@@ -17679,12 +19227,43 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			}
 			return cadenaObjeto(ruta[:i]), true, nil
 		}
-	case "exists", "isDirectory", "isFile", "canRead", "canWrite":
+	case "exists", "isDirectory", "isFile", "canRead", "canWrite", "canExecute":
+		if len(vals) == 0 && obj != nil && es("Ljava/util/zip/ZipEntry;") &&
+			(nombre == "isDirectory" || nombre == "isFile") {
+			directorio := boolDe(obj.campos["zipentry.directory"])
+			if nombre == "isDirectory" {
+				return boolAInt(directorio), true, nil
+			}
+			return boolAInt(!directorio), true, nil
+		}
 		// Cada lectura pasa por el límite de permisos. Sin permiso concedido la respuesta es la
 		// denegación (falso o cero) y un aviso; con permiso, el árbol ROM es la única fuente.
 		if len(vals) == 0 && obj != nil && es("Ljava/io/File;") {
 			ruta := m.rutaDeFichero(obj)
 			rom := m.romActiva()
+			if m.esRutaPrivadaPropia(ruta) {
+				_, nodo, err := m.nodoRom(ruta, true)
+				if err != nil {
+					return int32(0), true, nil
+				}
+				directorio := m.existeDirectorioPrivado(ruta) || nodo != nil && nodo.directorio
+				existe := directorio || nodo != nil
+				switch nombre {
+				case "exists", "canRead":
+					return boolAInt(existe), true, nil
+				case "isDirectory":
+					return boolAInt(directorio), true, nil
+				case "isFile":
+					return boolAInt(nodo != nil && !nodo.directorio), true, nil
+				case "canWrite":
+					return boolAInt(existe), true, nil
+				case "canExecute":
+					if directorio {
+						return boolAInt(true), true, nil
+					}
+					return boolAInt(nodo != nil && nodo.modo&0111 != 0), true, nil
+				}
+			}
 			permiso := "android.permission.READ_EXTERNAL_STORAGE"
 			if nombre == "canWrite" {
 				permiso = "android.permission.WRITE_EXTERNAL_STORAGE"
@@ -17693,7 +19272,10 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 				m.avisoDenegado(nombre, permiso, ruta)
 				return int32(0), true, nil
 			}
-			n := rom.arbol[rom.canonica(ruta)]
+			_, n, err := m.nodoRom(ruta, true)
+			if err != nil {
+				return int32(0), true, nil
+			}
 			switch nombre {
 			case "exists":
 				return boolAInt(n != nil), true, nil
@@ -17703,6 +19285,10 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 				return boolAInt(n != nil && !n.directorio), true, nil
 			case "canRead":
 				return boolAInt(n != nil), true, nil
+			case "canExecute":
+				// El árbol ROM no conserva el modo ejecutable de sus nodos: se falla de forma
+				// cerrada en vez de inferirlo solo por la extensión o por la existencia del fichero.
+				return int32(0), true, nil
 			case "canWrite":
 				return boolAInt(n != nil && !n.directorio), true, nil
 			default:
@@ -17746,24 +19332,49 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			ruta := m.rutaDeFichero(obj)
 			rom := m.romActiva()
 			permiso := "android.permission.WRITE_EXTERNAL_STORAGE"
-			if !rom.accesoPermitido(ruta, permiso) {
+			privado := m.esRutaPrivadaPropia(ruta)
+			if !privado && !rom.accesoPermitido(ruta, permiso) {
 				m.avisoDenegado(nombre, permiso, ruta)
 				return int32(0), true, nil
 			}
 			canonica := rom.canonica(ruta)
+			if privado {
+				canonica = path.Clean(ruta)
+			}
 			switch nombre {
 			case "delete":
-				if _, existe := rom.arbol[canonica]; !existe {
+				nodo := rom.arbol[canonica]
+				if nodo == nil {
+					return int32(0), true, nil
+				}
+				if nodo.directorio && len(nodo.hijos) != 0 {
 					return int32(0), true, nil
 				}
 				rom.borra(canonica)
 			case "mkdir":
-				if rom.arbol[canonica] != nil {
+				if rom.arbol[canonica] != nil || privado && m.existeDirectorioPrivado(canonica) {
+					return int32(0), true, nil
+				}
+				if privado && !m.aseguraDirectoriosPadrePrivados(canonica) {
 					return int32(0), true, nil
 				}
 				rom.pone(canonica, true, "")
 			case "mkdirs":
+				if rom.arbol[canonica] != nil || privado && m.existeDirectorioPrivado(canonica) {
+					return int32(0), true, nil
+				}
+				if privado && !m.aseguraDirectoriosPadrePrivados(canonica) {
+					return int32(0), true, nil
+				}
 				rom.pone(canonica, true, "")
+			case "createNewFile":
+				if rom.arbol[canonica] != nil || privado && m.existeDirectorioPrivado(canonica) {
+					return int32(0), true, nil
+				}
+				if privado && !m.aseguraDirectoriosPadrePrivados(canonica) {
+					return 0, true, nuevaExcepcion("Ljava/io/IOException;", "No such file or directory")
+				}
+				rom.pone(canonica, false, "")
 			default:
 				if n := rom.arbol[canonica]; n == nil || n.directorio {
 					return int32(0), true, nil
@@ -17779,21 +19390,41 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 				return int32(0), true, nil
 			}
 			rom := m.romActiva()
-			origen := rom.canonica(m.rutaDeFichero(obj))
-			meta := rom.canonica(m.rutaDeFichero(destino))
+			rutaOrigen, rutaDestino := m.rutaDeFichero(obj), m.rutaDeFichero(destino)
+			privadoOrigen, privadoDestino := m.esRutaPrivadaPropia(rutaOrigen), m.esRutaPrivadaPropia(rutaDestino)
+			// Una app puede mover su propio árbol de datos sin permiso de almacenamiento externo.
+			// No se permite cruzar la frontera entre su sandbox y el árbol compartido.
+			if privadoOrigen != privadoDestino {
+				return int32(0), true, nil
+			}
+			origen := m.rutaCanonicaRom(rutaOrigen)
+			meta := m.rutaCanonicaRom(rutaDestino)
 			permiso := "android.permission.WRITE_EXTERNAL_STORAGE"
-			if !rom.accesoPermitido(origen, permiso) || !rom.accesoPermitido(meta, permiso) {
+			if !privadoOrigen && (!rom.accesoPermitido(origen, permiso) || !rom.accesoPermitido(meta, permiso)) {
 				m.avisoDenegado(nombre, permiso, m.rutaDeFichero(obj))
 				return int32(0), true, nil
 			}
-			n := rom.arbol[origen]
-			if n == nil {
-				return int32(0), true, nil
+			movido := rom.renombra(origen, meta)
+			return boolAInt(movido), true, nil
+		}
+	case "getFilesDir", "getCacheDir", "getDataDir", "getNoBackupFilesDir", "getCodeCacheDir":
+		if len(vals) == 0 && esContexto() {
+			base := m.baseDatosPrivados()
+			if base == "" {
+				return nil, true, nil
 			}
-			rom.borra(origen)
-			rom.pone(meta, n.directorio, n.contenido)
-			rom.modificada = true
-			return int32(1), true, nil
+			ruta := base
+			switch nombre {
+			case "getFilesDir":
+				ruta += "/files"
+			case "getCacheDir":
+				ruta += "/cache"
+			case "getNoBackupFilesDir":
+				ruta += "/no_backup"
+			case "getCodeCacheDir":
+				ruta += "/code_cache"
+			}
+			return objetoDeRuta(ruta), true, nil
 		}
 	case "getExternalFilesDirs", "getExternalFilesDir":
 		// Un solo almacenamiento: el directorio de ficheros de la app está sembrado en el árbol y
@@ -18017,6 +19648,19 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			}
 			return int32(unidades[i]), true, nil
 		}
+	case "toCharArray":
+		if len(vals) == 0 && es("Ljava/lang/String;") && proto == "()[C" {
+			texto, ok := cadenaDe(receptor)
+			if !ok {
+				return nil, true, fmt.Errorf("String.toCharArray sobre un receptor que no es cadena")
+			}
+			unidades := unidadesDeCadena(texto)
+			datos := make([]any, len(unidades))
+			for i, unidad := range unidades {
+				datos[i] = int32(unidad)
+			}
+			return &arregloDalvik{tipo: "[C", datos: datos}, true, nil
+		}
 	case "openConnection":
 		if obj != nil && es("Ljava/net/URL;") {
 			// Un objeto inerte de conexión con la URL sembrada: no hay socket ni resolvedor, solo
@@ -18057,6 +19701,9 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			return cadenaObjeto(""), true, nil
 		}
 	case "getInputStream":
+		if len(vals) == 0 && obj != nil && es("Ljava/lang/Process;") {
+			return streamDeProcesoVirtual(obj, "process.stdout"), true, nil
+		}
 		if esConexionHTTP() && obj != nil {
 			// El objeto existe para que la app no pare en un receptor nulo. Sus bytes son los de la
 			// respuesta que entregó la página, o ninguno; nunca un cuerpo fabricado aquí.
@@ -18069,6 +19716,205 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			}
 			return &objetoDalvik{clase: "Ljava/io/ByteArrayInputStream;",
 				campos: map[string]any{"red.cuerpo": cuerpo}, lista: lista}, true, nil
+		}
+	case "getNextEntry":
+		if len(vals) == 0 && obj != nil && es("Ljava/util/zip/ZipInputStream;") &&
+			proto == "()Ljava/util/zip/ZipEntry;" {
+			entrada, err := m.siguienteEntradaZipVirtual(obj)
+			return entrada, true, err
+		}
+	case "getErrorStream":
+		if len(vals) == 0 && obj != nil && es("Ljava/lang/Process;") {
+			return streamDeProcesoVirtual(obj, "process.stderr"), true, nil
+		}
+	case "getOutputStream":
+		if len(vals) == 0 && obj != nil && es("Ljava/lang/Process;") {
+			return &objetoDalvik{clase: "Ljava/io/ByteArrayOutputStream;", campos: map[string]any{
+				"process.owner": obj,
+			}}, true, nil
+		}
+	case "read":
+		if obj != nil && es("Ljava/io/InputStream;", "Ljava/io/ByteArrayInputStream;",
+			"Ljava/io/FileInputStream;", "Ljava/util/zip/ZipInputStream;") {
+			if len(vals) == 0 && proto == "()I" {
+				if obj.campos["stream.closed"] == true {
+					return nil, true, nuevaExcepcion("Ljava/io/IOException;", "Stream closed")
+				}
+				bytes := bytesDeStreamVirtual(obj)
+				offset, _ := aInt32(obj.campos["stream.offset"])
+				if offset < 0 || int(offset) >= len(bytes) {
+					return int32(-1), true, nil
+				}
+				obj.campos["stream.offset"] = offset + 1
+				return int32(bytes[offset]), true, nil
+			}
+			if len(vals) == 1 && proto == "([B)I" {
+				buffer, ok := vals[0].(*arregloDalvik)
+				if !ok || buffer == nil {
+					return nil, true, nuevaExcepcion("Ljava/lang/NullPointerException;", "buffer")
+				}
+				n, err := leeBytesDeStreamVirtual(obj, buffer, 0, int32(longitudArregloDalvik(buffer)))
+				return n, true, err
+			}
+			if len(vals) == 3 && proto == "([BII)I" {
+				buffer, ok := vals[0].(*arregloDalvik)
+				inicio, errInicio := aInt32(vals[1])
+				cuenta, errCuenta := aInt32(vals[2])
+				if !ok || errInicio != nil || errCuenta != nil {
+					return nil, true, nuevaExcepcion("Ljava/lang/NullPointerException;", "buffer")
+				}
+				n, err := leeBytesDeStreamVirtual(obj, buffer, inicio, cuenta)
+				return n, true, err
+			}
+		}
+	case "available":
+		if len(vals) == 0 && obj != nil && es("Ljava/io/InputStream;", "Ljava/io/ByteArrayInputStream;",
+			"Ljava/io/FileInputStream;", "Ljava/util/zip/ZipInputStream;") {
+			bytes := bytesDeStreamVirtual(obj)
+			offset, _ := aInt32(obj.campos["stream.offset"])
+			return int32(max(0, len(bytes)-int(offset))), true, nil
+		}
+	case "close":
+		if len(vals) == 0 && obj != nil && es("Ljava/io/InputStream;", "Ljava/io/ByteArrayInputStream;",
+			"Ljava/io/FileInputStream;", "Ljava/util/zip/ZipInputStream;") {
+			obj.campos["stream.closed"] = true
+			if obj.clase == "Ljava/util/zip/ZipInputStream;" && m.zipReaders != nil {
+				delete(m.zipReaders, obj)
+			}
+			return nil, true, nil
+		}
+		if len(vals) == 0 && obj != nil && es("Ljava/io/FileOutputStream;") &&
+			proto == "()V" {
+			if obj.campos["fileOutput.closed"] == true {
+				return nil, true, nil
+			}
+			ruta, _ := obj.campos["fileOutput.path"].(string)
+			contenido, _ := obj.campos["fileOutput.bytes"].(*arregloDalvik)
+			bytesSalida, err := vistaBytesDeArregloDalvik(contenido)
+			if err != nil {
+				return nil, true, nuevaExcepcion("Ljava/io/IOException;", "%v", err)
+			}
+			m.romActiva().poneBinario(ruta, bytesSalida)
+			obj.campos["fileOutput.closed"] = true
+			return nil, true, nil
+		}
+		if len(vals) == 0 && obj != nil && es("Ljava/io/BufferedReader;", "Ljava/io/Reader;",
+			"Ljava/io/InputStreamReader;") {
+			obj.campos["stream.closed"] = true
+			return nil, true, nil
+		}
+	case "readLine":
+		if len(vals) == 0 && obj != nil && es("Ljava/io/BufferedReader;") &&
+			proto == "()Ljava/lang/String;" {
+			lector, _ := obj.campos["buffered.reader"].(*objetoDalvik)
+			if lector == nil {
+				return nil, true, nuevaExcepcion("Ljava/io/IOException;", "reader has no decoder")
+			}
+			stream, _ := lector.campos["reader.input"].(*objetoDalvik)
+			if stream == nil {
+				return nil, true, nuevaExcepcion("Ljava/io/IOException;", "reader has no input stream")
+			}
+			if stream.campos["stream.closed"] == true {
+				return nil, true, nuevaExcepcion("Ljava/io/IOException;", "Stream closed")
+			}
+			contenido := bytesDeStreamVirtual(stream)
+			offset, _ := aInt32(stream.campos["stream.offset"])
+			if offset < 0 || int(offset) >= len(contenido) {
+				return nil, true, nil
+			}
+			fin := int(offset)
+			for fin < len(contenido) && contenido[fin] != '\n' {
+				fin++
+			}
+			siguiente := fin
+			if siguiente < len(contenido) {
+				siguiente++
+			}
+			linea := strings.TrimSuffix(string(contenido[offset:fin]), "\r")
+			stream.campos["stream.offset"] = int32(siguiente)
+			return cadenaObjeto(linea), true, nil
+		}
+	case "write":
+		if obj != nil && es("Ljava/io/FileOutputStream;") {
+			if obj.campos["fileOutput.closed"] == true {
+				return nil, true, nuevaExcepcion("Ljava/io/IOException;", "Stream closed")
+			}
+			buffer, _ := obj.campos["fileOutput.bytes"].(*arregloDalvik)
+			if buffer == nil {
+				buffer = &arregloDalvik{tipo: "[B", bytes: []byte{}}
+			}
+			salida, err := vistaBytesDeArregloDalvik(buffer)
+			if err != nil {
+				return nil, true, nuevaExcepcion("Ljava/io/IOException;", "%v", err)
+			}
+			var nuevos []byte
+			switch {
+			case len(vals) == 1 && proto == "(I)V":
+				valor, err := aInt32(vals[0])
+				if err != nil {
+					return nil, true, nuevaExcepcion("Ljava/io/IOException;", "%v", err)
+				}
+				nuevos = []byte{byte(valor)}
+			case len(vals) == 1 && proto == "([B)V":
+				arreglo, ok := vals[0].(*arregloDalvik)
+				if !ok || arreglo == nil {
+					return nil, true, nuevaExcepcion("Ljava/lang/NullPointerException;", "buffer")
+				}
+				nuevos, err = vistaBytesDeArregloDalvik(arreglo)
+			case len(vals) == 3 && proto == "([BII)V":
+				arreglo, ok := vals[0].(*arregloDalvik)
+				inicio, errInicio := aInt32(vals[1])
+				cuenta, errCuenta := aInt32(vals[2])
+				if !ok || arreglo == nil || errInicio != nil || errCuenta != nil {
+					return nil, true, nuevaExcepcion("Ljava/lang/NullPointerException;", "buffer")
+				}
+				todos, errBytes := vistaBytesDeArregloDalvik(arreglo)
+				if errBytes != nil {
+					return nil, true, nuevaExcepcion("Ljava/io/IOException;", "%v", errBytes)
+				}
+				if inicio < 0 || cuenta < 0 || int64(inicio)+int64(cuenta) > int64(len(todos)) {
+					return nil, true, nuevaExcepcion("Ljava/lang/IndexOutOfBoundsException;",
+						"offset=%d length=%d", inicio, cuenta)
+				}
+				nuevos = todos[inicio : inicio+cuenta]
+			default:
+				return nil, false, nil
+			}
+			if err != nil {
+				return nil, true, nuevaExcepcion("Ljava/io/IOException;", "%v", err)
+			}
+			buffer.bytes = append(salida, nuevos...)
+			obj.campos["fileOutput.bytes"] = buffer
+			return nil, true, nil
+		}
+	case "flush":
+		if len(vals) == 0 && obj != nil && es("Ljava/io/OutputStream;", "Ljava/io/FileOutputStream;") {
+			return nil, true, nil
+		}
+	case "writeObject":
+		if len(vals) == 1 && obj != nil && es("Ljava/io/ObjectOutputStream;") &&
+			proto == "(Ljava/lang/Object;)V" {
+			m.avisaAproximacionApi(candidatos, nombre, proto, "serializacion-java-no-disponible",
+				"ObjectOutputStream.writeObject: Java Object Serialization no está implementada; se devuelve IOException, sin fabricar bytes")
+			return nil, true, nuevaExcepcion("Ljava/io/IOException;",
+				"Java Object Serialization is outside the Go preview subset")
+		}
+	case "waitFor", "exitValue":
+		if len(vals) == 0 && obj != nil && es("Ljava/lang/Process;") {
+			status, _ := aInt32(obj.campos["process.exitCode"])
+			return status, true, nil
+		}
+	case "isAlive":
+		if len(vals) == 0 && obj != nil && es("Ljava/lang/Process;") {
+			return int32(0), true, nil
+		}
+	case "destroy", "destroyForcibly":
+		if len(vals) == 0 && obj != nil && es("Ljava/lang/Process;") {
+			obj.campos["process.destroyed"] = true
+			if nombre == "destroyForcibly" {
+				return obj, true, nil
+			}
+			return nil, true, nil
 		}
 	case "newCall":
 		if esOkHttp() {

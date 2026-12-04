@@ -18,9 +18,11 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"go/ast"
 	"go/parser"
 	"go/token"
 	"io"
+	"io/fs"
 	"math"
 	"net/http"
 	"os"
@@ -32,6 +34,37 @@ import (
 // maquinaDeStubs es una máquina mínima con el mapa de avisos puesto: `avisa` lo necesita.
 func maquinaDeStubs() *maquinaDalvik {
 	return &maquinaDalvik{vistos: map[string]bool{}}
+}
+
+func TestMessageDigestSHA256DevuelveArregloDalvik(t *testing.T) {
+	m := maquinaDeStubs()
+	valor, ok, err := m.intentaStub([]string{"Ljava/security/MessageDigest;"}, "getInstance",
+		"(Ljava/lang/String;)Ljava/security/MessageDigest;", []any{cadenaObjeto("SHA-256")}, nil)
+	if err != nil || !ok {
+		t.Fatalf("MessageDigest.getInstance: valor=%v ok=%v err=%v", valor, ok, err)
+	}
+	digest, ok := valor.(*objetoDalvik)
+	if !ok || digest == nil {
+		t.Fatalf("getInstance devolvió %T %v", valor, valor)
+	}
+	entrada := arregloBytesDalvik([]byte("abc"))
+	valor, ok, err = m.intentaStub([]string{"Ljava/security/MessageDigest;"}, "digest",
+		"([B)[B", []any{entrada}, digest)
+	if err != nil || !ok {
+		t.Fatalf("MessageDigest.digest: valor=%v ok=%v err=%v", valor, ok, err)
+	}
+	salida, ok := valor.(*arregloDalvik)
+	if !ok {
+		t.Fatalf("digest devolvió %T %v, no [B", valor, valor)
+	}
+	gotBytes, err := bytesDeArregloDalvik(salida)
+	if err != nil {
+		t.Fatal(err)
+	}
+	esperado := sha256.Sum256([]byte("abc"))
+	if !bytes.Equal(gotBytes, esperado[:]) {
+		t.Fatalf("SHA-256=%x, esperado %x", gotBytes, esperado)
+	}
 }
 
 // objDe es un objeto del framework con su clase y su mapa de campos listo.
@@ -198,6 +231,79 @@ func TestElBuilderEncadenaComoEnElFramework(t *testing.T) {
 	}
 }
 
+func TestProgressDialogShowEntregaUnDialogCerrable(t *testing.T) {
+	m := maquinaDeStubs()
+	contexto := objDe("Landroid/content/Context;")
+	valor, ok, err := m.intentaStub([]string{"Landroid/app/ProgressDialog;"}, "show",
+		"(Landroid/content/Context;Ljava/lang/CharSequence;Ljava/lang/CharSequence;ZZ)Landroid/app/ProgressDialog;",
+		[]any{contexto, nil, "Installing bootstrap", int32(1), int32(0)}, nil)
+	if err != nil || !ok {
+		t.Fatalf("ProgressDialog.show: ok=%v err=%v", ok, err)
+	}
+	dialogo := esperaObjetoDeStub(t, valor, "Landroid/app/ProgressDialog;")
+	if !m.dialogoAbierto(dialogo) || dialogo.campos[campoDialogoMensaje] != "Installing bootstrap" {
+		t.Fatalf("ProgressDialog.show no publicó un diálogo con su mensaje: %+v", dialogo)
+	}
+	if _, ok, err := m.intentaStub([]string{"Landroid/app/ProgressDialog;"}, "dismiss", "()V", nil, dialogo); err != nil || !ok {
+		t.Fatalf("ProgressDialog.dismiss: ok=%v err=%v", ok, err)
+	}
+	if m.dialogoAbierto(dialogo) {
+		t.Fatal("ProgressDialog.dismiss dejó el diálogo abierto")
+	}
+}
+
+func TestListToArrayPreservaTipoDelArregloSolicitado(t *testing.T) {
+	m := maquinaDeStubs()
+	primero, segundo := cadenaObjeto("TERMUX"), cadenaObjeto("bootstrap")
+	lista := &objetoDalvik{clase: "Ljava/util/ArrayList;", campos: map[string]any{}, lista: []any{primero, segundo}}
+	proto := "([Ljava/lang/Object;)[Ljava/lang/Object;"
+	arregloCorto := &arregloDalvik{tipo: "[Ljava/lang/String;", datos: []any{nil}}
+	valor, ok, err := m.intentaStub([]string{"Ljava/util/List;", "Ljava/util/ArrayList;"},
+		"toArray", proto, []any{arregloCorto}, lista)
+	if err != nil || !ok {
+		t.Fatalf("toArray(String[1]): ok=%v err=%v", ok, err)
+	}
+	resultado, ok := valor.(*arregloDalvik)
+	if !ok || resultado.tipo != "[Ljava/lang/String;" || len(resultado.datos) != 2 ||
+		resultado.datos[0] != primero || resultado.datos[1] != segundo {
+		t.Fatalf("toArray(T[]) perdió tipo o elementos: %#v", valor)
+	}
+
+	arregloLargo := &arregloDalvik{tipo: "[Ljava/lang/String;", datos: []any{nil, nil, "sentinel"}}
+	valor, ok, err = m.intentaStub([]string{"Ljava/util/List;", "Ljava/util/ArrayList;"},
+		"toArray", proto, []any{arregloLargo}, lista)
+	if err != nil || !ok || valor != arregloLargo || arregloLargo.datos[2] != nil {
+		t.Fatalf("toArray(String[3]) debe reutilizar el arreglo y terminar en null: valor=%#v ok=%v err=%v",
+			valor, ok, err)
+	}
+
+	valor, ok, err = m.intentaStub([]string{"Ljava/util/List;", "Ljava/util/ArrayList;"},
+		"toArray", "()[Ljava/lang/Object;", nil, lista)
+	resultado, okResultado := valor.(*arregloDalvik)
+	if err != nil || !ok || !okResultado || resultado.tipo != "[Ljava/lang/Object;" || len(resultado.datos) != 2 {
+		t.Fatalf("toArray() debe producir Object[]: valor=%#v ok=%v err=%v", valor, ok, err)
+	}
+}
+
+func TestFilesystemVirtualDalvikResuelveEnlacesSoloEnLaROM(t *testing.T) {
+	const directorio = "/virtual/app/files/scripts"
+	const destino = directorio + "/second-stage.sh"
+	const enlace = directorio + "/current.sh"
+	m := maquinaDeStubs()
+	m.rom = &romDalvik{arbol: map[string]*romNodo{
+		destino: {ruta: destino, contenido: "#!/system/bin/sh\necho guest\n", modo: 0700},
+		enlace:  {ruta: enlace, enlace: "second-stage.sh", modo: 0777},
+	}}
+	filesystem := filesystemVirtualDalvik{maquina: m}
+	contenido, err := filesystem.ReadFile(enlace)
+	if err != nil || string(contenido) != "#!/system/bin/sh\necho guest\n" {
+		t.Fatalf("ReadFile(%q) = %q, err=%v", enlace, contenido, err)
+	}
+	if _, err := filesystem.ReadFile("/etc/passwd"); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("una ruta ausente de la ROM debe fallar sin consultar al host: %v", err)
+	}
+}
+
 // TestElEjecutorEncolaElRunnable: `execute` tiene que encolar el Runnable en la cola lógica, como un
 // `post`, en vez de devolver el cero y reventar al llamarlo.
 func TestElEjecutorEncolaElRunnable(t *testing.T) {
@@ -286,6 +392,17 @@ func TestJavaPropertiesLoggingAndLifecycleCallbacksHaveExplicitFallbacks(t *test
 		"(Ljava/lang/String;)Ljava/lang/String;", []any{cadenaObjeto("app.setting")}, nil)
 	if err != nil || !ok || propiedad != nil {
 		t.Fatalf("System.getProperty sin default: valor=%v ok=%v err=%v", propiedad, ok, err)
+	}
+	for _, caso := range []struct{ key, want string }{
+		{"os.name", "Linux"}, {"file.separator", "/"}, {"path.separator", ":"},
+		{"java.vm.name", "Dalvik"},
+	} {
+		valor, ok, err := m.intentaStub([]string{"Ljava/lang/System;"}, "getProperty",
+			"(Ljava/lang/String;)Ljava/lang/String;", []any{cadenaObjeto(caso.key)}, nil)
+		if err != nil || !ok || textoDe(valor) != caso.want {
+			t.Errorf("System.getProperty(%q) = %v, ok=%v, err=%v; want %q",
+				caso.key, valor, ok, err, caso.want)
+		}
 	}
 
 	for _, c := range []struct {
@@ -1470,52 +1587,52 @@ func TestInertesSinCargaNativaNiRedEnElCodigo(t *testing.T) {
 	if err != nil {
 		t.Fatalf("no se pudo leer el intérprete: %v", err)
 	}
-	texto := string(datos)
-	ini := strings.Index(texto, "import (")
-	fin := strings.Index(texto, "\n)")
-	if ini < 0 || fin < ini {
-		t.Fatal("no se encontró el bloque de importaciones del intérprete")
+	file, err := parser.ParseFile(token.NewFileSet(), "previewinterprete.go", datos, 0)
+	if err != nil {
+		t.Fatalf("no se pudo analizar el intérprete: %v", err)
 	}
-	imports := texto[ini:fin]
-	// `os` no está prohibido en bloque: el intérprete usa `os.LookupEnv` para la puerta explícita
-	// del consentimiento simulado. La frontera se ESTRECHA: cualquier otro uso de `os.` y cualquier
-	// llamada de fichero, red, proceso o carga dinámica sigue fuera (abajo).
-	for _, prohibido := range []string{`"net"`, `"net/http"`, `"os/exec"`,
-		`"plugin"`, `"syscall"`, `"unsafe"`, `"C"`} {
-		if strings.Contains(imports, prohibido) {
-			t.Errorf("el intérprete importa %s, fuera de la frontera inerte", prohibido)
+	paquetes := map[string]string{}
+	for _, spec := range file.Imports {
+		ruta := strings.Trim(spec.Path.Value, `"`)
+		nombre := ruta[strings.LastIndex(ruta, "/")+1:]
+		if spec.Name != nil {
+			nombre = spec.Name.Name
+		}
+		paquetes[nombre] = ruta
+	}
+	for _, ruta := range paquetes {
+		if ruta == "net" || ruta == "net/http" || ruta == "os/exec" || ruta == "plugin" ||
+			ruta == "syscall" || ruta == "unsafe" || ruta == "C" {
+			t.Errorf("el intérprete importa %s, fuera de la frontera inerte", ruta)
 		}
 	}
-	for _, prohibido := range []string{"http.Get", "http.Post", "net.Dial", "exec.Command",
-		"os.Open", "os.ReadFile", "os.Create", "os.ReadDir", "os.Getenv",
-		"net.", "http.", "exec.", "syscall.", "plugin.Open"} {
-		if strings.Contains(texto, prohibido) {
-			t.Errorf("el intérprete contiene %s, que cargaría código, leería un fichero o pediría red", prohibido)
+	osUsos := 0
+	ast.Inspect(file, func(nodo ast.Node) bool {
+		selector, ok := nodo.(*ast.SelectorExpr)
+		if !ok {
+			return true
 		}
-	}
-	usos := 0
-	for desde := 0; desde < len(texto); {
-		en := strings.Index(texto[desde:], "os.")
-		if en < 0 {
-			break
+		receptor, ok := selector.X.(*ast.Ident)
+		if !ok {
+			return true
 		}
-		en += desde
-		desde = en + len("os.")
-		// la prosa dice «los.» y «normalizados.»: solo cuenta un `os.` que empiece un identificador
-		if en > 0 {
-			anterior := texto[en-1]
-			if anterior >= 'a' && anterior <= 'z' || anterior >= 'A' && anterior <= 'Z' ||
-				anterior >= '0' && anterior <= '9' || anterior == '_' {
-				continue
+		ruta, importado := paquetes[receptor.Name]
+		if !importado {
+			return true
+		}
+		if ruta == "os" {
+			osUsos++
+			if selector.Sel.Name != "LookupEnv" {
+				t.Errorf("el intérprete usa os.%s: solo se permite os.LookupEnv en la frontera inerte",
+					selector.Sel.Name)
 			}
 		}
-		usos++
-		if !strings.HasPrefix(texto[en:], "os.LookupEnv(") {
-			t.Errorf("el intérprete usa %q: solo se permite os.LookupEnv en la frontera inerte",
-				strings.SplitN(texto[en:], "\n", 2)[0])
+		if ruta == "net" || ruta == "net/http" || ruta == "os/exec" || ruta == "syscall" || ruta == "plugin" {
+			t.Errorf("el intérprete llama %s.%s, fuera de la frontera inerte", receptor.Name, selector.Sel.Name)
 		}
-	}
-	if usos == 0 {
+		return true
+	})
+	if osUsos == 0 {
 		t.Error("el intérprete no usa os.LookupEnv: la puerta del consentimiento desapareció")
 	}
 }
@@ -2288,6 +2405,28 @@ func TestThreadUncaughtExceptionHandlerExponeElErrorOriginal(t *testing.T) {
 	}
 }
 
+func TestExceptionInInitializerErrorDexPreservesThrowableCause(t *testing.T) {
+	m := maquinaDeStubs()
+	m.prog = &programaDalvik{clases: map[string]*claseDalvik{}}
+	cause := objDe("Ljava/lang/NoSuchFieldException;")
+	cause.mensajeExcepcion = "artMethod"
+	wrapped := objDe("Ljava/lang/ExceptionInInitializerError;")
+	_, atendida, err := m.intentaStub([]string{"Ljava/lang/ExceptionInInitializerError;", "Ljava/lang/Throwable;"},
+		"<init>", "(Ljava/lang/Throwable;)V", []any{cause}, wrapped)
+	if err != nil || !atendida {
+		t.Fatalf("ExceptionInInitializerError(Throwable): atendida=%v err=%v", atendida, err)
+	}
+	if got := wrapped.campos["Ljava/lang/Throwable;.cause"]; got != cause {
+		t.Fatalf("ExceptionInInitializerError perdió la causa DEX: got=%v want=%v", got, cause)
+	}
+	if got := wrapped.campos["Ljava/lang/ExceptionInInitializerError;.exception"]; got != cause {
+		t.Fatalf("ExceptionInInitializerError.getException no tendría su causa: got=%v want=%v", got, cause)
+	}
+	if wrapped.mensajeExcepcion != "java.lang.NoSuchFieldException: artMethod" {
+		t.Fatalf("ExceptionInInitializerError message = %q", wrapped.mensajeExcepcion)
+	}
+}
+
 func TestHandlerPostDevuelveTrueAlEncolarRunnable(t *testing.T) {
 	m := maquinaDeStubs()
 	handler := objDe("Landroid/os/Handler;")
@@ -2466,6 +2605,192 @@ func TestReflexionInstanciaClaseDexConConstructorPublico(t *testing.T) {
 	if err != nil || !ok || loaderA != loaderB {
 		t.Fatalf("Class.getClassLoader no conservó el cargador de la APK: %p != %p; ok=%v err=%v",
 			loaderA, loaderB, ok, err)
+	}
+}
+
+func TestReflectionReadsAndWritesFieldsDeclaredInDex(t *testing.T) {
+	d := dexDeFuentes(t, fuenteJava{nombre: "Campos.java", contenido: "package com.ejemplo;\n" +
+		"public class Campos { private String nombre; private static int contador; }\n"})
+	dex, err := readDex(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prog, err := cargaPrograma(dex)
+	if err != nil {
+		t.Fatalf("cargar clase de prueba: %v", err)
+	}
+	m := nuevaMaquina(prog, nil)
+	const descriptor = "Lcom/ejemplo/Campos;"
+	clase := &objetoDalvik{clase: "Ljava/lang/Class;", campos: map[string]any{
+		"Ljava/lang/Class;.$tipo": descriptor,
+	}}
+	lectura := func(campo string) *objetoDalvik {
+		t.Helper()
+		valor, ok, err := m.intentaStub([]string{"Ljava/lang/Class;"}, "getDeclaredField",
+			"(Ljava/lang/String;)Ljava/lang/reflect/Field;", []any{cadenaObjeto(campo)}, clase)
+		if err != nil || !ok {
+			t.Fatalf("Class.getDeclaredField(%q): ok=%v err=%v", campo, ok, err)
+		}
+		field, ok := valor.(*objetoDalvik)
+		if !ok || field.clase != "Ljava/lang/reflect/Field;" {
+			t.Fatalf("getDeclaredField(%q) devolvió %T (%v)", campo, valor, valor)
+		}
+		if _, ok, err := m.intentaStub([]string{"Ljava/lang/reflect/Field;"}, "setAccessible",
+			"(Z)V", []any{int32(1)}, field); err != nil || !ok {
+			t.Fatalf("Field.setAccessible(%q): ok=%v err=%v", campo, ok, err)
+		}
+		return field
+	}
+	instancia := &objetoDalvik{clase: descriptor, campos: map[string]any{
+		descriptor + ".nombre": cadenaObjeto("Ana"),
+	}}
+	campoNombre := lectura("nombre")
+	valor, ok, err := m.intentaStub([]string{"Ljava/lang/reflect/Field;"}, "get",
+		"(Ljava/lang/Object;)Ljava/lang/Object;", []any{instancia}, campoNombre)
+	if err != nil || !ok || textoDe(valor) != "Ana" {
+		t.Fatalf("Field.get(nombre) = %v, ok=%v err=%v", valor, ok, err)
+	}
+	nuevoNombre := cadenaObjeto("Grace")
+	if _, ok, err = m.intentaStub([]string{"Ljava/lang/reflect/Field;"}, "set",
+		"(Ljava/lang/Object;Ljava/lang/Object;)V", []any{instancia, nuevoNombre}, campoNombre); err != nil || !ok {
+		t.Fatalf("Field.set(nombre): ok=%v err=%v", ok, err)
+	}
+	if instancia.campos[descriptor+".nombre"] != nuevoNombre {
+		t.Fatal("Field.set no escribió el campo privado de la instancia")
+	}
+	campoContador := lectura("contador")
+	valor, ok, err = m.intentaStub([]string{"Ljava/lang/reflect/Field;"}, "get",
+		"(Ljava/lang/Object;)Ljava/lang/Object;", []any{int32(0)}, campoContador)
+	if err != nil || !ok {
+		t.Fatalf("Field.get(contador): ok=%v err=%v", ok, err)
+	}
+	contador, ok := valor.(*objetoDalvik)
+	if !ok || contador.clase != "Ljava/lang/Integer;" || contador.campos["Ljava/lang/Integer;.value"] != int32(0) {
+		t.Fatalf("Field.get no boxeó el campo int estático: %#v", valor)
+	}
+	nuevoContador := &objetoDalvik{clase: "Ljava/lang/Integer;", campos: map[string]any{
+		"Ljava/lang/Integer;.value": int32(12),
+	}}
+	if _, ok, err = m.intentaStub([]string{"Ljava/lang/reflect/Field;"}, "set",
+		"(Ljava/lang/Object;Ljava/lang/Object;)V", []any{int32(0), nuevoContador}, campoContador); err != nil || !ok {
+		t.Fatalf("Field.set(contador): ok=%v err=%v", ok, err)
+	}
+	if got := prog.clases[descriptor].estaticos[descriptor+".contador"]; got != int32(12) {
+		t.Fatalf("Field.set no escribió el campo estático: %v", got)
+	}
+}
+
+func TestReflectionApplicationInfoSeInfoVirtual(t *testing.T) {
+	m := nuevaMaquina(&programaDalvik{clases: map[string]*claseDalvik{}}, nil)
+	clase := &objetoDalvik{clase: "Ljava/lang/Class;", campos: map[string]any{
+		"Ljava/lang/Class;.$tipo": "Landroid/content/pm/ApplicationInfo;",
+	}}
+	const valorEsperado = "default:targetSdkVersion=28:complete"
+	info := &objetoDalvik{clase: "Landroid/content/pm/ApplicationInfo;", campos: map[string]any{
+		"Landroid/content/pm/ApplicationInfo;.seInfo":     cadenaObjeto(valorEsperado),
+		"Landroid/content/pm/ApplicationInfo;.seinfo":     cadenaObjeto(valorEsperado),
+		"Landroid/content/pm/ApplicationInfo;.seInfoUser": cadenaObjeto(valorEsperado),
+	}}
+	for _, nombre := range []string{"seInfo", "seinfo", "seInfoUser"} {
+		fieldValue, ok, err := m.intentaStub([]string{"Ljava/lang/Class;"}, "getDeclaredField",
+			"(Ljava/lang/String;)Ljava/lang/reflect/Field;", []any{cadenaObjeto(nombre)}, clase)
+		if err != nil || !ok {
+			t.Fatalf("ApplicationInfo.getDeclaredField(%s): ok=%v err=%v", nombre, ok, err)
+		}
+		field := esperaObjetoDeStub(t, fieldValue, "Ljava/lang/reflect/Field;")
+		if _, ok, err = m.intentaStub([]string{"Ljava/lang/reflect/Field;"}, "setAccessible",
+			"(Z)V", []any{int32(1)}, field); err != nil || !ok {
+			t.Fatalf("ApplicationInfo.%s.setAccessible: ok=%v err=%v", nombre, ok, err)
+		}
+		valor, ok, err := m.intentaStub([]string{"Ljava/lang/reflect/Field;"}, "get",
+			"(Ljava/lang/Object;)Ljava/lang/Object;", []any{info}, field)
+		if err != nil || !ok || textoDe(valor) != valorEsperado {
+			t.Fatalf("ApplicationInfo.%s reflection = %v, ok=%v err=%v", nombre, valor, ok, err)
+		}
+	}
+}
+
+func TestRuntimeExecUsaProcesoVirtualYConservaStreamsYPID(t *testing.T) {
+	m := nuevaMaquina(&programaDalvik{clases: map[string]*claseDalvik{}}, nil)
+	comando := &arregloDalvik{tipo: "[Ljava/lang/String;", datos: []any{
+		cadenaObjeto("/system/bin/sh"), cadenaObjeto("-c"), cadenaObjeto("printf guest"),
+	}}
+	entorno := &arregloDalvik{tipo: "[Ljava/lang/String;", datos: []any{}}
+	directorio := &objetoDalvik{clase: "Ljava/io/File;", campos: map[string]any{"file.ruta": "/"}}
+	valor, ok, err := m.intentaStub([]string{"Ljava/lang/Runtime;"}, "exec",
+		"([Ljava/lang/String;[Ljava/lang/String;Ljava/io/File;)Ljava/lang/Process;",
+		[]any{comando, entorno, directorio}, m.runtimeSintetico())
+	if err != nil || !ok {
+		t.Fatalf("Runtime.exec: ok=%v err=%v", ok, err)
+	}
+	proceso := esperaObjetoDeStub(t, valor, "Ljava/lang/ProcessImpl;")
+	clase, ok, err := m.intentaStub([]string{"Ljava/lang/Object;"}, "getClass",
+		"()Ljava/lang/Class;", nil, proceso)
+	if err != nil || !ok {
+		t.Fatalf("Process.getClass: ok=%v err=%v", ok, err)
+	}
+	fieldValue, ok, err := m.intentaStub([]string{"Ljava/lang/Class;"}, "getDeclaredField",
+		"(Ljava/lang/String;)Ljava/lang/reflect/Field;", []any{cadenaObjeto("pid")}, clase)
+	if err != nil || !ok {
+		t.Fatalf("ProcessImpl.getDeclaredField(pid): ok=%v err=%v", ok, err)
+	}
+	field := esperaObjetoDeStub(t, fieldValue, "Ljava/lang/reflect/Field;")
+	if _, ok, err = m.intentaStub([]string{"Ljava/lang/reflect/Field;"}, "setAccessible",
+		"(Z)V", []any{int32(1)}, field); err != nil || !ok {
+		t.Fatalf("Field.setAccessible(pid): ok=%v err=%v", ok, err)
+	}
+	pid, ok, err := m.intentaStub([]string{"Ljava/lang/reflect/Field;"}, "getInt",
+		"(Ljava/lang/Object;)I", []any{proceso}, field)
+	if err != nil || !ok || pid != int32(10000) {
+		t.Fatalf("Field.getInt(pid) = %v, ok=%v err=%v", pid, ok, err)
+	}
+	streamValue, ok, err := m.intentaStub([]string{"Ljava/lang/Process;"}, "getInputStream",
+		"()Ljava/io/InputStream;", nil, proceso)
+	if err != nil || !ok {
+		t.Fatalf("Process.getInputStream: ok=%v err=%v", ok, err)
+	}
+	stream := esperaObjetoDeStub(t, streamValue, "Ljava/io/ByteArrayInputStream;")
+	bytes := &arregloDalvik{tipo: "[B", datos: make([]any, 16)}
+	read, ok, err := m.intentaStub([]string{"Ljava/io/InputStream;"}, "read",
+		"([B)I", []any{bytes}, stream)
+	if err != nil || !ok || read != int32(5) {
+		t.Fatalf("InputStream.read = %v, ok=%v err=%v; want five bytes", read, ok, err)
+	}
+	stdout, err := bytesDeArregloDalvik(&arregloDalvik{tipo: "[B", datos: bytes.datos[:5]})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := string(stdout[:5]), "guest"; got != want {
+		t.Fatalf("virtual process stdout = %q, want %q", got, want)
+	}
+	status, ok, err := m.intentaStub([]string{"Ljava/lang/Process;"}, "waitFor", "()I", nil, proceso)
+	if err != nil || !ok || status != int32(0) {
+		t.Fatalf("Process.waitFor = %v, ok=%v err=%v", status, ok, err)
+	}
+	builder := &objetoDalvik{clase: "Ljava/lang/ProcessBuilder;", campos: map[string]any{}}
+	if _, ok, err = m.intentaStub([]string{"Ljava/lang/ProcessBuilder;"}, "<init>",
+		"([Ljava/lang/String;)V", []any{&arregloDalvik{tipo: "[Ljava/lang/String;", datos: []any{}}}, builder); err != nil || !ok {
+		t.Fatalf("ProcessBuilder.<init>: ok=%v err=%v", ok, err)
+	}
+	command := &arregloDalvik{tipo: "[Ljava/lang/String;", datos: []any{
+		cadenaObjeto("/system/bin/sh"), cadenaObjeto("-c"), cadenaObjeto("printf builder"),
+	}}
+	if _, ok, err = m.intentaStub([]string{"Ljava/lang/ProcessBuilder;"}, "command",
+		"([Ljava/lang/String;)Ljava/lang/ProcessBuilder;", []any{command}, builder); err != nil || !ok {
+		t.Fatalf("ProcessBuilder.command: ok=%v err=%v", ok, err)
+	}
+	if _, ok, err = m.intentaStub([]string{"Ljava/lang/ProcessBuilder;"}, "redirectErrorStream",
+		"(Z)Ljava/lang/ProcessBuilder;", []any{int32(1)}, builder); err != nil || !ok {
+		t.Fatalf("ProcessBuilder.redirectErrorStream: ok=%v err=%v", ok, err)
+	}
+	builtProcess, ok, err := m.intentaStub([]string{"Ljava/lang/ProcessBuilder;"}, "start",
+		"()Ljava/lang/Process;", nil, builder)
+	if err != nil || !ok {
+		t.Fatalf("ProcessBuilder.start: ok=%v err=%v", ok, err)
+	}
+	built := esperaObjetoDeStub(t, builtProcess, "Ljava/lang/ProcessImpl;")
+	if got := string(built.campos["process.stdout"].([]byte)); got != "builder" {
+		t.Fatalf("ProcessBuilder stdout = %q, want builder", got)
 	}
 }
 
@@ -3231,6 +3556,62 @@ func TestRecursosSinteticosDelContextDesbloqueaTermux(t *testing.T) {
 	}
 }
 
+func TestMathRoundRespetaLasReglasJavaFueraDeCompose(t *testing.T) {
+	m := maquinaDeStubs()
+	for _, caso := range []struct {
+		name  string
+		value float32
+		want  int32
+	}{{"positive half", 1.5, 2}, {"negative half", -1.5, -1}, {"NaN", float32(math.NaN()), 0},
+		{"positive overflow", float32(math.Inf(1)), math.MaxInt32},
+		{"negative overflow", float32(math.Inf(-1)), math.MinInt32}} {
+		got, ok, err := m.intentaMatematica([]string{"Ljava/lang/Math;"}, "round", "(F)I", []any{caso.value})
+		if err != nil || !ok || got != caso.want {
+			t.Errorf("Math.round(%s) = %v, ok=%v err=%v; want %d", caso.name, got, ok, err, caso.want)
+		}
+	}
+	for _, caso := range []struct {
+		value float64
+		want  int64
+	}{{1.5, 2}, {-1.5, -1}, {math.NaN(), 0}, {math.Inf(1), math.MaxInt64}, {math.Inf(-1), math.MinInt64}} {
+		got, ok, err := m.intentaMatematica([]string{"Ljava/lang/StrictMath;"}, "round", "(D)J", []any{caso.value})
+		if err != nil || !ok || got != caso.want {
+			t.Errorf("StrictMath.round(%v) = %v, ok=%v err=%v; want %d", caso.value, got, ok, err, caso.want)
+		}
+	}
+}
+
+func TestTypedValueApplyDimensionUsesDisplayMetrics(t *testing.T) {
+	m := maquinaDeStubs()
+	metricas := objDe("Landroid/util/DisplayMetrics;")
+	metricas.campos["Landroid/util/DisplayMetrics;.density"] = float32(2)
+	metricas.campos["Landroid/util/DisplayMetrics;.scaledDensity"] = float32(3)
+	metricas.campos["Landroid/util/DisplayMetrics;.xdpi"] = float32(144)
+	for _, caso := range []struct {
+		unit int32
+		want float32
+	}{{0, 5}, {1, 10}, {2, 15}, {3, 10}, {4, 720}, {5, 28.346456}} {
+		got, ok, err := m.intentaStub([]string{"Landroid/util/TypedValue;"}, "applyDimension",
+			"(IFLandroid/util/DisplayMetrics;)F", []any{caso.unit, float32(5), metricas}, nil)
+		valor, esFloat := got.(float32)
+		if err != nil || !ok || !esFloat || math.Abs(float64(valor-caso.want)) > 0.001 {
+			t.Errorf("TypedValue.applyDimension(unit=%d) = %v, ok=%v err=%v; want %g",
+				caso.unit, got, ok, err, caso.want)
+		}
+	}
+	mdpi := &objetoDalvik{clase: "Landroid/content/res/Resources;", campos: map[string]any{}}
+	metricasMDPI, ok, err := m.intentaStub([]string{"Landroid/content/res/Resources;"}, "getDisplayMetrics",
+		"()Landroid/util/DisplayMetrics;", nil, mdpi)
+	if err != nil || !ok {
+		t.Fatalf("Resources.getDisplayMetrics: ok=%v err=%v", ok, err)
+	}
+	got, ok, err := m.intentaStub([]string{"Landroid/util/TypedValue;"}, "applyDimension",
+		"(IFLandroid/util/DisplayMetrics;)F", []any{int32(1), float32(12), metricasMDPI}, nil)
+	if err != nil || !ok || got != float32(12) {
+		t.Errorf("mdpi applyDimension(dp=12) = %v, ok=%v err=%v; want 12", got, ok, err)
+	}
+}
+
 // TestRecursosSinteticosNoInventanRecursos cierra la otra mitad del contrato: un id ausente en la
 // tabla devuelve el cero (null para texto) y deja el aviso de familia, nunca un valor inventado.
 func TestRecursosSinteticosNoInventanRecursos(t *testing.T) {
@@ -3470,10 +3851,9 @@ func TestLayoutParamsPuestosPorLaApp(t *testing.T) {
 	}
 }
 
-// TestBindServiceInerteParaTermux falsifica la frontera de §377: sin stub, `bindService` devolvía
-// el cero de Z y `TermuxActivity.onCreate` lanzaba «bindService() failed». Con el stub devuelve
-// verdadero, registra la conexión y deja un aviso de aproximación; `unbindService` la olvida.
-func TestBindServiceInerteParaTermux(t *testing.T) {
+// TestBindServiceRechazaIntentSinComponente evita declarar éxito cuando el Intent no nombra un
+// Service explícito del APK.
+func TestBindServiceRechazaIntentSinComponente(t *testing.T) {
 	m := maquinaDeStubs()
 	actividad := objDe("Lcom/termux/app/TermuxActivity;")
 	m.actividad = actividad
@@ -3487,24 +3867,24 @@ func TestBindServiceInerteParaTermux(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("bindService: ok=%v err=%v", ok, err)
 	}
-	if v != int32(1) {
-		t.Errorf("bindService devolvió %v y se esperaba verdadero", v)
+	if v != int32(0) {
+		t.Errorf("bindService devolvió %v y se esperaba falso para un Intent sin servicio", v)
 	}
-	if len(m.conexiones) != 1 || m.conexiones[0] != conexion {
-		t.Fatalf("la conexión no quedó registrada: %v", m.conexiones)
+	if len(m.conexiones) != 0 {
+		t.Fatalf("se registró una conexión sin servicio: %v", m.conexiones)
 	}
-	if _, ligada := conexion.campos[conexionLigada]; !ligada {
-		t.Error("la conexión registrada no lleva la marca de ligada")
+	if _, ligada := conexion.campos[conexionLigada]; ligada {
+		t.Error("la conexión sin servicio quedó marcada como ligada")
 	}
 	avisos := strings.Join(m.avisos, "\n")
-	if !strings.Contains(avisos, "bindService-inerte") {
-		t.Errorf("falta el aviso de aproximación: %v", m.avisos)
+	if !strings.Contains(avisos, "bindService-sin-componente") {
+		t.Errorf("falta el diagnóstico del Intent no compatible: %v", m.avisos)
 	}
 	if strings.Contains(avisos, "no está en el dex ni en los stubs") {
 		t.Errorf("bindService cayó en el aviso de stub ausente: %v", m.avisos)
 	}
 
-	// Desligar no falla y limpia el registro; no hay servicio real que detener.
+	// Desligar una conexión que nunca se ligó no cambia el estado.
 	v, ok, err = m.intentaStub(candidatos, "unbindService",
 		"(Landroid/content/ServiceConnection;)V", []any{conexion}, actividad)
 	if err != nil || !ok || v != nil {
@@ -3516,14 +3896,11 @@ func TestBindServiceInerteParaTermux(t *testing.T) {
 	if _, ligada := conexion.campos[conexionLigada]; ligada {
 		t.Error("unbindService no quitó la marca de ligada")
 	}
-	if avisos := strings.Join(m.avisos, "\n"); !strings.Contains(avisos, "unbindService-inerte") {
-		t.Errorf("falta el aviso de desligado inerte: %v", m.avisos)
-	}
 }
 
-// TestCallbacksDeServiceConnectionInertes comprueba que los dos callbacks se atienden sin servicio
-// detrás, tanto sobre un ServiceConnection del framework como sobre uno registrado por bindService.
-func TestCallbacksDeServiceConnectionInertes(t *testing.T) {
+// TestCallbacksVaciosDeServiceConnection comprueba que los callbacks por defecto del framework son
+// no-op; las implementaciones de la app se despachan desde DEX.
+func TestCallbacksVaciosDeServiceConnection(t *testing.T) {
 	m := maquinaDeStubs()
 	conexion := objDe("Landroid/content/ServiceConnection;")
 	componente := objDe("Landroid/content/ComponentName;")
@@ -3552,9 +3929,8 @@ func TestCallbacksDeServiceConnectionInertes(t *testing.T) {
 		t.Errorf("onServiceDisconnected sobre la conexión ligada: v=%v ok=%v err=%v", v, ok, err)
 	}
 	avisos := strings.Join(m.avisos, "\n")
-	if !strings.Contains(avisos, "onServiceConnected-inerte") ||
-		!strings.Contains(avisos, "onServiceDisconnected-inerte") {
-		t.Errorf("faltan los avisos de los callbacks: %v", m.avisos)
+	if strings.Contains(avisos, "no está en el dex ni en los stubs") {
+		t.Errorf("un callback vacío cayó en stub ausente: %v", m.avisos)
 	}
 }
 
@@ -6807,5 +7183,330 @@ func TestAvisoComposeRetiraDiagnosticoDeLaPlazaQueReemplaza(t *testing.T) {
 	if len(m.diagnosticos) != 0 || m.avisos[len(m.avisos)-1] != "compose: Text(texto) (aproximación)" {
 		t.Errorf("el diagnóstico apunta a una plaza ya reemplazada: avisos=%v diagnósticos=%+v",
 			m.avisos, m.diagnosticos)
+	}
+}
+
+func TestUnsafeHiddenApiMetadataUsesOnlyVirtualGoRecords(t *testing.T) {
+	m := maquinaDeStubs()
+	claseUnsafe := &objetoDalvik{clase: "Ljava/lang/Class;", campos: map[string]any{
+		"Ljava/lang/Class;.$tipo": "Lsun/misc/Unsafe;",
+	}}
+	metodoValor, ok, err := m.intentaStub([]string{"Ljava/lang/Class;"}, "getDeclaredMethod",
+		"(Ljava/lang/String;[Ljava/lang/Class;)Ljava/lang/reflect/Method;",
+		[]any{cadenaObjeto("getUnsafe"), &arregloDalvik{tipo: "[Ljava/lang/Class;", datos: []any{}}}, claseUnsafe)
+	if err != nil || !ok {
+		t.Fatalf("Unsafe.getUnsafe reflection: ok=%v err=%v", ok, err)
+	}
+	metodo := esperaObjetoDeStub(t, metodoValor, "Ljava/lang/reflect/Method;")
+	if _, ok, err = m.intentaStub([]string{"Ljava/lang/reflect/Method;"}, "setAccessible", "(Z)V",
+		[]any{int32(1)}, metodo); err != nil || !ok {
+		t.Fatalf("Method.setAccessible: ok=%v err=%v", ok, err)
+	}
+	unsafeValor, ok, err := m.intentaStub([]string{"Ljava/lang/reflect/Method;"}, "invoke",
+		"(Ljava/lang/Object;[Ljava/lang/Object;)Ljava/lang/Object;",
+		[]any{nil, &arregloDalvik{tipo: "[Ljava/lang/Object;", datos: []any{}}}, metodo)
+	if err != nil || !ok {
+		t.Fatalf("Method.invoke(Unsafe.getUnsafe): ok=%v err=%v", ok, err)
+	}
+	unsafe := esperaObjetoDeStub(t, unsafeValor, "Lsun/misc/Unsafe;")
+
+	campo := func(owner, name string) *objetoDalvik {
+		t.Helper()
+		class := &objetoDalvik{clase: "Ljava/lang/Class;", campos: map[string]any{
+			"Ljava/lang/Class;.$tipo": owner,
+		}}
+		valor, handled, e := m.intentaStub([]string{"Ljava/lang/Class;"}, "getDeclaredField",
+			"(Ljava/lang/String;)Ljava/lang/reflect/Field;", []any{cadenaObjeto(name)}, class)
+		if e != nil || !handled {
+			t.Fatalf("%s.getDeclaredField(%s): ok=%v err=%v", owner, name, handled, e)
+		}
+		return esperaObjetoDeStub(t, valor, "Ljava/lang/reflect/Field;")
+	}
+	offset := func(field *objetoDalvik) int64 {
+		t.Helper()
+		valor, handled, e := m.intentaStub([]string{"Lsun/misc/Unsafe;"}, "objectFieldOffset",
+			"(Ljava/lang/reflect/Field;)J", []any{field}, unsafe)
+		if e != nil || !handled {
+			t.Fatalf("Unsafe.objectFieldOffset: ok=%v err=%v", handled, e)
+		}
+		got, ok := valor.(int64)
+		if !ok {
+			t.Fatalf("objectFieldOffset returned %T (%v), want symbolic int64", valor, valor)
+		}
+		return got
+	}
+	artHandleOffset := offset(campo("Ljava/lang/invoke/MethodHandle;", "artFieldOrMethod"))
+	if artHandleOffset != unsafeCampoArtFieldOrMethod {
+		t.Fatalf("MethodHandle slot token = %#x, want %#x", artHandleOffset, unsafeCampoArtFieldOrMethod)
+	}
+	if _, handled, e := m.intentaStub([]string{"Ljava/lang/Class;"}, "getDeclaredField",
+		"(Ljava/lang/String;)Ljava/lang/reflect/Field;", []any{cadenaObjeto("fields")},
+		&objetoDalvik{clase: "Ljava/lang/Class;", campos: map[string]any{
+			"Ljava/lang/Class;.$tipo": "Ljava/lang/Class;",
+		}}); !handled || e == nil || !strings.Contains(e.Error(), "NoSuchFieldException") {
+		t.Fatalf("Class.fields must be absent in this Android runtime model: handled=%v err=%v", handled, e)
+	}
+
+	lookupValor, handled, e := m.intentaStub([]string{"Ljava/lang/invoke/MethodHandles;"}, "lookup",
+		"()Ljava/lang/invoke/MethodHandles$Lookup;", nil, nil)
+	if e != nil || !handled {
+		t.Fatalf("MethodHandles.lookup: ok=%v err=%v", handled, e)
+	}
+	lookup := esperaObjetoDeStub(t, lookupValor, "Ljava/lang/invoke/MethodHandles$Lookup;")
+	methodHandle := func(name string) *objetoDalvik {
+		t.Helper()
+		method := &objetoDalvik{clase: "Ljava/lang/reflect/Method;", campos: map[string]any{
+			"reflection.method.owner": claseHiddenApiNeverCall,
+			"reflection.method.name":  name,
+		}}
+		value, yes, callErr := m.intentaStub([]string{"Ljava/lang/invoke/MethodHandles$Lookup;"}, "unreflect",
+			"(Ljava/lang/reflect/Method;)Ljava/lang/invoke/MethodHandle;", []any{method}, lookup)
+		if callErr != nil || !yes {
+			t.Fatalf("Lookup.unreflect(%s): ok=%v err=%v", name, yes, callErr)
+		}
+		return esperaObjetoDeStub(t, value, "Ljava/lang/invoke/MethodHandle;")
+	}
+	fieldHandle := func(name string) *objetoDalvik {
+		t.Helper()
+		field := &objetoDalvik{clase: "Ljava/lang/reflect/Field;", campos: map[string]any{
+			"reflection.field.owner": claseHiddenApiNeverCall,
+			"reflection.field.name":  name,
+		}}
+		value, yes, callErr := m.intentaStub([]string{"Ljava/lang/invoke/MethodHandles$Lookup;"}, "unreflectGetter",
+			"(Ljava/lang/reflect/Field;)Ljava/lang/invoke/MethodHandle;", []any{field}, lookup)
+		if callErr != nil || !yes {
+			t.Fatalf("Lookup.unreflectGetter(%s): ok=%v err=%v", name, yes, callErr)
+		}
+		return esperaObjetoDeStub(t, value, "Ljava/lang/invoke/MethodHandle;")
+	}
+	getLong := func(target any, token int64) int64 {
+		t.Helper()
+		value, yes, callErr := m.intentaStub([]string{"Lsun/misc/Unsafe;"}, "getLong",
+			"(Ljava/lang/Object;J)J", []any{target, token}, unsafe)
+		if callErr != nil || !yes {
+			t.Fatalf("Unsafe.getLong(%#x): ok=%v err=%v", token, yes, callErr)
+		}
+		got, ok := value.(int64)
+		if !ok {
+			t.Fatalf("getLong returned %T (%v), want symbolic int64", value, value)
+		}
+		return got
+	}
+	metodoA, metodoB := getLong(methodHandle("a"), artHandleOffset), getLong(methodHandle("b"), artHandleOffset)
+	metodosBase := getLong(&objetoDalvik{clase: "Ljava/lang/Class;", campos: map[string]any{
+		"Ljava/lang/Class;.$tipo": claseHiddenApiNeverCall,
+	}}, offset(campo("Ljava/lang/Class;", "methods")))
+	if size, bias := metodoB-metodoA, metodoA-metodosBase-(metodoB-metodoA); size != 16 || bias != 0x20 {
+		t.Fatalf("virtual method table arithmetic = size %#x, bias %#x; want 0x10, 0x20", size, bias)
+	}
+	campoI, campoJ := getLong(fieldHandle("i"), artHandleOffset), getLong(fieldHandle("j"), artHandleOffset)
+	camposBase := getLong(&objetoDalvik{clase: "Ljava/lang/Class;", campos: map[string]any{
+		"Ljava/lang/Class;.$tipo": claseHiddenApiNeverCall,
+	}}, offset(campo("Ljava/lang/Class;", "iFields")))
+	if size, bias := campoJ-campoI, campoI-camposBase; size != 16 || bias != 0x30 {
+		t.Fatalf("virtual field table arithmetic = size %#x, bias %#x; want 0x10, 0x30", size, bias)
+	}
+	vmRuntimeMethods, handled, err := m.intentaStub([]string{"Lsun/misc/Unsafe;"}, "getLong",
+		"(Ljava/lang/Object;J)J", []any{&objetoDalvik{clase: "Ljava/lang/Class;", campos: map[string]any{
+			"Ljava/lang/Class;.$tipo": "Ldalvik/system/VMRuntime;",
+		}}, unsafeCampoClassMethods}, unsafe)
+	if err != nil || !handled || vmRuntimeMethods != int64(0) {
+		t.Fatalf("guest VMRuntime method table = %v, handled=%v err=%v; want empty virtual table", vmRuntimeMethods, handled, err)
+	}
+	_, handled, err = m.intentaStub([]string{"Lsun/misc/Unsafe;"}, "getLong", "(Ljava/lang/Object;J)J",
+		[]any{&objetoDalvik{clase: "Ljava/lang/Object;", campos: map[string]any{}}, artHandleOffset}, unsafe)
+	if !handled || err == nil || !strings.Contains(err.Error(), "outside the virtual ART metadata model") {
+		t.Fatalf("Unsafe must reject objects outside the virtual metadata store: handled=%v err=%v", handled, err)
+	}
+}
+
+func TestObjectOutputStreamSerializationIsReportedWithoutFakeBytes(t *testing.T) {
+	m := maquinaDeStubs()
+	_, ok, err := m.intentaStub([]string{"Ljava/io/ObjectOutputStream;"}, "writeObject",
+		"(Ljava/lang/Object;)V", []any{&objetoDalvik{clase: "Ljava/io/Serializable;", campos: map[string]any{}}},
+		&objetoDalvik{clase: "Ljava/io/ObjectOutputStream;", campos: map[string]any{}})
+	ex := excepcionDe(err)
+	if !ok || ex == nil || ex.tipo != "Ljava/io/IOException;" ||
+		!strings.Contains(ex.Error(), "Java Object Serialization is outside") {
+		t.Fatalf("writeObject should fail as a catchable, explicit IOException: ok=%v err=%v", ok, err)
+	}
+	found := false
+	for _, aviso := range m.avisos {
+		if strings.Contains(aviso, "sin fabricar bytes") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("unsupported serialization should publish its limitation: %v", m.avisos)
+	}
+}
+
+func TestCanExecutePrivadoModelaRecorridoDeDirectoriosSinInventarModoDeArchivo(t *testing.T) {
+	m := nuevaMaquina(&programaDalvik{clases: map[string]*claseDalvik{}}, nil)
+	m.apkPackage = "com.termux"
+	for _, caso := range []struct {
+		ruta string
+		want int32
+	}{{"/data/data/com.termux/files", 1}, {"/data/data/com.termux/files/usr/bin/bash", 0}} {
+		valor, ok, err := m.intentaStub([]string{"Ljava/io/File;"}, "canExecute", "()Z", nil,
+			objetoDeRuta(caso.ruta))
+		if err != nil || !ok || valor != caso.want {
+			t.Errorf("File.canExecute(%s) = %v, ok=%v err=%v; want %d",
+				caso.ruta, valor, ok, err, caso.want)
+		}
+	}
+}
+
+func TestFileEscribeEnDatosPrivadosSinPermisoDeAlmacenamientoExterno(t *testing.T) {
+	m := maquinaDeStubs()
+	m.apkPackage = "com.termux"
+	const privado = "/data/data/com.termux/files/usr/etc/profile.d"
+	valor, ok, err := m.intentaStub([]string{"Ljava/io/File;"}, "mkdirs", "()Z", nil,
+		objetoDeRuta(privado))
+	if err != nil || !ok || valor != int32(1) {
+		t.Fatalf("mkdirs(%s) = %v, atendido=%v err=%v; debe escribir en su sandbox privado", privado, valor, ok, err)
+	}
+	for _, ruta := range []string{"/data/data/com.termux/files/usr", "/data/data/com.termux/files/usr/etc", privado} {
+		valor, ok, err = m.intentaStub([]string{"Ljava/io/File;"}, "isDirectory", "()Z", nil,
+			objetoDeRuta(ruta))
+		if err != nil || !ok || valor != int32(1) {
+			t.Errorf("isDirectory(%s) = %v, atendido=%v err=%v", ruta, valor, ok, err)
+		}
+	}
+	valor, ok, err = m.intentaStub([]string{"Ljava/io/File;"}, "createNewFile", "()Z", nil,
+		objetoDeRuta(privado+"/termux.properties"))
+	if err != nil || !ok || valor != int32(1) {
+		t.Fatalf("createNewFile en sandbox privado = %v, atendido=%v err=%v", valor, ok, err)
+	}
+	valor, ok, err = m.intentaStub([]string{"Ljava/io/File;"}, "isFile", "()Z", nil,
+		objetoDeRuta(privado+"/termux.properties"))
+	if err != nil || !ok || valor != int32(1) {
+		t.Errorf("el archivo privado nuevo no aparece como fichero: valor=%v atendido=%v err=%v", valor, ok, err)
+	}
+	valor, ok, err = m.intentaStub([]string{"Ljava/io/File;"}, "mkdirs", "()Z", nil,
+		objetoDeRuta("/sdcard/Android/data/com.termux/files/usr"))
+	if err != nil || !ok || valor != int32(0) {
+		t.Errorf("mkdirs en almacenamiento externo sin permiso = %v, atendido=%v err=%v", valor, ok, err)
+	}
+	if m.esRutaPrivadaPropia("/data/data/com.termux/../../other/files") {
+		t.Error("la normalización de rutas dejó escapar el sandbox privado de la app")
+	}
+}
+
+func TestFileRenameToMueveSubarbolPrivadoConMetadatos(t *testing.T) {
+	m := maquinaDeStubs()
+	m.apkPackage = "com.termux"
+	rom := m.romActiva()
+	const staging = "/data/data/com.termux/files/usr-staging"
+	const destino = "/data/data/com.termux/files/usr"
+	if !m.aseguraDirectoriosPadrePrivados(staging + "/bin/bash") {
+		t.Fatal("no se pudieron sembrar los directorios privados del fixture")
+	}
+	rom.pone(staging, true, "")
+	rom.pone(staging+"/bin", true, "")
+	rom.poneBinario(staging+"/bin/bash", []byte{0x7f, 'E', 'L', 'F'})
+	rom.arbol[staging+"/bin/bash"].modo = 0755
+	rom.pone(staging+"/SYMLINKS.txt", false, "bin/sh -> bash\n")
+	rom.arbol[staging+"/SYMLINKS.txt"].modo = 0640
+	valor, ok, err := m.intentaStub([]string{"Ljava/io/File;"}, "renameTo", "(Ljava/io/File;)Z",
+		[]any{objetoDeRuta(destino)}, objetoDeRuta(staging))
+	if err != nil || !ok || valor != int32(1) {
+		t.Fatalf("renameTo del árbol privado = %v, atendido=%v err=%v", valor, ok, err)
+	}
+	if rom.arbol[staging] != nil || rom.arbol[staging+"/bin/bash"] != nil {
+		t.Fatal("renameTo conservó nodos bajo la ruta de origen")
+	}
+	bash := rom.arbol[destino+"/bin/bash"]
+	if bash == nil || !bash.binario || bash.modo != 0755 || len(bash.bytes) != 4 || bash.bytes[0] != 0x7f {
+		t.Fatalf("renameTo no conservó el binario/modo: %+v", bash)
+	}
+	if symlinks := rom.arbol[destino+"/SYMLINKS.txt"]; symlinks == nil || symlinks.contenido != "bin/sh -> bash\n" || symlinks.modo != 0640 {
+		t.Fatalf("renameTo perdió contenido/modo de archivo: %+v", symlinks)
+	}
+	if dir := rom.arbol[destino+"/bin"]; dir == nil || dir.padre != destino || len(dir.hijos) != 1 || dir.hijos[0] != destino+"/bin/bash" {
+		t.Fatalf("renameTo dejó referencias inconsistentes en el subárbol: %+v", dir)
+	}
+	valor, ok, err = m.intentaStub([]string{"Ljava/io/File;"}, "renameTo", "(Ljava/io/File;)Z",
+		[]any{objetoDeRuta("/data/data/otro.paquete/usr")}, objetoDeRuta(destino))
+	if err != nil || !ok || valor != int32(0) {
+		t.Errorf("renameTo salió del sandbox privado = %v, atendido=%v err=%v", valor, ok, err)
+	}
+}
+
+func TestAndroidPairCreateConservaSusDosValores(t *testing.T) {
+	m := maquinaDeStubs()
+	primero, segundo := cadenaObjeto("target"), cadenaObjeto("link")
+	valor, ok, err := m.intentaStub([]string{"Landroid/util/Pair;"}, "create",
+		"(Ljava/lang/Object;Ljava/lang/Object;)Landroid/util/Pair;", []any{primero, segundo}, nil)
+	if err != nil || !ok {
+		t.Fatalf("Pair.create: atendido=%v err=%v", ok, err)
+	}
+	par := esperaObjetoDeStub(t, valor, "Landroid/util/Pair;")
+	if par.campos["Landroid/util/Pair;.first"] != primero || par.campos["Landroid/util/Pair;.second"] != segundo {
+		t.Fatalf("Pair.create perdió valores: first=%v second=%v", par.campos["Landroid/util/Pair;.first"], par.campos["Landroid/util/Pair;.second"])
+	}
+}
+
+func TestNormalizaNullTipadoDelFrameworkAReferenciaDalvikNula(t *testing.T) {
+	var objeto *objetoDalvik
+	var arreglo *arregloDalvik
+	if normalizaNuloDalvik(objeto) != nil || normalizaNuloDalvik(arreglo) != nil {
+		t.Fatal("un puntero Dalvik nulo no se normalizó al null de Java")
+	}
+	valor := &objetoDalvik{clase: "Ljava/lang/Object;", campos: map[string]any{}}
+	if normalizaNuloDalvik(valor) != valor {
+		t.Fatal("un objeto Dalvik válido cambió al normalizarse")
+	}
+}
+
+func TestAndroidUserManagerUsesSinglePrimaryGuest(t *testing.T) {
+	m := nuevaMaquina(&programaDalvik{clases: map[string]*claseDalvik{}}, nil)
+	context := &objetoDalvik{clase: "Landroid/content/Context;", campos: map[string]any{}}
+	managerValue, ok, err := m.intentaStub([]string{"Landroid/content/Context;"}, "getSystemService",
+		"(Ljava/lang/String;)Ljava/lang/Object;", []any{cadenaObjeto("user")}, context)
+	if err != nil || !ok {
+		t.Fatalf("Context.getSystemService(user): ok=%v err=%v", ok, err)
+	}
+	manager := esperaObjetoDeStub(t, managerValue, "Landroid/os/UserManager;")
+	handleValue, ok, err := m.intentaStub([]string{"Landroid/os/Process;"}, "myUserHandle",
+		"()Landroid/os/UserHandle;", nil, nil)
+	if err != nil || !ok {
+		t.Fatalf("Process.myUserHandle: ok=%v err=%v", ok, err)
+	}
+	handle := esperaObjetoDeStub(t, handleValue, "Landroid/os/UserHandle;")
+	serial, ok, err := m.intentaStub([]string{"Landroid/os/UserManager;"}, "getSerialNumberForUser",
+		"(Landroid/os/UserHandle;)J", []any{handle}, manager)
+	if err != nil || !ok || serial != int64(0) {
+		t.Fatalf("UserManager.getSerialNumberForUser(primary) = %v, ok=%v err=%v; want 0", serial, ok, err)
+	}
+}
+
+func TestThreadStartEncolaRunDelDexEnElRelojVirtual(t *testing.T) {
+	const worker = "Lcom/example/Worker;"
+	dex := &dexFile{fields: []dexField{{owner: worker, name: "ran", typeOf: "I"}}}
+	metodo := &metodoDalvik{nombre: "run", proto: "()V", retorno: "V", acceso: 0x0001,
+		item: &codeItem{registersSize: 1, insSize: 1, insnsSize: 4,
+			insns: []uint16{0x7012, 0x0067, 0, 0x000e}}, dex: dex}
+	clase := &claseDalvik{nombre: worker, super: "Ljava/lang/Thread;",
+		metodos:   map[string]*metodoDalvik{"run()V": metodo},
+		estaticos: map[string]any{worker + ".ran": int32(0)}}
+	m := nuevaMaquina(&programaDalvik{dex: dex, clases: map[string]*claseDalvik{worker: clase}}, nil)
+	thread := &objetoDalvik{clase: worker, campos: map[string]any{}}
+	_, atendido, err := m.intentaStub([]string{"Ljava/lang/Thread;"}, "start", "()V", nil, thread)
+	if err != nil || !atendido {
+		t.Fatalf("Thread.start(): atendido=%v err=%v", atendido, err)
+	}
+	if len(m.cola) != 1 || clase.estaticos[worker+".ran"] != int32(0) {
+		t.Fatalf("Thread.start debe encolar sin ejecutar run inline: queue=%d ran=%v",
+			len(m.cola), clase.estaticos[worker+".ran"])
+	}
+	if !m.vence(m.ahora()) || clase.estaticos[worker+".ran"] != int32(7) {
+		t.Fatalf("run()V no escribió su estado al drenar el reloj: queue=%d ran=%v",
+			len(m.cola), clase.estaticos[worker+".ran"])
+	}
+	_, atendido, err = m.intentaStub([]string{"Ljava/lang/Thread;"}, "start", "()V", nil, thread)
+	fallo := excepcionDe(err)
+	if !atendido || fallo == nil || fallo.tipo != "Ljava/lang/IllegalThreadStateException;" {
+		t.Fatalf("segundo Thread.start = atendido:%v error:%v; se esperaba IllegalThreadStateException", atendido, err)
 	}
 }

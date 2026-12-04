@@ -15,6 +15,7 @@ package main
 // salen de esa cuenta.
 
 import (
+	"archive/zip"
 	"bytes"
 	"encoding/json"
 	"image"
@@ -666,6 +667,235 @@ func TestFidelidadIconosTermux(t *testing.T) {
 	if len(m.Ejecucion.Recursos) != 0 {
 		t.Errorf("Termux publicó drawables que no pidió: %+v", m.Ejecucion.Recursos)
 	}
+}
+
+// TestTermuxAPKIniciaYEnlazaSuServicio usa la APK ARM64 oficial para recorrer la cadena real de
+// TermuxActivity.startService/bindService, TermuxService.onCreate/onStartCommand/onBind y
+// TermuxActivity.onServiceConnected. El inicializador DEX real de HiddenApiBypass debe completar
+// sus consultas de Unsafe virtuales; el recorrido puede cortar luego en otra API de bootstrap.
+func TestTermuxAPKIniciaYEnlazaSuServicio(t *testing.T) {
+	apk := os.Getenv("APKC_TERMUX_APK_FIXTURE")
+	if apk == "" {
+		t.Skip("set APKC_TERMUX_APK_FIXTURE to the official Termux 0.118.3 ARM64 APK")
+	}
+	datosAPK, err := os.ReadFile(apk)
+	if err != nil {
+		t.Fatalf("leer APK real de Termux: %v", err)
+	}
+	modelo, err := modeloVistaDeAPKConOpciones(datosAPK, opcionesPreview{})
+	if err != nil {
+		t.Fatalf("preview de la APK real de Termux: %v", err)
+	}
+	if modelo.Ejecucion == nil || modelo.Ejecucion.maquina == nil {
+		t.Fatalf("Termux no publicó la máquina Dalvik: %+v", modelo.Ejecucion)
+	}
+	maquina := modelo.Ejecucion.maquina
+	if len(maquina.apkCertificate) == 0 {
+		t.Fatal("no se extrajo el certificado v2 de firma de la APK real")
+	}
+	const unixClase = "Lcom/termux/shared/file/filesystem/UnixConstants;"
+	unix := maquina.prog.clases[unixClase]
+	if unix == nil || unix.clinitEstado != 2 || unix.estaticos[unixClase+".S_IFDIR"] != int32(0x4000) {
+		t.Fatalf("el <clinit> de UnixConstants no recibió OsConstants del framework: clase=%+v", unix)
+	}
+	const servicioClase = "Lcom/termux/app/TermuxService;"
+	servicio := maquina.prog.servicios[servicioClase]
+	if servicio == nil {
+		t.Fatalf("TermuxService no se creó desde startService/bindService: avisos=%v error=%q",
+			modelo.Ejecucion.Avisos, modelo.Ejecucion.Error)
+	}
+	if !servicio.creado || !servicio.iniciada || !servicio.bindPreparado || servicio.binder == nil ||
+		len(servicio.ligados) != 1 {
+		t.Fatalf("ciclo del servicio Termux incompleto: %+v; error=%q avisos=%v",
+			servicio, modelo.Ejecucion.Error, modelo.Ejecucion.Avisos)
+	}
+	if modelo.Ejecucion.maquina.actividad == nil {
+		t.Fatal("Termux perdió su Activity después de entregar onServiceConnected")
+	}
+	const bypassClase = "Lorg/lsposed/hiddenapibypass/HiddenApiBypass;"
+	bypass := maquina.prog.clases[bypassClase]
+	if bypass != nil && bypass.clinitEstado == 0 {
+		pasosBaseAnterior := maquina.pasosBase
+		maquina.pasosBase = maquina.pasos
+		if err := maquina.inicializaClaseConError(bypass); err != nil {
+			maquina.pasosBase = pasosBaseAnterior
+			t.Fatalf("el <clinit> real de HiddenApiBypass no pudo inicializarse con metadatos virtuales: %v", err)
+		}
+		maquina.pasosBase = pasosBaseAnterior
+	}
+	if bypass == nil || bypass.clinitEstado != 2 {
+		t.Fatalf("el <clinit> real de HiddenApiBypass no completó sus metadatos virtuales: clase=%+v error=%q",
+			bypass, modelo.Ejecucion.Error)
+	}
+	if strings.Contains(modelo.Ejecucion.Error, "Unsafe.getUnsafe") ||
+		strings.Contains(modelo.Ejecucion.Error, "virtual ART metadata model") {
+		t.Fatalf("HiddenApiBypass conservó el error que este corte debía retirar: %q", modelo.Ejecucion.Error)
+	}
+	conectado := modelo.Ejecucion.maquina.actividad.campos["Lcom/termux/app/TermuxActivity;.mTermuxService"]
+	if conectado != servicio.instancia {
+		t.Fatalf("onServiceConnected dejó mTermuxService=%v; instancia=%v; error=%q avisos=%v",
+			conectado, servicio.instancia, modelo.Ejecucion.Error, modelo.Ejecucion.Avisos)
+	}
+	for _, aviso := range modelo.Ejecucion.Avisos {
+		if strings.Contains(aviso, "bindService-inerte") {
+			t.Fatalf("la APK real de Termux aún cayó en el bindService inerte: %v", modelo.Ejecucion.Avisos)
+		}
+	}
+	var workerLanzado bool
+	for _, aviso := range modelo.Ejecucion.Avisos {
+		if strings.Contains(aviso, "Thread.start encoló run()V de ") {
+			workerLanzado = true
+			t.Logf("Termux worker: %s", aviso)
+		}
+	}
+	if !workerLanzado || maquina.tareas == 0 {
+		t.Fatalf("Thread.start de TermuxInstaller no se drenó en el reloj virtual: tareas=%d avisos=%v",
+			maquina.tareas, modelo.Ejecucion.Avisos)
+	}
+	rom := maquina.romActiva()
+	const prefijoBootstrap = "/data/data/com.termux/files/usr/"
+	if rom.arbol[prefijoBootstrap+"bin/bash"] == nil {
+		for _, proceso := range maquina.virtualProcesses {
+			if proceso.Executable != prefijoBootstrap+"etc/termux/bootstrap/termux-bootstrap-second-stage.sh" {
+				continue
+			}
+			if proceso.ExitCode != 2 || !strings.Contains(string(proceso.Stderr), "shell operator") {
+				t.Fatalf("Termux alcanzó su script de segunda etapa, pero dejó un resultado inesperado: exit=%d stderr=%q",
+					proceso.ExitCode, proceso.Stderr)
+			}
+			usr := rom.arbol["/data/data/com.termux/files/usr"]
+			staging := rom.arbol["/data/data/com.termux/files/usr-staging"]
+			if usr != nil || staging != nil {
+				t.Fatalf("Termux dejó archivos parciales después del error del bootstrap: usr=%+v staging=%+v",
+					usr, staging)
+			}
+			t.Logf("Termux ejecutó el script real de segunda etapa por shebang; el parser Go reportó %q y el instalador limpió usr y usr-staging",
+				proceso.Stderr)
+			return
+		}
+	}
+	var archivosBootstrap, enlacesBootstrap int
+	for ruta, nodo := range rom.arbol {
+		if strings.HasPrefix(ruta, prefijoBootstrap) && nodo != nil && !nodo.directorio {
+			archivosBootstrap++
+			if nodo.enlace != "" {
+				enlacesBootstrap++
+			}
+		}
+	}
+	for _, nombre := range []string{"bin/bash", "bin/pkg"} {
+		ruta := prefijoBootstrap + nombre
+		nodo := rom.arbol[ruta]
+		if nodo == nil {
+			staging := rom.arbol["/data/data/com.termux/files/usr-staging"]
+			var symlinks int
+			for _, nodo := range rom.arbol {
+				if nodo != nil && nodo.enlace != "" {
+					symlinks++
+				}
+			}
+			var procesosScript []string
+			for _, proceso := range maquina.virtualProcesses {
+				if strings.Contains(proceso.Executable, "termux-bootstrap-second-stage") {
+					procesosScript = append(procesosScript, proceso.Executable+" exit="+
+						strconv.Itoa(proceso.ExitCode)+" stderr="+string(proceso.Stderr))
+				}
+			}
+			t.Fatalf("el worker DEX real no extrajo %s; usr=%+v usr-staging=%+v symlinks=%d cortes=%+v; proceso de segunda etapa=%v dialogos=%+v pantallas=%v error=%q avisos=%v",
+				ruta, rom.arbol["/data/data/com.termux/files/usr"], staging, symlinks,
+				modelo.Ejecucion.Cortes, procesosScript, modelo.Ejecucion.Dialogos,
+				modelo.Ejecucion.Pantallas, modelo.Ejecucion.Error, modelo.Ejecucion.Avisos)
+		}
+		if !nodo.binario || nodo.modo&0111 == 0 {
+			t.Errorf("el binario Termux %s perdió bytes o permisos ejecutables: binario=%v modo=%#o bytes=%d",
+				ruta, nodo.binario, nodo.modo, len(nodo.bytes))
+		}
+	}
+	for _, aviso := range modelo.Ejecucion.Avisos {
+		if strings.Contains(aviso, "la tarea de Thread.start falló") {
+			t.Errorf("el worker DEX real del bootstrap falló: %s", aviso)
+		}
+	}
+	t.Logf("Termux ARM64 ejecutó TermuxService.onCreate, onStartCommand y onBind; Activity actual=%s; pantallas=%v; error=%q; avisos=%d; pasos=%d",
+		maquina.claseActividad(), modelo.Ejecucion.Pantallas, modelo.Ejecucion.Error,
+		len(modelo.Ejecucion.Avisos), modelo.Ejecucion.Pasos)
+	t.Logf("TermuxInstaller DEX dejó %d entradas no directorio (%d enlaces simbólicos) en el sandbox Go privado; bin/bash y bin/pkg son ejecutables",
+		archivosBootstrap, enlacesBootstrap)
+}
+
+// TestTermuxBootstrapDSOExportaSuZIPPorJNI ejecuta el export JNI del .so real incluido en la APK.
+// El ZIP que devuelve contiene el bootstrap ARM64 que Termux instala bajo files/usr.
+func TestTermuxBootstrapDSOExportaSuZIPPorJNI(t *testing.T) {
+	apk := os.Getenv("APKC_TERMUX_APK_FIXTURE")
+	if apk == "" {
+		t.Skip("set APKC_TERMUX_APK_FIXTURE to the official Termux 0.118.3 ARM64 APK")
+	}
+	datosAPK, err := os.ReadFile(apk)
+	if err != nil {
+		t.Fatalf("leer APK real de Termux: %v", err)
+	}
+	modelo, err := modeloVistaDeAPKConOpciones(datosAPK, opcionesPreview{})
+	if err != nil {
+		t.Fatalf("cargar el DEX y las bibliotecas reales de Termux: %v", err)
+	}
+	if modelo.Ejecucion == nil || modelo.Ejecucion.maquina == nil {
+		t.Fatal("Termux no publicó su máquina Dalvik")
+	}
+	maquina := modelo.Ejecucion.maquina
+	const claseNombre = "Lcom/termux/app/TermuxInstaller;"
+	clase := maquina.prog.clases[claseNombre]
+	if clase == nil {
+		t.Fatal("TermuxInstaller no está en los DEXes de la APK real")
+	}
+	getZip := clase.metodos["getZip()[B"]
+	if getZip == nil || getZip.acceso&0x0100 == 0 {
+		t.Fatalf("TermuxInstaller.getZip()[B no está declarado nativo: %v", getZip)
+	}
+	loadZip := clase.metodos["loadZipBytes()[B"]
+	if loadZip == nil || loadZip.item == nil {
+		t.Fatalf("TermuxInstaller.loadZipBytes()[B no contiene el puente DEX que carga su DSO: %v", loadZip)
+	}
+	pasosBaseAnterior := maquina.pasosBase
+	maquina.pasosBase = maquina.pasos
+	valor, err := maquina.ejecutaCuerpo(claseNombre, loadZip, nil, nil)
+	maquina.pasosBase = pasosBaseAnterior
+	if err != nil {
+		t.Fatalf("TermuxInstaller.loadZipBytes del DEX real: %v; native attempts=%+v; cortes=%+v",
+			err, maquina.intentosNativos, maquina.cortes)
+	}
+	var cargada bool
+	for _, intento := range maquina.intentosNativos {
+		if intento.Biblioteca == "libtermux-bootstrap.so" && intento.Estado == "cargada" {
+			cargada = true
+		}
+	}
+	if !cargada || maquina.prog.nativeGuest == nil {
+		t.Fatalf("libtermux-bootstrap.so no se cargó en el guest Go ARM64: attempts=%+v",
+			maquina.intentosNativos)
+	}
+	arreglo, ok := valor.(*arregloDalvik)
+	if !ok || arreglo == nil || arreglo.tipo != "[B" {
+		t.Fatalf("getZip devolvió %T(%v), se esperaba byte[]", valor, valor)
+	}
+	zipBytes, err := vistaBytesDeArregloDalvik(arreglo)
+	if err != nil {
+		t.Fatalf("leer byte[] producido por JNI: %v", err)
+	}
+	archivoZip, err := zip.NewReader(bytes.NewReader(zipBytes), int64(len(zipBytes)))
+	if err != nil {
+		t.Fatalf("el byte[] devuelto por el DSO no es el ZIP real del bootstrap: %v", err)
+	}
+	entradas := map[string]bool{}
+	for _, entrada := range archivoZip.File {
+		entradas[entrada.Name] = true
+	}
+	for _, nombre := range []string{"bin/bash", "bin/pkg", "SYMLINKS.txt"} {
+		if !entradas[nombre] {
+			t.Errorf("el bootstrap real no contiene %q", nombre)
+		}
+	}
+	t.Logf("Termux cargó libtermux-bootstrap.so ARM64 en Go, ejecutó su export JNI getZip y devolvió %d bytes ZIP con %d entradas",
+		len(zipBytes), len(archivoZip.File))
 }
 
 // TestNewPipeSinErrorDeHashCodeNulo cierra el corte observado en la corrida real: una cadena
