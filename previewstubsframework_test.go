@@ -672,6 +672,70 @@ func TestFilesystemVirtualDalvikRejectsOversizedShellSourcesBeforeCopy(t *testin
 	}
 }
 
+func TestFilesystemVirtualDalvikWritesProcessFilesOnlyInsidePrivateROM(t *testing.T) {
+	const base = "/data/data/com.termux"
+	const files = base + "/files"
+	const original = files + "/usr/bin/editor"
+	const created = files + "/written.bin"
+	m := maquinaDeStubs()
+	m.apkPackage = "com.termux"
+	rom := &romDalvik{arbol: make(map[string]*romNodo)}
+	for _, directory := range []string{"/data", "/data/data", base, files, files + "/usr", files + "/usr/bin"} {
+		rom.pone(directory, true, "")
+	}
+	rom.pone(original, false, "old text")
+	rom.arbol[original].modo = 0750
+	rom.pone(files+"/usr/bin/editor-link", false, "")
+	rom.arbol[files+"/usr/bin/editor-link"].enlace = original
+	rom.pone(files+"/escape", false, "")
+	rom.arbol[files+"/escape"].enlace = "/system/passwd"
+	m.rom = rom
+	filesystem := filesystemVirtualDalvik{maquina: m}
+
+	if err := filesystem.WriteProcessFile(files+"/missing/child", []byte("bad"), 0600); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("WriteProcessFile with missing parent = %v, want ENOENT", err)
+	}
+	if err := filesystem.WriteProcessFile(base+"/../../other/escape", []byte("bad"), 0600); !errors.Is(err, fs.ErrPermission) {
+		t.Fatalf("WriteProcessFile outside package = %v, want permission denied", err)
+	}
+	if err := filesystem.WriteProcessFile(files+"/escape", []byte("bad"), 0600); !errors.Is(err, fs.ErrPermission) {
+		t.Fatalf("WriteProcessFile through escaping symlink = %v, want permission denied", err)
+	}
+	if rom.modificada || rom.arbol[created] != nil {
+		t.Fatalf("rejected writes mutated ROM: modified=%v created=%+v", rom.modificada, rom.arbol[created])
+	}
+
+	if err := filesystem.WriteProcessFile(original, []byte("replacement"), 0600); err != nil {
+		t.Fatalf("overwrite existing guest file: %v", err)
+	}
+	if got, err := filesystem.ReadProcessFile(original); err != nil || string(got) != "replacement" {
+		t.Fatalf("ReadProcessFile(existing) = %q, %v; want replacement", got, err)
+	}
+	if got := rom.arbol[original].modo; got != 0750 {
+		t.Fatalf("overwriting changed existing mode to %#o, want 0750", got)
+	}
+	if err := filesystem.WriteProcessFile(files+"/usr/bin/editor-link", []byte("through link"), 0600); err != nil {
+		t.Fatalf("overwrite through private symlink: %v", err)
+	}
+	if got := string(rom.arbol[original].bytes); got != "through link" {
+		t.Fatalf("symlink target bytes=%q, want through link", got)
+	}
+	if err := filesystem.WriteProcessFile(created, []byte{0, 1, 2, 255}, 0600); err != nil {
+		t.Fatalf("create guest binary file: %v", err)
+	}
+	got, err := filesystem.ReadProcessFile(created)
+	if err != nil || !bytes.Equal(got, []byte{0, 1, 2, 255}) {
+		t.Fatalf("read created binary = %v, %v; want exact bytes", got, err)
+	}
+	info, err := filesystem.Stat(created)
+	if err != nil || info.IsDir || info.Size != 4 || info.Mode&0777 != 0600 {
+		t.Fatalf("Stat(created) = %+v, %v; want regular file size 4 mode 0600", info, err)
+	}
+	if !rom.modificada {
+		t.Fatal("successful guest file writes did not mark the ROM modified")
+	}
+}
+
 func TestFilesystemVirtualDalvikGlobEnumeraSoloHijosROMConOrdenYLimites(t *testing.T) {
 	const base = "/data/data/com.termux"
 	const directorio = base + "/files/usr/var/lib/dpkg/info"

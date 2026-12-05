@@ -127,6 +127,74 @@ func (f filesystemVirtualDalvik) ReadProcessFile(ruta string) ([]byte, error) {
 	return f.readFile(ruta, nativearm64.MaxProcessFileBytes)
 }
 
+// WriteProcessFile guarda bytes solo en la ROM privada activa de la app. Sigue el enlace simbólico
+// final, como open(2), y rechaza la operación si la ruta resuelta sale del paquete propietario.
+func (f filesystemVirtualDalvik) WriteProcessFile(ruta string, data []byte, mode uint32) error {
+	if f.maquina == nil {
+		return fmt.Errorf("guest filesystem is unavailable: %w", fs.ErrNotExist)
+	}
+	if ruta == "" || len(ruta) > maxVirtualGuestPathBytes || strings.IndexByte(ruta, 0) >= 0 || !path.IsAbs(ruta) {
+		return fmt.Errorf("write guest file: %w", fs.ErrInvalid)
+	}
+	if len(data) > nativearm64.MaxProcessFileBytes {
+		return fmt.Errorf("write guest file exceeds %d bytes: %w", nativearm64.MaxProcessFileBytes,
+			nativearm64.ErrVirtualShellSourceTooLarge)
+	}
+	maquina := f.maquina
+	ruta = path.Clean(ruta)
+	if !maquina.esRutaPrivadaPropia(ruta) {
+		return fmt.Errorf("write guest file %q: %w", ruta, fs.ErrPermission)
+	}
+	rom := maquina.romActiva()
+	if rom == nil {
+		return fmt.Errorf("write guest file: %w", fs.ErrNotExist)
+	}
+	canonica, nodo, err := maquina.nodoRom(ruta, true)
+	if err != nil {
+		return fmt.Errorf("resolve guest file %q: %w", ruta, err)
+	}
+	if !maquina.esRutaPrivadaPropia(canonica) {
+		return fmt.Errorf("write guest file %q: %w", ruta, fs.ErrPermission)
+	}
+	if nodo == nil && maquina.existeDirectorioPrivado(canonica) {
+		return fmt.Errorf("write guest file %q: %w", ruta, syscall.EISDIR)
+	}
+	if nodo != nil && nodo.directorio {
+		return fmt.Errorf("write guest file %q: %w", ruta, syscall.EISDIR)
+	}
+	if nodo == nil {
+		parentPath := path.Dir(canonica)
+		parentCanonico, parent, parentErr := maquina.nodoRom(parentPath, true)
+		if parentErr != nil {
+			return fmt.Errorf("resolve guest file parent %q: %w", parentPath, parentErr)
+		}
+		if !maquina.esRutaPrivadaPropia(parentCanonico) {
+			return fmt.Errorf("write guest file %q: %w", ruta, fs.ErrPermission)
+		}
+		parentIsDir := maquina.existeDirectorioPrivado(parentCanonico)
+		if parent != nil {
+			parentIsDir = parent.directorio
+		}
+		if !parentIsDir {
+			if parent == nil {
+				return fmt.Errorf("write guest file parent %q: %w", parentPath, fs.ErrNotExist)
+			}
+			return fmt.Errorf("write guest file parent %q: %w", parentPath, syscall.ENOTDIR)
+		}
+		rom.pone(canonica, false, "")
+		nodo = rom.arbol[rom.canonica(canonica)]
+		if nodo == nil {
+			return fmt.Errorf("create guest file %q: %w", ruta, fs.ErrInvalid)
+		}
+		nodo.modo = mode & 0o777
+	}
+	nodo.binario = true
+	nodo.bytes = append(nodo.bytes[:0], data...)
+	nodo.contenido = ""
+	rom.modificada = true
+	return nil
+}
+
 func (f filesystemVirtualDalvik) readFile(ruta string, maxBytes int) ([]byte, error) {
 	if f.maquina == nil {
 		return nil, fmt.Errorf("guest filesystem is unavailable: %w", fs.ErrNotExist)
