@@ -303,6 +303,11 @@ func TestFilesystemVirtualDalvikResuelveEnlacesSoloEnLaROM(t *testing.T) {
 	if err != nil || string(contenido) != "#!/system/bin/sh\necho guest\n" {
 		t.Fatalf("ReadFile(%q) = %q, err=%v", enlace, contenido, err)
 	}
+	metadata, err := filesystem.Stat(enlace)
+	if err != nil || metadata.IsDir || !metadata.IsExecutable || metadata.Size != uint64(len(contenido)) ||
+		metadata.Mode&0xf000 != 0x8000 || metadata.Mode&0o777 != 0o700 {
+		t.Fatalf("Stat(%q) = %+v, err=%v; want target file size and mode", enlace, metadata, err)
+	}
 	if _, err := filesystem.ReadFile("/etc/passwd"); !errors.Is(err, fs.ErrPermission) {
 		t.Fatalf("una ruta fuera del paquete debe fallar sin consultar al host: %v", err)
 	}
@@ -658,6 +663,11 @@ func TestFilesystemVirtualDalvikRejectsOversizedShellSourcesBeforeCopy(t *testin
 		if !errors.Is(err, nativearm64.ErrVirtualShellSourceTooLarge) || len(contenido) != 0 {
 			t.Errorf("ReadFile(%q) returned %d bytes and error %v; want no copy and the source limit error",
 				ruta, len(contenido), err)
+		}
+		processContents, processErr := filesystem.ReadProcessFile(ruta)
+		if processErr != nil || len(processContents) != nativearm64.MaxVirtualShellSourceBytes+1 {
+			t.Errorf("ReadProcessFile(%q) returned %d bytes and error %v; want the bounded native-process file",
+				ruta, len(processContents), processErr)
 		}
 	}
 }

@@ -118,6 +118,16 @@ func (f filesystemVirtualDalvik) ReadPseudoFile(ruta string) ([]byte, bool, erro
 }
 
 func (f filesystemVirtualDalvik) ReadFile(ruta string) ([]byte, error) {
+	return f.readFile(ruta, nativearm64.MaxVirtualShellSourceBytes)
+}
+
+// ReadProcessFile entrega al proceso ELF archivos de la misma ROM privada con un límite mayor
+// que el presupuesto reservado para analizar scripts de shell.
+func (f filesystemVirtualDalvik) ReadProcessFile(ruta string) ([]byte, error) {
+	return f.readFile(ruta, nativearm64.MaxProcessFileBytes)
+}
+
+func (f filesystemVirtualDalvik) readFile(ruta string, maxBytes int) ([]byte, error) {
 	if f.maquina == nil {
 		return nil, fmt.Errorf("guest filesystem is unavailable: %w", fs.ErrNotExist)
 	}
@@ -143,15 +153,15 @@ func (f filesystemVirtualDalvik) ReadFile(ruta string) ([]byte, error) {
 		return nil, fmt.Errorf("read guest file %q: %w", ruta, fs.ErrInvalid)
 	}
 	if nodo.binario {
-		if len(nodo.bytes) > nativearm64.MaxVirtualShellSourceBytes {
+		if len(nodo.bytes) > maxBytes {
 			return nil, fmt.Errorf("read guest file %q: exceeds %d-byte limit: %w", ruta,
-				nativearm64.MaxVirtualShellSourceBytes, nativearm64.ErrVirtualShellSourceTooLarge)
+				maxBytes, nativearm64.ErrVirtualShellSourceTooLarge)
 		}
 		return append([]byte(nil), nodo.bytes...), nil
 	}
-	if len(nodo.contenido) > nativearm64.MaxVirtualShellSourceBytes {
+	if len(nodo.contenido) > maxBytes {
 		return nil, fmt.Errorf("read guest file %q: exceeds %d-byte limit: %w", ruta,
-			nativearm64.MaxVirtualShellSourceBytes, nativearm64.ErrVirtualShellSourceTooLarge)
+			maxBytes, nativearm64.ErrVirtualShellSourceTooLarge)
 	}
 	return []byte(nodo.contenido), nil
 }
@@ -170,7 +180,7 @@ func (f filesystemVirtualDalvik) Stat(ruta string) (nativearm64.VirtualPathInfo,
 	// Android root is modeled as an empty directory so guest scripts may `cd /`. This metadata-only
 	// sentinel does not grant reads, globbing, or mutations outside the app-private ROM.
 	if ruta == "/" {
-		return nativearm64.VirtualPathInfo{IsDir: true, IsExecutable: true}, nil
+		return nativearm64.VirtualPathInfo{IsDir: true, IsExecutable: true, Mode: 0x4000 | 0o555}, nil
 	}
 	if !maquina.esRutaPrivadaPropia(ruta) {
 		return nativearm64.VirtualPathInfo{}, fmt.Errorf("stat guest path %q: %w", ruta, fs.ErrPermission)
@@ -184,11 +194,23 @@ func (f filesystemVirtualDalvik) Stat(ruta string) (nativearm64.VirtualPathInfo,
 	}
 	if nodo == nil {
 		if maquina.existeDirectorioPrivado(canonica) {
-			return nativearm64.VirtualPathInfo{IsDir: true, IsExecutable: true}, nil
+			return nativearm64.VirtualPathInfo{IsDir: true, IsExecutable: true, Mode: 0x4000 | 0o555}, nil
 		}
 		return nativearm64.VirtualPathInfo{}, fmt.Errorf("stat guest path %q: %w", ruta, fs.ErrNotExist)
 	}
-	return nativearm64.VirtualPathInfo{IsDir: nodo.directorio, IsExecutable: nodo.modo&0100 != 0}, nil
+	size := len(nodo.contenido)
+	mode := uint32(0x8000) | nodo.modo&0o777
+	if nodo.binario {
+		size = len(nodo.bytes)
+	}
+	if nodo.directorio {
+		size = 0
+		mode = 0x4000 | nodo.modo&0o777
+	}
+	return nativearm64.VirtualPathInfo{
+		IsDir: nodo.directorio, IsExecutable: nodo.modo&0100 != 0,
+		Size: uint64(size), Mode: mode,
+	}, nil
 }
 
 // ChmodOwnerExecute adds only S_IXUSR to an existing file in the active app's private ROM. chmod
