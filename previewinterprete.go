@@ -1238,6 +1238,8 @@ func (m *maquinaDalvik) composerSintetico() *objetoDalvik {
 type maquinaDalvik struct {
 	prog  *programaDalvik
 	tabla *tablaRecursos
+	// androidSystemProfile keeps platform ELFs separate from each app's private ROM.
+	androidSystemProfile *nativearm64.AndroidGuestSystemProfile
 	// apk y apkPackage permiten que Resources resuelva archivos del APK actual sin acceder al
 	// filesystem del host. La vista previa retiene el lector ZIP de la entrada que ya abrió.
 	apk                 *zip.Reader
@@ -4364,8 +4366,8 @@ func (m *maquinaDalvik) ejecutaNativoARM64(clase string, met *metodoDalvik, args
 		}
 		request.Filesystem = filesystemVirtualDalvik{maquina: m}
 		request.GuestUID = uidInvitadoDeAplicacion(m)
-		linkOptions := nativearm64.NewGuestProcessLinkOptions(
-			request.Filesystem, request.WorkingDirectory, request.Executable)
+		linkOptions := nativearm64.NewGuestProcessLinkOptionsWithSystemProfile(
+			request.Filesystem, request.WorkingDirectory, request.Executable, m.androidSystemProfile)
 		request.ProcessLinkOptions = &linkOptions
 		if requestErr := guest.SetNextVirtualSubprocess(request); requestErr != nil {
 			return nil, fmt.Errorf("JNI Termux createSubprocess request: %w", requestErr)
@@ -11184,7 +11186,8 @@ func (m *maquinaDalvik) ejecutaProcesoVirtual(request nativearm64.VirtualSubproc
 		request.Filesystem = filesystemVirtualDalvik{maquina: m}
 	}
 	if request.ProcessLinkOptions == nil {
-		options := nativearm64.NewGuestProcessLinkOptions(request.Filesystem, request.WorkingDirectory, request.Executable)
+		options := nativearm64.NewGuestProcessLinkOptionsWithSystemProfile(
+			request.Filesystem, request.WorkingDirectory, request.Executable, m.androidSystemProfile)
 		request.ProcessLinkOptions = &options
 	}
 	resultado := nativearm64.RunVirtualProcess(request)

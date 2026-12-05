@@ -7,8 +7,10 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"math"
 	"os"
 	"path/filepath"
@@ -2900,6 +2902,18 @@ func TestTermuxRealAPKLoadsItsNativeLibraryThroughDex(t *testing.T) {
 	program.nativeLibrary = cargadorNativoARM64DeAPK(&archive.Reader)
 	machine := nuevaMaquina(program, nil)
 	termuxELFPath := os.Getenv("APKC_TERMUX_UPDATE_ALTERNATIVES_FIXTURE")
+	libcPath := os.Getenv("APKC_ANDROID_BIONIC_LIBC_FIXTURE")
+	if libcPath != "" {
+		libc, readErr := os.ReadFile(libcPath)
+		if readErr != nil {
+			t.Fatal(readErr)
+		}
+		machine.androidSystemProfile, err = nativearm64.NewAndroidGuestSystemProfile(26,
+			nativearm64.AndroidABIArm64V8A, map[string][]byte{"libc.so": libc})
+		if err != nil {
+			t.Fatalf("create Android API 26 ARM64 system profile from Bionic fixture: %v", err)
+		}
+	}
 	if termuxELFPath != "" {
 		termuxELF, readErr := os.ReadFile(termuxELFPath)
 		if readErr != nil {
@@ -2926,12 +2940,13 @@ func TestTermuxRealAPKLoadsItsNativeLibraryThroughDex(t *testing.T) {
 		if info, statErr := (filesystemVirtualDalvik{maquina: machine}).Stat(binaryPath); statErr != nil || !info.IsExecutable {
 			t.Fatalf("seeded Termux ELF metadata = %+v, error=%v", info, statErr)
 		}
-		if libcPath := os.Getenv("APKC_ANDROID_BIONIC_LIBC_FIXTURE"); libcPath != "" {
-			libc, readErr := os.ReadFile(libcPath)
-			if readErr != nil {
-				t.Fatal(readErr)
+		if machine.androidSystemProfile != nil {
+			_, statErr := (filesystemVirtualDalvik{maquina: machine}).Stat(prefix + "/lib/libc.so")
+			if !errors.Is(statErr, fs.ErrNotExist) {
+				t.Fatalf("system profile libc leaked into the private Termux ROM: stat error=%v", statErr)
 			}
-			machine.rom.poneBinario(prefix+"/lib/libc.so", libc)
+			t.Logf("Termux ELF process uses Android system profile %s; %s remains absent from the private ROM",
+				machine.androidSystemProfile.Identity(), prefix+"/lib/libc.so")
 		}
 	}
 	const owner = "Lcom/termux/terminal/JNI;"
