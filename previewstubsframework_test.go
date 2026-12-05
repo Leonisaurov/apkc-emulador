@@ -464,6 +464,182 @@ func TestFilesystemVirtualDalvikSymlinkValidationIsAtomic(t *testing.T) {
 	}
 }
 
+func TestFilesystemVirtualDalvikInstalaAlternativaEnLaROMDelPaquete(t *testing.T) {
+	const base = "/data/data/com.termux"
+	const prefix = base + "/files/usr"
+	const link = prefix + "/bin/editor"
+	const target = prefix + "/bin/nano"
+	const alternative = prefix + "/etc/alternatives/editor"
+	const state = prefix + "/var/lib/dpkg/alternatives/editor"
+	m := maquinaDeStubs()
+	m.apkPackage = "com.termux"
+	rom := &romDalvik{arbol: make(map[string]*romNodo)}
+	for _, directory := range []string{
+		"/data", "/data/data", base, base + "/files", prefix,
+		prefix + "/bin", prefix + "/etc", prefix + "/var", prefix + "/var/lib", prefix + "/var/lib/dpkg",
+	} {
+		rom.pone(directory, true, "")
+	}
+	rom.pone(target, false, "#!/system/bin/sh\n")
+	rom.arbol[target].modo = 0700
+	m.rom = rom
+	filesystem := filesystemVirtualDalvik{maquina: m}
+
+	if err := filesystem.InstallAlternative("editor", link, target, 20); err != nil {
+		t.Fatalf("install Go-modeled alternative: %v", err)
+	}
+	for _, linkPath := range []string{alternative, link} {
+		node := rom.arbol[linkPath]
+		if node == nil || node.directorio || node.modo != 0777 {
+			t.Fatalf("alternative symlink %q = %+v", linkPath, node)
+		}
+	}
+	if got := rom.arbol[alternative].enlace; got != target {
+		t.Fatalf("group symlink target = %q, want %q", got, target)
+	}
+	if got := rom.arbol[link].enlace; got != alternative {
+		t.Fatalf("public symlink target = %q, want %q", got, alternative)
+	}
+	if got := rom.arbol[state]; got == nil || got.directorio || got.contenido != "auto\n"+target+"\n20\n" {
+		t.Fatalf("alternative state = %+v", got)
+	}
+	contents, err := filesystem.ReadFile(link)
+	if err != nil || string(contents) != "#!/system/bin/sh\n" {
+		t.Fatalf("read through alternative links = %q, err=%v", contents, err)
+	}
+	info, err := filesystem.Stat(link)
+	if err != nil || !info.IsExecutable || info.IsDir {
+		t.Fatalf("stat installed alternative = %+v, err=%v", info, err)
+	}
+	if !rom.modificada {
+		t.Fatal("install did not mark the guest ROM modified")
+	}
+}
+
+func TestFilesystemVirtualDalvikMkdirRemoveCopyYProcSonGuestBounded(t *testing.T) {
+	const base = "/data/data/com.termux"
+	const prefix = base + "/files/usr"
+	const libraryDirectory = prefix + "/lib"
+	const source = libraryDirectory + "/libtermux-exec-direct-ld-preload.so"
+	const destination = libraryDirectory + "/libtermux-exec-ld-preload.so"
+	m := maquinaDeStubs()
+	m.apkPackage = "com.termux"
+	rom := &romDalvik{arbol: make(map[string]*romNodo)}
+	for _, directory := range []string{"/data", "/data/data", base, base + "/files", prefix} {
+		rom.pone(directory, true, "")
+	}
+	rom.poneBinario(source, bytes.Repeat([]byte{0x7f, 'E', 'L', 'F'}, 16))
+	rom.arbol[source].modo = 0700
+	m.rom = rom
+	filesystem := filesystemVirtualDalvik{maquina: m}
+
+	if err := filesystem.MkdirAll(libraryDirectory); err != nil {
+		t.Fatalf("mkdir guest library directory: %v", err)
+	}
+	if node := rom.arbol[libraryDirectory]; node == nil || !node.directorio {
+		t.Fatalf("created library directory = %+v", node)
+	}
+	if err := filesystem.CopyFile(source, destination); err != nil {
+		t.Fatalf("copy guest DSO: %v", err)
+	}
+	if copied := rom.arbol[destination]; copied == nil || !copied.binario || copied.modo != 0700 ||
+		!bytes.Equal(copied.bytes, rom.arbol[source].bytes) {
+		t.Fatalf("copied guest DSO = %+v", copied)
+	}
+	symlink := libraryDirectory + "/preload-link.so"
+	rom.pone(symlink, false, "")
+	rom.arbol[symlink].enlace = source
+	if err := filesystem.CopyFile(symlink, libraryDirectory+"/copy-of-link.so"); !errors.Is(err, fs.ErrInvalid) {
+		t.Fatalf("cp -a symlink source error = %v, want an explicit unsupported-form error", err)
+	}
+	if err := filesystem.RemoveFile(destination); err != nil {
+		t.Fatalf("remove guest file: %v", err)
+	}
+	if rom.arbol[destination] != nil {
+		t.Fatal("rm left the guest destination in the ROM")
+	}
+	if contents, found, err := filesystem.ReadPseudoFile("/proc/self/attr/current"); err != nil || !found || len(contents) != 0 {
+		t.Fatalf("guest SELinux context pseudo-file = %q found=%v err=%v", contents, found, err)
+	}
+	if _, found, err := filesystem.ReadPseudoFile("/proc/version"); err != nil || found {
+		t.Fatalf("unmodeled proc file = found %v err %v", found, err)
+	}
+	if err := filesystem.MkdirAll("/system/etc"); !errors.Is(err, fs.ErrPermission) {
+		t.Fatalf("mkdir outside package error = %v, want permission denied", err)
+	}
+	if err := filesystem.CopyFile(source, "/system/lib/copied.so"); !errors.Is(err, fs.ErrPermission) {
+		t.Fatalf("copy outside package error = %v, want permission denied", err)
+	}
+	if err := filesystem.RemoveFile(libraryDirectory); !errors.Is(err, syscall.EISDIR) {
+		t.Fatalf("remove directory error = %v, want EISDIR", err)
+	}
+}
+
+func TestFilesystemVirtualDalvikAlternativeValidationAndLimitsAreAtomic(t *testing.T) {
+	const base = "/data/data/com.termux"
+	const prefix = base + "/files/usr"
+	const link = prefix + "/bin/editor"
+	const target = prefix + "/bin/nano"
+	newFixture := func() (*romDalvik, filesystemVirtualDalvik) {
+		m := maquinaDeStubs()
+		m.apkPackage = "com.termux"
+		rom := &romDalvik{arbol: make(map[string]*romNodo)}
+		for _, directory := range []string{base, base + "/files", prefix, prefix + "/bin"} {
+			rom.pone(directory, true, "")
+		}
+		rom.pone(target, false, "nano")
+		rom.arbol[target].modo = 0700
+		m.rom = rom
+		return rom, filesystemVirtualDalvik{maquina: m}
+	}
+	for _, tc := range []struct {
+		name   string
+		mutate func(*romDalvik)
+		link   string
+		target string
+		want   error
+	}{
+		{name: "link_outside_rom", link: "/system/bin/editor", target: target, want: fs.ErrPermission},
+		{name: "target_outside_rom", link: link, target: "/system/bin/nano", want: fs.ErrPermission},
+		{name: "resolved_target_outside_prefix", link: link, target: target, mutate: func(rom *romDalvik) {
+			outside := base + "/files/private/nano"
+			rom.pone(base+"/files/private", true, "")
+			rom.pone(outside, false, "nano")
+			rom.arbol[outside].modo = 0700
+			rom.arbol[target].enlace = outside
+		}, want: fs.ErrPermission},
+		{name: "target_not_executable", link: link, target: target, mutate: func(rom *romDalvik) { rom.arbol[target].modo = 0600 }, want: fs.ErrPermission},
+		{name: "group_limit", link: link, target: target, mutate: func(rom *romDalvik) {
+			directory := prefix + "/var/lib/dpkg/alternatives"
+			rom.pone(directory, true, "")
+			for index := 0; index < maxVirtualAlternativeGroups; index++ {
+				rom.pone(fmt.Sprintf("%s/old-%03d", directory, index), false, "auto\n")
+			}
+		}, want: fs.ErrInvalid},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rom, filesystem := newFixture()
+			if tc.mutate != nil {
+				tc.mutate(rom)
+			}
+			linkPath, targetPath := tc.link, tc.target
+			if linkPath == "" {
+				linkPath = link
+			}
+			if targetPath == "" {
+				targetPath = target
+			}
+			if err := filesystem.InstallAlternative("editor", linkPath, targetPath, 20); !errors.Is(err, tc.want) {
+				t.Fatalf("InstallAlternative error = %v, want %v", err, tc.want)
+			}
+			if rom.arbol[link] != nil || rom.arbol[prefix+"/etc/alternatives/editor"] != nil || rom.modificada {
+				t.Fatalf("failed install mutated guest ROM: link=%+v alternative=%+v modified=%v",
+					rom.arbol[link], rom.arbol[prefix+"/etc/alternatives/editor"], rom.modificada)
+			}
+		})
+	}
+}
+
 func TestFilesystemVirtualDalvikRejectsOversizedShellSourcesBeforeCopy(t *testing.T) {
 	const base = "/data/data/com.termux"
 	const texto = base + "/files/usr/bin/large-text.sh"

@@ -773,7 +773,8 @@ func TestTermuxAPKIniciaYEnlazaSuServicio(t *testing.T) {
 	if procesoBootstrap.GuestUID != 10000 {
 		t.Fatalf("el proceso Bash recibió UID invitado %d; se esperaba ApplicationInfo.uid=10000", procesoBootstrap.GuestUID)
 	}
-	idIndice, lnIndice, dpkgIndice, headIndice, sedIndice, chmodIndice := -1, -1, -1, -1, -1, -1
+	idIndice, lnIndice, dpkgIndice, headIndice, sedIndice, nanoChmodIndice, alternativesIndice := -1, -1, -1, -1, -1, -1, -1
+	mkdirIndice, rmIndice, cpIndice := -1, -1, -1
 	for indice, comando := range procesoBootstrap.Dispatched {
 		if comando.Name == "id" && len(comando.Options) > 0 && comando.Options[0] == "-u" {
 			idIndice = indice
@@ -790,41 +791,99 @@ func TestTermuxAPKIniciaYEnlazaSuServicio(t *testing.T) {
 		if comando.Name == "sed" && len(comando.Options) > 0 && comando.Options[0] == "-E" {
 			sedIndice = indice
 		}
-		if comando.Name == "chmod" {
-			chmodIndice = indice
+		if comando.Name == "chmod" && comando.Path == prefijoBootstrap+"var/lib/dpkg/info/nano.postinst" {
+			nanoChmodIndice = indice
+		}
+		if comando.Name == "update-alternatives" {
+			alternativesIndice = indice
+		}
+		if comando.Name == "mkdir" {
+			mkdirIndice = indice
+		}
+		if comando.Name == "rm" {
+			rmIndice = indice
+		}
+		if comando.Name == "cp" {
+			cpIndice = indice
 		}
 	}
 	if idIndice < 0 || lnIndice <= idIndice || dpkgIndice <= lnIndice ||
-		headIndice <= dpkgIndice || sedIndice <= headIndice || chmodIndice <= sedIndice {
+		headIndice <= dpkgIndice || sedIndice <= headIndice || nanoChmodIndice <= sedIndice ||
+		alternativesIndice <= nanoChmodIndice {
 		t.Fatalf("el bootstrap no despachó id -u, ln -s y la pipeline dpkg/head/sed en ese orden: %+v",
 			procesoBootstrap.Dispatched)
 	}
-	const primerPostinst = prefijoBootstrap + "var/lib/dpkg/info/nano.postinst"
-	const updateAlternatives = prefijoBootstrap + "bin/update-alternatives"
-	chmodTrace := procesoBootstrap.Dispatched[chmodIndice]
-	if len(chmodTrace.Options) != 1 || chmodTrace.Options[0] != "u+x" || chmodTrace.Path != primerPostinst {
-		t.Fatalf("la traza del primer chmod no coincide con `chmod u+x %s`: %+v", primerPostinst, chmodTrace)
+	const editorLink = prefijoBootstrap + "bin/editor"
+	chmodTrace := procesoBootstrap.Dispatched[nanoChmodIndice]
+	if len(chmodTrace.Options) != 1 || chmodTrace.Options[0] != "u+x" {
+		t.Fatalf("nano.postinst no recibió `chmod u+x`: %+v", chmodTrace)
 	}
 	if !strings.Contains(string(procesoBootstrap.Stdout), "Running postinst maintainer scripts") ||
 		strings.Contains(string(procesoBootstrap.Stderr), "ln: failed") {
 		t.Fatalf("ln -s no tuvo éxito: el script no alcanzó postinst; exit=%d stdout=%q stderr=%q",
 			procesoBootstrap.ExitCode, procesoBootstrap.Stdout, procesoBootstrap.Stderr)
 	}
-	if procesoBootstrap.ExitCode != 126 ||
-		!strings.Contains(string(procesoBootstrap.Stdout), "Running 'nano' package postinst") ||
-		!strings.Contains(string(procesoBootstrap.Stderr), updateAlternatives+": guest ELF execution is not implemented") ||
-		strings.Contains(string(procesoBootstrap.Stdout), "completed successfully") {
-		t.Fatalf("el siguiente corte real de Termux no fue el ELF ARM de update-alternatives sin backend: exit=%d stdout=%q stderr=%q",
+	alternativesTrace := procesoBootstrap.Dispatched[alternativesIndice]
+	if !strings.Contains(string(procesoBootstrap.Stdout), "Running 'nano' package postinst") ||
+		alternativesTrace.Path != editorLink ||
+		strings.Join(alternativesTrace.Arguments, "\n") != strings.Join([]string{
+			"--install", editorLink, "editor",
+			prefijoBootstrap + "bin/nano", "20",
+		}, "\n") {
+		t.Fatalf("el postinst real no completó update-alternatives --install con sus argumentos: trace=%+v exit=%d stdout=%q stderr=%q",
+			alternativesTrace, procesoBootstrap.ExitCode, procesoBootstrap.Stdout, procesoBootstrap.Stderr)
+	}
+	if mkdirIndice <= alternativesIndice || rmIndice <= mkdirIndice || cpIndice <= rmIndice {
+		t.Fatalf("termux-exec no completó mkdir, rm y cp Go del prefijo en orden: %+v", procesoBootstrap.Dispatched)
+	}
+	mkdirTrace, rmTrace, cpTrace := procesoBootstrap.Dispatched[mkdirIndice], procesoBootstrap.Dispatched[rmIndice], procesoBootstrap.Dispatched[cpIndice]
+	const libraryDirectory = prefijoBootstrap + "lib"
+	const preloadSource = libraryDirectory + "/libtermux-exec-direct-ld-preload.so"
+	const preloadDestination = libraryDirectory + "/libtermux-exec-ld-preload.so"
+	if len(mkdirTrace.Options) != 1 || mkdirTrace.Options[0] != "-p" || mkdirTrace.Path != libraryDirectory ||
+		len(rmTrace.Options) != 1 || rmTrace.Options[0] != "-f" || rmTrace.Path != preloadDestination ||
+		len(cpTrace.Options) != 1 || cpTrace.Options[0] != "-a" || cpTrace.Path != preloadDestination {
+		t.Fatalf("termux-exec Go applet traces: mkdir=%+v rm=%+v cp=%+v", mkdirTrace, rmTrace, cpTrace)
+	}
+	if procesoBootstrap.ExitCode != 0 || !strings.Contains(string(procesoBootstrap.Stdout), "The termux bootstrap second stage completed successfully") {
+		t.Fatalf("Termux second stage did not report success after the Go applets: exit=%d stdout=%q stderr=%q",
 			procesoBootstrap.ExitCode, procesoBootstrap.Stdout, procesoBootstrap.Stderr)
 	}
 	usr := rom.arbol["/data/data/com.termux/files/usr"]
 	staging := rom.arbol["/data/data/com.termux/files/usr-staging"]
-	if usr != nil || staging != nil {
-		t.Fatalf("el instalador no limpió el prefijo tras fallar postinst: usr=%+v staging=%+v",
+	if usr == nil || !usr.directorio || staging != nil {
+		t.Fatalf("Termux prefix after successful second stage: usr=%+v staging=%+v",
 			usr, staging)
 	}
-	t.Logf("Termux ejecutó el script real por shebang con UID %d, pasó id -u y ln -s, leyó la versión dpkg real con dpkg --version | head -n 1 | sed -E, expandió el glob ROM, aplicó chmod u+x a nano.postinst, aceptó cd / como raíz sintética, ejecutó el postinst con Go y resolvió update-alternatives en PATH; el ELF ARM termina en exit %d sin backend, y la ROM eliminó usr/usr-staging, así que Termux no quedó instalado: %q",
-		procesoBootstrap.GuestUID, procesoBootstrap.ExitCode, procesoBootstrap.Stderr)
+	preloadSourceNode, preloadNode := rom.arbol[preloadSource], rom.arbol[preloadDestination]
+	if preloadSourceNode == nil || preloadNode == nil || !preloadSourceNode.binario || !preloadNode.binario ||
+		preloadNode.modo != preloadSourceNode.modo || !bytes.Equal(preloadNode.bytes, preloadSourceNode.bytes) {
+		var sourceMode, destinationMode uint32
+		var sourceBytes, destinationBytes int
+		if preloadSourceNode != nil {
+			sourceMode, sourceBytes = preloadSourceNode.modo, len(preloadSourceNode.bytes)
+		}
+		if preloadNode != nil {
+			destinationMode, destinationBytes = preloadNode.modo, len(preloadNode.bytes)
+		}
+		t.Fatalf("cp -a did not preserve the guest preload DSO: source mode=%#o bytes=%d destination mode=%#o bytes=%d",
+			sourceMode, sourceBytes, destinationMode, destinationBytes)
+	}
+	t.Logf("cp -a conservó el DSO de LD_PRELOAD en la ROM: %s, %d bytes, modo %#o, sha256=%x",
+		preloadDestination, len(preloadNode.bytes), preloadNode.modo, sha256.Sum256(preloadNode.bytes))
+	const editorAlternative = prefijoBootstrap + "etc/alternatives/editor"
+	const editorState = prefijoBootstrap + "var/lib/dpkg/alternatives/editor"
+	if node := rom.arbol[editorLink]; node == nil || node.enlace != editorAlternative {
+		t.Fatalf("editor link = %+v, want %s", node, editorAlternative)
+	}
+	if node := rom.arbol[editorAlternative]; node == nil || node.enlace != prefijoBootstrap+"bin/nano" {
+		t.Fatalf("editor alternative = %+v, want nano", node)
+	}
+	if node := rom.arbol[editorState]; node == nil || node.contenido != "auto\n"+prefijoBootstrap+"bin/nano\n20\n" {
+		t.Fatalf("editor alternative state = %+v", node)
+	}
+	t.Logf("Termux ejecutó id/ln, la pipeline dpkg/head/sed, el glob de postinst, chmod, el postinst real de nano mediante update-alternatives Go y el postinst real de termux-exec mediante mkdir/rm/cp Go; la segunda etapa terminó con exit=%d, stdout=%q stderr=%q; el prefijo y el DSO LD_PRELOAD siguen en la ROM",
+		procesoBootstrap.ExitCode, procesoBootstrap.Stdout, procesoBootstrap.Stderr)
 	t.Logf("Termux ARM64 ejecutó TermuxService.onCreate, onStartCommand y onBind; Activity actual=%s; pantallas=%v; error=%q; avisos=%d; pasos=%d",
 		maquina.claseActividad(), modelo.Ejecucion.Pantallas, modelo.Ejecucion.Error,
 		len(modelo.Ejecucion.Avisos), modelo.Ejecucion.Pasos)

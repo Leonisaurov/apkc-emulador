@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"path"
 	"sort"
+	"strconv"
 	"strings"
 	"syscall"
 
@@ -16,6 +17,10 @@ const (
 	maxVirtualSymlinkTargetBytes = 4096
 	maxVirtualGuestGlobMatches   = 128
 	maxVirtualGuestGlobBytes     = 64 << 10
+	maxVirtualAlternativeGroups  = 128
+	maxVirtualAlternativeBytes   = 64 << 10
+	maxVirtualAlternativeRecord  = 16 << 10
+	maxVirtualCopiedFileBytes    = 32 << 20
 )
 
 // filesystemVirtualDalvik exposes only the active guest ROM to Go-native APIs. It never falls back
@@ -88,6 +93,28 @@ func (f filesystemVirtualDalvik) Glob(pattern string) ([]string, error) {
 	}
 	sort.Strings(matches)
 	return matches, nil
+}
+
+// GetSystemProperty exposes only Android device metadata that the preview itself owns.
+func (f filesystemVirtualDalvik) GetSystemProperty(name string) (string, bool) {
+	if f.maquina == nil {
+		return "", false
+	}
+	switch name {
+	case "ro.build.version.sdk":
+		return strconv.Itoa(sdkDelModelo), true
+	default:
+		return "", false
+	}
+}
+
+// ReadPseudoFile returns only explicit guest pseudo-files. The preview does not model SELinux
+// process labels and never reads the host's /proc/self/attr/current.
+func (f filesystemVirtualDalvik) ReadPseudoFile(ruta string) ([]byte, bool, error) {
+	if f.maquina != nil && ruta == "/proc/self/attr/current" {
+		return []byte{}, true, nil
+	}
+	return nil, false, nil
 }
 
 func (f filesystemVirtualDalvik) ReadFile(ruta string) ([]byte, error) {
@@ -264,4 +291,320 @@ func (f filesystemVirtualDalvik) Symlink(target, linkpath string) error {
 	nodo.modo = 0777
 	rom.modificada = true
 	return nil
+}
+
+// InstallAlternative models the one update-alternatives operation needed by Termux's real
+// nano.postinst. Both links and the small state record live in the active guest ROM; this does not
+// execute the package's update-alternatives ELF.
+func (f filesystemVirtualDalvik) InstallAlternative(name, link, target string, priority int32) error {
+	if f.maquina == nil {
+		return fmt.Errorf("install guest alternative: %w", fs.ErrNotExist)
+	}
+	if name == "" || len(name) > 128 || !nombreAlternativaValido(name) ||
+		link == "" || len(link) > maxVirtualGuestPathBytes || !path.IsAbs(link) || path.Clean(link) != link ||
+		target == "" || len(target) > maxVirtualGuestPathBytes || !path.IsAbs(target) || path.Clean(target) != target {
+		return fmt.Errorf("install guest alternative: %w", fs.ErrInvalid)
+	}
+	maquina := f.maquina
+	rom := maquina.romActiva()
+	if rom == nil {
+		return fmt.Errorf("install guest alternative: %w", fs.ErrNotExist)
+	}
+	base := path.Clean(maquina.baseDatosPrivados())
+	prefix := path.Join(base, "files/usr")
+	if base == "." || base == "/" || link != path.Join(prefix, "bin", name) || path.Base(link) != name {
+		return fmt.Errorf("alternative link must be this package's PREFIX/bin/name: %w", fs.ErrPermission)
+	}
+	if len(target) == 0 || !maquina.esRutaPrivadaPropia(target) ||
+		(target != prefix && !strings.HasPrefix(target, prefix+"/")) {
+		return fmt.Errorf("alternative target must stay inside this package PREFIX: %w", fs.ErrPermission)
+	}
+	targetCanonical, targetNode, err := maquina.nodoRom(target, true)
+	if err != nil {
+		return fmt.Errorf("resolve alternative target %q: %w", target, err)
+	}
+	if targetCanonical != prefix && !strings.HasPrefix(targetCanonical, prefix+"/") {
+		return fmt.Errorf("resolved alternative target escapes this package PREFIX: %w", fs.ErrPermission)
+	}
+	if !maquina.esRutaPrivadaPropia(targetCanonical) || targetNode == nil || targetNode.directorio || targetNode.modo&0100 == 0 {
+		return fmt.Errorf("alternative target is not an executable guest file: %w", fs.ErrPermission)
+	}
+	prefixNode := rom.arbol[rom.canonica(prefix)]
+	if prefixNode == nil || !prefixNode.directorio {
+		return fmt.Errorf("alternative PREFIX is not a guest directory: %w", fs.ErrNotExist)
+	}
+
+	altPath := path.Join(prefix, "etc/alternatives", name)
+	stateDirectory := path.Join(prefix, "var/lib/dpkg/alternatives")
+	statePath := path.Join(stateDirectory, name)
+	if err := validateAlternativeDestination(maquina, rom, path.Join(prefix, "bin"), link); err != nil {
+		return err
+	}
+	if err := validateAlternativeDestination(maquina, rom, path.Dir(altPath), altPath); err != nil {
+		return err
+	}
+	if err := validateAlternativeDestination(maquina, rom, stateDirectory, statePath); err != nil {
+		return err
+	}
+
+	priorityText := strconv.FormatInt(int64(priority), 10)
+	record := "auto\n" + target + "\n" + priorityText + "\n"
+	if len(record) > maxVirtualAlternativeRecord {
+		return fmt.Errorf("alternative state record exceeds limit: %w", fs.ErrInvalid)
+	}
+	groups, stateBytes, err := virtualAlternativeStateUsage(maquina, rom, stateDirectory)
+	if err != nil {
+		return err
+	}
+	if groups >= maxVirtualAlternativeGroups || len(record) > maxVirtualAlternativeBytes-stateBytes {
+		return fmt.Errorf("alternative state limit exceeded: %w", fs.ErrInvalid)
+	}
+
+	missingDirectories, err := planVirtualGuestDirectories(maquina, rom,
+		path.Dir(altPath), stateDirectory)
+	if err != nil {
+		return err
+	}
+	for _, directory := range missingDirectories {
+		rom.pone(directory, true, "")
+	}
+	createAlternativeSymlink := func(linkPath, linkTarget string) {
+		rom.pone(linkPath, false, "")
+		node := rom.arbol[rom.canonica(linkPath)]
+		node.enlace = linkTarget
+		node.modo = 0777
+	}
+	createAlternativeSymlink(altPath, target)
+	createAlternativeSymlink(link, altPath)
+	rom.pone(statePath, false, record)
+	rom.modificada = true
+	return nil
+}
+
+// MkdirAll creates a bounded directory chain under the active app's private ROM.
+func (f filesystemVirtualDalvik) MkdirAll(ruta string) error {
+	if f.maquina == nil {
+		return fmt.Errorf("mkdir guest path: %w", fs.ErrNotExist)
+	}
+	if ruta == "" || len(ruta) > maxVirtualGuestPathBytes || strings.IndexByte(ruta, 0) >= 0 ||
+		!path.IsAbs(ruta) || path.Clean(ruta) != ruta {
+		return fmt.Errorf("mkdir guest path: %w", fs.ErrInvalid)
+	}
+	maquina := f.maquina
+	rom := maquina.romActiva()
+	if rom == nil || !maquina.esRutaPrivadaPropia(ruta) {
+		return fmt.Errorf("mkdir guest path: %w", fs.ErrPermission)
+	}
+	missing, err := planVirtualGuestDirectories(maquina, rom, ruta)
+	if err != nil {
+		return err
+	}
+	for _, directory := range missing {
+		rom.pone(directory, true, "")
+	}
+	if len(missing) != 0 {
+		rom.modificada = true
+	}
+	return nil
+}
+
+// RemoveFile removes one final ROM node without following a final symlink.
+func (f filesystemVirtualDalvik) RemoveFile(ruta string) error {
+	if f.maquina == nil {
+		return fmt.Errorf("remove guest file: %w", fs.ErrNotExist)
+	}
+	if ruta == "" || len(ruta) > maxVirtualGuestPathBytes || strings.IndexByte(ruta, 0) >= 0 ||
+		!path.IsAbs(ruta) || path.Clean(ruta) != ruta {
+		return fmt.Errorf("remove guest file: %w", fs.ErrInvalid)
+	}
+	maquina := f.maquina
+	rom := maquina.romActiva()
+	if rom == nil {
+		return fmt.Errorf("remove guest file: %w", fs.ErrNotExist)
+	}
+	if !maquina.esRutaPrivadaPropia(ruta) {
+		return fmt.Errorf("remove guest file %q: %w", ruta, fs.ErrPermission)
+	}
+	canonical := rom.canonica(ruta)
+	node := rom.arbol[canonical]
+	if node == nil {
+		return fmt.Errorf("remove guest file %q: %w", ruta, fs.ErrNotExist)
+	}
+	if node.directorio {
+		return fmt.Errorf("remove guest file %q: %w", ruta, syscall.EISDIR)
+	}
+	rom.borra(canonical)
+	rom.modificada = true
+	return nil
+}
+
+// CopyFile copies one bounded regular file between paths in the active package ROM.
+func (f filesystemVirtualDalvik) CopyFile(source, destination string) error {
+	if f.maquina == nil {
+		return fmt.Errorf("copy guest file: %w", fs.ErrNotExist)
+	}
+	for _, ruta := range []string{source, destination} {
+		if ruta == "" || len(ruta) > maxVirtualGuestPathBytes || strings.IndexByte(ruta, 0) >= 0 ||
+			!path.IsAbs(ruta) || path.Clean(ruta) != ruta || !f.maquina.esRutaPrivadaPropia(ruta) {
+			return fmt.Errorf("copy guest file path: %w", fs.ErrPermission)
+		}
+	}
+	maquina := f.maquina
+	rom := maquina.romActiva()
+	if rom == nil {
+		return fmt.Errorf("copy guest file: %w", fs.ErrNotExist)
+	}
+	sourceCanonical, sourceNode, err := maquina.nodoRom(source, true)
+	if err != nil {
+		return fmt.Errorf("resolve copy source %q: %w", source, err)
+	}
+	if !maquina.esRutaPrivadaPropia(sourceCanonical) {
+		return fmt.Errorf("copy source escapes package ROM: %w", fs.ErrPermission)
+	}
+	if sourceNode == nil {
+		return fmt.Errorf("copy source %q: %w", source, fs.ErrNotExist)
+	}
+	if original := rom.arbol[rom.canonica(source)]; original != nil && original.enlace != "" {
+		return fmt.Errorf("copy -a symlink sources are not modeled: %w", fs.ErrInvalid)
+	}
+	if sourceNode.directorio {
+		return fmt.Errorf("copy source %q: %w", source, syscall.EISDIR)
+	}
+	var content []byte
+	if sourceNode.binario {
+		if len(sourceNode.bytes) > maxVirtualCopiedFileBytes {
+			return fmt.Errorf("copy source exceeds byte limit: %w", fs.ErrInvalid)
+		}
+		content = append([]byte(nil), sourceNode.bytes...)
+	} else {
+		if len(sourceNode.contenido) > maxVirtualCopiedFileBytes {
+			return fmt.Errorf("copy source exceeds byte limit: %w", fs.ErrInvalid)
+		}
+		content = []byte(sourceNode.contenido)
+	}
+	parentPath := path.Dir(destination)
+	parentCanonical, parent, err := maquina.nodoRom(parentPath, true)
+	if err != nil {
+		return fmt.Errorf("resolve copy destination parent: %w", err)
+	}
+	if !maquina.esRutaPrivadaPropia(parentCanonical) {
+		return fmt.Errorf("copy destination parent escapes package ROM: %w", fs.ErrPermission)
+	}
+	if parent != nil && !parent.directorio {
+		return fmt.Errorf("copy destination parent is not a directory: %w", syscall.ENOTDIR)
+	}
+	if parent == nil && !maquina.existeDirectorioPrivado(parentCanonical) {
+		return fmt.Errorf("copy destination parent: %w", fs.ErrNotExist)
+	}
+	destinationCanonical := path.Join(parentCanonical, path.Base(destination))
+	if len(destinationCanonical) > maxVirtualGuestPathBytes {
+		return fmt.Errorf("copy destination path exceeds limit: %w", fs.ErrInvalid)
+	}
+	if rom.arbol[rom.canonica(destinationCanonical)] != nil || maquina.existeDirectorioPrivado(destinationCanonical) {
+		return fmt.Errorf("copy destination already exists: %w", fs.ErrExist)
+	}
+	rom.pone(destinationCanonical, false, "")
+	destinationNode := rom.arbol[rom.canonica(destinationCanonical)]
+	destinationNode.modo = sourceNode.modo
+	if sourceNode.binario {
+		destinationNode.binario = true
+		destinationNode.bytes = content
+	} else {
+		destinationNode.contenido = string(content)
+	}
+	rom.modificada = true
+	return nil
+}
+
+func nombreAlternativaValido(name string) bool {
+	for _, char := range name {
+		if !(char >= 'a' && char <= 'z' || char >= 'A' && char <= 'Z' || char >= '0' && char <= '9' ||
+			char == '+' || char == '_' || char == '.' || char == '-') {
+			return false
+		}
+	}
+	return true
+}
+
+func validateAlternativeDestination(maquina *maquinaDalvik, rom *romDalvik, parent, destination string) error {
+	if !maquina.esRutaPrivadaPropia(parent) || !maquina.esRutaPrivadaPropia(destination) {
+		return fmt.Errorf("alternative path escapes this package ROM: %w", fs.ErrPermission)
+	}
+	parentCanonical, parentNode, err := maquina.nodoRom(parent, true)
+	if err != nil {
+		return fmt.Errorf("resolve alternative parent %q: %w", parent, err)
+	}
+	if !maquina.esRutaPrivadaPropia(parentCanonical) {
+		return fmt.Errorf("alternative parent escapes this package ROM: %w", fs.ErrPermission)
+	}
+	if parentNode != nil && !parentNode.directorio {
+		return fmt.Errorf("alternative parent %q is not a directory: %w", parent, syscall.ENOTDIR)
+	}
+	canonical := rom.canonica(destination)
+	if rom.arbol[canonical] != nil || maquina.existeDirectorioPrivado(canonical) {
+		return fmt.Errorf("alternative destination %q already exists: %w", destination, fs.ErrExist)
+	}
+	return nil
+}
+
+func virtualAlternativeStateUsage(maquina *maquinaDalvik, rom *romDalvik, directory string) (int, int, error) {
+	if !maquina.esRutaPrivadaPropia(directory) {
+		return 0, 0, fmt.Errorf("alternative state directory escapes package ROM: %w", fs.ErrPermission)
+	}
+	canonical := rom.canonica(directory)
+	node := rom.arbol[canonical]
+	if node != nil && !node.directorio {
+		return 0, 0, fmt.Errorf("alternative state path is not a directory: %w", syscall.ENOTDIR)
+	}
+	if node == nil {
+		return 0, 0, nil
+	}
+	groups, bytesUsed := 0, 0
+	for _, childPath := range node.hijos {
+		child := rom.arbol[childPath]
+		if child == nil || child.directorio {
+			continue
+		}
+		groups++
+		bytesUsed += len(child.contenido) + len(child.bytes)
+		if groups > maxVirtualAlternativeGroups || bytesUsed > maxVirtualAlternativeBytes {
+			return 0, 0, fmt.Errorf("alternative state limit already exceeded: %w", fs.ErrInvalid)
+		}
+	}
+	return groups, bytesUsed, nil
+}
+
+func planVirtualGuestDirectories(maquina *maquinaDalvik, rom *romDalvik, parents ...string) ([]string, error) {
+	base := path.Clean(maquina.baseDatosPrivados())
+	missing := make([]string, 0, 8)
+	seen := make(map[string]bool)
+	for _, parent := range parents {
+		parent = path.Clean(parent)
+		if !maquina.esRutaPrivadaPropia(parent) {
+			return nil, fmt.Errorf("alternative directory escapes package ROM: %w", fs.ErrPermission)
+		}
+		relative := strings.TrimPrefix(strings.TrimPrefix(parent, base), "/")
+		current := base
+		for _, component := range strings.Split(relative, "/") {
+			if component == "" || component == "." || component == ".." {
+				continue
+			}
+			current = path.Join(current, component)
+			node := rom.arbol[rom.canonica(current)]
+			if node != nil {
+				if !node.directorio {
+					return nil, fmt.Errorf("alternative parent %q is not a directory: %w", current, syscall.ENOTDIR)
+				}
+				continue
+			}
+			if maquina.existeDirectorioPrivado(current) {
+				continue
+			}
+			if !seen[current] {
+				missing = append(missing, current)
+				seen[current] = true
+			}
+		}
+	}
+	return missing, nil
 }
