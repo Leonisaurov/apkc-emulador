@@ -3144,6 +3144,104 @@ func TestTermuxRealAPKLoadsItsNativeLibraryThroughDex(t *testing.T) {
 		childPID, masterFD, columns, rows, xPixels, yPixels, waitResult)
 }
 
+func TestPreviewSystemProfileZIPSelectsAndroidAPIAndSurvivesMachineRecreation(t *testing.T) {
+	libcPath := os.Getenv("APKC_ANDROID_BIONIC_LIBC_FIXTURE")
+	if libcPath == "" {
+		t.Skip("set APKC_ANDROID_BIONIC_LIBC_FIXTURE to exercise the real Bionic system profile")
+	}
+	libc, err := os.ReadFile(libcPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	profileManifest, err := json.Marshal(struct {
+		Version   int      `json:"version"`
+		APILevel  int      `json:"apiLevel"`
+		ABI       string   `json:"abi"`
+		Libraries []string `json:"libraries"`
+	}{Version: 1, APILevel: 26, ABI: nativearm64.AndroidABIArm64V8A, Libraries: []string{"libc.so"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var profileArchive bytes.Buffer
+	profileWriter := zip.NewWriter(&profileArchive)
+	for name, data := range map[string][]byte{"profile.json": profileManifest, "lib/libc.so": libc} {
+		file, createErr := profileWriter.Create(name)
+		if createErr != nil {
+			t.Fatal(createErr)
+		}
+		if _, writeErr := file.Write(data); writeErr != nil {
+			t.Fatal(writeErr)
+		}
+	}
+	if err := profileWriter.Close(); err != nil {
+		t.Fatal(err)
+	}
+	profilePath := filepath.Join(t.TempDir(), "android-api26-arm64-v8a.zip")
+	if err := os.WriteFile(profilePath, profileArchive.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	manifest, err := escribeAXML(manifiestoConActividad(".Main"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dex := dexDeFuentes(t, fuenteJava{nombre: "Main.java", contenido: `package com.hola;
+public class Main {
+  public static void main(String[] args) {}
+}`})
+	apk := zipDeEntradas(t, map[string][]byte{"AndroidManifest.xml": manifest, "classes.dex": dex})
+	apkPath := filepath.Join(t.TempDir(), "app.apk")
+	if err := os.WriteFile(apkPath, apk, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	opciones, rutas, err := parsePreview([]string{"--perfil-sistema", profilePath, apkPath})
+	if err != nil || opciones.perfilSistema != profilePath || len(rutas) != 1 || rutas[0] != apkPath {
+		t.Fatalf("parse preview system profile: options=%+v paths=%v error=%v", opciones, rutas, err)
+	}
+	modelo, err := modeloVistaDeAPKConOpciones(apk, opciones)
+	if err != nil {
+		t.Fatalf("run preview with Android system profile archive: %v", err)
+	}
+	if modelo.Configuracion == nil || modelo.Configuracion.NivelAPI == nil || *modelo.Configuracion.NivelAPI != 26 ||
+		modelo.Ejecucion == nil || modelo.Ejecucion.maquina == nil {
+		t.Fatalf("preview model did not carry API 26 and its Dalvik machine: configuration=%+v execution=%+v",
+			modelo.Configuracion, modelo.Ejecucion)
+	}
+	machine := modelo.Ejecucion.maquina
+	if machine.androidSystemProfile == nil || machine.androidSystemProfile.Identity() != "android-api26-arm64-v8a" {
+		t.Fatalf("Dalvik machine profile=%v", machine.androidSystemProfile)
+	}
+	sdk, err := machine.leeEstatico(dexField{owner: "Landroid/os/Build$VERSION;", name: "SDK_INT", typeOf: "I"})
+	if err != nil || sdk != int32(26) {
+		t.Fatalf("Build.VERSION.SDK_INT=%v error=%v; want 26", sdk, err)
+	}
+	release, err := machine.leeEstatico(dexField{owner: "Landroid/os/Build$VERSION;", name: "RELEASE", typeOf: "Ljava/lang/String;"})
+	if err != nil || textoDe(release) != "8.0" {
+		t.Fatalf("Build.VERSION.RELEASE=%v error=%v; want 8.0", release, err)
+	}
+	if property, ok := (filesystemVirtualDalvik{maquina: machine}).GetSystemProperty("ro.build.version.sdk"); !ok || property != "26" {
+		t.Fatalf("ro.build.version.sdk=%q, found=%v; want 26", property, ok)
+	}
+	recreated := nuevaMaquina(machine.prog, machine.tabla)
+	if recreated.androidSystemProfile != machine.androidSystemProfile || recreated.nivelAPIDelSistema() != 26 {
+		t.Fatalf("new activity machine lost system profile: profile=%v api=%d", recreated.androidSystemProfile,
+			recreated.nivelAPIDelSistema())
+	}
+	output, err := ejecutaPreviewValidado(opciones, rutas)
+	if err != nil {
+		t.Fatalf("preview CLI serialization with system profile: %v", err)
+	}
+	var decoded map[string]any
+	if err := json.Unmarshal([]byte(output), &decoded); err != nil {
+		t.Fatal(err)
+	}
+	configuration, ok := decoded["configuracion"].(map[string]any)
+	if !ok || configuration["nivelApi"] != float64(26) {
+		t.Fatalf("serialized preview configuration=%v; want nivelApi 26", decoded["configuracion"])
+	}
+	t.Logf("preview loaded %s from %s; Build.VERSION.SDK_INT=%v and system libc remained outside app ROM",
+		machine.androidSystemProfile.Identity(), profilePath, sdk)
+}
+
 func TestDexLoadLibraryYDespachaMetodoNativoDeAPK(t *testing.T) {
 	path := os.Getenv("APKC_NATIVE_ELF_FIXTURE")
 	if path == "" {

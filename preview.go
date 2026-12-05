@@ -50,6 +50,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/ajinasokan/apkc/nativearm64"
 )
 
 // Medidas de la aproximación, en dp. La pantalla es la de un teléfono corriente de 360x640 dp y el
@@ -506,6 +508,15 @@ func configuracionPreviewBase(pantalla rectVista, locale string) *configuracionP
 	}
 }
 
+func configuracionPreviewDeMaquina(pantalla rectVista, locale string, maquina *maquinaDalvik) *configuracionPreview {
+	configuracion := configuracionPreviewBase(pantalla, locale)
+	if maquina != nil && maquina.androidSystemProfile != nil {
+		nivelAPI := maquina.nivelAPIDelSistema()
+		configuracion.NivelAPI = &nivelAPI
+	}
+	return configuracion
+}
+
 const versionContratoPreview = 2
 
 // MarshalJSON marca todo resultado de preview con la versión del contrato. Los modelos creados
@@ -868,6 +879,7 @@ type contextoVista struct {
 type opcionesPreview struct {
 	layout          string
 	locale          string
+	perfilSistema   string
 	sinEjecutar     bool
 	guion           []eventoUsuario
 	caracteristicas []string
@@ -1493,6 +1505,7 @@ func (l listaDeCaracteristicas) Set(valor string) error {
 func registrarBanderasPreview(set *flag.FlagSet, o *opcionesPreview) {
 	set.StringVar(&o.layout, "layout", "", "nombre del recurso layout que se lee (por defecto main)")
 	set.StringVar(&o.locale, "locale", "", "idioma cuyos valores se leen (p. ej. es o es-MX; por defecto los valores base)")
+	set.StringVar(&o.perfilSistema, "perfil-sistema", "", "paquete ZIP de bibliotecas Android del sistema (API/ABI), separado de la ROM de la app")
 	set.BoolVar(&o.sinEjecutar, "sin-ejecutar", false, "no interpreta classes.dex: solo el modelo del layout")
 	set.Var(guionDeEntrada{tipo: "pulsar", eventos: &o.guion}, "pulsar",
 		"id de la vista (o dialogo/positivo|negativo|neutro, o id/lista:fila) cuyo oyente se ejecuta (repetible, en orden)")
@@ -1570,7 +1583,7 @@ func preview() {
 	set := flag.NewFlagSet("preview", flag.ContinueOnError)
 	set.SetOutput(os.Stderr)
 	set.Usage = func() {
-		fmt.Fprint(os.Stderr, `usage: apkc preview [--layout nombre] [--locale idioma] [--sin-ejecutar] [--pulsar id]… [--recrear]… [--menu]… [--menu-item menu/N]… [--escribir id/texto]… [--marcar id]… [--desmarcar id]… [--avanzar ms]… [--intercambiar clase/metodo(proto)=fichero.dex]… [--rom fichero.json] [--guardar-rom fichero.json] [--permiso android.permission.…]… [--caracteristica android.hardware.…]… app.apk
+		fmt.Fprint(os.Stderr, `usage: apkc preview [--layout nombre] [--locale idioma] [--perfil-sistema perfil.zip] [--sin-ejecutar] [--pulsar id]… [--recrear]… [--menu]… [--menu-item menu/N]… [--escribir id/texto]… [--marcar id]… [--desmarcar id]… [--avanzar ms]… [--intercambiar clase/metodo(proto)=fichero.dex]… [--rom fichero.json] [--guardar-rom fichero.json] [--permiso android.permission.…]… [--caracteristica android.hardware.…]… app.apk
 
 Read one apk and print, as one line of JSON on stdout, the model of its first screen: type, id,
 text, children and an approximate rectangle for every node. --locale idioma reads the values from
@@ -1617,6 +1630,7 @@ process is started and nothing is written, so it runs inside the tab.
 	}
 	layout := set.String("layout", "", "nombre del recurso layout que se lee (por defecto main)")
 	locale := set.String("locale", "", "idioma cuyos valores se leen (p. ej. es o es-MX; por defecto los valores base)")
+	perfilSistema := set.String("perfil-sistema", "", "paquete ZIP de bibliotecas Android del sistema (API/ABI), separado de la ROM de la app")
 	sinEjecutar := set.Bool("sin-ejecutar", false, "no interpreta classes.dex: solo el modelo del layout")
 	// el guion conserva el orden de la línea de comandos: flag llama a Set en ese orden, así que
 	// `--pulsar a --escribir b/hola --recrear --pulsar c` se entrega como se escribió, y la lista de
@@ -1658,7 +1672,7 @@ process is started and nothing is written, so it runs inside the tab.
 	if e := set.Parse(os.Args[2:]); e != nil {
 		err = e
 	} else {
-		o := opcionesPreview{layout: *layout, locale: *locale, sinEjecutar: *sinEjecutar, guion: guion,
+		o := opcionesPreview{layout: *layout, locale: *locale, perfilSistema: *perfilSistema, sinEjecutar: *sinEjecutar, guion: guion,
 			rom: *romFichero, guardarRom: *guardarRom, permisos: permisos, caracteristicas: caracteristicas}
 		salida, err = ejecutaPreviewValidado(o, set.Args())
 	}
@@ -1933,12 +1947,43 @@ func modeloVistaDeAPKConEventos(datos []byte, layout string, ejecutar bool, even
 	return modeloVistaDeAPKConOpciones(datos, o)
 }
 
+func leeArchivoPerfilSistema(ruta string) ([]byte, error) {
+	archivo, err := os.Open(ruta)
+	if err != nil {
+		return nil, fmt.Errorf("--perfil-sistema: %w", err)
+	}
+	datos, readErr := io.ReadAll(io.LimitReader(archivo, int64(nativearm64.MaxAndroidGuestSystemProfileArchiveBytes)+1))
+	closeErr := archivo.Close()
+	if readErr != nil {
+		return nil, fmt.Errorf("--perfil-sistema: %w", readErr)
+	}
+	if closeErr != nil {
+		return nil, fmt.Errorf("--perfil-sistema: %w", closeErr)
+	}
+	if uint64(len(datos)) > nativearm64.MaxAndroidGuestSystemProfileArchiveBytes {
+		return nil, fmt.Errorf("--perfil-sistema supera el límite de %d bytes",
+			nativearm64.MaxAndroidGuestSystemProfileArchiveBytes)
+	}
+	return datos, nil
+}
+
 // modeloVistaDeAPKConOpciones es el cuerpo con la ROM y las banderas de la sesión. Las envoltorios
 // de las fases anteriores siguen llamando a modeloVistaDeAPKConEventos y por eso no cambian de forma.
 func modeloVistaDeAPKConOpciones(datos []byte, o opcionesPreview) (*modeloVista, error) {
 	zr, err := zip.NewReader(bytes.NewReader(datos), int64(len(datos)))
 	if err != nil {
 		return nil, fmt.Errorf("el apk no es un zip: %w", err)
+	}
+	var perfilSistema *nativearm64.AndroidGuestSystemProfile
+	if o.perfilSistema != "" {
+		perfilBytes, readErr := leeArchivoPerfilSistema(o.perfilSistema)
+		if readErr != nil {
+			return nil, readErr
+		}
+		perfilSistema, err = nativearm64.NewAndroidGuestSystemProfileFromArchive(perfilBytes)
+		if err != nil {
+			return nil, fmt.Errorf("--perfil-sistema: %w", err)
+		}
 	}
 	// ServiceLoader recorre las entradas META-INF/services de la APK. En la pestaña no hay os.Args
 	// con la APK, así que se registran aquí las entradas del zip ya abierto, antes de ejecutar el dex;
@@ -1996,6 +2041,10 @@ func modeloVistaDeAPKConOpciones(datos []byte, o opcionesPreview) (*modeloVista,
 	if len(o.caracteristicas) > 0 {
 		modelo.Configuracion.Caracteristicas = append([]string(nil), o.caracteristicas...)
 		sort.Strings(modelo.Configuracion.Caracteristicas)
+	}
+	if perfilSistema != nil {
+		nivelAPI := perfilSistema.APILevel()
+		modelo.Configuracion.NivelAPI = &nivelAPI
 	}
 	nombreActividad := ""
 	if paquete, ok := arbolManifiesto.atributo("", "package"); ok {
@@ -2065,6 +2114,7 @@ func modeloVistaDeAPKConOpciones(datos []byte, o opcionesPreview) (*modeloVista,
 					preparaVistasDelLayout(m, zr, tabla, o.layout, nombreActividad)
 				},
 				declaradas, rom, modelo.Paquete, func(prog *programaDalvik) {
+					prog.androidSystemProfile = perfilSistema
 					prog.serviciosDeclarados = servicios
 					prog.caracteristicasSistema = make(map[string]bool, len(o.caracteristicas))
 					for _, caracteristica := range o.caracteristicas {

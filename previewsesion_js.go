@@ -29,6 +29,7 @@ func previewSesion() {
 	// La ROM del panel viaja en el ARGV de arranque, igual que en el `preview` de una pasada. Sin
 	// registrar la bandera, el FlagSet de la sesión rechazaría el arranque con un flag desconocido.
 	romFlag := set.String("rom", "", "fichero JSON de la ROM del arranque")
+	perfilSistemaFlag := set.String("perfil-sistema", "", "paquete ZIP de bibliotecas Android del sistema")
 	// Los permisos concedidos viajan en el ARGV de arranque, igual que en el `preview` de una
 	// pasada: el hospedador copia la línea clásica aquí y quita solo `--locale`. Sin registrar
 	// la bandera, el FlagSet de la sesión rechazaría el arranque con un flag desconocido.
@@ -52,7 +53,7 @@ func previewSesion() {
 		if err != nil {
 			motivo = err.Error()
 		} else if s, err = nuevaSesionPreviewDelEntornoConOpciones(datos,
-			opcionesPreview{rom: *romFlag, permisos: permisos}); err != nil {
+			opcionesPreview{rom: *romFlag, perfilSistema: *perfilSistemaFlag, permisos: permisos}); err != nil {
 			motivo = err.Error()
 		}
 	}

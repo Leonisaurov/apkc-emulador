@@ -104,7 +104,7 @@ func (f filesystemVirtualDalvik) GetSystemProperty(name string) (string, bool) {
 	}
 	switch name {
 	case "ro.build.version.sdk":
-		return strconv.Itoa(sdkDelModelo), true
+		return strconv.Itoa(f.maquina.nivelAPIDelSistema()), true
 	default:
 		return "", false
 	}

@@ -933,6 +933,8 @@ type programaDalvik struct {
 	dex    *dexFile
 	dexes  []*dexFile
 	clases map[string]*claseDalvik
+	// androidSystemProfile is shared by activities and survives machine recreation for this app run.
+	androidSystemProfile *nativearm64.AndroidGuestSystemProfile
 	// serviciosDeclarados es la lista del manifiesto instalado. Context no puede crear servicios
 	// que el APK no declaró, aunque su clase esté presente en el DEX.
 	serviciosDeclarados map[string]bool
@@ -2465,7 +2467,11 @@ func paqueteDeLaApp(m *maquinaDalvik) string {
 
 func nuevaMaquina(p *programaDalvik, tabla *tablaRecursos) *maquinaDalvik {
 	reloj := int64(0)
-	return &maquinaDalvik{prog: p, tabla: tabla, vistos: map[string]bool{},
+	var perfilSistema *nativearm64.AndroidGuestSystemProfile
+	if p != nil {
+		perfilSistema = p.androidSystemProfile
+	}
+	return &maquinaDalvik{prog: p, tabla: tabla, androidSystemProfile: perfilSistema, vistos: map[string]bool{},
 		avisosClave:           map[claveAviso]bool{},
 		diagnosticosClave:     map[claveDiagnosticoEjecucion]bool{},
 		intentosNativosVistos: map[intentoCargaNativa]bool{},
@@ -2478,6 +2484,52 @@ func nuevaMaquina(p *programaDalvik, tabla *tablaRecursos) *maquinaDalvik {
 		marcasConocidas:   map[uint32]bool{}, gruposRadio: map[uint32][]uint32{},
 		grupoDe: map[uint32]uint32{}, reloj: &reloj, enArranque: true,
 		memoriaTotalBytes: 512 << 20, memoriaDisponibleBytes: 256 << 20, memoriaUmbralBytes: 64 << 20}
+}
+
+func (m *maquinaDalvik) nivelAPIDelSistema() int {
+	if m != nil && m.androidSystemProfile != nil {
+		return m.androidSystemProfile.APILevel()
+	}
+	return sdkDelModelo
+}
+
+func versionAndroidDelNivelAPI(nivelAPI int) string {
+	switch nivelAPI {
+	case 21:
+		return "5.0"
+	case 22:
+		return "5.1"
+	case 23:
+		return "6.0"
+	case 24:
+		return "7.0"
+	case 25:
+		return "7.1"
+	case 26:
+		return "8.0"
+	case 27:
+		return "8.1"
+	case 28:
+		return "9"
+	case 29:
+		return "10"
+	case 30:
+		return "11"
+	case 31:
+		return "12"
+	case 32:
+		return "12.1"
+	case 33:
+		return "13"
+	case 34:
+		return "14"
+	case 35:
+		return "15"
+	case 36:
+		return "16"
+	default:
+		return "unknown"
+	}
 }
 
 // ahora lee el reloj lógico en milisegundos. Sin reloj (una máquina armada a mano en una prueba) el
@@ -8710,11 +8762,11 @@ func (m *maquinaDalvik) leeEstatico(f dexField) (any, error) {
 	if f.owner == "Landroid/os/Build$VERSION;" {
 		switch f.name {
 		case "SDK_INT":
-			return int32(sdkDelModelo), nil
+			return int32(m.nivelAPIDelSistema()), nil
 		case "CODENAME":
 			return cadenaObjeto("REL"), nil
 		case "RELEASE":
-			return cadenaObjeto("15"), nil
+			return cadenaObjeto(versionAndroidDelNivelAPI(m.nivelAPIDelSistema())), nil
 		case "INCREMENTAL":
 			return cadenaObjeto("apkc-virtual"), nil
 		}
@@ -17062,7 +17114,7 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			obj.campos["reflection.field.owner"] == "Landroid/os/Build$VERSION;" &&
 			obj.campos["reflection.field.name"] == "SDK_INT" {
 			return &objetoDalvik{clase: "Ljava/lang/Integer;", campos: map[string]any{
-				"Ljava/lang/Integer;.value": int32(sdkDelModelo),
+				"Ljava/lang/Integer;.value": int32(m.nivelAPIDelSistema()),
 			}}, true, nil
 		}
 		if len(vals) == 1 && obj != nil && es("Ljava/lang/reflect/Field;") &&
