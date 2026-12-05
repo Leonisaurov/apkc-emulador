@@ -1037,6 +1037,14 @@ func TestTermuxBootstrapDSOExportaSuZIPPorJNI(t *testing.T) {
 	if len(contenidoAlternatives) > nativearm64.MaxVirtualShellSourceBytes {
 		t.Fatalf("%s excede el límite de inspección (%d bytes)", alternativesZIPPath, len(contenidoAlternatives))
 	}
+	if output := os.Getenv("APKC_TERMUX_UPDATE_ALTERNATIVES_OUT"); output != "" {
+		if err := os.MkdirAll(filepath.Dir(output), 0o755); err != nil {
+			t.Fatalf("crear directorio para la fixture %s: %v", output, err)
+		}
+		if err := os.WriteFile(output, contenidoAlternatives, 0o700); err != nil {
+			t.Fatalf("exportar %s del ZIP JNI para inspección ELF: %v", alternativesZIPPath, err)
+		}
+	}
 	primerasAlternatives := contenidoAlternatives
 	if len(primerasAlternatives) > 16 {
 		primerasAlternatives = primerasAlternatives[:16]
