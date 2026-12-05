@@ -3402,6 +3402,127 @@ func TestRuntimeExecUsaProcesoVirtualYConservaStreamsYPID(t *testing.T) {
 	}
 }
 
+func TestRuntimeExecEjecutaELFTermuxConLibcInvitadoReal(t *testing.T) {
+	termuxPath := os.Getenv("APKC_TERMUX_UPDATE_ALTERNATIVES_FIXTURE")
+	libcPath := os.Getenv("APKC_ANDROID_BIONIC_LIBC_FIXTURE")
+	if termuxPath == "" || libcPath == "" {
+		t.Skip("set real Termux update-alternatives and Android Bionic libc fixtures to test Runtime.exec ELF linking")
+	}
+	termux, err := os.ReadFile(termuxPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	libc, err := os.ReadFile(libcPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const prefix = "/data/data/com.termux/files/usr"
+	binary := prefix + "/bin/update-alternatives"
+	libcGuestPath := prefix + "/lib/libc.so"
+	m := maquinaDeStubs()
+	m.apkPackage = "com.termux"
+	m.rom = &romDalvik{arbol: make(map[string]*romNodo)}
+	for _, directory := range []string{"/data", "/data/data", "/data/data/com.termux",
+		"/data/data/com.termux/files", prefix, prefix + "/bin", prefix + "/lib", prefix + "/home",
+		prefix + "/etc", prefix + "/etc/alternatives", prefix + "/var", prefix + "/var/lib",
+		prefix + "/var/lib/dpkg", prefix + "/var/lib/dpkg/alternatives", prefix + "/var/log"} {
+		m.rom.pone(directory, true, "")
+	}
+	m.rom.poneBinario(binary, termux)
+	m.rom.arbol[binary].modo = 0o755
+	m.rom.poneBinario(libcGuestPath, libc)
+	nano := prefix + "/bin/nano"
+	m.rom.pone(nano, false, "#!/system/bin/sh\n")
+	m.rom.arbol[nano].modo = 0o755
+
+	command := &arregloDalvik{tipo: "[Ljava/lang/String;", datos: []any{
+		cadenaObjeto(binary), cadenaObjeto("--help"),
+	}}
+	environment := &arregloDalvik{tipo: "[Ljava/lang/String;", datos: []any{
+		cadenaObjeto("HOME=" + prefix + "/home"), cadenaObjeto("PREFIX=" + prefix),
+		cadenaObjeto("PATH=" + prefix + "/bin"),
+	}}
+	workingDirectory := &objetoDalvik{clase: "Ljava/io/File;", campos: map[string]any{"file.ruta": prefix}}
+	value, ok, err := m.intentaStub([]string{"Ljava/lang/Runtime;"}, "exec",
+		"([Ljava/lang/String;[Ljava/lang/String;Ljava/io/File;)Ljava/lang/Process;",
+		[]any{command, environment, workingDirectory}, m.runtimeSintetico())
+	if err != nil || !ok {
+		t.Fatalf("Runtime.exec real guest ELF: ok=%v err=%v", ok, err)
+	}
+	process := esperaObjetoDeStub(t, value, "Ljava/lang/ProcessImpl;")
+	gotExitCode, ok := process.campos["process.exitCode"].(int32)
+	if !ok || gotExitCode != 0 {
+		t.Fatalf("Termux Runtime.exec exit code=%v stdout=%q stderr=%q", process.campos["process.exitCode"],
+			process.campos["process.stdout"], process.campos["process.stderr"])
+	}
+	stdout, _ := process.campos["process.stdout"].([]byte)
+	stderr, _ := process.campos["process.stderr"].([]byte)
+	if !strings.Contains(string(stdout), "Usage: update-alternatives") || len(stderr) != 0 {
+		t.Fatalf("Termux Runtime.exec streams: stdout=%q stderr=%q", stdout, stderr)
+	}
+	if len(m.virtualProcesses) != 1 || m.virtualProcesses[0].Steps < 12_000 || m.virtualProcesses[0].ExitCode != 0 {
+		t.Fatalf("Runtime.exec process evidence=%+v; want one successful process with ARM64 execution steps", m.virtualProcesses)
+	}
+	builder := &objetoDalvik{clase: "Ljava/lang/ProcessBuilder;", campos: map[string]any{
+		"processBuilder.command":   command,
+		"processBuilder.directory": workingDirectory,
+	}}
+	builtValue, ok, err := m.intentaStub([]string{"Ljava/lang/ProcessBuilder;"}, "start",
+		"()Ljava/lang/Process;", nil, builder)
+	if err != nil || !ok {
+		t.Fatalf("ProcessBuilder.start real guest ELF: ok=%v err=%v", ok, err)
+	}
+	built := esperaObjetoDeStub(t, builtValue, "Ljava/lang/ProcessImpl;")
+	builtStdout, _ := built.campos["process.stdout"].([]byte)
+	builtExit, _ := built.campos["process.exitCode"].(int32)
+	if builtExit != 0 || !strings.Contains(string(builtStdout), "Usage: update-alternatives") ||
+		len(m.virtualProcesses) != 2 || m.virtualProcesses[1].Steps < 12_000 {
+		t.Fatalf("ProcessBuilder.start result: exit=%d stdout=%q history=%+v", builtExit, builtStdout, m.virtualProcesses)
+	}
+	installCommand := &arregloDalvik{tipo: "[Ljava/lang/String;", datos: []any{
+		cadenaObjeto(binary), cadenaObjeto("--install"), cadenaObjeto(prefix + "/bin/editor"),
+		cadenaObjeto("editor"), cadenaObjeto(nano), cadenaObjeto("20"),
+	}}
+	installedValue, ok, err := m.intentaStub([]string{"Ljava/lang/Runtime;"}, "exec",
+		"([Ljava/lang/String;[Ljava/lang/String;Ljava/io/File;)Ljava/lang/Process;",
+		[]any{installCommand, environment, workingDirectory}, m.runtimeSintetico())
+	if err != nil || !ok {
+		t.Fatalf("Runtime.exec real Termux --install: ok=%v err=%v", ok, err)
+	}
+	installed := esperaObjetoDeStub(t, installedValue, "Ljava/lang/ProcessImpl;")
+	installExit, _ := installed.campos["process.exitCode"].(int32)
+	installStdout, _ := installed.campos["process.stdout"].([]byte)
+	installStderr, _ := installed.campos["process.stderr"].([]byte)
+	wantInstallOutput := "update-alternatives: using " + nano + " to provide " + prefix + "/bin/editor (editor) in auto mode\n"
+	if installExit != 0 || string(installStdout) != wantInstallOutput || len(installStderr) != 0 {
+		t.Fatalf("Runtime.exec --install result: exit=%d stdout=%q stderr=%q", installExit, installStdout, installStderr)
+	}
+	filesystem := filesystemVirtualDalvik{maquina: m}
+	for guestPath, wantBytes := range map[string]int{
+		prefix + "/var/lib/dpkg/alternatives/editor": 94,
+		prefix + "/var/log/alternatives.log":         290,
+	} {
+		contents, readErr := filesystem.ReadProcessFile(guestPath)
+		if readErr != nil || len(contents) != wantBytes {
+			t.Fatalf("Runtime.exec persisted %q with %d bytes, err=%v; want %d", guestPath, len(contents), readErr, wantBytes)
+		}
+	}
+	wantLinks := map[string]string{
+		prefix + "/etc/alternatives/editor": prefix + "/bin/nano",
+		prefix + "/bin/editor":              prefix + "/etc/alternatives/editor",
+	}
+	for guestPath, target := range wantLinks {
+		if got := m.rom.arbol[guestPath]; got == nil || got.enlace != target {
+			t.Fatalf("Runtime.exec symlink %q = %+v; want target %q", guestPath, got, target)
+		}
+	}
+	if len(m.virtualProcesses) != 3 || m.virtualProcesses[2].ExitCode != 0 || m.virtualProcesses[2].Steps < 100_000 {
+		t.Fatalf("Runtime.exec --install evidence=%+v", m.virtualProcesses)
+	}
+	t.Logf("Java Runtime.exec and ProcessBuilder.start ran real Termux PIE plus Bionic libc: --help %d bytes, --install %d ARM64 instructions and persisted %d guest links",
+		len(stdout), m.virtualProcesses[2].Steps, len(wantLinks))
+}
+
 // TestReflexionKotlinEncuentraAddSuppressed comprueba la ruta que Kotlin ExceptionsKt
 // ejecuta en la inicialización del APK Watch: Class.getMethods localiza addSuppressed y
 // Method.invoke lo aplica al Throwable real.

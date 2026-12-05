@@ -11180,11 +11180,16 @@ func (m *maquinaDalvik) ejecutaProcesoVirtual(request nativearm64.VirtualSubproc
 	if request.Filesystem == nil {
 		request.Filesystem = filesystemVirtualDalvik{maquina: m}
 	}
+	if request.ProcessLinkOptions == nil {
+		options := nativearm64.NewGuestProcessLinkOptions(request.Filesystem, request.WorkingDirectory, request.Executable)
+		request.ProcessLinkOptions = &options
+	}
 	resultado := nativearm64.RunVirtualProcess(request)
 	registro := nativearm64.VirtualSubprocessExecution{
 		Executable: request.Executable, WorkingDirectory: request.WorkingDirectory,
 		Arguments: append([]string(nil), request.Arguments...), GuestUID: request.GuestUID,
-		ExitCode: resultado.ExitCode, Dispatched: append([]nativearm64.VirtualShellCommandTrace(nil), resultado.Dispatched...),
+		ExitCode: resultado.ExitCode, Steps: resultado.Steps,
+		Dispatched: append([]nativearm64.VirtualShellCommandTrace(nil), resultado.Dispatched...),
 	}
 	registro.Stdout = copiaSalidaProceso(resultado.Stdout)
 	registro.Stderr = copiaSalidaProceso(resultado.Stderr)
