@@ -17,6 +17,8 @@ const (
 	maxVirtualSymlinkTargetBytes = 4096
 	maxVirtualGuestGlobMatches   = 128
 	maxVirtualGuestGlobBytes     = 64 << 10
+	maxVirtualProcessDirEntries  = 4096
+	maxVirtualProcessDirBytes    = 1 << 20
 	maxVirtualAlternativeGroups  = 128
 	maxVirtualAlternativeBytes   = 64 << 10
 	maxVirtualAlternativeRecord  = 16 << 10
@@ -281,6 +283,144 @@ func (f filesystemVirtualDalvik) Stat(ruta string) (nativearm64.VirtualPathInfo,
 	}, nil
 }
 
+// Lstat reports metadata for the final ROM node without following its symbolic link.
+func (f filesystemVirtualDalvik) Lstat(ruta string) (nativearm64.VirtualPathInfo, error) {
+	if f.maquina == nil {
+		return nativearm64.VirtualPathInfo{}, fmt.Errorf("lstat guest path: %w", fs.ErrNotExist)
+	}
+	if len(ruta) == 0 || len(ruta) > maxVirtualGuestPathBytes || strings.IndexByte(ruta, 0) >= 0 {
+		return nativearm64.VirtualPathInfo{}, fmt.Errorf("lstat guest path: %w", fs.ErrInvalid)
+	}
+	maquina := f.maquina
+	ruta = path.Clean(ruta)
+	if ruta == "/" {
+		return nativearm64.VirtualPathInfo{IsDir: true, IsExecutable: true, Mode: 0x4000 | 0o555}, nil
+	}
+	if !maquina.esRutaPrivadaPropia(ruta) {
+		return nativearm64.VirtualPathInfo{}, fmt.Errorf("lstat guest path %q: %w", ruta, fs.ErrPermission)
+	}
+	parentPath := path.Dir(ruta)
+	parentCanonical, parent, err := maquina.nodoRom(parentPath, true)
+	if err != nil {
+		return nativearm64.VirtualPathInfo{}, fmt.Errorf("resolve lstat parent %q: %w", parentPath, err)
+	}
+	if !maquina.esRutaPrivadaPropia(parentCanonical) {
+		return nativearm64.VirtualPathInfo{}, fmt.Errorf("lstat guest path %q: %w", ruta, fs.ErrPermission)
+	}
+	parentIsDir := maquina.existeDirectorioPrivado(parentCanonical)
+	if parent != nil {
+		parentIsDir = parent.directorio
+	}
+	if !parentIsDir {
+		if parent == nil {
+			return nativearm64.VirtualPathInfo{}, fmt.Errorf("lstat guest parent %q: %w", parentPath, fs.ErrNotExist)
+		}
+		return nativearm64.VirtualPathInfo{}, fmt.Errorf("lstat guest parent %q: %w", parentPath, syscall.ENOTDIR)
+	}
+	canonica := path.Join(parentCanonical, path.Base(ruta))
+	if !maquina.esRutaPrivadaPropia(canonica) {
+		return nativearm64.VirtualPathInfo{}, fmt.Errorf("lstat guest path %q: %w", ruta, fs.ErrPermission)
+	}
+	rom := maquina.romActiva()
+	if rom == nil {
+		return nativearm64.VirtualPathInfo{}, fmt.Errorf("lstat guest path: %w", fs.ErrNotExist)
+	}
+	nodo := rom.arbol[rom.canonica(canonica)]
+	if nodo == nil {
+		if maquina.existeDirectorioPrivado(canonica) {
+			return nativearm64.VirtualPathInfo{IsDir: true, IsExecutable: true, Mode: 0x4000 | 0o555}, nil
+		}
+		return nativearm64.VirtualPathInfo{}, fmt.Errorf("lstat guest path %q: %w", ruta, fs.ErrNotExist)
+	}
+	size := len(nodo.contenido)
+	mode := uint32(0x8000) | nodo.modo&0o777
+	if nodo.binario {
+		size = len(nodo.bytes)
+	}
+	if nodo.enlace != "" {
+		size = len(nodo.enlace)
+		mode = 0xa000 | nodo.modo&0o777
+	} else if nodo.directorio {
+		size = 0
+		mode = 0x4000 | nodo.modo&0o777
+	}
+	return nativearm64.VirtualPathInfo{
+		IsDir: nodo.directorio, IsExecutable: nodo.modo&0100 != 0,
+		Size: uint64(size), Mode: mode,
+	}, nil
+}
+
+// ReadProcessDir exposes only direct ROM children below the active app's private directory.
+func (f filesystemVirtualDalvik) ReadProcessDir(ruta string) ([]nativearm64.VirtualProcessDirEntry, error) {
+	if f.maquina == nil {
+		return nil, fmt.Errorf("guest filesystem is unavailable: %w", fs.ErrNotExist)
+	}
+	if len(ruta) == 0 || len(ruta) > maxVirtualGuestPathBytes || strings.IndexByte(ruta, 0) >= 0 || !path.IsAbs(ruta) {
+		return nil, fmt.Errorf("read guest directory: %w", fs.ErrInvalid)
+	}
+	maquina := f.maquina
+	ruta = path.Clean(ruta)
+	if !maquina.esRutaPrivadaPropia(ruta) {
+		return nil, fmt.Errorf("read guest directory %q: %w", ruta, fs.ErrPermission)
+	}
+	canonica, nodo, err := maquina.nodoRom(ruta, true)
+	if err != nil {
+		return nil, fmt.Errorf("resolve guest directory %q: %w", ruta, err)
+	}
+	if !maquina.esRutaPrivadaPropia(canonica) {
+		return nil, fmt.Errorf("read guest directory %q: %w", ruta, fs.ErrPermission)
+	}
+	isDirectory := maquina.existeDirectorioPrivado(canonica)
+	if nodo != nil {
+		isDirectory = nodo.directorio
+	}
+	if !isDirectory {
+		if nodo == nil {
+			return nil, fmt.Errorf("read guest directory %q: %w", ruta, fs.ErrNotExist)
+		}
+		return nil, fmt.Errorf("read guest directory %q: %w", ruta, syscall.ENOTDIR)
+	}
+	rom := maquina.romActiva()
+	if rom == nil {
+		return nil, fmt.Errorf("read guest directory: %w", fs.ErrNotExist)
+	}
+	nodo = rom.arbol[rom.canonica(canonica)]
+	if nodo == nil {
+		return nil, nil
+	}
+	entries := make([]nativearm64.VirtualProcessDirEntry, 0, min(len(nodo.hijos), maxVirtualProcessDirEntries))
+	entryBytes := 0
+	for _, child := range nodo.hijos {
+		if !maquina.esRutaPrivadaPropia(child) || path.Dir(child) != canonica {
+			continue
+		}
+		childNode := rom.arbol[rom.canonica(child)]
+		if childNode == nil {
+			continue
+		}
+		name := path.Base(child)
+		if name == "" || name == "." || name == ".." || len(name) > 255 || strings.IndexByte(name, 0) >= 0 {
+			return nil, fmt.Errorf("read guest directory %q: %w", ruta, fs.ErrInvalid)
+		}
+		if len(entries) >= maxVirtualProcessDirEntries || len(name)+24 > maxVirtualProcessDirBytes-entryBytes {
+			return nil, fmt.Errorf("read guest directory %q exceeds bounded listing: %w", ruta, fs.ErrInvalid)
+		}
+		entryBytes += len(name) + 24
+		mode := uint32(0x8000) | childNode.modo&0o777
+		switch {
+		case childNode.enlace != "":
+			mode = 0xa000 | childNode.modo&0o777
+		case childNode.directorio:
+			mode = 0x4000 | childNode.modo&0o777
+		}
+		entries = append(entries, nativearm64.VirtualProcessDirEntry{
+			Name: name, Mode: mode,
+		})
+	}
+	sort.Slice(entries, func(i, j int) bool { return entries[i].Name < entries[j].Name })
+	return entries, nil
+}
+
 // ChmodOwnerExecute adds only S_IXUSR to an existing file in the active app's private ROM. chmod
 // follows the final symlink, but refuses a link whose resolved target leaves the app package.
 func (f filesystemVirtualDalvik) ChmodOwnerExecute(ruta string) error {
@@ -525,6 +665,89 @@ func (f filesystemVirtualDalvik) RemoveFile(ruta string) error {
 	}
 	rom.borra(canonical)
 	rom.modificada = true
+	return nil
+}
+
+// RenameProcessPath atomically moves one final ROM node between existing private directories.
+func (f filesystemVirtualDalvik) RenameProcessPath(origen, destino string) error {
+	if f.maquina == nil {
+		return fmt.Errorf("rename guest path: %w", fs.ErrNotExist)
+	}
+	for _, ruta := range []string{origen, destino} {
+		if ruta == "" || len(ruta) > maxVirtualGuestPathBytes || strings.IndexByte(ruta, 0) >= 0 || !path.IsAbs(ruta) {
+			return fmt.Errorf("rename guest path: %w", fs.ErrInvalid)
+		}
+	}
+	maquina := f.maquina
+	rom := maquina.romActiva()
+	if rom == nil {
+		return fmt.Errorf("rename guest path: %w", fs.ErrNotExist)
+	}
+	origen, destino = path.Clean(origen), path.Clean(destino)
+	if !maquina.esRutaPrivadaPropia(origen) || !maquina.esRutaPrivadaPropia(destino) {
+		return fmt.Errorf("rename guest path outside the active package: %w", fs.ErrPermission)
+	}
+	resolveParent := func(ruta string) (string, error) {
+		parentPath := path.Dir(ruta)
+		parentCanonical, parent, err := maquina.nodoRom(parentPath, true)
+		if err != nil {
+			return "", fmt.Errorf("resolve rename parent %q: %w", parentPath, err)
+		}
+		if !maquina.esRutaPrivadaPropia(parentCanonical) {
+			return "", fmt.Errorf("rename parent outside the active package: %w", fs.ErrPermission)
+		}
+		isDirectory := maquina.existeDirectorioPrivado(parentCanonical)
+		if parent != nil {
+			isDirectory = parent.directorio
+		}
+		if !isDirectory {
+			if parent == nil {
+				return "", fmt.Errorf("rename parent %q: %w", parentPath, fs.ErrNotExist)
+			}
+			return "", fmt.Errorf("rename parent %q: %w", parentPath, syscall.ENOTDIR)
+		}
+		return parentCanonical, nil
+	}
+	origenParent, err := resolveParent(origen)
+	if err != nil {
+		return err
+	}
+	destinoParent, err := resolveParent(destino)
+	if err != nil {
+		return err
+	}
+	origenCanonico := path.Join(origenParent, path.Base(origen))
+	destinoCanonico := path.Join(destinoParent, path.Base(destino))
+	if !maquina.esRutaPrivadaPropia(origenCanonico) || !maquina.esRutaPrivadaPropia(destinoCanonico) {
+		return fmt.Errorf("rename guest path outside the active package: %w", fs.ErrPermission)
+	}
+	if origenCanonico == destinoCanonico {
+		if rom.arbol[rom.canonica(origenCanonico)] != nil {
+			return nil
+		}
+		return fmt.Errorf("rename source %q: %w", origen, fs.ErrNotExist)
+	}
+	nodoOrigen := rom.arbol[rom.canonica(origenCanonico)]
+	if nodoOrigen == nil {
+		return fmt.Errorf("rename source %q: %w", origen, fs.ErrNotExist)
+	}
+	if strings.HasPrefix(destinoCanonico, origenCanonico+"/") {
+		return fmt.Errorf("rename directory into itself: %w", fs.ErrInvalid)
+	}
+	if nodoDestino := rom.arbol[rom.canonica(destinoCanonico)]; nodoDestino != nil {
+		if nodoDestino.directorio && !nodoOrigen.directorio {
+			return fmt.Errorf("rename over directory: %w", syscall.EISDIR)
+		}
+		if !nodoDestino.directorio && nodoOrigen.directorio {
+			return fmt.Errorf("rename over non-directory: %w", syscall.ENOTDIR)
+		}
+		if nodoDestino.directorio && len(nodoDestino.hijos) != 0 {
+			return fmt.Errorf("rename over nonempty directory: %w", syscall.ENOTEMPTY)
+		}
+	}
+	if !rom.renombra(origenCanonico, destinoCanonico) {
+		return fmt.Errorf("rename guest path: %w", fs.ErrInvalid)
+	}
 	return nil
 }
 

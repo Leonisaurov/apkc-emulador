@@ -692,6 +692,22 @@ func TestFilesystemVirtualDalvikWritesProcessFilesOnlyInsidePrivateROM(t *testin
 	m.rom = rom
 	filesystem := filesystemVirtualDalvik{maquina: m}
 
+	linkInfo, linkErr := filesystem.Lstat(files + "/usr/bin/editor-link")
+	if linkErr != nil || linkInfo.Mode&0xf000 != 0xa000 || linkInfo.Size != uint64(len(original)) {
+		t.Fatalf("Lstat(editor-link) = %+v, %v; want symlink metadata without following", linkInfo, linkErr)
+	}
+	linkTargetInfo, linkTargetErr := filesystem.Stat(files + "/usr/bin/editor-link")
+	if linkTargetErr != nil || linkTargetInfo.Mode&0xf000 != 0x8000 || linkTargetInfo.Size != uint64(len("old text")) {
+		t.Fatalf("Stat(editor-link) = %+v, %v; want target file metadata", linkTargetInfo, linkTargetErr)
+	}
+	entries, dirErr := filesystem.ReadProcessDir(files + "/usr/bin")
+	if dirErr != nil || len(entries) != 2 || entries[0].Name != "editor" || entries[1].Name != "editor-link" || entries[1].Mode&0xf000 != 0xa000 {
+		t.Fatalf("ReadProcessDir(usr/bin) = %+v, %v; want sorted file and symlink", entries, dirErr)
+	}
+	if _, err := filesystem.ReadProcessDir("/system"); !errors.Is(err, fs.ErrPermission) {
+		t.Fatalf("ReadProcessDir outside the app package = %v; want permission denied", err)
+	}
+
 	if err := filesystem.WriteProcessFile(files+"/missing/child", []byte("bad"), 0600); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("WriteProcessFile with missing parent = %v, want ENOENT", err)
 	}
@@ -733,6 +749,39 @@ func TestFilesystemVirtualDalvikWritesProcessFilesOnlyInsidePrivateROM(t *testin
 	}
 	if !rom.modificada {
 		t.Fatal("successful guest file writes did not mark the ROM modified")
+	}
+}
+
+func TestFilesystemVirtualDalvikRenamesOnlyPackagePrivateROMPaths(t *testing.T) {
+	const base = "/data/data/com.termux"
+	const private = base + "/files/usr/etc/alternatives"
+	m := maquinaDeStubs()
+	m.apkPackage = "com.termux"
+	rom := &romDalvik{arbol: make(map[string]*romNodo)}
+	for _, directory := range []string{"/data", "/data/data", base, base + "/files", base + "/files/usr", base + "/files/usr/etc", private} {
+		rom.pone(directory, true, "")
+	}
+	rom.pone(private+"/editor", false, "old")
+	rom.pone(private+"/editor.dpkg-tmp", false, "")
+	rom.arbol[private+"/editor.dpkg-tmp"].enlace = base + "/files/usr/bin/nano"
+	rom.pone(base+"/files/usr/bin/nano", false, "nano")
+	m.rom = rom
+	filesystem := filesystemVirtualDalvik{maquina: m}
+	if err := filesystem.RenameProcessPath(private+"/editor.dpkg-tmp", private+"/editor"); err != nil {
+		t.Fatalf("rename temporary alternative over old link: %v", err)
+	}
+	if rom.arbol[private+"/editor.dpkg-tmp"] != nil || rom.arbol[private+"/editor"] == nil || rom.arbol[private+"/editor"].enlace != base+"/files/usr/bin/nano" {
+		t.Fatalf("rename did not atomically replace the alternative: temp=%+v editor=%+v",
+			rom.arbol[private+"/editor.dpkg-tmp"], rom.arbol[private+"/editor"])
+	}
+	if !rom.modificada {
+		t.Fatal("successful guest rename did not mark the ROM modified")
+	}
+	if err := filesystem.RenameProcessPath(private+"/editor", "/system/escape"); !errors.Is(err, fs.ErrPermission) {
+		t.Fatalf("rename outside package = %v; want permission denied", err)
+	}
+	if err := filesystem.RenameProcessPath(private+"/missing", private+"/other"); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("rename missing source = %v; want ENOENT", err)
 	}
 }
 
