@@ -834,7 +834,8 @@ func TestTermuxAPKIniciaYEnlazaSuServicio(t *testing.T) {
 			alternativesTrace, procesoBootstrap.ExitCode, procesoBootstrap.Stdout, procesoBootstrap.Stderr)
 	}
 	if mkdirIndice <= alternativesIndice || rmIndice <= mkdirIndice || cpIndice <= rmIndice {
-		t.Fatalf("termux-exec no completó mkdir, rm y cp Go del prefijo en orden: %+v", procesoBootstrap.Dispatched)
+		t.Fatalf("termux-exec no completó mkdir, rm y cp Go del prefijo en orden: dispatch=%+v stdout=%q stderr=%q",
+			procesoBootstrap.Dispatched, procesoBootstrap.Stdout, procesoBootstrap.Stderr)
 	}
 	mkdirTrace, rmTrace, cpTrace := procesoBootstrap.Dispatched[mkdirIndice], procesoBootstrap.Dispatched[rmIndice], procesoBootstrap.Dispatched[cpIndice]
 	const libraryDirectory = prefijoBootstrap + "lib"

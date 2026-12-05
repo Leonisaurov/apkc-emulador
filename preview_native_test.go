@@ -2899,6 +2899,41 @@ func TestTermuxRealAPKLoadsItsNativeLibraryThroughDex(t *testing.T) {
 	}
 	program.nativeLibrary = cargadorNativoARM64DeAPK(&archive.Reader)
 	machine := nuevaMaquina(program, nil)
+	termuxELFPath := os.Getenv("APKC_TERMUX_UPDATE_ALTERNATIVES_FIXTURE")
+	if termuxELFPath != "" {
+		termuxELF, readErr := os.ReadFile(termuxELFPath)
+		if readErr != nil {
+			t.Fatal(readErr)
+		}
+		machine.apkPackage = "com.termux"
+		machine.rom, err = cargaRom("", nil, "")
+		if err != nil {
+			t.Fatalf("create private Termux guest ROM: %v", err)
+		}
+		const prefix = "/data/data/com.termux/files/usr"
+		for _, directory := range []string{"/data", "/data/data", "/data/data/com.termux",
+			"/data/data/com.termux/files", prefix, prefix + "/bin", prefix + "/lib",
+			prefix + "/etc", prefix + "/etc/alternatives", prefix + "/var", prefix + "/var/lib",
+			prefix + "/var/lib/dpkg", prefix + "/var/lib/dpkg/alternatives", prefix + "/var/log"} {
+			machine.rom.pone(directory, true, "")
+		}
+		const binaryPath = prefix + "/bin/update-alternatives"
+		machine.rom.poneBinario(binaryPath, termuxELF)
+		machine.rom.arbol[binaryPath].modo = 0755
+		const nanoPath = prefix + "/bin/nano"
+		machine.rom.pone(nanoPath, false, "#!/system/bin/sh\n")
+		machine.rom.arbol[nanoPath].modo = 0755
+		if info, statErr := (filesystemVirtualDalvik{maquina: machine}).Stat(binaryPath); statErr != nil || !info.IsExecutable {
+			t.Fatalf("seeded Termux ELF metadata = %+v, error=%v", info, statErr)
+		}
+		if libcPath := os.Getenv("APKC_ANDROID_BIONIC_LIBC_FIXTURE"); libcPath != "" {
+			libc, readErr := os.ReadFile(libcPath)
+			if readErr != nil {
+				t.Fatal(readErr)
+			}
+			machine.rom.poneBinario(prefix+"/lib/libc.so", libc)
+		}
+	}
 	const owner = "Lcom/termux/terminal/JNI;"
 	class := program.clases[owner]
 	if class == nil {
@@ -2906,6 +2941,12 @@ func TestTermuxRealAPKLoadsItsNativeLibraryThroughDex(t *testing.T) {
 	}
 	if err := machine.inicializaClaseConError(class); err != nil {
 		t.Fatalf("Termux JNI.<clinit> System.loadLibrary failed: %v; notices=%v", err, machine.avisos)
+	}
+	if termuxELFPath != "" {
+		if info, statErr := (filesystemVirtualDalvik{maquina: machine}).Stat(
+			"/data/data/com.termux/files/usr/bin/update-alternatives"); statErr != nil || !info.IsExecutable {
+			t.Fatalf("Termux ELF metadata after JNI library load = %+v, error=%v", info, statErr)
+		}
 	}
 	if len(machine.intentosNativos) != 1 || machine.intentosNativos[0].Estado != "cargada" ||
 		program.nativeGuest == nil {
@@ -2926,7 +2967,9 @@ func TestTermuxRealAPKLoadsItsNativeLibraryThroughDex(t *testing.T) {
 	commandArgs := &arregloDalvik{tipo: "[Ljava/lang/String;", datos: []any{
 		guestString("sh"), guestString("-l"),
 	}}
-	commandEnv := &arregloDalvik{tipo: "[Ljava/lang/String;", datos: []any{guestString("PATH=/system/bin")}}
+	commandEnv := &arregloDalvik{tipo: "[Ljava/lang/String;", datos: []any{
+		guestString("PATH=/data/data/com.termux/files/usr/bin:/system/bin"),
+	}}
 	processFD, err := machine.ejecutaCuerpo(owner, createSubprocess,
 		[]any{"/system/bin/sh", "/", commandArgs, commandEnv, processIDs,
 			int32(37), int32(113), int32(8), int32(16)},
@@ -2992,6 +3035,51 @@ func TestTermuxRealAPKLoadsItsNativeLibraryThroughDex(t *testing.T) {
 	if terminal.Output != "$ printf Termux\r\nTermux$ " || !terminal.Running {
 		t.Fatalf("Termux command through preview session produced %+v", terminal)
 	}
+	if termuxELFPath != "" {
+		beforeELF := terminal.Output
+		terminal = enviarPTY([]byte("update-alternatives --help\r"))
+		elfOutput := strings.TrimPrefix(terminal.Output, beforeELF)
+		if !terminal.Running {
+			t.Fatalf("Termux shell exited after ELF command: %+v", terminal)
+		}
+		if os.Getenv("APKC_ANDROID_BIONIC_LIBC_FIXTURE") != "" {
+			if !strings.Contains(elfOutput, "Usage: update-alternatives") ||
+				!strings.Contains(elfOutput, "Options:") || strings.Contains(elfOutput, "guest ELF link failed") {
+				t.Fatalf("real Termux ELF output did not cross the Termux PTY: %q", elfOutput)
+			}
+			t.Logf("real Termux createSubprocess PTY executed update-alternatives --help: %d output bytes", len(elfOutput))
+		} else if !strings.Contains(elfOutput, "guest ELF link failed") || !strings.Contains(elfOutput, "libc.so") {
+			t.Fatalf("Termux PTY did not reach the ELF linker or report its missing Bionic library: %q", elfOutput)
+		} else {
+			t.Logf("real Termux createSubprocess PTY reached the ELF linker and reported the absent guest libc.so: %q", elfOutput)
+		}
+		if libcPath := os.Getenv("APKC_ANDROID_BIONIC_LIBC_FIXTURE"); libcPath != "" {
+			linkPath := "/data/data/com.termux/files/usr/bin/editor"
+			installCommand := "update-alternatives --install " + linkPath + " editor " +
+				"/data/data/com.termux/files/usr/bin/nano 20\r"
+			beforeInstall := terminal.Output
+			terminal = enviarPTY([]byte(installCommand))
+			installOutput := strings.TrimPrefix(terminal.Output, beforeInstall)
+			wantInstall := "update-alternatives: using /data/data/com.termux/files/usr/bin/nano to provide " +
+				linkPath + " (editor) in auto mode\n"
+			if !terminal.Running || !strings.Contains(installOutput, wantInstall) {
+				t.Fatalf("real Termux --install did not return through the PTY: %q", installOutput)
+			}
+			filesystem := filesystemVirtualDalvik{maquina: machine}
+			state, stateErr := filesystem.ReadProcessFile(
+				"/data/data/com.termux/files/usr/var/lib/dpkg/alternatives/editor")
+			log, logErr := filesystem.ReadProcessFile("/data/data/com.termux/files/usr/var/log/alternatives.log")
+			link, linkErr := filesystem.Lstat("/data/data/com.termux/files/usr/etc/alternatives/editor")
+			if stateErr != nil || len(state) == 0 || logErr != nil || len(log) == 0 || linkErr != nil ||
+				machine.rom.arbol["/data/data/com.termux/files/usr/etc/alternatives/editor"].enlace !=
+					"/data/data/com.termux/files/usr/bin/nano" {
+				t.Fatalf("real Termux --install guest state: state=%d/%v log=%d/%v link=%+v/%v",
+					len(state), stateErr, len(log), logErr, link, linkErr)
+			}
+			t.Logf("real Termux createSubprocess PTY completed --install and persisted %d state bytes, %d log bytes and the editor symlink",
+				len(state), len(log))
+		}
+	}
 	serialized, err := json.Marshal(previewSession.res)
 	if err != nil {
 		t.Fatal(err)
@@ -3005,8 +3093,9 @@ func TestTermuxRealAPKLoadsItsNativeLibraryThroughDex(t *testing.T) {
 		t.Fatalf("preview session JSON does not carry its PTY: %s; err=%v", serialized, err)
 	}
 	exitInput := []byte("exit 7\r")
+	beforeExit := terminal.Output
 	terminal = enviarPTY(exitInput)
-	if terminal.Output != "$ printf Termux\r\nTermux$ exit 7\r\n" || terminal.Running {
+	if strings.TrimPrefix(terminal.Output, beforeExit) != "exit 7\r\n" || terminal.Running {
 		t.Fatalf("Termux exit through preview session produced %+v", terminal)
 	}
 	waitFor := class.metodos["waitFor(I)I"]

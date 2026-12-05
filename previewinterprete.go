@@ -4364,6 +4364,9 @@ func (m *maquinaDalvik) ejecutaNativoARM64(clase string, met *metodoDalvik, args
 		}
 		request.Filesystem = filesystemVirtualDalvik{maquina: m}
 		request.GuestUID = uidInvitadoDeAplicacion(m)
+		linkOptions := nativearm64.NewGuestProcessLinkOptions(
+			request.Filesystem, request.WorkingDirectory, request.Executable)
+		request.ProcessLinkOptions = &linkOptions
 		if requestErr := guest.SetNextVirtualSubprocess(request); requestErr != nil {
 			return nil, fmt.Errorf("JNI Termux createSubprocess request: %w", requestErr)
 		}
