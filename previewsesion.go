@@ -325,6 +325,7 @@ func (s *sesionPreview) estabilizaSesion() {
 			m.pausa()
 			nueva := nuevaMaquina(m.prog, m.tabla)
 			nueva.declaradas = m.declaradas
+			nueva.apkPackage = m.apkPackage
 			nueva.registro = m.registro
 			nueva.almacen = m.almacen
 			nueva.reloj = m.reloj

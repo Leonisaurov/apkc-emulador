@@ -5312,6 +5312,12 @@ func ejecutaOnCreateConEventosConRom(dxs []*dexFile, tabla *tablaRecursos, activ
 		prog.nativeLibrary = nativeLibraries[0]
 	}
 	m := nuevaMaquina(prog, tabla)
+	// El paquete forma parte del contexto Android desde que empieza onCreate. `preparar` se llama
+	// después de elegir/inflar el layout y no puede ser la primera fuente: Activity auxiliares sin
+	// layout, como los hilos de inicialización de Termux, ya consultan java.io.File antes de llegar
+	// a ese punto. Sin esto baseDatosPrivados caía al primer descriptor DEX (por ejemplo una
+	// biblioteca shaded) y denegaba archivos del sandbox propio como si fueran almacenamiento común.
+	m.apkPackage = paqueteReal
 	m.cargaRespuestasRed()
 	m.declaradas = declaradas
 	m.rom = rom
@@ -5406,6 +5412,7 @@ func ejecutaOnCreateConEventosConRom(dxs []*dexFile, tabla *tablaRecursos, activ
 				m.pausa()
 				nueva := nuevaMaquina(prog, tabla)
 				nueva.declaradas = m.declaradas
+				nueva.apkPackage = paqueteReal
 				nueva.registro = m.registro
 				nueva.almacen = m.almacen
 				nueva.reloj = m.reloj
@@ -5451,6 +5458,7 @@ func ejecutaOnCreateConEventosConRom(dxs []*dexFile, tabla *tablaRecursos, activ
 		bundle := m.despideParaRecrear()
 		nueva := nuevaMaquina(prog, tabla)
 		nueva.declaradas = m.declaradas
+		nueva.apkPackage = paqueteReal
 		nueva.registro = m.registro
 		nueva.almacen = m.almacen
 		nueva.reloj = m.reloj

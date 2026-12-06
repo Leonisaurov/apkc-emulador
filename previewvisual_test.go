@@ -29,6 +29,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -634,12 +635,19 @@ func TestFidelidadIconosGestor(t *testing.T) {
 	}
 }
 
-// TestHelperTermuxNombraAlPaqueteReal falsifica el bug del panel de consentimiento: con la APK real
-// de Termux, el helper sintetizado ante el `canRead` denegado debe nombrar al paquete del manifiesto
-// (`com.termux`), no al primer paquete ordenado del dex (`afu.org.checkerframework.checker.formatter`),
-// que solo sirve para sembrar `/Android/data`. El oráculo es el JSON público de la ejecución.
-func TestHelperTermuxNombraAlPaqueteReal(t *testing.T) {
-	apk := apkRealDeFidelidad(t, "termux-app_v0.118.3+github-debug_x86_64.apk")
+// TestTermuxPrivateFilesDoNotRaiseStorageHelper verifica que las consultas tempranas a
+// java.io.File sobre el sandbox de la app no se interpreten como acceso a almacenamiento externo.
+// Termux consulta termux.properties durante el arranque; el paquete del manifiesto debe fijarse
+// antes de onCreate, antes incluso de que haya un layout que preparar.
+func TestTermuxPrivateFilesDoNotRaiseStorageHelper(t *testing.T) {
+	ruta := os.Getenv("APKC_TERMUX_APK_FIXTURE")
+	if ruta == "" {
+		t.Skip("set APKC_TERMUX_APK_FIXTURE to the official Termux 0.118.3 APK")
+	}
+	apk, err := os.ReadFile(ruta)
+	if err != nil {
+		t.Fatalf("leer APK real de Termux %s: %v", ruta, err)
+	}
 	modelo, err := modeloVistaDeAPKConOpciones(apk, opcionesPreview{})
 	if err != nil {
 		t.Fatalf("el preview de Termux falló: %v", err)
@@ -647,16 +655,13 @@ func TestHelperTermuxNombraAlPaqueteReal(t *testing.T) {
 	if modelo.Paquete != "com.termux" {
 		t.Fatalf("el manifiesto publicó %q y se esperaba com.termux", modelo.Paquete)
 	}
-	if modelo.Ejecucion == nil || len(modelo.Ejecucion.SolicitudesPermisos) == 0 {
-		t.Fatalf("Termux no registró la petición helper: %+v", modelo.Ejecucion)
+	if modelo.Ejecucion == nil {
+		t.Fatal("Termux no publicó el resultado de onCreate")
 	}
-	p := modelo.Ejecucion.SolicitudesPermisos[0]
-	if p.Paquete != "com.termux" || !p.Helper {
-		t.Errorf("la petición es %+v y se esperaba paquete com.termux y helper:true", p)
-	}
-	if len(p.Permisos) != 1 || p.Permisos[0] != "android.permission.READ_EXTERNAL_STORAGE" ||
-		len(p.Resultados) != 1 || p.Resultados[0] != -1 {
-		t.Errorf("la petición helper perdió el permiso o el resultado: %+v", p)
+	for _, p := range modelo.Ejecucion.SolicitudesPermisos {
+		if p.Helper && slices.Contains(p.Permisos, "android.permission.READ_EXTERNAL_STORAGE") {
+			t.Errorf("un archivo privado de Termux produjo un helper READ externo: %+v", p)
+		}
 	}
 }
 
