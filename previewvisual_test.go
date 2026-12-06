@@ -20,6 +20,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"image"
 	"image/color"
 	"image/jpeg"
@@ -687,7 +688,8 @@ func TestTermuxAPKIniciaYEnlazaSuServicio(t *testing.T) {
 	if err != nil {
 		t.Fatalf("leer APK real de Termux: %v", err)
 	}
-	modelo, err := modeloVistaDeAPKConOpciones(datosAPK, opcionesPreview{})
+	perfilSistema := os.Getenv("APKC_ANDROID_SYSTEM_PROFILE_FIXTURE")
+	modelo, err := modeloVistaDeAPKConOpciones(datosAPK, opcionesPreview{perfilSistema: perfilSistema})
 	if err != nil {
 		t.Fatalf("preview de la APK real de Termux: %v", err)
 	}
@@ -740,6 +742,24 @@ func TestTermuxAPKIniciaYEnlazaSuServicio(t *testing.T) {
 	if conectado != servicio.instancia {
 		t.Fatalf("onServiceConnected dejó mTermuxService=%v; instancia=%v; error=%q avisos=%v",
 			conectado, servicio.instancia, modelo.Ejecucion.Error, modelo.Ejecucion.Avisos)
+	}
+	terminalView := maquina.vistas[0x7f080191]
+	if terminalView == nil {
+		t.Fatal("el inflado real de Termux no registró su TerminalView")
+	}
+	session, ok := terminalView.campos["Lcom/termux/view/TerminalView;.mTermSession"].(*objetoDalvik)
+	if ok && session != nil {
+		fd := session.campos["Lcom/termux/terminal/TerminalSession;.mTerminalFileDescriptor"]
+		pid := session.campos["Lcom/termux/terminal/TerminalSession;.mShellPid"]
+		t.Logf("Termux ARM64 Activity creó TerminalView %dx%d y conservó sesión fd=%v pid=%v; perfil=%t",
+			terminalView.anchoVista, terminalView.altoVista, fd, pid, perfilSistema != "")
+	} else {
+		t.Logf("Termux ARM64 Activity infló TerminalView %dx%d pero no creó TerminalSession en este recorrido; perfil=%t",
+			terminalView.anchoVista, terminalView.altoVista, perfilSistema != "")
+	}
+	for _, execution := range maquina.prog.nativeGuest.VirtualSubprocessExecutions() {
+		t.Logf("Termux proceso invitado: %s exit=%d stderr=%q ELF=%+v", execution.Executable,
+			execution.ExitCode, execution.Stderr, execution.GuestELFAttempts)
 	}
 	for _, aviso := range modelo.Ejecucion.Avisos {
 		if strings.Contains(aviso, "bindService-inerte") {
@@ -808,10 +828,9 @@ func TestTermuxAPKIniciaYEnlazaSuServicio(t *testing.T) {
 		}
 	}
 	if idIndice < 0 || lnIndice <= idIndice || dpkgIndice <= lnIndice ||
-		headIndice <= dpkgIndice || sedIndice <= headIndice || nanoChmodIndice <= sedIndice ||
-		alternativesIndice <= nanoChmodIndice {
-		t.Fatalf("el bootstrap no despachó id -u, ln -s y la pipeline dpkg/head/sed en ese orden: %+v",
-			procesoBootstrap.Dispatched)
+		headIndice <= dpkgIndice || sedIndice <= headIndice || nanoChmodIndice <= sedIndice {
+		t.Fatalf("el bootstrap no despachó id -u, ln -s y la pipeline dpkg/head/sed y postinst en ese orden: dispatch=%+v exit=%d stdout=%q stderr=%q",
+			procesoBootstrap.Dispatched, procesoBootstrap.ExitCode, procesoBootstrap.Stdout, procesoBootstrap.Stderr)
 	}
 	const editorLink = prefijoBootstrap + "bin/editor"
 	chmodTrace := procesoBootstrap.Dispatched[nanoChmodIndice]
@@ -823,28 +842,81 @@ func TestTermuxAPKIniciaYEnlazaSuServicio(t *testing.T) {
 		t.Fatalf("ln -s no tuvo éxito: el script no alcanzó postinst; exit=%d stdout=%q stderr=%q",
 			procesoBootstrap.ExitCode, procesoBootstrap.Stdout, procesoBootstrap.Stderr)
 	}
-	alternativesTrace := procesoBootstrap.Dispatched[alternativesIndice]
+	var alternativesELF *nativearm64.VirtualGuestELFAttempt
+	for indice := range procesoBootstrap.GuestELFAttempts {
+		attempt := &procesoBootstrap.GuestELFAttempts[indice]
+		if attempt.Executable == prefijoBootstrap+"bin/update-alternatives" && attempt.ExitCode == 0 && attempt.Steps > 0 {
+			alternativesELF = attempt
+			break
+		}
+	}
 	if !strings.Contains(string(procesoBootstrap.Stdout), "Running 'nano' package postinst") ||
-		alternativesTrace.Path != editorLink ||
-		strings.Join(alternativesTrace.Arguments, "\n") != strings.Join([]string{
-			"--install", editorLink, "editor",
-			prefijoBootstrap + "bin/nano", "20",
-		}, "\n") {
-		t.Fatalf("el postinst real no completó update-alternatives --install con sus argumentos: trace=%+v exit=%d stdout=%q stderr=%q",
-			alternativesTrace, procesoBootstrap.ExitCode, procesoBootstrap.Stdout, procesoBootstrap.Stderr)
+		(alternativesIndice < 0 && alternativesELF == nil) {
+		t.Fatalf("el postinst real no ejecutó update-alternatives Go ni el ELF ARM64 invitado: go=%d elf=%+v exit=%d stdout=%q stderr=%q",
+			alternativesIndice, alternativesELF, procesoBootstrap.ExitCode, procesoBootstrap.Stdout, procesoBootstrap.Stderr)
 	}
-	if mkdirIndice <= alternativesIndice || rmIndice <= mkdirIndice || cpIndice <= rmIndice {
-		t.Fatalf("termux-exec no completó mkdir, rm y cp Go del prefijo en orden: dispatch=%+v stdout=%q stderr=%q",
-			procesoBootstrap.Dispatched, procesoBootstrap.Stdout, procesoBootstrap.Stderr)
+	if alternativesIndice >= 0 {
+		alternativesTrace := procesoBootstrap.Dispatched[alternativesIndice]
+		if alternativesIndice <= nanoChmodIndice || alternativesTrace.Path != editorLink ||
+			strings.Join(alternativesTrace.Arguments, "\n") != strings.Join([]string{
+				"--install", editorLink, "editor",
+				prefijoBootstrap + "bin/nano", "20",
+			}, "\n") {
+			t.Fatalf("el applet Go de respaldo recibió update-alternatives --install incorrecto: trace=%+v",
+				alternativesTrace)
+		}
+	} else if alternativesELF.ExitCode != 0 || alternativesELF.Steps < 100_000 ||
+		!strings.Contains(string(procesoBootstrap.Stdout), "update-alternatives: using "+prefijoBootstrap+"bin/nano") {
+		t.Fatalf("el ELF ARM64 real de Termux no completó --install: execution=%+v exit=%d stdout=%q stderr=%q",
+			alternativesELF, procesoBootstrap.ExitCode, procesoBootstrap.Stdout, procesoBootstrap.Stderr)
 	}
-	mkdirTrace, rmTrace, cpTrace := procesoBootstrap.Dispatched[mkdirIndice], procesoBootstrap.Dispatched[rmIndice], procesoBootstrap.Dispatched[cpIndice]
+	var mkdirELF, rmELF, cpELF *nativearm64.VirtualGuestELFAttempt
+	elfIndices := map[string]int{}
+	for indice := range procesoBootstrap.GuestELFAttempts {
+		attempt := &procesoBootstrap.GuestELFAttempts[indice]
+		switch attempt.Executable {
+		case prefijoBootstrap + "bin/mkdir":
+			mkdirELF, elfIndices["mkdir"] = attempt, indice
+		case prefijoBootstrap + "bin/rm":
+			rmELF, elfIndices["rm"] = attempt, indice
+		case prefijoBootstrap + "bin/cp":
+			cpELF, elfIndices["cp"] = attempt, indice
+		}
+	}
+	goAppletsOrdered := mkdirIndice >= 0 && rmIndice > mkdirIndice && (cpIndice < 0 || cpIndice > rmIndice)
+	elfToolsOrdered := mkdirELF != nil && rmELF != nil && cpELF != nil &&
+		elfIndices["mkdir"] < elfIndices["rm"] && elfIndices["rm"] < elfIndices["cp"]
+	if !goAppletsOrdered && !elfToolsOrdered ||
+		(alternativesIndice >= 0 && mkdirIndice >= 0 && mkdirIndice <= alternativesIndice) {
+		t.Fatalf("termux-exec no completó mkdir/rm y cp Go o ELF del prefijo: dispatch=%+v ELF=%+v stdout=%q stderr=%q",
+			procesoBootstrap.Dispatched, procesoBootstrap.GuestELFAttempts, procesoBootstrap.Stdout, procesoBootstrap.Stderr)
+	}
 	const libraryDirectory = prefijoBootstrap + "lib"
 	const preloadSource = libraryDirectory + "/libtermux-exec-direct-ld-preload.so"
 	const preloadDestination = libraryDirectory + "/libtermux-exec-ld-preload.so"
-	if len(mkdirTrace.Options) != 1 || mkdirTrace.Options[0] != "-p" || mkdirTrace.Path != libraryDirectory ||
-		len(rmTrace.Options) != 1 || rmTrace.Options[0] != "-f" || rmTrace.Path != preloadDestination ||
-		len(cpTrace.Options) != 1 || cpTrace.Options[0] != "-a" || cpTrace.Path != preloadDestination {
-		t.Fatalf("termux-exec Go applet traces: mkdir=%+v rm=%+v cp=%+v", mkdirTrace, rmTrace, cpTrace)
+	if mkdirIndice >= 0 {
+		mkdirTrace := procesoBootstrap.Dispatched[mkdirIndice]
+		if len(mkdirTrace.Options) != 1 || mkdirTrace.Options[0] != "-p" || mkdirTrace.Path != libraryDirectory {
+			t.Fatalf("termux-exec Go mkdir trace: %+v", mkdirTrace)
+		}
+	} else if mkdirELF.ExitCode != 0 || mkdirELF.Steps < 1000 {
+		t.Fatalf("termux-exec mkdir ELF ARM64 did not complete: %+v", mkdirELF)
+	}
+	if rmIndice >= 0 {
+		rmTrace := procesoBootstrap.Dispatched[rmIndice]
+		if len(rmTrace.Options) != 1 || rmTrace.Options[0] != "-f" || rmTrace.Path != preloadDestination {
+			t.Fatalf("termux-exec Go rm trace: %+v", rmTrace)
+		}
+	} else if rmELF.ExitCode != 0 || rmELF.Steps < 1000 {
+		t.Fatalf("termux-exec rm ELF ARM64 did not complete: %+v", rmELF)
+	}
+	if cpIndice >= 0 {
+		cpTrace := procesoBootstrap.Dispatched[cpIndice]
+		if len(cpTrace.Options) != 1 || cpTrace.Options[0] != "-a" || cpTrace.Path != preloadDestination {
+			t.Fatalf("termux-exec Go cp trace: %+v", cpTrace)
+		}
+	} else if cpELF.ExitCode != 0 || cpELF.Steps < 30_000 {
+		t.Fatalf("termux-exec cp ELF ARM64 did not complete the real copy: %+v", cpELF)
 	}
 	if procesoBootstrap.ExitCode != 0 || !strings.Contains(string(procesoBootstrap.Stdout), "The termux bootstrap second stage completed successfully") {
 		t.Fatalf("Termux second stage did not report success after the Go applets: exit=%d stdout=%q stderr=%q",
@@ -880,11 +952,24 @@ func TestTermuxAPKIniciaYEnlazaSuServicio(t *testing.T) {
 	if node := rom.arbol[editorAlternative]; node == nil || node.enlace != prefijoBootstrap+"bin/nano" {
 		t.Fatalf("editor alternative = %+v, want nano", node)
 	}
-	if node := rom.arbol[editorState]; node == nil || node.contenido != "auto\n"+prefijoBootstrap+"bin/nano\n20\n" {
-		t.Fatalf("editor alternative state = %+v", node)
+	state := rom.arbol[editorState]
+	if alternativesELF != nil {
+		if state == nil || !state.binario || len(state.bytes) != 94 {
+			stateBytes := 0
+			if state != nil {
+				stateBytes = len(state.bytes)
+			}
+			t.Fatalf("Termux ELF alternative state bytes=%d node=%+v; want its 94-byte dpkg state", stateBytes, state)
+		}
+	} else if state == nil || state.contenido != "auto\n"+prefijoBootstrap+"bin/nano\n20\n" {
+		t.Fatalf("Go alternative state = %+v", state)
 	}
-	t.Logf("Termux ejecutó id/ln, la pipeline dpkg/head/sed, el glob de postinst, chmod, el postinst real de nano mediante update-alternatives Go y el postinst real de termux-exec mediante mkdir/rm/cp Go; la segunda etapa terminó con exit=%d, stdout=%q stderr=%q; el prefijo y el DSO LD_PRELOAD siguen en la ROM",
-		procesoBootstrap.ExitCode, procesoBootstrap.Stdout, procesoBootstrap.Stderr)
+	backendAlternatives := "Go"
+	if alternativesELF != nil {
+		backendAlternatives = fmt.Sprintf("ELF ARM64 (%d instrucciones)", alternativesELF.Steps)
+	}
+	t.Logf("Termux completó el bootstrap: id/ln, dpkg/head/sed, postinst nano por %s, postinst termux-exec y cp -a del DSO LD_PRELOAD; proceso exit=%d pasos=%d",
+		backendAlternatives, procesoBootstrap.ExitCode, procesoBootstrap.Steps)
 	t.Logf("Termux ARM64 ejecutó TermuxService.onCreate, onStartCommand y onBind; Activity actual=%s; pantallas=%v; error=%q; avisos=%d; pasos=%d",
 		maquina.claseActividad(), modelo.Ejecucion.Pantallas, modelo.Ejecucion.Error,
 		len(modelo.Ejecucion.Avisos), modelo.Ejecucion.Pasos)
@@ -947,6 +1032,14 @@ func TestTermuxBootstrapDSOExportaSuZIPPorJNI(t *testing.T) {
 	zipBytes, err := vistaBytesDeArregloDalvik(arreglo)
 	if err != nil {
 		t.Fatalf("leer byte[] producido por JNI: %v", err)
+	}
+	if output := os.Getenv("APKC_TERMUX_BOOTSTRAP_ZIP_OUT"); output != "" {
+		if err := os.MkdirAll(filepath.Dir(output), 0o755); err != nil {
+			t.Fatalf("crear directorio para el ZIP bootstrap de Termux: %v", err)
+		}
+		if err := os.WriteFile(output, zipBytes, 0o600); err != nil {
+			t.Fatalf("exportar el ZIP bootstrap producido por JNI: %v", err)
+		}
 	}
 	archivoZip, err := zip.NewReader(bytes.NewReader(zipBytes), int64(len(zipBytes)))
 	if err != nil {

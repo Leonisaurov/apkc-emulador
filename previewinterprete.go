@@ -67,11 +67,13 @@ const (
 	// 237486 pasos con el modelo de animación convergente: 200000 cortaba antes de publicar el
 	// texto. El tope sigue siendo una salvaguarda general de bucle sin salida, no un número de app.
 	pasosMaximos = 256000
-	// Una tarea de Thread que procesa un archivo puede abarcar miles de entradas DEX legítimas.
-	// La APK ARM64 real de Termux superó 1.000.000 de pasos mientras verificaba 3.490 archivos;
-	// los workers conservan un tope finito de 2.000.000, sin relajar callbacks ni métodos normales.
+	// Una tarea de Thread que procesa un archivo y un callback que crea el buffer de un terminal
+	// pueden abarcar cientos de miles de instrucciones DEX legítimas. El tope sigue siendo finito.
 	pasosMaximosWorker = 2000000
-	avisosMaximos      = 24
+	// El primer onSizeChanged de TerminalView inicializa su emulador de terminal en código Java.
+	// La APK ARM64 real de Termux necesita más de 256.000 instrucciones en ese callback.
+	pasosMaximosCambioDeTamano = 2000000
+	avisosMaximos              = 24
 	// La cadena de inicialización de un estado de Compose (una superficie compartida con
 	// transiciones, su ámbito, un Layout y el constructor del estado) mide 49 cuerpos encadenados:
 	// con 48 el intérprete cortaba en el último constructor antes de seguir hacia el contenido.
@@ -4978,6 +4980,9 @@ func (m *maquinaDalvik) campoDeclaradoParaReflexion(owner, name string) (campoRe
 	if owner == "Ljava/lang/ProcessImpl;" && name == "pid" {
 		return campoReflexivoDalvik{referencia: dexField{owner: owner, name: name, typeOf: "I"}}, true
 	}
+	if owner == "Ljava/io/FileDescriptor;" && (name == "descriptor" || name == "fd") {
+		return campoReflexivoDalvik{referencia: dexField{owner: owner, name: name, typeOf: "I"}}, true
+	}
 	return campoReflexivoDalvik{}, false
 }
 
@@ -9083,10 +9088,8 @@ func retornoDeProto(proto string) string {
 	return ""
 }
 
-// intentaMatematica modela `java.lang.Math` y `StrictMath` con la aritmética en coma flotante de Go.
-// Sin estos stubs cada función entregaba el cero de su tipo y un ajuste numérico del dex —por
-// ejemplo la curva de transferencia de un espacio de color— nunca convergía y agotaba el límite de
-// pasos. No nombra ninguna aplicación ni elige valores: solo calcula lo que el dex pide.
+// intentaMatematica modela las funciones puras de `java.lang.Math` y `StrictMath` para cualquier
+// APK. La aritmética estándar no depende de Compose ni del perfil del dispositivo.
 func (m *maquinaDalvik) intentaMatematica(candidatos []string, nombre, proto string, vals []any) (any, bool, error) {
 	esMath := false
 	for _, c := range candidatos {
@@ -9118,12 +9121,6 @@ func (m *maquinaDalvik) intentaMatematica(candidatos []string, nombre, proto str
 			}
 			return javaMathRoundFloat64(valor), true, nil
 		}
-	}
-	// El modelo solo se abre cuando el propio dex trae Compose: sin él las apps que no usan
-	// Compose conservan el cero del stub y su ejecución medida, y con él la curva numérica de los
-	// composables sigue convergiendo. La condición mira el dex, no el nombre de la app.
-	if m.prog == nil || m.prog.clases["Landroidx/compose/runtime/Composer;"] == nil {
-		return nil, false, nil
 	}
 	num := func(i int) float64 {
 		if i >= len(vals) {
@@ -11247,7 +11244,9 @@ func (m *maquinaDalvik) ejecutaProcesoVirtual(request nativearm64.VirtualSubproc
 		Executable: request.Executable, WorkingDirectory: request.WorkingDirectory,
 		Arguments: append([]string(nil), request.Arguments...), GuestUID: request.GuestUID,
 		ExitCode: resultado.ExitCode, Steps: resultado.Steps,
-		Dispatched: append([]nativearm64.VirtualShellCommandTrace(nil), resultado.Dispatched...),
+		GuestELFAttempts: append([]nativearm64.VirtualGuestELFAttempt(nil), resultado.GuestELFAttempts...),
+		GuestSystemLogs:  append([]nativearm64.GuestSystemLogEntry(nil), resultado.GuestSystemLogs...),
+		Dispatched:       append([]nativearm64.VirtualShellCommandTrace(nil), resultado.Dispatched...),
 	}
 	registro.Stdout = copiaSalidaProceso(resultado.Stdout)
 	registro.Stderr = copiaSalidaProceso(resultado.Stderr)
@@ -11519,12 +11518,13 @@ func errorDeExcepcionNoCapturada(hilo, lanzada any) error {
 // para que las llamadas posteriores se atiendan como inertes sin enumerar cada método de la API.
 // No llevan contenido: solo identifican la familia del objeto y permiten no repetir el aviso.
 const (
-	markerInerteNativo        = "emulador.inerteNativo"
-	markerInerteWeb           = "emulador.inerteWeb"
-	markerServicioCargador    = "emulador.serviceLoader"
-	markerServicioIterador    = "emulador.serviceLoader.iterator"
-	markerInerteAudio         = "emulador.inerteAudio"
-	markerInerteAccesibilidad = "emulador.inerteAccesibilidad"
+	markerInerteNativo         = "emulador.inerteNativo"
+	markerInerteWeb            = "emulador.inerteWeb"
+	markerServicioCargador     = "emulador.serviceLoader"
+	markerServicioIterador     = "emulador.serviceLoader.iterator"
+	markerInerteAudio          = "emulador.inerteAudio"
+	markerInerteAccesibilidad  = "emulador.inerteAccesibilidad"
+	markerInerteNotificaciones = "emulador.inerteNotificaciones"
 )
 
 // stubsFrameworkActivos es un interruptor de prueba: a false simula el emulador anterior a estos
@@ -14928,6 +14928,35 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 					"user.manager": true,
 				}}, true, nil
 			}
+			if nombreServicio, ok := cadenaDe(vals[0]); ok && nombreServicio == "notification" {
+				m.avisaAproximacionApi(candidatos, nombre, proto, "notification-manager-memoria",
+					"getSystemService(notification): notificaciones conservadas en memoria, sin UI del sistema")
+				return objetoInerte("Landroid/app/NotificationManager;", markerInerteNotificaciones), true, nil
+			}
+		}
+	case "notify":
+		// Los servicios pueden publicar una notificación durante su inicialización. Mantenerla
+		// asociada al gestor completa la llamada síncrona de la app sin fingir que existe una
+		// bandeja del sistema en la vista previa.
+		if len(vals) == 2 && obj != nil && obj.clase == "Landroid/app/NotificationManager;" &&
+			obj.campos[markerInerteNotificaciones] != nil && proto == "(ILandroid/app/Notification;)V" {
+			id, err := aInt32(vals[0])
+			if err != nil {
+				return nil, true, err
+			}
+			entradas, _ := obj.campos["notification.manager.entries"].(map[int32]any)
+			if entradas == nil {
+				entradas = map[int32]any{}
+				obj.campos["notification.manager.entries"] = entradas
+			}
+			entradas[id] = vals[1]
+			return nil, true, nil
+		}
+	case "cancelAll":
+		if len(vals) == 0 && obj != nil && obj.clase == "Landroid/app/NotificationManager;" &&
+			obj.campos[markerInerteNotificaciones] != nil && proto == "()V" {
+			obj.campos["notification.manager.entries"] = map[int32]any{}
+			return nil, true, nil
 		}
 	case "getMemoryInfo":
 		if len(vals) == 1 && obj != nil && es("Landroid/app/ActivityManager;") &&
@@ -17668,7 +17697,10 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			if v, ok := m.valorDeEstado(obj, textoDe(vals[0])); ok {
 				return cadenaObjeto(textoDe(v)), true, nil
 			}
-			return textoDe(vals[1]), true, nil
+			if vals[1] == nil {
+				return nil, true, nil
+			}
+			return cadenaObjeto(textoDe(vals[1])), true, nil
 		}
 		if len(vals) == 1 && esAlmacenDeEstado(obj) {
 			if v, ok := m.valorDeEstado(obj, textoDe(vals[0])); ok {
@@ -17884,6 +17916,36 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			proto == "(Z)V" && obj.campos["reflection.field.owner"] != nil &&
 			obj.campos["reflection.field.name"] != nil {
 			return nil, true, nil
+		}
+	case "setInt":
+		if len(vals) == 2 && obj != nil && es("Ljava/lang/reflect/Field;") &&
+			proto == "(Ljava/lang/Object;I)V" {
+			owner, _ := obj.campos["reflection.field.owner"].(string)
+			name, _ := obj.campos["reflection.field.name"].(string)
+			if campo, ok := m.campoDeclaradoParaReflexion(owner, name); ok && campo.referencia.typeOf == "I" {
+				receptor, receptorEsObjeto := vals[0].(*objetoDalvik)
+				if !receptorEsObjeto || receptor == nil {
+					return nil, true, nuevaExcepcion("Ljava/lang/NullPointerException;",
+						"Cannot write field %s on null", name)
+				}
+				claseReceptora := receptor.claseConcreta
+				if claseReceptora == "" {
+					claseReceptora = receptor.clase
+				}
+				if claseReceptora != owner && !implementaInterfazDex(m.prog, claseReceptora, owner) {
+					return nil, true, nuevaExcepcion("Ljava/lang/IllegalArgumentException;",
+						"object %s is not an instance of %s", claseCorta(claseReceptora), claseCorta(owner))
+				}
+				valor, err := aInt32(vals[1])
+				if err != nil {
+					return nil, true, err
+				}
+				if receptor.campos == nil {
+					receptor.campos = map[string]any{}
+				}
+				receptor.campos[claveCampo(campo.referencia)] = valor
+				return nil, true, nil
+			}
 		}
 	case "set":
 		if len(vals) == 2 && obj != nil && es("Ljava/lang/reflect/Field;") &&
@@ -18176,6 +18238,18 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			return nil, true, nil
 		}
 	case "dismiss", "cancel", "hide":
+		if nombre == "cancel" && len(vals) == 1 && obj != nil &&
+			obj.clase == "Landroid/app/NotificationManager;" &&
+			obj.campos[markerInerteNotificaciones] != nil && proto == "(I)V" {
+			id, err := aInt32(vals[0])
+			if err != nil {
+				return nil, true, err
+			}
+			if entradas, ok := obj.campos["notification.manager.entries"].(map[int32]any); ok {
+				delete(entradas, id)
+			}
+			return nil, true, nil
+		}
 		// `hide` deja el diálogo vivo en el framework, pero en el modelo no hay diferencia visible
 		// entre ocultarlo y cerrarlo: los dos lo quitan de la capa que se pinta.
 		if len(vals) == 0 && obj != nil && es("Landroid/app/AlertDialog;", "Landroid/app/Dialog;", "Landroid/app/ProgressDialog;") {
@@ -18650,6 +18724,20 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 				"solo se invoca por reflexión Throwable.addSuppressed(Throwable)", "")
 		}
 	case "toString":
+		if len(vals) == 1 && es("Ljava/lang/Integer;") && proto == "(I)Ljava/lang/String;" {
+			n, err := aInt32(vals[0])
+			if err != nil {
+				return nil, true, err
+			}
+			return cadenaObjeto(strconv.FormatInt(int64(n), 10)), true, nil
+		}
+		if len(vals) == 1 && es("Ljava/lang/Long;") && proto == "(J)Ljava/lang/String;" {
+			n, err := aInt64(vals[0])
+			if err != nil {
+				return nil, true, err
+			}
+			return cadenaObjeto(strconv.FormatInt(n, 10)), true, nil
+		}
 		if len(vals) == 0 && obj != nil && es("Ljava/nio/file/Path;") {
 			if nombre, ok := obj.campos["nio.path"].(string); ok {
 				return cadenaObjeto(nombre), true, nil
@@ -19037,6 +19125,45 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 	case "getTextSize":
 		if len(vals) == 0 && obj != nil && es("Landroid/graphics/Paint;") {
 			return float32(obj.paintTamano), true, nil
+		}
+	case "getFontSpacing", "ascent", "descent":
+		// Paint exposes these metrics to text layout and terminal renderers. The preview uses a
+		// stable Android-like ascent/descent ratio; it is sufficient for layout math and avoids a
+		// zero line height, while glyph rasterization remains the renderer's responsibility.
+		if len(vals) == 0 && obj != nil && es("Landroid/graphics/Paint;") && proto == "()F" {
+			tamano := obj.paintTamano
+			switch nombre {
+			case "ascent":
+				return float32(-0.8 * tamano), true, nil
+			case "descent":
+				return float32(0.2 * tamano), true, nil
+			default:
+				return float32(1.2 * tamano), true, nil
+			}
+		}
+	case "measureText":
+		if obj != nil && es("Landroid/graphics/Paint;") &&
+			(proto == "(Ljava/lang/String;)F" && len(vals) == 1 ||
+				(proto == "(Ljava/lang/CharSequence;II)F" || proto == "(Ljava/lang/String;II)F") && len(vals) == 3) {
+			txt := textoDe(vals[0])
+			if len(vals) == 3 {
+				inicio, err := aInt32(vals[1])
+				if err != nil {
+					return nil, true, err
+				}
+				fin, err := aInt32(vals[2])
+				if err != nil {
+					return nil, true, err
+				}
+				unidades := unidadesDeCadena(txt)
+				if inicio < 0 || fin < inicio || fin > int32(len(unidades)) {
+					return nil, true, nuevaExcepcion("Ljava/lang/IndexOutOfBoundsException;",
+						"measureText range [%d,%d) for length %d", inicio, fin, len(unidades))
+				}
+				txt = string(utf16.Decode(unidades[inicio:fin]))
+			}
+			unidades := len(unidadesDeCadena(txt))
+			return float32(float64(unidades) * obj.paintTamano * 0.6), true, nil
 		}
 	case "setStyle", "setAntiAlias", "setStrokeCap", "setStrokeJoin", "setDither", "setFilterBitmap":
 		// propiedades de Paint que no cambian el trazo que el modelo publica: se aceptan sin

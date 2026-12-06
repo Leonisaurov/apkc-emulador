@@ -197,6 +197,41 @@ func (f filesystemVirtualDalvik) WriteProcessFile(ruta string, data []byte, mode
 	return nil
 }
 
+// ChmodProcessFile changes only metadata for a file inside the owning app's private ROM.
+func (f filesystemVirtualDalvik) ChmodProcessFile(ruta string, mode uint32) error {
+	if f.maquina == nil {
+		return fmt.Errorf("guest filesystem is unavailable: %w", fs.ErrNotExist)
+	}
+	if ruta == "" || len(ruta) > maxVirtualGuestPathBytes || strings.IndexByte(ruta, 0) >= 0 || !path.IsAbs(ruta) {
+		return fmt.Errorf("chmod guest file: %w", fs.ErrInvalid)
+	}
+	maquina := f.maquina
+	ruta = path.Clean(ruta)
+	if !maquina.esRutaPrivadaPropia(ruta) {
+		return fmt.Errorf("chmod guest file %q: %w", ruta, fs.ErrPermission)
+	}
+	rom := maquina.romActiva()
+	if rom == nil {
+		return fmt.Errorf("chmod guest file: %w", fs.ErrNotExist)
+	}
+	canonica, nodo, err := maquina.nodoRom(ruta, true)
+	if err != nil {
+		return fmt.Errorf("resolve guest file %q: %w", ruta, err)
+	}
+	if !maquina.esRutaPrivadaPropia(canonica) {
+		return fmt.Errorf("chmod guest file %q: %w", ruta, fs.ErrPermission)
+	}
+	if nodo == nil {
+		return fmt.Errorf("chmod guest file %q: %w", ruta, fs.ErrNotExist)
+	}
+	if nodo.directorio {
+		return fmt.Errorf("chmod guest file %q: %w", ruta, syscall.EISDIR)
+	}
+	nodo.modo = mode & 0o7777
+	rom.modificada = true
+	return nil
+}
+
 func (f filesystemVirtualDalvik) readFile(ruta string, maxBytes int) ([]byte, error) {
 	if f.maquina == nil {
 		return nil, fmt.Errorf("guest filesystem is unavailable: %w", fs.ErrNotExist)
@@ -247,9 +282,17 @@ func (f filesystemVirtualDalvik) Stat(ruta string) (nativearm64.VirtualPathInfo,
 	}
 	maquina := f.maquina
 	ruta = path.Clean(ruta)
+	guestUID := uint32(uidInvitadoDeAplicacion(maquina))
 	// Android root is modeled as an empty directory so guest scripts may `cd /`. This metadata-only
 	// sentinel does not grant reads, globbing, or mutations outside the app-private ROM.
 	if ruta == "/" {
+		return nativearm64.VirtualPathInfo{IsDir: true, IsExecutable: true, Mode: 0x4000 | 0o555}, nil
+	}
+	// Coreutils implements `mkdir -p /data/data/<package>/...` by checking each ancestor before
+	// creating the app-private descendants. Android owns these two ancestors; expose directory
+	// metadata so that walk can continue, while the mutation methods below still reject writes to
+	// either path. Without this, a valid Termux setup is rejected at `/data` before it reaches ROM.
+	if ruta == "/data" || ruta == "/data/data" {
 		return nativearm64.VirtualPathInfo{IsDir: true, IsExecutable: true, Mode: 0x4000 | 0o555}, nil
 	}
 	if !maquina.esRutaPrivadaPropia(ruta) {
@@ -264,7 +307,8 @@ func (f filesystemVirtualDalvik) Stat(ruta string) (nativearm64.VirtualPathInfo,
 	}
 	if nodo == nil {
 		if maquina.existeDirectorioPrivado(canonica) {
-			return nativearm64.VirtualPathInfo{IsDir: true, IsExecutable: true, Mode: 0x4000 | 0o555}, nil
+			return nativearm64.VirtualPathInfo{IsDir: true, IsExecutable: true, Mode: 0x4000 | 0o555,
+				UID: guestUID, GID: guestUID}, nil
 		}
 		return nativearm64.VirtualPathInfo{}, fmt.Errorf("stat guest path %q: %w", ruta, fs.ErrNotExist)
 	}
@@ -279,7 +323,7 @@ func (f filesystemVirtualDalvik) Stat(ruta string) (nativearm64.VirtualPathInfo,
 	}
 	return nativearm64.VirtualPathInfo{
 		IsDir: nodo.directorio, IsExecutable: nodo.modo&0100 != 0,
-		Size: uint64(size), Mode: mode,
+		Size: uint64(size), Mode: mode, UID: guestUID, GID: guestUID,
 	}, nil
 }
 
@@ -293,6 +337,7 @@ func (f filesystemVirtualDalvik) Lstat(ruta string) (nativearm64.VirtualPathInfo
 	}
 	maquina := f.maquina
 	ruta = path.Clean(ruta)
+	guestUID := uint32(uidInvitadoDeAplicacion(maquina))
 	if ruta == "/" {
 		return nativearm64.VirtualPathInfo{IsDir: true, IsExecutable: true, Mode: 0x4000 | 0o555}, nil
 	}
@@ -328,7 +373,8 @@ func (f filesystemVirtualDalvik) Lstat(ruta string) (nativearm64.VirtualPathInfo
 	nodo := rom.arbol[rom.canonica(canonica)]
 	if nodo == nil {
 		if maquina.existeDirectorioPrivado(canonica) {
-			return nativearm64.VirtualPathInfo{IsDir: true, IsExecutable: true, Mode: 0x4000 | 0o555}, nil
+			return nativearm64.VirtualPathInfo{IsDir: true, IsExecutable: true, Mode: 0x4000 | 0o555,
+				UID: guestUID, GID: guestUID}, nil
 		}
 		return nativearm64.VirtualPathInfo{}, fmt.Errorf("lstat guest path %q: %w", ruta, fs.ErrNotExist)
 	}
@@ -346,7 +392,7 @@ func (f filesystemVirtualDalvik) Lstat(ruta string) (nativearm64.VirtualPathInfo
 	}
 	return nativearm64.VirtualPathInfo{
 		IsDir: nodo.directorio, IsExecutable: nodo.modo&0100 != 0,
-		Size: uint64(size), Mode: mode,
+		Size: uint64(size), Mode: mode, UID: guestUID, GID: guestUID,
 	}, nil
 }
 

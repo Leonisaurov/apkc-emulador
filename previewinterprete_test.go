@@ -2391,6 +2391,8 @@ func TestStubsDeEnteroYMatematicasCalculanLosLiterales(t *testing.T) {
 		{"numberOfLeadingZeros", "(I)I", "Ljava/lang/Integer;", []any{int32(-1)}, 0},
 		{"max", "(II)I", "Ljava/lang/Math;", []any{int32(-3), int32(7)}, 7},
 		{"max", "(II)I", "Ljava/lang/Math;", []any{int32(9), int32(2)}, 9},
+		{"min", "(II)I", "Ljava/lang/Math;", []any{int32(12), int32(256)}, 12},
+		{"min", "(II)I", "Ljava/lang/Math;", []any{int32(-3), int32(7)}, -3},
 	}
 	for _, caso := range casos {
 		v, ok, err := m.intentaStub([]string{caso.clase}, caso.nombre, caso.proto, caso.vals, nil)

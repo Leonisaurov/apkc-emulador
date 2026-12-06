@@ -278,7 +278,8 @@ type nodoVista struct {
 	// Recurso es el id del drawable que la vista puso con setImageResource, leído del resources.arsc
 	// del APK y publicado en hexadecimal. El pintor de la pestaña ya consume este campo. No se
 	// escribe a mano: si la tabla no trae la clave, el campo queda vacío.
-	Recurso string `json:"recurso,omitempty"`
+	Recurso    string `json:"recurso,omitempty"`
+	contenedor string // tipo de contenedor derivado de la superclase real del DEX, si es custom ViewGroup
 	// Dibujo es lo que la vista propia dibujó al ejecutar su `onDraw`: las operaciones que el
 	// intérprete pudo medir y, si no se pudo, la frontera con su motivo. Vacío es una vista que no
 	// es propia o cuyo `onDraw` no se pidió.
@@ -2194,6 +2195,11 @@ func modeloVistaDeAPKConOpciones(datos []byte, o opcionesPreview) (*modeloVista,
 	// Los `<include>` se pliegan antes de medir: el modelo y el contador de nodos deben ver la
 	// jerarquía real del APK, no un hueco con el nombre de la etiqueta.
 	raiz = expandeIncludes(raiz, zr, tabla, map[uint32]bool{})
+	var maquina *maquinaDalvik
+	if modelo.Ejecucion != nil {
+		maquina = modelo.Ejecucion.maquina
+	}
+	preparaContenedoresDesdeDex(raiz, maquina)
 	// los drawables que la app puso en código se anotan antes de decodificar: el tamaño del bitmap es
 	// el contenido del ImageView y tiene que estar listo para medir
 	anotaRecursos(raiz, modelo.Ejecucion)
@@ -2203,6 +2209,7 @@ func modeloVistaDeAPKConOpciones(datos []byte, o opcionesPreview) (*modeloVista,
 	// framework. Se aplica al final para que una imagen nativa no quede tapada por la declarada.
 	anotaImagenes(raiz, modelo.Ejecucion)
 	coloca(raiz, 0, 0, dpPantallaAncho, dpPantallaAlto)
+	despachaCambiosDeTamano(raiz, modelo.Ejecucion)
 	anotaTextoDinamico(raiz, modelo.Ejecucion)
 	anotaVisibilidad(raiz, modelo.Ejecucion)
 	anotaOyentes(raiz, modelo.Ejecucion)
@@ -2217,9 +2224,11 @@ func modeloVistaDeAPKConOpciones(datos []byte, o opcionesPreview) (*modeloVista,
 	aplicaColoresDelTema(raiz, coloresTema, true)
 	barraCelEjemplo(raiz, modelo.Paquete+"."+strings.TrimPrefix(modelo.Actividad, "."), etiquetaApp)
 	coloca(raiz, 0, 0, dpPantallaAncho, dpPantallaAlto)
+	despachaCambiosDeTamano(raiz, modelo.Ejecucion)
 	// el rectángulo se calcula con el texto que se va a ver: si la app lo cambió, la medida del
 	// layout declarado ya no es la de la pantalla que el modelo describe
 	coloca(raiz, 0, 0, dpPantallaAncho, dpPantallaAlto)
+	despachaCambiosDeTamano(raiz, modelo.Ejecucion)
 	modelo.Layout = rutaLayout
 	modelo.Raiz = raiz
 	modelo.Nodos = contarNodos(raiz)
@@ -5425,6 +5434,163 @@ func tipoDeContenedor(tipo string) string {
 	return ""
 }
 
+func descriptorDeTipoDeVista(tipo, paquete string) string {
+	if strings.Contains(tipo, ".") {
+		return descriptorDeActividad(paquete, tipo)
+	}
+	switch tipo {
+	case "View", "ViewGroup":
+		return "Landroid/view/" + tipo + ";"
+	case "SurfaceView", "TextureView":
+		return "Landroid/view/" + tipo + ";"
+	default:
+		return "Landroid/widget/" + tipo + ";"
+	}
+}
+
+// claseBaseContenedor sube por el DEX de la app hasta la clase de Android que define el contrato
+// de medición. Un custom ViewGroup conserva su nombre público en el modelo, pero hereda el layout
+// que implementa su clase base real.
+func claseBaseContenedor(tipo, paquete string, m *maquinaDalvik) (contenedor, orientacion string) {
+	actual := descriptorDeTipoDeVista(tipo, paquete)
+	vistos := map[string]bool{}
+	for paso := 0; paso < 32 && actual != "" && !vistos[actual]; paso++ {
+		vistos[actual] = true
+		switch actual {
+		case "Landroid/widget/LinearLayout;":
+			return "lineal", "horizontal"
+		case "Landroid/widget/RadioGroup;", "Landroid/widget/ScrollView;":
+			return "lineal", "vertical"
+		case "Landroid/widget/HorizontalScrollView;":
+			return "lineal", "horizontal"
+		case "Landroid/widget/ListView;", "Landroid/widget/AbsListView;":
+			return "lineal", "vertical"
+		case "Landroid/widget/FrameLayout;":
+			return "frame", ""
+		case "Landroid/widget/RelativeLayout;", "Landroid/view/ViewGroup;":
+			return "apilado", ""
+		}
+		if m == nil || m.prog == nil {
+			break
+		}
+		clase := m.prog.clases[actual]
+		if clase == nil || clase.super == actual {
+			break
+		}
+		actual = clase.super
+	}
+	return tipoDeContenedor(tipo), ""
+}
+
+func orientacionDeVista(obj *objetoDalvik) string {
+	if obj == nil {
+		return ""
+	}
+	switch valor := obj.campos["vista.setOrientation"].(type) {
+	case int32:
+		if valor == 0 {
+			return "horizontal"
+		}
+		if valor == 1 {
+			return "vertical"
+		}
+	case int:
+		if valor == 0 {
+			return "horizontal"
+		}
+		if valor == 1 {
+			return "vertical"
+		}
+	case string:
+		if valor == "horizontal" || valor == "vertical" {
+			return valor
+		}
+	}
+	return ""
+}
+
+// preparaContenedoresDesdeDex conecta el árbol XML con las superclases de la app. También toma
+// setOrientation del objeto ejecutado cuando el nodo tiene id; el atributo XML queda como fallback.
+func preparaContenedoresDesdeDex(raiz *nodoVista, m *maquinaDalvik) {
+	if raiz == nil {
+		return
+	}
+	porID := indiceVistasPorID(m)
+	paquete := ""
+	if m != nil {
+		paquete = m.apkPackage
+	}
+	var recorre func(*nodoVista)
+	recorre = func(n *nodoVista) {
+		if n == nil {
+			return
+		}
+		contenedor, orientacion := claseBaseContenedor(n.Tipo, paquete, m)
+		if contenedor != "" {
+			n.contenedor = contenedor
+		}
+		if n.IDRef != "" {
+			if id, err := strconv.ParseUint(strings.TrimPrefix(strings.ToLower(n.IDRef), "0x"), 16, 32); err == nil {
+				if cambio := orientacionDeVista(porID[uint32(id)]); cambio != "" {
+					orientacion = cambio
+				}
+			}
+		}
+		if n.orientacion == "" {
+			n.orientacion = orientacion
+		}
+		for _, h := range n.Hijos {
+			recorre(h)
+		}
+	}
+	recorre(raiz)
+}
+
+// despachaCambiosDeTamano reproduce la llamada que View hace después de medir y colocar una vista.
+// Varias apps, incluidos los terminales, crean su sesión nativa al recibir su primer rectángulo real.
+func despachaCambiosDeTamano(raiz *nodoVista, ejecucion *resultadoEjecucion) {
+	if raiz == nil || ejecucion == nil || ejecucion.maquina == nil {
+		return
+	}
+	m := ejecucion.maquina
+	porID := indiceVistasPorID(m)
+	var recorre func(*nodoVista)
+	recorre = func(n *nodoVista) {
+		if n == nil {
+			return
+		}
+		if n.IDRef != "" {
+			if id, err := strconv.ParseUint(strings.TrimPrefix(strings.ToLower(n.IDRef), "0x"), 16, 32); err == nil {
+				if vista := porID[uint32(id)]; vista != nil {
+					ancho := int32(math.Round(float64(n.Rect.Ancho) * float64(dpiPantalla) / 160))
+					alto := int32(math.Round(float64(n.Rect.Alto) * float64(dpiPantalla) / 160))
+					anchoAnterior, altoAnterior := vista.anchoVista, vista.altoVista
+					if ancho != anchoAnterior || alto != altoAnterior {
+						vista.anchoVista, vista.altoVista = ancho, alto
+						if metodo := m.buscaMetodo(vista.clase, "onSizeChanged", "(IIII)V"); metodo != nil && metodo.item != nil {
+							baseAnterior, presupuestoAnterior := m.pasosBase, m.presupuestoPasos
+							m.pasosBase = m.pasos
+							m.presupuestoPasos = pasosMaximosCambioDeTamano
+							_, err := m.ejecutaCuerpo(vista.clase, metodo,
+								[]any{vista, ancho, alto, anchoAnterior, altoAnterior},
+								[]string{vista.clase, "I", "I", "I", "I"})
+							m.pasosBase, m.presupuestoPasos = baseAnterior, presupuestoAnterior
+							if err != nil {
+								ejecucion.Avisos = append(ejecucion.Avisos,
+									fmt.Sprintf("View.onSizeChanged(%s): %v", claseCorta(vista.clase), err))
+							}
+						}
+					}
+				}
+			}
+		}
+		for _, h := range n.Hijos {
+			recorre(h)
+		}
+	}
+	recorre(raiz)
+}
+
 // medir calcula el tamaño de un nodo y deja medidos sus hijos, como el `onMeasure` del framework:
 // un contenedor mide a sus hijos con SU espec y después decide cuánto ocupa él.
 func (n *nodoVista) medir(espAncho, espAlto espec) {
@@ -5433,13 +5599,17 @@ func (n *nodoVista) medir(espAncho, espAlto espec) {
 		n.medAncho, n.medAlto = 0, 0
 		return
 	}
-	if tipoDeContenedor(n.Tipo) == "" && len(n.Hijos) == 0 {
+	tipoContenedor := tipoDeContenedor(n.Tipo)
+	if n.contenedor != "" {
+		tipoContenedor = n.contenedor
+	}
+	if tipoContenedor == "" && len(n.Hijos) == 0 {
 		contenidoAncho, contenidoAlto := contenidoHoja(n)
 		n.medAncho = medidaConPiso(n.declAncho, n.minAncho, espAncho, contenidoAncho)
 		n.medAlto = medidaConPiso(n.declAlto, n.minAlto, espAlto, contenidoAlto)
 		return
 	}
-	if tipoDeContenedor(n.Tipo) == "lineal" {
+	if tipoContenedor == "lineal" {
 		n.medirLineal(n.orientacion != "horizontal", espAncho, espAlto)
 		return
 	}
@@ -5618,7 +5788,11 @@ func (n *nodoVista) colocar(x, y int) {
 	if len(n.Hijos) == 0 {
 		return
 	}
-	switch tipoDeContenedor(n.Tipo) {
+	tipoContenedor := tipoDeContenedor(n.Tipo)
+	if n.contenedor != "" {
+		tipoContenedor = n.contenedor
+	}
+	switch tipoContenedor {
 	case "lineal":
 		if n.orientacion == "horizontal" {
 			n.colocarHorizontal()

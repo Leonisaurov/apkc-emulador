@@ -730,6 +730,12 @@ func TestFilesystemVirtualDalvikWritesProcessFilesOnlyInsidePrivateROM(t *testin
 	if got := rom.arbol[original].modo; got != 0750 {
 		t.Fatalf("overwriting changed existing mode to %#o, want 0750", got)
 	}
+	if err := filesystem.ChmodProcessFile(original, 0700); err != nil {
+		t.Fatalf("chmod existing guest file: %v", err)
+	}
+	if got := rom.arbol[original].modo; got != 0700 || string(rom.arbol[original].bytes) != "replacement" {
+		t.Fatalf("chmod existing file mode=%#o bytes=%q", got, rom.arbol[original].bytes)
+	}
 	if err := filesystem.WriteProcessFile(files+"/usr/bin/editor-link", []byte("through link"), 0600); err != nil {
 		t.Fatalf("overwrite through private symlink: %v", err)
 	}
@@ -892,6 +898,17 @@ func TestFilesystemVirtualDalvikModelaRaizSinteticaSoloParaStat(t *testing.T) {
 	info, err := filesystem.Stat("/")
 	if err != nil || !info.IsDir {
 		t.Fatalf("Stat(/) = %+v, err=%v; want synthetic empty directory", info, err)
+	}
+	for _, path := range []string{"/data", "/data/data", "/data/data/com.termux"} {
+		info, err := filesystem.Stat(path)
+		if err != nil || !info.IsDir {
+			t.Errorf("Stat(%q) = %+v, err=%v; want Android/app directory metadata", path, info, err)
+		}
+	}
+	for _, path := range []string{"/data", "/data/data"} {
+		if err := filesystem.MkdirAll(path); !errors.Is(err, fs.ErrPermission) {
+			t.Errorf("MkdirAll(%q) = %v, want permission denied", path, err)
+		}
 	}
 	if _, err := filesystem.Stat("/system/passwd"); !errors.Is(err, fs.ErrPermission) {
 		t.Fatalf("Stat(/system/passwd) = %v, want permission denied", err)
@@ -3288,6 +3305,36 @@ func TestReflectionReadsAndWritesFieldsDeclaredInDex(t *testing.T) {
 	}
 }
 
+func TestReflectionWrapsVirtualFileDescriptorForTermux(t *testing.T) {
+	m := maquinaDeStubs()
+	class := &objetoDalvik{clase: "Ljava/lang/Class;", campos: map[string]any{
+		"Ljava/lang/Class;.$tipo": "Ljava/io/FileDescriptor;",
+	}}
+	fieldValue, ok, err := m.intentaStub([]string{"Ljava/lang/Class;"}, "getDeclaredField",
+		"(Ljava/lang/String;)Ljava/lang/reflect/Field;", []any{cadenaObjeto("descriptor")}, class)
+	if err != nil || !ok {
+		t.Fatalf("FileDescriptor.getDeclaredField(descriptor): ok=%v err=%v", ok, err)
+	}
+	field := esperaObjetoDeStub(t, fieldValue, "Ljava/lang/reflect/Field;")
+	if field.campos["reflection.field.type"] != "I" || field.campos["reflection.field.static"] != false {
+		t.Fatalf("FileDescriptor.descriptor reflection metadata=%v", field.campos)
+	}
+	if _, ok, err := m.intentaStub([]string{"Ljava/lang/reflect/Field;"}, "setAccessible", "(Z)V",
+		[]any{int32(1)}, field); err != nil || !ok {
+		t.Fatalf("FileDescriptor.descriptor.setAccessible: ok=%v err=%v", ok, err)
+	}
+	fileDescriptor := &objetoDalvik{clase: "Ljava/io/FileDescriptor;", campos: map[string]any{}}
+	if _, ok, err := m.intentaStub([]string{"Ljava/lang/reflect/Field;"}, "setInt",
+		"(Ljava/lang/Object;I)V", []any{fileDescriptor, int32(64)}, field); err != nil || !ok {
+		t.Fatalf("FileDescriptor.descriptor.setInt: ok=%v err=%v", ok, err)
+	}
+	value, ok, err := m.intentaStub([]string{"Ljava/lang/reflect/Field;"}, "getInt",
+		"(Ljava/lang/Object;)I", []any{fileDescriptor}, field)
+	if err != nil || !ok || value != int32(64) {
+		t.Fatalf("FileDescriptor.descriptor.getInt=%v ok=%v err=%v; want 64", value, ok, err)
+	}
+}
+
 func TestReflectionApplicationInfoSeInfoVirtual(t *testing.T) {
 	m := nuevaMaquina(&programaDalvik{clases: map[string]*claseDalvik{}}, nil)
 	clase := &objetoDalvik{clase: "Ljava/lang/Class;", campos: map[string]any{
@@ -3498,14 +3545,17 @@ func TestRuntimeExecEjecutaELFTermuxConLibcInvitadoReal(t *testing.T) {
 		t.Fatalf("Runtime.exec --install result: exit=%d stdout=%q stderr=%q", installExit, installStdout, installStderr)
 	}
 	filesystem := filesystemVirtualDalvik{maquina: m}
-	for guestPath, wantBytes := range map[string]int{
-		prefix + "/var/lib/dpkg/alternatives/editor": 94,
-		prefix + "/var/log/alternatives.log":         290,
-	} {
-		contents, readErr := filesystem.ReadProcessFile(guestPath)
-		if readErr != nil || len(contents) != wantBytes {
-			t.Fatalf("Runtime.exec persisted %q with %d bytes, err=%v; want %d", guestPath, len(contents), readErr, wantBytes)
-		}
+	contents, readErr := filesystem.ReadProcessFile(prefix + "/var/lib/dpkg/alternatives/editor")
+	if readErr != nil || len(contents) != 94 {
+		t.Fatalf("Runtime.exec persisted alternatives state with %d bytes, err=%v; want 94", len(contents), readErr)
+	}
+	logContents, readErr := filesystem.ReadProcessFile(prefix + "/var/log/alternatives.log")
+	wantLog := "update-alternatives 2023-11-14 22:13:20: run with --install " +
+		prefix + "/bin/editor editor " + nano + " 20\n" +
+		"update-alternatives 2023-11-14 22:13:20: link group editor updated to point to " + nano + "\n"
+	if readErr != nil || string(logContents) != wantLog {
+		t.Fatalf("Runtime.exec persisted alternatives log %q, err=%v; want deterministic guest-clock entries %q",
+			logContents, readErr, wantLog)
 	}
 	wantLinks := map[string]string{
 		prefix + "/etc/alternatives/editor": prefix + "/bin/nano",
@@ -6719,6 +6769,77 @@ func TestAccesibilidadServicioNoNulo(t *testing.T) {
 	if avisos := strings.Join(m.avisos, "\n"); !strings.Contains(avisos,
 		"sin servicios de accesibilidad reales (aproximación)") {
 		t.Errorf("getSystemService no avisó de la aproximación: %s", avisos)
+	}
+}
+
+func TestNotificationManagerServiceaTermuxEnMemoria(t *testing.T) {
+	m := maquinaDeStubs()
+	actividad := objDe("Landroid/content/Context;")
+	valor, ok, err := m.intentaStub([]string{actividad.clase}, "getSystemService",
+		"(Ljava/lang/String;)Ljava/lang/Object;", []any{cadenaObjeto("notification")}, actividad)
+	if err != nil || !ok {
+		t.Fatalf("getSystemService(notification): valor=%v ok=%v err=%v", valor, ok, err)
+	}
+	manager, ok := valor.(*objetoDalvik)
+	if !ok || manager == nil || manager.clase != "Landroid/app/NotificationManager;" {
+		t.Fatalf("notification service devolvió %T(%v)", valor, valor)
+	}
+	notificacion := objDe("Landroid/app/Notification;")
+	if _, atendido, err := m.intentaStub([]string{manager.clase}, "notify",
+		"(ILandroid/app/Notification;)V", []any{int32(1337), notificacion}, manager); err != nil || !atendido {
+		t.Fatalf("NotificationManager.notify: atendido=%v err=%v", atendido, err)
+	}
+	entradas, ok := manager.campos["notification.manager.entries"].(map[int32]any)
+	if !ok || entradas[1337] != notificacion {
+		t.Fatalf("notify no guardó el objeto publicado: %#v", manager.campos)
+	}
+	if _, atendido, err := m.intentaStub([]string{manager.clase}, "cancel", "(I)V", []any{int32(1337)}, manager); err != nil || !atendido {
+		t.Fatalf("NotificationManager.cancel: atendido=%v err=%v", atendido, err)
+	}
+	if len(entradas) != 0 {
+		t.Fatalf("cancel dejó notificaciones activas: %#v", entradas)
+	}
+	if avisos := strings.Join(m.avisos, "\n"); !strings.Contains(avisos, "sin UI del sistema") {
+		t.Errorf("se ocultó el alcance del servicio: %s", avisos)
+	}
+}
+
+func TestPaintMetricasDeFuenteNoDanCero(t *testing.T) {
+	m := maquinaDeStubs()
+	paint := objDe("Landroid/graphics/Paint;")
+	if _, atendido, err := m.intentaStub([]string{paint.clase}, "setTextSize", "(F)V", []any{float32(20)}, paint); err != nil || !atendido {
+		t.Fatalf("Paint.setTextSize: atendido=%v err=%v", atendido, err)
+	}
+	for _, caso := range []struct {
+		nombre string
+		proto  string
+		args   []any
+	}{
+		{"getFontSpacing", "()F", nil},
+		{"ascent", "()F", nil},
+		{"descent", "()F", nil},
+		{"measureText(String)", "(Ljava/lang/String;)F", []any{"X"}},
+		{"measureText(CharSequence)", "(Ljava/lang/CharSequence;II)F", []any{cadenaObjeto("termux"), int32(1), int32(4)}},
+	} {
+		nombre := caso.nombre
+		if nombre == "measureText(String)" || nombre == "measureText(CharSequence)" {
+			nombre = "measureText"
+		}
+		valor, atendido, err := m.intentaStub([]string{paint.clase}, nombre, caso.proto, caso.args, paint)
+		if err != nil || !atendido {
+			t.Fatalf("Paint.%s: valor=%v atendido=%v err=%v", caso.nombre, valor, atendido, err)
+		}
+		metric, ok := valor.(float32)
+		if !ok {
+			t.Fatalf("Paint.%s devolvió %T(%v), esperaba float32", caso.nombre, valor, valor)
+		}
+		if caso.nombre == "ascent" {
+			if metric >= 0 {
+				t.Errorf("Paint.ascent = %v, se esperaba negativo", metric)
+			}
+		} else if metric <= 0 {
+			t.Errorf("Paint.%s = %v, se esperaba positivo", caso.nombre, metric)
+		}
 	}
 }
 
