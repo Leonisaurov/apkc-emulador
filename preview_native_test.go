@@ -3029,10 +3029,25 @@ func TestTermuxRealAPKLoadsItsNativeLibraryThroughDex(t *testing.T) {
 		!previewSession.res.Terminales[0].Connected {
 		t.Fatalf("preview session did not publish the live Termux PTY: %+v", previewSession.res.Terminales)
 	}
+	resizeArg := []string{"--pty-redimensionar", fmt.Sprintf("%d:%d:31:97:776:496", masterFD, childPID)}
+	_, resizeEvents, resizeParseErr := extraeOrdenesPTY(resizeArg)
+	if resizeParseErr != nil || len(resizeEvents) != 1 || resizeEvents[0].Tipo != ordenRedimensionarPTYTipo {
+		t.Fatalf("parse Termux PTY resize: events=%+v err=%v", resizeEvents, resizeParseErr)
+	}
+	if err := previewSession.aplicaEvento(resizeEvents[0]); err != nil {
+		t.Fatalf("apply Termux PTY resize: %v", err)
+	}
+	previewSession.actualizaTerminales()
+	rows, columns, xPixels, yPixels, ok = program.nativeGuest.VirtualPTYWindowSize(masterFD)
+	if !ok || rows != 31 || columns != 97 || xPixels != 776 || yPixels != 496 ||
+		previewSession.res.Terminales[0].Rows != 31 || previewSession.res.Terminales[0].Columns != 97 {
+		t.Fatalf("preview resize did not update Termux winsize: guest=(%d,%d,%d,%d) terminal=%+v",
+			rows, columns, xPixels, yPixels, previewSession.res.Terminales[0])
+	}
 	enviarPTY := func(input []byte) terminalVista {
 		t.Helper()
 		argv := []string{"--pty-escribir", fmt.Sprintf("%d:%d:%s", masterFD, childPID, base64.StdEncoding.EncodeToString(input))}
-		_, events, parseErr := extraeOrdenesEscribirPTY(argv)
+		_, events, parseErr := extraeOrdenesPTY(argv)
 		if parseErr != nil || len(events) != 1 {
 			t.Fatalf("parse Termux PTY input: events=%+v err=%v", events, parseErr)
 		}

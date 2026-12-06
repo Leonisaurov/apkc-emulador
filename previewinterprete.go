@@ -132,7 +132,8 @@ const claveConcederTrasPeticion = "APKC_CONCEDER_TRAS_PETICION"
 // de comandos, dentro de la misma ejecución, así que cada una ve el estado que dejó la anterior.
 type eventoUsuario struct {
 	// Tipo es el flag que la pidió: "pulsar", "escribir", "marcar", "desmarcar", "recrear",
-	// "avanzar", "menu", "menu-item", "intercambiar" o "conceder-tras-peticion".
+	// "avanzar", "menu", "menu-item", "intercambiar", "pty-escribir", "pty-redimensionar"
+	// o "conceder-tras-peticion".
 	Tipo string
 	// Dato lleva el id de la vista, el texto pegado tras el primer «/» de «escribir», los
 	// milisegundos de «avanzar» o la forma escrita del intercambio; en «recrear» va vacío.
@@ -148,6 +149,10 @@ type eventoUsuario struct {
 	PTYFD    int
 	PTYPID   int
 	PTYBytes []byte
+	PTYRows  uint16
+	PTYCols  uint16
+	PTYXPx   uint16
+	PTYYPx   uint16
 }
 
 // tareaReloj es una tarea diferida: su instante en milisegundos del reloj lógico, el orden en que se

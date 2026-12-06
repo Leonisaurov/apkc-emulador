@@ -72,10 +72,10 @@ func entrega(t *testing.T, s *sesionPreview, id string, argv []string) (string, 
 	return linea, codigo
 }
 
-func TestExtraeOrdenesEscribirPTYPreservesBinaryInput(t *testing.T) {
+func TestExtraeOrdenesPTYPreservesBinaryInput(t *testing.T) {
 	want := []byte{'p', 'w', 'd', '\r', '\n', 0x7f, 0}
 	encoded := base64.StdEncoding.EncodeToString(want)
-	argv, events, err := extraeOrdenesEscribirPTY([]string{
+	argv, events, err := extraeOrdenesPTY([]string{
 		"--pulsar", "id/new_session_button", "--pty-escribir", "64:1000:" + encoded,
 	})
 	if err != nil {
@@ -90,11 +90,38 @@ func TestExtraeOrdenesEscribirPTYPreservesBinaryInput(t *testing.T) {
 	}
 }
 
-func TestExtraeOrdenesEscribirPTYRejectsMalformedDescriptorsAndBase64(t *testing.T) {
+func TestExtraeOrdenesPTYRejectsMalformedDescriptorsAndBase64(t *testing.T) {
 	for _, payload := range []string{"missing-separator", "x:1:YQ==", "64:-1:YQ==", "64:1:%%%", "64:1"} {
 		t.Run(payload, func(t *testing.T) {
-			if _, _, err := extraeOrdenesEscribirPTY([]string{"--pty-escribir", payload}); err == nil {
+			if _, _, err := extraeOrdenesPTY([]string{"--pty-escribir", payload}); err == nil {
 				t.Fatalf("accepted malformed PTY payload %q", payload)
+			}
+		})
+	}
+}
+
+func TestExtraeOrdenesPTYParsesResizeAndRejectsInvalidDimensions(t *testing.T) {
+	argv, events, err := extraeOrdenesPTY([]string{
+		"--pty-redimensionar", "64:1000:31:97:776:496", "--pty-escribir=64:1000:cHdkDQ==",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(argv) != 0 || len(events) != 2 {
+		t.Fatalf("remaining argv=%v events=%+v", argv, events)
+	}
+	resize := events[0]
+	if resize.Tipo != ordenRedimensionarPTYTipo || resize.PTYFD != 64 || resize.PTYPID != 1000 ||
+		resize.PTYRows != 31 || resize.PTYCols != 97 || resize.PTYXPx != 776 || resize.PTYYPx != 496 {
+		t.Fatalf("resize event=%+v", resize)
+	}
+	if events[1].Tipo != ordenEscribirPTYTipo || string(events[1].PTYBytes) != "pwd\r" {
+		t.Fatalf("write event after resize=%+v", events[1])
+	}
+	for _, payload := range []string{"64:1000:0:97:776:496", "64:1000:31:0:776:496", "64:1000:31:65536:776:496", "64:1000:31:97:x:496", "64:-1:31:97:776:496"} {
+		t.Run(payload, func(t *testing.T) {
+			if _, _, err := extraeOrdenesPTY([]string{"--pty-redimensionar=" + payload}); err == nil {
+				t.Fatalf("accepted invalid resize payload %q", payload)
 			}
 		})
 	}

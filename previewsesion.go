@@ -66,6 +66,8 @@ const (
 	ordenIntercambiarRecursosTipo = "intercambiar-recursos"
 	banderaEscribirPTY            = "pty-escribir"
 	ordenEscribirPTYTipo          = "pty-escribir"
+	banderaRedimensionarPTY       = "pty-redimensionar"
+	ordenRedimensionarPTYTipo     = "pty-redimensionar"
 	maxTerminalesPublicadas       = 16
 )
 
@@ -81,53 +83,85 @@ func textoTerminal(output []byte) (string, string) {
 	return "", base64.StdEncoding.EncodeToString(output)
 }
 
-// extraeOrdenesEscribirPTY separa bytes de terminal del parser de banderas de preview.
-// El payload usa FD:PID:base64 para conservar bytes arbitrarios y rechazar descriptores obsoletos.
-func extraeOrdenesEscribirPTY(argv []string) ([]string, []eventoUsuario, error) {
+// extraeOrdenesPTY separa escritura y redimensionamiento del parser de banderas de preview. Ambas
+// operaciones llevan FD y PID para rechazar órdenes en una PTY cerrada o ya reutilizada.
+func extraeOrdenesPTY(argv []string) ([]string, []eventoUsuario, error) {
 	limpio := make([]string, 0, len(argv))
 	var eventos []eventoUsuario
 	for index := 0; index < len(argv); index++ {
 		argumento := argv[index]
-		valor, conIgual := strings.CutPrefix(argumento, "--"+banderaEscribirPTY+"=")
-		if !conIgual && argumento == "--"+banderaEscribirPTY {
-			if index+1 >= len(argv) {
-				return nil, nil, fmt.Errorf("--%s necesita FD:PID:base64", banderaEscribirPTY)
+		bandera, tipo, valor := "", "", ""
+		for _, candidata := range []struct{ nombre, tipo string }{
+			{banderaEscribirPTY, ordenEscribirPTYTipo},
+			{banderaRedimensionarPTY, ordenRedimensionarPTYTipo},
+		} {
+			prefijo := "--" + candidata.nombre + "="
+			if contenido, conIgual := strings.CutPrefix(argumento, prefijo); conIgual {
+				bandera, tipo, valor = candidata.nombre, candidata.tipo, contenido
+				break
 			}
-			index++
-			valor = argv[index]
-			conIgual = true
+			if argumento == "--"+candidata.nombre {
+				bandera, tipo = candidata.nombre, candidata.tipo
+				if index+1 >= len(argv) {
+					return nil, nil, fmt.Errorf("--%s necesita un payload", bandera)
+				}
+				index++
+				valor = argv[index]
+				break
+			}
 		}
-		if !conIgual {
+		if bandera == "" {
 			limpio = append(limpio, argumento)
 			continue
 		}
-		fdTexto, resto, ok := strings.Cut(valor, ":")
-		if !ok || fdTexto == "" {
-			return nil, nil, fmt.Errorf("--%s necesita FD:PID:base64", banderaEscribirPTY)
+		campos := strings.Split(valor, ":")
+		cantidad := 3
+		if tipo == ordenRedimensionarPTYTipo {
+			cantidad = 6
 		}
+		if len(campos) != cantidad || campos[0] == "" || campos[1] == "" {
+			if tipo == ordenEscribirPTYTipo {
+				return nil, nil, fmt.Errorf("--%s necesita FD:PID:base64", bandera)
+			}
+			return nil, nil, fmt.Errorf("--%s necesita FD:PID:FILAS:COLUMNAS:PIXEL_X:PIXEL_Y", bandera)
+		}
+		fdTexto, pidTexto := campos[0], campos[1]
 		fd, err := strconv.Atoi(fdTexto)
 		if err != nil || fd < 0 {
-			return nil, nil, fmt.Errorf("--%s tiene un descriptor inválido %q", banderaEscribirPTY, fdTexto)
-		}
-		pidTexto, encoded, ok := strings.Cut(resto, ":")
-		if !ok || pidTexto == "" {
-			return nil, nil, fmt.Errorf("--%s necesita FD:PID:base64", banderaEscribirPTY)
+			return nil, nil, fmt.Errorf("--%s tiene un descriptor inválido %q", bandera, fdTexto)
 		}
 		pid, err := strconv.Atoi(pidTexto)
 		if err != nil || pid <= 0 {
-			return nil, nil, fmt.Errorf("--%s tiene un PID inválido %q", banderaEscribirPTY, pidTexto)
+			return nil, nil, fmt.Errorf("--%s tiene un PID inválido %q", bandera, pidTexto)
 		}
-		if len(encoded) > base64.StdEncoding.EncodedLen(nativearm64.VirtualPTYBufferLimit) {
-			return nil, nil, fmt.Errorf("--%s supera el límite de %d bytes", banderaEscribirPTY, nativearm64.VirtualPTYBufferLimit)
+		if tipo == ordenRedimensionarPTYTipo {
+			valores := [4]uint16{}
+			for i, texto := range campos[2:] {
+				valor, parseErr := strconv.ParseUint(texto, 10, 16)
+				if parseErr != nil {
+					return nil, nil, fmt.Errorf("--%s tiene una dimensión inválida %q", bandera, texto)
+				}
+				valores[i] = uint16(valor)
+			}
+			if valores[0] == 0 || valores[1] == 0 {
+				return nil, nil, fmt.Errorf("--%s requiere filas y columnas mayores que cero", bandera)
+			}
+			eventos = append(eventos, eventoUsuario{Tipo: tipo, PTYFD: fd, PTYPID: pid,
+				PTYRows: valores[0], PTYCols: valores[1], PTYXPx: valores[2], PTYYPx: valores[3]})
+			continue
 		}
-		input, err := base64.StdEncoding.DecodeString(encoded)
+		expected := base64.StdEncoding.EncodedLen(nativearm64.VirtualPTYBufferLimit)
+		if len(campos[2]) > expected {
+			return nil, nil, fmt.Errorf("--%s supera el límite de %d bytes", bandera, nativearm64.VirtualPTYBufferLimit)
+		}
+		input, err := base64.StdEncoding.DecodeString(campos[2])
 		if err != nil {
-			return nil, nil, fmt.Errorf("--%s contiene base64 inválido: %w", banderaEscribirPTY, err)
+			return nil, nil, fmt.Errorf("--%s contiene base64 inválido: %w", bandera, err)
 		}
 		if len(input) > nativearm64.VirtualPTYBufferLimit {
-			return nil, nil, fmt.Errorf("--%s supera el límite de %d bytes", banderaEscribirPTY, nativearm64.VirtualPTYBufferLimit)
+			return nil, nil, fmt.Errorf("--%s supera el límite de %d bytes", bandera, nativearm64.VirtualPTYBufferLimit)
 		}
-		eventos = append(eventos, eventoUsuario{Tipo: ordenEscribirPTYTipo, PTYFD: fd, PTYPID: pid, PTYBytes: input})
+		eventos = append(eventos, eventoUsuario{Tipo: tipo, PTYFD: fd, PTYPID: pid, PTYBytes: input})
 	}
 	return limpio, eventos, nil
 }
@@ -361,7 +395,7 @@ func (s *sesionPreview) estabilizaSesion() {
 // aplicaEvento entrega UNA orden a la máquina viva. El intercambio pasa siempre por deltaDeDexes
 // y aplicaDelta; el dex base solo se sustituye después de un éxito.
 func (s *sesionPreview) aplicaEvento(ev eventoUsuario) error {
-	if ev.Tipo == ordenEscribirPTYTipo {
+	if ev.Tipo == ordenEscribirPTYTipo || ev.Tipo == ordenRedimensionarPTYTipo {
 		if s.m == nil || s.m.prog == nil || s.m.prog.nativeGuest == nil {
 			return fmt.Errorf("la sesión no tiene un guest nativo activo")
 		}
@@ -375,6 +409,9 @@ func (s *sesionPreview) aplicaEvento(ev eventoUsuario) error {
 		}
 		if !pertenece {
 			return fmt.Errorf("la PTY %d ya no pertenece al proceso %d", ev.PTYFD, ev.PTYPID)
+		}
+		if ev.Tipo == ordenRedimensionarPTYTipo {
+			return guest.SetVirtualPTYWindowSize(ev.PTYFD, ev.PTYRows, ev.PTYCols, ev.PTYXPx, ev.PTYYPx)
 		}
 		accepted, err := guest.WriteVirtualPTYInput(ev.PTYFD, ev.PTYBytes)
 		if err != nil {
@@ -799,7 +836,7 @@ func (s *sesionPreview) ejecutaOrden(id any, argv []string, escribir func(string
 		publica(2)
 		return 2
 	}
-	argvSinPTY, eventosPTY, errPTY := extraeOrdenesEscribirPTY(argv)
+	argvSinPTY, eventosPTY, errPTY := extraeOrdenesPTY(argv)
 	argvLimpio, recursos, errRecursos := extraeIntercambiarRecursos(argvSinPTY)
 	o, posicionales, err := parsePreview(argvLimpio)
 	if err == nil && errPTY != nil {
@@ -818,7 +855,7 @@ func (s *sesionPreview) ejecutaOrden(id any, argv []string, escribir func(string
 	}
 	if err == nil && len(eventosPTY) != 0 {
 		if len(o.guion) != 0 || recursos != nil {
-			err = fmt.Errorf("--%s debe enviarse en una orden separada", banderaEscribirPTY)
+			err = fmt.Errorf("las órdenes PTY deben enviarse en una orden separada")
 		} else {
 			o.guion = append(o.guion, eventosPTY...)
 		}
