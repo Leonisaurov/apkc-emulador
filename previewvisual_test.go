@@ -799,7 +799,8 @@ func TestTermuxAPKIniciaYEnlazaSuServicio(t *testing.T) {
 			terminatedLogin = &updatedExecutions[index]
 		}
 	}
-	if terminatedLogin == nil || terminatedLogin.Running || terminatedLogin.ExitCode != 134 {
+	if terminatedLogin == nil || terminatedLogin.Running || terminatedLogin.ExitCode != 134 ||
+		!bytes.Contains(terminatedLogin.Stderr, []byte("passed to free: value not allocated")) {
 		t.Fatalf("Termux Bash after first PTY line=%+v; want SIGABRT status 134", terminatedLogin)
 	}
 	t.Logf("Termux login accepted PTY bytes but Bionic aborted Bash with SIGABRT (status %d); stderr=%q; interactive command execution remains pending",
