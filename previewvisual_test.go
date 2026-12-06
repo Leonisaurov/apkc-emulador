@@ -748,18 +748,29 @@ func TestTermuxAPKIniciaYEnlazaSuServicio(t *testing.T) {
 		t.Fatal("el inflado real de Termux no registró su TerminalView")
 	}
 	session, ok := terminalView.campos["Lcom/termux/view/TerminalView;.mTermSession"].(*objetoDalvik)
-	if ok && session != nil {
-		fd := session.campos["Lcom/termux/terminal/TerminalSession;.mTerminalFileDescriptor"]
-		pid := session.campos["Lcom/termux/terminal/TerminalSession;.mShellPid"]
-		t.Logf("Termux ARM64 Activity creó TerminalView %dx%d y conservó sesión fd=%v pid=%v; perfil=%t",
-			terminalView.anchoVista, terminalView.altoVista, fd, pid, perfilSistema != "")
-	} else {
-		t.Logf("Termux ARM64 Activity infló TerminalView %dx%d pero no creó TerminalSession en este recorrido; perfil=%t",
-			terminalView.anchoVista, terminalView.altoVista, perfilSistema != "")
+	if !ok || session == nil {
+		t.Fatal("Termux infló TerminalView pero no creó TerminalSession")
 	}
-	for _, execution := range maquina.prog.nativeGuest.VirtualSubprocessExecutions() {
+	fd := session.campos["Lcom/termux/terminal/TerminalSession;.mTerminalFileDescriptor"]
+	pid := session.campos["Lcom/termux/terminal/TerminalSession;.mShellPid"]
+	t.Logf("Termux ARM64 Activity creó TerminalView %dx%d y conservó sesión fd=%v pid=%v; perfil=%t",
+		terminalView.anchoVista, terminalView.altoVista, fd, pid, perfilSistema != "")
+	virtualExecutions := maquina.prog.nativeGuest.VirtualSubprocessExecutions()
+	var login *nativearm64.VirtualSubprocessExecution
+	for index := range virtualExecutions {
+		execution := &virtualExecutions[index]
 		t.Logf("Termux proceso invitado: %s exit=%d stderr=%q ELF=%+v", execution.Executable,
 			execution.ExitCode, execution.Stderr, execution.GuestELFAttempts)
+		if execution.Executable == "/data/data/com.termux/files/usr/bin/login" {
+			login = execution
+		}
+	}
+	if login == nil || login.ExitCode != 0 {
+		t.Fatalf("Termux no llegó a terminar login con código 0: %+v", login)
+	}
+	loginOutput := append(append([]byte(nil), login.Stdout...), login.Stderr...)
+	if !bytes.Contains(loginOutput, []byte("$")) {
+		t.Fatalf("login terminó sin publicar el prompt de shell: stdout=%q stderr=%q", login.Stdout, login.Stderr)
 	}
 	for _, aviso := range modelo.Ejecucion.Avisos {
 		if strings.Contains(aviso, "bindService-inerte") {
