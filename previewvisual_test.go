@@ -765,13 +765,45 @@ func TestTermuxAPKIniciaYEnlazaSuServicio(t *testing.T) {
 			login = execution
 		}
 	}
-	if login == nil || login.ExitCode != 0 {
-		t.Fatalf("Termux no llegó a terminar login con código 0: %+v", login)
+	if login == nil || login.ExitCode != 0 || !login.Running {
+		t.Fatalf("Termux login no quedó vivo en el prompt con código 0: %+v", login)
 	}
 	loginOutput := append(append([]byte(nil), login.Stdout...), login.Stderr...)
 	if !bytes.Contains(loginOutput, []byte("$")) {
 		t.Fatalf("login terminó sin publicar el prompt de shell: stdout=%q stderr=%q", login.Stdout, login.Stderr)
 	}
+	guest := maquina.prog.nativeGuest
+	ptySessions := guest.VirtualPTYSessions()
+	if len(ptySessions) != 1 || !ptySessions[0].Running {
+		t.Fatalf("Termux login no conservó su PTY con el proceso vivo: %+v", ptySessions)
+	}
+	masterFD, shellPID := ptySessions[0].FD, ptySessions[0].PID
+	startupOutput, err := guest.ReadVirtualPTYOutput(masterFD, 64<<10)
+	if err != nil || !bytes.Contains(startupOutput, []byte("$")) {
+		t.Fatalf("Termux PTY no publicó el prompt: output=%q err=%v", startupOutput, err)
+	}
+	commandInput := []byte("printf APKC_PTY_RESUMED\r")
+	if accepted, writeErr := guest.WriteVirtualPTYInput(masterFD, commandInput); writeErr != nil || accepted != len(commandInput) {
+		t.Fatalf("Termux PTY accepted %d/%d command bytes, err=%v", accepted, len(commandInput), writeErr)
+	}
+	commandOutput, err := guest.ReadVirtualPTYOutput(masterFD, 64<<10)
+	if err != nil || !bytes.Contains(commandOutput, []byte("printf APKC_PTY_RESUMED")) ||
+		guest.VirtualChildRunning(shellPID) {
+		t.Fatalf("Termux PTY input result output=%q running=%v err=%v; want echoed input and diagnosed Bash exit",
+			commandOutput, guest.VirtualChildRunning(shellPID), err)
+	}
+	updatedExecutions := guest.VirtualSubprocessExecutions()
+	var terminatedLogin *nativearm64.VirtualSubprocessExecution
+	for index := range updatedExecutions {
+		if updatedExecutions[index].Executable == "/data/data/com.termux/files/usr/bin/login" {
+			terminatedLogin = &updatedExecutions[index]
+		}
+	}
+	if terminatedLogin == nil || terminatedLogin.Running || terminatedLogin.ExitCode != 134 {
+		t.Fatalf("Termux Bash after first PTY line=%+v; want SIGABRT status 134", terminatedLogin)
+	}
+	t.Logf("Termux login accepted PTY bytes but Bionic aborted Bash with SIGABRT (status %d); stderr=%q; interactive command execution remains pending",
+		terminatedLogin.ExitCode, terminatedLogin.Stderr)
 	for _, aviso := range modelo.Ejecucion.Avisos {
 		if strings.Contains(aviso, "bindService-inerte") {
 			t.Fatalf("la APK real de Termux aún cayó en el bindService inerte: %v", modelo.Ejecucion.Avisos)
