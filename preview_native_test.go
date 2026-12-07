@@ -2909,13 +2909,22 @@ func TestTermuxRealAPKLoadsItsNativeLibraryThroughDex(t *testing.T) {
 		if readErr != nil {
 			t.Fatal(readErr)
 		}
+		systemLibraries := map[string][]byte{"libc.so": libc}
+		if libmPath := os.Getenv("APKC_ANDROID_BIONIC_LIBM_FIXTURE"); libmPath != "" {
+			libm, readErr := os.ReadFile(libmPath)
+			if readErr != nil {
+				t.Fatal(readErr)
+			}
+			systemLibraries["libm.so"] = libm
+		}
 		machine.androidSystemProfile, err = nativearm64.NewAndroidGuestSystemProfile(26,
-			nativearm64.AndroidABIArm64V8A, map[string][]byte{"libc.so": libc})
+			nativearm64.AndroidABIArm64V8A, systemLibraries)
 		if err != nil {
 			t.Fatalf("create Android API 26 ARM64 system profile from Bionic fixture: %v", err)
 		}
 		program.androidSystemProfile = machine.androidSystemProfile
-		t.Logf("Termux JNI guest uses Android system profile %s", machine.androidSystemProfile.Identity())
+		t.Logf("Termux JNI guest uses Android system profile %s with libraries %v",
+			machine.androidSystemProfile.Identity(), machine.androidSystemProfile.LibraryNames())
 	}
 	if termuxELFPath != "" {
 		termuxELF, readErr := os.ReadFile(termuxELFPath)
@@ -4479,6 +4488,121 @@ func elfNativeProfileDlsymFixture(exported string) []byte {
 		binary.LittleEndian.PutUint32(data[0x1000+index*4:], word)
 	}
 	copy(data[0x13c0:], "strnlen\x00bionic-ok\x00")
+	binary.LittleEndian.PutUint64(data[0x1128:], uint64(len(words)*4))
+	binary.LittleEndian.PutUint64(data[0x1460:], uint64(len(words)*4))
+	return data
+}
+
+func TestDexNativeJNIImportsRealBionicSqrtfFromSystemProfile(t *testing.T) {
+	libcPath := os.Getenv("APKC_ANDROID_BIONIC_LIBC_FIXTURE")
+	libmPath := os.Getenv("APKC_ANDROID_BIONIC_LIBM_FIXTURE")
+	if libcPath == "" || libmPath == "" {
+		t.Skip("set APKC_ANDROID_BIONIC_LIBC_FIXTURE and APKC_ANDROID_BIONIC_LIBM_FIXTURE to API 26 ARM64 system libraries")
+	}
+	libc, err := os.ReadFile(libcPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	libm, err := os.ReadFile(libmPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	profile, err := nativearm64.NewAndroidGuestSystemProfile(26, nativearm64.AndroidABIArm64V8A,
+		map[string][]byte{"libc.so": libc, "libm.so": libm})
+	if err != nil {
+		t.Fatalf("load API 26 Bionic libc/libm profile: %v", err)
+	}
+	const (
+		libraryName = "libguest_bionic_libm_fixture.so"
+		symbol      = "Java_prueba_nativefixture_NativeBridge_systemSqrtf"
+	)
+	native := elfNativeSystemSqrtfFixture(symbol)
+	dexBytes := dexDeFuentes(t,
+		fuenteJava{nombre: "NativeBridge.java", contenido: `package prueba.nativefixture;
+public class NativeBridge {
+  public static native float systemSqrtf();
+  public static void main(String[] args) {
+    System.loadLibrary("guest_bionic_libm_fixture");
+    if (systemSqrtf() == 2.0f) System.out.println("2.0");
+    else System.out.println("bad");
+  }
+}`},
+		fuenteJava{nombre: "NativeActivity.java", contenido: `package prueba.nativefixture;
+import android.app.Activity;
+import android.os.Bundle;
+public class NativeActivity extends Activity {
+  public void onCreate(Bundle state) { NativeBridge.main(new String[0]); }
+}`},
+	)
+	manifest, err := escribeAXML(manifiestoConActividad("prueba.nativefixture.NativeActivity"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var apk bytes.Buffer
+	writer := zip.NewWriter(&apk)
+	for _, file := range []struct {
+		name string
+		data []byte
+	}{
+		{name: "AndroidManifest.xml", data: manifest},
+		{name: "classes.dex", data: dexBytes},
+		{name: "lib/arm64-v8a/" + libraryName, data: native},
+	} {
+		entry, err := writer.Create(file.name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := entry.Write(file.data); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	archive, err := zip.NewReader(bytes.NewReader(apk.Bytes()), int64(apk.Len()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dex, err := readDex(dexBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	program, err := cargaPrograma(dex)
+	if err != nil {
+		t.Fatal(err)
+	}
+	program.androidSystemProfile = profile
+	program.nativeLibrary = cargadorNativoARM64DeAPK(archive)
+	machine := nuevaMaquina(program, nil)
+	class := "Lprueba/nativefixture/NativeBridge;"
+	main := program.clases[class].metodos["main([Ljava/lang/String;)V"]
+	if main == nil {
+		t.Fatal("compiled DEX has no NativeBridge.main")
+	}
+	if _, err := machine.ejecutaCuerpo(class, main,
+		[]any{&arregloDalvik{tipo: "[Ljava/lang/String;", datos: []any{}}},
+		[]string{"[Ljava/lang/String;"}); err != nil {
+		t.Fatalf("DEX -> JNI -> API 26 Bionic libm sqrtf failed: %v; notices=%v", err, machine.avisos)
+	}
+	if len(machine.consola) != 1 || machine.consola[0].Texto != "2.0" {
+		t.Fatalf("Bionic sqrtf result=%v; want 2.0", machine.consola)
+	}
+}
+
+func elfNativeSystemSqrtfFixture(exported string) []byte {
+	data := elfNativeDependencyFixture("libm.so", exported, "sqrtf")
+	words := []uint32{
+		0xa9bf7bf3, // stp x19, x30, [sp, #-16]!
+		0x52a81000, // movz w0, #0x4080, lsl #16 (IEEE 754 float32 4.0)
+		0x1e270000, // fmov s0, w0
+		0x580001a8, // ldr x8, relocated sqrtf pointer at 0x1040
+		0xd63f0100, // blr x8
+		0xa8c17bf3, // ldp x19, x30, [sp], #16
+		0xd65f03c0, // ret
+	}
+	for index, word := range words {
+		binary.LittleEndian.PutUint32(data[0x1000+index*4:], word)
+	}
 	binary.LittleEndian.PutUint64(data[0x1128:], uint64(len(words)*4))
 	binary.LittleEndian.PutUint64(data[0x1460:], uint64(len(words)*4))
 	return data
