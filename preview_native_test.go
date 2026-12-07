@@ -4755,9 +4755,8 @@ public class NativeActivity extends Activity {
 	if guest == nil {
 		t.Fatal("real Bionic libdl left no JNI guest")
 	}
-	pluginImage, pluginLoaded := guest.LoadedImage(pluginName)
-	if !pluginLoaded || pluginImage == nil {
-		t.Fatalf("real Bionic libdl did not load the APK plugin: image=%+v loaded=%t", pluginImage, pluginLoaded)
+	if _, pluginLoaded := guest.LoadedImage(pluginName); pluginLoaded {
+		t.Fatal("real Bionic dlclose left the APK plugin mapped after its last reference")
 	}
 	consumer, ok := guest.LoadedImage(libraryName)
 	if !ok {
@@ -4824,9 +4823,9 @@ public class NativeActivity extends Activity {
 		t.Fatalf("JNI consumer dlclose JUMP_SLOT=%#x; want real Bionic libdl.so export at %#x",
 			linkedDlclose, realDlclose)
 	}
-	t.Logf("executed Bionic libdl.so wrappers: dlopen=%#x (JUMP_SLOT %#x, loaded %s); dlsym=%#x (JUMP_SLOT %#x, plugin_answer=%#x); dlerror=%#x (JUMP_SLOT %#x, error pointer consumed once); dlclose=%#x (JUMP_SLOT %#x, returned 0)",
+	t.Logf("executed Bionic libdl.so wrappers: dlopen=%#x (JUMP_SLOT %#x, loaded and then unloaded %s); dlsym=%#x (JUMP_SLOT %#x, plugin_answer resolved); dlerror=%#x (JUMP_SLOT %#x, error pointer consumed once); dlclose=%#x (JUMP_SLOT %#x, returned 0)",
 		realDlopen, consumer.Base+0x1040, pluginName,
-		realDlsym, dlsymConsumer.Base+0x1040, pluginImage.ExportedSymbols["plugin_answer"],
+		realDlsym, dlsymConsumer.Base+0x1040,
 		realDlerror, dlerrorConsumer.Base+0x1040,
 		realDlclose, dlcloseConsumer.Base+0x1040)
 }
