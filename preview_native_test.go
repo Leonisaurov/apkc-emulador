@@ -4608,7 +4608,7 @@ func elfNativeSystemSqrtfFixture(exported string) []byte {
 	return data
 }
 
-func TestDexNativeJNIExecutesRealBionicDlopenAndDlsymWrappersFromSystemProfile(t *testing.T) {
+func TestDexNativeJNIExecutesRealBionicLibdlWrappersFromSystemProfile(t *testing.T) {
 	libcPath := os.Getenv("APKC_ANDROID_PROFILE_BIONIC_LIBC_FIXTURE")
 	libmPath := os.Getenv("APKC_ANDROID_PROFILE_BIONIC_LIBM_FIXTURE")
 	libdlPath := os.Getenv("APKC_ANDROID_PROFILE_BIONIC_LIBDL_FIXTURE")
@@ -4632,20 +4632,32 @@ func TestDexNativeJNIExecutesRealBionicDlopenAndDlsymWrappersFromSystemProfile(t
 		t.Fatalf("load API 26 Bionic libc/libm/libdl profile: %v", err)
 	}
 	const (
-		libraryName      = "libguest_bionic_libdl_fixture.so"
-		dlsymLibraryName = "libguest_bionic_dlsym_fixture.so"
-		pluginName       = "libbionic_dlopen_plugin.so"
-		symbol           = "Java_prueba_nativefixture_NativeBridge_openPlugin"
-		dlsymSymbol      = "Java_prueba_nativefixture_NativeBridge_lookupPlugin"
+		libraryName        = "libguest_bionic_libdl_fixture.so"
+		dlsymLibraryName   = "libguest_bionic_dlsym_fixture.so"
+		dlerrorLibraryName = "libguest_bionic_dlerror_fixture.so"
+		dlcloseLibraryName = "libguest_bionic_dlclose_fixture.so"
+		missingLibraryName = "libguest_bionic_missing_fixture.so"
+		pluginName         = "libbionic_dlopen_plugin.so"
+		symbol             = "Java_prueba_nativefixture_NativeBridge_openPlugin"
+		dlsymSymbol        = "Java_prueba_nativefixture_NativeBridge_lookupPlugin"
+		dlerrorSymbol      = "Java_prueba_nativefixture_NativeBridge_hasDlerror"
+		dlcloseSymbol      = "Java_prueba_nativefixture_NativeBridge_closePlugin"
+		missingSymbol      = "Java_prueba_nativefixture_NativeBridge_openMissing"
 	)
 	native := elfNativeSystemDlopenFixture(symbol, pluginName)
 	dlsymNative := elfNativeSystemDlsymFixture(dlsymSymbol, "plugin_answer")
+	dlerrorNative := elfNativeSystemDlerrorFixture(dlerrorSymbol)
+	dlcloseNative := elfNativeSystemDlcloseFixture(dlcloseSymbol)
+	missingNative := elfNativeSystemDlopenFixture(missingSymbol, "libbionic_missing_plugin.so")
 	plugin := elfNativeDependencyFixture("libc.so", "plugin_answer", "memcpy")
 	dexBytes := dexDeFuentes(t,
 		fuenteJava{nombre: "NativeBridge.java", contenido: `package prueba.nativefixture;
 public class NativeBridge {
   public static native long openPlugin();
   public static native long lookupPlugin(long handle);
+  public static native int hasDlerror();
+  public static native int closePlugin(long handle);
+  public static native long openMissing();
   public static void main(String[] args) {
     System.loadLibrary("guest_bionic_libdl_fixture");
     long handle = openPlugin();
@@ -4654,6 +4666,17 @@ public class NativeBridge {
     System.loadLibrary("guest_bionic_dlsym_fixture");
     if (lookupPlugin(handle) != 0L) System.out.println("bionic-dlsym-ok");
     else System.out.println("bionic-dlsym-failed");
+    System.loadLibrary("guest_bionic_dlerror_fixture");
+    System.loadLibrary("guest_bionic_dlclose_fixture");
+    System.loadLibrary("guest_bionic_missing_fixture");
+    if (openMissing() == 0L) System.out.println("bionic-missing-ok");
+    else System.out.println("bionic-missing-failed");
+    if (hasDlerror() == 1) {
+      if (hasDlerror() == 0) System.out.println("bionic-dlerror-ok");
+      else System.out.println("bionic-dlerror-failed");
+    } else System.out.println("bionic-dlerror-failed");
+    if (closePlugin(handle) == 0) System.out.println("bionic-dlclose-ok");
+    else System.out.println("bionic-dlclose-failed");
   }
 }`},
 		fuenteJava{nombre: "NativeActivity.java", contenido: `package prueba.nativefixture;
@@ -4677,6 +4700,9 @@ public class NativeActivity extends Activity {
 		{name: "classes.dex", data: dexBytes},
 		{name: "lib/arm64-v8a/" + libraryName, data: native},
 		{name: "lib/arm64-v8a/" + dlsymLibraryName, data: dlsymNative},
+		{name: "lib/arm64-v8a/" + dlerrorLibraryName, data: dlerrorNative},
+		{name: "lib/arm64-v8a/" + dlcloseLibraryName, data: dlcloseNative},
+		{name: "lib/arm64-v8a/" + missingLibraryName, data: missingNative},
 		{name: "lib/arm64-v8a/" + pluginName, data: plugin},
 	} {
 		entry, err := writer.Create(file.name)
@@ -4716,9 +4742,14 @@ public class NativeActivity extends Activity {
 		t.Fatalf("DEX -> JNI -> real API 26 Bionic libdl.dlopen -> Go loader bridge failed: %v; notices=%v",
 			err, machine.avisos)
 	}
-	if len(machine.consola) != 2 || machine.consola[0].Texto != "bionic-dlopen-ok" ||
-		machine.consola[1].Texto != "bionic-dlsym-ok" {
-		t.Fatalf("real Bionic libdl.dlopen/dlsym output=%v; want both wrappers to load and resolve the plugin", machine.consola)
+	wantOutput := []string{"bionic-dlopen-ok", "bionic-dlsym-ok", "bionic-missing-ok", "bionic-dlerror-ok", "bionic-dlclose-ok"}
+	if len(machine.consola) != len(wantOutput) {
+		t.Fatalf("real Bionic libdl output=%v; want %v", machine.consola, wantOutput)
+	}
+	for index, expected := range wantOutput {
+		if machine.consola[index].Texto != expected {
+			t.Fatalf("real Bionic libdl output[%d]=%q; want %q", index, machine.consola[index].Texto, expected)
+		}
 	}
 	guest := machine.prog.nativeGuest
 	if guest == nil {
@@ -4763,10 +4794,41 @@ public class NativeActivity extends Activity {
 		t.Fatalf("JNI consumer dlsym JUMP_SLOT=%#x; want real Bionic libdl.so export at %#x",
 			linkedDlsym, realDlsym)
 	}
-	t.Logf("executed real API 26 Bionic libdl.so dlopen at %#x (consumer JUMP_SLOT %#x); its ld-android.so import reached the Go guest loader and loaded %s",
-		realDlopen, consumer.Base+0x1040, pluginName)
-	t.Logf("executed real API 26 Bionic libdl.so dlsym at %#x (consumer JUMP_SLOT %#x); its ld-android.so import resolved plugin_answer at %#x",
-		realDlsym, dlsymConsumer.Base+0x1040, pluginImage.ExportedSymbols["plugin_answer"])
+	dlerrorConsumer, ok := guest.LoadedImage(dlerrorLibraryName)
+	if !ok {
+		t.Fatalf("JNI dlerror consumer %s was not retained in the guest", dlerrorLibraryName)
+	}
+	realDlerror := libdl.ExportedSymbols["dlerror"]
+	if realDlerror == 0 {
+		t.Fatal("API 26 Bionic libdl.so does not export dlerror")
+	}
+	if err := dlerrorConsumer.Read(dlerrorConsumer.Base+0x1040, slot[:]); err != nil {
+		t.Fatalf("read JNI consumer dlerror JUMP_SLOT: %v", err)
+	}
+	if linkedDlerror := binary.LittleEndian.Uint64(slot[:]); linkedDlerror != realDlerror {
+		t.Fatalf("JNI consumer dlerror JUMP_SLOT=%#x; want real Bionic libdl.so export at %#x",
+			linkedDlerror, realDlerror)
+	}
+	dlcloseConsumer, ok := guest.LoadedImage(dlcloseLibraryName)
+	if !ok {
+		t.Fatalf("JNI dlclose consumer %s was not retained in the guest", dlcloseLibraryName)
+	}
+	realDlclose := libdl.ExportedSymbols["dlclose"]
+	if realDlclose == 0 {
+		t.Fatal("API 26 Bionic libdl.so does not export dlclose")
+	}
+	if err := dlcloseConsumer.Read(dlcloseConsumer.Base+0x1040, slot[:]); err != nil {
+		t.Fatalf("read JNI consumer dlclose JUMP_SLOT: %v", err)
+	}
+	if linkedDlclose := binary.LittleEndian.Uint64(slot[:]); linkedDlclose != realDlclose {
+		t.Fatalf("JNI consumer dlclose JUMP_SLOT=%#x; want real Bionic libdl.so export at %#x",
+			linkedDlclose, realDlclose)
+	}
+	t.Logf("executed Bionic libdl.so wrappers: dlopen=%#x (JUMP_SLOT %#x, loaded %s); dlsym=%#x (JUMP_SLOT %#x, plugin_answer=%#x); dlerror=%#x (JUMP_SLOT %#x, error pointer consumed once); dlclose=%#x (JUMP_SLOT %#x, returned 0)",
+		realDlopen, consumer.Base+0x1040, pluginName,
+		realDlsym, dlsymConsumer.Base+0x1040, pluginImage.ExportedSymbols["plugin_answer"],
+		realDlerror, dlerrorConsumer.Base+0x1040,
+		realDlclose, dlcloseConsumer.Base+0x1040)
 }
 
 func elfNativeSystemDlopenFixture(exported, pluginName string) []byte {
@@ -4812,6 +4874,45 @@ func elfNativeSystemDlsymFixture(exported, targetSymbol string) []byte {
 		binary.LittleEndian.PutUint32(data[0x1000+index*4:], word)
 	}
 	copy(data[targetSymbolAddress:], targetSymbol+"\x00")
+	binary.LittleEndian.PutUint64(data[0x1128:], uint64(len(words)*4))
+	binary.LittleEndian.PutUint64(data[0x1460:], uint64(len(words)*4))
+	return data
+}
+
+func elfNativeSystemDlerrorFixture(exported string) []byte {
+	data := elfNativeDependencyFixture("libdl.so", exported, "dlerror")
+	words := []uint32{
+		0xa9bf7bf3, // stp x19, x30, [sp, #-16]!
+		0x580001e8, // ldr x8, relocated dlerror pointer at 0x1040
+		0xd63f0100, // blr x8
+		0xb4000060, // cbz x0, return false
+		0xd2800020, // mov x0, #1
+		0x14000002, // b restore
+		0xaa1f03e0, // mov x0, xzr
+		0xa8c17bf3, // ldp x19, x30, [sp], #16
+		0xd65f03c0, // ret
+	}
+	for index, word := range words {
+		binary.LittleEndian.PutUint32(data[0x1000+index*4:], word)
+	}
+	binary.LittleEndian.PutUint64(data[0x1128:], uint64(len(words)*4))
+	binary.LittleEndian.PutUint64(data[0x1460:], uint64(len(words)*4))
+	return data
+}
+
+func elfNativeSystemDlcloseFixture(exported string) []byte {
+	data := elfNativeDependencyFixture("libdl.so", exported, "dlclose")
+	words := []uint32{
+		0xa9bf7bf3, // stp x19, x30, [sp, #-16]!
+		0xaa0203e0, // mov x0, x2 (the JNI long handle)
+		0x580001c8, // ldr x8, relocated dlclose pointer at 0x1040
+		0xd63f0100, // blr x8
+		0xa8c17bf3, // ldp x19, x30, [sp], #16
+		0xd65f03c0, // ret
+	}
+	for index, word := range words {
+		binary.LittleEndian.PutUint32(data[0x1000+index*4:], word)
+	}
 	binary.LittleEndian.PutUint64(data[0x1128:], uint64(len(words)*4))
 	binary.LittleEndian.PutUint64(data[0x1460:], uint64(len(words)*4))
 	return data
