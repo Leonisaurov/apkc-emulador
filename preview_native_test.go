@@ -4329,6 +4329,159 @@ func elfNativeSystemStrlenFixture(exported string) []byte {
 	return data
 }
 
+func TestDexNativeJNIDlopenAndDlsymResolveBionicSystemProfile(t *testing.T) {
+	libcPath := os.Getenv("APKC_ANDROID_BIONIC_LIBC_FIXTURE")
+	if libcPath == "" {
+		t.Skip("set APKC_ANDROID_BIONIC_LIBC_FIXTURE to an Android ARM64 libc.so")
+	}
+	libc, err := os.ReadFile(libcPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	profile, err := nativearm64.NewAndroidGuestSystemProfile(26, nativearm64.AndroidABIArm64V8A,
+		map[string][]byte{"libc.so": libc})
+	if err != nil {
+		t.Fatalf("load API 26 Bionic system profile: %v", err)
+	}
+	openName := "Java_prueba_nativefixture_NativeBridge_openBionicLibrary"
+	callName := "Java_prueba_nativefixture_NativeBridge_callBionicStrnlen"
+	dexBytes := dexDeFuentes(t,
+		fuenteJava{nombre: "NativeBridge.java", contenido: `package prueba.nativefixture;
+public class NativeBridge {
+  public static native long openBionicLibrary();
+  public static native int callBionicStrnlen(long handle);
+  public static void main(String[] args) {
+    System.loadLibrary("guest_bionic_profile_open");
+    long handle = openBionicLibrary();
+    System.loadLibrary("guest_bionic_profile_dlsym");
+    System.out.println(callBionicStrnlen(handle));
+  }
+}`},
+		fuenteJava{nombre: "NativeActivity.java", contenido: `package prueba.nativefixture;
+import android.app.Activity;
+import android.os.Bundle;
+public class NativeActivity extends Activity {
+  public void onCreate(Bundle state) { NativeBridge.main(new String[0]); }
+}`},
+	)
+	manifest, err := escribeAXML(manifiestoConActividad("prueba.nativefixture.NativeActivity"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var apk bytes.Buffer
+	writer := zip.NewWriter(&apk)
+	for _, file := range []struct {
+		name string
+		data []byte
+	}{
+		{name: "AndroidManifest.xml", data: manifest},
+		{name: "classes.dex", data: dexBytes},
+		{name: "lib/arm64-v8a/libguest_bionic_profile_open.so", data: elfNativeProfileOpenFixture(openName)},
+		{name: "lib/arm64-v8a/libguest_bionic_profile_dlsym.so", data: elfNativeProfileDlsymFixture(callName)},
+	} {
+		entry, err := writer.Create(file.name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := entry.Write(file.data); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	archive, err := zip.NewReader(bytes.NewReader(apk.Bytes()), int64(apk.Len()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dex, err := readDex(dexBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	program, err := cargaPrograma(dex)
+	if err != nil {
+		t.Fatal(err)
+	}
+	program.androidSystemProfile = profile
+	program.nativeLibrary = cargadorNativoARM64DeAPK(archive)
+	machine := nuevaMaquina(program, nil)
+	class := "Lprueba/nativefixture/NativeBridge;"
+	main := program.clases[class].metodos["main([Ljava/lang/String;)V"]
+	if main == nil {
+		t.Fatal("compiled DEX has no NativeBridge.main")
+	}
+	if _, err := machine.ejecutaCuerpo(class, main,
+		[]any{&arregloDalvik{tipo: "[Ljava/lang/String;", datos: []any{}}},
+		[]string{"[Ljava/lang/String;"}); err != nil {
+		t.Fatalf("DEX -> JNI -> dlopen(profile libc.so) -> dlsym(strnlen) failed: %v; notices=%v", err, machine.avisos)
+	}
+	if len(machine.consola) != 1 || machine.consola[0].Texto != "9" {
+		t.Fatalf("profile dlsym strnlen result=%v; want 9", machine.consola)
+	}
+}
+
+func elfNativeNoDependencyImportFixture(exported, imported string) []byte {
+	data := elfNativeDependencyFixture("", exported, imported)
+	dynamic := data[0x1280 : 0x1280+9*16]
+	copy(dynamic[:7*16], dynamic[16:8*16])
+	clear(dynamic[7*16 : 8*16])
+	binary.LittleEndian.PutUint64(dynamic[7*16:], uint64(elf.DT_NULL))
+	binary.LittleEndian.PutUint64(data[120+32:], 8*16)
+	binary.LittleEndian.PutUint64(data[120+40:], 8*16)
+	binary.LittleEndian.PutUint64(data[0x1400+5*64+32:], 8*16)
+	return data
+}
+
+func elfNativeProfileOpenFixture(exported string) []byte {
+	const nameAddress = 0x13c0
+	data := elfNativeNoDependencyImportFixture(exported, "dlopen")
+	words := []uint32{
+		0xa9bf7bf3, // stp x19, x30, [sp, #-16]!
+		0x10001de0, // adr x0, libc.so at 0x13c0
+		0xd2800041, // mov x1, #RTLD_NOW
+		0x580001a8, // ldr x8, relocated dlopen pointer at 0x1040
+		0xd63f0100, // blr x8
+		0xa8c17bf3, // ldp x19, x30, [sp], #16
+		0xd65f03c0, // ret
+	}
+	for index, word := range words {
+		binary.LittleEndian.PutUint32(data[0x1000+index*4:], word)
+	}
+	copy(data[nameAddress:], "libc.so\x00")
+	binary.LittleEndian.PutUint64(data[0x1128:], uint64(len(words)*4))
+	binary.LittleEndian.PutUint64(data[0x1460:], uint64(len(words)*4))
+	return data
+}
+
+func elfNativeProfileDlsymFixture(exported string) []byte {
+	data := elfNativeNoDependencyImportFixture(exported, "dlsym")
+	adr := func(register int, delta int) uint32 {
+		immediate := uint32(delta) & 0x1fffff
+		return 0x10000000 | (immediate&3)<<29 | ((immediate>>2)&0x7ffff)<<5 | uint32(register)
+	}
+	words := []uint32{
+		0xa9bf7bf3,            // stp x19, x30, [sp, #-16]!
+		0xaa0203f3,            // mov x19, x2 (JNI long handle)
+		0xaa1303e0,            // mov x0, x19
+		adr(1, 0x13c0-0x100c), // adr x1, strnlen symbol
+		0x58000188,            // ldr x8, relocated dlsym pointer at 0x1040
+		0xd63f0100,            // blr x8
+		0xaa0003f3,            // mov x19, x0 (real Bionic strnlen pointer)
+		adr(0, 0x13c8-0x101c), // adr x0, bionic-ok string
+		0xd2800801,            // mov x1, #64
+		0xd63f0260,            // blr x19
+		0xa8c17bf3,            // ldp x19, x30, [sp], #16
+		0xd65f03c0,            // ret
+	}
+	for index, word := range words {
+		binary.LittleEndian.PutUint32(data[0x1000+index*4:], word)
+	}
+	copy(data[0x13c0:], "strnlen\x00bionic-ok\x00")
+	binary.LittleEndian.PutUint64(data[0x1128:], uint64(len(words)*4))
+	binary.LittleEndian.PutUint64(data[0x1460:], uint64(len(words)*4))
+	return data
+}
+
 func TestDexJNIStaticFieldPropagaExceptionInInitializerYNoClassDefFound(t *testing.T) {
 	const (
 		className   = "prueba/nativefixture/FailedStaticFields"
