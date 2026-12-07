@@ -2914,6 +2914,8 @@ func TestTermuxRealAPKLoadsItsNativeLibraryThroughDex(t *testing.T) {
 		if err != nil {
 			t.Fatalf("create Android API 26 ARM64 system profile from Bionic fixture: %v", err)
 		}
+		program.androidSystemProfile = machine.androidSystemProfile
+		t.Logf("Termux JNI guest uses Android system profile %s", machine.androidSystemProfile.Identity())
 	}
 	if termuxELFPath != "" {
 		termuxELF, readErr := os.ReadFile(termuxELFPath)
