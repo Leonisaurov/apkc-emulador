@@ -3447,9 +3447,22 @@ func (m *maquinaDalvik) cargaBibliotecaNativa(funcion, solicitada string) error 
 		return falla(estado, "biblioteca-no-disponible", err)
 	}
 	if m.prog.nativeGuest == nil {
-		m.prog.nativeGuest, err = nativearm64.NewGuest(34)
+		api := 34
+		if m.prog.androidSystemProfile != nil {
+			api = m.prog.androidSystemProfile.APILevel()
+		}
+		m.prog.nativeGuest, err = nativearm64.NewGuest(api)
 		if err != nil {
 			return falla("fallida", "guest-no-inicializado", err)
+		}
+		if m.prog.androidSystemProfile != nil {
+			if err := m.prog.nativeGuest.SetAndroidSystemProfile(m.prog.androidSystemProfile); err != nil {
+				m.prog.nativeGuest = nil
+				return falla("fallida", "perfil-sistema-jni-no-compatible", err)
+			}
+		}
+		if m.apkTargetSDK > 0 {
+			m.prog.nativeGuest.SetTargetSDKVersion(uint32(m.apkTargetSDK))
 		}
 	}
 	m.prog.nativeGuest.SetStaticFieldAccess(m)
