@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -4106,6 +4107,116 @@ public class NativeActivity extends Activity {
 	if len(m.intentosNativos) != 1 || m.intentosNativos[0].Estado != "cargada" {
 		t.Fatalf("consumer DSO did not finish System.loadLibrary: %+v", m.intentosNativos)
 	}
+}
+
+func TestDexNativeDlopenAbrePluginDeLaAPK(t *testing.T) {
+	const (
+		consumerName = "libguest_dl_fixture.so"
+		pluginName   = "libnative_plugin.so"
+		symbol       = "Java_prueba_nativefixture_NativeBridge_openPlugin"
+	)
+	consumer := elfNativeDlopenFixture(symbol, pluginName)
+	plugin := elfNativeSymbolFixture("native_plugin_answer")
+	dexBytes := dexDeFuentes(t,
+		fuenteJava{nombre: "NativeBridge.java", contenido: `package prueba.nativefixture;
+public class NativeBridge {
+  public static native long openPlugin();
+  public static void main(String[] args) {
+    System.loadLibrary("guest_dl_fixture");
+    System.out.println(openPlugin());
+  }
+}`},
+		fuenteJava{nombre: "NativeActivity.java", contenido: `package prueba.nativefixture;
+import android.app.Activity;
+import android.os.Bundle;
+public class NativeActivity extends Activity {
+  public void onCreate(Bundle state) { NativeBridge.main(new String[0]); }
+}`},
+	)
+	manifest, err := escribeAXML(manifiestoConActividad("prueba.nativefixture.NativeActivity"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var apk bytes.Buffer
+	writer := zip.NewWriter(&apk)
+	for _, file := range []struct {
+		name string
+		data []byte
+	}{
+		{name: "AndroidManifest.xml", data: manifest},
+		{name: "classes.dex", data: dexBytes},
+		{name: "lib/arm64-v8a/" + consumerName, data: consumer},
+		{name: "lib/arm64-v8a/" + pluginName, data: plugin},
+	} {
+		entry, err := writer.Create(file.name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := entry.Write(file.data); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	archive, err := zip.NewReader(bytes.NewReader(apk.Bytes()), int64(apk.Len()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dex, err := readDex(dexBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	program, err := cargaPrograma(dex)
+	if err != nil {
+		t.Fatal(err)
+	}
+	program.nativeLibrary = cargadorNativoARM64DeAPK(archive)
+	machine := nuevaMaquina(program, nil)
+	class := "Lprueba/nativefixture/NativeBridge;"
+	main := program.clases[class].metodos["main([Ljava/lang/String;)V"]
+	if main == nil {
+		t.Fatal("compiled DEX has no NativeBridge.main")
+	}
+	if _, err := machine.ejecutaCuerpo(class, main,
+		[]any{&arregloDalvik{tipo: "[Ljava/lang/String;", datos: []any{}}},
+		[]string{"[Ljava/lang/String;"}); err != nil {
+		t.Fatalf("DEX -> JNI -> dlopen APK plugin failed: %v; notices=%v", err, machine.avisos)
+	}
+	if machine.prog.nativeGuest == nil || machine.prog.nativeGuest.Image() == nil {
+		t.Fatal("dlopen did not map the APK plugin into the ARM64 guest")
+	}
+	want := strconv.FormatUint(machine.prog.nativeGuest.Image().Base, 10)
+	if len(machine.consola) != 1 || machine.consola[0].Texto != want {
+		t.Fatalf("native dlopen returned %v; want plugin handle %s", machine.consola, want)
+	}
+	if len(machine.intentosNativos) != 1 || machine.intentosNativos[0].Estado != "cargada" {
+		t.Fatalf("System.loadLibrary root status=%+v", machine.intentosNativos)
+	}
+}
+
+func elfNativeDlopenFixture(exported, library string) []byte {
+	const (
+		textOffset  = 0x1000
+		nameAddress = 0x13c0
+	)
+	data := elfNativeDependencyFixture("libdl.so", exported, "dlopen")
+	words := []uint32{
+		0xa9bf7bf3, // stp x19, x30, [sp, #-16]!
+		0x10001de0, // adr x0, library name at 0x13c0
+		0xd2800041, // mov x1, #RTLD_NOW
+		0x580001a8, // ldr x8, relocated dlopen pointer at 0x1040
+		0xd63f0100, // blr x8
+		0xa8c17bf3, // ldp x19, x30, [sp], #16
+		0xd65f03c0, // ret
+	}
+	for index, word := range words {
+		binary.LittleEndian.PutUint32(data[textOffset+index*4:], word)
+	}
+	copy(data[nameAddress:], append([]byte(library), 0))
+	binary.LittleEndian.PutUint64(data[0x1128:], uint64(len(words)*4))
+	binary.LittleEndian.PutUint64(data[0x1460:], uint64(len(words)*4))
+	return data
 }
 
 func TestDexJNIStaticFieldPropagaExceptionInInitializerYNoClassDefFound(t *testing.T) {
