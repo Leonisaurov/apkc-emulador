@@ -4608,7 +4608,7 @@ func elfNativeSystemSqrtfFixture(exported string) []byte {
 	return data
 }
 
-func TestDexNativeJNIExecutesRealBionicDlopenWrapperFromSystemProfile(t *testing.T) {
+func TestDexNativeJNIExecutesRealBionicDlopenAndDlsymWrappersFromSystemProfile(t *testing.T) {
 	libcPath := os.Getenv("APKC_ANDROID_PROFILE_BIONIC_LIBC_FIXTURE")
 	libmPath := os.Getenv("APKC_ANDROID_PROFILE_BIONIC_LIBM_FIXTURE")
 	libdlPath := os.Getenv("APKC_ANDROID_PROFILE_BIONIC_LIBDL_FIXTURE")
@@ -4632,20 +4632,28 @@ func TestDexNativeJNIExecutesRealBionicDlopenWrapperFromSystemProfile(t *testing
 		t.Fatalf("load API 26 Bionic libc/libm/libdl profile: %v", err)
 	}
 	const (
-		libraryName = "libguest_bionic_libdl_fixture.so"
-		pluginName  = "libbionic_dlopen_plugin.so"
-		symbol      = "Java_prueba_nativefixture_NativeBridge_openPlugin"
+		libraryName      = "libguest_bionic_libdl_fixture.so"
+		dlsymLibraryName = "libguest_bionic_dlsym_fixture.so"
+		pluginName       = "libbionic_dlopen_plugin.so"
+		symbol           = "Java_prueba_nativefixture_NativeBridge_openPlugin"
+		dlsymSymbol      = "Java_prueba_nativefixture_NativeBridge_lookupPlugin"
 	)
 	native := elfNativeSystemDlopenFixture(symbol, pluginName)
+	dlsymNative := elfNativeSystemDlsymFixture(dlsymSymbol, "plugin_answer")
 	plugin := elfNativeDependencyFixture("libc.so", "plugin_answer", "memcpy")
 	dexBytes := dexDeFuentes(t,
 		fuenteJava{nombre: "NativeBridge.java", contenido: `package prueba.nativefixture;
 public class NativeBridge {
   public static native long openPlugin();
+  public static native long lookupPlugin(long handle);
   public static void main(String[] args) {
     System.loadLibrary("guest_bionic_libdl_fixture");
-    if (openPlugin() != 0L) System.out.println("bionic-dlopen-ok");
-    else System.out.println("failed");
+    long handle = openPlugin();
+    if (handle == 0L) { System.out.println("bionic-dlopen-failed"); return; }
+    System.out.println("bionic-dlopen-ok");
+    System.loadLibrary("guest_bionic_dlsym_fixture");
+    if (lookupPlugin(handle) != 0L) System.out.println("bionic-dlsym-ok");
+    else System.out.println("bionic-dlsym-failed");
   }
 }`},
 		fuenteJava{nombre: "NativeActivity.java", contenido: `package prueba.nativefixture;
@@ -4668,6 +4676,7 @@ public class NativeActivity extends Activity {
 		{name: "AndroidManifest.xml", data: manifest},
 		{name: "classes.dex", data: dexBytes},
 		{name: "lib/arm64-v8a/" + libraryName, data: native},
+		{name: "lib/arm64-v8a/" + dlsymLibraryName, data: dlsymNative},
 		{name: "lib/arm64-v8a/" + pluginName, data: plugin},
 	} {
 		entry, err := writer.Create(file.name)
@@ -4707,15 +4716,17 @@ public class NativeActivity extends Activity {
 		t.Fatalf("DEX -> JNI -> real API 26 Bionic libdl.dlopen -> Go loader bridge failed: %v; notices=%v",
 			err, machine.avisos)
 	}
-	if len(machine.consola) != 1 || machine.consola[0].Texto != "bionic-dlopen-ok" {
-		t.Fatalf("real Bionic libdl.dlopen output=%v; want bionic-dlopen-ok", machine.consola)
+	if len(machine.consola) != 2 || machine.consola[0].Texto != "bionic-dlopen-ok" ||
+		machine.consola[1].Texto != "bionic-dlsym-ok" {
+		t.Fatalf("real Bionic libdl.dlopen/dlsym output=%v; want both wrappers to load and resolve the plugin", machine.consola)
 	}
 	guest := machine.prog.nativeGuest
 	if guest == nil {
 		t.Fatal("real Bionic libdl left no JNI guest")
 	}
-	if image := guest.Image(); image == nil || image.SONAME != pluginName {
-		t.Fatalf("real Bionic libdl did not load the APK plugin: image=%+v", image)
+	pluginImage, pluginLoaded := guest.LoadedImage(pluginName)
+	if !pluginLoaded || pluginImage == nil {
+		t.Fatalf("real Bionic libdl did not load the APK plugin: image=%+v loaded=%t", pluginImage, pluginLoaded)
 	}
 	consumer, ok := guest.LoadedImage(libraryName)
 	if !ok {
@@ -4737,8 +4748,25 @@ public class NativeActivity extends Activity {
 		t.Fatalf("JNI consumer dlopen JUMP_SLOT=%#x; want real Bionic libdl.so export at %#x",
 			linkedDlopen, realDlopen)
 	}
+	dlsymConsumer, ok := guest.LoadedImage(dlsymLibraryName)
+	if !ok {
+		t.Fatalf("JNI dlsym consumer %s was not retained in the guest", dlsymLibraryName)
+	}
+	realDlsym := libdl.ExportedSymbols["dlsym"]
+	if realDlsym == 0 {
+		t.Fatal("API 26 Bionic libdl.so does not export dlsym")
+	}
+	if err := dlsymConsumer.Read(dlsymConsumer.Base+0x1040, slot[:]); err != nil {
+		t.Fatalf("read JNI consumer dlsym JUMP_SLOT: %v", err)
+	}
+	if linkedDlsym := binary.LittleEndian.Uint64(slot[:]); linkedDlsym != realDlsym {
+		t.Fatalf("JNI consumer dlsym JUMP_SLOT=%#x; want real Bionic libdl.so export at %#x",
+			linkedDlsym, realDlsym)
+	}
 	t.Logf("executed real API 26 Bionic libdl.so dlopen at %#x (consumer JUMP_SLOT %#x); its ld-android.so import reached the Go guest loader and loaded %s",
 		realDlopen, consumer.Base+0x1040, pluginName)
+	t.Logf("executed real API 26 Bionic libdl.so dlsym at %#x (consumer JUMP_SLOT %#x); its ld-android.so import resolved plugin_answer at %#x",
+		realDlsym, dlsymConsumer.Base+0x1040, pluginImage.ExportedSymbols["plugin_answer"])
 }
 
 func elfNativeSystemDlopenFixture(exported, pluginName string) []byte {
@@ -4759,6 +4787,31 @@ func elfNativeSystemDlopenFixture(exported, pluginName string) []byte {
 		binary.LittleEndian.PutUint32(data[0x1000+index*4:], word)
 	}
 	copy(data[pluginNameAddress:], pluginName+"\x00")
+	binary.LittleEndian.PutUint64(data[0x1128:], uint64(len(words)*4))
+	binary.LittleEndian.PutUint64(data[0x1460:], uint64(len(words)*4))
+	return data
+}
+
+func elfNativeSystemDlsymFixture(exported, targetSymbol string) []byte {
+	const targetSymbolAddress = 0x13c0
+	data := elfNativeDependencyFixture("libdl.so", exported, "dlsym")
+	adr := func(register int, delta int) uint32 {
+		immediate := uint32(delta) & 0x1fffff
+		return 0x10000000 | (immediate&3)<<29 | ((immediate>>2)&0x7ffff)<<5 | uint32(register)
+	}
+	words := []uint32{
+		0xa9bf7bf3,                         // stp x19, x30, [sp, #-16]!
+		0xaa0203e0,                         // mov x0, x2 (the JNI long handle)
+		adr(1, targetSymbolAddress-0x1008), // adr x1, target symbol
+		0x580001a8,                         // ldr x8, relocated dlsym pointer at 0x1040
+		0xd63f0100,                         // blr x8
+		0xa8c17bf3,                         // ldp x19, x30, [sp], #16
+		0xd65f03c0,                         // ret
+	}
+	for index, word := range words {
+		binary.LittleEndian.PutUint32(data[0x1000+index*4:], word)
+	}
+	copy(data[targetSymbolAddress:], targetSymbol+"\x00")
 	binary.LittleEndian.PutUint64(data[0x1128:], uint64(len(words)*4))
 	binary.LittleEndian.PutUint64(data[0x1460:], uint64(len(words)*4))
 	return data
