@@ -793,23 +793,21 @@ func TestTermuxAPKIniciaYEnlazaSuServicio(t *testing.T) {
 	}
 	commandOutput, err := guest.ReadVirtualPTYOutput(masterFD, 64<<10)
 	if err != nil || !bytes.Contains(commandOutput, []byte("printf APKC_PTY_RESUMED")) ||
-		guest.VirtualChildRunning(shellPID) {
-		t.Fatalf("Termux PTY input result output=%q running=%v err=%v; want echoed input and diagnosed Bash exit",
+		!bytes.Contains(commandOutput, []byte("APKC_PTY_RESUMED")) || !guest.VirtualChildRunning(shellPID) {
+		t.Fatalf("Termux PTY input result output=%q running=%v err=%v; want command echo, printf output and a live Bash",
 			commandOutput, guest.VirtualChildRunning(shellPID), err)
 	}
 	updatedExecutions := guest.VirtualSubprocessExecutions()
-	var terminatedLogin *nativearm64.VirtualSubprocessExecution
+	var liveLogin *nativearm64.VirtualSubprocessExecution
 	for index := range updatedExecutions {
 		if updatedExecutions[index].Executable == "/data/data/com.termux/files/usr/bin/login" {
-			terminatedLogin = &updatedExecutions[index]
+			liveLogin = &updatedExecutions[index]
 		}
 	}
-	if terminatedLogin == nil || terminatedLogin.Running || terminatedLogin.ExitCode != 134 ||
-		!bytes.Contains(terminatedLogin.Stderr, []byte("passed to free: value not allocated")) {
-		t.Fatalf("Termux Bash after first PTY line=%+v; want SIGABRT status 134", terminatedLogin)
+	if liveLogin == nil || !liveLogin.Running || liveLogin.ExitCode != 0 {
+		t.Fatalf("Termux Bash after first PTY line=%+v; want the interactive process to remain alive", liveLogin)
 	}
-	t.Logf("Termux login accepted PTY bytes but Bionic aborted Bash with SIGABRT (status %d); stderr=%q; interactive command execution remains pending",
-		terminatedLogin.ExitCode, terminatedLogin.Stderr)
+	t.Logf("Termux Activity PTY executed printf and kept Bash alive for the next prompt")
 	for _, aviso := range modelo.Ejecucion.Avisos {
 		if strings.Contains(aviso, "bindService-inerte") {
 			t.Fatalf("la APK real de Termux aún cayó en el bindService inerte: %v", modelo.Ejecucion.Avisos)
