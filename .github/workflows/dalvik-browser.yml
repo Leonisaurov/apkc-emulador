@@ -1,0 +1,64 @@
+name: Dalvik browser compatibility
+on:
+  push:
+    branches: [chatgpt/dalvik-development]
+    paths: ['.github/workflows/dalvik-browser.yml', 'laboratorio/**', 'preview*.go']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Leonisaurov/apkc-web
+          ref: bcf6b20e491800f716f4ac48518a6cc3300e8bd1
+          path: web
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24.0'
+          cache: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Build
+        run: |
+          sh laboratorio/preparar.sh "$PWD/web" "$PWD/dist"
+          sdkmanager "platforms;android-34" "build-tools;34.0.0"
+          mkdir -p evidence
+          bash laboratorio/fixtures/contador/build.sh "$PWD/evidence/contador.apk"
+      - name: Real browser and OPFS
+        run: |
+          python3 -m pip install playwright
+          python3 -m playwright install --with-deps chromium
+          # Use the browser installed by Playwright, without changing its security policy.
+          BROWSER=$(python3 -c 'from playwright.sync_api import sync_playwright; p=sync_playwright().start(); print(p.chromium.executable_path); p.stop()')
+          sudo ln -sf "$BROWSER" /usr/bin/chromium
+          python3 laboratorio/servir.py dist --port 8765 >evidence/server.log 2>&1 &
+          SERVER=$!
+          trap 'kill "$SERVER" 2>/dev/null || true' EXIT
+          for i in {1..20}; do curl -fsS http://127.0.0.1:8765/ >/dev/null && break; sleep 1; done
+          set -o pipefail
+          python3 laboratorio/fixtures/prueba-integrada.py dist evidence/contador.apk evidence/opfs contador --url http://127.0.0.1:8765/ | tee evidence/opfs.log
+      - name: Download external unmodified APKs
+        if: always()
+        run: |
+          mkdir -p evidence/external
+          curl --fail --location --retry 2 --max-time 180 https://f-droid.org/repo/com.martinmimigames.simplefileexplorer_20.apk -o evidence/external/little-file-explorer.apk
+          curl --fail --location --retry 2 --max-time 180 https://f-droid.org/repo/org.fdroid.fdroid_2000053.apk -o evidence/external/f-droid.apk
+          curl --fail --location --retry 2 --max-time 180 https://f-droid.org/repo/de.tobiasbielefeld.solitaire_71.apk -o evidence/external/solitaire.apk
+          curl --fail --location --retry 2 --max-time 180 https://github.com/termux/termux-app/releases/download/v0.118.3/termux-app_v0.118.3+github-debug_arm64-v8a.apk -o evidence/external/termux.apk
+          sha256sum evidence/external/*.apk | tee evidence/external/SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: dalvik-browser-evidence
+          path: evidence/
+          retention-days: 7
