@@ -485,7 +485,13 @@ func (s *sesionPreview) aplicaEvento(ev eventoUsuario) error {
 	// `id/lista:N` es un clic en una fila y no un id literal: comparte el despacho con la pasada
 	// única. Si el pedido no es una fila, se entrega abajo como un evento normal.
 	atendida := false
-	if ev.Tipo == ordenPulsarTipo {
+	if ev.Tipo == ordenPulsarTipo && esOrdenDeDialogo(ev.Dato) {
+		if err := s.m.pulsaBotonDeDialogo(ev.Dato); err != nil {
+			return err
+		}
+		s.res.Pulsaciones = append(s.res.Pulsaciones, ev.Dato)
+		atendida = true
+	} else if ev.Tipo == ordenPulsarTipo {
 		var err error
 		atendida, err = s.m.pulsaFilaPedida(s.m.tabla, s.res, ev.Dato)
 		if err != nil {
@@ -555,6 +561,7 @@ func (s *sesionPreview) actualizaRes() {
 	res.IntentosNativos = append(res.IntentosNativos[:0], s.intentosNativos...)
 	s.actualizaTerminales()
 	res.Reloj = m.ahora()
+	res.RelojPendiente = len(m.cola) > 0 && !m.cortada
 	if m.registro != nil {
 		res.Ciclo = append([]string(nil), *m.registro...)
 	}

@@ -916,8 +916,22 @@ func TestLaSesionAvanzaElRelojConLaOrden(t *testing.T) {
 	if err != nil {
 		t.Fatalf("la sesión del cronómetro no arrancó: %v", err)
 	}
-	mustLinea(t, s, "iniciar", []string{"--pulsar", "id/iniciar"})
+	if s.res.RelojPendiente {
+		t.Fatal("reloj activo sin tareas")
+	}
+	inicio := mustLinea(t, s, "iniciar", []string{"--pulsar", "id/iniciar"})
+	var reloj struct {
+		Ejecucion struct {
+			Pendiente bool `json:"relojPendiente"`
+		} `json:"ejecucion"`
+	}
+	if err := json.Unmarshal([]byte(inicio), &reloj); err != nil || !reloj.Ejecucion.Pendiente {
+		t.Fatalf("no publicó tarea pendiente: %v", err)
+	}
 	linea := mustLinea(t, s, "avance", []string{"--avanzar", "1000"})
+	if s.res.RelojPendiente {
+		t.Fatal("reloj sigue activo tras vaciar la cola")
+	}
 
 	var modelo struct {
 		Ejecucion struct {
@@ -1323,5 +1337,39 @@ func TestLaSesionVivaPublicaLaBarraMedida(t *testing.T) {
 				t.Errorf("la franja de %s no lleva el android:label del manifiesto", caso.nombre)
 			}
 		})
+	}
+}
+
+// La sesión incremental debe compartir el despacho de diálogos del preview de pasada única.
+func TestLaSesionEntregaBotonesDeDialogo(t *testing.T) {
+	apk := apkDelContador(t,
+		fuenteJava{nombre: "R.java", contenido: rContador(t)},
+		fuenteJava{nombre: "MainActivity.java", contenido: fuenteDialogo})
+	s, err := nuevaSesionPreview(apk, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	modelo := func(id, pedido string) *modeloVista {
+		t.Helper()
+		var m modeloVista
+		if err := json.Unmarshal([]byte(mustLinea(t, s, id, []string{"--pulsar", pedido})), &m); err != nil {
+			t.Fatal(err)
+		}
+		return &m
+	}
+	if _, codigo := entrega(t, s, "sin-dialogo", []string{"--pulsar", "dialogo/positivo"}); codigo != 2 {
+		t.Fatal("aceptó botón sin diálogo")
+	}
+	for i, prueba := range []struct{ pedido, texto string }{{"dialogo/positivo", "Aceptado"}, {"dialogo/negativo", "Cancelado"}} {
+		if m := modelo(fmt.Sprint(i, "abrir"), "id/pulsar"); m.Dialogo == nil {
+			t.Fatal("no abrió diálogo")
+		}
+		m := modelo(fmt.Sprint(i, "responder"), prueba.pedido)
+		if m.Dialogo != nil || len(m.Ejecucion.Dialogos) != 0 || textoDelModelo(t, m) != prueba.texto {
+			t.Fatalf("diálogo: %+v", m)
+		}
+		if m.Ejecucion.Pulsaciones[len(m.Ejecucion.Pulsaciones)-1] != prueba.pedido {
+			t.Fatal("falta historial de botón")
+		}
 	}
 }

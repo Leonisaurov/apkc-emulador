@@ -1,6 +1,6 @@
 import { modeloDeSalida, pintarModelo, nodosAplanados, maxDesplazamiento,
   modeloConMinimos } from './vendor/vista-previa.js';
-import { oyenteEnPunto, editableEnPunto, textoEditableDe } from './interaccion.js';
+import { oyenteEnPunto, editableEnPunto, textoEditableDe, botonDialogoEnPunto } from './interaccion.js';
 import { crearHost } from './host.js';
 
 const $ = id => document.getElementById(id);
@@ -9,6 +9,8 @@ const limiteAPK = 128 * 1024 * 1024;
 const rutaAPK = '/laboratorio/entrada.apk';
 let modelo = null, pintado = null, ocupado = false, sesion = 0, ultimo = null;
 let desplazamiento = 0, campo = null, gesto = null, epoca = 0;
+let pulso = null, avanceReloj = null, relojSuspendido = false;
+const cadenciaReloj = 50;
 function log(s) { registro.textContent = (registro.textContent + '\n' + String(s)).slice(-16000); }
 function status(s) { estado.textContent = s; log(s); }
 const host = crearHost(log);
@@ -61,23 +63,49 @@ async function ejecutar(argv, turno) {
   }
   return m;
 }
+// El reloj lo mueve la cola real del intérprete. No se deduce del texto de una app
+// ni se fabrica un reloj de Android. Se congela al ocultar el laboratorio.
+function detenerReloj() { if (pulso !== null) clearTimeout(pulso); pulso = null; }
+function programarReloj() {
+  if (pulso !== null || avanceReloj || ocupado || document.hidden || relojSuspendido ||
+      !host.activo() || modelo?.ejecucion?.relojPendiente !== true) return;
+  pulso = setTimeout(() => {
+    pulso = null;
+    if (ocupado || document.hidden || !host.activo() || modelo?.ejecucion?.relojPendiente !== true) return;
+    const turno = epoca;
+    // Paso lógico fijo como en Studio: acotado incluso con una pestaña suspendida.
+    avanceReloj = (async () => {
+      try { presentar(await ejecutar(['preview', '--sesion', String(sesion), '--avanzar', String(cadenciaReloj)], turno), true); }
+      catch (e) { if (turno === epoca) { relojSuspendido = true; status('Error: ' + e.message); } }
+      finally { avanceReloj = null; programarReloj(); }
+    })();
+  }, cadenciaReloj);
+}
 async function trabajo(fn) {
   if (ocupado) return;
+  ocupado = true; controles(); detenerReloj();
+  const anterior = epoca;
+  // No perder una pulsación por un latido en curso; esperar esa única orden antes de enviar otra.
+  if (avanceReloj) await avanceReloj;
+  if (anterior !== epoca) return; // apagado/cancelación durante la espera
   const turno = ++epoca;
-  ocupado = true; controles();
+  relojSuspendido = false;
   try { await fn(turno); }
   catch (e) {
     if (turno === epoca) {
+      relojSuspendido = true;
       status('Error: ' + e.message);
       if (!host.activo()) { modelo = null; pintar(); }
     }
-  } finally { if (turno === epoca) { ocupado = false; controles(); } }
+  } finally { if (turno === epoca) { ocupado = false; controles(); programarReloj(); } }
 }
-function presentar(m) {
+function presentar(m, silencioso = false) {
+  const cambiaActividad = modelo?.actividad !== m.actividad;
+  if (modelo && cambiaActividad) { desplazamiento = 0; gesto = null; cerrarCampo(); }
   modelo = m;
   desplazamiento = Math.min(desplazamiento, maxDesplazamiento(m));
   pintar();
-  status(`${m.paquete || 'APK'} · ${m.aproximado === false ? 'modelo' : 'modelo aproximado'} · ${m.actividad || ''}`);
+  if (!silencioso || cambiaActividad) status(`${m.paquete || 'APK'} · ${m.aproximado === false ? 'modelo' : 'modelo aproximado'} · ${m.actividad || ''}`);
   canvas.dataset.sesion = String(sesion);
 }
 function cerrarCampo() { campo = null; $('entrada').hidden = true; }
@@ -107,8 +135,9 @@ async function arrancar(file) {
   });
 }
 async function orden(...args) {
+  const origen = modelo?.actividad;
   await trabajo(async turno => {
-    if (!modelo) return;
+    if (!modelo || modelo.actividad !== origen) return;
     presentar(await ejecutar(['preview', '--sesion', String(sesion), ...args], turno));
   });
 }
@@ -117,6 +146,12 @@ function elegir(e) {
   const rect = canvas.getBoundingClientRect();
   const x = (e.clientX - rect.left) * pintado.ancho / rect.width;
   let y = (e.clientY - rect.top) * pintado.alto / rect.height;
+  if (pintado.modelo?.dialogoVista) {
+    cerrarCampo();
+    const id = botonDialogoEnPunto(pintado, x, y);
+    if (id) orden('--pulsar', id);
+    return; // modal: nunca atraviesa la capa hacia vistas de la actividad
+  }
   if (y >= pintado.alto - (pintado.decor?.abajo || 0)) return;
   y -= pintado.decor?.arriba || 0;
   let r = editableEnPunto(pintado.modelo, pintado.ancho, pintado.alto, x, y, desplazamiento);
@@ -148,7 +183,7 @@ canvas.addEventListener('pointerdown', e => {
 canvas.addEventListener('pointermove', e => {
   if (!gesto || gesto.id !== e.pointerId || ocupado) return;
   if (Math.hypot(e.clientX - gesto.x, e.clientY - gesto.y) > 8) gesto.movido = true;
-  if (gesto.movido) {
+  if (gesto.movido && !pintado?.modelo?.dialogoVista) {
     desplazamiento = Math.max(0, Math.min(maxDesplazamiento(modelo), gesto.base + (gesto.y - e.clientY) / (pintado?.escala || 1)));
     pintar();
   }
@@ -160,7 +195,7 @@ canvas.addEventListener('pointerup', e => {
 canvas.addEventListener('pointercancel', () => gesto = null);
 canvas.addEventListener('wheel', e => {
   if (!modelo || ocupado) return;
-  e.preventDefault(); desplazamiento = Math.max(0, Math.min(maxDesplazamiento(modelo), desplazamiento + e.deltaY / (pintado?.escala || 1))); pintar();
+  e.preventDefault(); if (pintado?.modelo?.dialogoVista) return; desplazamiento = Math.max(0, Math.min(maxDesplazamiento(modelo), desplazamiento + e.deltaY / (pintado?.escala || 1))); pintar();
 }, { passive: false });
 $('abrir').onclick = () => $('apk').click();
 $('apk').onchange = () => { const f = $('apk').files[0]; $('apk').value = ''; if (f) arrancar(f); };
@@ -168,7 +203,7 @@ marco.ondragover = e => e.preventDefault();
 marco.ondrop = e => { e.preventDefault(); const f = e.dataTransfer.files[0]; if (f && !ocupado) arrancar(f); };
 $('reiniciar').onclick = () => { if (ultimo) arrancar(ultimo); };
 $('cerrar').onclick = () => {
-  epoca++; ocupado = false; host.cerrar(); modelo = null; ultimo = null; desplazamiento = 0;
+  detenerReloj(); epoca++; ocupado = false; host.cerrar(); modelo = null; ultimo = null; desplazamiento = 0;
   cerrarCampo(); pintar(); status('Sin APK. Abre o arrastra un archivo.'); controles();
 };
 $('completa').onclick = async () => {
@@ -176,5 +211,6 @@ $('completa').onclick = async () => {
   catch (e) { status('Pantalla completa no disponible: ' + e.message); }
 };
 // Sin launcher ni reloj sintético: el único dibujo activo viene del pintor de Studio.
-window.addEventListener('pagehide', () => { epoca++; host.cerrar('Página cerrada'); });
+document.addEventListener('visibilitychange', () => { if (document.hidden) detenerReloj(); else programarReloj(); });
+window.addEventListener('pagehide', () => { detenerReloj(); epoca++; host.cerrar('Página cerrada'); });
 ajustarMarco(); controles();

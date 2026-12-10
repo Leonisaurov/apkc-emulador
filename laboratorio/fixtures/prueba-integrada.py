@@ -1,0 +1,103 @@
+"""UI -> worker clásico real -> WASM -> FS volátil -> UI, sin servidor.
+Por defecto no es OPFS ni worker de módulos. --url usa producción sin adaptador.
+No cambia permisos ni política del navegador.
+Los módulos de producción siguen intactos; las sustituciones solo son del arnés.
+"""
+import argparse, base64, hashlib, json
+from urllib.parse import urlsplit
+from pathlib import Path
+from playwright.sync_api import sync_playwright
+lab=Path(__file__).resolve().parents[1]
+parser=argparse.ArgumentParser(description=__doc__)
+parser.add_argument('dist',type=Path);parser.add_argument('apk',type=Path);parser.add_argument('out',type=Path)
+parser.add_argument('caso',nargs='?',choices=['contador','navegacion','semantica','cronometro'],default='contador')
+parser.add_argument('--url',help='Origen local permitido; prueba producción sin sustituciones')
+args=parser.parse_args();dist,apk,out=map(Path.resolve,(args.dist,args.apk,args.out));out.mkdir(parents=True,exist_ok=True);caso=args.caso
+if args.url:
+    url=urlsplit(args.url)
+    if url.scheme not in ('http','https') or url.hostname not in ('127.0.0.1','localhost','::1') or url.username or url.password or url.path not in ('','/') or url.query or url.fragment:parser.error('--url debe ser el origen loopback exclusivo del laboratorio')
+def rep(s,old,new):
+    if s.count(old)!=1: raise RuntimeError('Contrato cambió: '+old)
+    return s.replace(old,new)
+def mod(s):return 'data:text/javascript;base64,'+base64.b64encode(s.encode()).decode()
+wasm=(dist/'apkc.wasm').read_bytes();manifest=json.loads((dist/'wasm-manifest.json').read_text());assert len(wasm)==manifest['bytes'] and hashlib.sha256(wasm).hexdigest()==manifest['sha256']
+fs=(lab/'vendor/fs-fragmento.js').read_text().replace('export const N','const N').replace('export function crearFs','function crearFs')
+w=(lab/'vendor/hospedador.js').read_text();w=rep(w,'import { crearFs } from "./fs-fragmento.js";','');w=rep(w,'export function reiniciarContadorDeSesion','function reiniciarContadorDeSesion');w=rep(w,'export function jsonWispGet','function jsonWispGet');w=rep(w,'export async function responderWisp','async function responderWisp');w=rep(w,'if (!crossOriginIsolated) {','if (!modoVolatil) {');w=rep(w,'await import("/wasm_exec.js");',(dist/'wasm_exec.js').read_text());w=rep(w,'entregarRaiz(m.raiz);','''if (m.modo !== 'volatil' || !m.wasm || m.wasm.byteLength !== TAMANO_WASM || !magicoWasm(new Uint8Array(m.wasm))) throw Error('Arranque volátil inválido');
+      if (modoVolatil) throw Error('Raíz ya iniciada');
+      modoVolatil = true; bytesModule = new Uint8Array(m.wasm); entregarRaiz(crearRaizVolatil());''')
+worker='let modoVolatil=false; const TAMANO_WASM='+str(len(wasm))+';\n'+(lab/'fixtures/raiz-volatil.js').read_text()+'\n'+fs+'\n'+w
+host=(lab/'host.js').read_text();host=rep(host,"if (!crossOriginIsolated || !navigator.storage?.getDirectory) {\n        throw Error('Se requiere un origen local seguro con COOP/COEP y OPFS.');\n      }\n      const propio = new Worker(new URL('./vendor/hospedador.js', import.meta.url), { type: 'module' });","const propio = new Worker(globalThis.__workerVolatilURL);")
+host=rep(host,"const origen = await navigator.storage.getDirectory();\n      const raiz = await origen.getDirectoryHandle('apkc-laboratorio-v1', { create: true });\n      if (worker !== propio) throw Error('Arranque cancelado');\n      await pedir({ tipo: 'raiz', raiz });","if (worker !== propio) throw Error('Arranque cancelado');\n      await pedir({ tipo: 'raiz', modo: 'volatil', wasm: globalThis.__wasmVolatil });")
+lienzo=mod((lab/'vendor/lienzo.js').read_text());vista=mod((lab/'vendor/vista-previa.js').read_text().replace('"./lienzo.js"',json.dumps(lienzo)));inter=mod((lab/'interaccion.js').read_text().replace('"./vendor/vista-previa.js"',json.dumps(vista)));app=mod((lab/'app.js').read_text().replace("'./vendor/vista-previa.js'",json.dumps(vista)).replace("'./interaccion.js'",json.dumps(inter)).replace("'./host.js'",json.dumps(mod(host))))
+html=(lab/'index.html').read_text().replace('<link rel="stylesheet" href="style.css">','<style>'+(lab/'style.css').read_text()+'</style>').replace('<script type="module" src="app.js"></script>','').replace('<footer id="estado"','<aside style="text-align:center;font:12px system-ui">Prueba en worker real · almacenamiento volátil (sin OPFS)</aside><footer id="estado"')
+with sync_playwright() as p:
+    b=p.chromium.launch(executable_path='/usr/bin/chromium',args=['--no-sandbox','--disable-dev-shm-usage'],headless=True);page=b.new_page(viewport={'width':760,'height':1120},device_scale_factor=1)
+    errors=[];requests=[];page.on('pageerror',lambda e:errors.append(str(e)));page.on('request',lambda r:requests.append(r.url) if r.url.startswith(('http:','https:')) else None)
+    if args.url:
+        page.goto(args.url,wait_until='load')
+        assert page.evaluate('isSecureContext && crossOriginIsolated && typeof navigator.storage?.getDirectory === "function"'), 'Sin contexto seguro/aislado/OPFS'
+        page.wait_for_function("document.querySelector('canvas')?.getAttribute('aria-busy')==='false'")
+    else:
+        print('Preparando worker clásico y bytes WASM',flush=True)
+        page.set_content(html);page.evaluate('s=>{window.__workerVolatilURL=URL.createObjectURL(new Blob([s],{type:"text/javascript"}));window.__wasmVolatil=new Uint8Array('+str(len(wasm))+')}',worker)
+        for pos in range(0,len(wasm),512*1024):page.evaluate('([pos,s])=>window.__wasmVolatil.set(Uint8Array.from(atob(s),c=>c.charCodeAt(0)),pos)',[pos,base64.b64encode(wasm[pos:pos+512*1024]).decode()])
+        print('Bytes transferidos; cargando módulo de UI',flush=True)
+        page.evaluate('(u)=>import(u)',app);page.wait_for_timeout(100)
+    c=page.locator('canvas');marco=page.locator('#marco');status=page.locator('#estado')
+    def black():return c.evaluate('c=>Array.from(c.getContext("2d").getImageData(c.width/2,c.height/2,1,1).data)')==[0,0,0,255]
+    def shot(n):marco.screenshot(path=str(out/(n+'.png')))
+    def idle():
+        page.wait_for_function("document.querySelector('canvas').getAttribute('aria-busy')==='false'",timeout=50000)
+        assert not status.inner_text().startswith('Error:'),(status.inner_text(),page.locator('#registro').text_content())
+    def open_apk():
+        page.locator('#apk').set_input_files(str(apk));page.wait_for_function("document.querySelector('canvas').getAttribute('aria-busy')==='true'",timeout=5000);idle();assert c.get_attribute('data-instancias-sesion')=='1'
+    # Observa únicamente texto pintado, no modifica modelo ni simula eventos.
+    page.evaluate('''()=>{const fn=CanvasRenderingContext2D.prototype.fillText;window.__textos=[];CanvasRenderingContext2D.prototype.fillText=function(text,...a){if(this.canvas.id==='vista-previa'){const t=this.getTransform(),d=this.canvas.width/this.canvas.clientWidth;window.__textos.push({text:String(text),x:(t.a*a[0]+t.c*a[1]+t.e)/d,y:(t.b*a[0]+t.d*a[1]+t.f)/d})};return fn.call(this,text,...a)}}''')
+    def txt(t):return page.evaluate('t=>window.__textos.some(v=>v.text===t)',t)
+    def click_text(t, dx=0, primero=False):
+        pos=page.evaluate('''([t,dx,primero])=>{let a=window.__textos.filter(v=>v.text===t).at(primero?0:-1);if(!a)throw Error('No se pintó '+t);let c=document.querySelector('canvas'),r=c.getBoundingClientRect();return {x:r.left+a.x+dx,y:r.top+a.y-4}}''',[t,dx,primero])
+        page.evaluate('window.__textos=[]');page.mouse.click(pos['x'],pos['y']);idle()
+    assert black();shot('D3-00-vacio');print('PASS: negro inicial',flush=True)
+    page.locator('#apk').set_input_files({'name':'falso.apk','mimeType':'application/vnd.android.package-archive','buffer':b'bad'});page.wait_for_function("document.querySelector('#estado').textContent.startsWith('Error:')");assert black();print('PASS: APK inválida rechazada',flush=True)
+    open_apk();print('ESTADO',status.inner_text(),page.evaluate('window.__textos'),flush=True);shot('D3-01-inicio');print('PASS: APK real a través de worker',flush=True)
+    if caso == 'contador':
+        assert txt('0');click_text('SUMAR');assert txt('1');shot('D3-02-uno');click_text('SUMAR');assert txt('2');shot('D3-03-dos');assert c.get_attribute('data-instancias-sesion')=='1';print('PASS: dos clics reales, una instancia WASM',flush=True)
+        click_text('Escribe aquí',30);assert page.locator('#entrada').is_visible();page.locator('#texto').fill('Hola ñ / 42');page.locator('#entrada button[type=submit]').click();idle();click_text('COPIAR TEXTO');assert txt('Hola ñ / 42');shot('D3-04-texto');print('PASS: entrada Unicode y copia por clic',flush=True)
+        click_text('Hola ñ / 42',30,True);assert page.locator('#entrada').is_visible();page.locator('#texto').fill('');page.locator('#entrada button[type=submit]').click();idle();click_text('COPIAR TEXTO');assert not txt('Hola ñ / 42');shot('D3-05-borrado');print('PASS: borrado del texto',flush=True)
+        page.evaluate('window.__textos=[]');page.locator('#reiniciar').click();idle();assert txt('0');shot('D3-06-reinicio');print('PASS: reinicio restaura contador',flush=True)
+    elif caso == 'navegacion':
+        assert txt('0');click_text('SUMAR');assert txt('1');click_text('ABRIR DETALLES');assert txt('Recibido: 1'),page.evaluate('window.__textos');assert 'DetailsActivity' in status.inner_text();shot('D3-02-detalles');print('PASS: startActivity e Intent extra',flush=True)
+        click_text('VOLVER');assert 'MainActivity' in status.inner_text();assert txt('1') and txt('Actividad reanudada'),page.evaluate('window.__textos');shot('D3-03-retorno');print('PASS: finish, estado y onRestart',flush=True)
+        click_text('CONFIRMAR');assert txt('Confirmación') and txt('Aceptar');shot('D3-04-dialogo');print('PASS: diálogo real',flush=True)
+        # Un botón de la actividad permanece dibujado debajo del modal, pero no debe recibir el clic.
+        pos=page.evaluate('''()=>{let a=window.__textos.filter(v=>v.text==='SUMAR').at(-1),r=document.querySelector('canvas').getBoundingClientRect();return {x:r.left+a.x,y:r.top+a.y-4}}''');page.mouse.click(pos['x'],pos['y']);idle();assert txt('Confirmación') and txt('1');print('PASS: modal bloquea clic de fondo',flush=True)
+        click_text('Aceptar');assert txt('Aceptado') and txt('1') and not txt('Confirmación'),page.evaluate('window.__textos');shot('D3-05-aceptado');print('PASS: callback positivo',flush=True)
+        click_text('CONFIRMAR');assert txt('Cancelar');click_text('Cancelar');assert txt('Cancelado');shot('D3-06-cancelado');assert c.get_attribute('data-instancias-sesion')=='1';print('PASS: callback negativo, misma instancia',flush=True)
+    elif caso == 'cronometro':
+        assert txt('00:00.00')
+        click_text('INICIAR');page.wait_for_function("window.__textos.some(v=>/^00:00\\.[1-9][0-9]$/.test(v.text))",timeout=15000)
+        shot('D3-02-corriendo');print('PASS: reloj lógico se mueve por la cola real',flush=True)
+        click_text('VUELTA');assert page.evaluate("window.__textos.some(v=>/ · pulso /.test(v.text))");shot('D3-03-vuelta')
+        click_text('PAUSAR');assert page.evaluate("window.__textos.some(v=>/^parado /.test(v.text))")
+        pausa=page.evaluate("window.__textos.filter(v=>/^\\d\\d:\\d\\d\\.\\d\\d$/.test(v.text)).at(-1).text")
+        page.wait_for_timeout(350);assert page.evaluate("window.__textos.filter(v=>/^\\d\\d:\\d\\d\\.\\d\\d$/.test(v.text)).at(-1).text")==pausa
+        shot('D3-04-pausa');print('PASS: vuelta, pausa y ausencia de latidos tras pausar',flush=True)
+        click_text('REINICIAR');assert txt('00:00.00') and c.get_attribute('data-instancias-sesion')=='1';shot('D3-05-reiniciar');print('PASS: reinicio de app, misma instancia',flush=True)
+    elif caso == 'semantica':
+        assert txt('Sin ejecutar');click_text('EJECUTAR CASOS');assert txt('Casos correctos: 11 / 11'),page.evaluate('window.__textos');shot('D3-02-onclick');print('PASS: 11 casos de excepciones en APK real',flush=True)
+    else:
+        raise ValueError(caso)
+    page.locator('#cerrar').click();assert black();shot('D3-07-apagado');print('PASS: apagado vuelve a negro',flush=True)
+    assert not errors,errors
+    if args.url:
+        # Comprobar el archivo montado con el OPFS original, después de recargar la página.
+        page.reload(wait_until='load')
+        h=page.evaluate("""async()=>{let r=await navigator.storage.getDirectory();r=await r.getDirectoryHandle('apkc-laboratorio-v1');let d=await r.getDirectoryHandle('laboratorio');let f=await(await d.getFileHandle('entrada.apk')).getFile();let h=await crypto.subtle.digest('SHA-256',await f.arrayBuffer());return Array.from(new Uint8Array(h),x=>x.toString(16).padStart(2,'0')).join('')}""")
+        assert h==hashlib.sha256(apk.read_bytes()).hexdigest(),h
+        print('PASS: OPFS conserva APK exacta después de recarga',flush=True)
+        assert all(urlsplit(r).netloc==url.netloc and urlsplit(r).scheme==url.scheme for r in requests),requests
+        print('PASS: sin errores JS ni red externa; worker de módulos y OPFS',flush=True)
+    else:
+        assert not requests,requests
+        print('PASS: sin errores JS ni peticiones HTTP; worker clásico, raíz volátil',flush=True)
+    b.close()

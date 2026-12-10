@@ -382,6 +382,9 @@ type resultadoEjecucion struct {
 	// ejecutó la cola. Los dos son deterministas: salen del guion, no de un reloj de pared.
 	Reloj  int64 `json:"reloj,omitempty"`
 	Tareas int   `json:"tareas,omitempty"`
+	// Solo la sesión viva publica que su máquina delantera tiene trabajo encolado.
+	// El hospedador puede avanzar el reloj lógico sin inspeccionar textos de una app.
+	RelojPendiente bool `json:"relojPendiente,omitempty"`
 	// Intercambios es lo que los hot swaps del guion cambiaron en la tabla de despacho, en orden:
 	// qué método se sustituyó o se añadió, para que la pestaña pueda enseñarlo.
 	Intercambios []resultadoIntercambio `json:"intercambios,omitempty"`
@@ -7718,9 +7721,12 @@ func (m *maquinaDalvik) ejecutaCuerpo(clase string, met *metodoDalvik, args []an
 			// (`monitor-enter`) y `1eAA` (`monitor-exit`), con la referencia del candado en vAA,
 			// medidos en apkc/dexinstr.go:125-126 (`opMonitorEntra` y `opMonitorSale`). Frontera
 			// documentada: el intérprete es de un solo hilo, sin `wait`/`notify`, sin contención y
-			// sin verificación de que `monitor-enter` y `monitor-exit` formen pareja; se consumen
-			// avanzando `pc`, sin estado adicional y sin aviso.
+			// sin verificación de que `monitor-enter` y `monitor-exit` formen pareja. Aun en
+			// un solo hilo un monitor nulo lanza NullPointerException, antes de tomar el candado.
 			case 0x1d, 0x1e: // monitor-enter / monitor-exit (11x)
+				if esNuloDalvikRef(regs[aa]) {
+					return nil, nuevaExcepcion("Ljava/lang/NullPointerException;", "monitor nulo")
+				}
 				pc++
 
 			// --- movimientos -------------------------------------------------------------------
@@ -7894,6 +7900,9 @@ func (m *maquinaDalvik) ejecutaCuerpo(clase string, met *metodoDalvik, args []an
 				poner(aa&0xf, boolAInt(es))
 				pc += 2
 			case 0x21: // array-length
+				if esNuloDalvikRef(regs[int(u>>12)]) {
+					return nil, nuevaExcepcion("Ljava/lang/NullPointerException;", "array-length sobre null")
+				}
 				if arr, ok := regs[int(u>>12)].(*arregloDalvik); ok {
 					poner(int(u>>8)&0xf, int32(longitudArregloDalvik(arr)))
 					pc++
@@ -7924,7 +7933,11 @@ func (m *maquinaDalvik) ejecutaCuerpo(clase string, met *metodoDalvik, args []an
 				if err != nil {
 					return nil, fmt.Errorf("new-array en la instrucción %#04x: %w", pc, err)
 				}
-				if n < 0 || n > 1<<20 {
+				if n < 0 {
+					return nil, nuevaExcepcion("Ljava/lang/NegativeArraySizeException;", "%d", n)
+				}
+				// Límite deliberado del hospedador, no una excepción Java inventada.
+				if n > 1<<20 {
 					return nil, fmt.Errorf("new-array con longitud %d", n)
 				}
 				tipo := ""
@@ -7989,12 +8002,12 @@ func (m *maquinaDalvik) ejecutaCuerpo(clase string, met *metodoDalvik, args []an
 				}
 				pc += 2
 			case 0x27: // throw
+				if esNuloDalvikRef(regs[aa]) {
+					return nil, nuevaExcepcion("Ljava/lang/NullPointerException;",
+						"throw sobre un objeto nulo en %s.%s", claseCorta(clase), met.nombre)
+				}
 				obj, ok := regs[aa].(*objetoDalvik)
 				if !ok {
-					if regs[aa] == nil {
-						return nil, nuevaExcepcion("Ljava/lang/NullPointerException;",
-							"throw sobre un objeto nulo en %s.%s", claseCorta(clase), met.nombre)
-					}
 					return nil, fmt.Errorf("%s.%s lanza algo que no es un objeto (tipo %T)",
 						claseCorta(clase), met.nombre, regs[aa])
 				}
@@ -8071,6 +8084,9 @@ func (m *maquinaDalvik) ejecutaCuerpo(clase string, met *metodoDalvik, args []an
 				if err != nil {
 					return nil, err
 				}
+				if esNuloDalvikRef(regs[int(w)&0xff]) {
+					return nil, nuevaExcepcion("Ljava/lang/NullPointerException;", "aget sobre null")
+				}
 				var datos []any
 				var bytes []byte
 				switch a := regs[int(w)&0xff].(type) {
@@ -8093,7 +8109,7 @@ func (m *maquinaDalvik) ejecutaCuerpo(clase string, met *metodoDalvik, args []an
 					longitud = len(bytes)
 				}
 				if int(idx) < 0 || int(idx) >= longitud {
-					return nil, fmt.Errorf("aget con el índice %d fuera del arreglo de %d", idx, longitud)
+					return nil, nuevaExcepcion("Ljava/lang/ArrayIndexOutOfBoundsException;", "índice %d, longitud %d", idx, longitud)
 				}
 				var v any
 				if bytes != nil {
@@ -8112,6 +8128,9 @@ func (m *maquinaDalvik) ejecutaCuerpo(clase string, met *metodoDalvik, args []an
 				if err != nil {
 					return nil, err
 				}
+				if esNuloDalvikRef(regs[int(w)&0xff]) {
+					return nil, nuevaExcepcion("Ljava/lang/NullPointerException;", "aput sobre null")
+				}
 				arr, ok := regs[int(w)&0xff].(*arregloDalvik)
 				if !ok {
 					return nil, fmt.Errorf("aput sobre un registro que no es arreglo")
@@ -8122,7 +8141,7 @@ func (m *maquinaDalvik) ejecutaCuerpo(clase string, met *metodoDalvik, args []an
 				}
 				longitud := longitudArregloDalvik(arr)
 				if int(idx) < 0 || int(idx) >= longitud {
-					return nil, fmt.Errorf("aput con el índice %d fuera del arreglo de %d", idx, longitud)
+					return nil, nuevaExcepcion("Ljava/lang/ArrayIndexOutOfBoundsException;", "índice %d, longitud %d", idx, longitud)
 				}
 				if arr.bytes != nil {
 					value, convErr := aInt32(regs[aa])
@@ -8141,6 +8160,9 @@ func (m *maquinaDalvik) ejecutaCuerpo(clase string, met *metodoDalvik, args []an
 				if err != nil {
 					return nil, err
 				}
+				if int(w) < len(d.fields) && esNuloDalvikRef(regs[int(u>>12)]) {
+					return nil, nuevaExcepcion("Ljava/lang/NullPointerException;", "iget de %s sobre null", d.fields[w].name)
+				}
 				v, err := m.leeCampo(d, uint32(w), regs[int(u>>12)], false)
 				if err != nil {
 					return nil, err
@@ -8155,6 +8177,9 @@ func (m *maquinaDalvik) ejecutaCuerpo(clase string, met *metodoDalvik, args []an
 				w, err := segunda()
 				if err != nil {
 					return nil, err
+				}
+				if int(w) < len(d.fields) && esNuloDalvikRef(regs[int(u>>12)]) {
+					return nil, nuevaExcepcion("Ljava/lang/NullPointerException;", "iput de %s sobre null", d.fields[w].name)
 				}
 				if err := m.escribeCampo(d, uint32(w), regs[int(u>>12)], regs[int(u>>8)&0xf], false); err != nil {
 					return nil, err
@@ -15279,12 +15304,20 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			m.terminada = true
 			return nil, true, nil
 		}
+	case "putExtra", "getStringExtra", "getIntExtra", "getLongExtra", "getBooleanExtra",
+		"hasExtra", "removeExtra", "getExtras", "putExtras":
+		if es("Landroid/content/Intent;") {
+			if v, atendido, err := intentExtrasDalvik(obj, nombre, proto, vals); atendido {
+				return v, true, err
+			}
+		}
 	case "getIntent":
 		if len(vals) == 0 && obj != nil && obj == m.actividad {
 			if m.intent != nil {
 				return m.intent, true, nil
 			}
-			return &objetoDalvik{clase: "Landroid/content/Intent;", campos: map[string]any{}}, true, nil
+			m.intent = &objetoDalvik{clase: "Landroid/content/Intent;", campos: map[string]any{"intent.accion": "android.intent.action.MAIN"}}
+			return m.intent, true, nil
 		}
 	case "getAction":
 		// el Intent con el que se abrió la actividad lanzadora no tiene acción explícita: en el
@@ -20685,4 +20718,145 @@ func enteraLit(k byte, valor any, lit int32) (int32, error) {
 		return int32(uint32(a) >> (uint32(lit) & 31)), nil
 	}
 	return 0, fmt.Errorf("operación con literal %d desconocida", k)
+}
+
+// intentExtrasDalvik modela los extras primitivos de un Intent propio. El Bundle vive
+// en campos para conservarlo con la identidad del Intent y el snapshot de la sesión.
+// No implementa Parcelable, Serializable, IPC ni serialización entre procesos.
+func intentExtrasDalvik(obj *objetoDalvik, nombre, proto string, vals []any) (any, bool, error) {
+	if obj == nil || obj.clase != "Landroid/content/Intent;" {
+		return nil, false, nil
+	}
+	const campo = "intent.extras"
+	const sigClave = "(Ljava/lang/String;"
+	const sigIntent = ")Landroid/content/Intent;"
+	b, _ := obj.campos[campo].(*objetoDalvik)
+	asegura := func() *objetoDalvik {
+		if b == nil {
+			b = &objetoDalvik{clase: "Landroid/os/Bundle;", campos: map[string]any{}, bundle: map[string]any{}}
+			if obj.campos == nil {
+				obj.campos = map[string]any{}
+			}
+			obj.campos[campo] = b
+		}
+		return b
+	}
+	if nombre == "getExtras" && proto == "()Landroid/os/Bundle;" && len(vals) == 0 {
+		if b == nil {
+			return nil, true, nil
+		}
+		copia := &objetoDalvik{clase: "Landroid/os/Bundle;", campos: map[string]any{}, bundle: map[string]any{}}
+		for k, v := range b.bundle {
+			copia.bundle[k] = v
+		}
+		return copia, true, nil
+	}
+	if nombre == "putExtras" && proto == "(Landroid/os/Bundle;)Landroid/content/Intent;" && len(vals) == 1 {
+		if esNuloDalvikRef(vals[0]) {
+			return nil, true, nuevaExcepcion("Ljava/lang/NullPointerException;", "extras")
+		}
+		otro, ok := vals[0].(*objetoDalvik)
+		if !ok || otro.clase != "Landroid/os/Bundle;" {
+			return nil, false, nil
+		}
+		for k, v := range otro.bundle {
+			asegura().bundle[k] = v
+		}
+		return obj, true, nil
+	}
+	if len(vals) == 0 {
+		return nil, false, nil
+	}
+	if esNuloDalvikRef(vals[0]) {
+		return nil, false, nil
+	} // claves null no modeladas
+	clave, ok := cadenaDe(vals[0])
+	if !ok {
+		return nil, false, nil
+	}
+	var v any
+	var existe bool
+	if b != nil {
+		v, existe = b.bundle[clave]
+	}
+	switch nombre {
+	case "putExtra":
+		if len(vals) != 2 {
+			return nil, false, nil
+		}
+		var valor any
+		switch proto {
+		case sigClave + "Ljava/lang/String;" + sigIntent:
+			if !esNuloDalvikRef(vals[1]) {
+				s, ok := cadenaDe(vals[1])
+				if !ok {
+					return nil, false, nil
+				}
+				valor = s
+			}
+		case sigClave + "I" + sigIntent:
+			n, err := aInt32(vals[1])
+			if err != nil {
+				return nil, true, err
+			}
+			valor = n
+		case sigClave + "J" + sigIntent:
+			n, err := aInt64(vals[1])
+			if err != nil {
+				return nil, true, err
+			}
+			valor = n
+		case sigClave + "Z" + sigIntent:
+			valor = boolDe(vals[1])
+		default:
+			return nil, false, nil
+		}
+		asegura().bundle[clave] = valor
+		return obj, true, nil
+	case "hasExtra":
+		if proto == sigClave+")Z" && len(vals) == 1 {
+			return boolAInt(existe), true, nil
+		}
+	case "removeExtra":
+		if proto == sigClave+")V" && len(vals) == 1 {
+			if b != nil {
+				delete(b.bundle, clave)
+				if len(b.bundle) == 0 {
+					delete(obj.campos, campo)
+				}
+			}
+			return nil, true, nil
+		}
+	case "getStringExtra":
+		if proto == sigClave+")Ljava/lang/String;" && len(vals) == 1 {
+			if s, ok := v.(string); ok {
+				return cadenaObjeto(s), true, nil
+			}
+			return nil, true, nil
+		}
+	case "getIntExtra":
+		if proto == sigClave+"I)I" && len(vals) == 2 {
+			if n, ok := v.(int32); ok {
+				return n, true, nil
+			}
+			n, err := aInt32(vals[1])
+			return n, true, err
+		}
+	case "getLongExtra":
+		if proto == sigClave+"J)J" && len(vals) == 2 {
+			if n, ok := v.(int64); ok {
+				return n, true, nil
+			}
+			n, err := aInt64(vals[1])
+			return n, true, err
+		}
+	case "getBooleanExtra":
+		if proto == sigClave+"Z)Z" && len(vals) == 2 {
+			if n, ok := v.(bool); ok {
+				return boolAInt(n), true, nil
+			}
+			return boolAInt(boolDe(vals[1])), true, nil
+		}
+	}
+	return nil, false, nil
 }

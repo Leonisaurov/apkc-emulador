@@ -2381,7 +2381,7 @@ func TestInertesRetornoArregloEsVacio(t *testing.T) {
 	met = unMetodoDePrueba("lee", &codeItem{registersSize: 3, insSize: 2, insnsSize: 3,
 		insns: []uint16{0x0044, 0x0201, 0x000e}})
 	_, err = m.ejecutaCuerpo("Lcom/prueba/A;", met, []any{o, int32(0)}, []string{"[I", "I"})
-	if err == nil || !strings.Contains(err.Error(), "fuera del arreglo de 0") {
+	if ex := excepcionDe(err); ex == nil || ex.tipo != "Ljava/lang/ArrayIndexOutOfBoundsException;" {
 		t.Errorf("aget sobre el arreglo vacío dio %v y se esperaba el error de rango", err)
 	}
 }
@@ -8358,5 +8358,81 @@ func TestThreadStartEncolaRunDelDexEnElRelojVirtual(t *testing.T) {
 	fallo := excepcionDe(err)
 	if !atendido || fallo == nil || fallo.tipo != "Ljava/lang/IllegalThreadStateException;" {
 		t.Fatalf("segundo Thread.start = atendido:%v error:%v; se esperaba IllegalThreadStateException", atendido, err)
+	}
+}
+
+func TestIntentExtrasTiposValoresYCopia(t *testing.T) {
+	m := maquinaDeStubs()
+	i := objDe("Landroid/content/Intent;")
+	stub := func(n, p string, v ...any) any {
+		t.Helper()
+		x, ok, err := m.intentaStub([]string{"Landroid/content/Intent;"}, n, p, v, i)
+		if !ok || err != nil {
+			t.Fatalf("%s %s: %v %v %v", n, p, x, ok, err)
+		}
+		return x
+	}
+	key := cadenaObjeto("dato")
+	const put = "(Ljava/lang/String;"
+	const ret = ")Landroid/content/Intent;"
+	if x := stub("getExtras", "()Landroid/os/Bundle;"); x != nil {
+		t.Fatal("extras vacíos", x)
+	}
+	if x := stub("putExtra", put+"Ljava/lang/String;"+ret, key, cadenaObjeto("ñ")); x != i {
+		t.Fatal("identidad fluent")
+	}
+	esperaCadenaDeStub(t, stub("getStringExtra", put+")Ljava/lang/String;", key), "ñ")
+	if x := stub("getIntExtra", put+"I)I", key, int32(42)); x != int32(42) {
+		t.Fatal("tipo incorrecto no usa default", x)
+	}
+	stub("putExtra", put+"I"+ret, key, int32(-7))
+	if x := stub("getIntExtra", put+"I)I", key, int32(42)); x != int32(-7) {
+		t.Fatal(x)
+	}
+	if x := stub("getLongExtra", put+"J)J", key, int64(9)); x != int64(9) {
+		t.Fatal(x)
+	}
+	stub("putExtra", put+"J"+ret, key, int64(1<<40))
+	if x := stub("getLongExtra", put+"J)J", key, int64(0)); x != int64(1<<40) {
+		t.Fatal(x)
+	}
+	stub("putExtra", put+"Z"+ret, key, int32(0))
+	if x := stub("getBooleanExtra", put+"Z)Z", key, int32(1)); x != int32(0) {
+		t.Fatal(x)
+	}
+	stub("putExtra", put+"Ljava/lang/String;"+ret, key, nil)
+	if x := stub("hasExtra", put+")Z", key); x != int32(1) {
+		t.Fatal(x)
+	}
+	if x := stub("getStringExtra", put+")Ljava/lang/String;", key); x != nil {
+		t.Fatal(x)
+	}
+	copia := stub("getExtras", "()Landroid/os/Bundle;").(*objetoDalvik)
+	copia.bundle["dato"] = "copia"
+	if x := stub("getStringExtra", put+")Ljava/lang/String;", key); x != nil {
+		t.Fatal("alias", x)
+	}
+	if x := stub("putExtras", "(Landroid/os/Bundle;)Landroid/content/Intent;", copia); x != i {
+		t.Fatal(x)
+	}
+	esperaCadenaDeStub(t, stub("getStringExtra", put+")Ljava/lang/String;", key), "copia")
+	stub("removeExtra", put+")V", key)
+	if x := stub("hasExtra", put+")Z", key); x != int32(0) {
+		t.Fatal(x)
+	}
+	if x := stub("getExtras", "()Landroid/os/Bundle;"); x != nil {
+		t.Fatal(x)
+	}
+}
+func TestIntentLanzadorConservaIdentidad(t *testing.T) {
+	m := maquinaDeStubs()
+	m.actividad = objDe("Lcom/apkc/MainActivity;")
+	r, ok, err := m.intentaStub([]string{"Landroid/app/Activity;"}, "getIntent", "()Landroid/content/Intent;", nil, m.actividad)
+	if !ok || err != nil || r == nil {
+		t.Fatal(r, ok, err)
+	}
+	s, ok, err := m.intentaStub([]string{"Landroid/app/Activity;"}, "getIntent", "()Landroid/content/Intent;", nil, m.actividad)
+	if !ok || err != nil || r != s {
+		t.Fatal("Intent cambió", r, s, err)
 	}
 }
