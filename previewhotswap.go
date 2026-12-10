@@ -1,6 +1,7 @@
 package main
 
 import (
+	"crypto/sha256"
 	"fmt"
 	"hash/fnv"
 	"strings"
@@ -251,10 +252,10 @@ func (m *maquinaDalvik) intercambiaMetodo(nuevo *dexFile, clase, nombre, proto s
 // lectura falla, la sesión queda exactamente como estaba y no hay nada que deshacer.
 // ---- delta de dexes: alta / cambio / baja ---------------------------------------------------
 
-// firmaMetodo identifica un método por su classe y su nombre+proto, y lleva el hash de sus
-// instrucciones. Dos firmas con la misma clave y distinto hash son un cuerpo cambiado; una clave
-// que solo está en un lado es un alta o una baja. El hash va sobre las palabras del code_item, no
-// sobre los bytes del fichero: así un reordenamiento de los pools no cuenta como cambio de código.
+// firmaMetodo identifica un método por su clase y su nombre+proto, y lleva el hash de sus
+// instrucciones y metadatos de ejecución. Dos firmas con la misma clave y distinto hash son un
+// cuerpo cambiado; una clave que solo está en un lado es un alta o una baja. Las referencias se
+// resuelven contra su propio dex, no contra los índices de otro fichero.
 type firmaMetodo struct {
 	Clase  string
 	Nombre string
@@ -287,6 +288,17 @@ func firmasDeDex(d *dexFile) ([]firmaMetodo, error) {
 		return nil, err
 	}
 	firmas := make([]firmaMetodo, 0)
+	// Solo los opcodes con referencias dinámicas aún opacas necesitan la huella completa.
+	// Se calcula una vez por dex, no una vez por instrucción ni por método.
+	var sello [32]byte
+	var firmado bool
+	selloDex := func() [32]byte {
+		if !firmado {
+			sello = sha256.Sum256(d.raw)
+			firmado = true
+		}
+		return sello
+	}
 	for _, clase := range d.classes {
 		cd := datos[clase.name]
 		for _, em := range append(append([]encodedMethod{}, cd.directs...), cd.virtuals...) {
@@ -301,19 +313,215 @@ func firmasDeDex(d *dexFile) ([]firmaMetodo, error) {
 				if err != nil {
 					return nil, fmt.Errorf("%s.%s%s: %w", claseCorta(clase.name), ref.name, f.Proto, err)
 				}
-				h := fnv.New64a()
-				var palabra [2]byte
-				for _, ins := range item.insns {
-					palabra[0] = byte(ins)
-					palabra[1] = byte(ins >> 8)
-					_, _ = h.Write(palabra[:])
+				f.Hash, err = firmaCuerpo(d, item, selloDex)
+				if err != nil {
+					return nil, fmt.Errorf("%s.%s%s: %w", claseCorta(clase.name), ref.name, f.Proto, err)
 				}
-				f.Hash = h.Sum64()
 			}
 			firmas = append(firmas, f)
 		}
 	}
 	return firmas, nil
+}
+
+// firmaCuerpo resuelve los operandos de las tablas antes de firmarlos. Conserva el formato
+// de las instrucciones (registros, saltos y payloads), el marco y los handlers. Los formatos
+// de call_site y method_handle no se resuelven en este lector: su huella incluye de forma
+// conservadora el dex entero, solo en esos métodos. Nunca se declara que un callsite opaco
+// sigue igual si cambió el fichero; puede haber reemplazos de más, no un delta vacío falso.
+func firmaCuerpo(d *dexFile, item codeItem, selloDex func() [32]byte) (uint64, error) {
+	h := fnv.New64a()
+	var buf [4]byte
+	num := func(n uint32) {
+		buf[0], buf[1], buf[2], buf[3] = byte(n), byte(n>>8), byte(n>>16), byte(n>>24)
+		_, _ = h.Write(buf[:])
+	}
+	texto := func(s string) {
+		num(uint32(len(s)))
+		_, _ = h.Write([]byte(s))
+	}
+	num(item.registersSize)
+	num(item.insSize)
+	num(item.outsSize)
+	num(uint32(len(item.insns)))
+	for pc := 0; pc < len(item.insns); {
+		ins := item.insns[pc:]
+		op := byte(ins[0])
+		ancho, err := anchoFirmaDEX(ins)
+		if err != nil {
+			return 0, fmt.Errorf("pc %d: %w", pc, err)
+		}
+		num(uint32(ancho))
+		num(uint32(ins[0]))
+		// Todas las referencias de 16 bits comienzan en la segunda palabra; jumbo usa dos.
+		referencia := 0
+		if op == 0x1a || op == 0x1b {
+			referencia = 1
+			idx := uint32(ins[1])
+			if op == 0x1b {
+				referencia = 2
+				idx |= uint32(ins[2]) << 16
+			}
+			if err := indiceDex(idx, len(d.strings), "string"); err != nil {
+				return 0, err
+			}
+			texto(d.strings[idx])
+		} else if op == 0x1c || op == 0x1f || op == 0x20 || op == 0x22 || op == 0x23 || op == 0x24 || op == 0x25 {
+			referencia = 1
+			idx := uint32(ins[1])
+			if err := indiceDex(idx, len(d.types), "type"); err != nil {
+				return 0, err
+			}
+			texto(d.types[idx])
+		} else if op >= 0x52 && op <= 0x6d {
+			referencia = 1
+			idx := uint32(ins[1])
+			if err := indiceDex(idx, len(d.fields), "field"); err != nil {
+				return 0, err
+			}
+			f := d.fields[idx]
+			texto(f.owner)
+			texto(f.name)
+			texto(f.typeOf)
+		} else if (op >= 0x6e && op <= 0x72) || (op >= 0x74 && op <= 0x78) || op == 0xfa || op == 0xfb {
+			referencia = 1
+			idx := uint32(ins[1])
+			if err := indiceDex(idx, len(d.methods), "method"); err != nil {
+				return 0, err
+			}
+			m := d.methods[idx]
+			texto(m.owner)
+			texto(m.name)
+			texto(descDeProto(m.proto))
+			if op == 0xfa || op == 0xfb {
+				// 45cc y 4rcc: un segundo índice identifica el proto de la llamada.
+				proto := uint32(ins[3])
+				if err := indiceDex(proto, len(d.protos), "proto"); err != nil {
+					return 0, err
+				}
+				num(uint32(ins[2]))
+				texto(descDeProto(d.protos[proto]))
+				referencia = 3
+			}
+		} else if op == 0xfc || op == 0xfd || op == 0xfe {
+			// invoke-custom(/range) y const-method-handle. El lector conoce los mapas,
+			// pero no resuelve el contenido de bootstrap ni sus referencias transitivas.
+			kind := dexKind(0x0007)
+			if op == 0xfe {
+				kind = 0x0008
+			}
+			valido := false
+			for _, sec := range d.maps {
+				if sec.kind == kind && uint32(ins[1]) < sec.size {
+					valido = true
+					break
+				}
+			}
+			if !valido {
+				return 0, fmt.Errorf("índice %d fuera de %s", ins[1], kind)
+			}
+			sello := selloDex()
+			_, _ = h.Write(sello[:])
+		} else if op == 0xff {
+			referencia = 1
+			idx := uint32(ins[1])
+			if err := indiceDex(idx, len(d.protos), "proto"); err != nil {
+				return 0, err
+			}
+			texto(descDeProto(d.protos[idx]))
+		}
+		for _, palabra := range ins[1+referencia : ancho] {
+			num(uint32(palabra))
+		}
+		pc += ancho
+	}
+	num(uint32(len(item.tries)))
+	for _, tr := range item.tries {
+		num(tr.start)
+		num(uint32(tr.count))
+		if tr.handlerOff == 0 {
+			return 0, fmt.Errorf("offset de handler nulo")
+		}
+		n, pos, ok := leeSlebEn(item.handlers, int(tr.handlerOff))
+		if !ok {
+			return 0, fmt.Errorf("handler truncado")
+		}
+		num(uint32(n))
+		pares := int64(n)
+		if pares < 0 {
+			pares = -pares
+		}
+		for i := int64(0); i < pares; i++ {
+			idx, p, ok := leeUlebEn(item.handlers, pos)
+			if !ok {
+				return 0, fmt.Errorf("tipo de handler truncado")
+			}
+			if err := indiceDex(idx, len(d.types), "catch type"); err != nil {
+				return 0, err
+			}
+			texto(d.types[idx])
+			dir, p2, ok := leeUlebEn(item.handlers, p)
+			if !ok || uint64(dir) >= uint64(len(item.insns)) {
+				return 0, fmt.Errorf("dirección de handler inválida")
+			}
+			num(dir)
+			pos = p2
+		}
+		if n <= 0 {
+			dir, _, ok := leeUlebEn(item.handlers, pos)
+			if !ok || uint64(dir) >= uint64(len(item.insns)) {
+				return 0, fmt.Errorf("dirección de catch-all inválida")
+			}
+			num(dir)
+		}
+	}
+	return h.Sum64(), nil
+}
+
+// anchoFirmaDEX recorre unidades de código, no bytes ni operandos disfrazados de opcodes.
+// Las cuentas de payload se calculan en uint64 también en wasm, donde int tiene 32 bits.
+func anchoFirmaDEX(ins []uint16) (int, error) {
+	if len(ins) == 0 {
+		return 0, fmt.Errorf("instrucción vacía")
+	}
+	op := byte(ins[0])
+	var n uint64
+	switch {
+	case op == 0 && ins[0] != 0:
+		if len(ins) < 2 {
+			return 0, fmt.Errorf("payload truncado")
+		}
+		switch ins[0] {
+		case 0x0100:
+			n = 4 + 2*uint64(ins[1])
+		case 0x0200:
+			n = 2 + 4*uint64(ins[1])
+		case 0x0300:
+			if len(ins) < 4 || (ins[1] != 1 && ins[1] != 2 && ins[1] != 4 && ins[1] != 8) {
+				return 0, fmt.Errorf("array-data inválido")
+			}
+			cuenta := uint64(ins[2]) | uint64(ins[3])<<16
+			n = 4 + (uint64(ins[1])*cuenta+1)/2
+		default:
+			return 0, fmt.Errorf("payload DEX desconocido: %04x", ins[0])
+		}
+	case op == 0x18:
+		n = 5
+	case op == 0xfa || op == 0xfb:
+		n = 4
+	case op == 0x03 || op == 0x06 || op == 0x09 || op == 0x14 || op == 0x17 || op == 0x1b || (op >= 0x24 && op <= 0x26) || op == 0x2a || op == 0x2b || op == 0x2c || (op >= 0x6e && op <= 0x72) || (op >= 0x74 && op <= 0x78) || op == 0xfc || op == 0xfd:
+		n = 3
+	case op == 0x02 || op == 0x05 || op == 0x08 || op == 0x13 || op == 0x15 || op == 0x16 || op == 0x19 || op == 0x1a || op == 0x1c || op == 0x1f || op == 0x20 || op == 0x22 || op == 0x23 || op == 0x29 || (op >= 0x2d && op <= 0x3d) || (op >= 0x44 && op <= 0x6d) || (op >= 0x90 && op <= 0xaf) || (op >= 0xd0 && op <= 0xe2) || op == 0xfe || op == 0xff:
+		n = 2
+	case op == 0 || op == 0x01 || op == 0x04 || op == 0x07 || (op >= 0x0a && op <= 0x12) || op == 0x1d || op == 0x1e || op == 0x21 || op == 0x27 || op == 0x28 || (op >= 0x7b && op <= 0x8f) || (op >= 0xb0 && op <= 0xcf):
+		n = 1
+	default:
+		return 0, fmt.Errorf("opcode %02x sin firma semántica", op)
+	}
+	if n > uint64(len(ins)) {
+		return 0, fmt.Errorf("instrucción %02x truncada", op)
+	}
+	return int(n), nil
 }
 
 // deltaDeFirmas compara dos listas de firmas. Es el corazón del delta y se prueba con firmas armadas
