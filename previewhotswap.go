@@ -287,7 +287,12 @@ func firmasDeDex(d *dexFile) ([]firmaMetodo, error) {
 	if err != nil {
 		return nil, err
 	}
-	firmas := make([]firmaMetodo, 0)
+	total := 0
+	for _, clase := range d.classes {
+		cd := datos[clase.name]
+		total += len(cd.directs) + len(cd.virtuals)
+	}
+	firmas := make([]firmaMetodo, 0, total)
 	// Solo los opcodes con referencias dinámicas aún opacas necesitan la huella completa.
 	// Se calcula una vez por dex, no una vez por instrucción ni por método.
 	var sello [32]byte
@@ -301,24 +306,26 @@ func firmasDeDex(d *dexFile) ([]firmaMetodo, error) {
 	}
 	for _, clase := range d.classes {
 		cd := datos[clase.name]
-		for _, em := range append(append([]encodedMethod{}, cd.directs...), cd.virtuals...) {
-			if int(em.methodIdx) >= len(d.methods) {
-				return nil, fmt.Errorf("%s: el método %d no está en method_ids",
-					claseCorta(clase.name), em.methodIdx)
-			}
-			ref := d.methods[em.methodIdx]
-			f := firmaMetodo{Clase: clase.name, Nombre: ref.name, Proto: descDeProto(ref.proto)}
-			if em.codeOff != 0 {
-				item, err := d.readCodeItem(em.codeOff)
-				if err != nil {
-					return nil, fmt.Errorf("%s.%s%s: %w", claseCorta(clase.name), ref.name, f.Proto, err)
+		for _, grupo := range [][]encodedMethod{cd.directs, cd.virtuals} {
+			for _, em := range grupo {
+				if uint64(em.methodIdx) >= uint64(len(d.methods)) {
+					return nil, fmt.Errorf("%s: el método %d no está en method_ids",
+						claseCorta(clase.name), em.methodIdx)
 				}
-				f.Hash, err = firmaCuerpo(d, item, selloDex)
-				if err != nil {
-					return nil, fmt.Errorf("%s.%s%s: %w", claseCorta(clase.name), ref.name, f.Proto, err)
+				ref := d.methods[em.methodIdx]
+				f := firmaMetodo{Clase: clase.name, Nombre: ref.name, Proto: descDeProto(ref.proto)}
+				if em.codeOff != 0 {
+					item, err := d.readCodeItem(em.codeOff)
+					if err != nil {
+						return nil, fmt.Errorf("%s.%s%s: %w", claseCorta(clase.name), ref.name, f.Proto, err)
+					}
+					f.Hash, err = firmaCuerpo(d, item, selloDex)
+					if err != nil {
+						return nil, fmt.Errorf("%s.%s%s: %w", claseCorta(clase.name), ref.name, f.Proto, err)
+					}
 				}
+				firmas = append(firmas, f)
 			}
-			firmas = append(firmas, f)
 		}
 	}
 	return firmas, nil

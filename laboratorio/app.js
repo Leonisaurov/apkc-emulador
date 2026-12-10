@@ -1,0 +1,180 @@
+import { modeloDeSalida, pintarModelo, nodosAplanados, maxDesplazamiento,
+  modeloConMinimos } from './vendor/vista-previa.js';
+import { oyenteEnPunto, editableEnPunto, textoEditableDe } from './interaccion.js';
+import { crearHost } from './host.js';
+
+const $ = id => document.getElementById(id);
+const canvas = $('vista-previa'), marco = $('marco'), estado = $('estado'), registro = $('registro');
+const limiteAPK = 128 * 1024 * 1024;
+const rutaAPK = '/laboratorio/entrada.apk';
+let modelo = null, pintado = null, ocupado = false, sesion = 0, ultimo = null;
+let desplazamiento = 0, campo = null, gesto = null, epoca = 0;
+function log(s) { registro.textContent = (registro.textContent + '\n' + String(s)).slice(-16000); }
+function status(s) { estado.textContent = s; log(s); }
+const host = crearHost(log);
+function controles() {
+  $('abrir').disabled = ocupado;
+  $('reiniciar').disabled = ocupado || !ultimo;
+  // No se permite una segunda carga durante el arranque; apagar sí cancela el worker.
+  $('cerrar').disabled = !ocupado && !ultimo && !modelo;
+  canvas.setAttribute('aria-busy', String(ocupado));
+}
+function negro() {
+  const d = Math.min(2, devicePixelRatio || 1);
+  canvas.width = Math.max(1, Math.round(canvas.clientWidth * d));
+  canvas.height = Math.max(1, Math.round(canvas.clientHeight * d));
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#000'; ctx.fillRect(0, 0, canvas.width, canvas.height);
+  canvas.dataset.nodos = ''; delete canvas.dataset.sesion; delete canvas.dataset.instanciasSesion;
+  pintado = null;
+}
+function pintar() {
+  if (!modelo) { negro(); return; }
+  pintado = pintarModelo(canvas, modeloConMinimos(modelo), {
+    ancho: canvas.clientWidth, alto: canvas.clientHeight, desplazamiento,
+  });
+}
+function ajustarMarco() {
+  // Mantiene exactamente la relación de pantalla base de Studio, incluso si la ventana
+  // es apaisada. El borde y padding son las reglas originales de .previa-marco.
+  const disponible = marco.parentElement.getBoundingClientRect();
+  const estilo = getComputedStyle(marco);
+  const dx = parseFloat(estilo.paddingLeft) + parseFloat(estilo.paddingRight) + 2;
+  const dy = parseFloat(estilo.paddingTop) + parseFloat(estilo.paddingBottom) + 2;
+  const factor = Math.max(0.01, Math.min((disponible.width - dx - 2) / 360,
+    (disponible.height - dy - 2) / 640));
+  marco.style.width = `${Math.floor(360 * factor + dx)}px`;
+  marco.style.height = `${Math.floor(640 * factor + dy)}px`;
+  pintar();
+}
+new ResizeObserver(ajustarMarco).observe(marco.parentElement);
+function vigente(turno) { if (turno !== epoca) throw Error('Operación cancelada'); }
+async function ejecutar(argv, turno) {
+  const r = await host.pedir({ tipo: 'ejecutar', argv });
+  vigente(turno);
+  if (r.codigo !== 0) throw Error('APKC devolvió ' + r.codigo + ': ' + String(r.consola || r.error || '').slice(0, 1000));
+  const m = modeloDeSalida(r.consola);
+  if (!m) throw Error('La ejecución no devolvió un modelo de pantalla compatible');
+  if (r.instanciasSesion !== undefined) canvas.dataset.instanciasSesion = String(r.instanciasSesion);
+  for (const k of ['avisos', 'errores', 'noSoportado']) {
+    if (m.ejecucion?.[k]?.length) log(k + ': ' + JSON.stringify(m.ejecucion[k]).slice(0, 2000));
+  }
+  return m;
+}
+async function trabajo(fn) {
+  if (ocupado) return;
+  const turno = ++epoca;
+  ocupado = true; controles();
+  try { await fn(turno); }
+  catch (e) {
+    if (turno === epoca) {
+      status('Error: ' + e.message);
+      if (!host.activo()) { modelo = null; pintar(); }
+    }
+  } finally { if (turno === epoca) { ocupado = false; controles(); } }
+}
+function presentar(m) {
+  modelo = m;
+  desplazamiento = Math.min(desplazamiento, maxDesplazamiento(m));
+  pintar();
+  status(`${m.paquete || 'APK'} · ${m.aproximado === false ? 'modelo' : 'modelo aproximado'} · ${m.actividad || ''}`);
+  canvas.dataset.sesion = String(sesion);
+}
+function cerrarCampo() { campo = null; $('entrada').hidden = true; }
+async function arrancar(file) {
+  await trabajo(async turno => {
+    // No conserva una pantalla que pertenezca a otro APK, tampoco si el nuevo es inválido.
+    modelo = null; desplazamiento = 0; ultimo = null; cerrarCampo(); pintar();
+    status('Abriendo ' + file.name + '…');
+    if (!/\.apk$/i.test(file.name) || file.size === 0 || file.size > limiteAPK) {
+      host.cerrar(); throw Error('Selecciona un APK de hasta 128 MiB');
+    }
+    const bytes = new Uint8Array(await file.arrayBuffer()); vigente(turno);
+    if (bytes[0] !== 0x50 || bytes[1] !== 0x4b || bytes[2] !== 3 || bytes[3] !== 4) {
+      host.cerrar(); throw Error('El archivo no contiene una cabecera ZIP válida');
+    }
+    try {
+      await host.abrir(); vigente(turno);
+      await host.pedir({ tipo: 'cerrar-sesion' }); vigente(turno);
+      await host.pedir({ tipo: 'montar', ruta: rutaAPK, datos: bytes }); vigente(turno);
+      // El worker de Studio recuerda la ruta en preview clásico y abre la sesión
+      // persistente en la primera orden. El primer modelo se publica desde esa sesión.
+      await ejecutar(['preview', rutaAPK], turno);
+      sesion++;
+      const m = await ejecutar(['preview', '--sesion', String(sesion)], turno);
+      ultimo = file; presentar(m);
+    } catch (e) { if (turno === epoca) host.cerrar(e.message); throw e; }
+  });
+}
+async function orden(...args) {
+  await trabajo(async turno => {
+    if (!modelo) return;
+    presentar(await ejecutar(['preview', '--sesion', String(sesion), ...args], turno));
+  });
+}
+function elegir(e) {
+  if (!pintado?.valida || ocupado) return;
+  const rect = canvas.getBoundingClientRect();
+  const x = (e.clientX - rect.left) * pintado.ancho / rect.width;
+  let y = (e.clientY - rect.top) * pintado.alto / rect.height;
+  if (y >= pintado.alto - (pintado.decor?.abajo || 0)) return;
+  y -= pintado.decor?.arriba || 0;
+  let r = editableEnPunto(pintado.modelo, pintado.ancho, pintado.alto, x, y, desplazamiento);
+  if (r) {
+    campo = r.idRef;
+    const n = nodosAplanados(pintado.modelo).map(v => v.nodo).find(n => n?.idRef === campo);
+    const capturas = (modelo.ejecucion?.capturas || []).filter(c =>
+      ['TextView.setText', 'usuario.escribir'].includes(c.origen) && (c.idRef || c.id) === campo && typeof c.texto === 'string');
+    $('texto').value = capturas.length ? capturas.at(-1).texto : textoEditableDe(r, n);
+    const form = $('entrada');
+    form.style.left = '8px'; form.style.right = '8px';
+    form.style.top = Math.max(4, Math.min(pintado.alto - 40, r.y + (pintado.decor?.arriba || 0) + 10)) + 'px';
+    form.hidden = false; $('texto').focus(); return;
+  }
+  cerrarCampo();
+  r = oyenteEnPunto(pintado.modelo, pintado.ancho, pintado.alto, x, y, desplazamiento);
+  if (r) orden('--pulsar', r.idRef);
+}
+$('entrada').addEventListener('submit', e => {
+  e.preventDefault(); const id = campo, valor = $('texto').value; cerrarCampo();
+  if (id) orden('--escribir', id + '/' + valor);
+});
+$('cancelarTexto').onclick = cerrarCampo;
+canvas.addEventListener('pointerdown', e => {
+  if (!modelo || ocupado || !e.isPrimary) return;
+  gesto = { id: e.pointerId, y: e.clientY, x: e.clientX, base: desplazamiento, movido: false };
+  try { canvas.setPointerCapture(e.pointerId); } catch (_) { /* sin captura */ }
+});
+canvas.addEventListener('pointermove', e => {
+  if (!gesto || gesto.id !== e.pointerId || ocupado) return;
+  if (Math.hypot(e.clientX - gesto.x, e.clientY - gesto.y) > 8) gesto.movido = true;
+  if (gesto.movido) {
+    desplazamiento = Math.max(0, Math.min(maxDesplazamiento(modelo), gesto.base + (gesto.y - e.clientY) / (pintado?.escala || 1)));
+    pintar();
+  }
+});
+canvas.addEventListener('pointerup', e => {
+  if (!gesto || gesto.id !== e.pointerId) return;
+  const movido = gesto.movido; gesto = null; if (!movido) elegir(e);
+});
+canvas.addEventListener('pointercancel', () => gesto = null);
+canvas.addEventListener('wheel', e => {
+  if (!modelo || ocupado) return;
+  e.preventDefault(); desplazamiento = Math.max(0, Math.min(maxDesplazamiento(modelo), desplazamiento + e.deltaY / (pintado?.escala || 1))); pintar();
+}, { passive: false });
+$('abrir').onclick = () => $('apk').click();
+$('apk').onchange = () => { const f = $('apk').files[0]; $('apk').value = ''; if (f) arrancar(f); };
+marco.ondragover = e => e.preventDefault();
+marco.ondrop = e => { e.preventDefault(); const f = e.dataTransfer.files[0]; if (f && !ocupado) arrancar(f); };
+$('reiniciar').onclick = () => { if (ultimo) arrancar(ultimo); };
+$('cerrar').onclick = () => {
+  epoca++; ocupado = false; host.cerrar(); modelo = null; ultimo = null; desplazamiento = 0;
+  cerrarCampo(); pintar(); status('Sin APK. Abre o arrastra un archivo.'); controles();
+};
+$('completa').onclick = async () => {
+  try { if (document.fullscreenElement) await document.exitFullscreen(); else await document.documentElement.requestFullscreen(); }
+  catch (e) { status('Pantalla completa no disponible: ' + e.message); }
+};
+// Sin launcher ni reloj sintético: el único dibujo activo viene del pintor de Studio.
+window.addEventListener('pagehide', () => { epoca++; host.cerrar('Página cerrada'); });
+ajustarMarco(); controles();

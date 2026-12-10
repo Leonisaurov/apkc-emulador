@@ -16,9 +16,11 @@ package main
 import (
 	"bytes"
 	"crypto/sha1"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
+	"fmt"
 	"hash/adler32"
 	"os"
 	"path/filepath"
@@ -939,5 +941,55 @@ func BenchmarkFirmasDeltaD8(b *testing.B) {
 		if _, err := firmasDeDex(d); err != nil {
 			b.Fatal(err)
 		}
+	}
+}
+
+// Un DEX grande independiente, generado por D8; no se incorpora un SDK ni un jar al repo.
+func BenchmarkFirmasDEXGrande(b *testing.B) {
+	ruta := os.Getenv("APKC_BENCH_DEX")
+	if ruta == "" {
+		b.Skip("APKC_BENCH_DEX no proporcionado")
+	}
+	data, err := os.ReadFile(ruta)
+	if err != nil {
+		b.Fatal(err)
+	}
+	d, err := readDex(data)
+	if err != nil {
+		b.Fatal(err)
+	}
+	firmas, err := firmasDeDex(d)
+	if err != nil {
+		b.Fatal(err)
+	}
+	b.Logf("DEX: %d bytes, %d métodos", len(data), len(firmas))
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if _, err := firmasDeDex(d); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+func TestFirmasDEXConservanGoldenD1(t *testing.T) {
+	data, err := base64.StdEncoding.DecodeString(d8DexFixture)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err := readDex(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := firmasDeDex(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	j, err := json.Marshal(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := fmt.Sprintf("%x", sha256.Sum256(j)); got != "8872ad2e23745ad30ed619b5bf5d409852c78c0cb7053c0ed294c85d6bd66d7a" {
+		t.Fatalf("firmas incompatibles con D1: %s", got)
 	}
 }

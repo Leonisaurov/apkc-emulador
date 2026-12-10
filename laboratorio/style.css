@@ -1,0 +1,132 @@
+/* Reglas copiadas de Studio 7333393; el reparto de la página independiente está abajo. */
+:root {
+  color-scheme: dark;
+  --fondo: #1e1e1e;
+  --fondo2: #252526;
+  --actividad: #333333;
+  --borde: #2b2b2b;
+  --borde2: #3c3c3c;
+  --texto: #cccccc;
+  --tenue: #a3a3a3;
+  --brillo: #e6edf3;
+  --hover: #2a2d2e;
+  --activo: #37373d;
+  --acento: #007acc;
+  --acento2: #1769a8;
+  --entrada: #3c3c3c;
+  --consola: #1e1e2e;
+  --ok: #89d185;
+  --aviso: #cca700;
+
+  /* tonos semánticos de la piel; los temas los sobrescriben */
+  --texto-medio: #b5b5b5;
+  --texto-tenue: #9d9d9d;
+  --texto-fuerte: #e7e7e7;
+  --blanco: #fff;
+  --texto-boton: #fff;
+  --borde-fondo: #1b1b1b;
+  --superficie: #202020;
+  --superficie2: #252526;
+  --superficie3: #2d2d2d;
+  --boton: #3a3d41;
+  --boton-hover: #45494e;
+  --acento-claro: #4daafc;
+  --texto-editor: #d4d4d4;
+  --peligro: #f48771;
+  --seleccion: rgba(0, 122, 204, .45); --peligro-fondo: #5a1d1d;
+  --foco: #007fd4;
+  --numero-linea: #8b949e;
+  --scroll-track: #1e1e1e;
+  --scroll-thumb: #4b4b4b;
+  --scroll-hover: #5f5f5f;
+  --sintaxis-palabra: #569cd6;
+  --sintaxis-anotacion: #dcdcaa;
+  --sintaxis-numero: #b5cea8;
+  --sintaxis-cadena: #ce9178;
+  --sintaxis-comentario: #6a9955;
+  --sintaxis-etiqueta: #4ec9b0;
+  --sintaxis-atributo: #9cdcfe;
+
+  /* paleta ANSI por defecto: Catppuccin Mocha */
+  --ansi-0: #45475a; --ansi-1: #f38ba8; --ansi-2: #a6e3a1; --ansi-3: #f9e2af;
+  --ansi-4: #89b4fa; --ansi-5: #f5c2e7; --ansi-6: #94e2d5; --ansi-7: #bac2de;
+  --ansi-8: #585b70; --ansi-9: #f38ba8; --ansi-10: #a6e3a1; --ansi-11: #f9e2af;
+  --ansi-12: #89b4fa; --ansi-13: #f5c2e7; --ansi-14: #94e2d5; --ansi-15: #a6adc8;
+
+  --mono: ui-monospace, "SFMono-Regular", Menlo, Consolas, "Liberation Mono", monospace;
+  --ed-fuente: 13px/1.5 var(--mono);
+  --ui: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+}
+.previa-marco {
+  background: var(--superficie2);
+  border: 1px solid var(--borde2);
+  border-radius: 6px;
+  padding: 10px;
+  /* el desplegable del menú de opciones se ancla sobre el marco del teléfono */
+  position: relative;
+}
+.previa-marco-vista {
+  flex: 1 1 auto;
+  display: flex;
+  justify-content: center;
+  min-height: 0;
+}
+.previa-canvas {
+  display: block;
+  background: var(--superficie);
+  border: 1px solid var(--borde);
+  border-radius: 4px;
+}
+.previa-canvas-vista {
+  width: 100%;
+  height: 100%;
+  max-width: 380px;
+  min-height: 200px;
+}
+.previa-controles {
+  position: relative;
+  z-index: 6;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 auto;
+  padding: 4px;
+  background: var(--superficie2);
+  background: color-mix(in srgb, var(--superficie2) 92%, transparent);
+  border: 1px solid var(--borde2);
+  border-radius: 6px;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, .25);
+}
+.previa-control {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: var(--boton);
+  border: 1px solid var(--borde2);
+  border-radius: 4px;
+  color: var(--texto-fuerte);
+  font: inherit;
+  font-size: 11px;
+  padding: 2px 6px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.previa-control:hover { background: var(--boton-hover); color: var(--blanco); }
+.previa-control:focus-visible { outline: 2px solid var(--foco); outline-offset: -2px; }
+.previa-control svg {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.previa-control[aria-pressed="true"] { background: var(--acento); color: var(--blanco); }
+.previa-canvas:focus-visible { outline: 2px solid var(--foco); outline-offset: 2px; }
+*{box-sizing:border-box} [hidden]{display:none!important} html,body{margin:0;height:100%;background:var(--fondo);color:var(--texto);font:13px system-ui,sans-serif} body{display:grid;grid-template-rows:auto minmax(0,1fr) auto;padding:8px;gap:8px} .previa-controles{justify-content:center;box-shadow:none;min-height:35px} .previa-control{min-height:30px;font-size:12px} .previa-control:disabled{opacity:.45;cursor:default} main{display:grid;place-items:center;min-height:0;min-width:0;overflow:hidden} .previa-marco-vista{align-items:center;flex:none;padding:10px;max-height:100%;max-width:100%;height:100%;width:min(100%,calc((100dvh - 100px)*0.5625 + 22px));} .previa-canvas-vista{background:#000;max-width:none;min-height:0;width:100%;height:auto;aspect-ratio:360/640;max-height:100%;object-fit:contain;touch-action:none} .previa-marco:has(canvas:focus-visible){outline:1px solid var(--foco)} footer{text-align:center;min-height:18px;font-size:12px;color:var(--texto-medio);overflow-wrap:anywhere} details{position:fixed;right:8px;bottom:32px;z-index:8;background:var(--superficie2);border:1px solid var(--borde2);border-radius:4px;padding:5px 8px;max-width:min(540px,95vw);max-height:50vh;overflow:auto} details:not([open]){background:var(--fondo)} pre{white-space:pre-wrap;overflow-wrap:anywhere;margin:8px 0;font-size:11px} #entrada{position:absolute;z-index:3;display:flex;gap:4px;max-width:calc(100vw - 20px);padding:4px;background:var(--superficie2);border:1px solid var(--borde2)} #texto{min-width:0;width:100%;font:inherit;color:var(--texto-fuerte);background:var(--entrada);border:1px solid var(--borde);padding:5px} @media(max-width:450px){body{padding:4px;gap:4px}.previa-controles{gap:3px}.previa-control{font-size:11px;padding:3px 6px}.previa-marco-vista{padding:6px;width:100%;height:100%} details{bottom:25px}}
+
+/* El laboratorio ajusta el marco a la relación 360:640; el canvas llena su interior. */
+.previa-marco-vista{height:auto;width:auto;flex:none;overflow:hidden}
+.previa-canvas-vista{width:100%;height:100%;max-width:none;max-height:none;min-height:0;aspect-ratio:auto}
