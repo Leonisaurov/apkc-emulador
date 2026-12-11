@@ -2975,3 +2975,91 @@ func TestD4ValorStringDelDexPropietario(t *testing.T) {
 		t.Fatal("índice inválido aceptado")
 	}
 }
+
+func TestStatFsBloquesRomD7(t *testing.T) {
+	r := &romDalvik{arbol: map[string]*romNodo{}}
+	inicial := r.bloquesLibresStatFs()
+	if inicial != bloquesTotalesRom {
+		t.Fatal(inicial)
+	}
+	r.pone("/data", true, "")
+	r.pone("/data/texto", false, "á")
+	r.poneBinario("/data/bin", make([]byte, 4097))
+	if got := r.bloquesLibresStatFs(); got != inicial-4 {
+		t.Fatal(got)
+	}
+	r.poneBinario("/data/bin", make([]byte, 8192))
+	if got := r.bloquesLibresStatFs(); got != inicial-4 {
+		t.Fatal(got)
+	}
+	r.poneBinario("/data/bin", make([]byte, 8193))
+	if got := r.bloquesLibresStatFs(); got != inicial-5 {
+		t.Fatal(got)
+	}
+	r.borra("/data/bin")
+	if got := r.bloquesLibresStatFs(); got != inicial-2 {
+		t.Fatal(got)
+	}
+	r.borra("/data/texto")
+	r.borra("/data")
+	if got := r.bloquesLibresStatFs(); got != inicial {
+		t.Fatal(got)
+	}
+}
+
+func TestStatFsRestatYCuotaD7(t *testing.T) {
+	m := maquinaDelContador(t)
+	r, err := cargaRom("", []string{"android.permission.READ_EXTERNAL_STORAGE", "android.permission.WRITE_EXTERNAL_STORAGE"}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.rom = r
+	r.bloques = bloquesTotalesRom - r.bloquesLibresStatFs() + 2
+	root := "/storage/emulated/0/Download"
+	s := &objetoDalvik{clase: "Landroid/os/StatFs;", campos: map[string]any{}}
+	call := func(o *objetoDalvik, name, proto string, args ...any) (any, error) {
+		t.Helper()
+		v, ok, err := m.intentaStub([]string{o.clase}, name, proto, args, o)
+		if !ok {
+			t.Fatalf("stub %s missing", name)
+		}
+		return v, err
+	}
+	must := func(o *objetoDalvik, name, proto string, args ...any) any {
+		t.Helper()
+		v, err := call(o, name, proto, args...)
+		if err != nil {
+			t.Fatal(name, err)
+		}
+		return v
+	}
+	must(s, "<init>", "(Ljava/lang/String;)V", cadenaObjeto(root))
+	if got := must(s, "getAvailableBlocksLong", "()J"); got != int64(2) {
+		t.Fatal(got)
+	}
+	f := &objetoDalvik{clase: "Ljava/io/FileOutputStream;", campos: map[string]any{}}
+	must(f, "<init>", "(Ljava/lang/String;)V", cadenaObjeto(root+"/quota.bin"))
+	must(f, "write", "([B)V", &arregloDalvik{tipo: "[B", bytes: make([]byte, 8192)})
+	if got := r.bloquesLibresStatFs(); got != 0 {
+		t.Fatal(got)
+	}
+	if got := must(s, "getAvailableBlocksLong", "()J"); got != int64(2) {
+		t.Fatal("StatFs snapshot", got)
+	}
+	must(s, "restat", "(Ljava/lang/String;)V", cadenaObjeto("/sdcard/Download"))
+	if got := must(s, "getAvailableBytes", "()J"); got != int64(0) {
+		t.Fatal(got)
+	}
+	if _, err := call(f, "write", "(I)V", int32(1)); err == nil {
+		t.Fatal("write exceeded quota")
+	}
+	if got := len(r.arbol[root+"/quota.bin"].bytes); got != 8192 {
+		t.Fatal(got)
+	}
+	must(f, "close", "()V")
+	r.borra(root + "/quota.bin")
+	must(s, "restat", "(Ljava/lang/String;)V", cadenaObjeto(root))
+	if got := must(s, "getFreeBytes", "()J"); got != int64(8192) {
+		t.Fatal(got)
+	}
+}

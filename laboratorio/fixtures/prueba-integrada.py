@@ -106,7 +106,7 @@ with sync_playwright() as p:
         def orden_filas():
             return page.evaluate("""()=>window.__textos.filter(v=>['Download','Documents','Music','Android','test_files'].includes(v.text)).sort((a,b)=>a.y-b.y).map(v=>v.text)""")
         assert orden_filas()==['Android','Documents','Download','Music','test_files'],orden_filas()
-        assert txt('Available size: 2.14GB') and txt('Capacity size: 4.29GB'),page.evaluate('window.__textos')
+        assert any(v['text'].startswith('Available size:') for v in page.evaluate('window.__textos')) and txt('Capacity size: 4.29GB'),page.evaluate('window.__textos')
         menu();assert txt('Switch drive menu');click_text('Switch drive menu');shot('D6-01-drive');assert txt('/storage/emulated/0');click_text('/STORAGE/EMULATED/0');shot('D6-01b-drive-selected');assert txt('Download'),(status.inner_text(),page.evaluate('window.__textos'),page.locator('#registro').text_content())
         for modo in ['By character ASC','By modified DESC','By modified ASC','By size DESC','By size ASC','By character DESC']:
             if not txt('New folder'): menu()

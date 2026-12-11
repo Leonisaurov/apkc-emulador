@@ -985,8 +985,9 @@ type romJSON struct {
 	Version        int    `json:"version"`
 	Usuario        string `json:"usuario"`
 	Almacenamiento struct {
-		Ruta  string   `json:"ruta"`
-		Alias []string `json:"alias"`
+		Ruta    string   `json:"ruta"`
+		Alias   []string `json:"alias"`
+		Bloques int64    `json:"bloques,omitempty"`
 	} `json:"almacenamiento"`
 	Reglas []romRegla   `json:"reglas"`
 	Arbol  []romEntrada `json:"arbol"`
@@ -1014,6 +1015,7 @@ type romNodo struct {
 type romDalvik struct {
 	usuario     string
 	almacen     string
+	bloques     int64
 	alias       []romAlias
 	reglas      map[string][]romRegla
 	reglasOrden []romRegla
@@ -1029,6 +1031,60 @@ type romDalvik struct {
 	targetSdk     int
 	guardar       string
 	modificada    bool
+}
+
+// StatFs models one shared guest volume, not the host or browser quota.
+// Allocation is derived from the current canonical ROM tree. Directory and
+// symbolic-link metadata cost one block; regular files use rounded-up payload.
+const bloquesTotalesRom int64 = 1 << 20
+const bytesBloqueRom int64 = 4096
+
+func (r *romDalvik) bloquesTotalesStatFs() int64 {
+	if r != nil && r.bloques > 0 {
+		return r.bloques
+	}
+	return bloquesTotalesRom
+}
+
+func bloquesDeNodoRom(n *romNodo) int64 {
+	if n == nil {
+		return 0
+	}
+	if n.directorio || n.enlace != "" {
+		return 1
+	}
+	tamano := int64(len(n.contenido))
+	if n.binario {
+		tamano = int64(len(n.bytes))
+	}
+	return tamano/bytesBloqueRom + int64(boolAIntRom(tamano%bytesBloqueRom != 0))
+}
+
+func boolAIntRom(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+func (r *romDalvik) bloquesLibresStatFs() int64 {
+	libres := r.bloquesTotalesStatFs()
+	if r == nil {
+		return libres
+	}
+	for _, n := range r.arbol {
+		bloques := bloquesDeNodoRom(n)
+		if bloques >= libres {
+			return 0
+		}
+		libres -= bloques
+	}
+	return libres
+}
+
+// Comprueba la asignación de un reemplazo sin contar dos veces su nodo anterior.
+func (r *romDalvik) cabeEnRom(ruta string, bloques int64) bool {
+	return bloques <= r.bloquesLibresStatFs()+bloquesDeNodoRom(r.arbol[r.canonica(ruta)])
 }
 
 type romAlias struct {
@@ -1119,7 +1175,10 @@ func cargaRom(ruta string, permisos []string, guardar string) (*romDalvik, error
 	if j.Almacenamiento.Ruta == "" {
 		return nil, fmt.Errorf("la ROM %q no declara almacenamiento", ruta)
 	}
-	r := &romDalvik{usuario: j.Usuario, almacen: j.Almacenamiento.Ruta,
+	if j.Almacenamiento.Bloques < 0 || j.Almacenamiento.Bloques > 2147483647 {
+		return nil, fmt.Errorf("capacidad ROM inválida")
+	}
+	r := &romDalvik{usuario: j.Usuario, almacen: j.Almacenamiento.Ruta, bloques: j.Almacenamiento.Bloques,
 		reglas: map[string][]romRegla{}, arbol: map[string]*romNodo{},
 		concedidos: map[string]bool{}, declarados: map[string]bool{}, guardar: guardar}
 	for _, a := range j.Almacenamiento.Alias {
@@ -1396,6 +1455,7 @@ func (r *romDalvik) volcado() []byte {
 	}
 	j := romJSON{Version: 1, Usuario: r.usuario}
 	j.Almacenamiento.Ruta = r.almacen
+	j.Almacenamiento.Bloques = r.bloques
 	for _, a := range r.alias {
 		j.Almacenamiento.Alias = append(j.Almacenamiento.Alias, a.alias)
 	}

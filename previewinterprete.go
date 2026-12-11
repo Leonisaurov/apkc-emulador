@@ -1880,6 +1880,9 @@ func (m *maquinaDalvik) aseguraDirectoriosPadrePrivados(ruta string) bool {
 			}
 			continue
 		}
+		if !rom.cabeEnRom(directorio, 1) {
+			return false
+		}
 		rom.pone(directorio, true, "")
 	}
 	limite := path.Dir(path.Clean(ruta))
@@ -1901,6 +1904,9 @@ func (m *maquinaDalvik) aseguraDirectoriosPadrePrivados(ruta string) bool {
 				return false
 			}
 			continue
+		}
+		if !rom.cabeEnRom(actual, 1) {
+			return false
 		}
 		rom.pone(actual, true, "")
 	}
@@ -15623,6 +15629,8 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 				return nil, true, nuevaExcepcion("Ljava/lang/IllegalArgumentException;", "Invalid guest path")
 			}
 			obj.campos["statfs.ruta"] = ruta
+			obj.campos["statfs.total"] = m.romActiva().bloquesTotalesStatFs()
+			obj.campos["statfs.libres"] = m.romActiva().bloquesLibresStatFs()
 			return nil, true, nil
 		}
 		// el constructor de una clase del framework (Activity, Object, la vista que sea): no hay
@@ -15684,7 +15692,7 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			(proto == "(Ljava/io/File;)V" || proto == "(Ljava/io/File;Z)V" ||
 				proto == "(Ljava/lang/String;)V" || proto == "(Ljava/lang/String;Z)V") {
 			ruta := ""
-			if archivo, ok := vals[0].(*objetoDalvik); ok && archivo != nil {
+			if archivo, ok := vals[0].(*objetoDalvik); ok && archivo != nil && strings.HasPrefix(proto, "(Ljava/io/File;") {
 				ruta = m.rutaDeFichero(archivo)
 			} else {
 				ruta = textoDe(vals[0])
@@ -19942,25 +19950,38 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			m.avisaInerte("webview-inerte", nombreInerte(candidatos, obj, nombre))
 			return nil, true, nil
 		}
+	case "restat":
+		if obj != nil && es("Landroid/os/StatFs;") && proto == "(Ljava/lang/String;)V" && len(vals) == 1 {
+			ruta, n, err := m.nodoRom(textoDe(vals[0]), true)
+			if err != nil || n == nil || (!m.esRutaPrivadaPropia(ruta) && !m.romActiva().accesoPermitido(ruta, "android.permission.READ_EXTERNAL_STORAGE", "android.permission.WRITE_EXTERNAL_STORAGE")) {
+				return nil, true, nuevaExcepcion("Ljava/lang/IllegalArgumentException;", "Invalid guest path")
+			}
+			obj.campos["statfs.ruta"] = ruta
+			obj.campos["statfs.total"] = m.romActiva().bloquesTotalesStatFs()
+			obj.campos["statfs.libres"] = m.romActiva().bloquesLibresStatFs()
+			return nil, true, nil
+		}
 	case "getBlockSize", "getBlockSizeLong", "getBlockCount", "getBlockCountLong", "getAvailableBlocks", "getAvailableBlocksLong", "getFreeBlocks", "getFreeBlocksLong", "getTotalBytes", "getAvailableBytes", "getFreeBytes":
 		if len(vals) == 0 && obj != nil && es("Landroid/os/StatFs;") {
 			if _, ok := obj.campos["statfs.ruta"].(string); !ok {
 				return nil, true, nuevaExcepcion("Ljava/lang/IllegalStateException;", "StatFs no inicializado")
 			}
-			// Mismo perfil sintético de nativearm64/process.go writeProcessStatFSWithType.
-			// No es capacidad ni cuota del host; tampoco se finge un disco físico real.
+			// Same nominal capacity as the guest profile; free blocks are derived
+			// from current Dalvik ROM allocation, never the host disk.
+			total, _ := obj.campos["statfs.total"].(int64)
+			libres, _ := obj.campos["statfs.libres"].(int64)
 			var n int64
 			switch nombre {
 			case "getBlockSize", "getBlockSizeLong":
-				n = 4096
+				n = bytesBloqueRom
 			case "getBlockCount", "getBlockCountLong":
-				n = 1 << 20
+				n = total
 			case "getAvailableBlocks", "getAvailableBlocksLong", "getFreeBlocks", "getFreeBlocksLong":
-				n = 1 << 19
+				n = libres
 			case "getTotalBytes":
-				n = 4096 * (1 << 20)
+				n = bytesBloqueRom * total
 			default:
-				n = 4096 * (1 << 19)
+				n = bytesBloqueRom * libres
 			}
 			if proto == "()I" {
 				return int32(n), true, nil
@@ -20157,12 +20178,18 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 				if privado && !m.aseguraDirectoriosPadrePrivados(canonica) {
 					return int32(0), true, nil
 				}
+				if !rom.cabeEnRom(canonica, 1) {
+					return int32(0), true, nil
+				}
 				rom.pone(canonica, true, "")
 			case "mkdirs":
 				if rom.arbol[canonica] != nil || privado && m.existeDirectorioPrivado(canonica) {
 					return int32(0), true, nil
 				}
 				if privado && !m.aseguraDirectoriosPadrePrivados(canonica) {
+					return int32(0), true, nil
+				}
+				if !rom.cabeEnRom(canonica, 1) {
 					return int32(0), true, nil
 				}
 				rom.pone(canonica, true, "")
@@ -20593,7 +20620,11 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			if err != nil {
 				return nil, true, nuevaExcepcion("Ljava/io/IOException;", "%v", err)
 			}
+			if !m.romActiva().cabeEnRom(ruta, (int64(len(bytesSalida))+bytesBloqueRom-1)/bytesBloqueRom) {
+				return nil, true, nuevaExcepcion("Ljava/io/IOException;", "No space left on device")
+			}
 			m.romActiva().poneBinario(ruta, bytesSalida)
+			m.romActiva().modificada = true
 			obj.campos["fileOutput.closed"] = true
 			return nil, true, nil
 		}
@@ -20682,7 +20713,16 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			if err != nil {
 				return nil, true, nuevaExcepcion("Ljava/io/IOException;", "%v", err)
 			}
+			ruta, _ := obj.campos["fileOutput.path"].(string)
+			rom := m.romActiva()
+			tamano := int64(len(salida)) + int64(len(nuevos))
+			bloques := (tamano + bytesBloqueRom - 1) / bytesBloqueRom
+			if !rom.cabeEnRom(ruta, bloques) {
+				return nil, true, nuevaExcepcion("Ljava/io/IOException;", "No space left on device")
+			}
 			buffer.bytes = append(salida, nuevos...)
+			rom.poneBinario(ruta, buffer.bytes)
+			rom.modificada = true
 			obj.campos["fileOutput.bytes"] = buffer
 			return nil, true, nil
 		}
