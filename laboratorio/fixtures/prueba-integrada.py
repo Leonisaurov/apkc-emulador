@@ -58,6 +58,16 @@ with sync_playwright() as p:
       const x=a[0]+(this.textAlign==='right'||this.textAlign==='end'?-w.width/2:this.textAlign==='center'?0:w.width/2);
       const y=a[1]+(w.actualBoundingBoxDescent-w.actualBoundingBoxAscent)/2;
       window.__textos.push({text:String(text),x:(t.a*x+t.c*y+t.e)*dx,y:(t.b*x+t.d*y+t.f)*dy})};return fn.call(this,text,...a)}}''')
+    if args.url:
+        vista_url = args.url.rstrip('/') + '/vendor/vista-previa.js'
+    else:
+        vista_url = vista
+    ajuste = page.evaluate('''async u=>{const {partirTextoEnLineas}=await import(u);
+      const ctx={font:'',textBaseline:'top',measureText(t){const n=Number(this.font.match(/([0-9.]+)px/)[1]);return {width:Math.ceil(n*10)*2,fontBoundingBoxAscent:n,fontBoundingBoxDescent:n/4}}};
+      const a=partirTextoEnLineas(ctx,'Switch drive menu',20,191,'500','sans-serif',{boton:true,minPx:6,densidad:1});
+      return {lineas:a.lineas,px:a.px,ancho:a.ancho,recortado:a.recortado};}''',vista_url)
+    assert len(ajuste['lineas'])==1 and ajuste['lineas'][0]['texto']=='Switch drive menu' and ajuste['ancho']<=191 and not ajuste['recortado'],ajuste
+    print('PASS: ajuste de texto con métricas cuantizadas',ajuste,flush=True)
     def txt(t):return page.evaluate('t=>window.__textos.some(v=>v.text===t)',t)
     def click_text(t, dx=0, primero=False):
         pos=page.evaluate('''([t,dx,primero])=>{let a=window.__textos.filter(v=>v.text===t).at(primero?0:-1);if(!a)throw Error('No se pintó '+t);let c=document.querySelector('canvas'),r=c.getBoundingClientRect();return {x:r.left+a.x+dx,y:r.top+a.y}}''',[t,dx,primero])
@@ -112,7 +122,7 @@ with sync_playwright() as p:
             return page.evaluate("""()=>window.__textos.filter(v=>['Download','Documents','Music','Android','test_files'].includes(v.text)).sort((a,b)=>a.y-b.y).map(v=>v.text)""")
         assert orden_filas()==['Android','Documents','Download','Music','test_files'],orden_filas()
         assert any(v['text'].startswith('Available size:') for v in page.evaluate('window.__textos')) and txt('Capacity size: 4.29GB'),page.evaluate('window.__textos')
-        menu();page.wait_for_function("window.__textos.some(v=>v.text==='Switch drive menu')",timeout=10000);assert txt('Switch drive menu');click_text('Switch drive menu');shot('D6-01-drive');assert txt('/storage/emulated/0');click_text('/STORAGE/EMULATED/0');shot('D6-01b-drive-selected');assert txt('Download'),(status.inner_text(),page.evaluate('window.__textos'),page.locator('#registro').text_content())
+        menu();shot('D8-menu-raiz');print('MENU RAIZ',page.evaluate('window.__textos'),flush=True);assert txt('Switch drive menu'),(page.evaluate('window.__textos'),page.locator('#registro').text_content());click_text('Switch drive menu');shot('D6-01-drive');assert txt('/storage/emulated/0');click_text('/STORAGE/EMULATED/0');shot('D6-01b-drive-selected');assert txt('Download'),(status.inner_text(),page.evaluate('window.__textos'),page.locator('#registro').text_content())
         for modo in ['By character ASC','By modified DESC','By modified ASC','By size DESC','By size ASC','By character DESC']:
             if not txt('New folder'): menu()
             assert txt(modo),page.evaluate('window.__textos');shot('D6-sort-'+modo.replace(' ','-'))

@@ -443,14 +443,19 @@ export function ajustarTexto(ctx, texto, px, hueco, peso, familia, densidad, pis
     medido: !!inicial, recortado: false,
   };
   if (!inicial || !(hueco > 0) || inicial.ancho <= hueco) return salida;
-  // El ancho crece con el tamaño: una división da la primera aproximación y una segunda corrige
-  // el redondeo del navegador. Dos pasadas bastan y no dejan la letra más pequeña que el mínimo.
-  let candidato = Math.max(minPx, deseado * hueco / inicial.ancho);
-  let medido = medirTexto(ctx, texto, candidato, peso, familia);
-  if (medido && medido.ancho > hueco && candidato > minPx) {
-    candidato = Math.max(minPx, candidato * hueco / medido.ancho);
-    medido = medirTexto(ctx, texto, candidato, peso, familia);
+  // Chromium cuantiza las métricas de fuente. Dos divisiones proporcionales pueden
+  // quedarse en una meseta un poco más ancha que el hueco y partir un menú que sí cabe.
+  // Buscar tamaños en centésimas de px (la misma precisión usada por fillText).
+  const inferior = Math.ceil(minPx * 100), superior = Math.max(inferior, Math.floor(deseado * 100));
+  let lo = inferior, hi = superior, mejor = inferior;
+  let medido = medirTexto(ctx, texto, inferior / 100, peso, familia);
+  while (lo <= hi) {
+    const medio = Math.floor((lo + hi) / 2);
+    const m = medirTexto(ctx, texto, medio / 100, peso, familia);
+    if (m && m.ancho <= hueco) { mejor = medio; medido = m; lo = medio + 1; }
+    else hi = medio - 1;
   }
+  const candidato = mejor / 100;
   salida.px = candidato;
   salida.ancho = medido ? medido.ancho : inicial.ancho * candidato / deseado;
   salida.sube = medido ? medido.sube : inicial.sube;
@@ -563,7 +568,8 @@ export function partirTextoEnLineas(ctx, texto, px, hueco, peso, familia, opcion
   // Se restringe a botones para no cambiar la partida medida de los TextView del oráculo.
   if (opt.boton === true) {
     const ajustado = ajustarTexto(ctx, cadena, deseado, hueco, peso, familia, dpr, minPx);
-    if (!ajustado.recortado) return { ...ajustado, ...comun, ancho: ajustado.ancho };
+    if (!ajustado.recortado) return { ...ajustado, ...comun, ancho: ajustado.ancho,
+      lineas: [{ texto: cadena, ancho: ajustado.ancho }] };
   }
 
   const anchoDe = (parte) => {
