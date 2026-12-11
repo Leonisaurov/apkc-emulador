@@ -3624,3 +3624,92 @@ func TestD14FuenteDeTrazaYReplaceChar(t *testing.T) {
 		t.Fatal("same char lost identity")
 	}
 }
+
+// D15: the wrapper TYPE fields are primitive Class objects, not the wrapper class.
+func TestD15PrimitiveClassFields(t *testing.T) {
+	m := maquinaDeStubs()
+	call := func(obj any, name, proto string) any {
+		t.Helper()
+		v, ok, err := m.intentaStub([]string{"Ljava/lang/Class;"}, name, proto, nil, obj)
+		if !ok || err != nil {
+			t.Fatalf("%s: %v %v", name, ok, err)
+		}
+		return v
+	}
+	for _, tc := range []struct{ wrapper, desc, name string }{
+		{"Boolean", "Z", "boolean"}, {"Byte", "B", "byte"}, {"Character", "C", "char"}, {"Short", "S", "short"}, {"Integer", "I", "int"}, {"Long", "J", "long"}, {"Float", "F", "float"}, {"Double", "D", "double"}, {"Void", "V", "void"},
+	} {
+		f := dexField{owner: "Ljava/lang/" + tc.wrapper + ";", name: "TYPE", typeOf: "Ljava/lang/Class;"}
+		v, err := m.leeEstatico(f)
+		again, e := m.leeEstatico(f)
+		if err != nil || e != nil || v == nil || v != again || claseDeLiteral(v) != tc.desc {
+			t.Fatalf("%s: %v %v %v", tc.wrapper, v, err, e)
+		}
+		if call(v, "isPrimitive", "()Z") != int32(1) || call(v, "isArray", "()Z") != int32(0) || call(v, "getComponentType", "()Ljava/lang/Class;") != nil {
+			t.Fatal(tc)
+		}
+		for _, name := range []string{"getName", "getCanonicalName", "getSimpleName"} {
+			if textoDe(call(v, name, "()Ljava/lang/String;")) != tc.name {
+				t.Fatal(tc, name)
+			}
+		}
+	}
+	f := dexField{owner: "Ljava/lang/String;", name: "TYPE", typeOf: "Ljava/lang/Class;"}
+	m.prog = &programaDalvik{clases: map[string]*claseDalvik{}}
+	if v, e := m.leeEstatico(f); e != nil || v != nil {
+		t.Fatal("invented String.TYPE", v, e)
+	}
+	array := &objetoDalvik{clase: "Ljava/lang/Class;", campos: map[string]any{"Ljava/lang/Class;.$tipo": "[[I"}}
+	if call(array, "isArray", "()Z") != int32(1) || call(array, "isPrimitive", "()Z") != int32(0) || textoDe(call(array, "getName", "()Ljava/lang/String;")) != "[[I" || textoDe(call(array, "getCanonicalName", "()Ljava/lang/String;")) != "int[][]" {
+		t.Fatal("array class")
+	}
+	comp := call(array, "getComponentType", "()Ljava/lang/Class;")
+	if claseDeLiteral(comp) != "[I" || call(comp, "getComponentType", "()Ljava/lang/Class;") != m.clasePrimitiva("I") {
+		t.Fatal("component type")
+	}
+}
+
+func TestD15WindowAttachedInflate(t *testing.T) {
+	m := maquinaDeStubs()
+	m.prog = &programaDalvik{clases: map[string]*claseDalvik{}}
+	call := func(owner string, obj any, name, proto string, args ...any) any {
+		t.Helper()
+		v, ok, e := m.intentaStub([]string{owner}, name, proto, args, obj)
+		if !ok || e != nil {
+			t.Fatalf("%s %s: %v %v", owner, name, ok, e)
+		}
+		return v
+	}
+	const group = "Landroid/view/ViewGroup;"
+	const view = "Landroid/view/View;"
+	const window = "Landroid/view/Window;"
+	const inflater = "Landroid/view/LayoutInflater;"
+	w := &objetoDalvik{clase: window, campos: map[string]any{}}
+	root := &objetoDalvik{clase: group, campos: map[string]any{}, id: 0x01020002}
+	i := &objetoDalvik{clase: inflater, campos: map[string]any{}}
+	call(window, w, "setContentView", "(Landroid/view/View;)V", root)
+	if v := call(inflater, i, "inflate", "(ILandroid/view/ViewGroup;)Landroid/view/View;", int32(42), root); v != root || len(root.hijosCodigo) != 1 || m.layoutID != 42 {
+		t.Fatal("attach return, tree or layout", v)
+	}
+	a := root.hijosCodigo[0]
+	a.id = 11
+	if a.campos[clavePadreVista] != root || call(window, w, "findViewById", "(I)Landroid/view/View;", int32(11)) != a {
+		t.Fatal("window lookup did not reach attached child")
+	}
+	b := call(inflater, i, "inflate", "(ILandroid/view/ViewGroup;Z)Landroid/view/View;", int32(43), root, int32(0)).(*objetoDalvik)
+	if b == root || b == a || len(root.hijosCodigo) != 1 || b.campos[clavePadreVista] != nil || m.layoutID != 42 {
+		t.Fatal("detached inflation mutated root")
+	}
+	call(group, root, "removeAllViews", "()V")
+	if len(root.hijosCodigo) != 0 || a.campos[clavePadreVista] != nil {
+		t.Fatal("old children remain attached")
+	}
+	if v := call(inflater, i, "inflate", "(ILandroid/view/ViewGroup;Z)Landroid/view/View;", int32(44), root, int32(1)); v != root || len(root.hijosCodigo) != 1 || root.hijosCodigo[0] == a || m.layoutID != 44 {
+		t.Fatal("second attach")
+	}
+	callback := &objetoDalvik{clase: "Landroid/view/Window$Callback;", campos: map[string]any{}}
+	call(window, w, "setCallback", "(Landroid/view/Window$Callback;)V", callback)
+	if call(window, w, "getCallback", "()Landroid/view/Window$Callback;") != callback {
+		t.Fatal("callback not retained")
+	}
+}

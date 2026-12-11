@@ -1402,9 +1402,10 @@ func (m *maquinaDalvik) guardaTrazaDalvik(obj *objetoDalvik) {
 }
 
 type maquinaDalvik struct {
-	marcosTraza  []marcoTrazaDalvik
-	charsetUTF8  *objetoDalvik
-	emptySetJava *objetoDalvik
+	marcosTraza      []marcoTrazaDalvik
+	charsetUTF8      *objetoDalvik
+	clasesPrimitivas map[string]*objetoDalvik
+	emptySetJava     *objetoDalvik
 
 	inputListeners   []*registroInputDalvik
 	recrearPendiente bool
@@ -3618,6 +3619,45 @@ func (m *maquinaDalvik) construyeVistaDeclarada(layout, id uint32, contexto any)
 	return v, nil
 }
 
+// buscaVistaInflada preserves attached view identity and resolves declarations in the
+// actual XML of each attached layout. Framework widgets not yet modeled retain legacy lookup.
+func (m *maquinaDalvik) buscaVistaInflada(raiz *objetoDalvik, id uint32, vistos map[*objetoDalvik]bool) (*objetoDalvik, error) {
+	if raiz == nil || vistos[raiz] || id == 0 || id == 0xffffffff {
+		return nil, nil
+	}
+	vistos[raiz] = true
+	if raiz.id == id {
+		return raiz, nil
+	}
+	for _, h := range raiz.hijosCodigo {
+		if v, err := m.buscaVistaInflada(h, id, vistos); v != nil || err != nil {
+			return v, err
+		}
+	}
+	if v := raiz.vistas[id]; v != nil {
+		return v, nil
+	}
+	for _, h := range raiz.vistas {
+		if v, err := m.buscaVistaInflada(h, id, vistos); v != nil || err != nil {
+			return v, err
+		}
+	}
+	if raiz.layoutID != 0 {
+		v, err := m.construyeVistaDeclarada(raiz.layoutID, id, raiz.campos["layoutInflater.context"])
+		if err != nil {
+			return nil, err
+		}
+		if v != nil {
+			if raiz.vistas == nil {
+				raiz.vistas = map[uint32]*objetoDalvik{}
+			}
+			raiz.vistas[id] = v
+			return v, nil
+		}
+	}
+	return nil, nil
+}
+
 func (m *maquinaDalvik) vistaDeInstancia(padre *objetoDalvik, id uint32) *objetoDalvik {
 	if padre != nil && padre == m.actividad && m.contenidoProgramatico() != nil {
 		if id == 0 || id == 0xffffffff {
@@ -5661,6 +5701,19 @@ func desempaquetaValorReflexivo(tipo string, valor any) (any, error) {
 		}
 	}
 	return nil, nuevaExcepcion("Ljava/lang/IllegalArgumentException;", "cannot unbox %s as %s", obj.clase, tipo)
+}
+
+// One primitive Class per VM, shared by wrapper.TYPE and reflection.
+func (m *maquinaDalvik) clasePrimitiva(desc string) *objetoDalvik {
+	if m.clasesPrimitivas == nil {
+		m.clasesPrimitivas = map[string]*objetoDalvik{}
+	}
+	if v := m.clasesPrimitivas[desc]; v != nil {
+		return v
+	}
+	v := &objetoDalvik{clase: "Ljava/lang/Class;", campos: map[string]any{"Ljava/lang/Class;.$tipo": desc}}
+	m.clasesPrimitivas[desc] = v
+	return v
 }
 
 func esTipoPrimitivoClass(descriptor string) bool {
@@ -9704,6 +9757,12 @@ func (m *maquinaDalvik) errorDeInicializador(err error) error {
 }
 
 func (m *maquinaDalvik) leeEstatico(f dexField) (any, error) {
+	if f.name == "TYPE" && f.typeOf == "Ljava/lang/Class;" {
+		if desc, ok := map[string]string{"Ljava/lang/Boolean;": "Z", "Ljava/lang/Byte;": "B", "Ljava/lang/Character;": "C", "Ljava/lang/Short;": "S", "Ljava/lang/Integer;": "I", "Ljava/lang/Long;": "J", "Ljava/lang/Float;": "F", "Ljava/lang/Double;": "D", "Ljava/lang/Void;": "V"}[f.owner]; ok {
+			return m.clasePrimitiva(desc), nil
+		}
+	}
+
 	if f.owner == "Ljava/nio/charset/StandardCharsets;" && f.name == "UTF_8" && f.typeOf == "Ljava/nio/charset/Charset;" {
 		if m.charsetUTF8 == nil {
 			m.charsetUTF8 = &objetoDalvik{clase: f.typeOf, campos: map[string]any{"charset.name": "UTF-8"}}
@@ -11146,7 +11205,7 @@ func (m *maquinaDalvik) invoca(op byte, d *dexFile, idx uint32, palabras []int, 
 			// WebpBitmapFactory.<clinit> del propio DEX, que solicita libglide-webp.
 			if clase := m.prog.clases[ref.owner]; clase != nil {
 				if err := m.inicializaParaAccesoEstatico(clase); err != nil {
-					return nil, err
+					return nil, fmt.Errorf("inicialización de %s antes de %s: %w", claseCorta(clase.nombre), ref.name, err)
 				}
 			}
 			if met := m.buscaMetodo(ref.owner, ref.name, proto); met != nil {
@@ -15838,6 +15897,11 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			a, _ := obj.campos["insets.appearance"].(int32)
 			return a, true, nil
 		}
+	case "setCallback":
+		if len(vals) == 1 && obj != nil && es("Landroid/view/Window;") && proto == "(Landroid/view/Window$Callback;)V" {
+			obj.campos["ventana.callback"] = vals[0]
+			return nil, true, nil
+		}
 	case "getCallback":
 		// `AppCompatDelegateImpl.attachToWindow` (classes.dis, 1980e8) envuelve el callback que
 		// ya tuviera la Window en un `AppCompatWindowCallback`, cuyo constructor lanza
@@ -17255,6 +17319,17 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 		}
 	case "setContentView":
 		if len(vals) == 1 {
+			if obj != nil && es("Landroid/view/Window;") && proto == "(Landroid/view/View;)V" {
+				v, _ := vals[0].(*objetoDalvik)
+				if v == nil {
+					return nil, true, nuevaExcepcion("Ljava/lang/NullPointerException;", "Window.setContentView(null)")
+				}
+				obj.campos["ventana.contenido"] = v
+				if v.layoutID != 0 {
+					m.layoutID = v.layoutID
+				}
+				return nil, true, nil
+			}
 			// un Dialog infla su propia vista: guardarla en el diálogo NO cambia el layout de la
 			// pantalla, que sigue siendo el que pidió la actividad con `setContentView(R.layout…)`.
 			if obj != nil && es("Landroid/app/Dialog;") {
@@ -17295,6 +17370,14 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			id, err := aInt32(vals[0])
 			if err != nil {
 				return nil, true, err
+			}
+			if obj != nil && es("Landroid/view/Window;") {
+				if raiz, _ := obj.campos["ventana.contenido"].(*objetoDalvik); raiz != nil {
+					if v, err := m.buscaVistaInflada(raiz, uint32(id), map[*objetoDalvik]bool{}); err != nil || v != nil {
+						return v, true, err
+					}
+					// Todavía no se materializan todos los widgets del framework.
+				}
 			}
 			// dentro de una vista inflada, el findViewById es el de esa instancia: dos filas del
 			// mismo layout no comparten sus vistas, como no las comparten en el aparato
@@ -17663,8 +17746,24 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			if obj != nil && obj.campos["layoutInflater.context"] != nil {
 				contexto = obj.campos["layoutInflater.context"]
 			}
-			return &objetoDalvik{clase: "Landroid/view/View;", campos: map[string]any{"layoutInflater.context": contexto},
-				layoutID: uint32(id), vistas: map[uint32]*objetoDalvik{}}, true, nil
+			v := &objetoDalvik{clase: "Landroid/view/View;", campos: map[string]any{"layoutInflater.context": contexto},
+				layoutID: uint32(id), vistas: map[uint32]*objetoDalvik{}}
+			if len(vals) >= 2 {
+				padre, _ := vals[1].(*objetoDalvik)
+				adjunta := len(vals) == 2 || (len(vals) == 3 && boolDe(vals[2]))
+				if padre != nil && adjunta {
+					if padre.campos == nil {
+						padre.campos = map[string]any{}
+					}
+					v.campos[clavePadreVista] = padre
+					padre.hijosCodigo = append(padre.hijosCodigo, v)
+					if padre.id == 0x01020002 {
+						m.layoutID = uint32(id)
+					}
+					return padre, true, nil
+				}
+			}
+			return v, true, nil
 		}
 		// `MenuInflater.inflate`: los menús XML de `res/menu` no están en el subconjunto del
 		// intérprete; se dice al llamarlos en vez de devolver un menú vacío que parecería que no hay
@@ -19995,6 +20094,33 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 				return v, ok, err
 			}
 		}
+	case "isPrimitive", "isArray", "getComponentType":
+		if len(vals) == 0 && obj != nil && es("Ljava/lang/Class;") {
+			desc := claseDeLiteral(obj)
+			if desc != "" {
+				switch nombre {
+				case "isPrimitive":
+					if proto == "()Z" {
+						return boolAInt(esTipoPrimitivoClass(desc)), true, nil
+					}
+				case "isArray":
+					if proto == "()Z" {
+						return boolAInt(strings.HasPrefix(desc, "[")), true, nil
+					}
+				case "getComponentType":
+					if proto == "()Ljava/lang/Class;" {
+						if !strings.HasPrefix(desc, "[") {
+							return nil, true, nil
+						}
+						comp := desc[1:]
+						if esTipoPrimitivoClass(comp) {
+							return m.clasePrimitiva(comp), true, nil
+						}
+						return &objetoDalvik{clase: "Ljava/lang/Class;", campos: map[string]any{"Ljava/lang/Class;.$tipo": comp}}, true, nil
+					}
+				}
+			}
+		}
 	case "getSuperclass":
 		if len(vals) == 0 && obj != nil && es("Ljava/lang/Class;") &&
 			proto == "()Ljava/lang/Class;" {
@@ -20187,9 +20313,28 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			if tipo == "" {
 				tipo = obj.clase
 			}
-			nombre := strings.TrimSuffix(strings.TrimPrefix(tipo, "L"), ";")
-			nombre = strings.ReplaceAll(nombre, "/", ".")
-			return cadenaObjeto(nombre), true, nil
+			primitivos := map[string]string{"Z": "boolean", "B": "byte", "C": "char", "S": "short", "I": "int", "J": "long", "F": "float", "D": "double", "V": "void"}
+			if n, ok := primitivos[tipo]; ok {
+				return cadenaObjeto(n), true, nil
+			}
+			if strings.HasPrefix(tipo, "[") {
+				if nombre == "getName" {
+					return cadenaObjeto(strings.ReplaceAll(tipo, "/", ".")), true, nil
+				}
+				base := strings.TrimLeft(tipo, "[")
+				dimensiones := len(tipo) - len(base)
+				n, ok := primitivos[base]
+				if !ok {
+					n = strings.ReplaceAll(strings.TrimSuffix(strings.TrimPrefix(base, "L"), ";"), "/", ".")
+					if nombre == "getSimpleName" {
+						n = n[strings.LastIndex(n, ".")+1:]
+					}
+				}
+				return cadenaObjeto(n + strings.Repeat("[]", dimensiones)), true, nil
+			}
+			n := strings.TrimSuffix(strings.TrimPrefix(tipo, "L"), ";")
+			n = strings.ReplaceAll(n, "/", ".")
+			return cadenaObjeto(n), true, nil
 		}
 		if nombre == "getName" && len(vals) == 0 && obj != nil && es("Ljava/lang/Package;") {
 			paquete, _ := obj.campos["Ljava/lang/Package;.name"].(string)
