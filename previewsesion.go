@@ -365,6 +365,8 @@ func (s *sesionPreview) estabilizaSesion() {
 			nueva.reloj = m.reloj
 			nueva.rom = m.rom
 			nueva.intent = m.intentoSaliente
+			nueva.requestEntradaD20 = m.requestSalienteD20
+			m.requestSalienteD20 = nil
 			if err := nueva.abreActividad(destino, s.preparadorSesion(), true); err != nil {
 				m.avisa("la actividad %s no arrancó: %v", claseCorta(destino), err)
 				m.reanuda()
@@ -382,6 +384,7 @@ func (s *sesionPreview) estabilizaSesion() {
 				anterior := s.pila[len(s.pila)-1]
 				s.pila = s.pila[:len(s.pila)-1]
 				s.m = anterior
+				anterior.resultadoActividadD20(m)
 				anterior.reanuda()
 				s.pantallas = append(s.pantallas, claseCorta(anterior.actividad.clase))
 				continue
@@ -712,7 +715,8 @@ func (s *sesionPreview) actualizaTerminales() {
 // tabla, ni el AXML: los abre desde `s.datos` en CADA orden. Por eso el hot swap de recursos solo
 // tiene que sustituir `s.datos` para que el siguiente modelo traiga el main.xml nuevo, sin tocar la
 // máquina ni su estado.
-func (s *sesionPreview) modeloConResultado() (*modeloVista, error) {
+func (s *sesionPreview) modeloConResultado() (*modeloVista, error) { return s.modeloConLayoutD20(true) }
+func (s *sesionPreview) modeloConLayoutD20(dispatch bool) (*modeloVista, error) {
 	zr, err := zip.NewReader(bytes.NewReader(s.datos), int64(len(s.datos)))
 	if err != nil {
 		return nil, fmt.Errorf("el apk no es un zip: %w", err)
@@ -836,6 +840,19 @@ func (s *sesionPreview) modeloConResultado() (*modeloVista, error) {
 	// para que su rect tenga la altura medida y el contador vea el nodo nuevo (§458).
 	barraCelEjemplo(raiz, actividadCel, etiquetaDeLaApkEnZip(zr, tabla))
 	coloca(raiz, 0, 0, dpPantallaAncho, dpPantallaAlto)
+	medidasTablaD20(raiz, s.m)
+	if dispatch {
+		changed, err := observaLayoutD20(raiz, s.m)
+		if changed {
+			s.actualizaRes()
+			if err != nil {
+				s.res.Error = err.Error()
+				s.m.avisa("%v", err)
+			}
+			return s.modeloConLayoutD20(false)
+		}
+	}
+
 	modelo := &modeloVista{Aproximado: true, Paquete: s.paquete,
 		Pantalla:      rectVista{Ancho: dpPantallaAncho, Alto: dpPantallaAlto},
 		Configuracion: configuracionPreviewDeMaquina(rectVista{Ancho: dpPantallaAncho, Alto: dpPantallaAlto}, s.locale, s.m),

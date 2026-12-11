@@ -10,7 +10,7 @@ from playwright.sync_api import sync_playwright
 lab=Path(__file__).resolve().parents[1]
 parser=argparse.ArgumentParser(description=__doc__)
 parser.add_argument('dist',type=Path);parser.add_argument('apk',type=Path);parser.add_argument('out',type=Path)
-parser.add_argument('caso',nargs='?',choices=['contador','navegacion','semantica','cronometro','lienzo','explorador','input','d13','d14','d15','d16','d17','d18','d19'],default='contador')
+parser.add_argument('caso',nargs='?',choices=['contador','navegacion','semantica','cronometro','lienzo','explorador','input','d13','d14','d15','d16','d17','d18','d19','solitaire','fdroid'],default='contador')
 parser.add_argument('--url',help='Origen local permitido; prueba producción sin sustituciones')
 args=parser.parse_args();dist,apk,out=map(Path.resolve,(args.dist,args.apk,args.out));out.mkdir(parents=True,exist_ok=True);caso=args.caso
 if args.url:
@@ -76,7 +76,24 @@ with sync_playwright() as p:
     page.locator('#apk').set_input_files({'name':'falso.apk','mimeType':'application/vnd.android.package-archive','buffer':b'bad'});page.wait_for_function("document.querySelector('#estado').textContent.startsWith('Error:')");assert black();print('PASS: APK inválida rechazada',flush=True)
     if caso=='explorador': page.locator('#permisoAlmacen').check()
     open_apk();print('ESTADO',status.inner_text(),page.evaluate('window.__textos'),flush=True);shot('D3-01-inicio');print('PASS: APK real a través de worker',flush=True)
-    if caso == 'contador':
+    if caso == 'solitaire':
+        assert 'GameSelector' in status.inner_text(),status.inner_text()
+        pixels=c.evaluate('''c=>{const a=c.getContext('2d').getImageData(0,0,c.width,c.height).data;let green=0;for(let i=0;i<a.length;i+=4){if(a[i+1]>a[i]*1.3&&a[i+1]>a[i+2]*1.2)green++}return green}''')
+        assert pixels>1000,('game thumbnails not visible',pixels)
+        print('PASS: green pixels from actual bitmap thumbnails',pixels,flush=True)
+        shot('D20-selector')
+        c.screenshot(path=str(out/'D20-selector-canvas.png'))
+        r=c.bounding_box();page.mouse.click(r['x']+52/360*r['width'],r['y']+79/640*r['height']);idle()
+        print('DESPUES',status.inner_text(),page.evaluate('window.__textos'),flush=True)
+        assert 'GameManager' in status.inner_text(),status.inner_text()
+        shot('D20-game-manager');c.screenshot(path=str(out/'D20-game-manager-canvas.png'))
+        print('PASS: selector y navegación real a GameManager',flush=True)
+    elif caso == 'fdroid':
+        assert 'MainActivity' in status.inner_text(),status.inner_text()
+        assert txt('F-Droid') and txt('Search') and txt('My apps'),page.evaluate('window.__textos')
+        shot('D20-fdroid');c.screenshot(path=str(out/'D20-fdroid-canvas.png'))
+        print('PASS: initial partial Compose content painted; not a full functional F-Droid',flush=True)
+    elif caso == 'contador':
         assert txt('0');click_text('SUMAR');assert txt('1');shot('D3-02-uno');click_text('SUMAR');assert txt('2');shot('D3-03-dos');assert c.get_attribute('data-instancias-sesion')=='1';print('PASS: dos clics reales, una instancia WASM',flush=True)
         click_text('Escribe aquí',30);assert page.locator('#entrada').is_visible();page.locator('#texto').fill('Hola ñ / 42');page.locator('#entrada button[type=submit]').click();idle();click_text('COPIAR TEXTO');assert txt('Hola ñ / 42');shot('D3-04-texto');print('PASS: entrada Unicode y copia por clic',flush=True)
         click_text('Hola ñ / 42',30,True);assert page.locator('#entrada').is_visible();page.locator('#texto').fill('');page.locator('#entrada button[type=submit]').click();idle();click_text('COPIAR TEXTO');assert not txt('Hola ñ / 42');shot('D3-05-borrado');print('PASS: borrado del texto',flush=True)

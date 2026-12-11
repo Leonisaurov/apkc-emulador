@@ -34,6 +34,12 @@ export function imagenDePixeles(imagen) {
   if (!esImagenEnLinea(imagen) || typeof document === "undefined") return null;
   let ancho = Number(imagen.ancho), alto = Number(imagen.alto);
   const longitud = imagen.pixeles.length;
+  // Sampling dimensions are distinct from intrinsic bitmap dimensions.
+  if (imagen.muestraAncho !== undefined || imagen.muestraAlto !== undefined) {
+    const sw = Number(imagen.muestraAncho), sh = Number(imagen.muestraAlto);
+    if (!Number.isInteger(sw) || !Number.isInteger(sh) || sw <= 0 || sh <= 0 || sw * sh !== longitud) return null;
+    ancho = sw; alto = sh;
+  }
   // `apkc preview` publica el ancho y el alto ya escalados a la densidad de la APK, pero el array
   // de píxeles llega en la rejilla original del drawable (el `drawable/folder` del Gestor declara
   // 128x128 y trae 4096 píxeles, que es una rejilla de 64x64). Exigir que coincidan descartaba el

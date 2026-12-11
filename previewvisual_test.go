@@ -1724,3 +1724,76 @@ func TestPreviewPublicaShapePredeterminadoDeSelectorXML(t *testing.T) {
 		}
 	})
 }
+
+// D20 actual corpus validation: intentionally opt-in because the original APK is not redistributed.
+func TestD20SolitaireOriginal(t *testing.T) {
+	ruta := os.Getenv("APKC_SOLITAIRE_APK")
+	if ruta == "" {
+		t.Skip("set APKC_SOLITAIRE_APK to the original APK")
+	}
+	data, e := os.ReadFile(ruta)
+	if e != nil {
+		t.Fatal(e)
+	}
+	s, e := nuevaSesionPreview(data, "", "")
+	if e != nil {
+		t.Fatal(e)
+	}
+	model, e := s.modeloConResultado()
+	if e != nil {
+		t.Fatal(e)
+	}
+	if model.Ejecucion.Error != "" {
+		t.Fatal(model.Ejecucion.Error)
+	}
+	var nodes []*nodoVista
+	var visit func(*nodoVista)
+	visit = func(n *nodoVista) {
+		if n == nil {
+			return
+		}
+		if n.Tipo == "ImageView" && strings.HasPrefix(n.IDRef, "vista-dinamica-") && n.Imagen != nil && n.Oyente {
+			nodes = append(nodes, n)
+		}
+		for _, h := range n.Hijos {
+			visit(h)
+		}
+	}
+	visit(model.Raiz)
+	if len(nodes) != 17 {
+		t.Fatalf("expected 17 actual game tiles, got %d", len(nodes))
+	}
+	unique := map[string]bool{}
+	for _, n := range nodes {
+		unique[strings.Join(n.Imagen.Pixeles, ",")] = true
+	}
+	if len(unique) != 17 {
+		t.Fatalf("expected 17 distinct bitmap contents; got %d", len(unique))
+	}
+	t.Logf("17 tiles; %d DEX steps; first %+v", model.Ejecucion.Pasos, nodes[0].Rect)
+	if e = s.aplicaEvento(eventoUsuario{Tipo: "pulsar", Dato: nodes[0].IDRef}); e != nil {
+		t.Fatal(e)
+	}
+	s.actualizaRes()
+	model, e = s.modeloConResultado()
+	if e != nil {
+		t.Fatal(e)
+	}
+	t.Logf("after tap: activity=%s, error=%s, nodes=%d, steps=%d, warnings=%v", model.Actividad, model.Ejecucion.Error, model.Nodos, model.Ejecucion.Pasos, model.Ejecucion.Avisos)
+	for id, v := range s.m.vistas {
+		if obs, _ := v.campos["vista.viewTreeObserver"].(*objetoDalvik); obs != nil {
+			t.Logf("layout observer %08x class=%s geometry=%dx%d dispatched=%v listeners=%d children=%d", id, v.clase, v.anchoVista, v.altoVista, obs.campos["layout.dispatchedD20"], len(obs.lista), len(v.hijosCodigo))
+		}
+	}
+	for id, children := range s.m.contenedores {
+		if len(children) > 0 {
+			t.Logf("container %08x children=%d", id, len(children))
+		}
+	}
+	if !strings.HasSuffix(model.Actividad, "GameManager") {
+		t.Fatalf("GameManager not reached: %s", model.Actividad)
+	}
+	if model.Ejecucion.Error != "" {
+		t.Fatal(model.Ejecucion.Error)
+	}
+}

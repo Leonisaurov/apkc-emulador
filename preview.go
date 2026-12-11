@@ -216,10 +216,12 @@ func (l ladosVista) vertical() int   { return l.Arr + l.Aba }
 // píxeles como `#rrggbbaa`. Se decodifica en Go con image/png y image/jpeg (biblioteca estándar, sin
 // dependencias) para que la pestaña no tenga que entender el formato ni pedir nada fuera del origen.
 type imagenVista struct {
-	Ancho     int      `json:"ancho"`
-	Alto      int      `json:"alto"`
-	Pixeles   []string `json:"pixeles,omitempty"`
-	Recortada bool     `json:"recortada,omitempty"`
+	Ancho        int      `json:"ancho"`
+	Alto         int      `json:"alto"`
+	Pixeles      []string `json:"pixeles,omitempty"`
+	MuestraAncho int      `json:"muestraAncho,omitempty"`
+	MuestraAlto  int      `json:"muestraAlto,omitempty"`
+	Recortada    bool     `json:"recortada,omitempty"`
 	// Nombre es `drawable/x` o `mipmap/x` leído del resources.arsc del APK. Viaja para que el
 	// consumidor sepa qué recurso real se decodificó, sin adivinarlo por la ruta del zip.
 	Nombre string `json:"nombre,omitempty"`
@@ -306,10 +308,11 @@ type nodoVista struct {
 	// incluyeID guarda el `layout="@layout/x"` de un `<include>` para plegar el AXML citado una vez
 	// que el modelo tiene el zip y la tabla a mano. No se resuelve aquí: el pool de cadenas del
 	// layout incluido es distinto del del layout que lo llama.
-	incluyeID   uint32
-	imagenAncho int // el tamaño intrínseco del bitmap ya en dp
-	imagenAlto  int
-	fondoRef    uint32 // el id de `android:background` si es una referencia, o 0
+	incluyeID       uint32
+	ajustaImagenD20 bool
+	imagenAncho     int // el tamaño intrínseco del bitmap ya en dp
+	imagenAlto      int
+	fondoRef        uint32 // el id de `android:background` si es una referencia, o 0
 	// regDerecha, regIzquierda, regAbajo y regArriba son las cuatro reglas que atan esta vista a un
 	// hermano; regPadreDer, regPadreAbajo y regCentroPadre las que la atan al padre. Se guardan sin
 	// exponer en el JSON: son la entrada de la colocación, no un dato nuevo del modelo. Cada destino
@@ -2317,6 +2320,9 @@ func modeloVistaDeAPKConOpciones(datos []byte, o opcionesPreview) (*modeloVista,
 	// layout declarado ya no es la de la pantalla que el modelo describe
 	coloca(raiz, 0, 0, dpPantallaAncho, dpPantallaAlto)
 	despachaCambiosDeTamano(raiz, modelo.Ejecucion)
+	if modelo.Ejecucion != nil {
+		medidasTablaD20(raiz, modelo.Ejecucion.maquina)
+	}
 	modelo.Layout = rutaLayout
 	modelo.Raiz = raiz
 	modelo.Nodos = contarNodos(raiz)
@@ -2798,6 +2804,34 @@ func expandeListas(raiz *nodoVista, ejecucion *resultadoEjecucion, tabla *tablaR
 		}
 	}
 	recorre(raiz)
+	// Project real programmatically constructed table children by object identity.
+	m := ejecucion.maquina
+	for id, hijos := range m.contenedores {
+		n := porID[fmt.Sprintf("%#08x", id)]
+		if n == nil || (n.Tipo != "TableLayout" && n.Tipo != "RelativeLayout" && n.Tipo != "FrameLayout") {
+			continue
+		}
+		if n.Tipo == "TableLayout" {
+			n.Hijos = nil
+			n.orientacion = "vertical"
+		}
+		vistos := map[*objetoDalvik]bool{}
+		for i, h := range hijos {
+			if h == nil {
+				continue
+			}
+			if n.Tipo != "TableLayout" && h.id != 0 && porID[fmt.Sprintf("%#08x", h.id)] != nil {
+				continue
+			}
+			// A programmatic child must have actual content/geometry, not an inferred placeholder.
+			if n.Tipo != "TableLayout" && h.campos["vista.positionD20.X"] == nil && h.campos["vista.positionD20.Y"] == nil {
+				continue
+			}
+			if v := nodoTablaD20(m, h, fmt.Sprintf("vista-dinamica-%08x.%d", id, i), vistos); v != nil {
+				n.Hijos = append(n.Hijos, v)
+			}
+		}
+	}
 	for _, lista := range listas {
 		n := porID[fmt.Sprintf("%#08x", lista.ID)]
 		if n == nil {
@@ -4486,9 +4520,9 @@ func (c *contextoVista) nodoDe(e *elementoLeido) *nodoVista {
 	if n.orientacion == "" {
 		// el defecto del framework: LinearLayout horizontal salvo RadioGroup y los dos ScrollView
 		switch n.Tipo {
-		case "LinearLayout":
+		case "LinearLayout", "TableRow":
 			n.orientacion = "horizontal"
-		case "RadioGroup", "ScrollView":
+		case "RadioGroup", "ScrollView", "TableLayout":
 			n.orientacion = "vertical"
 		case "HorizontalScrollView":
 			n.orientacion = "horizontal"
@@ -5108,6 +5142,10 @@ func imagenDeRecurso(zr *zip.Reader, tabla *tablaRecursos, id uint32) (*imagenVi
 	// del cociente y se ajusta hacia abajo hasta que el producto no exceda el límite. Es muestreo,
 	// no recorte: cada píxel de salida toma el centro de su celda en el bitmap original.
 	anchoSalida, altoSalida := dimensionesMuestreoImagen(ancho, alto)
+	if anchoSalida != ancho || altoSalida != alto {
+		img.MuestraAncho = anchoSalida
+		img.MuestraAlto = altoSalida
+	}
 	for y := 0; y < altoSalida; y++ {
 		for x := 0; x < anchoSalida; x++ {
 			pixX := limites.Min.X + int(math.Round((float64(x)+0.5)*float64(ancho)/float64(anchoSalida)-0.5))
@@ -5673,7 +5711,7 @@ func contenidoHoja(n *nodoVista) (int, int) {
 // tocar `LinearLayout`, `FrameLayout` ni el sufijo `Layout` de la tabla de regresión de XML.
 func tipoDeContenedor(tipo string) string {
 	switch tipo {
-	case "LinearLayout", "RadioGroup", "ScrollView", "HorizontalScrollView", "Column", "Row":
+	case "LinearLayout", "RadioGroup", "ScrollView", "HorizontalScrollView", "Column", "Row", "TableLayout", "TableRow":
 		return "lineal"
 	case "FrameLayout":
 		return "frame"
@@ -5710,8 +5748,10 @@ func claseBaseContenedor(tipo, paquete string, m *maquinaDalvik) (contenedor, or
 	for paso := 0; paso < 32 && actual != "" && !vistos[actual]; paso++ {
 		vistos[actual] = true
 		switch actual {
-		case "Landroid/widget/LinearLayout;":
+		case "Landroid/widget/LinearLayout;", "Landroid/widget/TableRow;":
 			return "lineal", "horizontal"
+		case "Landroid/widget/TableLayout;":
+			return "lineal", "vertical"
 		case "Landroid/widget/RadioGroup;", "Landroid/widget/ScrollView;":
 			return "lineal", "vertical"
 		case "Landroid/widget/HorizontalScrollView;":
@@ -5859,6 +5899,9 @@ func (n *nodoVista) medir(espAncho, espAlto espec) {
 	if tipoContenedor == "" && len(n.Hijos) == 0 {
 		contenidoAncho, contenidoAlto := contenidoHoja(n)
 		n.medAncho = medidaConPiso(n.declAncho, n.minAncho, espAncho, contenidoAncho)
+		if n.ajustaImagenD20 && n.imagenAncho > 0 && n.imagenAlto > 0 && !espAlto.exacto {
+			contenidoAlto = int(math.Round(float64(max(0, n.medAncho-n.pad.horizontal()))*float64(n.imagenAlto)/float64(n.imagenAncho))) + n.pad.vertical()
+		}
 		n.medAlto = medidaConPiso(n.declAlto, n.minAlto, espAlto, contenidoAlto)
 		return
 	}
@@ -5896,7 +5939,7 @@ func (n *nodoVista) medirLineal(vertical bool, espAncho, espAlto espec) {
 		// LayoutParams declara match_parent: la fila toma el alto de su contenido y se apila.
 		// Medirla con el EXACTLY de la lista la convertía en otra pantalla entera y sacaba
 		// el texto de las filas fuera de la pantalla (distorsión visible en ApkShare).
-		if esAdapterView(n) && h.declAlto == medidaMatch {
+		if (esAdapterView(n) || n.Tipo == "TableRow") && h.declAlto == medidaMatch {
 			espHijoAlto = espec{limita: false}
 		}
 		h.medir(espHijoAncho, espHijoAlto)
@@ -6392,4 +6435,149 @@ func aplicaColoresVistaD17(n *nodoVista, v *objetoDalvik) {
 			n.Fondo = formatoColor(uint32(c))
 		}
 	}
+}
+
+func nodoTablaD20(m *maquinaDalvik, v *objetoDalvik, ruta string, vistos map[*objetoDalvik]bool) *nodoVista {
+	if v == nil || vistos[v] || !visibilidadMedidaDeVista(v, m) {
+		return nil
+	}
+	vistos[v] = true
+	tipo := tipoDeVista(v.clase)
+	for _, cl := range m.jerarquiaDelDex(v.clase) {
+		if cl == "Landroid/widget/ImageView;" {
+			tipo = "ImageView"
+			break
+		}
+	}
+	n := &nodoVista{Tipo: tipo, IDRef: ruta, Visible: true, Oyente: v.oyente != nil || v.campos["vista.touchD20"] != nil, Texto: v.texto, declAncho: medidaWrap, declAlto: medidaWrap, layoutGravity: -1}
+	if tipo == "TableRow" {
+		n.declAncho = medidaMatch
+		n.orientacion = "horizontal"
+	}
+	if tipo == "TableLayout" {
+		n.orientacion = "vertical"
+	}
+	if p, ok := v.campos["vista.layoutParams"].(*objetoDalvik); ok && p != nil {
+		if a, e := aInt32(p.campos[campoLayoutParamsAncho]); e == nil && a >= -2 {
+			n.declAncho = int(a)
+		}
+		if a, e := aInt32(p.campos[campoLayoutParamsAlto]); e == nil && a >= -2 {
+			n.declAlto = int(a)
+		}
+		for _, key := range []string{"Landroid/widget/TableRow$LayoutParams;.weight", "Landroid/widget/LinearLayout$LayoutParams;.weight", "layout.weightD20"} {
+			if w, ok := p.campos[key]; ok {
+				n.Peso = flotanteDeDibujo(w)
+				break
+			}
+		}
+	}
+	if vals, ok := v.campos["vista.padding"].([]any); ok && len(vals) == 4 {
+		a, _ := aInt32(vals[0])
+		b, _ := aInt32(vals[1])
+		c, _ := aInt32(vals[2])
+		d, _ := aInt32(vals[3])
+		n.pad = ladosVista{Izq: int(a), Arr: int(b), Der: int(c), Aba: int(d)}
+		n.Padding = &n.pad
+	}
+	if b := bitmapRasterD18(v.campos["vista.bitmapD18"]); b != nil {
+		n.Imagen = imageRasterD18(b)
+		n.imagenAncho = b.Bounds().Dx()
+		n.imagenAlto = b.Bounds().Dy()
+	}
+	if n.Imagen == nil && m.apk != nil && m.tabla != nil && m.recursos[v] != 0 {
+		n.Imagen, n.imagenAncho, n.imagenAlto = imagenDeRecurso(m.apk, m.tabla, m.recursos[v])
+		if n.Imagen == nil {
+			n.Imagen = m.vectorImageD18(m.recursos[v])
+			if n.Imagen != nil {
+				n.imagenAncho = n.Imagen.Ancho
+				n.imagenAlto = n.Imagen.Alto
+			}
+		}
+	}
+	if f, ok := v.campos["vista.positionD20.X"].(float32); ok {
+		n.margen.Izq = int(math.Round(float64(f)))
+	}
+	if f, ok := v.campos["vista.positionD20.Y"].(float32); ok {
+		n.margen.Arr = int(math.Round(float64(f)))
+	}
+	if n.margen.Izq != 0 || n.margen.Arr != 0 {
+		n.Margen = &n.margen
+	}
+	n.ajustaImagenD20 = v.campos["vista.adjustD20"] == true
+	aplicaColoresVistaD17(n, v)
+	for i, h := range v.hijosCodigo {
+		if c := nodoTablaD20(m, h, ruta+"."+strconv.Itoa(i), vistos); c != nil {
+			n.Hijos = append(n.Hijos, c)
+		}
+	}
+	return n
+}
+func medidasTablaD20(n *nodoVista, m *maquinaDalvik) {
+	if n == nil || m == nil {
+		return
+	}
+	if v := m.vistaTablaD20(n.IDRef); v != nil {
+		v.anchoVista = int32(n.Rect.Ancho)
+		v.altoVista = int32(n.Rect.Alto)
+	}
+	for _, h := range n.Hijos {
+		medidasTablaD20(h, m)
+	}
+}
+
+// Dispatch only after the real preview layout has assigned nonzero geometry.
+// A bounded single pass per geometry avoids recursive re-layout; this is not a full Android traversal scheduler.
+func observaLayoutD20(n *nodoVista, m *maquinaDalvik) (bool, error) {
+	if n == nil || m == nil {
+		return false, nil
+	}
+	type event struct {
+		obs  *objetoDalvik
+		size string
+	}
+	var pending []event
+	var walk func(*nodoVista)
+	walk = func(n *nodoVista) {
+		if n == nil {
+			return
+		}
+		var v *objetoDalvik
+		if id, err := strconv.ParseUint(strings.TrimPrefix(n.IDRef, "0x"), 16, 32); err == nil {
+			v = m.vistas[uint32(id)]
+		}
+		if v == nil {
+			v = m.vistaTablaD20(n.IDRef)
+		}
+		if v != nil && n.Rect.Ancho > 0 && n.Rect.Alto > 0 {
+			v.anchoVista = int32(n.Rect.Ancho)
+			v.altoVista = int32(n.Rect.Alto)
+			if obs, _ := v.campos["vista.viewTreeObserver"].(*objetoDalvik); obs != nil && len(obs.lista) > 0 {
+				size := fmt.Sprintf("%v", n.Rect)
+				if obs.campos["layout.dispatchedD20"] != size {
+					obs.campos["layout.dispatchedD20"] = size
+					pending = append(pending, event{obs, size})
+				}
+			}
+		}
+		for _, h := range n.Hijos {
+			walk(h)
+		}
+	}
+	walk(n)
+	for _, e := range pending {
+		for _, v := range append([]any(nil), e.obs.lista...) {
+			o, ok := v.(*objetoDalvik)
+			if !ok || o == nil {
+				continue
+			}
+			met := m.buscaMetodo(o.clase, "onGlobalLayout", "()V")
+			if met == nil {
+				return true, fmt.Errorf("onGlobalLayout without DEX body: %s", o.clase)
+			}
+			if _, err := m.ejecutaCuerpo(o.clase, met, []any{o}, []string{o.clase}); err != nil {
+				return true, fmt.Errorf("onGlobalLayout: %w", err)
+			}
+		}
+	}
+	return len(pending) > 0, nil
 }
