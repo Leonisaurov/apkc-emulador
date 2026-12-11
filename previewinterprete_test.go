@@ -3063,3 +3063,84 @@ func TestStatFsRestatYCuotaD7(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestD9ResolucionDeclaracionCampos(t *testing.T) {
+	parent := dexField{owner: "LParent;", name: "x", typeOf: "I"}
+	childRef := dexField{owner: "LChild;", name: "x", typeOf: "I"}
+	hidden := dexField{owner: "LHidden;", name: "x", typeOf: "I"}
+	iface := dexField{owner: "LIface;", name: "s", typeOf: "I"}
+	staticRef := dexField{owner: "LChild;", name: "s", typeOf: "I"}
+	d := &dexFile{fields: []dexField{parent, childRef, hidden, iface, staticRef}}
+	p := &programaDalvik{dex: d, clases: map[string]*claseDalvik{
+		parent.owner:   {nombre: parent.owner, camposDeclarados: map[string]dexField{"x": parent}},
+		childRef.owner: {nombre: childRef.owner, super: parent.owner, interfaces: []string{iface.owner}},
+		hidden.owner:   {nombre: hidden.owner, super: childRef.owner, camposDeclarados: map[string]dexField{"x": hidden}},
+		iface.owner:    {nombre: iface.owner, acceso: 0x0200, camposDeclarados: map[string]dexField{"s": iface}, camposEstaticos: map[string]bool{"s": true}, estaticos: map[string]any{claveCampo(iface): int32(17)}},
+	}}
+	m := nuevaMaquina(p, nil)
+	o := &objetoDalvik{clase: hidden.owner, campos: map[string]any{}}
+	if err := m.escribeCampo(d, 0, o, int32(42), false); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.escribeCampo(d, 2, o, int32(7), false); err != nil {
+		t.Fatal(err)
+	}
+	if v, err := m.leeCampo(d, 1, o, false); err != nil || v != int32(42) {
+		t.Fatalf("inherited = %v %v", v, err)
+	}
+	if v, err := m.leeCampo(d, 2, o, false); err != nil || v != int32(7) {
+		t.Fatalf("hidden = %v %v", v, err)
+	}
+	if err := m.escribeCampo(d, 1, o, int32(99), false); err != nil {
+		t.Fatal(err)
+	}
+	if v, err := m.leeCampo(d, 0, o, false); err != nil || v != int32(99) {
+		t.Fatalf("alias write = %v %v", v, err)
+	}
+	if v, err := m.leeCampo(d, 4, nil, true); err != nil || v != int32(17) {
+		t.Fatalf("interface static = %v %v", v, err)
+	}
+	if _, err := m.leeCampo(d, 4, o, false); err == nil {
+		t.Fatal("instance access to static field accepted")
+	}
+}
+
+func TestD9JavaSimpleEntriesConservanReferencias(t *testing.T) {
+	m := nuevaMaquina(&programaDalvik{clases: map[string]*claseDalvik{}}, nil)
+	key := &objetoDalvik{clase: "Ljava/lang/Object;", campos: map[string]any{}}
+	val := &objetoDalvik{clase: "Ljava/lang/Object;", campos: map[string]any{}}
+	for _, cl := range []string{"Ljava/util/AbstractMap$SimpleEntry;", "Ljava/util/AbstractMap$SimpleImmutableEntry;"} {
+		t.Run(cl, func(t *testing.T) {
+			entry := &objetoDalvik{clase: cl, campos: map[string]any{}}
+			if _, ok, err := m.intentaStub([]string{cl}, "<init>", "(Ljava/lang/Object;Ljava/lang/Object;)V", []any{key, val}, entry); !ok || err != nil {
+				t.Fatalf("constructor: %v %v", ok, err)
+			}
+			for name, want := range map[string]any{"getKey": key, "getValue": val} {
+				v, ok, err := m.intentaStub([]string{"Ljava/util/Map$Entry;"}, name, "()Ljava/lang/Object;", nil, entry)
+				if !ok || err != nil || v != want {
+					t.Fatalf("%s: %v %v %v", name, v, ok, err)
+				}
+			}
+			v, ok, err := m.intentaStub([]string{cl}, "setValue", "(Ljava/lang/Object;)Ljava/lang/Object;", []any{nil}, entry)
+			if cl == "Ljava/util/AbstractMap$SimpleImmutableEntry;" {
+				if !ok || err == nil {
+					t.Fatalf("immutable setValue: %v %v", ok, err)
+				}
+			} else if !ok || err != nil || v != val || entry.campos["entrada.valor"] != nil {
+				t.Fatalf("mutable setValue: %v %v %v", v, ok, err)
+			}
+		})
+	}
+}
+
+func TestD9ClassModifiersDEX(t *testing.T) {
+	p := &programaDalvik{clases: map[string]*claseDalvik{"LExample;": {acceso: 0x11}, "LPackage;": {acceso: 0x20}}}
+	m := nuevaMaquina(p, nil)
+	for desc, want := range map[string]int32{"LExample;": 0x11, "LPackage;": 0} {
+		c := &objetoDalvik{clase: "Ljava/lang/Class;", campos: map[string]any{"Ljava/lang/Class;.$tipo": desc}}
+		v, ok, err := m.intentaStub([]string{"Ljava/lang/Class;"}, "getModifiers", "()I", nil, c)
+		if !ok || err != nil || v != want {
+			t.Fatalf("%s: %v %v %v", desc, v, ok, err)
+		}
+	}
+}

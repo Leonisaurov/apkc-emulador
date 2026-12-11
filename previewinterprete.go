@@ -7543,6 +7543,7 @@ var padresDeExcepcion = map[string]string{
 	"Ljava/lang/ExceptionInInitializerError;":      "Ljava/lang/LinkageError;",
 	"Ljava/lang/NoClassDefFoundError;":             "Ljava/lang/LinkageError;",
 	"Ljava/lang/LinkageError;":                     "Ljava/lang/Error;",
+	"Ljava/lang/IncompatibleClassChangeError;":     "Ljava/lang/LinkageError;",
 	"Ljava/util/ServiceConfigurationError;":        "Ljava/lang/Error;",
 	"Ljava/text/ParseException;":                   "Ljava/lang/Exception;",
 	"Ljava/lang/Exception;":                        "Ljava/lang/Throwable;",
@@ -8757,6 +8758,45 @@ func (m *maquinaDalvik) esDe(obj *objetoDalvik, tipo string) bool {
 
 // --- campos ---------------------------------------------------------------------------------
 
+// resuelveCampoDEX searches declarations rather than the field_ids reference pool.
+// A symbolic reference may name a subclass. The declaring owner is the slot owner;
+// interface declarations precede the superclass (JVMS 5.4.3.2). Never skip a matching
+// declaration merely because its storage category differs from the instruction.
+// Framework classes absent from the DEX remain on the existing framework path.
+func (m *maquinaDalvik) resuelveCampoDEX(f dexField, estatico bool) (dexField, error) {
+	if m == nil || m.prog == nil {
+		return f, nil
+	}
+	vistos := map[string]bool{}
+	var busca func(string) (dexField, bool, bool)
+	busca = func(owner string) (dexField, bool, bool) {
+		if owner == "" || vistos[owner] {
+			return dexField{}, false, false
+		}
+		vistos[owner] = true
+		cl := m.prog.clases[owner]
+		if cl == nil {
+			return dexField{}, false, false
+		}
+		if declarado, ok := cl.camposDeclarados[f.name]; ok && declarado.typeOf == f.typeOf {
+			return declarado, cl.camposEstaticos[f.name], true
+		}
+		for _, i := range cl.interfaces {
+			if d, e, ok := busca(i); ok {
+				return d, e, true
+			}
+		}
+		return busca(cl.super)
+	}
+	if d, e, ok := busca(f.owner); ok {
+		if e != estatico {
+			return f, nuevaExcepcion("Ljava/lang/IncompatibleClassChangeError;", "%s.%s: static/instance mismatch", d.owner, d.name)
+		}
+		return d, nil
+	}
+	return f, nil
+}
+
 func (m *maquinaDalvik) leeCampo(d *dexFile, idx uint32, receptor any, estatico bool) (any, error) {
 	if d == nil {
 		d = m.prog.dex
@@ -8764,7 +8804,10 @@ func (m *maquinaDalvik) leeCampo(d *dexFile, idx uint32, receptor any, estatico 
 	if int(idx) >= len(d.fields) {
 		return nil, fmt.Errorf("campo %d fuera de field_ids", idx)
 	}
-	f := d.fields[idx]
+	f, err := m.resuelveCampoDEX(d.fields[idx], estatico)
+	if err != nil {
+		return nil, err
+	}
 	if estatico {
 		return m.leeEstatico(f)
 	}
@@ -9173,7 +9216,10 @@ func (m *maquinaDalvik) escribeCampo(d *dexFile, idx uint32, receptor any, v any
 	if int(idx) >= len(d.fields) {
 		return fmt.Errorf("campo %d fuera de field_ids", idx)
 	}
-	f := d.fields[idx]
+	f, err := m.resuelveCampoDEX(d.fields[idx], estatico)
+	if err != nil {
+		return err
+	}
 	if estatico {
 		cl, ok := m.prog.clases[f.owner]
 		if !ok {
@@ -15687,6 +15733,16 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			return obj, true, nil
 		}
 	case "<init>":
+		if obj != nil && es("Ljava/util/AbstractMap$SimpleEntry;", "Ljava/util/AbstractMap$SimpleImmutableEntry;") &&
+			proto == "(Ljava/lang/Object;Ljava/lang/Object;)V" && len(vals) == 2 {
+			if obj.campos == nil {
+				obj.campos = map[string]any{}
+			}
+			obj.campos["entrada.clave"] = vals[0]
+			obj.campos["entrada.valor"] = vals[1]
+			obj.campos["entrada.java"] = true
+			return nil, true, nil
+		}
 		if obj != nil && es("Landroid/os/StatFs;") && proto == "(Ljava/lang/String;)V" && len(vals) == 1 {
 			ruta, n, err := m.nodoRom(textoDe(vals[0]), true)
 			if err != nil || n == nil || (!m.esRutaPrivadaPropia(ruta) && !m.romActiva().accesoPermitido(ruta, "android.permission.READ_EXTERNAL_STORAGE", "android.permission.WRITE_EXTERNAL_STORAGE")) {
@@ -17229,12 +17285,15 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			}
 		}
 	case "getKey":
-		if len(vals) == 0 && obj != nil && es("Ljava/util/Map$Entry;") {
+		if len(vals) == 0 && obj != nil && es("Ljava/util/Map$Entry;", "Ljava/util/AbstractMap$SimpleEntry;", "Ljava/util/AbstractMap$SimpleImmutableEntry;") {
+			if obj.campos["entrada.java"] == true {
+				return obj.campos["entrada.clave"], true, nil
+			}
 			clave, _ := obj.campos["entrada.clave"].(string)
 			return cadenaObjeto(clave), true, nil
 		}
 	case "getValue":
-		if len(vals) == 0 && obj != nil && es("Ljava/util/Map$Entry;") {
+		if len(vals) == 0 && obj != nil && es("Ljava/util/Map$Entry;", "Ljava/util/AbstractMap$SimpleEntry;", "Ljava/util/AbstractMap$SimpleImmutableEntry;") {
 			return obj.campos["entrada.valor"], true, nil
 		}
 		// Estado de Compose modelo: el valor escrito por `mutableStateOf` o por `setValue`.
@@ -17244,6 +17303,14 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			}
 		}
 	case "setValue":
+		if len(vals) == 1 && obj != nil && obj.campos["entrada.java"] == true && proto == "(Ljava/lang/Object;)Ljava/lang/Object;" {
+			if obj.clase == "Ljava/util/AbstractMap$SimpleImmutableEntry;" || obj.claseConcreta == "Ljava/util/AbstractMap$SimpleImmutableEntry;" || es("Ljava/util/AbstractMap$SimpleImmutableEntry;") {
+				return nil, true, nuevaExcepcion("Ljava/lang/UnsupportedOperationException;", "immutable entry")
+			}
+			anterior := obj.campos["entrada.valor"]
+			obj.campos["entrada.valor"] = vals[0]
+			return anterior, true, nil
+		}
 		// `MutableState.setValue` sobrescribe el mismo campo que leyó `getValue`, para que un
 		// `remember` que devuelve el estado siga entregando el valor que la app acaba de fijar.
 		if len(vals) == 1 && obj != nil {
@@ -19048,6 +19115,14 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 				return &objetoDalvik{clase: "Ljava/lang/Class;", campos: map[string]any{
 					"Ljava/lang/Class;.$tipo": desc,
 				}}, true, nil
+			}
+		}
+	case "getModifiers":
+		// The flags for a top-level DEX class come from its class_def, not from its name.
+		// InnerClass annotation modifiers (including static/private) need separate decoding.
+		if len(vals) == 0 && obj != nil && es("Ljava/lang/Class;") && proto == "()I" && m.prog != nil {
+			if cl := m.prog.clases[claseDeLiteral(obj)]; cl != nil {
+				return int32(cl.acceso & 0x7611), true, nil
 			}
 		}
 	case "getSuperclass":
