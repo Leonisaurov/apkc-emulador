@@ -6462,3 +6462,59 @@ func (m *maquinaDalvik) InvokeJNIClassLoaderMethod(owner, name, signature string
 	}
 	return result, true, nil
 }
+
+// ReadJNIAsset reads only the current APK's validated asset entry. The native
+// guest owns the resulting bytes and cursor; the host never exposes a real FD.
+func (m *maquinaDalvik) ReadJNIAsset(manager any, name string, limit uint64) ([]byte, error) {
+	object, ok := manager.(*objetoDalvik)
+	if !ok || object == nil || object.clase != "Landroid/content/res/AssetManager;" || m.apk == nil {
+		return nil, fs.ErrInvalid
+	}
+	if name == "" || len(name) > 4096 || name == "." || name == ".." || path.Clean(name) != name || strings.HasPrefix(name, "/") || strings.HasPrefix(name, "../") || strings.ContainsAny(name, "\\\x00") {
+		return nil, fs.ErrInvalid
+	}
+	if limit > 32<<20 {
+		limit = 32 << 20
+	}
+	var entry *zip.File
+	for _, f := range m.apk.File {
+		if f.Name == "assets/"+name && !f.FileInfo().IsDir() {
+			if entry != nil {
+				return nil, fmt.Errorf("duplicate APK asset %q", name)
+			}
+			entry = f
+		}
+	}
+	if entry == nil {
+		return nil, fs.ErrNotExist
+	}
+	if entry.UncompressedSize64 > limit {
+		return nil, fs.ErrInvalid
+	}
+	reader, err := entry.Open()
+	if err != nil {
+		return nil, err
+	}
+	data, err := io.ReadAll(io.LimitReader(reader, int64(limit)+1))
+	closeErr := reader.Close()
+	if err != nil {
+		return nil, err
+	}
+	if closeErr != nil {
+		return nil, closeErr
+	}
+	if uint64(len(data)) != entry.UncompressedSize64 || uint64(len(data)) > limit {
+		return nil, fmt.Errorf("asset size mismatch")
+	}
+	return data, nil
+}
+
+// JNIInstructionBudget is an explicit laboratory setting. Production/browser
+// behavior is unchanged when unset. Never choose a budget by application name.
+func (m *maquinaDalvik) JNIInstructionBudget() uint64 {
+	n, err := strconv.ParseUint(os.Getenv("APKC_JNI_INSTRUCTION_BUDGET"), 10, 64)
+	if err != nil {
+		return 0
+	}
+	return n
+}
