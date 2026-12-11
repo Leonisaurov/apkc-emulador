@@ -1260,33 +1260,61 @@ type marcoTrazaDalvik struct {
 	pc            int
 }
 
-// lineaTrazaDalvik interpreta las posiciones del debug_info_item DEX, sin inferir líneas.
-func lineaTrazaDalvik(d *dexFile, it *codeItem, pc int) int32 {
+// archivoFuenteDex lee source_file_idx de la definición exacta del DEX, sin derivarlo del nombre.
+func archivoFuenteDex(d *dexFile, clase string) (string, bool) {
+	if d == nil {
+		return "", false
+	}
+	tabla := d.tableOff["class_defs"]
+	n, off := tabla[0], tabla[1]
+	if uint64(off)+uint64(n)*32 > uint64(len(d.raw)) {
+		return "", false
+	}
+	for i, c := range d.classes {
+		if c.name != clase {
+			continue
+		}
+		if uint32(i) >= n {
+			return "", false
+		}
+		base := uint64(off) + uint64(i)*32
+		idx := dexLittleEndian.Uint32(d.raw[base+16 : base+20])
+		if uint64(idx) >= uint64(len(d.strings)) {
+			return "", false
+		}
+		return d.strings[idx], true
+	}
+	return "", false
+}
+
+// posicionTrazaDalvik interpreta las posiciones y cambios de archivo del debug_info_item DEX.
+func posicionTrazaDalvik(d *dexFile, it *codeItem, pc int, archivo string, conArchivo bool) (int32, string, bool) {
 	if d == nil || it == nil || it.debugInfoOff == 0 || pc < 0 {
-		return -1
+		return -1, archivo, conArchivo
 	}
 	off := it.debugInfoOff
 	start, off, err := d.uleb(off)
 	if err != nil {
-		return -1
+		return -1, archivo, conArchivo
 	}
 	n, off, err := d.uleb(off)
 	if err != nil || uint64(n) > uint64(len(d.raw)) {
-		return -1
+		return -1, archivo, conArchivo
 	}
 	for i := uint32(0); i < n; i++ {
 		_, off, err = d.uleb(off)
 		if err != nil {
-			return -1
+			return -1, archivo, conArchivo
 		}
 	}
 	addr, line, found := uint64(0), int64(start), int32(-1)
+	fuente, hayFuente := archivo, conArchivo
 	for uint64(off) < uint64(len(d.raw)) {
 		op := d.raw[off]
 		off++
 		switch op {
 		case 0:
-			return found
+			return found, fuente, hayFuente
 		case 1:
 			var delta uint32
 			delta, off, err = d.uleb(off)
@@ -1295,7 +1323,7 @@ func lineaTrazaDalvik(d *dexFile, it *codeItem, pc int) int32 {
 			var delta int32
 			delta, off, err = d.sleb(off)
 			line += int64(delta)
-		case 3, 4, 5, 6, 9:
+		case 3, 4, 5, 6:
 			count := 1
 			if op == 3 {
 				count = 3
@@ -1306,28 +1334,43 @@ func lineaTrazaDalvik(d *dexFile, it *codeItem, pc int) int32 {
 			for i := 0; i < count; i++ {
 				_, off, err = d.uleb(off)
 				if err != nil {
-					return -1
+					return -1, archivo, conArchivo
 				}
+			}
+		case 9:
+			var idx uint32
+			idx, off, err = d.uleb(off)
+			if idx == 0 {
+				archivo, conArchivo = "", false
+			} else if uint64(idx-1) < uint64(len(d.strings)) {
+				archivo, conArchivo = d.strings[idx-1], true
+			} else {
+				return -1, fuente, hayFuente
 			}
 		case 7, 8:
 		default:
 			addr += uint64((op - 10) / 15)
 			line += int64(int((op-10)%15) - 4)
 			if addr > uint64(pc) {
-				return found
+				return found, fuente, hayFuente
 			}
 			if line >= 0 && line <= 2147483647 {
 				found = int32(line)
+				fuente, hayFuente = archivo, conArchivo
 			}
 		}
 		if err != nil {
-			return -1
+			return -1, fuente, hayFuente
 		}
 		if addr > uint64(pc) {
-			return found
+			return found, fuente, hayFuente
 		}
 	}
-	return -1
+	return -1, fuente, hayFuente
+}
+func lineaTrazaDalvik(d *dexFile, it *codeItem, pc int) int32 {
+	n, _, _ := posicionTrazaDalvik(d, it, pc, "", false)
+	return n
 }
 func elementoTrazaDalvik(clase, metodo string, linea int32) *objetoDalvik {
 	return &objetoDalvik{clase: "Ljava/lang/StackTraceElement;", campos: map[string]any{"StackTraceElement.clase": claseCorta(clase), "StackTraceElement.metodo": metodo, "StackTraceElement.linea": linea}}
@@ -1342,7 +1385,13 @@ func (m *maquinaDalvik) capturaTrazaDalvik(hilo bool) *arregloDalvik {
 		if !hilo && f.metodo == "<init>" && m.esThrowableDe(f.clase) {
 			continue
 		}
-		datos = append(datos, elementoTrazaDalvik(f.clase, f.metodo, lineaTrazaDalvik(f.dex, f.item, f.pc)))
+		archivo, ok := archivoFuenteDex(f.dex, f.clase)
+		linea, archivo, ok := posicionTrazaDalvik(f.dex, f.item, f.pc, archivo, ok)
+		elemento := elementoTrazaDalvik(f.clase, f.metodo, linea)
+		if ok {
+			elemento.campos["StackTraceElement.archivo"] = archivo
+		}
+		datos = append(datos, elemento)
 	}
 	return &arregloDalvik{tipo: "[Ljava/lang/StackTraceElement;", datos: datos}
 }
@@ -3456,6 +3505,117 @@ func (m *maquinaDalvik) vistaCodigoPorRuta(ruta string) *objetoDalvik {
 		v = v.hijosCodigo[i]
 	}
 	return v
+}
+
+// construyeVistaDeclarada materializa una vista DEX declarada en el XML real del layout.
+// Construcción diferida hasta findViewById: no implementa el orden completo de inflación ni factories.
+// No deduce la clase de un check-cast ni inventa campos de instancia.
+func (m *maquinaDalvik) construyeVistaDeclarada(layout, id uint32, contexto any) (*objetoDalvik, error) {
+	if m.apk == nil || m.prog == nil || id == 0 {
+		return nil, nil
+	}
+	tabla := m.tabla
+	if m.tablaInflado != nil {
+		tabla = m.tablaInflado
+	}
+	if tabla == nil {
+		return nil, nil
+	}
+	// Los include conservan el pool de cadenas de su propio documento AXML.
+	// Se acotan ciclos y expansión de recursos anidados.
+	activos := map[uint32]bool{}
+	presupuesto := 4096
+	var abre func(uint32) (*elementoLeido, *contextoVista, error)
+	abre = func(layout uint32) (*elementoLeido, *contextoVista, error) {
+		if activos[layout] || len(activos) >= 32 {
+			return nil, nil, fmt.Errorf("include XML circular o demasiado profundo: %#x", layout)
+		}
+		activos[layout] = true
+		defer delete(activos, layout)
+		ruta, err := rutaDeLayoutPorId(tabla, layout)
+		if err != nil {
+			return nil, nil, nil
+		}
+		datos, err := entradaDeZip(m.apk, ruta)
+		if err != nil {
+			return nil, nil, err
+		}
+		axml, err := leeAXML(datos)
+		if err != nil {
+			return nil, nil, err
+		}
+		ctx := &contextoVista{axml: axml, tabla: tabla}
+		raiz, err := ctx.arbol()
+		if err != nil {
+			return nil, nil, err
+		}
+		var busca func(*elementoLeido) (*elementoLeido, *contextoVista, error)
+		busca = func(e *elementoLeido) (*elementoLeido, *contextoVista, error) {
+			presupuesto--
+			if presupuesto < 0 {
+				return nil, nil, fmt.Errorf("búsqueda XML excede presupuesto")
+			}
+			if e.nombre == "include" {
+				if v, ok := e.atributo("", "layout"); ok && v.tipo == tipoReferencia {
+					return abre(v.datos)
+				}
+			}
+			if v, ok := e.atributo(uriDeRecursos, "id"); ok && v.datos == id {
+				return e, ctx, nil
+			}
+			for _, h := range e.hijos {
+				if r, c, err := busca(h); r != nil || err != nil {
+					return r, c, err
+				}
+			}
+			return nil, nil, nil
+		}
+		return busca(raiz)
+	}
+	e, ctx, err := abre(layout)
+	if err != nil || e == nil {
+		return nil, err
+	}
+	nombre := e.nombre
+	if nombre == "view" {
+		if v, ok := e.atributo("", "class"); ok {
+			nombre = ctx.texto(v)
+		}
+	}
+	if !strings.Contains(nombre, ".") {
+		return nil, nil
+	}
+	clase := descriptorClaseManifest(nombre)
+	cl := m.prog.clases[clase]
+	if cl == nil || !m.esVistaDelProyecto(clase) {
+		return nil, nil
+	}
+	const firma = "(Landroid/content/Context;Landroid/util/AttributeSet;)V"
+	met := cl.metodos["<init>"+firma]
+	if met == nil || met.item == nil {
+		return nil, nil
+	}
+	if err := m.inicializaClaseConError(cl); err != nil {
+		return nil, err
+	}
+	valores := map[uint32]valor{}
+	for _, a := range e.attrs {
+		if a.id != 0 {
+			valores[a.id] = a.valor
+		}
+	}
+	attrs := &objetoDalvik{clase: "Landroid/util/AttributeSet;", id: id, campos: map[string]any{"attributeSet.valores": valores, "attributeSet.atributos": append([]atributoLeido(nil), e.attrs...)}}
+	if estilo, ok := e.atributo("", "style"); ok && estilo.tipo == tipoReferencia {
+		attrs.campos["attributeSet.style"] = int32(estilo.datos)
+	}
+	if esNuloDalvikRef(contexto) {
+		contexto = m.actividad
+	}
+	v := &objetoDalvik{clase: clase, id: id, campos: map[string]any{"vista.attributeSet": attrs}}
+	if _, err := m.ejecutaCuerpo(clase, met, []any{v, contexto, attrs}, []string{clase, "Landroid/content/Context;", "Landroid/util/AttributeSet;"}); err != nil {
+		return nil, err
+	}
+	return v, nil
 }
 
 func (m *maquinaDalvik) vistaDeInstancia(padre *objetoDalvik, id uint32) *objetoDalvik {
@@ -17141,6 +17301,17 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			if obj != nil && es("Landroid/app/Dialog;") && obj.vistas != nil {
 				return obj.vistas[uint32(id)], true, nil
 			}
+			if obj != nil && obj.layoutID != 0 && obj.vistas != nil {
+				if v := buscaVistaPorId(obj, uint32(id), map[*objetoDalvik]bool{}); v != nil {
+					return v, true, nil
+				}
+				if v, err := m.construyeVistaDeclarada(obj.layoutID, uint32(id), obj.campos["layoutInflater.context"]); err != nil {
+					return nil, true, err
+				} else if v != nil {
+					obj.vistas[uint32(id)] = v
+					return v, true, nil
+				}
+			}
 			return m.vistaDeInstancia(obj, uint32(id)), true, nil
 		}
 	case "setLayoutParams":
@@ -17462,7 +17633,7 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 		}
 	case "getLayoutInflater":
 		if len(vals) == 0 && obj != nil && obj == m.actividad {
-			return &objetoDalvik{clase: "Landroid/view/LayoutInflater;", campos: map[string]any{}}, true, nil
+			return &objetoDalvik{clase: "Landroid/view/LayoutInflater;", campos: map[string]any{"layoutInflater.context": obj}}, true, nil
 		}
 	case "getFactory":
 		if len(vals) == 0 && obj != nil && es("Landroid/view/LayoutInflater;") {
@@ -17488,7 +17659,11 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			if err != nil {
 				return nil, true, err
 			}
-			return &objetoDalvik{clase: "Landroid/view/View;", campos: map[string]any{},
+			contexto := any(m.actividad)
+			if obj != nil && obj.campos["layoutInflater.context"] != nil {
+				contexto = obj.campos["layoutInflater.context"]
+			}
+			return &objetoDalvik{clase: "Landroid/view/View;", campos: map[string]any{"layoutInflater.context": contexto},
 				layoutID: uint32(id), vistas: map[uint32]*objetoDalvik{}}, true, nil
 		}
 		// `MenuInflater.inflate`: los menús XML de `res/menu` no están en el subconjunto del
@@ -17501,7 +17676,7 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 		}
 	case "from":
 		if len(vals) == 1 && es("Landroid/view/LayoutInflater;") {
-			return &objetoDalvik{clase: "Landroid/view/LayoutInflater;", campos: map[string]any{}}, true, nil
+			return &objetoDalvik{clase: "Landroid/view/LayoutInflater;", campos: map[string]any{"layoutInflater.context": vals[0]}}, true, nil
 		}
 	case "getContext":
 		// el contexto de una view es la actividad que la infló: es lo que el adaptador necesita
@@ -19726,7 +19901,7 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			supressions, _ := obj.campos["throwable.suppressed"].([]any)
 			return &arregloDalvik{tipo: "[Ljava/lang/Throwable;", datos: append([]any(nil), supressions...)}, true, nil
 		}
-	case "getClassName", "getMethodName", "getLineNumber":
+	case "getClassName", "getMethodName", "getLineNumber", "getFileName", "isNativeMethod":
 		// los getters de StackTraceElement leen el objeto que sembró `getStackTrace`. Sin un campo
 		// sembrado se entrega el cero del tipo: no se inventa un nombre de clase ajeno a la traza.
 		if len(vals) == 0 && esElementoDeTraza() {
@@ -19741,11 +19916,18 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 					return cadenaObjeto(s), true, nil
 				}
 				return cadenaObjeto(""), true, nil
+			case "getFileName":
+				if nombre, ok := obj.campos["StackTraceElement.archivo"].(string); ok {
+					return cadenaObjeto(nombre), true, nil
+				}
+				return nil, true, nil
+			case "isNativeMethod":
+				return boolAInt(obj.campos["StackTraceElement.linea"] == int32(-2)), true, nil
 			case "getLineNumber":
 				if n, ok := obj.campos["StackTraceElement.linea"].(int32); ok {
 					return n, true, nil
 				}
-				return int32(0), true, nil
+				return int32(-1), true, nil
 			}
 		}
 	case "getImmediate":
@@ -20160,6 +20342,36 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			return textoDe(obj), true, nil
 		}
 	case "replace":
+		if len(vals) == 2 && es("Ljava/lang/String;") && proto == "(CC)Ljava/lang/String;" {
+			original, ok := cadenaDe(receptor)
+			if !ok {
+				return nil, true, nuevaExcepcion("Ljava/lang/NullPointerException;", "replace receiver")
+			}
+			antes, err := aInt32(vals[0])
+			if err != nil {
+				return nil, true, err
+			}
+			despues, err := aInt32(vals[1])
+			if err != nil {
+				return nil, true, err
+			}
+			if uint16(antes) == uint16(despues) {
+				return receptor, true, nil
+			}
+			unidades := unidadesDeCadena(original)
+			cambio := false
+			for i, u := range unidades {
+				if u == uint16(antes) {
+					unidades[i] = uint16(despues)
+					cambio = true
+				}
+			}
+			if !cambio {
+				return receptor, true, nil
+			}
+			// La representación de String sigue siendo UTF-8; los surrogates aislados no están preservados.
+			return cadenaObjeto(string(utf16.Decode(unidades))), true, nil
+		}
 		// String.replace(CharSequence, CharSequence) es sustitución literal (no regex). AndroidX
 		// Lifecycle la usa para derivar el nombre de un LifecycleAdapter; devolver el cero antes
 		// convertía cualquier nombre en `null_LifecycleAdapter` y ocultaba los métodos reales.

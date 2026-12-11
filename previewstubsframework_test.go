@@ -2674,9 +2674,8 @@ func protoReturn(proto string) string {
 	return strings.TrimPrefix(proto, "()")
 }
 
-// TestStackTraceGettersConCamposVacios falsifica la casilla que sembró el frente de lifecycle: un
-// StackTraceElement sin campos debe leerse como cadena vacía y línea cero, nunca como un objeto
-// nulo que reviente el siguiente `equals`, y sin dejar un aviso nuevo.
+// Un StackTraceElement sin ubicación conserva línea desconocida (-1) y nombre de archivo nulo.
+// Las clases y métodos sin metadatos son el caso residual del modelo antiguo, no una traza real.
 func TestStackTraceGettersConCamposVacios(t *testing.T) {
 	m := maquinaDeStubs()
 	elemento := objDe("Ljava/lang/StackTraceElement;")
@@ -2688,7 +2687,8 @@ func TestStackTraceGettersConCamposVacios(t *testing.T) {
 	}{
 		{"getClassName", "()Ljava/lang/String;", ""},
 		{"getMethodName", "()Ljava/lang/String;", ""},
-		{"getLineNumber", "()I", int32(0)},
+		{"getLineNumber", "()I", int32(-1)},
+		{"isNativeMethod", "()Z", int32(0)},
 	}
 	for _, c := range casos {
 		v, ok, err := m.intentaStub(candidatos, c.nombre, c.proto, nil, elemento)
@@ -2704,6 +2704,9 @@ func TestStackTraceGettersConCamposVacios(t *testing.T) {
 		} else if v != c.esperado {
 			t.Errorf("%s con campos vacíos devolvió %v y se esperaba %v", c.nombre, v, c.esperado)
 		}
+	}
+	if v, ok, err := m.intentaStub(candidatos, "getFileName", "()Ljava/lang/String;", nil, elemento); v != nil || !ok || err != nil {
+		t.Fatalf("archivo desconocido: %v %v %v", v, ok, err)
 	}
 	if avisos := strings.Join(m.avisos, "\n"); avisos != "" {
 		t.Errorf("los getters con campos vacíos registraron avisos: %s", avisos)

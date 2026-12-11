@@ -3577,3 +3577,50 @@ func TestD13ManagedStackAndEmptySet(t *testing.T) {
 		t.Fatal("charset")
 	}
 }
+
+func TestD14FuenteDeTrazaYReplaceChar(t *testing.T) {
+	raw := make([]byte, 64)
+	// class_def.source_file_idx=1; DBG_SET_FILE overrides it only for positions emitted later.
+	dexLittleEndian.PutUint32(raw[16:20], 1)
+	copy(raw[32:], []byte{10, 0, 14, 1, 2, 9, 3, 14, 0})
+	d := &dexFile{raw: raw, classes: []dexClass{{name: "Lpkg/Clase;"}}, strings: []string{"unrelated", "Original.kt", "Otro.java"}, tableOff: map[string][2]uint32{"class_defs": {1, 0}}}
+	file, ok := archivoFuenteDex(d, "Lpkg/Clase;")
+	if !ok || file != "Original.kt" {
+		t.Fatal(file, ok)
+	}
+	it := &codeItem{debugInfoOff: 32}
+	for _, tc := range []struct {
+		pc   int
+		file string
+	}{{0, "Original.kt"}, {1, "Original.kt"}, {2, "Otro.java"}} {
+		line, got, ok := posicionTrazaDalvik(d, it, tc.pc, file, true)
+		if line != 10 || !ok || got != tc.file {
+			t.Fatal(tc, line, got, ok)
+		}
+	}
+	dexLittleEndian.PutUint32(raw[16:20], 0xffffffff)
+	if _, ok := archivoFuenteDex(d, "Lpkg/Clase;"); ok {
+		t.Fatal("NO_INDEX returned a file")
+	}
+	m := maquinaDeStubs()
+	original := cadenaObjeto("a.b.ñ😀")
+	call := func(a, b int32) any {
+		v, ok, err := m.intentaStub([]string{"Ljava/lang/String;"}, "replace", "(CC)Ljava/lang/String;", []any{a, b}, original)
+		if !ok || err != nil {
+			t.Fatal(ok, err)
+		}
+		return v
+	}
+	if v := call('.', '/'); textoDe(v) != "a/b/ñ😀" {
+		t.Fatal(v)
+	}
+	if v := call('ñ', 'é'); textoDe(v) != "a.b.é😀" {
+		t.Fatal(v)
+	}
+	if v := call('x', 'q'); v != original {
+		t.Fatal("no match lost identity")
+	}
+	if v := call('a', 'a'); v != original {
+		t.Fatal("same char lost identity")
+	}
+}
