@@ -1,0 +1,7 @@
+<resources>
+  <color name="plain">#FF336699</color><color name="alias">@color/plain</color>
+  <attr name="tone" format="color"/><attr name="linkedTone" format="color"/>
+  <style name="ParentTheme" parent="android:style/Theme.Material.Light.NoActionBar"><item name="tone">@color/plain</item></style>
+  <style name="TestTheme" parent="ParentTheme"><item name="linkedTone">?attr/tone</item></style>
+  <style name="OtherTheme" parent="ParentTheme"><item name="tone">#FF112233</item></style>
+</resources>

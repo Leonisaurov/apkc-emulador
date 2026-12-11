@@ -10,7 +10,7 @@ from playwright.sync_api import sync_playwright
 lab=Path(__file__).resolve().parents[1]
 parser=argparse.ArgumentParser(description=__doc__)
 parser.add_argument('dist',type=Path);parser.add_argument('apk',type=Path);parser.add_argument('out',type=Path)
-parser.add_argument('caso',nargs='?',choices=['contador','navegacion','semantica','cronometro','lienzo','explorador','input','d13','d14','d15'],default='contador')
+parser.add_argument('caso',nargs='?',choices=['contador','navegacion','semantica','cronometro','lienzo','explorador','input','d13','d14','d15','d16'],default='contador')
 parser.add_argument('--url',help='Origen local permitido; prueba producción sin sustituciones')
 args=parser.parse_args();dist,apk,out=map(Path.resolve,(args.dist,args.apk,args.out));out.mkdir(parents=True,exist_ok=True);caso=args.caso
 if args.url:
@@ -153,6 +153,11 @@ with sync_playwright() as p:
         click_text('RETIRAR LISTENER');assert txt('LAST=UNREGISTERED') and txt('COUNT=2'),page.evaluate('window.__textos');shot('D12-unregister')
         pos=page.evaluate('''()=>{let a=window.__textos.filter(v=>v.text==='CONSULTAR').at(-1),r=document.querySelector('canvas').getBoundingClientRect();return {x:r.left+a.x,y:r.top+a.y}}''');page.touchscreen.tap(pos['x'],pos['y']);idle();assert txt('LAST=UNREGISTERED') and txt('COUNT=3') and txt('APKC virtual touch') and txt('ADD=2 CHANGE=0 REMOVE=0'),page.evaluate('window.__textos');shot('D12-touch-after-unregister')
         print('PASS: fuentes observadas por ratón, teclado y toque de Chromium; unregister mantiene inventario sin callback',flush=True)
+    elif caso == 'd16':
+        assert all(txt(v) for v in ['PLAIN=PASS','SELECTOR=PASS','PRIORITY=PASS','FALLBACK=PASS','NOTFOUND=PASS','REFLECTION=PASS','EXCEPTION=PASS']),page.evaluate('window.__textos')
+        shot('D16-colores-reflexion');click_text('COMPROBAR COLA')
+        page.wait_for_function("window.__textos.some(v=>v.text==='QUEUE=PASS') && window.__textos.some(v=>v.text==='SAR')",timeout=15000)
+        shot('D16-cola');print('PASS: ocho grupos D16 en DEX real, cola SAR',flush=True)
     elif caso == 'd15':
         assert all(txt(v) for v in ['SET=PASS','THREAD=PASS','THROWABLE=PASS','UTF8=PASS','REPLACE=PASS','SOURCE=PASS','CLASS=PASS','INCLUDE=PASS','WINDOW=PASS']),page.evaluate('window.__textos')
         shot('D15-semantic');print('PASS: nueve grupos semanticos D15 en DEX real',flush=True)

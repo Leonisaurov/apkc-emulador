@@ -167,8 +167,9 @@ type tareaReloj struct {
 	// runnable es el objeto que el `post`/`postDelayed` encoló, para que `removeCallbacks` pueda
 	// retirar exactamente esa tarea; las tareas que no vienen de un Runnable (el AsyncTask) lo dejan
 	// nulo y no se cancelan con él.
-	runnable *objetoDalvik
-	ejecuta  func() error
+	runnable         *objetoDalvik
+	handler, message *objetoDalvik
+	ejecuta          func() error
 }
 
 // capturaTexto es una escritura que el intérprete pudo ver: qué stub la recibió, sobre qué view (si
@@ -8256,43 +8257,45 @@ func excepcionDe(err error) *excepcionDalvik {
 // trae las clases del proyecto, y un `catch (Exception e)` nombra un padre del framework mientras el
 // objeto lanzado es un hijo suyo. Las claves y los valores son descriptores del dex.
 var padresDeExcepcion = map[string]string{
-	"Ljava/lang/NumberFormatException;":            "Ljava/lang/IllegalArgumentException;",
-	"Ljava/lang/IllegalArgumentException;":         "Ljava/lang/RuntimeException;",
-	"Ljava/lang/IllegalStateException;":            "Ljava/lang/RuntimeException;",
-	"Ljava/lang/NullPointerException;":             "Ljava/lang/RuntimeException;",
-	"Ljava/lang/ArithmeticException;":              "Ljava/lang/RuntimeException;",
-	"Ljava/lang/ClassCastException;":               "Ljava/lang/RuntimeException;",
-	"Ljava/lang/IndexOutOfBoundsException;":        "Ljava/lang/RuntimeException;",
-	"Ljava/lang/ArrayIndexOutOfBoundsException;":   "Ljava/lang/IndexOutOfBoundsException;",
-	"Ljava/lang/ArrayStoreException;":              "Ljava/lang/RuntimeException;",
-	"Ljava/lang/StringIndexOutOfBoundsException;":  "Ljava/lang/IndexOutOfBoundsException;",
-	"Ljava/lang/NegativeArraySizeException;":       "Ljava/lang/RuntimeException;",
-	"Ljava/lang/UnsupportedOperationException;":    "Ljava/lang/RuntimeException;",
-	"Ljava/lang/SecurityException;":                "Ljava/lang/RuntimeException;",
-	"Ljava/lang/RuntimeException;":                 "Ljava/lang/Exception;",
-	"Ljava/io/IOException;":                        "Ljava/lang/Exception;",
-	"Ljava/io/FileNotFoundException;":              "Ljava/io/IOException;",
-	"Ljava/lang/InterruptedException;":             "Ljava/lang/Exception;",
-	"Ljava/lang/ReflectiveOperationException;":     "Ljava/lang/Exception;",
-	"Ljava/lang/ClassNotFoundException;":           "Ljava/lang/ReflectiveOperationException;",
-	"Ljava/lang/InstantiationException;":           "Ljava/lang/ReflectiveOperationException;",
-	"Ljava/lang/IllegalAccessException;":           "Ljava/lang/ReflectiveOperationException;",
-	"Ljava/lang/NoSuchMethodException;":            "Ljava/lang/ReflectiveOperationException;",
-	"Ljava/lang/NoSuchFieldException;":             "Ljava/lang/ReflectiveOperationException;",
-	"Ljava/lang/CloneNotSupportedException;":       "Ljava/lang/Exception;",
-	"Ljava/util/concurrent/CancellationException;": "Ljava/lang/IllegalStateException;",
-	"Ljava/lang/ExceptionInInitializerError;":      "Ljava/lang/LinkageError;",
-	"Ljava/lang/NoClassDefFoundError;":             "Ljava/lang/LinkageError;",
-	"Ljava/lang/LinkageError;":                     "Ljava/lang/Error;",
-	"Ljava/lang/IncompatibleClassChangeError;":     "Ljava/lang/LinkageError;",
-	"Ljava/util/ServiceConfigurationError;":        "Ljava/lang/Error;",
-	"Ljava/text/ParseException;":                   "Ljava/lang/Exception;",
-	"Ljava/lang/Exception;":                        "Ljava/lang/Throwable;",
-	"Ljava/lang/Error;":                            "Ljava/lang/Throwable;",
-	"Ljava/lang/AssertionError;":                   "Ljava/lang/Error;",
-	"Ljava/lang/VirtualMachineError;":              "Ljava/lang/Error;",
-	"Ljava/lang/OutOfMemoryError;":                 "Ljava/lang/VirtualMachineError;",
-	"Ljava/lang/StackOverflowError;":               "Ljava/lang/VirtualMachineError;",
+	"Ljava/lang/NumberFormatException;":                 "Ljava/lang/IllegalArgumentException;",
+	"Ljava/lang/IllegalArgumentException;":              "Ljava/lang/RuntimeException;",
+	"Ljava/lang/IllegalStateException;":                 "Ljava/lang/RuntimeException;",
+	"Ljava/lang/NullPointerException;":                  "Ljava/lang/RuntimeException;",
+	"Ljava/lang/ArithmeticException;":                   "Ljava/lang/RuntimeException;",
+	"Ljava/lang/ClassCastException;":                    "Ljava/lang/RuntimeException;",
+	"Ljava/lang/IndexOutOfBoundsException;":             "Ljava/lang/RuntimeException;",
+	"Ljava/lang/ArrayIndexOutOfBoundsException;":        "Ljava/lang/IndexOutOfBoundsException;",
+	"Ljava/lang/ArrayStoreException;":                   "Ljava/lang/RuntimeException;",
+	"Ljava/lang/StringIndexOutOfBoundsException;":       "Ljava/lang/IndexOutOfBoundsException;",
+	"Ljava/lang/NegativeArraySizeException;":            "Ljava/lang/RuntimeException;",
+	"Ljava/lang/UnsupportedOperationException;":         "Ljava/lang/RuntimeException;",
+	"Ljava/lang/SecurityException;":                     "Ljava/lang/RuntimeException;",
+	"Ljava/lang/RuntimeException;":                      "Ljava/lang/Exception;",
+	"Ljava/io/IOException;":                             "Ljava/lang/Exception;",
+	"Ljava/io/FileNotFoundException;":                   "Ljava/io/IOException;",
+	"Ljava/lang/InterruptedException;":                  "Ljava/lang/Exception;",
+	"Ljava/lang/ReflectiveOperationException;":          "Ljava/lang/Exception;",
+	"Ljava/lang/ClassNotFoundException;":                "Ljava/lang/ReflectiveOperationException;",
+	"Ljava/lang/InstantiationException;":                "Ljava/lang/ReflectiveOperationException;",
+	"Ljava/lang/IllegalAccessException;":                "Ljava/lang/ReflectiveOperationException;",
+	"Ljava/lang/NoSuchMethodException;":                 "Ljava/lang/ReflectiveOperationException;",
+	"Ljava/lang/reflect/InvocationTargetException;":     "Ljava/lang/ReflectiveOperationException;",
+	"Landroid/content/res/Resources$NotFoundException;": "Ljava/lang/RuntimeException;",
+	"Ljava/lang/NoSuchFieldException;":                  "Ljava/lang/ReflectiveOperationException;",
+	"Ljava/lang/CloneNotSupportedException;":            "Ljava/lang/Exception;",
+	"Ljava/util/concurrent/CancellationException;":      "Ljava/lang/IllegalStateException;",
+	"Ljava/lang/ExceptionInInitializerError;":           "Ljava/lang/LinkageError;",
+	"Ljava/lang/NoClassDefFoundError;":                  "Ljava/lang/LinkageError;",
+	"Ljava/lang/LinkageError;":                          "Ljava/lang/Error;",
+	"Ljava/lang/IncompatibleClassChangeError;":          "Ljava/lang/LinkageError;",
+	"Ljava/util/ServiceConfigurationError;":             "Ljava/lang/Error;",
+	"Ljava/text/ParseException;":                        "Ljava/lang/Exception;",
+	"Ljava/lang/Exception;":                             "Ljava/lang/Throwable;",
+	"Ljava/lang/Error;":                                 "Ljava/lang/Throwable;",
+	"Ljava/lang/AssertionError;":                        "Ljava/lang/Error;",
+	"Ljava/lang/VirtualMachineError;":                   "Ljava/lang/Error;",
+	"Ljava/lang/OutOfMemoryError;":                      "Ljava/lang/VirtualMachineError;",
+	"Ljava/lang/StackOverflowError;":                    "Ljava/lang/VirtualMachineError;",
 }
 
 // esThrowableDe dice si un descriptor es una excepción o un error: lo que un `catch` puede nombrar y
@@ -8798,9 +8801,7 @@ func (m *maquinaDalvik) ejecutaCuerpo(clase string, met *metodoDalvik, args []an
 				if int(w) >= len(d.types) {
 					return nil, fmt.Errorf("const-class con el tipo %d fuera de type_ids", w)
 				}
-				poner(aa, &objetoDalvik{clase: "Ljava/lang/Class;", campos: map[string]any{
-					"Ljava/lang/Class;.$tipo": d.types[w],
-				}})
+				poner(aa, m.clasePrimitiva(d.types[w]))
 				pc += 2
 
 			// --- objetos -----------------------------------------------------------------------
@@ -11950,6 +11951,18 @@ func (m *maquinaDalvik) resolveAttributeDeTema(tema *objetoDalvik, id any, dest 
 		m.avisa("tema-sintetico: attr %#08x no está en los estilos de resources.arsc; devuelve false", idAttr)
 		return int32(0), true, nil
 	}
+	if sigue {
+		for i := 0; i < 32 && v.tipo == tipoAtributo; i++ {
+			a, ok := colorAttrD16(tema, v.datos)
+			if !ok {
+				return int32(0), true, nil
+			}
+			v = a
+		}
+		if v.tipo == tipoAtributo {
+			return int32(0), true, nil
+		}
+	}
 	recurso, datos, tipo, bien := resuelveValorDeTema(tabla, v, sigue, 0)
 	if !bien {
 		m.avisa("tema-sintetico: attr %#08x apunta a un id ausente de resources.arsc; devuelve false", idAttr)
@@ -14213,6 +14226,338 @@ func (m *maquinaDalvik) atiendeContextoDisponible(nombre, proto string, receptor
 // intentaStub resuelve las llamadas de framework que la app toca. `candidatos` son las clases por
 // las que se busca (la del objeto, la que declara el método); los sufijos bastan porque lo que
 // distingue un `setText` es el nombre y su firma, no la jerarquía entera del framework.
+// D16: ColorStateList represents ordered state specifications, not a fallback color.
+type colorStateD16 struct {
+	states []int32
+	color  int32
+}
+type colorListD16 []colorStateD16
+
+func (c colorListD16) defaultColor() int32 {
+	if len(c) == 0 {
+		return 0xffff0000 - 0x100000000
+	}
+	for i := len(c) - 1; i >= 0; i-- {
+		if len(c[i].states) == 0 {
+			return c[i].color
+		}
+	}
+	return c[0].color
+}
+func (c colorListD16) colorFor(states []int32, fallback int32) int32 {
+	for _, item := range c {
+		match := true
+		for _, spec := range item.states {
+			if spec == 0 {
+				break
+			}
+			target := spec
+			if target < 0 {
+				target = -target
+			}
+			found := false
+			for _, s := range states {
+				if s == 0 {
+					break
+				}
+				if s == target {
+					found = true
+					break
+				}
+			}
+			if found != (spec > 0) {
+				match = false
+				break
+			}
+		}
+		if match {
+			return item.color
+		}
+	}
+	return fallback
+}
+func colorObjectD16(c colorListD16) *objetoDalvik {
+	return &objetoDalvik{clase: "Landroid/content/res/ColorStateList;", campos: map[string]any{"color.list": c}}
+}
+func intArrayD16(v any) ([]int32, bool) {
+	if v == nil || v == int32(0) {
+		return nil, true
+	}
+	a, ok := v.(*arregloDalvik)
+	if !ok || a == nil || a.tipo != "[I" {
+		return nil, false
+	}
+	out := make([]int32, len(a.datos))
+	for i, x := range a.datos {
+		n, e := aInt32(x)
+		if e != nil {
+			return nil, false
+		}
+		out[i] = n
+	}
+	return out, true
+}
+
+// Unlike the older approximate theme reader, a color lookup cannot scan unrelated styles.
+func colorAttrD16(tema *objetoDalvik, id uint32) (valor, bool) {
+	t := tablaDeTemaSintetico(tema)
+	if t == nil {
+		return valor{}, false
+	}
+	n, _ := aInt32(tema.campos["tema.id"])
+	if n == 0 {
+		return valor{}, false
+	}
+	v, ok := (&contextoVista{tabla: t}).valoresDeEstilo(uint32(n), 0)[id]
+	return v, ok
+}
+
+// Stable public literal android.R.color entries from SDK 34 resources.arsc.
+// Dynamic/system palettes and framework selectors require a framework resource provider.
+func colorFrameworkD16(id uint32) (uint32, bool) {
+	switch id {
+	case 0x01060000:
+		return 0xffaaaaaa, true // darker_gray
+	case 0x0106000b:
+		return 0xffffffff, true // white
+	case 0x0106000c:
+		return 0xff000000, true // black
+	case 0x0106000d:
+		return 0x00000000, true // transparent
+	case 0x0106000e:
+		return 0xff000000, true // background_dark
+	case 0x0106000f:
+		return 0xffffffff, true // background_light
+	case 0x01060012:
+		return 0xff33b5e5, true // holo_blue_light
+	case 0x01060013:
+		return 0xff0099cc, true // holo_blue_dark
+	case 0x01060014:
+		return 0xff99cc00, true // holo_green_light
+	case 0x01060015:
+		return 0xff669900, true // holo_green_dark
+	case 0x01060016:
+		return 0xffff4444, true // holo_red_light
+	case 0x01060017:
+		return 0xffcc0000, true // holo_red_dark
+	case 0x01060018:
+		return 0xffffbb33, true // holo_orange_light
+	case 0x01060019:
+		return 0xffff8800, true // holo_orange_dark
+	case 0x0106001a:
+		return 0xffaa66cc, true // holo_purple
+	case 0x0106001b:
+		return 0xff00ddff, true // holo_blue_bright
+	}
+	return 0, false
+}
+func (m *maquinaDalvik) colorListD16(t *tablaRecursos, tema *objetoDalvik, v valor, depth int) (colorListD16, error) {
+	fail := func(format string, args ...any) (colorListD16, error) {
+		return nil, nuevaExcepcion("Landroid/content/res/Resources$NotFoundException;", format, args...)
+	}
+	if depth >= 32 {
+		return fail("color resource reference cycle or excessive depth")
+	}
+	switch v.tipo {
+	case 0x1c, 0x1d, 0x1e, 0x1f:
+		return colorListD16{{color: int32(v.datos)}}, nil
+	case tipoAtributo:
+		a, ok := colorAttrD16(tema, v.datos)
+		if !ok {
+			return fail("unresolved color theme attribute %#x", v.datos)
+		}
+		return m.colorListD16(t, tema, a, depth+1)
+	case tipoReferencia:
+		if argb, ok := colorFrameworkD16(v.datos); ok {
+			return colorListD16{{color: int32(argb)}}, nil
+		}
+		if t != nil {
+			if a, ok := t.valorDeId(v.datos); ok {
+				return m.colorListD16(t, tema, a, depth+1)
+			}
+		}
+		return fail("color resource %#x not found", v.datos)
+	case tipoCadena:
+		if t == nil || int(v.datos) >= len(t.global.cadenas) || m.apk == nil {
+			return fail("color XML unavailable")
+		}
+		name := t.global.cadenas[v.datos]
+		if !strings.HasSuffix(name, ".xml") {
+			return fail("not a color XML: %s", name)
+		}
+		data, e := entradaDeZip(m.apk, name)
+		if e != nil {
+			return fail("%s: %v", name, e)
+		}
+		ax, e := leeAXML(data)
+		if e != nil {
+			return fail("%s: %v", name, e)
+		}
+		root, e := (&contextoVista{axml: ax, tabla: t}).arbol()
+		if e != nil || root.nombre != "selector" {
+			return fail("invalid color selector %s", name)
+		}
+		var out colorListD16
+		for _, item := range root.hijos {
+			if item.nombre != "item" {
+				continue
+			}
+			col, ok := item.atributo(uriDeRecursos, "color")
+			if !ok {
+				return fail("selector item has no color: %s", name)
+			}
+			colors, e := m.colorListD16(t, tema, col, depth+1)
+			if e != nil {
+				return nil, e
+			}
+			c := uint32(colors.defaultColor())
+			alpha := float64(1)
+			if a, ok := item.atributo(uriDeRecursos, "alpha"); ok {
+				for j := 0; j < 32 && (a.tipo == tipoReferencia || a.tipo == tipoAtributo); j++ {
+					var found bool
+					if a.tipo == tipoReferencia {
+						a, found = t.valorDeId(a.datos)
+					} else {
+						a, found = colorAttrD16(tema, a.datos)
+					}
+					if !found {
+						return fail("unresolved selector alpha")
+					}
+				}
+				if a.tipo != tipoFlotante {
+					return fail("unsupported selector alpha type %#x", a.tipo)
+				}
+				alpha = float64(math.Float32frombits(a.datos))
+				if math.IsNaN(alpha) {
+					return fail("invalid selector alpha")
+				}
+			}
+			c = (c & 0xffffff) | (uint32(math.Round(math.Max(0, math.Min(255, float64(c>>24)*alpha)))) << 24)
+			row := colorStateD16{color: int32(c)}
+			for _, a := range item.attrs {
+				if a.nombre == "color" || a.nombre == "alpha" {
+					continue
+				}
+				if a.nombre == "lStar" {
+					return fail("selector lStar not implemented")
+				}
+				if a.id == 0 || a.valor.tipo != tipoBooleano {
+					return fail("unsupported selector state %s", a.nombre)
+				}
+				state := int32(a.id)
+				if a.valor.datos == 0 {
+					state = -state
+				}
+				row.states = append(row.states, state)
+			}
+			out = append(out, row)
+		}
+		if len(out) == 0 {
+			return fail("empty color selector %s", name)
+		}
+		return out, nil
+	}
+	return fail("value type %#x is not a color", v.tipo)
+}
+
+const handlerD16 = "Landroid/os/Handler;"
+const looperD16 = "Landroid/os/Looper;"
+const callbackD16 = "Landroid/os/Handler$Callback;"
+
+func (m *maquinaDalvik) initHandlerD16(obj *objetoDalvik, proto string, vals []any, async bool) error {
+	if obj.campos == nil {
+		obj.campos = map[string]any{}
+	}
+	looper := m.looperPrincipalSintetico()
+	var cb *objetoDalvik
+	if strings.HasPrefix(proto, "("+looperD16) {
+		var ok bool
+		looper, ok = vals[0].(*objetoDalvik)
+		if !ok || looper == nil {
+			return nuevaExcepcion("Ljava/lang/NullPointerException;", "looper")
+		}
+	}
+	if strings.Contains(proto, callbackD16) {
+		i := 0
+		if strings.HasPrefix(proto, "("+looperD16) {
+			i = 1
+		}
+		cb, _ = vals[i].(*objetoDalvik)
+	}
+	if strings.HasSuffix(proto, "Z)V") && len(vals) > 0 {
+		async = boolDe(vals[len(vals)-1])
+	}
+	obj.campos["handler.looper"] = looper
+	obj.campos["handler.callback"] = cb
+	obj.campos["handler.async"] = async
+	return nil
+}
+func (m *maquinaDalvik) asyncHandlerD16(proto string, vals []any) (any, bool, error) {
+	if proto != "("+looperD16+")"+handlerD16 && proto != "("+looperD16+callbackD16+")"+handlerD16 {
+		return nil, false, nil
+	}
+	h := &objetoDalvik{clase: handlerD16}
+	if err := m.initHandlerD16(h, proto, vals, true); err != nil {
+		return nil, true, err
+	}
+	return h, true, nil
+}
+func (m *maquinaDalvik) dispatchMessageD16(h, msg *objetoDalvik) error {
+	if r, ok := msg.campos["message.callback"].(*objetoDalvik); ok && r != nil {
+		return m.ejecutaRunnable(r, "Handler.dispatchMessage")
+	}
+	if cb, ok := h.campos["handler.callback"].(*objetoDalvik); ok && cb != nil {
+		p := "(Landroid/os/Message;)Z"
+		met := m.buscaMetodo(cb.clase, "handleMessage", p)
+		if met == nil {
+			return fmt.Errorf("Handler.Callback.handleMessage not implemented")
+		}
+		v, e := m.ejecutaCuerpo(cb.clase, met, []any{cb, msg}, []string{cb.clase, "Landroid/os/Message;"})
+		if e != nil {
+			return e
+		}
+		if boolDe(v) {
+			return nil
+		}
+	}
+	p := "(Landroid/os/Message;)V"
+	if met := m.buscaMetodo(h.clase, "handleMessage", p); met != nil {
+		_, e := m.ejecutaCuerpo(h.clase, met, []any{h, msg}, []string{h.clase, "Landroid/os/Message;"})
+		return e
+	}
+	return nil
+}
+func (m *maquinaDalvik) enqueueMessageD16(h, msg *objetoDalvik, delay int64) (any, bool, error) {
+	if msg == nil {
+		return nil, true, nuevaExcepcion("Ljava/lang/NullPointerException;", "message")
+	}
+	if msg.campos == nil {
+		msg.campos = map[string]any{}
+	}
+	if msg.campos["message.inUse"] == true {
+		return nil, true, nuevaExcepcion("Ljava/lang/IllegalStateException;", "message already in use")
+	}
+	msg.campos["message.inUse"] = true
+	if h.campos["handler.async"] == true {
+		msg.campos["message.async"] = true
+	}
+	msg.campos["message.target"] = h
+	if delay < 0 {
+		delay = 0
+	}
+	now := m.ahora()
+	if delay > math.MaxInt64-now {
+		m.avisa("Handler.dispatchMessage con un retraso que no cabe en el reloj lógico: la tarea queda en %d ms", int64(math.MaxInt64))
+		delay = math.MaxInt64 - now
+	}
+	r, _ := msg.campos["message.callback"].(*objetoDalvik)
+	m.programa(now+delay, "Handler.dispatchMessage", r, func() error { return m.dispatchMessageD16(h, msg) })
+	t := &m.cola[len(m.cola)-1]
+	t.handler = h
+	t.message = msg
+	return int32(1), true, nil
+}
+
 func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, vals []any, receptor any) (any, bool, error) {
 	if !stubsFrameworkActivos {
 		switch nombre {
@@ -14606,6 +14951,246 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			strings.HasSuffix(obj.clase, "Landroid/content/Context;") ||
 			m.prog != nil && m.esDe(obj, "Landroid/app/Service;")
 	}
+	if stubsFrameworkActivos {
+		if es(handlerD16) && nombre == "createAsync" && receptor == nil {
+			return m.asyncHandlerD16(proto, vals)
+		}
+		if es("Ljava/lang/Class;") && (nombre == "getMethod" || nombre == "getDeclaredMethod") && len(vals) == 2 && claseDeLiteral(obj) == handlerD16 && textoDe(vals[0]) == "createAsync" {
+			if a, ok := vals[1].(*arregloDalvik); ok && a != nil {
+				types := []string{}
+				for _, arg := range a.datos {
+					types = append(types, claseDeLiteral(arg))
+				}
+				p := "(" + strings.Join(types, "") + ")" + handlerD16
+				if p == "("+looperD16+")"+handlerD16 || p == "("+looperD16+callbackD16+")"+handlerD16 {
+					return &objetoDalvik{clase: "Ljava/lang/reflect/Method;", campos: map[string]any{"reflection.method.owner": handlerD16, "reflection.method.name": "createAsync", "reflection.method.proto": p, "reflection.method.params": types, "reflection.method.static": true, "reflection.method.modifiers": int32(9)}}, true, nil
+				}
+			}
+			return nil, true, nuevaExcepcion("Ljava/lang/NoSuchMethodException;", "android.os.Handler.createAsync with requested parameter types")
+		}
+		if es("Ljava/lang/reflect/Method;") && obj != nil && obj.campos["reflection.method.owner"] == handlerD16 && obj.campos["reflection.method.name"] == "createAsync" {
+			switch nombre {
+			case "invoke":
+				if len(vals) == 2 {
+					a, ok := vals[1].(*arregloDalvik)
+					types, _ := obj.campos["reflection.method.params"].([]string)
+					if !ok || a == nil || len(a.datos) != len(types) {
+						return nil, true, nuevaExcepcion("Ljava/lang/IllegalArgumentException;", "wrong number of arguments")
+					}
+					for i, v := range a.datos {
+						if v == nil || v == int32(0) {
+							continue
+						}
+						o, ok := v.(*objetoDalvik)
+						if !ok || o == nil || !m.esDe(o, types[i]) {
+							return nil, true, nuevaExcepcion("Ljava/lang/IllegalArgumentException;", "argument %d type mismatch", i)
+						}
+					}
+					v, ok, e := m.asyncHandlerD16(obj.campos["reflection.method.proto"].(string), a.datos)
+					if ex := excepcionDe(e); ex != nil {
+						wrap := nuevaExcepcion("Ljava/lang/reflect/InvocationTargetException;", "")
+						wrap.objeto.campos["Ljava/lang/Throwable;.cause"] = ex.objeto
+						return nil, true, wrap
+					}
+					return v, ok, e
+				}
+			case "getModifiers":
+				return int32(9), true, nil
+			case "getParameterTypes":
+				types, _ := obj.campos["reflection.method.params"].([]string)
+				a := &arregloDalvik{tipo: "[Ljava/lang/Class;"}
+				for _, t := range types {
+					a.datos = append(a.datos, m.clasePrimitiva(t))
+				}
+				return a, true, nil
+			case "getReturnType":
+				return m.clasePrimitiva(handlerD16), true, nil
+			case "getDeclaringClass":
+				return m.clasePrimitiva(handlerD16), true, nil
+			}
+		}
+		if es("Landroid/os/Message;") {
+			switch nombre {
+			case "obtain":
+				if receptor == nil && proto == "()Landroid/os/Message;" {
+					return &objetoDalvik{clase: "Landroid/os/Message;", campos: map[string]any{}}, true, nil
+				}
+			case "<init>":
+				if obj != nil && proto == "()V" {
+					return nil, true, nil
+				}
+			case "isAsynchronous":
+				if obj != nil && len(vals) == 0 {
+					return boolAInt(obj.campos["message.async"] == true), true, nil
+				}
+			case "setAsynchronous":
+				if obj != nil && len(vals) == 1 {
+					obj.campos["message.async"] = boolDe(vals[0])
+					return nil, true, nil
+				}
+			case "getTarget":
+				if obj != nil && len(vals) == 0 {
+					return obj.campos["message.target"], true, nil
+				}
+			case "sendToTarget":
+				if obj != nil && len(vals) == 0 {
+					h, _ := obj.campos["message.target"].(*objetoDalvik)
+					if h == nil {
+						return nil, true, nuevaExcepcion("Ljava/lang/NullPointerException;", "target")
+					}
+					_, _, e := m.enqueueMessageD16(h, obj, 0)
+					return nil, true, e
+				}
+			}
+		}
+		if es(handlerD16) && obj != nil {
+			switch nombre {
+			case "sendMessage", "sendMessageDelayed":
+				if len(vals) == 1 || len(vals) == 2 {
+					msg, _ := vals[0].(*objetoDalvik)
+					var delay int64
+					if len(vals) == 2 {
+						var e error
+						delay, e = aInt64(vals[1])
+						if e != nil {
+							return nil, true, e
+						}
+					}
+					return m.enqueueMessageD16(obj, msg, delay)
+				}
+			case "dispatchMessage":
+				if len(vals) == 1 {
+					msg, _ := vals[0].(*objetoDalvik)
+					if msg == nil {
+						return nil, true, nuevaExcepcion("Ljava/lang/NullPointerException;", "message")
+					}
+					return nil, true, m.dispatchMessageD16(obj, msg)
+				}
+			case "handleMessage":
+				if len(vals) == 1 {
+					return nil, true, nil
+				}
+			case "removeMessages":
+				if len(vals) == 1 {
+					what, e := aInt32(vals[0])
+					if e != nil {
+						return nil, true, e
+					}
+					keep := m.cola[:0]
+					for _, t := range m.cola {
+						if t.handler == obj && t.message != nil && t.runnable == nil {
+							w, _ := aInt32(t.message.campos["Landroid/os/Message;.what"])
+							if w == what {
+								continue
+							}
+						}
+						keep = append(keep, t)
+					}
+					m.cola = keep
+					return nil, true, nil
+				}
+			}
+		}
+		if es("Landroid/content/res/ColorStateList;") {
+			switch nombre {
+			case "valueOf":
+				if receptor == nil && proto == "(I)Landroid/content/res/ColorStateList;" && len(vals) == 1 {
+					n, e := aInt32(vals[0])
+					return colorObjectD16(colorListD16{{color: n}}), true, e
+				}
+			case "<init>":
+				if obj != nil && proto == "([[I[I)V" && len(vals) == 2 {
+					a, ok := vals[0].(*arregloDalvik)
+					colors, ok2 := intArrayD16(vals[1])
+					if !ok || a == nil || !ok2 || len(a.datos) != len(colors) {
+						return nil, true, nuevaExcepcion("Ljava/lang/IllegalArgumentException;", "invalid color state arrays")
+					}
+					list := colorListD16{}
+					for i, x := range a.datos {
+						states, ok := intArrayD16(x)
+						if !ok {
+							return nil, true, nuevaExcepcion("Ljava/lang/IllegalArgumentException;", "invalid state array")
+						}
+						list = append(list, colorStateD16{states, colors[i]})
+					}
+					obj.campos["color.list"] = list
+					return nil, true, nil
+				}
+			}
+			if obj != nil {
+				if c, ok := obj.campos["color.list"].(colorListD16); ok {
+					switch nombre {
+					case "getDefaultColor":
+						return c.defaultColor(), true, nil
+					case "isStateful":
+						return boolAInt(len(c) > 0 && len(c[0].states) > 0), true, nil
+					case "isOpaque":
+						for _, x := range c {
+							if uint32(x.color)>>24 != 255 {
+								return int32(0), true, nil
+							}
+						}
+						return int32(1), true, nil
+					case "getColorForState":
+						if len(vals) == 2 {
+							states, ok := intArrayD16(vals[0])
+							if !ok {
+								return nil, true, nuevaExcepcion("Ljava/lang/IllegalArgumentException;", "invalid state array")
+							}
+							fallback, e := aInt32(vals[1])
+							return c.colorFor(states, fallback), true, e
+						}
+					}
+				}
+			}
+		}
+		if (nombre == "getColorStateList" || nombre == "getColor" && (esRecursosSinteticos(obj) || esContexto() || es("Landroid/content/Context;", "Landroid/content/ContextThemeWrapper;"))) && len(vals) >= 1 && len(vals) <= 2 && obj != nil {
+			var t *tablaRecursos
+			var theme *objetoDalvik
+			var v valor
+			id, e := aInt32(vals[0])
+			if e != nil {
+				return nil, true, e
+			}
+			found := false
+			if esRecursosSinteticos(obj) {
+				t = tablaDeRecursosSinteticos(obj)
+				if len(vals) == 2 {
+					theme, _ = vals[1].(*objetoDalvik)
+				}
+				v = valor{tipo: tipoReferencia, datos: uint32(id)}
+				found = true
+			} else if esContexto() || es("Landroid/content/Context;", "Landroid/content/ContextThemeWrapper;") {
+				t = m.tabla
+				theme = m.temaSintetico(obj)
+				v = valor{tipo: tipoReferencia, datos: uint32(id)}
+				found = true
+			} else if obj.campos["typedArray.sintetico"] == true {
+				theme, _ = obj.campos["typedArray.tema"].(*objetoDalvik)
+				t = tablaDeTemaSintetico(theme)
+				a, _ := obj.campos["typedArray.attrs"].(*arregloDalvik)
+				if a == nil || id < 0 || int(id) >= len(a.datos) {
+					return nil, true, nil
+				}
+				n, _ := aInt32(a.datos[id])
+				v, _, found = valorDeTypedArray(obj, uint32(n))
+				if !found {
+					return nil, true, nil
+				}
+			}
+			if found {
+				c, e := m.colorListD16(t, theme, v, 0)
+				if e != nil {
+					return nil, true, e
+				}
+				if nombre == "getColor" {
+					return c.defaultColor(), true, nil
+				}
+				return colorObjectD16(c), true, nil
+			}
+		}
+	}
+
 	if m.prog != nil && stubsFrameworkActivos {
 		if esContexto() && nombre == "getSystemService" && len(vals) == 1 && ((proto == "(Ljava/lang/String;)Ljava/lang/Object;" && textoDe(vals[0]) == "input") || (proto == "(Ljava/lang/Class;)Ljava/lang/Object;" && claseDeLiteral(vals[0]) == inputManagerDalvik)) {
 			return m.gestorInputDalvik(), true, nil
@@ -16811,16 +17396,7 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			return nil, true, nil
 		}
 		if obj != nil && es("Landroid/os/Handler;") {
-			looper := m.looperPrincipalSintetico()
-			for _, argumento := range vals {
-				if candidato, ok := argumento.(*objetoDalvik); ok && candidato != nil &&
-					strings.HasSuffix(candidato.clase, "Landroid/os/Looper;") {
-					looper = candidato
-					break
-				}
-			}
-			obj.campos["handler.looper"] = looper
-			return nil, true, nil
+			return nil, true, m.initHandlerD16(obj, proto, vals, false)
 		}
 		if obj != nil && es("Ljava/lang/String;") &&
 			(proto == "([C)V" && len(vals) == 1 || proto == "([CII)V" && len(vals) == 3) {
@@ -17945,28 +18521,45 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 					return nil, true, err
 				}
 			}
+			if es(handlerD16) && obj != nil {
+				r, ok := vals[0].(*objetoDalvik)
+				if !ok || r == nil {
+					return int32(0), true, nil
+				}
+				msg := &objetoDalvik{clase: "Landroid/os/Message;", campos: map[string]any{"message.callback": r}}
+				return m.enqueueMessageD16(obj, msg, espera)
+			}
 			return boolAInt(m.difiere(nombre, vals[0], espera)), true, nil
 		}
 	case "removeCallbacks":
-		// retira de la cola las tareas que ese mismo Runnable dejó pendientes: es el «parar» de un
-		// cronómetro. El Runnable tiene que ser el objeto del dex que se posteó.
+		// Retira solo las tareas de este Handler y este Runnable, no las de otros handlers.
 		if len(vals) >= 1 && es("Landroid/os/Handler;") {
 			r, ok := vals[0].(*objetoDalvik)
 			if !ok {
 				return nil, true, fmt.Errorf("%s%s con un Runnable que no es un objeto del dex",
 					nombre, proto)
 			}
-			m.quitaTareas(r)
+			keep := m.cola[:0]
+			for _, t := range m.cola {
+				if t.handler == obj && t.runnable == r {
+					continue
+				}
+				keep = append(keep, t)
+			}
+			m.cola = keep
 			return nil, true, nil
 		}
 	case "removeCallbacksAndMessages":
-		// el token nulo vacía la cola, como el framework; un token no nulo no casa con nada porque
-		// aquí no se modelan mensajes con token, y entonces no cancela nada. Un nulo llega al
-		// registro como el entero cero, no como un objeto: cualquier valor que no sea un objeto del
-		// dex es el token nulo.
+		// El token nulo cancela solo los mensajes de este Handler; tokens no nulos aún no se modelan.
 		if len(vals) == 1 && es("Landroid/os/Handler;") {
 			if _, esObjeto := vals[0].(*objetoDalvik); !esObjeto {
-				m.cola = nil
+				keep := m.cola[:0]
+				for _, t := range m.cola {
+					if t.handler != obj {
+						keep = append(keep, t)
+					}
+				}
+				m.cola = keep
 			}
 			return nil, true, nil
 		}
@@ -19401,9 +19994,7 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			nombreClase := textoDe(vals[0])
 			descriptor := descriptorDeNombreBinario(nombreClase)
 			if descriptor != "" && m.tipoEnDex(descriptor) {
-				return &objetoDalvik{clase: "Ljava/lang/Class;", campos: map[string]any{
-					"Ljava/lang/Class;.$tipo": descriptor,
-				}}, true, nil
+				return m.clasePrimitiva(descriptor), true, nil
 			}
 			m.avisa("forName(%s): el nombre no está en la tabla de tipos del dex; se lanza ClassNotFoundException",
 				nombreClase)
@@ -19420,9 +20011,7 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			nombreClase := textoDe(vals[0])
 			descriptor := descriptorDeNombreBinario(nombreClase)
 			if descriptor != "" && m.tipoEnDex(descriptor) {
-				return &objetoDalvik{clase: "Ljava/lang/Class;", campos: map[string]any{
-					"Ljava/lang/Class;.$tipo": descriptor,
-				}}, true, nil
+				return m.clasePrimitiva(descriptor), true, nil
 			}
 			m.avisa("ClassLoader.loadClass(%s): el nombre no está en la tabla de tipos del dex; se lanza ClassNotFoundException",
 				nombreClase)
@@ -19724,6 +20313,9 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 				prefijo := "(" + strings.Join(tipos, "") + ")"
 				if validos {
 					for _, candidato := range m.jerarquiaDelDex(descriptor) {
+						if nombre == "getDeclaredMethod" && candidato != descriptor {
+							break
+						}
 						clase := m.prog.clases[candidato]
 						if clase == nil {
 							continue
@@ -19933,6 +20525,10 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			t.campos["toast.texto"] = m.textoDeArgumento(vals[1])
 			return t, true, nil
 		}
+	case "getTargetException":
+		if len(vals) == 0 && obj != nil && es("Ljava/lang/reflect/InvocationTargetException;") {
+			return obj.campos["Ljava/lang/Throwable;.cause"], true, nil
+		}
 	case "getCause":
 		if len(vals) == 0 && esThrowableObj() {
 			return obj.campos["Ljava/lang/Throwable;.cause"], true, nil
@@ -20083,9 +20679,7 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 				}
 			}
 			if desc != "" {
-				return &objetoDalvik{clase: "Ljava/lang/Class;", campos: map[string]any{
-					"Ljava/lang/Class;.$tipo": desc,
-				}}, true, nil
+				return m.clasePrimitiva(desc), true, nil
 			}
 		}
 	case "getModifiers", "isAnonymousClass", "isMemberClass", "isLocalClass", "getDeclaringClass", "getEnclosingClass":

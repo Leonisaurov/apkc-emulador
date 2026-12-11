@@ -3713,3 +3713,55 @@ func TestD15WindowAttachedInflate(t *testing.T) {
 		t.Fatal("callback not retained")
 	}
 }
+
+func TestD16ColorStateOrder(t *testing.T) {
+	c := colorListD16{{[]int32{-1}, 10}, {[]int32{1, 2}, 20}, {[]int32{1}, 30}, {nil, 40}}
+	for _, tc := range []struct {
+		states []int32
+		want   int32
+	}{{nil, 10}, {[]int32{2}, 10}, {[]int32{1, 2}, 20}, {[]int32{1}, 30}} {
+		if got := c.colorFor(tc.states, 99); got != tc.want {
+			t.Errorf("states %v: got %d want %d", tc.states, got, tc.want)
+		}
+	}
+	if c.defaultColor() != 40 {
+		t.Fatal("default wildcard")
+	}
+	if (colorListD16{{[]int32{1}, 20}}).colorFor(nil, 99) != 99 {
+		t.Fatal("fallback")
+	}
+}
+
+func TestD16HandlerQueueIdentity(t *testing.T) {
+	m := maquinaDeStubs()
+	loop := m.looperPrincipalSintetico()
+	h, ok, e := m.asyncHandlerD16("("+looperD16+")"+handlerD16, []any{loop})
+	if e != nil || !ok {
+		t.Fatal(h, ok, e)
+	}
+	async := h.(*objetoDalvik)
+	sync := &objetoDalvik{clase: handlerD16}
+	if e = m.initHandlerD16(sync, "("+looperD16+")V", []any{loop}, false); e != nil {
+		t.Fatal(e)
+	}
+	a := &objetoDalvik{clase: "Landroid/os/Message;"}
+	b := &objetoDalvik{clase: a.clase}
+	if _, _, e = m.enqueueMessageD16(async, a, 15); e != nil {
+		t.Fatal(e)
+	}
+	if _, _, e = m.enqueueMessageD16(sync, b, 0); e != nil {
+		t.Fatal(e)
+	}
+	if a.campos["message.async"] != true || b.campos["message.async"] == true || a.campos["message.target"] != async || async.campos["handler.looper"] != loop {
+		t.Fatal("message/looper identity")
+	}
+	if len(m.cola) != 2 || m.cola[0].handler != async || m.cola[1].message != b {
+		t.Fatal("queue identity")
+	}
+	if _, _, e = m.enqueueMessageD16(async, a, 0); e == nil {
+		t.Fatal("duplicate message accepted")
+	}
+	if _, _, e = m.asyncHandlerD16("("+looperD16+")"+handlerD16, []any{nil}); e == nil {
+		t.Fatal("null looper accepted")
+	}
+}
