@@ -8828,3 +8828,88 @@ func TestD21TranslationClock(t *testing.T) {
 		t.Fatal("animation was not removed")
 	}
 }
+
+func TestD211JavaFormatter(t *testing.T) {
+	m := maquinaDeStubs()
+	intBox := func(n int32) any {
+		return &objetoDalvik{clase: "Ljava/lang/Integer;", campos: map[string]any{"Ljava/lang/Integer;.value": n}}
+	}
+	longBox := func(n int64) any {
+		return &objetoDalvik{clase: "Ljava/lang/Long;", campos: map[string]any{"Ljava/lang/Long;.value": n}}
+	}
+	cases := []struct {
+		pattern string
+		args    []any
+		want    string
+	}{
+		{"%d", []any{intBox(0)}, "0"},
+		{"%s: %02d:%02d:%02d", []any{cadenaObjeto("Time"), longBox(0), longBox(1), longBox(9)}, "Time: 00:01:09"},
+		{"%s: %s %s", []any{"Score", longBox(42), "pts"}, "Score: 42 pts"},
+		{"%s %%", []any{intBox(78)}, "78 %"},
+		{"%04d", []any{intBox(-7)}, "-007"},
+		{"%d", []any{longBox(-9223372036854775808)}, "-9223372036854775808"},
+		{"%2$s %1$03d %<d %s", []any{intBox(7), "x"}, "x 007 7 7"},
+		{"%5s|%-4s|%n", []any{"á😀", "X"}, "  á😀|X   |\n"},
+		{"%06d|%s", []any{nil, nil}, "  null|null"},
+		{"%%", nil, "%"},
+	}
+	for _, c := range cases {
+		t.Run(c.pattern, func(t *testing.T) {
+			for _, locale := range []bool{false, true} {
+				proto := "(Ljava/lang/String;[Ljava/lang/Object;)Ljava/lang/String;"
+				a := []any{cadenaObjeto(c.pattern), &arregloDalvik{tipo: "[Ljava/lang/Object;", datos: c.args}}
+				if locale {
+					proto = "(Ljava/util/Locale;Ljava/lang/String;[Ljava/lang/Object;)Ljava/lang/String;"
+					a = append([]any{nil}, a...)
+				}
+				v, ok, e := m.intentaStub([]string{"Ljava/lang/String;"}, "format", proto, a, nil)
+				if e != nil || !ok || textoDe(v) != c.want {
+					t.Fatalf("locale=%v result=%v want=%q ok=%v err=%v", locale, v, c.want, ok, e)
+				}
+			}
+		})
+	}
+	for _, c := range []struct {
+		p    string
+		args []any
+		typ  string
+	}{
+		{"%d", []any{"text"}, "Ljava/util/IllegalFormatConversionException;"},
+		{"%d", nil, "Ljava/util/MissingFormatArgumentException;"},
+		{"%", nil, "Ljava/util/UnknownFormatConversionException;"},
+	} {
+		_, ok, e := formatoJavaD211(c.p, c.args, false)
+		if !ok || excepcionDe(e) == nil || excepcionDe(e).tipo != c.typ {
+			t.Fatalf("%q got %v", c.p, e)
+		}
+	}
+	v, ok, e := formatoJavaD211("%s %d", nil, true)
+	if !ok || e != nil || v != "null null" {
+		t.Fatalf("null array: %q %v %v", v, ok, e)
+	}
+	for _, p := range []string{"%f", "%10000000d", "%+d"} {
+		_, ok, e := formatoJavaD211(p, []any{intBox(1)}, false)
+		if ok || e != nil {
+			t.Fatalf("unsupported %q: %v %v", p, ok, e)
+		}
+	}
+}
+
+func TestD211VirtualWallClock(t *testing.T) {
+	m := maquinaDeStubs()
+	var clock int64 = 1200
+	m.reloj = &clock
+	for _, want := range []int64{1200, 4200} {
+		v, ok, err := m.intentaStub([]string{"Ljava/lang/System;"}, "currentTimeMillis", "()J", nil, nil)
+		if err != nil || !ok || v != int64(1577836800000)+want {
+			t.Fatalf("wall clock=%v ok=%v err=%v", v, ok, err)
+		}
+		v, ok, err = m.intentaStub([]string{"Landroid/os/SystemClock;"}, "elapsedRealtime", "()J", nil, nil)
+		if err != nil || !ok || v != want {
+			t.Fatalf("monotonic clock=%v ok=%v err=%v", v, ok, err)
+		}
+		if err := m.avanza(3000); err != nil {
+			t.Fatal(err)
+		}
+	}
+}

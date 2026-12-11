@@ -8334,6 +8334,10 @@ func excepcionDe(err error) *excepcionDalvik {
 // trae las clases del proyecto, y un `catch (Exception e)` nombra un padre del framework mientras el
 // objeto lanzado es un hijo suyo. Las claves y los valores son descriptores del dex.
 var padresDeExcepcion = map[string]string{
+	"Ljava/util/IllegalFormatException;":                "Ljava/lang/IllegalArgumentException;",
+	"Ljava/util/MissingFormatArgumentException;":        "Ljava/util/IllegalFormatException;",
+	"Ljava/util/IllegalFormatConversionException;":      "Ljava/util/IllegalFormatException;",
+	"Ljava/util/UnknownFormatConversionException;":      "Ljava/util/IllegalFormatException;",
 	"Ljava/lang/NumberFormatException;":                 "Ljava/lang/IllegalArgumentException;",
 	"Ljava/lang/IllegalArgumentException;":              "Ljava/lang/RuntimeException;",
 	"Ljava/lang/IllegalStateException;":                 "Ljava/lang/RuntimeException;",
@@ -19446,6 +19450,16 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			}
 			return nil, true, nil
 		}
+	case "currentTimeMillis":
+		// Virtual device wall clock. Keep a documented fixed epoch so replay is
+		// deterministic; the host date is not exposed as the Android device date.
+		if len(vals) == 0 && proto == "()J" && es("Ljava/lang/System;") {
+			const epoch int64 = 1577836800000 // 2020-01-01T00:00:00Z
+			if m.ahora() > math.MaxInt64-epoch {
+				return int64(math.MaxInt64), true, nil
+			}
+			return epoch + m.ahora(), true, nil
+		}
 	case "elapsedRealtime":
 		// el reloj monotónico de `SystemClock` es el reloj lógico de la vista previa: no hay reloj de
 		// pared, así que dos ejecuciones del mismo guion leen los mismos milisegundos
@@ -23058,6 +23072,43 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 				return &arregloDalvik{tipo: "[Ljava/io/File;", datos: []any{objetoDeRuta(base)}}, true, nil
 			}
 			return objetoDeRuta(base), true, nil
+		}
+	case "format":
+		if receptor == nil && es("Ljava/lang/String;") && ((proto == "(Ljava/lang/String;[Ljava/lang/Object;)Ljava/lang/String;" && len(vals) == 2) || (proto == "(Ljava/util/Locale;Ljava/lang/String;[Ljava/lang/Object;)Ljava/lang/String;" && len(vals) == 3)) {
+			// Explicit non-null locales and non-ASCII decimal localization are not modeled yet.
+			// This implementation is the locale-neutral decimal/string subset of Formatter.
+			if len(vals) == 3 && !esNuloDalvikRef(vals[0]) {
+				return m.rechaza(candidatos, nombre, proto, "Formatter con locale explícito todavía no soportado", "Ljava/lang/String;")
+			}
+			if m.tabla != nil && m.tabla.locale != "" && len(vals) == 2 {
+				m.avisa("Formatter D21.1: formato decimal no localizado; locale %s", m.tabla.locale)
+			}
+			format := vals[len(vals)-2]
+			if esNuloDalvikRef(format) {
+				return nil, true, nuevaExcepcion("Ljava/lang/NullPointerException;", "format")
+			}
+			pattern, ok := cadenaDe(format)
+			if !ok {
+				return nil, true, fmt.Errorf("Formatter: format is not String")
+			}
+			array := vals[len(vals)-1]
+			var args []any
+			nullArray := esNuloDalvikRef(array)
+			if !nullArray {
+				a, ok := array.(*arregloDalvik)
+				if !ok {
+					return nil, true, fmt.Errorf("Formatter: arguments are not an array")
+				}
+				args = a.datos
+			}
+			result, supported, err := formatoJavaD211(pattern, args, nullArray)
+			if err != nil {
+				return nil, true, err
+			}
+			if !supported {
+				return m.rechaza(candidatos, nombre, proto, "conversión o argumento de Formatter fuera del subconjunto", "Ljava/lang/String;")
+			}
+			return cadenaObjeto(result), true, nil
 		}
 	case "valueOf":
 		if len(vals) == 1 && es("Ljava/lang/String;") {
@@ -28230,4 +28281,176 @@ func (m *maquinaDalvik) scaleAnimatorCallD21(o *objetoDalvik, a *scaleAnimationD
 		}
 	}
 	return nil, false, nil
+}
+
+// formatoJavaD211 implements only locale-neutral %s, %d, widths, indexed arguments,
+// previous-argument reuse, %% and %n. Unsupported conversions are explicitly reported,
+// never passed to fmt.Sprintf (Go's syntax and boxed argument rules differ from Java).
+// Allocation is bounded before padding; valid-but-unsupported specs are not guest exceptions.
+func formatoJavaD211(pattern string, args []any, nullArray bool) (string, bool, error) {
+	const maxOutput = 1 << 20
+	var out strings.Builder
+	ordinary, previous := 0, -1
+	for i := 0; i < len(pattern); {
+		if pattern[i] != '%' {
+			j := strings.IndexByte(pattern[i:], '%')
+			if j < 0 {
+				j = len(pattern) - i
+			}
+			if j > maxOutput-out.Len() {
+				return "", false, nil
+			}
+			out.WriteString(pattern[i : i+j])
+			i += j
+			continue
+		}
+		start := i
+		i++
+		if i == len(pattern) {
+			return "", true, nuevaExcepcion("Ljava/util/UnknownFormatConversionException;", "%%")
+		}
+		if pattern[i] == '%' || pattern[i] == 'n' {
+			if out.Len() == maxOutput {
+				return "", false, nil
+			}
+			if pattern[i] == '%' {
+				out.WriteByte('%')
+			} else {
+				out.WriteByte('\n')
+			}
+			i++
+			continue
+		}
+		index := -1
+		j := i
+		for j < len(pattern) && pattern[j] >= '0' && pattern[j] <= '9' {
+			j++
+		}
+		if j > i && j < len(pattern) && pattern[j] == '$' {
+			n, e := strconv.Atoi(pattern[i:j])
+			if e != nil || n < 1 {
+				return "", false, nil
+			}
+			index = n - 1
+			i = j + 1
+		}
+		left, zero, reuse := false, false, false
+		for i < len(pattern) {
+			switch pattern[i] {
+			case '-':
+				if left {
+					return "", false, nil
+				}
+				left = true
+			case '0':
+				if zero {
+					return "", false, nil
+				}
+				zero = true
+			case '<':
+				if reuse {
+					return "", false, nil
+				}
+				reuse = true
+			default:
+				goto width
+			}
+			i++
+		}
+	width:
+		j = i
+		for i < len(pattern) && pattern[i] >= '0' && pattern[i] <= '9' {
+			i++
+		}
+		w := 0
+		if i > j {
+			n, e := strconv.Atoi(pattern[j:i])
+			if e != nil || n > maxOutput {
+				return "", false, nil
+			}
+			w = n
+		}
+		if i >= len(pattern) {
+			return "", false, nil
+		}
+		conv := pattern[i]
+		i++
+		if conv != 's' && conv != 'd' {
+			return "", false, nil
+		}
+		if (left && zero) || ((left || zero) && w == 0) || (zero && conv == 's') {
+			return "", false, nil
+		}
+		if reuse {
+			index = previous
+		} else if index < 0 {
+			index = ordinary
+			ordinary++
+		}
+		if index < 0 || (!nullArray && index >= len(args)) {
+			return "", true, nuevaExcepcion("Ljava/util/MissingFormatArgumentException;", "%s", pattern[start:i])
+		}
+		previous = index
+		var arg any
+		if !nullArray {
+			arg = args[index]
+		}
+		text := "null"
+		isNull := esNuloDalvikRef(arg)
+		if !isNull {
+			if v, ok := arg.(*objetoDalvik); ok {
+				cl := v.clase
+				if v.claseConcreta != "" {
+					cl = v.claseConcreta
+				}
+				switch cl {
+				case "Ljava/lang/Integer;", "Ljava/lang/Long;", "Ljava/lang/Byte;", "Ljava/lang/Short;":
+					n, e := aInt64(v.campos[cl+".value"])
+					if e != nil {
+						return "", false, nil
+					}
+					text = strconv.FormatInt(n, 10)
+				case "Ljava/lang/String;", "Ljava/lang/CharSequence;":
+					if conv == 'd' {
+						return "", true, nuevaExcepcion("Ljava/util/IllegalFormatConversionException;", "d != %s", cl)
+					}
+					text = v.texto
+				case "Ljava/lang/Boolean;":
+					if conv == 'd' {
+						return "", true, nuevaExcepcion("Ljava/util/IllegalFormatConversionException;", "d != %s", cl)
+					}
+					text = strconv.FormatBool(boolDe(v.campos[cl+".value"]))
+				default:
+					// Arbitrary toString, Formattable, BigInteger and localized numerics need their own runtime support.
+					return "", false, nil
+				}
+			} else if str, ok := arg.(string); ok {
+				if conv == 'd' {
+					return "", true, nuevaExcepcion("Ljava/util/IllegalFormatConversionException;", "d != java.lang.String")
+				}
+				text = str
+			} else {
+				return "", false, nil
+			}
+		}
+		pad := max(0, w-len(unidadesDeCadena(text)))
+		if len(text)+pad > maxOutput-out.Len() {
+			return "", false, nil
+		}
+		if left {
+			out.WriteString(text)
+			out.WriteString(strings.Repeat(" ", pad))
+		} else if zero && !isNull {
+			if strings.HasPrefix(text, "-") {
+				out.WriteByte('-')
+				text = text[1:]
+			}
+			out.WriteString(strings.Repeat("0", pad))
+			out.WriteString(text)
+		} else {
+			out.WriteString(strings.Repeat(" ", pad))
+			out.WriteString(text)
+		}
+	}
+	return out.String(), true, nil
 }

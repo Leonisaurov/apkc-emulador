@@ -1963,6 +1963,35 @@ func TestD21SolitaireDeck(t *testing.T) {
 		t.Fatalf("deck did not deal: moved=%d count=%d -> %d", moved, max, hist2[deck])
 	}
 	t.Logf("original Solitaire: %d card views moved out of deck, %d -> %d remaining, %d DEX steps", moved, max, hist2[deck], model.Ejecucion.Pasos)
+	// The original GameManager timer and score callbacks must publish actual values.
+	labels := map[string]string{}
+	for _, c := range model.Ejecucion.Capturas {
+		labels[c.ID] = c.Texto
+	}
+	for _, id := range []string{"id/mainTextViewTime", "id/mainTextViewScore"} {
+		if labels[id] == "" || strings.Contains(labels[id], "null") {
+			t.Fatalf("original label %s=%q", id, labels[id])
+		}
+		t.Logf("original label %s=%q", id, labels[id])
+	}
+	oldTime := labels["id/mainTextViewTime"]
+	if e = s.aplicaEvento(eventoUsuario{Tipo: ordenAvanzarTipo, Dato: "3000"}); e != nil {
+		t.Fatal(e)
+	}
+	s.actualizaRes()
+	model, e = s.modeloConResultado()
+	if e != nil {
+		t.Fatal(e)
+	}
+	for _, c := range model.Ejecucion.Capturas {
+		if c.ID == "id/mainTextViewTime" {
+			labels[c.ID] = c.Texto
+		}
+	}
+	if labels["id/mainTextViewTime"] == oldTime {
+		t.Fatalf("original timer did not advance: %q", oldTime)
+	}
+	t.Logf("original timer advanced: %q -> %q", oldTime, labels["id/mainTextViewTime"])
 	// Load an original flip animator resource and verify the parser respects its float keyframes.
 	a, e := s.m.loadScaleAnimatorD21(0x7f020001)
 	if e != nil {

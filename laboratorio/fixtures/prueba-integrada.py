@@ -100,6 +100,15 @@ with sync_playwright() as p:
         assert changed>1000,('No visible cards moved in the original tableau',changed)
         c.screenshot(path=str(out/'D21-after-deck.png'))
         print('PASS: original deck click changes tableau pixels',changed,status.inner_text(),flush=True)
+        def labels():
+            return page.evaluate("window.__textos.map(v=>v.text).filter(t=>t.startsWith('Time:')||t.startsWith('Score:'))")
+        initial=labels();print('Original labels',initial,flush=True)
+        assert any(t.startswith('Time:') for t in initial) and any(t.startswith('Score:') for t in initial),initial
+        page.wait_for_function("old=>window.__textos.some(v=>v.text.startsWith('Time:')&&!old.includes(v.text))",arg=initial,timeout=25000)
+        later=labels();print('Original labels after clock update',later,flush=True)
+        assert later!=initial and any(t.startswith('Time:') for t in later), (initial,later)
+        c.screenshot(path=str(out/'D211-clock-after.png'))
+        print('PASS: original timer updates in Chromium',flush=True)
 
     elif caso == 'fdroid':
         assert 'MainActivity' in status.inner_text(),status.inner_text()

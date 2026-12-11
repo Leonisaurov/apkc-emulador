@@ -12,6 +12,8 @@ let modelo = null, pintado = null, ocupado = false, sesion = 0, ultimo = null;
 let desplazamiento = 0, campo = null, gesto = null, epoca = 0;
 let pulso = null, avanceReloj = null, relojSuspendido = false;
 const cadenciaReloj = 50;
+let marcaReloj = null;
+const maxAvanceReloj = 1000; // catch-up acotado por respuesta; nunca al reactivar una pestaña oculta
 // Fuentes virtuales de esta sesión, no enumeración de hardware del equipo.
 const idsEntrada = {mouse:1,touch:2,pen:3,keyboard:4};
 let observadas = new Set(), pendientesEntrada = new Set();
@@ -80,17 +82,24 @@ async function ejecutar(argv, turno) {
 }
 // El reloj lo mueve la cola real del intérprete. No se deduce del texto de una app
 // ni se fabrica un reloj de Android. Se congela al ocultar el laboratorio.
-function detenerReloj() { if (pulso !== null) clearTimeout(pulso); pulso = null; }
+function detenerReloj() { if (pulso !== null) clearTimeout(pulso); pulso = null; marcaReloj = null; }
 function programarReloj() {
   if (pulso !== null || avanceReloj || ocupado || document.hidden || relojSuspendido ||
-      !host.activo() || modelo?.ejecucion?.relojPendiente !== true) return;
+      !host.activo() || modelo?.ejecucion?.relojPendiente !== true) {
+    if (!avanceReloj && pulso === null) marcaReloj = null;
+    return;
+  }
+  if (marcaReloj === null) marcaReloj = performance.now();
   pulso = setTimeout(() => {
     pulso = null;
-    if (ocupado || document.hidden || !host.activo() || modelo?.ejecucion?.relojPendiente !== true) return;
+    if (ocupado || document.hidden || !host.activo() || modelo?.ejecucion?.relojPendiente !== true) { marcaReloj = null; return; }
     const turno = epoca;
-    // Paso lógico fijo como en Studio: acotado incluso con una pestaña suspendida.
+    // Compensa el tiempo de la respuesta anterior sin saltos ilimitados.
+    const ahora = performance.now();
+    const ms = Math.max(1, Math.min(maxAvanceReloj, Math.floor(ahora - (marcaReloj ?? ahora))));
+    marcaReloj = ahora;
     avanceReloj = (async () => {
-      try { presentar(await ejecutar(['preview', '--sesion', String(sesion), '--avanzar', String(cadenciaReloj)], turno), true); }
+      try { presentar(await ejecutar(['preview', '--sesion', String(sesion), '--avanzar', String(ms)], turno), true); }
       catch (e) { if (turno === epoca) { relojSuspendido = true; status('Error: ' + e.message); } }
       finally { avanceReloj = null; programarReloj(); }
     })();
