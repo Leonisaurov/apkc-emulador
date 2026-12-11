@@ -51,3 +51,7 @@ apkc preview --input-device set:7:mouse --input-device set:7:mouse --pulsar id/s
 ```
 
 El fixture real de Java/D8 imprime identidad, inventario y contadores de callbacks. El primer comando CLI debe dejar ADD=1 CHANGE=1 REMOVE=1 y COUNT=0; el segundo ADD=1 CHANGE=0 REMOVE=0 y COUNT=0. Chromium prueba ratón, teclado y toque por el canal de la UI, sin inyectar modelos de pantalla. `--url` prueba el worker de módulos y OPFS en CI.
+
+### D13: conjuntos, charset y trazas administradas
+
+Fixture `fixtures/d13/build.sh /ruta/absoluta/d13.apk` (JDK 17, SDK 34). La actividad llama a código Java compilado a DEX: conjunto vacío inmutable, traza del hilo actual, traza de Throwable con copias defensivas y lectura UTF-8 con LF/CRLF/CR. `apkc preview d13.apk` debe emitir los cuatro PASS; `python3 fixtures/prueba-integrada.py /ruta/dist /ruta/d13.apk /ruta/capturas d13` verifica texto realmente pintado. El arnés por defecto usa worker clásico y raíz volátil; no certifica OPFS. El marco del hilo actual procede de la ejecución DEX, no hay pila de hilos nativos ni paridad completa de stack traces Java. UTF-8 inválido sigue siendo una aproximación y otros charsets no se certifican. Godot llega a `System.loadLibrary("godot_android")`, aún bloqueado por el límite de tamaño de biblioteca; no modificar ese contrato sin coordinación nativa.

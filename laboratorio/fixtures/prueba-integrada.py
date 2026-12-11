@@ -10,7 +10,7 @@ from playwright.sync_api import sync_playwright
 lab=Path(__file__).resolve().parents[1]
 parser=argparse.ArgumentParser(description=__doc__)
 parser.add_argument('dist',type=Path);parser.add_argument('apk',type=Path);parser.add_argument('out',type=Path)
-parser.add_argument('caso',nargs='?',choices=['contador','navegacion','semantica','cronometro','lienzo','explorador','input'],default='contador')
+parser.add_argument('caso',nargs='?',choices=['contador','navegacion','semantica','cronometro','lienzo','explorador','input','d13'],default='contador')
 parser.add_argument('--url',help='Origen local permitido; prueba producción sin sustituciones')
 args=parser.parse_args();dist,apk,out=map(Path.resolve,(args.dist,args.apk,args.out));out.mkdir(parents=True,exist_ok=True);caso=args.caso
 if args.url:
@@ -153,6 +153,9 @@ with sync_playwright() as p:
         click_text('RETIRAR LISTENER');assert txt('LAST=UNREGISTERED') and txt('COUNT=2'),page.evaluate('window.__textos');shot('D12-unregister')
         pos=page.evaluate('''()=>{let a=window.__textos.filter(v=>v.text==='CONSULTAR').at(-1),r=document.querySelector('canvas').getBoundingClientRect();return {x:r.left+a.x,y:r.top+a.y}}''');page.touchscreen.tap(pos['x'],pos['y']);idle();assert txt('LAST=UNREGISTERED') and txt('COUNT=3') and txt('APKC virtual touch') and txt('ADD=2 CHANGE=0 REMOVE=0'),page.evaluate('window.__textos');shot('D12-touch-after-unregister')
         print('PASS: fuentes observadas por ratón, teclado y toque de Chromium; unregister mantiene inventario sin callback',flush=True)
+    elif caso == 'd13':
+        assert all(txt(v) for v in ['SET=PASS','THREAD=PASS','THROWABLE=PASS','UTF8=PASS']),page.evaluate('window.__textos')
+        shot('D13-semantic');print('PASS: cuatro grupos semanticos D13 en DEX real',flush=True)
     elif caso == 'semantica':
         assert txt('Sin ejecutar');click_text('EJECUTAR CASOS');assert txt('Casos correctos: 11 / 11'),page.evaluate('window.__textos');shot('D3-02-onclick');print('PASS: 11 casos de excepciones en APK real',flush=True)
     else:

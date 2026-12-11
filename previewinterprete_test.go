@@ -3498,3 +3498,82 @@ func TestD12InputManagerListenerQueue(t *testing.T) {
 		t.Fatal("callback after unregister", err)
 	}
 }
+
+func TestD13DebugInfoPositions(t *testing.T) {
+	// line_start=10, no params, position at pc0,line10; advance pc2, advance line3, emit;
+	// special opcode 0x1e advances pc1 and line+1; end sequence.
+	d := &dexFile{raw: []byte{0, 10, 0, 14, 1, 2, 2, 3, 14, 30, 0}}
+	it := &codeItem{debugInfoOff: 1}
+	for _, c := range []struct {
+		pc   int
+		line int32
+	}{{0, 10}, {1, 10}, {2, 13}, {3, 14}, {4, 14}} {
+		if got := lineaTrazaDalvik(d, it, c.pc); got != c.line {
+			t.Fatalf("pc %d: got %d want %d", c.pc, got, c.line)
+		}
+	}
+	for _, off := range []uint32{0, 100, 9} {
+		if got := lineaTrazaDalvik(d, &codeItem{debugInfoOff: off}, 0); got != -1 {
+			t.Fatalf("invalid %d: %d", off, got)
+		}
+	}
+}
+
+func TestD13ManagedStackAndEmptySet(t *testing.T) {
+	m := maquinaDeStubs()
+	m.prog = &programaDalvik{clases: map[string]*claseDalvik{}}
+	m.marcosTraza = []marcoTrazaDalvik{{clase: "Lfoo/Outer;", metodo: "outer"}, {clase: "Lfoo/Inner;", metodo: "inner"}}
+	call := func(owner string, obj any, name, proto string, args ...any) any {
+		t.Helper()
+		v, ok, err := m.intentaStub([]string{owner}, name, proto, args, obj)
+		if !ok || err != nil {
+			t.Fatalf("%s %v %v", name, ok, err)
+		}
+		return v
+	}
+	const thread = "Ljava/lang/Thread;"
+	const throwable = "Ljava/lang/Throwable;"
+	const trace = "()[Ljava/lang/StackTraceElement;"
+	th := call(thread, nil, "currentThread", "()Ljava/lang/Thread;")
+	a := call(thread, th, "getStackTrace", trace).(*arregloDalvik)
+	if len(a.datos) != 3 || a.datos[1].(*objetoDalvik).campos["StackTraceElement.metodo"] != "inner" || a.datos[2].(*objetoDalvik).campos["StackTraceElement.clase"] != "foo.Outer" {
+		t.Fatal(a.datos)
+	}
+	if len(call(thread, objDe(thread), "getStackTrace", trace).(*arregloDalvik).datos) != 0 {
+		t.Fatal("other thread got current stack")
+	}
+	ex := objDe("Ljava/lang/IllegalStateException;")
+	m.guardaTrazaDalvik(ex)
+	m.marcosTraza = nil
+	snap := call(throwable, ex, "getStackTrace", trace).(*arregloDalvik)
+	if len(snap.datos) != 2 {
+		t.Fatal(snap)
+	}
+	snap.datos[0] = nil
+	if call(throwable, ex, "getStackTrace", trace).(*arregloDalvik).datos[0] == nil {
+		t.Fatal("mutable stack copy")
+	}
+	set := call("Ljava/util/Collections;", nil, "emptySet", "()Ljava/util/Set;")
+	if set != call("Ljava/util/Collections;", nil, "emptySet", "()Ljava/util/Set;") {
+		t.Fatal("identity")
+	}
+	if call("Ljava/util/Set;", set, "size", "()I") != int32(0) {
+		t.Fatal("not empty")
+	}
+	_, ok, err := m.intentaStub([]string{"Ljava/util/Set;"}, "add", "(Ljava/lang/Object;)Z", []any{cadenaObjeto("x")}, set)
+	if !ok || excepcionDe(err) == nil || excepcionDe(err).tipo != "Ljava/lang/UnsupportedOperationException;" {
+		t.Fatal(err)
+	}
+	if call("Ljava/util/Set;", set, "isEmpty", "()Z") != int32(1) {
+		t.Fatal("mutated")
+	}
+	f := dexField{owner: "Ljava/nio/charset/StandardCharsets;", name: "UTF_8", typeOf: "Ljava/nio/charset/Charset;"}
+	c, e := m.leeEstatico(f)
+	c2, e2 := m.leeEstatico(f)
+	if e != nil || e2 != nil || c == nil || c != c2 {
+		t.Fatal(c, e, e2)
+	}
+	if textoDe(call(f.typeOf, c, "name", "()Ljava/lang/String;")) != "UTF-8" {
+		t.Fatal("charset")
+	}
+}

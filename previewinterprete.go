@@ -894,12 +894,13 @@ func longitudArregloDalvik(arreglo *arregloDalvik) int {
 // donde salieron sus `insns`: un code_item no es autónomo, sus índices apuntan a los pools de SU dex,
 // así que tras un hot swap cada método se interpreta contra el suyo y no contra el de la sesión.
 type metodoDalvik struct {
-	nombre  string
-	proto   string
-	retorno string
-	acceso  uint32
-	item    *codeItem
-	dex     *dexFile
+	declarante string
+	nombre     string
+	proto      string
+	retorno    string
+	acceso     uint32
+	item       *codeItem
+	dex        *dexFile
 }
 
 type claseDalvik struct {
@@ -997,11 +998,12 @@ func cargaPrograma(dxs ...*dexFile) (*programaDalvik, error) {
 				}
 				ref := d.methods[m.methodIdx]
 				met := &metodoDalvik{
-					nombre:  ref.name,
-					proto:   descDeProto(ref.proto),
-					retorno: ref.proto.returnType,
-					acceso:  m.accessFlags,
-					dex:     d,
+					declarante: ref.owner,
+					nombre:     ref.name,
+					proto:      descDeProto(ref.proto),
+					retorno:    ref.proto.returnType,
+					acceso:     m.accessFlags,
+					dex:        d,
 				}
 				if m.codeOff != 0 {
 					item, err := d.readCodeItem(m.codeOff)
@@ -1250,7 +1252,111 @@ func (m *maquinaDalvik) composerSintetico() *objetoDalvik {
 }
 
 // maquinaDalvik es el estado de una ejecución.
+// marcoTrazaDalvik registra solo marcos realmente ejecutados por el intérprete.
+type marcoTrazaDalvik struct {
+	clase, metodo string
+	dex           *dexFile
+	item          *codeItem
+	pc            int
+}
+
+// lineaTrazaDalvik interpreta las posiciones del debug_info_item DEX, sin inferir líneas.
+func lineaTrazaDalvik(d *dexFile, it *codeItem, pc int) int32 {
+	if d == nil || it == nil || it.debugInfoOff == 0 || pc < 0 {
+		return -1
+	}
+	off := it.debugInfoOff
+	start, off, err := d.uleb(off)
+	if err != nil {
+		return -1
+	}
+	n, off, err := d.uleb(off)
+	if err != nil || uint64(n) > uint64(len(d.raw)) {
+		return -1
+	}
+	for i := uint32(0); i < n; i++ {
+		_, off, err = d.uleb(off)
+		if err != nil {
+			return -1
+		}
+	}
+	addr, line, found := uint64(0), int64(start), int32(-1)
+	for uint64(off) < uint64(len(d.raw)) {
+		op := d.raw[off]
+		off++
+		switch op {
+		case 0:
+			return found
+		case 1:
+			var delta uint32
+			delta, off, err = d.uleb(off)
+			addr += uint64(delta)
+		case 2:
+			var delta int32
+			delta, off, err = d.sleb(off)
+			line += int64(delta)
+		case 3, 4, 5, 6, 9:
+			count := 1
+			if op == 3 {
+				count = 3
+			}
+			if op == 4 {
+				count = 4
+			}
+			for i := 0; i < count; i++ {
+				_, off, err = d.uleb(off)
+				if err != nil {
+					return -1
+				}
+			}
+		case 7, 8:
+		default:
+			addr += uint64((op - 10) / 15)
+			line += int64(int((op-10)%15) - 4)
+			if addr > uint64(pc) {
+				return found
+			}
+			if line >= 0 && line <= 2147483647 {
+				found = int32(line)
+			}
+		}
+		if err != nil {
+			return -1
+		}
+		if addr > uint64(pc) {
+			return found
+		}
+	}
+	return -1
+}
+func elementoTrazaDalvik(clase, metodo string, linea int32) *objetoDalvik {
+	return &objetoDalvik{clase: "Ljava/lang/StackTraceElement;", campos: map[string]any{"StackTraceElement.clase": claseCorta(clase), "StackTraceElement.metodo": metodo, "StackTraceElement.linea": linea}}
+}
+func (m *maquinaDalvik) capturaTrazaDalvik(hilo bool) *arregloDalvik {
+	datos := make([]any, 0, len(m.marcosTraza)+1)
+	if hilo {
+		datos = append(datos, elementoTrazaDalvik("Ljava/lang/Thread;", "getStackTrace", -1))
+	}
+	for i := len(m.marcosTraza) - 1; i >= 0; i-- {
+		f := m.marcosTraza[i]
+		if !hilo && f.metodo == "<init>" && m.esThrowableDe(f.clase) {
+			continue
+		}
+		datos = append(datos, elementoTrazaDalvik(f.clase, f.metodo, lineaTrazaDalvik(f.dex, f.item, f.pc)))
+	}
+	return &arregloDalvik{tipo: "[Ljava/lang/StackTraceElement;", datos: datos}
+}
+func (m *maquinaDalvik) guardaTrazaDalvik(obj *objetoDalvik) {
+	if obj != nil && obj.campos["throwable.stackTrace"] == nil {
+		obj.campos["throwable.stackTrace"] = m.capturaTrazaDalvik(false)
+	}
+}
+
 type maquinaDalvik struct {
+	marcosTraza  []marcoTrazaDalvik
+	charsetUTF8  *objetoDalvik
+	emptySetJava *objetoDalvik
+
 	inputListeners   []*registroInputDalvik
 	recrearPendiente bool
 	prog             *programaDalvik
@@ -8195,6 +8301,13 @@ func (m *maquinaDalvik) ejecutaCuerpo(clase string, met *metodoDalvik, args []an
 		d = m.prog.dex
 	}
 	it := met.item
+	marco := len(m.marcosTraza)
+	declarante := met.declarante
+	if declarante == "" {
+		declarante = clase
+	}
+	m.marcosTraza = append(m.marcosTraza, marcoTrazaDalvik{clase: declarante, metodo: met.nombre, dex: d, item: it})
+	defer func() { m.marcosTraza = m.marcosTraza[:marco] }()
 	ins := it.insns
 	if m.profundidad >= profundidadMaximaDalvik {
 		return nil, fmt.Errorf("llamadas anidadas por encima de %d en %s.%s",
@@ -8298,6 +8411,7 @@ func (m *maquinaDalvik) ejecutaCuerpo(clase string, met *metodoDalvik, args []an
 			op := byte(u)
 			aa := int(u >> 8)
 			pcEnCurso, opEnCurso = pc, op
+			m.marcosTraza[marco].pc = pc
 			comp.pcActual = pc
 			segunda := func() (uint16, error) {
 				if pc+1 >= len(ins) {
@@ -8969,6 +9083,7 @@ func (m *maquinaDalvik) ejecutaCuerpo(clase string, met *metodoDalvik, args []an
 		if ex == nil {
 			return nil, err
 		}
+		m.guardaTrazaDalvik(ex.objeto)
 		unidad, errBusca := m.buscaHandler(d, it, ex, pc)
 		if errBusca != nil {
 			return nil, errBusca
@@ -9429,6 +9544,13 @@ func (m *maquinaDalvik) errorDeInicializador(err error) error {
 }
 
 func (m *maquinaDalvik) leeEstatico(f dexField) (any, error) {
+	if f.owner == "Ljava/nio/charset/StandardCharsets;" && f.name == "UTF_8" && f.typeOf == "Ljava/nio/charset/Charset;" {
+		if m.charsetUTF8 == nil {
+			m.charsetUTF8 = &objetoDalvik{clase: f.typeOf, campos: map[string]any{"charset.name": "UTF-8"}}
+		}
+		return m.charsetUTF8, nil
+	}
+
 	// Environment expone estos nombres de directorio del framework Android, no rutas del host.
 	if f.owner == "Landroid/os/Environment;" && f.typeOf == "Ljava/lang/String;" {
 		if valor, ok := map[string]string{"DIRECTORY_MUSIC": "Music", "DIRECTORY_PODCASTS": "Podcasts", "DIRECTORY_RINGTONES": "Ringtones", "DIRECTORY_ALARMS": "Alarms", "DIRECTORY_NOTIFICATIONS": "Notifications", "DIRECTORY_PICTURES": "Pictures", "DIRECTORY_MOVIES": "Movies", "DIRECTORY_DOWNLOADS": "Download", "DIRECTORY_DCIM": "DCIM", "DIRECTORY_DOCUMENTS": "Documents", "DIRECTORY_AUDIOBOOKS": "Audiobooks", "DIRECTORY_SCREENSHOTS": "Screenshots", "DIRECTORY_RECORDINGS": "Recordings", "MEDIA_MOUNTED": "mounted", "MEDIA_MOUNTED_READ_ONLY": "mounted_ro", "MEDIA_REMOVED": "removed", "MEDIA_UNKNOWN": "unknown", "MEDIA_UNMOUNTED": "unmounted", "MEDIA_CHECKING": "checking", "MEDIA_NOFS": "nofs", "MEDIA_SHARED": "shared", "MEDIA_BAD_REMOVAL": "bad_removal", "MEDIA_UNMOUNTABLE": "unmountable", "MEDIA_EJECTING": "ejecting"}[f.name]; ok {
@@ -14115,6 +14237,58 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 	}
 	// esConjunto reconoce el conjunto que devolvió `getBondedDevices`: no nulo aunque esté vacío.
 	esConjunto := func() bool { return obj != nil && obj.conjunto != nil }
+	if obj != nil && obj.campos["collections.emptySet"] == true {
+		switch nombre {
+		case "add":
+			if proto == "(Ljava/lang/Object;)Z" {
+				return nil, true, nuevaExcepcion("Ljava/lang/UnsupportedOperationException;", "")
+			}
+		case "addAll":
+			if proto == "(Ljava/util/Collection;)Z" && len(vals) == 1 {
+				if esNuloDalvikRef(vals[0]) {
+					return nil, true, nuevaExcepcion("Ljava/lang/NullPointerException;", "collection")
+				}
+				if elems, ok := elementosDeColeccionFramework(vals[0]); ok {
+					if len(elems) == 0 {
+						return int32(0), true, nil
+					}
+					return nil, true, nuevaExcepcion("Ljava/lang/UnsupportedOperationException;", "")
+				}
+			}
+		case "remove":
+			if proto == "(Ljava/lang/Object;)Z" && len(vals) == 1 {
+				return int32(0), true, nil
+			}
+		case "removeAll", "retainAll":
+			if proto == "(Ljava/util/Collection;)Z" && len(vals) == 1 {
+				if esNuloDalvikRef(vals[0]) {
+					return nil, true, nuevaExcepcion("Ljava/lang/NullPointerException;", "collection")
+				}
+				return int32(0), true, nil
+			}
+		case "clear":
+			if proto == "()V" {
+				return nil, true, nil
+			}
+		case "containsAll":
+			if proto == "(Ljava/util/Collection;)Z" && len(vals) == 1 {
+				if esNuloDalvikRef(vals[0]) {
+					return nil, true, nuevaExcepcion("Ljava/lang/NullPointerException;", "collection")
+				}
+				if elems, ok := elementosDeColeccionFramework(vals[0]); ok {
+					return boolAInt(len(elems) == 0), true, nil
+				}
+			}
+		case "hashCode":
+			if proto == "()I" {
+				return int32(0), true, nil
+			}
+		}
+	}
+	if obj != nil && obj.campos["charset.name"] == "UTF-8" && len(vals) == 0 && (nombre == "name" || nombre == "toString") && proto == "()Ljava/lang/String;" {
+		return cadenaObjeto("UTF-8"), true, nil
+	}
+
 	// esPropiedades reconoce un `java.util.Properties` del framework por su clase, no por el estado:
 	// así el conjunto de claves sigue siendo no nulo aunque el dex no haya llamado a `<init>`.
 	esPropiedades := func() bool {
@@ -16366,6 +16540,15 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			if !ok || stream == nil {
 				return nil, true, nuevaExcepcion("Ljava/lang/NullPointerException;", "in")
 			}
+			if proto == "(Ljava/io/InputStream;Ljava/nio/charset/Charset;)V" && len(vals) == 2 {
+				cs, ok := vals[1].(*objetoDalvik)
+				if !ok || cs == nil {
+					return nil, true, nuevaExcepcion("Ljava/lang/NullPointerException;", "charset")
+				}
+				if cs.campos["charset.name"] != "UTF-8" {
+					m.avisa("InputStreamReader: charset no modelado; lectura UTF-8 aproximada")
+				}
+			}
 			obj.campos["reader.input"] = stream
 			return nil, true, nil
 		}
@@ -16548,6 +16731,9 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 		if obj != nil && proto == "(Ljava/lang/String;)V" && es("Ljava/lang/StringBuilder;") {
 			obj.cadena = &strings.Builder{}
 			obj.cadena.WriteString(textoDe(vals[0]))
+		}
+		if esThrowableObj() && obj.campos["throwable.stackTrace"] == nil && len(m.marcosTraza) > 0 {
+			m.guardaTrazaDalvik(obj)
 		}
 		// un Throwable guarda el mensaje que recibe en su constructor: es lo que `getMessage()`
 		// devuelve en el catch y lo que enseña el aviso cuando nadie la captura
@@ -17887,6 +18073,13 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			if _, ok := vals[0].(*objetoDalvik); ok {
 				return vals[0], true, nil
 			}
+		}
+	case "emptySet":
+		if receptor == nil && len(vals) == 0 && es("Ljava/util/Collections;") && proto == "()Ljava/util/Set;" {
+			if m.emptySetJava == nil {
+				m.emptySetJava = &objetoDalvik{clase: "Ljava/util/Set;", campos: map[string]any{"collections.emptySet": true}, conjunto: []any{}}
+			}
+			return m.emptySetJava, true, nil
 		}
 	case "singleton":
 		if len(vals) == 1 && es("Ljava/util/Collections;") {
@@ -19479,42 +19672,37 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			return nil, true, nil
 		}
 	case "getStackTrace":
-		// Caso único tras integrar lifecycle y colecciones: `Thread.getStackTrace()` y
-		// `Throwable.getStackTrace()` entregan un arreglo de StackTraceElement. Kotlin lee la
-		// primera casilla para formar el mensaje de un parámetro nulo, así que nunca se devuelve
-		// el arreglo vacío (el frente de lifecycle sembró esa casilla con `campos` vacíos). Si el
-		// objeto ya trae una traza sembrada se respeta; si es una excepción, además se siembran
-		// clase, método y línea para que los getters no entreguen un nombre vacío. La pila real no
-		// existe en la vista previa y el aviso lo dice expresamente.
 		if len(vals) == 0 && obj != nil {
-			esHilo := es("Ljava/lang/Thread;")
-			// el cortocircuito evita volver a preguntar por la jerarquía de excepciones cuando el
-			// receptor es el hilo sintético: esa jerarquía necesita el dex cargado y en la prueba
-			// de hilos no hay ninguno (medido: panic en tipoAcepta al llamar getStackTrace).
-			esExcepcion := esHilo || esThrowableObj()
-			if esHilo || esExcepcion {
-				if sembrada, ok := obj.campos["throwable.stackTrace"].(*arregloDalvik); ok && sembrada != nil {
-					return sembrada, true, nil
+			if es("Ljava/lang/Thread;") {
+				if obj != m.hiloPrincipalSintetico() {
+					return &arregloDalvik{tipo: "[Ljava/lang/StackTraceElement;", datos: []any{}}, true, nil
 				}
-				elemento := &objetoDalvik{clase: "Ljava/lang/StackTraceElement;", campos: map[string]any{}}
-				if esExcepcion {
-					elemento.campos["StackTraceElement.clase"] = claseCorta(obj.clase)
-					elemento.campos["StackTraceElement.metodo"] = "<init>"
-					elemento.campos["StackTraceElement.linea"] = int32(-1)
+				return m.capturaTrazaDalvik(true), true, nil
+			}
+			if esThrowableObj() {
+				if tr, ok := obj.campos["throwable.stackTrace"].(*arregloDalvik); ok && tr != nil {
+					return &arregloDalvik{tipo: tr.tipo, datos: append([]any{}, tr.datos...)}, true, nil
 				}
-				m.avisaAproximacionApi(candidatos, nombre, proto, "pila-sintetica",
-					"getStackTrace: la vista previa no tiene pila real; se devuelve una casilla sintética (aproximación)")
-				return &arregloDalvik{tipo: "[Ljava/lang/StackTraceElement;", datos: []any{elemento}}, true, nil
+				return &arregloDalvik{tipo: "[Ljava/lang/StackTraceElement;", datos: []any{}}, true, nil
 			}
 		}
+	case "fillInStackTrace":
+		if len(vals) == 0 && esThrowableObj() {
+			obj.campos["throwable.stackTrace"] = m.capturaTrazaDalvik(false)
+			return obj, true, nil
+		}
 	case "setStackTrace":
-		// `Throwable.setStackTrace` guarda en el objeto la traza que la app le pone. Es el mismo
-		// campo que lee `getStackTrace`, así que lo sembrado por el frente de lifecycle se conserva
-		// y la app puede encadenar ambos métodos sin un aviso sin valor.
 		if len(vals) == 1 && esThrowableObj() {
-			if arr, ok := vals[0].(*arregloDalvik); ok && arr != nil {
-				obj.campos["throwable.stackTrace"] = arr
+			arr, ok := vals[0].(*arregloDalvik)
+			if !ok || arr == nil {
+				return nil, true, nuevaExcepcion("Ljava/lang/NullPointerException;", "stackTrace")
 			}
+			for _, v := range arr.datos {
+				if esNuloDalvikRef(v) {
+					return nil, true, nuevaExcepcion("Ljava/lang/NullPointerException;", "stackTrace element")
+				}
+			}
+			obj.campos["throwable.stackTrace"] = &arregloDalvik{tipo: arr.tipo, datos: append([]any{}, arr.datos...)}
 			return nil, true, nil
 		}
 	case "addSuppressed":
@@ -21355,14 +21543,17 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 				return nil, true, nil
 			}
 			fin := int(offset)
-			for fin < len(contenido) && contenido[fin] != '\n' {
+			for fin < len(contenido) && contenido[fin] != '\n' && contenido[fin] != '\r' {
 				fin++
 			}
 			siguiente := fin
 			if siguiente < len(contenido) {
 				siguiente++
+				if contenido[fin] == '\r' && siguiente < len(contenido) && contenido[siguiente] == '\n' {
+					siguiente++
+				}
 			}
-			linea := strings.TrimSuffix(string(contenido[offset:fin]), "\r")
+			linea := strings.ToValidUTF8(string(contenido[offset:fin]), "\uFFFD")
 			stream.campos["stream.offset"] = int32(siguiente)
 			return cadenaObjeto(linea), true, nil
 		}

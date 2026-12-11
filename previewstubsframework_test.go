@@ -2607,9 +2607,7 @@ func TestCadenasIntegerValueOfYIntValue(t *testing.T) {
 	}
 }
 
-// TestStackTraceGetStackTraceYGetters: respeta la traza ya sembrada; sin ella, entrega una casilla
-// no nula con clase, método y línea para que `getClassName` no devuelva un nombre vacío que reviente
-// el `HashMap.get` o el `equals` siguientes (medido en Libre Memory Game).
+// TestStackTraceGetStackTraceYGetters: conserva elementos de la traza, copia el arreglo y no inventa marcos.
 func TestStackTraceGetStackTraceYGetters(t *testing.T) {
 	m := maquinaDeStubs()
 	m.prog = &programaDalvik{clases: map[string]*claseDalvik{}}
@@ -2630,7 +2628,7 @@ func TestStackTraceGetStackTraceYGetters(t *testing.T) {
 		t.Fatalf("getStackTrace con traza sembrada: v=%v ok=%v err=%v", v, ok, err)
 	}
 	arreglo, esArreglo := v.(*arregloDalvik)
-	if !esArreglo || arreglo != sembrada {
+	if !esArreglo || arreglo == sembrada || len(arreglo.datos) != 1 || arreglo.datos[0] != elemento {
 		t.Fatalf("getStackTrace devolvió %T y se esperaba la traza sembrada", v)
 	}
 
@@ -2656,7 +2654,7 @@ func TestStackTraceGetStackTraceYGetters(t *testing.T) {
 		}
 	}
 
-	// sin traza sembrada: una casilla sintética, con aviso explícito de aproximación
+	// sin traza capturada ni sembrada: arreglo vacío
 	otra := objDe("Ljava/lang/RuntimeException;")
 	m.actividad = objDe("Lcom/ejemplo/GameActivity;")
 	m.metodoActual = "com.ejemplo.GameActivity.onCreate()V"
@@ -2665,25 +2663,10 @@ func TestStackTraceGetStackTraceYGetters(t *testing.T) {
 		t.Fatalf("getStackTrace sin traza: v=%v ok=%v err=%v", v, ok, err)
 	}
 	sintetica, esArreglo := v.(*arregloDalvik)
-	if !esArreglo || sintetica == nil || sintetica.tipo != protoReturn(proto) || len(sintetica.datos) != 1 {
-		t.Fatalf("la traza sintética no es un arreglo de una casilla: %T %v", v, v)
+	if !esArreglo || sintetica == nil || sintetica.tipo != protoReturn(proto) || len(sintetica.datos) != 0 {
+		t.Fatalf("sin marco real no debe inventarse una traza: %v", v)
 	}
-	if !strings.Contains(strings.Join(m.avisos, "\n"), "aproximación") {
-		t.Errorf("la traza sintética no registró que es una aproximación: %v", m.avisos)
-	}
-	if len(m.diagnosticos) != 1 ||
-		m.diagnosticos[0].Categoria != "api-aproximada" ||
-		m.diagnosticos[0].Codigo != "pila-sintetica" ||
-		m.diagnosticos[0].Origen != "java.lang.Throwable.getStackTrace"+proto ||
-		m.diagnosticos[0].Actividad != "com.ejemplo.GameActivity" ||
-		m.diagnosticos[0].Metodo != m.metodoActual ||
-		m.diagnosticos[0].Mensaje != m.avisos[len(m.avisos)-1] {
-		t.Errorf("la traza sintética no publicó un diagnóstico API con caller: avisos=%v diagnósticos=%+v",
-			m.avisos, m.diagnosticos)
-	}
-	if _, ok := sintetica.datos[0].(*objetoDalvik); !ok {
-		t.Errorf("la casilla sintética es %T y se esperaba un StackTraceElement", sintetica.datos[0])
-	}
+
 }
 
 // protoReturn es el descriptor del arreglo que devuelve getStackTrace, sin depender de un dex.
@@ -3985,7 +3968,7 @@ func TestStringCompareToComparaUnidadesUTF16(t *testing.T) {
 }
 
 // TestStackTraceSetStackTraceGuardaLaTraza comprueba el camino de ida y vuelta: lo que la app pone
-// con setStackTrace es exactamente lo que devuelve getStackTrace, sin una casilla inventada.
+// con setStackTrace se conserva en copias defensivas, sin casillas inventadas.
 func TestStackTraceSetStackTraceGuardaLaTraza(t *testing.T) {
 	m := maquinaDeStubs()
 	m.prog = &programaDalvik{clases: map[string]*claseDalvik{}}
@@ -4001,7 +3984,7 @@ func TestStackTraceSetStackTraceGuardaLaTraza(t *testing.T) {
 	if err != nil || !ok || v != nil {
 		t.Fatalf("setStackTrace: v=%v ok=%v err=%v", v, ok, err)
 	}
-	if guardada, ok := ex.campos["throwable.stackTrace"].(*arregloDalvik); !ok || guardada != traza {
+	if guardada, ok := ex.campos["throwable.stackTrace"].(*arregloDalvik); !ok || guardada == traza || len(guardada.datos) != 1 || guardada.datos[0] != elemento {
 		t.Fatalf("la traza guardada es %T y se esperaba la misma instancia", ex.campos["throwable.stackTrace"])
 	}
 	v, ok, err = m.intentaStub(candidatos, "getStackTrace",
@@ -4009,8 +3992,8 @@ func TestStackTraceSetStackTraceGuardaLaTraza(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("getStackTrace: v=%v ok=%v err=%v", v, ok, err)
 	}
-	if v != traza {
-		t.Errorf("getStackTrace devolvió %T y se esperaba la traza guardada", v)
+	if a, ok := v.(*arregloDalvik); !ok || a == traza || len(a.datos) != 1 || a.datos[0] != elemento {
+		t.Errorf("getStackTrace no copió la traza guardada: %v", v)
 	}
 	if avisos := strings.Join(m.avisos, "\n"); avisos != "" {
 		t.Errorf("el camino set/get registró avisos: %s", avisos)

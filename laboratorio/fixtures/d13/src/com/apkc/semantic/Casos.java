@@ -1,0 +1,49 @@
+package com.apkc.semantic;
+import java.io.*;
+import java.nio.charset.StandardCharsets;
+import java.util.*;
+public class Casos {
+    private static boolean frames() {
+        StackTraceElement[] a=Thread.currentThread().getStackTrace();
+        boolean inner=false;
+        for (int i=0;i<a.length;i++) {
+            if (a[i].getClassName().equals("com.apkc.semantic.Casos") && a[i].getMethodName().equals("frames") && a[i].getLineNumber()>0) inner=true;
+            if(inner && a[i].getClassName().equals("com.apkc.semantic.Casos") && a[i].getMethodName().equals("run")) return true;
+        }
+        return false;
+    }
+    private static RuntimeException created() {return new IllegalStateException("original");}
+    private static void rethrow(RuntimeException e) {throw e;}
+    private static boolean exceptionFrames() {
+        RuntimeException ex=created();
+        try {rethrow(ex);} catch(RuntimeException e) {
+            StackTraceElement[] a=e.getStackTrace();
+            if(a.length<2 || !a[0].getMethodName().equals("created") || !a[1].getMethodName().equals("exceptionFrames") || a[0].getLineNumber()<=0 || !e.getMessage().equals("original")) return false;
+            a[0]=null;
+            if(e.getStackTrace()[0]==null) return false;
+            StackTraceElement[] empty=new StackTraceElement[0];
+            e.setStackTrace(empty);
+            return e.getStackTrace().length==0;
+        }
+        return false;
+    }
+    private static boolean reader() throws IOException {
+        byte[] bytes={(byte)0xC3,(byte)0xB1,13,10,65,13,66,10};
+        BufferedReader r=new BufferedReader(new InputStreamReader(new ByteArrayInputStream(bytes),StandardCharsets.UTF_8));
+        return "ñ".equals(r.readLine()) && "A".equals(r.readLine()) && "B".equals(r.readLine()) && r.readLine()==null && "UTF-8".equals(StandardCharsets.UTF_8.name());
+    }
+    private static boolean set() {
+        Set<String> s=Collections.emptySet();
+        if(!s.isEmpty() || s.size()!=0 || s.iterator().hasNext() || s.contains("x")) return false;
+        try{s.add("x");return false;}catch(UnsupportedOperationException expected){}
+        return s.isEmpty();
+    }
+    public static String run() {
+        String a=set()?"SET=PASS":"SET=FAIL";
+        String b=frames()?"THREAD=PASS":"THREAD=FAIL";
+        String c=exceptionFrames()?"THROWABLE=PASS":"THROWABLE=FAIL";
+        String d;try{d=reader()?"UTF8=PASS":"UTF8=FAIL";}catch(IOException e){d="UTF8=FAIL";}
+        return a+"\n"+b+"\n"+c+"\n"+d;
+    }
+    public static void main(String[] args){System.out.println(run());}
+}
