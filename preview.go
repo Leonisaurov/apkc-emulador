@@ -6418,6 +6418,22 @@ func (m *maquinaDalvik) InvokeJNIClassLoaderMethod(owner, name, signature string
 		if !ok {
 			return nil, true, fmt.Errorf("invalid JNI class name")
 		}
+		// ART DexFile accepts slash-separated internal names as well as dotted
+		// names. Scope this compatibility to the native bridge; do not change
+		// the public Java reflection path or bypass the DEX class existence check.
+		nameText := textoDe(argument)
+		if strings.Contains(nameText, "/") && !strings.ContainsAny(nameText, ".;[]()\\") {
+			valid := true
+			for _, part := range strings.Split(nameText, "/") {
+				if part == "" {
+					valid = false
+					break
+				}
+			}
+			if valid {
+				argument = &objetoDalvik{clase: "Ljava/lang/String;", claseConcreta: "Ljava/lang/String;", texto: strings.ReplaceAll(nameText, "/", "."), campos: map[string]any{}}
+			}
+		}
 		args = []any{argument}
 	default:
 		return nil, false, nil
