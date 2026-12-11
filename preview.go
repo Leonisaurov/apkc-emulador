@@ -6392,3 +6392,57 @@ func esConfiguracionBase(config []byte) bool {
 	}
 	return true
 }
+
+// InvokeJNIClassLoaderMethod bridges the two class-loader callbacks used by native
+// engines to the existing DEX reflection implementation. It never loads host code.
+func (m *maquinaDalvik) InvokeJNIClassLoaderMethod(owner, name, signature string, receiver any, args []any) (any, bool, error) {
+	owner = nombreClaseJNI(owner)
+	var object *objetoDalvik
+	switch {
+	case owner == "java/lang/Class" && name == "getClassLoader" && signature == "()Ljava/lang/ClassLoader;":
+		class, ok := receiver.(nativearm64.GuestClass)
+		if !ok || class.Name == "" || len(args) != 0 {
+			return nil, true, fmt.Errorf("invalid JNI Class receiver")
+		}
+		desc := class.Name
+		if !strings.HasPrefix(desc, "[") && len(desc) != 1 {
+			desc = "L" + desc + ";"
+		}
+		object = &objetoDalvik{clase: "Ljava/lang/Class;", campos: map[string]any{"Ljava/lang/Class;.$tipo": desc}}
+	case owner == "java/lang/ClassLoader" && name == "loadClass" && signature == "(Ljava/lang/String;)Ljava/lang/Class;":
+		object, _ = receiver.(*objetoDalvik)
+		if object == nil || object.clase != "Ljava/lang/ClassLoader;" || len(args) != 1 {
+			return nil, true, fmt.Errorf("invalid JNI ClassLoader receiver or arguments")
+		}
+		argument, ok := objetoDalvikDesdeStringJNI(args[0])
+		if !ok {
+			return nil, true, fmt.Errorf("invalid JNI class name")
+		}
+		args = []any{argument}
+	default:
+		return nil, false, nil
+	}
+	result, handled, err := m.intentaStub([]string{"L" + owner + ";"}, name, signature, args, object)
+	if !handled {
+		return nil, true, fmt.Errorf("JNI class-loader callback %s.%s%s unavailable in DEX host", owner, name, signature)
+	}
+	if exception := excepcionDe(err); exception != nil {
+		message := ""
+		if exception.objeto != nil {
+			message = exception.objeto.mensajeExcepcion
+		}
+		m.prog.nativeGuest.SetPendingExceptionObject(nombreClaseJNI(exception.tipo), message, exception.objeto)
+		return nil, true, nil
+	}
+	if err != nil {
+		return nil, true, err
+	}
+	if name == "loadClass" {
+		desc := claseDeLiteral(result)
+		if desc == "" {
+			return nil, true, fmt.Errorf("ClassLoader returned no class identity")
+		}
+		return nativearm64.GuestClass{Name: nombreClaseJNI(desc)}, true, nil
+	}
+	return result, true, nil
+}
