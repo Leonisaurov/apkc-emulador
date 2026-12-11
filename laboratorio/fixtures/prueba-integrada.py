@@ -95,7 +95,14 @@ with sync_playwright() as p:
         assert all(txt(t) for t in ['Download','Documents','Music','Android','test_files']),page.evaluate('window.__textos')
         def cabecera(x):
             r=c.bounding_box();page.evaluate('window.__textos=[]');page.mouse.click(r['x']+r['width']*x,r['y']+r['height']*.14);idle()
-        def menu(): click_text("|||")
+        def menu():
+            abierto=txt('New folder')
+            click_text('|||')
+            try:
+                page.wait_for_function("abierto=>window.__textos.some(v=>v.text==='New folder')!==abierto",arg=abierto,timeout=8000)
+            except Exception:
+                shot('D6-fallo-menu');print('FALLO MENU',status.inner_text(),page.evaluate('window.__textos'),page.locator('#registro').text_content(),flush=True);raise
+            idle()
         def orden_filas():
             return page.evaluate("""()=>window.__textos.filter(v=>['Download','Documents','Music','Android','test_files'].includes(v.text)).sort((a,b)=>a.y-b.y).map(v=>v.text)""")
         assert orden_filas()==['Android','Documents','Download','Music','test_files'],orden_filas()

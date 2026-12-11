@@ -171,7 +171,7 @@ function elegir(e) {
   }
   if (y >= pintado.alto - (pintado.decor?.abajo || 0)) return;
   y -= pintado.decor?.arriba || 0;
-  let r = editableEnPunto(pintado.modelo, pintado.ancho, pintado.alto, x, y, desplazamiento);
+  let r = editableEnPunto(pintado.modelo, pintado.ancho, pintado.alto, x, y, desplazamiento, 0, pintado.rects);
   if (r) {
     campo = r.idRef;
     const n = nodosAplanados(pintado.modelo).map(v => v.nodo).find(n => n?.idRef === campo);
@@ -184,7 +184,7 @@ function elegir(e) {
     form.hidden = false; $('texto').focus(); return;
   }
   cerrarCampo();
-  r = oyenteEnPunto(pintado.modelo, pintado.ancho, pintado.alto, x, y, desplazamiento);
+  r = oyenteEnPunto(pintado.modelo, pintado.ancho, pintado.alto, x, y, desplazamiento, 0, pintado.rects);
   if (r) orden('--pulsar', r.idRef);
 }
 $('entrada').addEventListener('submit', e => {

@@ -2792,7 +2792,7 @@ export function pintarModelo(canvas, modelo, medir) {
   // el clientWidth del momento, que puede haber cambiado entre pintar y pulsar
   canvas.__espacio = { ancho, alto, desplazamiento: corre, desplazamientoX: correX };
   return { ancho, alto, nodos: rects.length, escala: marcoRect.escala, valida: true, modelo, resumen,
-    desplazamiento: corre, cabecera, decor, operaciones: operacionesPintadas, texto: metricasTexto, densidad: dpr,
+    desplazamiento: corre, cabecera, decor, rects, operaciones: operacionesPintadas, texto: metricasTexto, densidad: dpr,
     dialogo: capaDialogo ? { titulo: capaDialogo.titulo || "", ...botonesDialogo } : null,
     lista: listaPintada ? { filas: listaPintada.filas.length, fondo: LISTA_FONDO,
       texto: LISTA_TINTA, divisor: divisorDe(LISTA_FONDO) } : null,

@@ -4,10 +4,10 @@ const esItemDeMenu = (id) => String(id || "").startsWith("id/menu_");
 const esUnidad = (r) => /^id\/drive_list:\d+$/.test(String(r?.idRef || ""));
 const esFilaSintetica = (idRef) => /^(?:id\/[^:]+|0x[0-9a-f]+):\d+$/i.test(String(idRef || ""));
 const TIPOS_CON_TECLADO = new Set(["EditText", "AutoCompleteTextView", "MultiAutoCompleteTextView", "TextInputEditText"]);
-export function oyenteEnPunto(modelo, ancho, alto, x, y, desplazamiento = 0, desplazamientoX = 0) {
+export function oyenteEnPunto(modelo, ancho, alto, x, y, desplazamiento = 0, desplazamientoX = 0, rectsPintados = null) {
   if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
   let elegido = null;
-  for (const r of rectsEscalados(modelo, ancho, alto, null, desplazamiento, desplazamientoX)) {
+  for (const r of (rectsPintados || rectsEscalados(modelo, ancho, alto, null, desplazamiento, desplazamientoX))) {
     if (!r.oyente || !r.idRef) continue;
     if (x < r.x || y < r.y || x > r.x + r.ancho || y > r.y + r.alto) continue;
     const ganaAlMenu = esItemDeMenu(r.id) && elegido && esFilaSintetica(elegido.idRef);
@@ -41,10 +41,10 @@ export function textoEditableDe(rect, nodo) {
 // La vista editable bajo un punto, en las mismas coordenadas lógicas que el pintor. Se elige la más
 // profunda, como en `oyenteEnPunto`, para que un EditText dentro de un contenedor con listener se
 // quede con el toque en vez de disparar el clic del padre.
-export function editableEnPunto(modelo, ancho, alto, x, y, desplazamiento = 0, desplazamientoX = 0) {
+export function editableEnPunto(modelo, ancho, alto, x, y, desplazamiento = 0, desplazamientoX = 0, rectsPintados = null) {
   if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
   let elegido = null;
-  for (const r of rectsEscalados(modelo, ancho, alto, null, desplazamiento, desplazamientoX)) {
+  for (const r of (rectsPintados || rectsEscalados(modelo, ancho, alto, null, desplazamiento, desplazamientoX))) {
     if (!r.idRef || !esEditableTexto(r.tipo)) continue;
     if (x < r.x || y < r.y || x > r.x + r.ancho || y > r.y + r.alto) continue;
     if (!elegido || r.profundidad >= elegido.profundidad) elegido = r;
