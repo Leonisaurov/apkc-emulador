@@ -8499,3 +8499,44 @@ func TestD5NormalizacionROMConPermisos(t *testing.T) {
 		t.Fatal("ruta fuera de ROM")
 	}
 }
+
+// El AssetManager solo lee entradas assets/ del ZIP invitado, nunca rutas del host.
+func TestD6AssetManagerLeeBytesOriginales(t *testing.T) {
+	var b bytes.Buffer
+	z := zip.NewWriter(&b)
+	f, e := z.Create("assets/proyecto.bin")
+	if e != nil {
+		t.Fatal(e)
+	}
+	if _, e = f.Write([]byte{0, 255, 42}); e != nil {
+		t.Fatal(e)
+	}
+	if e = z.Close(); e != nil {
+		t.Fatal(e)
+	}
+	m := maquinaDeStubs()
+	m.apk, e = zip.NewReader(bytes.NewReader(b.Bytes()), int64(b.Len()))
+	if e != nil {
+		t.Fatal(e)
+	}
+	c := &objetoDalvik{clase: "Landroid/content/Context;", campos: map[string]any{}}
+	a, ok, e := m.intentaStub([]string{c.clase}, "getAssets", "()Landroid/content/res/AssetManager;", nil, c)
+	if !ok || e != nil {
+		t.Fatalf("manager %v %v", ok, e)
+	}
+	for _, n := range []string{"proyecto.bin", "../classes.dex", "missing"} {
+		v, ok, e := m.intentaStub([]string{"Landroid/content/res/AssetManager;"}, "open", "(Ljava/lang/String;)Ljava/io/InputStream;", []any{cadenaObjeto(n)}, a)
+		if n != "proyecto.bin" {
+			if !ok || e == nil {
+				t.Fatalf("aceptó %s", n)
+			}
+			continue
+		}
+		if !ok || e != nil {
+			t.Fatalf("open %v %v", ok, e)
+		}
+		if got := bytesDeStreamVirtual(v.(*objetoDalvik)); !bytes.Equal(got, []byte{0, 255, 42}) {
+			t.Fatalf("bytes: %v", got)
+		}
+	}
+}

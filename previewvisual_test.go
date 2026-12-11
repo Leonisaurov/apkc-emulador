@@ -588,7 +588,7 @@ func TestFidelidadIconosGestor(t *testing.T) {
 	guion := []eventoUsuario{
 		{Tipo: ordenPulsarTipo, Dato: "id/menu_quick_switch"},
 		{Tipo: ordenPulsarTipo, Dato: "id/drive_list:0"},
-		{Tipo: ordenPulsarTipo, Dato: "id/list:0"},
+		{Tipo: ordenPulsarTipo, Dato: "id/list:3"},
 	}
 	m, err := modeloVistaDeAPKConOpciones(apk, opcionesPreview{
 		permisos: []string{"android.permission.READ_EXTERNAL_STORAGE", "android.permission.WRITE_EXTERNAL_STORAGE"}, guion: guion})
@@ -614,7 +614,14 @@ func TestFidelidadIconosGestor(t *testing.T) {
 			return
 		}
 		if n.ID == "id/list" {
-			filas = n.Hijos
+			for _, h := range n.Hijos {
+				if h.Oyente {
+					filas = append(filas, h)
+				}
+				if strings.HasPrefix(h.Texto, "Available size:") && (h.Imagen != nil || h.Recurso != "" || h.Tipo != "TextView") {
+					t.Fatal("pie informativo convertido en icono")
+				}
+			}
 		}
 		for _, h := range n.Hijos {
 			recorre(h)

@@ -2783,7 +2783,20 @@ func expandeListas(raiz *nodoVista, ejecucion *resultadoEjecucion, tabla *tablaR
 				// el drawable lo puso la app con `setImageResource` dentro de esta fila: se busca
 				// por identidad, como en las filas del adaptador, para no deducirlo del texto.
 				fila.RecursoID = drawableDeVista(ejecucion.maquina, hijo)
-				filaNodo := nodoDeFila(fila, tabla, zr)
+				var filaNodo *nodoVista
+				// En una vista real creada por código solo se muestra un drawable que la APK
+				// asignó. No inferir iconos por la extensión de un TextView informativo.
+				if fila.RecursoID == 0 {
+					tipo := strings.TrimPrefix(fila.Tipo, "android.widget.")
+					filaNodo = &nodoVista{Tipo: tipo, Texto: fila.Texto, Visible: true,
+						declAncho: medidaMatch, declAlto: medidaWrap, layoutGravity: -1}
+				} else {
+					filaNodo = nodoDeFila(fila, tabla, zr)
+				}
+				if tam, ok := hijo.campos["vista.tamTextoDp"].(float64); ok && tam > 0 {
+					filaNodo.TamTexto = strconv.FormatFloat(tam, 'f', -1, 64) + "dp"
+					filaNodo.tamTextoDp = int(math.Round(tam))
+				}
 				// La fila compacta usa los límites de ImageView fijados por el código del APK.
 				// Solo se aplica cuando el mismo objeto que aportó el drawable declara tamaño fijo.
 				if w, h := medidaDrawableDeFila(ejecucion.maquina, hijo, fila.RecursoID); w > 0 && h > 0 {
@@ -2885,8 +2898,8 @@ func capturaTieneNodo(c capturaTexto, porID map[string]*nodoVista) bool {
 
 // visibilidadMedidaDeVista lee lo que la ejecución dejó sobre una vista añadida a un contenedor.
 // `vista.visibilidad` lo escribe `setVisibility` (previewinterprete.go, `case "setVisibility"`);
-// `vista.retirada` lo pone removeAllViews/removeView, y `vistasRetiradas` conserva el id sintético
-// entre refreshes. Sin ninguna de las tres marcas la vista sigue visible, que es el estado del
+// `vista.retirada` lo pone removeAllViews/removeView sobre la instancia, no el ID.
+// Sin ninguna de las marcas la vista sigue visible, que es el estado del
 // framework y el del layout. No se mira el texto: filtrar cadenas borraría también ficheros
 // legítimos que se llamen igual que un rótulo transitorio.
 func visibilidadMedidaDeVista(v *objetoDalvik, m *maquinaDalvik) bool {
@@ -2894,9 +2907,6 @@ func visibilidadMedidaDeVista(v *objetoDalvik, m *maquinaDalvik) bool {
 		return false
 	}
 	if retirada, ok := v.campos["vista.retirada"].(bool); ok && retirada {
-		return false
-	}
-	if m != nil && v.id >= 0x7ffffffe && m.vistasRetiradas[v.id] {
 		return false
 	}
 	if bits, ok := bitsDeVisibilidad(v.campos["vista.visibilidad"]); ok {
@@ -5568,7 +5578,12 @@ func contenidoHoja(n *nodoVista) (int, int) {
 	if relleno == 0 {
 		relleno = dpRellenoTexto
 	}
-	ancho := len([]rune(visible))*porCaracter + relleno
+	lineas := strings.Split(strings.TrimRight(visible, "\n"), "\n")
+	ancho := 0
+	for _, linea := range lineas {
+		ancho = max(ancho, len([]rune(linea))*porCaracter+relleno)
+	}
+	alto *= len(lineas)
 	if ancho < 2*dpRellenoTexto {
 		ancho = 2 * dpRellenoTexto
 	}

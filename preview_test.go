@@ -1515,12 +1515,12 @@ func TestVisibilidadMedidaDeVistaFalsaLosTransitorios(t *testing.T) {
 	m := nuevaMaquina(&programaDalvik{}, nil)
 	transitoria := &objetoDalvik{clase: "Landroid/widget/TextView;", id: 0x7ffffffe,
 		campos: map[string]any{}, texto: "Loading..."}
-	m.vistasRetiradas = map[uint32]bool{0x7ffffffe: true}
+	marcaRetiradas(transitoria)
 	if visibilidadMedidaDeVista(transitoria, m) {
 		t.Error("la vista retirada sigue visible para el modelo")
 	}
 	// otra vista con el MISMO texto, sin marca de retirada, se publica: no hay filtro de cadenas
-	legitima := &objetoDalvik{clase: "Landroid/widget/TextView;", id: 0,
+	legitima := &objetoDalvik{clase: "Landroid/widget/TextView;", id: 0x7ffffffe,
 		campos: map[string]any{}, texto: "Loading..."}
 	if !visibilidadMedidaDeVista(legitima, m) {
 		t.Error("se descartó una vista legítima por su texto")
@@ -1557,19 +1557,14 @@ func TestCampoVisibleEnElJSONDelNodo(t *testing.T) {
 	}
 }
 
-// TestRegistraRetiradasSobreviveAlRefresh fija la propiedad que el gestor necesita: el id sintético
-// retirado queda en la máquina aunque la vista se vuelva a crear con un objeto nuevo.
-func TestRegistraRetiradasSobreviveAlRefresh(t *testing.T) {
+// Las vistas nuevas pueden reutilizar un ID; retirar una no retira las demás.
+func TestRetiradasPorIdentidad(t *testing.T) {
 	m := nuevaMaquina(&programaDalvik{}, nil)
-	retirada := &objetoDalvik{clase: "Landroid/widget/TextView;", id: 0x7ffffffe,
-		campos: map[string]any{}, texto: "Loading..."}
-	contenedor := &objetoDalvik{clase: "Landroid/widget/LinearLayout;", id: 0x7f030005,
-		campos: map[string]any{}, hijosCodigo: []*objetoDalvik{retirada}}
-	m.registraRetiradas(contenedor)
-	nueva := &objetoDalvik{clase: "Landroid/widget/TextView;", id: 0x7ffffffe,
-		campos: map[string]any{}, texto: "Loading..."}
-	if visibilidadMedidaDeVista(nueva, m) {
-		t.Error("la vista recreada tras el refresh volvió a publicarse")
+	anterior := &objetoDalvik{clase: "Landroid/widget/TextView;", id: 0x7ffffffe, campos: map[string]any{}}
+	nueva := &objetoDalvik{clase: "Landroid/widget/TextView;", id: anterior.id, campos: map[string]any{}}
+	marcaRetiradas(anterior)
+	if visibilidadMedidaDeVista(anterior, m) || !visibilidadMedidaDeVista(nueva, m) {
+		t.Fatal("la retirada debe ser por identidad")
 	}
 }
 

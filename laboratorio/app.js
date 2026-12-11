@@ -7,6 +7,7 @@ const $ = id => document.getElementById(id);
 const canvas = $('vista-previa'), marco = $('marco'), estado = $('estado'), registro = $('registro');
 const limiteAPK = 128 * 1024 * 1024;
 const rutaAPK = '/laboratorio/entrada.apk';
+let rutaRom = null; // snapshot separado por SHA-256 de la APK, solo origen seguro
 let modelo = null, pintado = null, ocupado = false, sesion = 0, ultimo = null;
 let desplazamiento = 0, campo = null, gesto = null, epoca = 0;
 let pulso = null, avanceReloj = null, relojSuspendido = false;
@@ -53,6 +54,9 @@ function ajustarMarco() {
 new ResizeObserver(ajustarMarco).observe(marco.parentElement);
 function vigente(turno) { if (turno !== epoca) throw Error('Operación cancelada'); }
 async function ejecutar(argv, turno) {
+  const esOrdenViva = argv[0] === 'preview' && argv.includes('--sesion');
+  // El volcado se produce desde la misma máquina viva; no se repiten los clics.
+  if (esOrdenViva && rutaRom && !argv.includes('--avanzar')) argv = [...argv,'--guardar-rom',rutaRom];
   const r = await host.pedir({ tipo: 'ejecutar', argv });
   vigente(turno);
   if (r.codigo !== 0) throw Error('APKC devolvió ' + r.codigo + ': ' + String(r.consola || r.error || '').slice(0, 1000));
@@ -113,7 +117,7 @@ function cerrarCampo() { campo = null; $('entrada').hidden = true; }
 async function arrancar(file) {
   await trabajo(async turno => {
     // No conserva una pantalla que pertenezca a otro APK, tampoco si el nuevo es inválido.
-    modelo = null; desplazamiento = 0; ultimo = null; cerrarCampo(); pintar();
+    modelo = null; desplazamiento = 0; ultimo = null; rutaRom = null; cerrarCampo(); pintar();
     status('Abriendo ' + file.name + '…');
     if (!/\.apk$/i.test(file.name) || file.size === 0 || file.size > limiteAPK) {
       host.cerrar(); throw Error('Selecciona un APK de hasta 128 MiB');
@@ -129,7 +133,14 @@ async function arrancar(file) {
       // El worker de Studio recuerda la ruta en preview clásico y abre la sesión
       // persistente en la primera orden. El primer modelo se publica desde esa sesión.
       const permisos = $('permisoAlmacen').checked ? ['--permiso','android.permission.READ_EXTERNAL_STORAGE','--permiso','android.permission.WRITE_EXTERNAL_STORAGE'] : [];
-      await ejecutar(['preview', ...permisos, rutaAPK], turno);
+      let rom = [];
+      if (globalThis.isSecureContext && globalThis.crossOriginIsolated && globalThis.crypto?.subtle) {
+        const hash = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),b=>b.toString(16).padStart(2,'0')).join('');
+        rutaRom = '/laboratorio/rom-' + hash + '.json';
+        const guardada = await host.pedir({tipo:'leer',ruta:rutaRom}); vigente(turno);
+        if (guardada.bytes?.length) rom=['--rom',rutaRom];
+      }
+      await ejecutar(['preview', ...permisos, ...rom, rutaAPK], turno);
       sesion++;
       const m = await ejecutar(['preview', '--sesion', String(sesion)], turno);
       ultimo = file; presentar(m);

@@ -95,7 +95,20 @@ with sync_playwright() as p:
         assert all(txt(t) for t in ['Download','Documents','Music','Android','test_files']),page.evaluate('window.__textos')
         def cabecera(x):
             r=c.bounding_box();page.evaluate('window.__textos=[]');page.mouse.click(r['x']+r['width']*x,r['y']+r['height']*.14);idle()
-        def menu(): cabecera(.96)
+        def menu(): click_text("|||")
+        def orden_filas():
+            return page.evaluate("""()=>window.__textos.filter(v=>['Download','Documents','Music','Android','test_files'].includes(v.text)).sort((a,b)=>a.y-b.y).map(v=>v.text)""")
+        assert orden_filas()==['Android','Documents','Download','Music','test_files'],orden_filas()
+        assert txt('Available size: 2.14GB') and txt('Capacity size: 4.29GB'),page.evaluate('window.__textos')
+        menu();assert txt('Switch drive menu');click_text('Switch drive menu');shot('D6-01-drive');assert txt('/storage/emulated/0');click_text('/STORAGE/EMULATED/0');shot('D6-01b-drive-selected');assert txt('Download'),(status.inner_text(),page.evaluate('window.__textos'),page.locator('#registro').text_content())
+        for modo in ['By character ASC','By modified DESC','By modified ASC','By size DESC','By size ASC','By character DESC']:
+            if not txt('New folder'): menu()
+            assert txt(modo),page.evaluate('window.__textos');shot('D6-sort-'+modo.replace(' ','-'))
+            if modo=='By character DESC': assert orden_filas()==['test_files','Music','Download','Documents','Android'],orden_filas()
+            click_text(modo)
+        assert orden_filas()==['Android','Documents','Download','Music','test_files'],orden_filas()
+        if txt('New folder'): menu()
+        print('PASS: menú de unidades y seis estados de orden; ASC/DESC carácter comprobados por posiciones reales',flush=True)
         click_text('Download');assert txt('leeme.txt') and txt('fotos'),page.evaluate('window.__textos');shot('D5-02-download')
         menu();assert txt('New folder');shot('D5-03-menu')
         click_text('New folder');assert txt('Create new folder') and txt('Enter folder name') and txt('Create') and txt('Cancel');shot('D5-04-dialogo')
@@ -108,7 +121,7 @@ with sync_playwright() as p:
         menu();click_text('Toggle hidden');assert not txt('.oculto_D5')
         menu();click_text('Theme: System');menu();assert txt('Theme: Light');shot('D5-10-tema-claro')
         click_text('Theme: Light');menu();assert txt('Theme: Dark');shot('D5-11-tema-oscuro')
-        menu();cabecera(.04);assert all(txt(t) for t in ['Download','Documents','Music','Android','test_files']),page.evaluate('window.__textos');shot('D5-12-regreso')
+        menu();click_text('<-');assert all(txt(t) for t in ['Download','Documents','Music','Android','test_files']),page.evaluate('window.__textos');shot('D5-12-regreso')
         assert c.get_attribute('data-instancias-sesion')=='1'
         print('PASS: APK externa: listar, navegar, crear/cancelar carpeta, ocultos, temas y volver en sesión WASM',flush=True)
     elif caso == 'semantica':
@@ -123,6 +136,12 @@ with sync_playwright() as p:
         h=page.evaluate("""async()=>{let r=await navigator.storage.getDirectory();r=await r.getDirectoryHandle('apkc-laboratorio-v1');let d=await r.getDirectoryHandle('laboratorio');let f=await(await d.getFileHandle('entrada.apk')).getFile();let h=await crypto.subtle.digest('SHA-256',await f.arrayBuffer());return Array.from(new Uint8Array(h),x=>x.toString(16).padStart(2,'0')).join('')}""")
         assert h==hashlib.sha256(apk.read_bytes()).hexdigest(),h
         print('PASS: OPFS conserva APK exacta después de recarga',flush=True)
+        if caso=='explorador':
+            snap=page.evaluate("""async hash=>{let r=await navigator.storage.getDirectory();r=await r.getDirectoryHandle('apkc-laboratorio-v1');let d=await r.getDirectoryHandle('laboratorio');let f=await(await d.getFileHandle('rom-'+hash+'.json')).getFile();return JSON.parse(await f.text())}""",h)
+            rutas={v['ruta'] for v in snap['arbol']}
+            assert '/storage/emulated/0/Download/Prueba_D5' in rutas and '/storage/emulated/0/Download/No_crear' not in rutas
+            assert '/storage/emulated/0/Download/.oculto_D5' in rutas
+            print('PASS: árbol guest conserva directorios creados tras recarga',flush=True)
         assert all(urlsplit(r).netloc==url.netloc and urlsplit(r).scheme==url.scheme for r in requests),requests
         print('PASS: sin errores JS ni red externa; worker de módulos y OPFS',flush=True)
     else:

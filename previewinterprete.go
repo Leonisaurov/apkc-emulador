@@ -492,28 +492,6 @@ func (r *resultadoEjecucion) falla(err error) {
 // y una lectura del registro alto no devuelva un valor que parece un entero normal.
 type marcaAncha struct{}
 
-// registraRetiradas guarda en la máquina los ids sintéticos de las vistas que la app acaba de
-// retirar. Son los que el dex asigna a las vistas creadas en código sin id de recurso; se mantienen
-// entre refreshes aunque el objeto se vuelva a crear, así que el modelo puede excluir las filas
-// retiradas sin mirar su texto.
-func (m *maquinaDalvik) registraRetiradas(v *objetoDalvik) {
-	if v == nil {
-		return
-	}
-	if v.id >= 0x7ffffffe {
-		if m.vistasRetiradas == nil {
-			m.vistasRetiradas = map[uint32]bool{}
-		}
-		m.vistasRetiradas[v.id] = true
-	}
-	for _, h := range v.hijosCodigo {
-		m.registraRetiradas(h)
-	}
-	for _, h := range v.vistas {
-		m.registraRetiradas(h)
-	}
-}
-
 // marcaRetiradas propaga la retirada de una vista a los hijos que el intérprete conserva como
 // objetos persistentes. Los TextViews transitorios del gestor («Loading...» y
 // «cutting/copying/deleting files...») viven en ese árbol: sin esta marca sobreviven al
@@ -1416,11 +1394,6 @@ type maquinaDalvik struct {
 	// gestor es id/drive_list (0x7f030001), no id/list: el modelo publica sus filas en id/list, que
 	// es el nodo de lista que se enseña, sin confundirlas con los botones de los diálogos.
 	listaRefrescada uint32
-	// vistasRetiradas guarda los ids sintéticos que la app quitó con removeAllViews/removeView. Las
-	// vistas se crean de nuevo en cada refresh (el gestor reañade «Loading...»), pero el id sintético
-	// persiste, así que la máquina —que sí sobrevive a los Runnables— puede decir al modelo cuáles
-	// no están ya en pantalla. No es un filtro de cadenas: solo transporta lo que la app retiró.
-	vistasRetiradas map[uint32]bool
 	// bundleInicial es el `savedInstanceState` con el que arranca esta máquina: nil salvo que venga
 	// de una recreación, que es cuando el framework lo entrega no nulo
 	bundleInicial *objetoDalvik
@@ -1487,7 +1460,8 @@ type maquinaDalvik struct {
 	// órdenes del usuario. Solo durante el arranque se postea `runOnUiThread`: es el tramo en que
 	// el cuerpo que llamó puede seguir escribiendo campos después de la llamada. Tras el primer
 	// clic o tecleo se conserva la ejecución en el acto de las órdenes ya medidas.
-	enArranque bool
+	enArranque   bool
+	enWorkerJava bool
 	// composicion es el estado del Compose que arrancó de un setContent del dex. Nil mientras la
 	// actividad no haya pedido uno; en ese caso el modelo sigue saliendo por el camino del layout.
 	composicion *composicionActiva
@@ -2692,7 +2666,10 @@ func (m *maquinaDalvik) vence(limite int64) bool {
 		m.presupuestoPasos = pasosMaximosWorker
 	}
 	if t.ejecuta != nil {
+		anteriorWorker := m.enWorkerJava
+		m.enWorkerJava = t.origen == "ExecutorService.execute" || t.origen == "Thread.start"
 		errTarea := t.ejecuta()
+		m.enWorkerJava = anteriorWorker
 		if errTarea != nil {
 			m.avisa("la tarea de %s falló: %v", t.origen, errTarea)
 		}
@@ -14083,7 +14060,7 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 				return &arregloDalvik{tipo: arr.tipo, datos: datos}, true, nil
 			}
 		}
-	case "compareTo":
+	case "compareTo", "compareToIgnoreCase":
 		// String.compareTo compara unidades UTF-16 y devuelve la diferencia de la primera distinta
 		// (o de longitudes); una referencia null lanza NullPointerException como en Java.
 		if es("Ljava/lang/String;") && proto == "(Ljava/lang/String;)I" && len(vals) == 1 {
@@ -14097,6 +14074,11 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			otro, ok := cadenaDe(vals[0])
 			if !ok {
 				return nil, true, fmt.Errorf("compareTo recibió un argumento que no es una cadena")
+			}
+			if nombre == "compareToIgnoreCase" {
+				// Java compara la conversión simple lower(upper(cp)), sin expandir caracteres.
+				fold := func(r rune) rune { return unicode.ToLower(unicode.ToUpper(r)) }
+				texto, otro = strings.Map(fold, texto), strings.Map(fold, otro)
 			}
 			izquierda, derecha := unidadesDeCadena(texto), unidadesDeCadena(otro)
 			limite := min(len(izquierda), len(derecha))
@@ -14160,6 +14142,48 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			x |= x >> 8
 			x |= x >> 16
 			return int32(x &^ (x >> 1)), true, nil
+		}
+	case "sort":
+		if es("Ljava/util/Arrays;") && proto == "([Ljava/lang/Object;Ljava/util/Comparator;)V" && len(vals) == 2 {
+			arr, ok := vals[0].(*arregloDalvik)
+			if !ok || arr == nil {
+				return nil, true, nuevaExcepcion("Ljava/lang/NullPointerException;", "array")
+			}
+			cmp, ok := vals[1].(*objetoDalvik)
+			if !ok || cmp == nil {
+				return nil, true, fmt.Errorf("Arrays.sort: comparador natural no modelado")
+			}
+			clase := cmp.clase
+			if cmp.claseConcreta != "" {
+				clase = cmp.claseConcreta
+			}
+			met := m.buscaMetodo(clase, "compare", "(Ljava/lang/Object;Ljava/lang/Object;)I")
+			if met == nil {
+				return nil, true, fmt.Errorf("Arrays.sort: comparador sin cuerpo %s", clase)
+			}
+			datos := append([]any(nil), arr.datos...)
+			var fallo error
+			sort.SliceStable(datos, func(i, j int) bool {
+				if fallo != nil {
+					return false
+				}
+				v, err := m.ejecutaCuerpo(clase, met, []any{cmp, datos[i], datos[j]}, []string{clase, "Ljava/lang/Object;", "Ljava/lang/Object;"})
+				if err != nil {
+					fallo = err
+					return false
+				}
+				n, err := aInt32(v)
+				if err != nil {
+					fallo = err
+					return false
+				}
+				return n < 0
+			})
+			if fallo != nil {
+				return nil, true, fallo
+			}
+			copy(arr.datos, datos)
+			return nil, true, nil
 		}
 	case "asList":
 		// `Arrays.asList(Object[])` entrega una lista de tamaño fijo sobre esos elementos. Se copian
@@ -14611,6 +14635,37 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 		if len(vals) == 0 && es("Landroid/content/res/Resources;") {
 			return &objetoDalvik{clase: "Landroid/content/res/Resources;",
 				campos: map[string]any{}}, true, nil
+		}
+	case "getAssets":
+		if len(vals) == 0 && proto == "()Landroid/content/res/AssetManager;" && (esContexto() || es("Landroid/content/Context;", "Landroid/content/res/Resources;")) {
+			return &objetoDalvik{clase: "Landroid/content/res/AssetManager;", campos: map[string]any{}}, true, nil
+		}
+	case "open":
+		if obj != nil && es("Landroid/content/res/AssetManager;") && (proto == "(Ljava/lang/String;)Ljava/io/InputStream;" || proto == "(Ljava/lang/String;I)Ljava/io/InputStream;") && len(vals) >= 1 {
+			nombreAsset := textoDe(vals[0])
+			if nombreAsset == "" || path.Clean(nombreAsset) != nombreAsset || strings.HasPrefix(nombreAsset, "/") || nombreAsset == ".." || strings.HasPrefix(nombreAsset, "../") || strings.Contains(nombreAsset, "\\") || m.apk == nil {
+				return nil, true, nuevaExcepcion("Ljava/io/FileNotFoundException;", "%s", nombreAsset)
+			}
+			const limite = 64 << 20
+			for _, entrada := range m.apk.File {
+				if entrada.Name != "assets/"+nombreAsset || entrada.FileInfo().IsDir() {
+					continue
+				}
+				if entrada.UncompressedSize64 > limite {
+					return nil, true, nuevaExcepcion("Ljava/io/IOException;", "asset exceeds guest extraction limit")
+				}
+				r, err := entrada.Open()
+				if err != nil {
+					return nil, true, nuevaExcepcion("Ljava/io/IOException;", "%v", err)
+				}
+				datos, err := io.ReadAll(io.LimitReader(r, limite+1))
+				cierre := r.Close()
+				if err != nil || cierre != nil || len(datos) > limite {
+					return nil, true, nuevaExcepcion("Ljava/io/IOException;", "asset read failed")
+				}
+				return &objetoDalvik{clase: "Ljava/io/ByteArrayInputStream;", campos: map[string]any{"stream.bytes": datos, "stream.offset": int32(0)}}, true, nil
+			}
+			return nil, true, nuevaExcepcion("Ljava/io/FileNotFoundException;", "%s", nombreAsset)
 		}
 	case "getResources":
 		// Termux pide los Resources del Context antes de leer el tamaño de letra. El objeto es
@@ -15562,6 +15617,14 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			return obj, true, nil
 		}
 	case "<init>":
+		if obj != nil && es("Landroid/os/StatFs;") && proto == "(Ljava/lang/String;)V" && len(vals) == 1 {
+			ruta, n, err := m.nodoRom(textoDe(vals[0]), true)
+			if err != nil || n == nil || (!m.esRutaPrivadaPropia(ruta) && !m.romActiva().accesoPermitido(ruta, "android.permission.READ_EXTERNAL_STORAGE", "android.permission.WRITE_EXTERNAL_STORAGE")) {
+				return nil, true, nuevaExcepcion("Ljava/lang/IllegalArgumentException;", "Invalid guest path")
+			}
+			obj.campos["statfs.ruta"] = ruta
+			return nil, true, nil
+		}
 		// el constructor de una clase del framework (Activity, Object, la vista que sea): no hay
 		// cuerpo que ejecutar y no hay nada que capturar. La excepción es `StringBuilder(String)`,
 		// que javac usa con el primer trozo ya dentro (`new StringBuilder("Pulsos: ")`): sin esto,
@@ -16337,6 +16400,24 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 				if hijo.campos == nil {
 					hijo.campos = map[string]any{}
 				}
+				// Una vista reinsertada recupera su visibilidad por identidad; un ID NO_ID (-1)
+				// puede pertenecer a muchas vistas distintas.
+				var restaura func(*objetoDalvik)
+				vistos := map[*objetoDalvik]bool{}
+				restaura = func(v *objetoDalvik) {
+					if v == nil || vistos[v] {
+						return
+					}
+					vistos[v] = true
+					delete(v.campos, "vista.retirada")
+					for _, h := range v.hijosCodigo {
+						restaura(h)
+					}
+					for _, h := range v.vistas {
+						restaura(h)
+					}
+				}
+				restaura(hijo)
 				hijo.campos[clavePadreVista] = obj
 				obj.hijosCodigo = append(obj.hijosCodigo, hijo)
 				if hijo.id != 0 {
@@ -16361,9 +16442,8 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 		// no las publique: es el efecto medido del removeAllViews, no un filtro de cadenas.
 		if len(vals) == 0 && obj != nil &&
 			(es("Landroid/view/ViewGroup;", "Landroid/widget/ScrollView;") || esVista()) {
-			marcaRetiradas(obj)
-			m.registraRetiradas(obj)
 			separaHijo := func(hijo *objetoDalvik) {
+				marcaRetiradas(hijo)
 				if hijo != nil && hijo.campos[clavePadreVista] == obj {
 					delete(hijo.campos, clavePadreVista)
 				}
@@ -16390,7 +16470,6 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 		if len(vals) == 1 && obj != nil && (esVista() || es("Landroid/view/ViewGroup;")) {
 			if hijo, ok := vals[0].(*objetoDalvik); ok && hijo != nil {
 				marcaRetiradas(hijo)
-				m.registraRetiradas(hijo)
 				obj.hijosCodigo = slices.DeleteFunc(obj.hijosCodigo, func(v *objetoDalvik) bool { return v == hijo })
 				if obj.vistas[hijo.id] == hijo {
 					delete(obj.vistas, hijo.id)
@@ -17694,7 +17773,9 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			if len(m.uiDiferidos) == 0 {
 				return nil, true, fmt.Errorf("runOnUiThread fuera de un cuerpo del dex: no hay cola donde postear")
 			}
-			if m.enArranque {
+			if m.enWorkerJava {
+				m.difiere("runOnUiThread", r, 0)
+			} else if m.enArranque {
 				m.uiDiferidos[len(m.uiDiferidos)-1] = append(m.uiDiferidos[len(m.uiDiferidos)-1], r)
 			} else if err := m.ejecutaRunnable(r, nombre); err != nil {
 				return nil, true, err
@@ -19583,10 +19664,18 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			obj.paintTamano = flotanteDeDibujo(vals[0])
 			return nil, true, nil
 		}
-		// `TextView.setTextSize(int, float)` NO redefine el texto: fija su tamaño en unidades. Se
-		// guarda en la vista; el modelo toma el tamaño del XML porque es lo que puede medir.
-		if len(vals) == 2 && obj != nil && es("Landroid/widget/TextView;") {
-			obj.campos["vista.tamTexto"] = vals[1]
+		// TextView.setTextSize(float) usa sp; el perfil base es mdpi, fontScale=1.
+		// La variante con unidad acepta px/dp/sp en ese mismo perfil.
+		if obj != nil && es("Landroid/widget/TextView;") && (len(vals) == 1 && proto == "(F)V" || len(vals) == 2 && proto == "(IF)V") {
+			unidad := int32(2)
+			if len(vals) == 2 {
+				unidad, _ = aInt32(vals[0])
+			}
+			tam := flotanteDeDibujo(vals[len(vals)-1])
+			if unidad >= 0 && unidad <= 2 && tam >= 0 && tam <= 4096 {
+				obj.campos["vista.tamTexto"] = vals[len(vals)-1]
+				obj.campos["vista.tamTextoDp"] = tam
+			}
 			return nil, true, nil
 		}
 	case "getTextSize":
@@ -19852,6 +19941,33 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			(obj != nil && obj.campos[markerInerteWeb] != nil)) {
 			m.avisaInerte("webview-inerte", nombreInerte(candidatos, obj, nombre))
 			return nil, true, nil
+		}
+	case "getBlockSize", "getBlockSizeLong", "getBlockCount", "getBlockCountLong", "getAvailableBlocks", "getAvailableBlocksLong", "getFreeBlocks", "getFreeBlocksLong", "getTotalBytes", "getAvailableBytes", "getFreeBytes":
+		if len(vals) == 0 && obj != nil && es("Landroid/os/StatFs;") {
+			if _, ok := obj.campos["statfs.ruta"].(string); !ok {
+				return nil, true, nuevaExcepcion("Ljava/lang/IllegalStateException;", "StatFs no inicializado")
+			}
+			// Mismo perfil sintético de nativearm64/process.go writeProcessStatFSWithType.
+			// No es capacidad ni cuota del host; tampoco se finge un disco físico real.
+			var n int64
+			switch nombre {
+			case "getBlockSize", "getBlockSizeLong":
+				n = 4096
+			case "getBlockCount", "getBlockCountLong":
+				n = 1 << 20
+			case "getAvailableBlocks", "getAvailableBlocksLong", "getFreeBlocks", "getFreeBlocksLong":
+				n = 1 << 19
+			case "getTotalBytes":
+				n = 4096 * (1 << 20)
+			default:
+				n = 4096 * (1 << 19)
+			}
+			if proto == "()I" {
+				return int32(n), true, nil
+			}
+			if proto == "()J" {
+				return n, true, nil
+			}
 		}
 	case "getAbsoluteFile":
 		// `File.getAbsoluteFile()` devuelve OTRO File con la misma ruta. La vista previa no tiene

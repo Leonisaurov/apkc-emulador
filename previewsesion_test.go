@@ -1033,7 +1033,7 @@ func filasVisiblesDe(t *testing.T, raiz *nodoVista, id string) []string {
 		}
 		if n.ID == id {
 			for _, hijo := range n.Hijos {
-				if hijo.Visible {
+				if hijo.Visible && hijo.Oyente {
 					filas = append(filas, hijo.Texto)
 				}
 			}
@@ -1047,7 +1047,7 @@ func filasVisiblesDe(t *testing.T, raiz *nodoVista, id string) []string {
 }
 
 // TestLaSesionEntregaClicDeFilaEnOrdenesVivas falsifica el defecto del clic: entregado como orden
-// viva, `id/list:3` tiene que abrir `test_files` igual que en la pasada única.
+// viva, `id/list:5` tiene que abrir `test_files` igual que en la pasada única.
 func TestLaSesionEntregaClicDeFilaEnOrdenesVivas(t *testing.T) {
 	apk := apkRealDeFidelidad(t, "com.martinmimigames.simplefileexplorer_20.apk")
 	s, err := nuevaSesionPreviewDelEntornoConOpciones(apk, opcionesPreview{
@@ -1063,7 +1063,7 @@ func TestLaSesionEntregaClicDeFilaEnOrdenesVivas(t *testing.T) {
 	}{
 		{"1", []string{"--pulsar", "id/menu_quick_switch"}},
 		{"2", []string{"--pulsar", "id/drive_list:0"}},
-		{"3", []string{"--pulsar", "id/list:3"}},
+		{"3", []string{"--pulsar", "id/list:5"}},
 	}
 	var linea string
 	var cod int
@@ -1079,8 +1079,8 @@ func TestLaSesionEntregaClicDeFilaEnOrdenesVivas(t *testing.T) {
 	}
 	doc := leeModeloPublicado(t, linea)
 	if pulsaciones := doc.Ejecucion.Pulsaciones; len(pulsaciones) == 0 ||
-		pulsaciones[len(pulsaciones)-1] != "id/list:3" {
-		t.Fatalf("Pulsaciones = %v y la última tiene que ser id/list:3", pulsaciones)
+		pulsaciones[len(pulsaciones)-1] != "id/list:5" {
+		t.Fatalf("Pulsaciones = %v y la última tiene que ser id/list:5", pulsaciones)
 	}
 	if got, want := strings.Join(filasVisiblesDe(t, doc.Raiz, "id/list"), "|"),
 		"test_file1.txt|test_file2.txt|test_file3.txt"; got != want {
@@ -1120,7 +1120,7 @@ func TestLaSesionArrancaConLaRomDelPanel(t *testing.T) {
 	}
 	doc := leeModeloPublicado(t, linea)
 	if got, want := strings.Join(filasVisiblesDe(t, doc.Raiz, "id/list"), "|"),
-		"Download|Documents|Music|test_files|Android"; got != want {
+		"Android|Documents|Download|Music|test_files"; got != want {
 		t.Fatalf("filas visibles de id/list = %q y se esperaba %q", got, want)
 	}
 }
@@ -1135,7 +1135,7 @@ func TestElCaminoDeUnaPasadaSigueAbriendoLaFila(t *testing.T) {
 		guion: []eventoUsuario{
 			{Tipo: ordenPulsarTipo, Dato: "id/menu_quick_switch"},
 			{Tipo: ordenPulsarTipo, Dato: "id/drive_list:0"},
-			{Tipo: ordenPulsarTipo, Dato: "id/list:3"},
+			{Tipo: ordenPulsarTipo, Dato: "id/list:5"},
 		},
 	})
 	if err != nil {
@@ -1145,8 +1145,8 @@ func TestElCaminoDeUnaPasadaSigueAbriendoLaFila(t *testing.T) {
 		t.Fatalf("el preview de una pasada publicó error %q", m.Ejecucion.Error)
 	}
 	if pulsaciones := m.Ejecucion.Pulsaciones; len(pulsaciones) == 0 ||
-		pulsaciones[len(pulsaciones)-1] != "id/list:3" {
-		t.Fatalf("Pulsaciones = %v y la última tiene que ser id/list:3", pulsaciones)
+		pulsaciones[len(pulsaciones)-1] != "id/list:5" {
+		t.Fatalf("Pulsaciones = %v y la última tiene que ser id/list:5", pulsaciones)
 	}
 	if got, want := strings.Join(filasVisiblesDe(t, m.Raiz, "id/list"), "|"),
 		"test_file1.txt|test_file2.txt|test_file3.txt"; got != want {
@@ -1392,7 +1392,7 @@ func TestD5ExploradorRealCarpetasYRecreacion(t *testing.T) {
 		}
 	}
 	pulsa := func(id string) { t.Helper(); orden("--pulsar", id) }
-	pulsa("id/list:0")
+	pulsa("id/list:3")
 	abre := func() { pulsa("id/menu_button"); pulsa("id/menu_create_new_directory") }
 	abre()
 	orden("--escribir", "dialogo-campo-vista-7f03000f/Prueba_D5")
@@ -1435,5 +1435,35 @@ func TestD5ExploradorRealCarpetasYRecreacion(t *testing.T) {
 	pulsa("id/menu_toggle_theme")
 	if s.m == m || s.m.romActiva() != rom || rom.arbol[base+"Prueba_D5"] == nil {
 		t.Fatal("recreate no conservó ROM o no recreó actividad")
+	}
+}
+
+// D6: la orden viva exporta la ROM real; una nueva sesión reabre ese árbol.
+func TestD6PersistenciaRomSesion(t *testing.T) {
+	apk := apkRealDeFidelidad(t, "com.martinmimigames.simplefileexplorer_20.apk")
+	perms := []string{"android.permission.READ_EXTERNAL_STORAGE", "android.permission.WRITE_EXTERNAL_STORAGE"}
+	s, e := nuevaSesionPreviewConOpciones(apk, opcionesPreview{permisos: perms})
+	if e != nil {
+		t.Fatal(e)
+	}
+	fichero := filepath.Join(t.TempDir(), "rom.json")
+	paso := func(args ...string) {
+		t.Helper()
+		l, c := entrega(t, s, "D6", append(args, "--guardar-rom", fichero))
+		if c != 0 || leeModeloPublicado(t, l).Ejecucion.Error != "" {
+			t.Fatalf("orden %v: %d %s", args, c, l)
+		}
+	}
+	paso("--pulsar", "id/list:3")
+	paso("--pulsar", "id/menu_button")
+	paso("--pulsar", "id/menu_create_new_directory")
+	paso("--escribir", "dialogo-campo-vista-7f03000f/Persistente_D6")
+	paso("--pulsar", "dialogo/vista-7f03000e")
+	nueva, e := nuevaSesionPreviewConOpciones(apk, opcionesPreview{rom: fichero, permisos: perms})
+	if e != nil {
+		t.Fatal(e)
+	}
+	if n := nueva.m.romActiva().arbol["/storage/emulated/0/Download/Persistente_D6"]; n == nil || !n.directorio {
+		t.Fatal("no reabrió la carpeta")
 	}
 }

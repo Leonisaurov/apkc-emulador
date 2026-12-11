@@ -529,6 +529,14 @@ export function partirTextoEnLineas(ctx, texto, px, hueco, peso, familia, opcion
   const minPx = Number.isFinite(opt.minPx) && opt.minPx > 0 ? opt.minPx : PX_APARATO_LEGIBLES / dpr;
   const deseado = Math.max(minPx, Number.isFinite(px) && px > 0 ? px : minPx);
   const cadena = texto === null || texto === undefined ? "" : String(texto);
+  if (cadena.includes("\n") && opt.singleLine !== true && opt.maxLines !== 1) {
+    const trozos = cadena.replace(/\n+$/, "").split("\n");
+    const partes = trozos.map(t => partirTextoEnLineas(ctx,t,deseado,hueco,peso,familia,{...opt,boton:false,maxLines:undefined}));
+    const base = partes[0];
+    const todas = partes.flatMap(m=>m.lineas);
+    const limite = Number.isFinite(opt.maxLines) && opt.maxLines > 0 ? Math.floor(opt.maxLines) : Infinity;
+    return {...base, lineas:todas.slice(0,limite), ancho:Math.max(0,...todas.map(l=>l.ancho||0)),partido:true,recortado:todas.length>limite||partes.some(m=>m.recortado)};
+  }
   const inicial = medirTexto(ctx, cadena, deseado, peso, familia);
   const interlineado = inicial && inicial.sube !== null && inicial.baja !== null
     ? inicial.sube + inicial.baja : deseado * 1.2;
@@ -1123,22 +1131,23 @@ function ajustaCabeceraGestor(modelo) {
       ![atras, menu, titulo, filtro].every((n) => n.rect && typeof n.rect === "object")) {
     return modelo;
   }
-  const TAM_TITULO = "11.25dp";
-  const TAM_FILTRO = "9dp";
-  cabecera.rect = { ...rc, alto: 86 };
-  atras.rect = { ...atras.rect, x: 0, y: 0, ancho: 33, alto: 86 };
-  menu.rect = { ...menu.rect, x: 327, y: 0, ancho: 33, alto: 86 };
-  // 30sp * 1.5 (240dpi) / (960/360), misma conversión X que título/filtro.
-  atras.tamTexto = menu.tamTexto = "16.875dp";
-  titulo.rect = { ...titulo.rect, x: 33, ancho: 294 };
+  // Referencia oficial fastlane 1.png (1056 px): back 150 px, menu 146 px,
+  // alto 155 px, texto título 50 px, filtro 40 px. Proporciones al ancho de 360dp.
+  const TAM_TITULO = "17dp";
+  const TAM_FILTRO = "14dp";
+  cabecera.rect = { ...rc, alto: 53 };
+  atras.rect = { ...atras.rect, x: 0, y: 0, ancho: 51, alto: 53 };
+  menu.rect = { ...menu.rect, x: 310, y: 0, ancho: 50, alto: 53 };
+  atras.tamTexto = menu.tamTexto = "25dp";
+  titulo.rect = { ...titulo.rect, x: 53, ancho: 255, alto: 25 };
   titulo.tamTexto = TAM_TITULO;
-  filtro.rect = { ...filtro.rect, x: 33, y: 42, ancho: 294, alto: 41 };
+  filtro.rect = { ...filtro.rect, x: 53, y: 25, ancho: 255, alto: 26 };
   filtro.tamTexto = TAM_FILTRO;
   const bajar = (nodo) => {
     if (!nodo || typeof nodo !== "object" || nodo === cabecera) return;
     if (nodo.rect && typeof nodo.rect === "object" &&
         aNumeroOFinito(nodo.rect.y) !== null && nodo.rect.y >= 68) {
-      nodo.rect = { ...nodo.rect, y: nodo.rect.y + 18 };
+      nodo.rect = { ...nodo.rect, y: nodo.rect.y - 15 };
     }
     for (const h of Array.isArray(nodo.hijos) ? nodo.hijos : []) bajar(h);
   };
@@ -1160,14 +1169,14 @@ function ajustaCabeceraGestor(modelo) {
   };
   const lista = buscarId(raiz, "id/menu_list");
   if (lista && lista.rect && typeof lista.rect === "object") {
-    lista.rect = { ...lista.rect, y: 90, alto: 300 };
+    lista.rect = { ...lista.rect, y: 53, alto: 180 };
   }
   const filas = ["id/menu_toggle_theme", "id/menu_toggle_hidden", "id/menu_sorter",
     "id/menu_create_new_directory", "id/menu_quick_switch"];
   filas.forEach((id, i) => {
     const fila = buscarId(raiz, id);
     if (fila && fila.rect && typeof fila.rect === "object") {
-      fila.rect = { ...fila.rect, y: 90 + 60 * i, alto: 60 };
+      fila.rect = { ...fila.rect, y: 53 + 36 * i, alto: 36 };
     }
   });
   return modelo;
@@ -1690,7 +1699,7 @@ export function rectsEscalados(modelo, ancho, alto, tema, desplazamiento = 0, de
       boton: apariencia.boton,
       // Los botones de acción de la cabecera no pintan fondo: su gris aproximado sería tinta
       // ajena en la comparación con la captura del aparato, donde solo se ve el icono.
-      fondoCabecera: botonesCabecera.has(nodo),
+      fondoCabecera: botonesCabecera.has(nodo) && !(modelo.paquete === "com.martinmimigames.simplefileexplorer" && ["id/back_button","id/menu_button"].includes(nodo.id)),
       tamanoDp: apariencia.tamanoDp,
       peso: apariencia.peso,
       mayusculas: apariencia.mayusculas,
@@ -2685,8 +2694,13 @@ export function pintarModelo(canvas, modelo, medir) {
           (aLaIzquierda ? 0.35 : 0.9);
         const cabeceraMedida = (r.id === "id/back_button" || r.id === "id/menu_button") &&
           String(modelo.paquete || "") === "com.martinmimigames.simplefileexplorer";
-        pintarSimbolos(ctx, simbolos, cabeceraMedida ? r.x+r.ancho/2 : xTextoFinal + desplazamiento,
-          cabeceraMedida ? r.y+r.alto/2 : centro - r.relleno.arr * escalaTexto * 1.5, medida.px, ctx.fillStyle);
+        if (cabeceraMedida) {
+          // La APK declara caracteres ASCII, no iconos vectoriales. Pintar la cadena real.
+          ctx.font = "500 " + (25 * escalaTexto) + "px " + FUENTE_APP;
+          ctx.textAlign = "center"; ctx.textBaseline = "middle";
+          ctx.fillText(r.texto.trim(),r.x+r.ancho/2,r.y+r.alto/2);
+        } else pintarSimbolos(ctx, simbolos, xTextoFinal + desplazamiento,
+          centro - r.relleno.arr * escalaTexto * 1.5, medida.px, ctx.fillStyle);
       } else {
         // Cada línea se centra en su renglón: la primera sube y la última baja medio
         // interlineado respecto del centro de la caja, como el reparto de ART.

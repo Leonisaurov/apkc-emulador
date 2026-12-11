@@ -968,6 +968,24 @@ func (s *sesionPreview) ejecutaOrden(id any, argv []string, escribir func(string
 	if err != nil {
 		return falla(err.Error())
 	}
+	if fallo == nil && o.guardarRom != "" {
+		if rom := s.m.romActiva(); rom != nil {
+			volcado := rom.volcado()
+			if len(volcado) == 0 {
+				return falla("no se pudo serializar la ROM")
+			}
+			// Temporal antes del reemplazo; el FS virtual del hospedador implementa Rename.
+			// No se concede ningún permiso al guest por esta operación del host.
+			tmp := o.guardarRom + ".tmp"
+			if err := os.WriteFile(tmp, volcado, 0600); err != nil {
+				return falla(err.Error())
+			}
+			if err := os.Rename(tmp, o.guardarRom); err != nil {
+				_ = os.Remove(tmp)
+				return falla(err.Error())
+			}
+		}
+	}
 	datos, err := json.Marshal(modelo)
 	if err != nil {
 		return falla(err.Error())

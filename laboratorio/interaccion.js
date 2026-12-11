@@ -1,6 +1,7 @@
 /* Extracto Studio 7333393: hit-test y campos editables. */
 import {rectsEscalados, escalaPara} from "./vendor/vista-previa.js";
 const esItemDeMenu = (id) => String(id || "").startsWith("id/menu_");
+const esUnidad = (r) => /^id\/drive_list:\d+$/.test(String(r?.idRef || ""));
 const esFilaSintetica = (idRef) => /^(?:id\/[^:]+|0x[0-9a-f]+):\d+$/i.test(String(idRef || ""));
 const TIPOS_CON_TECLADO = new Set(["EditText", "AutoCompleteTextView", "MultiAutoCompleteTextView", "TextInputEditText"]);
 export function oyenteEnPunto(modelo, ancho, alto, x, y, desplazamiento = 0, desplazamientoX = 0) {
@@ -11,6 +12,10 @@ export function oyenteEnPunto(modelo, ancho, alto, x, y, desplazamiento = 0, des
     if (x < r.x || y < r.y || x > r.x + r.ancho || y > r.y + r.alto) continue;
     const ganaAlMenu = esItemDeMenu(r.id) && elegido && esFilaSintetica(elegido.idRef);
     const filaNoRoba = esFilaSintetica(r.idRef) && elegido && esItemDeMenu(elegido.id);
+    // Un selector de unidades visible es una capa sobre la lista de archivos.
+    // El texto del botón no debe activar la fila situada detrás.
+    if (esUnidad(elegido) && !esUnidad(r)) continue;
+    if (esUnidad(r)) { elegido = r; continue; }
     if (filaNoRoba) continue;
     if (!elegido || ganaAlMenu || r.profundidad >= elegido.profundidad) elegido = r;
   }
