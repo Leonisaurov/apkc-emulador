@@ -88,6 +88,19 @@ with sync_playwright() as p:
         assert 'GameManager' in status.inner_text(),status.inner_text()
         shot('D20-game-manager');c.screenshot(path=str(out/'D20-game-manager-canvas.png'))
         print('PASS: selector y navegación real a GameManager',flush=True)
+        # The original game starts with a stacked deck. Give its real message queue time to initialize.
+        # Compare the actual four tableau columns, not the timer or status text.
+        def card_region():
+            return c.evaluate("""c=>{let ctx=c.getContext('2d'),x=Math.floor(c.width*80/360),y=Math.floor(c.height*30/640),w=Math.floor(c.width*200/360),h=Math.floor(c.height*120/640);return Array.from(ctx.getImageData(x,y,w,h).data)}""")
+        page.wait_for_timeout(5000)
+        before=card_region();c.screenshot(path=str(out/'D21-before-deck.png'))
+        r=c.bounding_box();page.mouse.click(r['x']+326/360*r['width'],r['y']+65/640*r['height']);idle()
+        page.wait_for_timeout(5000)
+        after=card_region();changed=sum(1 for i in range(0,len(before),4) if before[i:i+4]!=after[i:i+4])
+        assert changed>1000,('No visible cards moved in the original tableau',changed)
+        c.screenshot(path=str(out/'D21-after-deck.png'))
+        print('PASS: original deck click changes tableau pixels',changed,status.inner_text(),flush=True)
+
     elif caso == 'fdroid':
         assert 'MainActivity' in status.inner_text(),status.inner_text()
         assert txt('F-Droid') and txt('Search') and txt('My apps'),page.evaluate('window.__textos')

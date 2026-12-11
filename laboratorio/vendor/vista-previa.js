@@ -1727,6 +1727,8 @@ export function rectsEscalados(modelo, ancho, alto, tema, desplazamiento = 0, de
       // `src` y, si el panel ya lo decodificó, el mapa de bits del PNG del proyecto
       recurso: typeof nodo.recurso === "string" ? nodo.recurso : "",
       imagen,
+      scaleX: Number.isFinite(nodo.scaleX) ? nodo.scaleX : 1,
+      scaleY: Number.isFinite(nodo.scaleY) ? nodo.scaleY : 1,
       // el nombre del drawable (`drawable/folder`, `mipmap/ic_launcher`) viaja con los píxeles:
       // se usa en el marcador cuando el recurso no se pudo decodificar, nunca como una ruta
       nombreImagen: imagen && typeof imagen.nombre === "string" ? imagen.nombre : "",
@@ -2635,7 +2637,12 @@ export function pintarModelo(canvas, modelo, medir) {
       // El hueco entre icono y etiqueta es el del adaptador (6 px) más el relleno derecho que
       // la fila declare; en los modelos sin ese relleno no cambia nada.
       if (conEtiqueta) xTextoFinal = xImagen + w + (6 + r.relleno.der) * escalaTexto;
+      ctx.save();
+      ctx.translate(r.x+r.ancho/2,r.y+r.alto/2);
+      ctx.scale(r.scaleX ?? 1,r.scaleY ?? 1);
+      ctx.translate(-r.x-r.ancho/2,-r.y-r.alto/2);
       ctx.drawImage(bitmap, xImagen, r.y + (r.alto - h) / 2, w, h);
+      ctx.restore();
     } else if (!enLinea && r.imagen && typeof ctx.drawImage === "function") {
       const iw = r.imagen.width || 1, ih = r.imagen.height || 1;
       const escalaImagen = Math.min(r.ancho / iw, r.alto / ih);

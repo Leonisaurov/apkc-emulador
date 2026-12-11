@@ -277,6 +277,8 @@ type nodoVista struct {
 	EstiloTexto string       `json:"estiloTexto,omitempty"`
 	Fondo       string       `json:"fondo,omitempty"`
 	Imagen      *imagenVista `json:"imagen,omitempty"`
+	ScaleX      *float32     `json:"scaleX,omitempty"`
+	ScaleY      *float32     `json:"scaleY,omitempty"`
 	// Recurso es el id del drawable que la vista puso con setImageResource, leído del resources.arsc
 	// del APK y publicado en hexadecimal. El pintor de la pestaña ya consume este campo. No se
 	// escribe a mano: si la tabla no trae la clave, el campo queda vacío.
@@ -6251,7 +6253,14 @@ func (n *nodoVista) resolverReglasRelativas(porID map[string]*nodoVista, padre r
 		if !anclaArriba.resueltoRel {
 			pendiente = true
 		} else {
-			y = anclaArriba.Rect.Y - n.Rect.Alto - margen.Aba
+			if n.declAlto == medidaMatch {
+				// Above an anchored sibling, match_parent fills the available interval.
+				y = padre.Y + margen.Arr + n.margen.Arr
+				alto := max(0, anclaArriba.Rect.Y-margen.Aba-n.margen.Aba-y)
+				n.medir(espec{tam: n.medAncho, limita: true, exacto: true}, espec{tam: alto, limita: true, exacto: true})
+			} else {
+				y = anclaArriba.Rect.Y - n.Rect.Alto - margen.Aba
+			}
 		}
 	case n.regPadreAbajo:
 		y = padre.Y + padre.Alto - margen.Aba - n.margen.Aba - n.Rect.Alto
@@ -6464,6 +6473,13 @@ func nodoTablaD20(m *maquinaDalvik, v *objetoDalvik, ruta string, vistos map[*ob
 		if a, e := aInt32(p.campos[campoLayoutParamsAlto]); e == nil && a >= -2 {
 			n.declAlto = int(a)
 		}
+		margins := []*int{&n.margen.Izq, &n.margen.Arr, &n.margen.Der, &n.margen.Aba}
+		for i, k := range []string{"left", "top", "right", "bottom"} {
+			if v, e := aInt32(p.campos["Landroid/view/ViewGroup$MarginLayoutParams;."+k+"Margin"]); e == nil {
+				*margins[i] = int(v)
+			}
+		}
+
 		for _, key := range []string{"Landroid/widget/TableRow$LayoutParams;.weight", "Landroid/widget/LinearLayout$LayoutParams;.weight", "layout.weightD20"} {
 			if w, ok := p.campos[key]; ok {
 				n.Peso = flotanteDeDibujo(w)
@@ -6500,8 +6516,18 @@ func nodoTablaD20(m *maquinaDalvik, v *objetoDalvik, ruta string, vistos map[*ob
 	if f, ok := v.campos["vista.positionD20.Y"].(float32); ok {
 		n.margen.Arr = int(math.Round(float64(f)))
 	}
-	if n.margen.Izq != 0 || n.margen.Arr != 0 {
+	dx, dy := translateOffsetD21(v, m.ahora())
+	n.margen.Izq += int(math.Round(float64(dx)))
+	n.margen.Arr += int(math.Round(float64(dy)))
+	if n.margen.Izq != 0 || n.margen.Arr != 0 || n.margen.Der != 0 || n.margen.Aba != 0 {
 		n.Margen = &n.margen
+	}
+	sx, sy := scaleViewD21(v, "scaleX", m.ahora()), scaleViewD21(v, "scaleY", m.ahora())
+	if sx != 1 {
+		n.ScaleX = &sx
+	}
+	if sy != 1 {
+		n.ScaleY = &sy
 	}
 	n.ajustaImagenD20 = v.campos["vista.adjustD20"] == true
 	aplicaColoresVistaD17(n, v)
@@ -6543,7 +6569,18 @@ func observaLayoutD20(n *nodoVista, m *maquinaDalvik) (bool, error) {
 		}
 		var v *objetoDalvik
 		if id, err := strconv.ParseUint(strings.TrimPrefix(n.IDRef, "0x"), 16, 32); err == nil {
-			v = m.vistas[uint32(id)]
+			v = vistaDeEjecucionPorID(m, uint32(id))
+			// The actual parent of programmatic children may belong to a Window
+			// inflation tree rather than the activity's flat view cache.
+			for _, child := range m.contenedores[uint32(id)] {
+				if child == nil {
+					continue
+				}
+				if parent, _ := child.campos[clavePadreVista].(*objetoDalvik); parent != nil && parent.id == uint32(id) {
+					v = parent
+					break
+				}
+			}
 		}
 		if v == nil {
 			v = m.vistaTablaD20(n.IDRef)

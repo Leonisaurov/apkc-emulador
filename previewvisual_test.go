@@ -1796,4 +1796,199 @@ func TestD20SolitaireOriginal(t *testing.T) {
 	if model.Ejecucion.Error != "" {
 		t.Fatal(model.Ejecucion.Error)
 	}
+	if e = s.aplicaEvento(eventoUsuario{Tipo: ordenAvanzarTipo, Dato: "500"}); e != nil {
+		t.Fatal(e)
+	}
+	s.actualizaRes()
+	model, e = s.modeloConResultado()
+	if e != nil || model.Ejecucion.Error != "" {
+		t.Fatalf("deal: %v / %v", e, model.Ejecucion.Error)
+	}
+	t.Logf("deal: %d DEX steps, %d nodes clock %d pending %v", model.Ejecucion.Pasos, model.Nodos, model.Ejecucion.Reloj, model.Ejecucion.RelojPendiente)
+	var cards []*nodoVista
+	var board func(*nodoVista)
+	board = func(n *nodoVista) {
+		if n == nil {
+			return
+		}
+		if strings.HasPrefix(n.IDRef, "vista-dinamica-") && n.Tipo == "ImageView" && n.Visible && n.Imagen != nil && n.Rect.Ancho > 0 && n.Rect.Alto > 0 {
+			cards = append(cards, n)
+		}
+		for _, h := range n.Hijos {
+			board(h)
+		}
+	}
+	board(model.Raiz)
+	if len(cards) < 52 {
+		t.Fatalf("expected real card bitmap views after scheduled deal, got %d", len(cards))
+	}
+	t.Logf("%d measured bitmap views; overlapping deck is not a playable board", len(cards))
+	before := model.Ejecucion.Pasos
+	if e = s.aplicaEvento(eventoUsuario{Tipo: "pulsar", Dato: cards[len(cards)-1].IDRef}); e != nil {
+		t.Fatal(e)
+	}
+	if e = s.aplicaEvento(eventoUsuario{Tipo: ordenAvanzarTipo, Dato: "1000"}); e != nil {
+		t.Fatal(e)
+	}
+	s.actualizaRes()
+	model, e = s.modeloConResultado()
+	if e != nil {
+		t.Fatal(e)
+	}
+	if model.Ejecucion.Error != "" || model.Ejecucion.Pasos <= before {
+		t.Fatalf("deck event: steps=%d error=%s", model.Ejecucion.Pasos, model.Ejecucion.Error)
+	}
+	t.Logf("deck tap dispatch: %d steps; not a verified card movement", model.Ejecucion.Pasos)
+}
+
+// Run original APK (unmodified) and verify actual bitmap views leave the deck.
+func TestD21SolitaireDeck(t *testing.T) {
+	ruta := os.Getenv("APKC_SOLITAIRE_APK")
+	if ruta == "" {
+		t.Skip("original Solitaire APK unavailable")
+	}
+	data, e := os.ReadFile(ruta)
+	if e != nil {
+		t.Fatal(e)
+	}
+	s, e := nuevaSesionPreview(data, "", "")
+	if e != nil {
+		t.Fatal(e)
+	}
+	model, e := s.modeloConResultado()
+	if e != nil {
+		t.Fatal(e)
+	}
+	var tiles []*nodoVista
+	var visit func(*nodoVista)
+	visit = func(n *nodoVista) {
+		if n == nil {
+			return
+		}
+		if n.Tipo == "ImageView" && n.Oyente && n.Imagen != nil && strings.HasPrefix(n.IDRef, "vista-dinamica-") {
+			tiles = append(tiles, n)
+		}
+		for _, h := range n.Hijos {
+			visit(h)
+		}
+	}
+	visit(model.Raiz)
+	if len(tiles) != 17 {
+		t.Fatalf("tiles=%d", len(tiles))
+	}
+	if e = s.aplicaEvento(eventoUsuario{Tipo: "pulsar", Dato: tiles[0].IDRef}); e != nil {
+		t.Fatal(e)
+	}
+	s.actualizaRes()
+	model, e = s.modeloConResultado()
+	if e != nil {
+		t.Fatal(e)
+	}
+	for _, delay := range []string{"500", "1000", "3000"} {
+		if e = s.aplicaEvento(eventoUsuario{Tipo: ordenAvanzarTipo, Dato: delay}); e != nil {
+			t.Fatal(e)
+		}
+		s.actualizaRes()
+		model, e = s.modeloConResultado()
+		if e != nil {
+			t.Fatal(e)
+		}
+	}
+	s.actualizaRes()
+	model, e = s.modeloConResultado()
+	if e != nil {
+		t.Fatal(e)
+	}
+	if !strings.HasSuffix(model.Actividad, "GameManager") || model.Ejecucion.Error != "" {
+		t.Fatalf("activity=%s error=%s", model.Actividad, model.Ejecucion.Error)
+	}
+	type point struct{ x, y int }
+	scan := func(root *nodoVista) (map[string]point, map[point]int, map[point]string) {
+		coords := map[string]point{}
+		hist := map[point]int{}
+		top := map[point]string{}
+		var walk func(*nodoVista)
+		walk = func(n *nodoVista) {
+			if n == nil {
+				return
+			}
+			if n.Tipo == "ImageView" && n.Imagen != nil && strings.HasPrefix(n.IDRef, "vista-dinamica-") {
+				p := point{n.Rect.X, n.Rect.Y}
+				coords[n.IDRef] = p
+				hist[p]++
+				if n.Visible && n.Oyente {
+					top[p] = n.IDRef
+				}
+			}
+			for _, h := range n.Hijos {
+				walk(h)
+			}
+		}
+		walk(root)
+		return coords, hist, top
+	}
+	before, hist, top := scan(model.Raiz)
+	var deck point
+	max := 0
+	for p, n := range hist {
+		if n > max {
+			deck, max = p, n
+		}
+	}
+	if max < 40 {
+		t.Fatalf("initial deck=%d hist=%v", max, hist)
+	}
+	if e = s.aplicaEvento(eventoUsuario{Tipo: "pulsar", Dato: top[deck]}); e != nil {
+		t.Fatal(e)
+	}
+	if e = s.aplicaEvento(eventoUsuario{Tipo: ordenAvanzarTipo, Dato: "1000"}); e != nil {
+		t.Fatal(e)
+	}
+	s.actualizaRes()
+	model, e = s.modeloConResultado()
+	if e != nil {
+		t.Fatal(e)
+	}
+	if model.Ejecucion.Error != "" {
+		t.Fatal(model.Ejecucion.Error)
+	}
+	after, hist2, _ := scan(model.Raiz)
+	moved := 0
+	for id, p := range before {
+		if q, ok := after[id]; ok && p == deck && q != deck {
+			moved++
+		}
+	}
+	if moved < 3 || hist2[deck] >= max {
+		t.Fatalf("deck did not deal: moved=%d count=%d -> %d", moved, max, hist2[deck])
+	}
+	t.Logf("original Solitaire: %d card views moved out of deck, %d -> %d remaining, %d DEX steps", moved, max, hist2[deck], model.Ejecucion.Pasos)
+	// Load an original flip animator resource and verify the parser respects its float keyframes.
+	a, e := s.m.loadScaleAnimatorD21(0x7f020001)
+	if e != nil {
+		t.Fatal(e)
+	}
+	cfg, ok := a.campos["animator.scaleD21"].(*scaleAnimationD21)
+	if !ok || len(cfg.tracks) == 0 || cfg.duration <= 0 {
+		t.Fatalf("animator=%+v", cfg)
+	}
+	tr := cfg.tracks[0]
+	if tr.property != "scaleX" || tr.from != 1 || tr.to != 0 || tr.duration != 100 {
+		t.Fatalf("unexpected original animator track: %+v", tr)
+	}
+	target := objDe("Landroid/widget/ImageView;")
+	m := maquinaDeStubs()
+	cfg.target = target
+	if _, ok, e := m.scaleAnimatorCallD21(a, cfg, "start", "()V", nil); e != nil || !ok {
+		t.Fatalf("start animator %v %v", ok, e)
+	}
+	if v := scaleViewD21(target, "scaleX", 50); v < .499 || v > .501 {
+		t.Fatalf("midpoint %f", v)
+	}
+	for m.vence(100) {
+	}
+	if v := scaleViewD21(target, "scaleX", 100); v != 0 || cfg.running {
+		t.Fatalf("finish %v running=%v", v, cfg.running)
+	}
+	t.Logf("original animator tracks=%+v duration=%d, midpoint and final scale verified", cfg.tracks, cfg.duration)
 }

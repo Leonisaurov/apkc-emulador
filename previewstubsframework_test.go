@@ -8724,3 +8724,107 @@ func TestD19ManagedBitmap(t *testing.T) {
 		t.Fatal("recycled access")
 	}
 }
+
+func TestD21ReflectArray(t *testing.T) {
+	c := objDe("Ljava/lang/Class;")
+	c.campos["Ljava/lang/Class;.$tipo"] = "J"
+	dims := &arregloDalvik{tipo: "[I", datos: []any{int32(2), int32(3)}}
+	v, ok, e := newReflectArrayD21(c, dims, "(Ljava/lang/Class;[I)Ljava/lang/Object;")
+	if !ok || e != nil {
+		t.Fatalf("%v %v", ok, e)
+	}
+	a := v.(*arregloDalvik)
+	x := a.datos[0].(*arregloDalvik)
+	y := a.datos[1].(*arregloDalvik)
+	if a.tipo != "[[J" || x.tipo != "[J" || len(x.datos) != 3 || x == y {
+		t.Fatal("incorrect rectangular array")
+	}
+	x.datos[0] = int64(9)
+	if y.datos[0] != int64(0) {
+		t.Fatal("rows share storage or wrong primitive default")
+	}
+	for _, d := range [][]any{{int32(-1)}, {}, {int32(1 << 20), int32(0)}} {
+		_, _, e := newReflectArrayD21(c, &arregloDalvik{tipo: "[I", datos: d}, "(Ljava/lang/Class;[I)Ljava/lang/Object;")
+		if e == nil {
+			t.Fatalf("invalid dimensions accepted %v", d)
+		}
+	}
+}
+func TestD21EmptyHandlerMessages(t *testing.T) {
+	m := maquinaDeStubs()
+	h := objDe("Landroid/os/Handler;")
+	v, ok, e := m.intentaStub([]string{h.clase}, "sendEmptyMessageDelayed", "(IJ)Z", []any{int32(42), int64(200)}, h)
+	if e != nil || !ok || v != int32(1) || len(m.cola) != 1 {
+		t.Fatalf("%v %v %v", v, ok, e)
+	}
+	q := m.cola[0]
+	if q.instante != 200 || q.handler != h || q.message.campos["Landroid/os/Message;.what"] != int32(42) {
+		t.Fatal("incorrect message payload or time")
+	}
+	if m.vence(199) {
+		t.Fatal("delivered too soon")
+	}
+	if !m.vence(200) {
+		t.Fatal("message not delivered")
+	}
+}
+func TestD21MarginAndPointF(t *testing.T) {
+	m := maquinaDeStubs()
+	p := objDe("Landroid/widget/RelativeLayout$LayoutParams;")
+	_, ok, e := m.intentaStub([]string{p.clase}, "setMargins", "(IIII)V", []any{int32(1), int32(2), int32(3), int32(4)}, p)
+	if e != nil || !ok || p.campos["Landroid/view/ViewGroup$MarginLayoutParams;.topMargin"] != int32(2) {
+		t.Fatalf("margin %v %v", ok, e)
+	}
+	q := objDe("Landroid/graphics/PointF;")
+	_, ok, e = m.intentaStub([]string{q.clase}, "<init>", "(FF)V", []any{float32(2.5), float32(-3)}, q)
+	if e != nil || !ok || q.campos[q.clase+".x"] != float32(2.5) || q.campos[q.clase+".y"] != float32(-3) {
+		t.Fatalf("point %v %v", ok, e)
+	}
+}
+
+func TestD21FloatParsing(t *testing.T) {
+	m := maquinaDeStubs()
+	for _, tc := range []struct {
+		s    string
+		want float32
+	}{{"1.5", 1.5}, {" 0x1.8p1f ", 3}, {"-2.5e-1", -.25}} {
+		v, ok, e := m.intentaStub([]string{"Ljava/lang/Float;"}, "parseFloat", "(Ljava/lang/String;)F", []any{cadenaObjeto(tc.s)}, nil)
+		if e != nil || !ok || v != tc.want {
+			t.Fatalf("%q -> %v %v %v", tc.s, v, ok, e)
+		}
+	}
+	for _, s := range []string{"abc", "1_0", "Inf"} {
+		_, _, e := m.intentaStub([]string{"Ljava/lang/Float;"}, "parseFloat", "(Ljava/lang/String;)F", []any{cadenaObjeto(s)}, nil)
+		if e == nil {
+			t.Fatalf("invalid %q accepted", s)
+		}
+	}
+}
+func TestD21TranslationClock(t *testing.T) {
+	m := maquinaDeStubs()
+	a := objDe("Landroid/view/animation/TranslateAnimation;")
+	v := objDe("Landroid/view/View;")
+	for _, c := range []struct {
+		n, p string
+		args []any
+	}{{"<init>", "(FFFF)V", []any{float32(0), float32(20), float32(0), float32(10)}}, {"setDuration", "(J)V", []any{int64(200)}}} {
+		_, ok, e := m.intentaStub([]string{a.clase}, c.n, c.p, c.args, a)
+		if e != nil || !ok {
+			t.Fatalf("%s: %v %v", c.n, ok, e)
+		}
+	}
+	_, ok, e := m.intentaStub([]string{v.clase}, "startAnimation", "(Landroid/view/animation/Animation;)V", []any{a}, v)
+	if e != nil || !ok || len(m.cola) != 2 {
+		t.Fatalf("start %v %v", ok, e)
+	}
+	x, y := translateOffsetD21(v, 100)
+	if x != 10 || y != 5 {
+		t.Fatalf("midpoint %v %v", x, y)
+	}
+	for m.vence(200) {
+	}
+	x, y = translateOffsetD21(v, 200)
+	if x != 0 || y != 0 {
+		t.Fatal("animation was not removed")
+	}
+}

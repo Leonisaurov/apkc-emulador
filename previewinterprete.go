@@ -14764,6 +14764,63 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			"Landroid/widget/CompoundButton;", "Landroid/widget/CheckedTextView;")
 	}
 	obj, _ := receptor.(*objetoDalvik)
+	if obj != nil && es("Landroid/graphics/PointF;") && (nombre == "<init>" || nombre == "set") {
+		if proto == "(FF)V" && len(vals) == 2 {
+			x, e := aFloat32(vals[0])
+			if e != nil {
+				return nil, true, e
+			}
+			y, e := aFloat32(vals[1])
+			if e != nil {
+				return nil, true, e
+			}
+			obj.campos["Landroid/graphics/PointF;.x"] = x
+			obj.campos["Landroid/graphics/PointF;.y"] = y
+			return nil, true, nil
+		}
+		if nombre == "<init>" && proto == "()V" {
+			obj.campos["Landroid/graphics/PointF;.x"] = float32(0)
+			obj.campos["Landroid/graphics/PointF;.y"] = float32(0)
+			return nil, true, nil
+		}
+	}
+	if nombre == "loadAnimator" && es("Landroid/animation/AnimatorInflater;") && proto == "(Landroid/content/Context;I)Landroid/animation/Animator;" && len(vals) == 2 {
+		id, e := aInt32(vals[1])
+		if e != nil {
+			return nil, true, e
+		}
+		v, e := m.loadScaleAnimatorD21(uint32(id))
+		return v, true, e
+	}
+	if obj != nil {
+		if a, ok := obj.campos["animator.scaleD21"].(*scaleAnimationD21); ok {
+			if v, ok, e := m.scaleAnimatorCallD21(obj, a, nombre, proto, vals); ok || e != nil {
+				return v, ok, e
+			}
+		}
+		if esVista() {
+			switch nombre {
+			case "getScaleX", "getScaleY":
+				if proto == "()F" && len(vals) == 0 {
+					return scaleViewD21(obj, "scale"+nombre[len(nombre)-1:], m.ahora()), true, nil
+				}
+			case "setScaleX", "setScaleY":
+				if proto == "(F)V" && len(vals) == 1 {
+					v, e := aFloat32(vals[0])
+					if e != nil {
+						return nil, true, e
+					}
+					obj.campos["vista.scale"+nombre[len(nombre)-1:]+"D21"] = v
+					return nil, true, nil
+				}
+			}
+		}
+	}
+	if obj != nil {
+		if v, ok, e := m.translateAnimationD21(obj, esVista(), nombre, proto, vals); ok || e != nil {
+			return v, ok, e
+		}
+	}
 	if obj != nil && es("Landroid/view/MotionEvent;") && obj.campos["motion.actionD20"] != nil && len(vals) == 0 {
 		switch nombre {
 		case "getAction", "getActionMasked":
@@ -15245,6 +15302,22 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 		}
 		if es(handlerD16) && obj != nil {
 			switch nombre {
+			case "sendEmptyMessage", "sendEmptyMessageDelayed":
+				if (proto == "(I)Z" && len(vals) == 1) || (proto == "(IJ)Z" && len(vals) == 2) {
+					what, e := aInt32(vals[0])
+					if e != nil {
+						return nil, true, e
+					}
+					var delay int64
+					if len(vals) == 2 {
+						delay, e = aInt64(vals[1])
+						if e != nil {
+							return nil, true, e
+						}
+					}
+					msg := &objetoDalvik{clase: "Landroid/os/Message;", campos: map[string]any{"Landroid/os/Message;.what": what}}
+					return m.enqueueMessageD16(obj, msg, delay)
+				}
 			case "sendMessage", "sendMessageDelayed":
 				if len(vals) == 1 || len(vals) == 2 {
 					msg, _ := vals[0].(*objetoDalvik)
@@ -17260,6 +17333,9 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			return nil, true, nuevaExcepcion("Ljava/lang/NullPointerException;", "metrics")
 		}
 	case "getSystemService":
+		if len(vals) == 1 && obj != nil && esContexto() && stubsFrameworkActivos && proto == "(Ljava/lang/Class;)Ljava/lang/Object;" && claseDeLiteral(vals[0]) == "Landroid/app/NotificationManager;" {
+			return m.intentaStub(candidatos, nombre, "(Ljava/lang/String;)Ljava/lang/Object;", []any{"notification"}, receptor)
+		}
 		if len(vals) == 1 && obj != nil && esContexto() && textoDe(vals[0]) == "window" {
 			return windowManagerD17(obj), true, nil
 		}
@@ -18749,6 +18825,13 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 				if padre, _ := hijo.campos[clavePadreVista].(*objetoDalvik); padre != nil && (indexed || obj.campos["vista.infladaD17"] == true) {
 					return nil, true, nuevaExcepcion("Ljava/lang/IllegalStateException;", "child already has a parent")
 				}
+				// addView(View, LayoutParams) and addView(View, index, LayoutParams)
+				// attach the supplied parameters to this exact child instance.
+				if proto == "(Landroid/view/View;Landroid/view/ViewGroup$LayoutParams;)V" || proto == "(Landroid/view/View;ILandroid/view/ViewGroup$LayoutParams;)V" {
+					if params, ok := vals[len(vals)-1].(*objetoDalvik); ok && params != nil {
+						hijo.campos["vista.layoutParams"] = params
+					}
+				}
 				restaura(hijo)
 				hijo.campos[clavePadreVista] = obj
 				obj.hijosCodigo = slices.Insert(obj.hijosCodigo, idx, hijo)
@@ -18793,6 +18876,19 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			if obj.id != 0 {
 				delete(m.contenedores, obj.id)
 				m.listaRefrescada = obj.id
+			}
+			return nil, true, nil
+		}
+	case "bringToFront":
+		if obj != nil && esVista() && proto == "()V" && len(vals) == 0 {
+			if parent, _ := obj.campos[clavePadreVista].(*objetoDalvik); parent != nil {
+				if i := slices.Index(parent.hijosCodigo, obj); i >= 0 && i < len(parent.hijosCodigo)-1 {
+					copy(parent.hijosCodigo[i:], parent.hijosCodigo[i+1:])
+					parent.hijosCodigo[len(parent.hijosCodigo)-1] = obj
+					if parent.id != 0 {
+						m.contenedores[parent.id] = append([]*objetoDalvik(nil), parent.hijosCodigo...)
+					}
+				}
 			}
 			return nil, true, nil
 		}
@@ -18854,9 +18950,23 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 	case "setMargins":
 		// los márgenes se guardan en los parámetros por si la app vuelve a leerlos; el modelo
 		// sigue midiendo desde el layout.
-		if len(vals) == 4 && obj != nil && es("Landroid/view/ViewGroup$MarginLayoutParams;") {
+		if len(vals) == 4 && obj != nil && es("Landroid/view/ViewGroup$MarginLayoutParams;", "Landroid/widget/RelativeLayout$LayoutParams;", "Landroid/widget/LinearLayout$LayoutParams;", "Landroid/widget/FrameLayout$LayoutParams;", "Landroid/widget/TableRow$LayoutParams;") {
+			for i, k := range []string{"left", "top", "right", "bottom"} {
+				v, e := aInt32(vals[i])
+				if e != nil {
+					return nil, true, e
+				}
+				obj.campos["Landroid/view/ViewGroup$MarginLayoutParams;."+k+"Margin"] = v
+			}
 			obj.campos["layoutParams.margenes"] = append([]any(nil), vals...)
 			return nil, true, nil
+		}
+	case "getVisibility":
+		if len(vals) == 0 && obj != nil && (esVista() || es("Landroid/view/View;")) {
+			if bits, ok := bitsDeVisibilidad(obj.campos["vista.visibilidad"]); ok {
+				return int32(bits), true, nil
+			}
+			return int32(0), true, nil
 		}
 	case "setVisibility":
 		if len(vals) == 1 && obj != nil && (es("Landroid/view/View;") || esVista()) {
@@ -20895,6 +21005,9 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			return m.classLoaderSintetico(), true, nil
 		}
 	case "newInstance":
+		if obj == nil && es("Ljava/lang/reflect/Array;") && len(vals) == 2 && (proto == "(Ljava/lang/Class;I)Ljava/lang/Object;" || proto == "(Ljava/lang/Class;[I)Ljava/lang/Object;") {
+			return newReflectArrayD21(vals[0], vals[1], proto)
+		}
 		if len(vals) == 0 && obj != nil && es("Ljava/lang/Class;") && proto == "()Ljava/lang/Object;" {
 			descriptor := claseDeLiteral(obj)
 			clase := (*claseDalvik)(nil)
@@ -23003,6 +23116,38 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			return &objetoDalvik{clase: "Ljava/util/logging/Logger;", campos: map[string]any{
 				"logger.nombre": textoDe(vals[0]),
 			}}, true, nil
+		}
+	case "parseFloat", "parseDouble":
+		if len(vals) == 1 && ((nombre == "parseFloat" && es("Ljava/lang/Float;") && proto == "(Ljava/lang/String;)F") || (nombre == "parseDouble" && es("Ljava/lang/Double;") && proto == "(Ljava/lang/String;)D")) {
+			if esNuloDalvikRef(vals[0]) {
+				return nil, true, nuevaExcepcion("Ljava/lang/NullPointerException;", "numeric string")
+			}
+			text := strings.TrimFunc(textoDe(vals[0]), func(r rune) bool { return r <= 0x20 })
+			if len(text) > 0 && strings.ContainsRune("fFdD", rune(text[len(text)-1])) {
+				text = text[:len(text)-1]
+			}
+			bits := 64
+			if nombre == "parseFloat" {
+				bits = 32
+			}
+			// Java allows decimal/hex floating point, NaN and signed Infinity, but not underscores or Go's Inf.
+			unsigned := strings.TrimPrefix(strings.TrimPrefix(text, "+"), "-")
+			if strings.Contains(text, "_") || (strings.EqualFold(unsigned, "inf") || (strings.EqualFold(unsigned, "infinity") && unsigned != "Infinity") || (strings.EqualFold(unsigned, "nan") && unsigned != "NaN")) {
+				return nil, true, nuevaExcepcion("Ljava/lang/NumberFormatException;", "For input string: %q", textoDe(vals[0]))
+			}
+			if unsigned == "NaN" {
+				text = "NaN"
+			}
+			v, e := strconv.ParseFloat(text, bits)
+			if e != nil {
+				if n, ok := e.(*strconv.NumError); !ok || n.Err != strconv.ErrRange {
+					return nil, true, nuevaExcepcion("Ljava/lang/NumberFormatException;", "For input string: %q", textoDe(vals[0]))
+				}
+			}
+			if bits == 32 {
+				return float32(v), true, nil
+			}
+			return v, true, nil
 		}
 	case "parseInt":
 		if len(vals) >= 1 && es("Ljava/lang/Integer;", "Ljava/lang/Long;") {
@@ -27316,4 +27461,482 @@ func (m *maquinaDalvik) alcanceVisibleD20(parent any) (*objetoDalvik, error) {
 		return nil, err
 	}
 	return makeObj(anim+"AnimatedContentScopeImpl;", "("+anim+"AnimatedVisibilityScope;)V", []any{delegate}, []string{anim + "AnimatedVisibilityScope;"})
+}
+
+// Construct a real rectangular Java array; each nested row has independent identity.
+// The allocation budget is a host resource limit, not a Java success or a fake array.
+func newReflectArrayD21(component, dimensions any, proto string) (any, bool, error) {
+	if esNuloDalvikRef(component) || (strings.Contains(proto, "[I)") && esNuloDalvikRef(dimensions)) {
+		return nil, true, nuevaExcepcion("Ljava/lang/NullPointerException;", "Array.newInstance")
+	}
+	typ := claseDeLiteral(component)
+	if typ == "" || typ == "V" {
+		return nil, true, nuevaExcepcion("Ljava/lang/IllegalArgumentException;", "invalid array component")
+	}
+	var dims []int32
+	if strings.Contains(proto, "[I)") {
+		a, ok := dimensions.(*arregloDalvik)
+		if !ok || a.tipo != "[I" {
+			return nil, true, nuevaExcepcion("Ljava/lang/IllegalArgumentException;", "dimensions must be int[]")
+		}
+		for _, v := range a.datos {
+			n, e := aInt32(v)
+			if e != nil {
+				return nil, true, e
+			}
+			dims = append(dims, n)
+		}
+	} else {
+		n, e := aInt32(dimensions)
+		if e != nil {
+			return nil, true, e
+		}
+		dims = []int32{n}
+	}
+	rank := 0
+	for _, r := range typ {
+		if r != '[' {
+			break
+		}
+		rank++
+	}
+	if len(dims) == 0 || len(dims)+rank > 255 {
+		return nil, true, nuevaExcepcion("Ljava/lang/IllegalArgumentException;", "invalid array rank")
+	}
+	for _, n := range dims {
+		if n < 0 {
+			return nil, true, nuevaExcepcion("Ljava/lang/NegativeArraySizeException;", "%d", n)
+		}
+	}
+	budget := int64(1 << 20)
+	count := int64(1)
+	for _, n := range dims {
+		if count == 0 {
+			break
+		}
+		// Count both array objects and slots, including zero-length rows.
+		if count > budget {
+			return nil, true, fmt.Errorf("reflect array exceeds allocation budget")
+		}
+		budget -= count
+		if int64(n) > budget/count {
+			return nil, true, fmt.Errorf("reflect array exceeds allocation budget")
+		}
+		count *= int64(n)
+		budget -= count
+	}
+	var build func(int) *arregloDalvik
+	build = func(depth int) *arregloDalvik {
+		t := strings.Repeat("[", len(dims)-depth) + typ
+		a := &arregloDalvik{tipo: t, datos: make([]any, int(dims[depth]))}
+		for i := range a.datos {
+			if depth+1 < len(dims) {
+				a.datos[i] = build(depth + 1)
+			} else {
+				a.datos[i] = valorCero(typ)
+			}
+		}
+		return a
+	}
+	return build(0), true, nil
+}
+
+// TranslateAnimation's listener lifecycle runs on the existing logical clock.
+// Only absolute pixel translations and a linear interpolator are modeled.
+type translateStateD21 struct {
+	fromX, toX, fromY, toY float32
+	duration, start        int64
+	fillAfter              bool
+	listener               *objetoDalvik
+	generation             uint64
+	ended                  bool
+}
+
+func (m *maquinaDalvik) translateAnimationD21(o *objetoDalvik, view bool, n, p string, args []any) (any, bool, error) {
+	const key = "animation.translateD21"
+	if o.clase == "Landroid/view/animation/TranslateAnimation;" {
+		if n == "<init>" && p == "(FFFF)V" && len(args) == 4 {
+			var f [4]float32
+			for i := range f {
+				v, e := aFloat32(args[i])
+				if e != nil {
+					return nil, true, e
+				}
+				f[i] = v
+			}
+			o.campos[key] = &translateStateD21{fromX: f[0], toX: f[1], fromY: f[2], toY: f[3]}
+			return nil, true, nil
+		}
+		if a, ok := o.campos[key].(*translateStateD21); ok {
+			switch n {
+			case "setDuration":
+				if p == "(J)V" && len(args) == 1 {
+					d, e := aInt64(args[0])
+					if e != nil {
+						return nil, true, e
+					}
+					if d < 0 {
+						return nil, true, nuevaExcepcion("Ljava/lang/IllegalArgumentException;", "negative animation duration")
+					}
+					a.duration = d
+					return nil, true, nil
+				}
+			case "setFillAfter":
+				if p == "(Z)V" && len(args) == 1 {
+					a.fillAfter = boolDe(args[0])
+					return nil, true, nil
+				}
+			case "setAnimationListener":
+				if p == "(Landroid/view/animation/Animation$AnimationListener;)V" && len(args) == 1 {
+					a.listener, _ = args[0].(*objetoDalvik)
+					return nil, true, nil
+				}
+			}
+		}
+	}
+	if !view {
+		return nil, false, nil
+	}
+	const active = "vista.translateD21"
+	if n == "clearAnimation" && p == "()V" {
+		if old, _ := o.campos[active].(*translateStateD21); old != nil {
+			old.generation++
+			delete(o.campos, active)
+			return nil, true, nil
+		}
+		return nil, false, nil
+	}
+	if n != "startAnimation" || p != "(Landroid/view/animation/Animation;)V" || len(args) != 1 {
+		return nil, false, nil
+	}
+	anim, _ := args[0].(*objetoDalvik)
+	if anim == nil {
+		return nil, true, nuevaExcepcion("Ljava/lang/NullPointerException;", "animation")
+	}
+	config, ok := anim.campos[key].(*translateStateD21)
+	if !ok {
+		return nil, false, nil
+	}
+	if config.duration > math.MaxInt64-m.ahora() {
+		return nil, true, nuevaExcepcion("Ljava/lang/IllegalArgumentException;", "duration overflow")
+	}
+	if old, _ := o.campos[active].(*translateStateD21); old != nil {
+		old.generation++
+	}
+	// Independent playback state for each view; config and callbacks retain actual Java objects.
+	copy := *config
+	a := &copy
+	a.start = m.ahora()
+	a.ended = false
+	o.campos[active] = a
+	gen := a.generation
+	call := func(name string) error {
+		if a.listener == nil {
+			return nil
+		}
+		const sig = "(Landroid/view/animation/Animation;)V"
+		met := m.buscaMetodo(a.listener.clase, name, sig)
+		if met == nil {
+			return fmt.Errorf("animation listener %s lacks %s", a.listener.clase, name)
+		}
+		_, e := m.ejecutaCuerpo(a.listener.clase, met, []any{a.listener, anim}, []string{a.listener.clase, "Landroid/view/animation/Animation;"})
+		return e
+	}
+	// Android View also receives its protected lifecycle callbacks, independently of
+	// AnimationListener. Subclasses may commit the animated geometry at onAnimationEnd.
+	callView := func(name string) error {
+		if m.prog == nil {
+			return nil
+		}
+		owner := ownerOfD17(o)
+		met := m.buscaMetodo(owner, name, "()V")
+		if met == nil || met.item == nil {
+			return nil
+		}
+		_, e := m.ejecutaCuerpo(owner, met, []any{o}, []string{owner})
+		return e
+	}
+	m.programa(a.start, "TranslateAnimation.start", nil, func() error {
+		if a.generation != gen {
+			return nil
+		}
+		if e := callView("onAnimationStart"); e != nil {
+			return e
+		}
+		return call("onAnimationStart")
+	})
+	m.programa(a.start+a.duration, "TranslateAnimation.end", nil, func() error {
+		if a.generation != gen {
+			return nil
+		}
+		a.ended = true
+		if !a.fillAfter && o.campos[active] == a {
+			delete(o.campos, active)
+		}
+		if e := call("onAnimationEnd"); e != nil {
+			return e
+		}
+		return callView("onAnimationEnd")
+	})
+	return nil, true, nil
+}
+func translateOffsetD21(v *objetoDalvik, now int64) (float32, float32) {
+	a, _ := v.campos["vista.translateD21"].(*translateStateD21)
+	if a == nil || a.ended && !a.fillAfter {
+		return 0, 0
+	}
+	f := float32(1)
+	if a.duration > 0 {
+		f = float32(math.Max(0, math.Min(1, float64(now-a.start)/float64(a.duration))))
+	}
+	return a.fromX + (a.toX-a.fromX)*f, a.fromY + (a.toY-a.fromY)*f
+}
+
+// D21 property animation: XML sets of explicit float scaleX/scaleY tracks.
+// Unsupported XML is rejected rather than inventing animation values.
+type scaleTrackD21 struct {
+	property        string
+	from, to        float32
+	delay, duration int64
+}
+type scaleAnimationD21 struct {
+	tracks     []scaleTrackD21
+	duration   int64
+	started    int64
+	target     *objetoDalvik
+	listeners  []*objetoDalvik
+	generation uint64
+	running    bool
+}
+
+func (m *maquinaDalvik) loadScaleAnimatorD21(id uint32) (*objetoDalvik, error) {
+	bad := func(s string) (*objetoDalvik, error) {
+		return nil, nuevaExcepcion("Ljava/lang/UnsupportedOperationException;", "AnimatorInflater: %s", s)
+	}
+	if m.apk == nil || m.tabla == nil {
+		return bad("resources unavailable")
+	}
+	v, _, err := resolveResourceD17(m.tabla, id, true)
+	if err != nil {
+		return nil, err
+	}
+	if v.tipo != tipoCadena || int(v.datos) >= len(m.tabla.global.cadenas) {
+		return bad("not an XML resource")
+	}
+	data, err := entradaDeZip(m.apk, m.tabla.global.cadenas[v.datos])
+	if err != nil {
+		return nil, err
+	}
+	ax, err := leeAXML(data)
+	if err != nil {
+		return nil, err
+	}
+	c := &contextoVista{axml: ax, tabla: m.tabla}
+	root, err := c.arbol()
+	if err != nil {
+		return nil, err
+	}
+	if root.nombre != "set" && root.nombre != "objectAnimator" {
+		return bad(root.nombre)
+	}
+	a := &scaleAnimationD21{}
+	var read func(*elementoLeido, int, int64) (int64, error)
+	read = func(el *elementoLeido, depth int, offset int64) (int64, error) {
+		if depth > 8 || len(a.tracks) >= 64 {
+			return 0, fmt.Errorf("animator complexity limit")
+		}
+		attr := func(n string) (valor, bool) { return el.atributo(uriDeRecursos, n) }
+		if el.nombre == "set" {
+			seq := false
+			if x, ok := attr("ordering"); ok {
+				seq = x.datos == 1 || c.texto(x) == "sequentially"
+			}
+			var end int64
+			for _, ch := range el.hijos {
+				start := offset
+				if seq {
+					start += end
+				}
+				d, e := read(ch, depth+1, start)
+				if e != nil {
+					return 0, e
+				}
+				if seq {
+					end += d
+				} else if d > end {
+					end = d
+				}
+			}
+			return end, nil
+		}
+		if el.nombre != "objectAnimator" || len(el.hijos) != 0 {
+			return 0, fmt.Errorf("unsupported animator node %s", el.nombre)
+		}
+		for _, name := range []string{"interpolator", "repeatCount", "repeatMode", "pathData", "propertyXName", "propertyYName"} {
+			if _, ok := attr(name); ok {
+				return 0, fmt.Errorf("unsupported animator attribute %s", name)
+			}
+		}
+		p, ok := attr("propertyName")
+		if !ok {
+			return 0, fmt.Errorf("missing propertyName")
+		}
+		prop := c.texto(p)
+		if prop != "scaleX" && prop != "scaleY" {
+			return 0, fmt.Errorf("unsupported property %s", prop)
+		}
+		number := func(n string) (float32, error) {
+			v, ok := attr(n)
+			if !ok {
+				return 0, fmt.Errorf("missing %s", n)
+			}
+			var f float64
+			var e error
+			if v.tipo == 0x04 {
+				f = float64(math.Float32frombits(v.datos))
+			} else if v.tipo == tipoEnteroDec || v.tipo == tipoEnteroHex {
+				f = float64(int32(v.datos))
+			} else {
+				f, e = strconv.ParseFloat(c.texto(v), 32)
+			}
+			if e != nil || math.IsInf(f, 0) || math.IsNaN(f) {
+				return 0, fmt.Errorf("invalid %s", n)
+			}
+			return float32(f), nil
+		}
+		from, e := number("valueFrom")
+		if e != nil {
+			return 0, e
+		}
+		to, e := number("valueTo")
+		if e != nil {
+			return 0, e
+		}
+		integer := func(n string, def int64) (int64, error) {
+			v, ok := attr(n)
+			if !ok {
+				return def, nil
+			}
+			f, e := strconv.ParseInt(c.texto(v), 10, 64)
+			if e != nil || f < 0 || f > 86400000 {
+				return 0, fmt.Errorf("invalid %s", n)
+			}
+			return f, nil
+		}
+		d, e := integer("duration", 300)
+		if e != nil {
+			return 0, e
+		}
+		delay, e := integer("startOffset", 0)
+		if e != nil {
+			return 0, e
+		}
+		a.tracks = append(a.tracks, scaleTrackD21{prop, from, to, offset + delay, d})
+		return delay + d, nil
+	}
+	a.duration, err = read(root, 0, 0)
+	if err != nil {
+		return bad(err.Error())
+	}
+	if len(a.tracks) == 0 {
+		return bad("empty set")
+	}
+	cl := "Landroid/animation/AnimatorSet;"
+	if root.nombre == "objectAnimator" {
+		cl = "Landroid/animation/ObjectAnimator;"
+	}
+	return &objetoDalvik{clase: cl, campos: map[string]any{"animator.scaleD21": a}}, nil
+}
+func scaleViewD21(o *objetoDalvik, property string, now int64) float32 {
+	v, ok := o.campos["vista."+property+"D21"].(float32)
+	if !ok {
+		v = 1
+	}
+	if a, ok := o.campos["vista.activeScaleD21"].(*scaleAnimationD21); ok && a.running {
+		for _, tr := range a.tracks {
+			if tr.property != property || now < a.started+tr.delay {
+				continue
+			}
+			f := float64(1)
+			if tr.duration > 0 {
+				f = math.Max(0, math.Min(1, float64(now-a.started-tr.delay)/float64(tr.duration)))
+			}
+			f = (1 - math.Cos(math.Pi*f)) / 2
+			v = tr.from + float32(f)*(tr.to-tr.from)
+		}
+	}
+	return v
+}
+func (m *maquinaDalvik) scaleAnimatorCallD21(o *objetoDalvik, a *scaleAnimationD21, n, p string, args []any) (any, bool, error) {
+	call := func(name string) error {
+		for _, l := range append([]*objetoDalvik(nil), a.listeners...) {
+			owner := ownerOfD17(l)
+			met := m.buscaMetodo(owner, name, "(Landroid/animation/Animator;)V")
+			if met != nil && met.item != nil {
+				if _, e := m.ejecutaCuerpo(owner, met, []any{l, o}, []string{owner, "Landroid/animation/Animator;"}); e != nil {
+					return e
+				}
+			}
+		}
+		return nil
+	}
+	switch n {
+	case "setTarget":
+		if p == "(Ljava/lang/Object;)V" && len(args) == 1 {
+			a.target, _ = args[0].(*objetoDalvik)
+			return nil, true, nil
+		}
+	case "addListener":
+		if p == "(Landroid/animation/Animator$AnimatorListener;)V" && len(args) == 1 {
+			if l, ok := args[0].(*objetoDalvik); ok && l != nil {
+				a.listeners = append(a.listeners, l)
+			}
+			return nil, true, nil
+		}
+	case "removeListener":
+		if p == "(Landroid/animation/Animator$AnimatorListener;)V" && len(args) == 1 {
+			l, _ := args[0].(*objetoDalvik)
+			a.listeners = slices.DeleteFunc(a.listeners, func(v *objetoDalvik) bool { return v == l })
+			return nil, true, nil
+		}
+	case "isRunning", "isStarted":
+		if p == "()Z" && len(args) == 0 {
+			return boolAInt(a.running), true, nil
+		}
+	case "start":
+		if p == "()V" && len(args) == 0 {
+			if a.target == nil {
+				return nil, true, nuevaExcepcion("Ljava/lang/IllegalStateException;", "animator has no target")
+			}
+			if a.duration > math.MaxInt64-m.ahora() {
+				return nil, true, nuevaExcepcion("Ljava/lang/IllegalArgumentException;", "animation duration overflow")
+			}
+			if a.running {
+				return nil, true, nuevaExcepcion("Ljava/lang/IllegalStateException;", "animator already running")
+			}
+			a.started = m.ahora()
+			a.running = true
+			a.generation++
+			gen := a.generation
+			a.target.campos["vista.activeScaleD21"] = a
+			if e := call("onAnimationStart"); e != nil {
+				return nil, true, e
+			}
+			m.programa(a.started+a.duration, "AnimatorSet.scale", nil, func() error {
+				if gen != a.generation {
+					return nil
+				}
+				a.running = false
+				for _, tr := range a.tracks {
+					a.target.campos["vista."+tr.property+"D21"] = tr.to
+				}
+				if a.target.campos["vista.activeScaleD21"] == a {
+					delete(a.target.campos, "vista.activeScaleD21")
+				}
+				return call("onAnimationEnd")
+			})
+			return nil, true, nil
+		}
+	}
+	return nil, false, nil
 }
