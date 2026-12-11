@@ -6529,6 +6529,6 @@ func (m *maquinaDalvik) ObserveJNIExecution(method nativearm64.NativeMethod, ste
 	if booleanResult != nil {
 		result = fmt.Sprintf(" boolean=%t", *booleanResult)
 	}
-	m.avisaConCategoria("runtime-nativo", "jni-call-"+status, method.Class+"."+method.Name+method.Signature,
-		"JNI %s.%s%s %s steps=%d%s", method.Class, method.Name, method.Signature, status, steps, result)
+	// Explicit CLI laboratory trace is independent of the bounded UI warnings.
+	fmt.Fprintf(os.Stderr, "JNI-TRACE %s.%s%s %s steps=%d%s\n", method.Class, method.Name, method.Signature, status, steps, result)
 }
