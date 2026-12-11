@@ -1985,6 +1985,59 @@ func normalizaRutaFile(ruta string) string {
 	return resultado
 }
 
+// rutaAbsolutaFile usa el directorio de trabajo invitado de System.getProperty.
+func rutaAbsolutaFile(ruta string) string {
+	if strings.HasPrefix(ruta, "/") {
+		return ruta
+	}
+	return "/" + ruta
+}
+
+// rutaCanonicaFile resuelve alias y enlaces intermedios del guest, nunca del host.
+// Obtener una ruta no concede permisos ni crea archivos.
+func (m *maquinaDalvik) rutaCanonicaFile(ruta string) (string, error) {
+	rom := m.romActiva()
+	if rom == nil || strings.IndexByte(ruta, 0) >= 0 || len(ruta) > maxVirtualGuestPathBytes {
+		return "", nuevaExcepcion("Ljava/io/IOException;", "Invalid guest path")
+	}
+	pendientes := strings.Split(rutaAbsolutaFile(ruta), "/")
+	actual := "/"
+	enlaces := 0
+	for len(pendientes) > 0 {
+		parte := pendientes[0]
+		pendientes = pendientes[1:]
+		switch parte {
+		case "", ".":
+			continue
+		case "..":
+			actual = path.Dir(actual)
+			continue
+		}
+		actual = rom.canonica(path.Join(actual, parte))
+		if len(actual) > maxVirtualGuestPathBytes {
+			return "", nuevaExcepcion("Ljava/io/IOException;", "Guest path too long")
+		}
+		if !m.esRutaPrivadaPropia(actual) && !rom.accesoPermitido(actual, "android.permission.READ_EXTERNAL_STORAGE", "android.permission.WRITE_EXTERNAL_STORAGE") {
+			continue
+		}
+		n := rom.arbol[actual]
+		if n == nil || n.enlace == "" {
+			continue
+		}
+		enlaces++
+		if enlaces > 40 || len(n.enlace) > maxVirtualSymlinkTargetBytes || strings.IndexByte(n.enlace, 0) >= 0 {
+			return "", nuevaExcepcion("Ljava/io/IOException;", "Invalid or cyclic symbolic link")
+		}
+		destino := n.enlace
+		actual = path.Dir(actual)
+		if path.IsAbs(destino) {
+			actual = "/"
+		}
+		pendientes = append(strings.Split(destino, "/"), pendientes...)
+	}
+	return actual, nil
+}
+
 // objetoDeRuta construye un File del framework con la ruta ya sembrada.
 func objetoDeRuta(ruta string) *objetoDalvik {
 	return &objetoDalvik{clase: "Ljava/io/File;", campos: map[string]any{"file.ruta": normalizaRutaFile(ruta)}}
@@ -9173,6 +9226,13 @@ func (m *maquinaDalvik) errorDeInicializador(err error) error {
 }
 
 func (m *maquinaDalvik) leeEstatico(f dexField) (any, error) {
+	// Environment expone estos nombres de directorio del framework Android, no rutas del host.
+	if f.owner == "Landroid/os/Environment;" && f.typeOf == "Ljava/lang/String;" {
+		if valor, ok := map[string]string{"DIRECTORY_MUSIC": "Music", "DIRECTORY_PODCASTS": "Podcasts", "DIRECTORY_RINGTONES": "Ringtones", "DIRECTORY_ALARMS": "Alarms", "DIRECTORY_NOTIFICATIONS": "Notifications", "DIRECTORY_PICTURES": "Pictures", "DIRECTORY_MOVIES": "Movies", "DIRECTORY_DOWNLOADS": "Download", "DIRECTORY_DCIM": "DCIM", "DIRECTORY_DOCUMENTS": "Documents", "DIRECTORY_AUDIOBOOKS": "Audiobooks", "DIRECTORY_SCREENSHOTS": "Screenshots", "DIRECTORY_RECORDINGS": "Recordings", "MEDIA_MOUNTED": "mounted", "MEDIA_MOUNTED_READ_ONLY": "mounted_ro", "MEDIA_REMOVED": "removed", "MEDIA_UNKNOWN": "unknown", "MEDIA_UNMOUNTED": "unmounted", "MEDIA_CHECKING": "checking", "MEDIA_NOFS": "nofs", "MEDIA_SHARED": "shared", "MEDIA_BAD_REMOVAL": "bad_removal", "MEDIA_UNMOUNTABLE": "unmountable", "MEDIA_EJECTING": "ejecting"}[f.name]; ok {
+			return cadenaObjeto(valor), nil
+		}
+	}
+
 	// android.system.OsConstants es parte del framework y no aparece en el DEX de la app. Las
 	// apps que implementan stat(2) en Java suelen copiar estos valores a sus constantes propias
 	// desde <clinit>; devolver cero para el framework convertía directorios y archivos en tipos
@@ -15493,6 +15553,12 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			return nil, true, nil
 		}
 	case "getSystemService":
+		// StorageManager refleja el volumen virtual, no descubre dispositivos del host.
+		if len(vals) == 1 && esContexto() && stubsFrameworkActivos &&
+			((proto == "(Ljava/lang/String;)Ljava/lang/Object;" && textoDe(vals[0]) == "storage") ||
+				(proto == "(Ljava/lang/Class;)Ljava/lang/Object;" && claseDeLiteral(vals[0]) == "Landroid/os/storage/StorageManager;")) {
+			return &objetoDalvik{clase: "Landroid/os/storage/StorageManager;", campos: map[string]any{}}, true, nil
+		}
 		// dexdump de classes14.dex, call site 013cf0-013d08 del constructor de TerminalView:
 		// `const-string "accessibility"` → `getSystemService(Ljava/lang/String;)Ljava/lang/Object;`
 		// → `check-cast` a AccessibilityManager → `isEnabled:()Z` → `iput-boolean
@@ -15540,6 +15606,51 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 				m.avisaAproximacionApi(candidatos, nombre, proto, "notification-manager-memoria",
 					"getSystemService(notification): notificaciones conservadas en memoria, sin UI del sistema")
 				return objetoInerte("Landroid/app/NotificationManager;", markerInerteNotificaciones), true, nil
+			}
+		}
+	case "getStorageVolumes", "getPrimaryStorageVolume":
+		if obj != nil && es("Landroid/os/storage/StorageManager;") && len(vals) == 0 {
+			rom := m.romActiva()
+			vol := &objetoDalvik{clase: "Landroid/os/storage/StorageVolume;", campos: map[string]any{"storage.root": rom.almacen}}
+			if nombre == "getPrimaryStorageVolume" && proto == "()Landroid/os/storage/StorageVolume;" {
+				return vol, true, nil
+			}
+			if nombre == "getStorageVolumes" && proto == "()Ljava/util/List;" {
+				return &objetoDalvik{clase: "Ljava/util/ArrayList;", campos: map[string]any{}, lista: []any{vol}}, true, nil
+			}
+		}
+	case "getDirectory", "getState", "isPrimary", "isEmulated", "isRemovable":
+		if obj != nil && es("Landroid/os/storage/StorageVolume;") && len(vals) == 0 {
+			root, ok := obj.campos["storage.root"].(string)
+			if !ok {
+				break
+			}
+			rom := m.romActiva()
+			n := rom.arbol[rom.canonica(root)]
+			mounted := n != nil && n.directorio && root == rom.almacen
+			switch nombre {
+			case "getDirectory":
+				if proto == "()Ljava/io/File;" {
+					if mounted {
+						return objetoDeRuta(root), true, nil
+					}
+					return nil, true, nil
+				}
+			case "getState":
+				if proto == "()Ljava/lang/String;" {
+					if mounted {
+						return cadenaObjeto("mounted"), true, nil
+					}
+					return cadenaObjeto("removed"), true, nil
+				}
+			case "isPrimary", "isEmulated":
+				if proto == "()Z" {
+					return int32(1), true, nil
+				}
+			case "isRemovable":
+				if proto == "()Z" {
+					return int32(0), true, nil
+				}
 			}
 		}
 	case "notify":
@@ -20154,7 +20265,12 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 	case "getenv":
 		// la vista previa no tiene entorno del proceso: una variable no definida se lee como
 		// cadena vacía, que es la respuesta sin inventar un valor de una máquina ajena.
-		if len(vals) == 1 && es("Ljava/lang/System;") {
+		if len(vals) == 1 && es("Ljava/lang/System;") && proto == "(Ljava/lang/String;)Ljava/lang/String;" {
+			if textoDe(vals[0]) == "EXTERNAL_STORAGE" {
+				if rom := m.romActiva(); rom != nil {
+					return cadenaObjeto(rom.almacen), true, nil
+				}
+			}
 			return cadenaObjeto(""), true, nil
 		}
 	case "loadLibrary", "load":
@@ -20302,16 +20418,74 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 				return n, true, nil
 			}
 		}
-	case "getAbsoluteFile":
-		// `File.getAbsoluteFile()` devuelve OTRO File con la misma ruta. La vista previa no tiene
-		// sistema de ficheros de la app, pero el objeto debe existir para que el `getPath()` que
-		// sigue no caiga en el guardián de receptor nulo.
-		if len(vals) == 0 && obj != nil && es("Ljava/io/File;") {
-			campos := map[string]any{}
-			for k, v := range obj.campos {
-				campos[k] = v
+	case "getExternalStorageDirectory", "getExternalStorageState", "isExternalStorageEmulated", "isExternalStorageRemovable", "getExternalStoragePublicDirectory":
+		if es("Landroid/os/Environment;") {
+			rom := m.romActiva()
+			if rom == nil {
+				return nil, true, nuevaExcepcion("Ljava/lang/IllegalStateException;", "Guest storage unavailable")
 			}
-			return &objetoDalvik{clase: "Ljava/io/File;", campos: campos}, true, nil
+			root := rom.almacen
+			n := rom.arbol[rom.canonica(root)]
+			montado := n != nil && n.directorio
+			if nombre == "getExternalStorageDirectory" && proto == "()Ljava/io/File;" && len(vals) == 0 {
+				return objetoDeRuta(root), true, nil
+			}
+			if nombre == "getExternalStoragePublicDirectory" && proto == "(Ljava/lang/String;)Ljava/io/File;" && len(vals) == 1 {
+				if esNuloDalvikRef(vals[0]) {
+					return nil, true, nuevaExcepcion("Ljava/lang/NullPointerException;", "directory type")
+				}
+				return objetoDeRuta(root + "/" + textoDe(vals[0])), true, nil
+			}
+			if nombre == "getExternalStorageState" {
+				if proto == "(Ljava/io/File;)Ljava/lang/String;" && len(vals) == 1 {
+					f, ok := vals[0].(*objetoDalvik)
+					if !ok || f == nil {
+						return nil, true, nuevaExcepcion("Ljava/lang/NullPointerException;", "storage path")
+					}
+					ruta, err := m.rutaCanonicaFile(m.rutaDeFichero(f))
+					if err != nil {
+						return nil, true, err
+					}
+					if ruta != root && !strings.HasPrefix(ruta, root+"/") {
+						return cadenaObjeto("unknown"), true, nil
+					}
+				} else if proto != "()Ljava/lang/String;" || len(vals) != 0 {
+					break
+				}
+				if montado {
+					return cadenaObjeto("mounted"), true, nil
+				}
+				return cadenaObjeto("removed"), true, nil
+			}
+			// El perfil ROM modela un único volumen emulado, no una SD extraíble.
+			if proto == "()Z" && len(vals) == 0 {
+				if nombre == "isExternalStorageEmulated" {
+					return int32(1), true, nil
+				}
+				if nombre == "isExternalStorageRemovable" {
+					return int32(0), true, nil
+				}
+			}
+		}
+	case "getCanonicalPath", "getCanonicalFile", "getAbsoluteFile", "isAbsolute":
+		if len(vals) == 0 && obj != nil && es("Ljava/io/File;") {
+			ruta := m.rutaDeFichero(obj)
+			if nombre == "isAbsolute" && proto == "()Z" {
+				return boolAInt(path.IsAbs(ruta)), true, nil
+			}
+			if nombre == "getAbsoluteFile" && proto == "()Ljava/io/File;" {
+				return objetoDeRuta(rutaAbsolutaFile(ruta)), true, nil
+			}
+			if nombre == "getCanonicalPath" && proto == "()Ljava/lang/String;" || nombre == "getCanonicalFile" && proto == "()Ljava/io/File;" {
+				canonica, err := m.rutaCanonicaFile(ruta)
+				if err != nil {
+					return nil, true, err
+				}
+				if nombre == "getCanonicalFile" {
+					return objetoDeRuta(canonica), true, nil
+				}
+				return cadenaObjeto(canonica), true, nil
+			}
 		}
 	case "getParentFile":
 		// Igual que getParent, pero entrega OTRO File: MainActivity.a lo guarda como padre y
@@ -20346,7 +20520,7 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 		if len(vals) == 0 && obj != nil && es("Ljava/io/File;") {
 			ruta := strings.TrimSuffix(m.rutaDeFichero(obj), "/")
 			if nombre == "getAbsolutePath" {
-				return cadenaObjeto(ruta), true, nil
+				return cadenaObjeto(rutaAbsolutaFile(m.rutaDeFichero(obj))), true, nil
 			}
 			i := strings.LastIndex(ruta, "/")
 			if i <= 0 {

@@ -3238,3 +3238,149 @@ func TestD10ClassReferenceIdentity(t *testing.T) {
 		t.Fatal("ordinary object identity changed")
 	}
 }
+
+// D11: API Android sobre el único volumen de la ROM, sin acceso al anfitrión.
+func TestD11EnvironmentStorageVolume(t *testing.T) {
+	m := maquinaDeStubs()
+	m.prog = &programaDalvik{clases: map[string]*claseDalvik{}}
+	r, err := cargaRom("", nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.rom = r
+	// Un perfil distinto demuestra que no se fija el path de una app ni del host.
+	r.almacen = "/guest/volume"
+	r.alias = append(r.alias, romAlias{alias: "/virtualsd", canonico: r.almacen})
+	r.pone(r.almacen, true, "")
+	call := func(owner string, obj any, name, proto string, args ...any) any {
+		t.Helper()
+		v, ok, err := m.intentaStub([]string{owner}, name, proto, args, obj)
+		if !ok || err != nil {
+			t.Fatalf("%s.%s: %v %v", owner, name, ok, err)
+		}
+		return v
+	}
+	const env = "Landroid/os/Environment;"
+	const file = "Ljava/io/File;"
+	const manager = "Landroid/os/storage/StorageManager;"
+	const volume = "Landroid/os/storage/StorageVolume;"
+	root := call(env, nil, "getExternalStorageDirectory", "()Ljava/io/File;").(*objetoDalvik)
+	if m.rutaDeFichero(root) != r.almacen {
+		t.Fatal(root)
+	}
+	if got := textoDe(call("Ljava/lang/System;", nil, "getenv", "(Ljava/lang/String;)Ljava/lang/String;", cadenaObjeto("EXTERNAL_STORAGE"))); got != r.almacen {
+		t.Fatal(got)
+	}
+	field, err := m.leeEstatico(dexField{owner: env, name: "DIRECTORY_DOWNLOADS", typeOf: "Ljava/lang/String;"})
+	if err != nil || textoDe(field) != "Download" {
+		t.Fatal(field, err)
+	}
+	before := len(r.arbol)
+	d := call(env, nil, "getExternalStoragePublicDirectory", "(Ljava/lang/String;)Ljava/io/File;", field).(*objetoDalvik)
+	if m.rutaDeFichero(d) != r.almacen+"/Download" || len(r.arbol) != before {
+		t.Fatal(d, len(r.arbol), before)
+	}
+	if got := call(file, d, "mkdir", "()Z"); got != int32(0) {
+		t.Fatal("getter granted access", got)
+	}
+	if got := textoDe(call(env, nil, "getExternalStorageState", "(Ljava/io/File;)Ljava/lang/String;", objetoDeRuta("/virtualsd/Download"))); got != "mounted" {
+		t.Fatal(got)
+	}
+	if got := textoDe(call(env, nil, "getExternalStorageState", "(Ljava/io/File;)Ljava/lang/String;", objetoDeRuta("/guest/volume2"))); got != "unknown" {
+		t.Fatal(got)
+	}
+	ctx := objDe("Landroid/content/Context;")
+	sm := call(ctx.clase, ctx, "getSystemService", "(Ljava/lang/String;)Ljava/lang/Object;", cadenaObjeto("storage"))
+	list := call(manager, sm, "getStorageVolumes", "()Ljava/util/List;").(*objetoDalvik)
+	if len(list.lista) != 1 {
+		t.Fatal(list.lista)
+	}
+	vol := list.lista[0]
+	if got := m.rutaDeFichero(call(volume, vol, "getDirectory", "()Ljava/io/File;").(*objetoDalvik)); got != r.almacen {
+		t.Fatal(got)
+	}
+	if got := call(volume, vol, "isPrimary", "()Z"); got != int32(1) {
+		t.Fatal(got)
+	}
+	if got := call(volume, vol, "isRemovable", "()Z"); got != int32(0) {
+		t.Fatal(got)
+	}
+	r.borra(r.almacen)
+	if got := textoDe(call(env, nil, "getExternalStorageState", "()Ljava/lang/String;")); got != "removed" {
+		t.Fatal(got)
+	}
+	if got := call(volume, vol, "getDirectory", "()Ljava/io/File;"); got != nil {
+		t.Fatal(got)
+	}
+}
+
+func TestD11CanonicalGuestPaths(t *testing.T) {
+	m := maquinaDeStubs()
+	m.prog = &programaDalvik{clases: map[string]*claseDalvik{}}
+	r, err := cargaRom("", []string{"android.permission.READ_EXTERNAL_STORAGE", "android.permission.WRITE_EXTERNAL_STORAGE"}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.rom = r
+	m.apkPackage = "com.apkc.d11"
+	root := r.almacen
+	r.pone(root+"/Download/link", false, "")
+	r.arbol[root+"/Download/link"].enlace = "../Documents"
+	r.pone(root+"/Download/loop", false, "")
+	r.arbol[root+"/Download/loop"].enlace = "loop"
+	r.pone("/data/data/other.app/secret", false, "")
+	r.arbol["/data/data/other.app/secret"].enlace = "/never/reveal"
+	for input, want := range map[string]string{"/sdcard/Download/../Documents/./missing": root + "/Documents/missing", "/sdcard/Download/link/../Music": root + "/Music", "relative/../missing": "/missing", "/data/data/other.app/secret": "/data/data/other.app/secret"} {
+		got, err := m.rutaCanonicaFile(input)
+		if err != nil || got != want {
+			t.Errorf("%q: %q %v; want %q", input, got, err, want)
+		}
+	}
+	for _, input := range []string{"/sdcard/Download/loop", "/sdcard/\x00"} {
+		if _, err := m.rutaCanonicaFile(input); err == nil {
+			t.Error("accepted invalid path", input)
+		}
+	}
+	const f = "Ljava/io/File;"
+	call := func(o *objetoDalvik, name, proto string, args ...any) any {
+		t.Helper()
+		v, ok, err := m.intentaStub([]string{o.clase}, name, proto, args, o)
+		if !ok || err != nil {
+			t.Fatalf("%s %v %v", name, ok, err)
+		}
+		return v
+	}
+	rel := objetoDeRuta("a/../b")
+	if got := textoDe(call(rel, "getAbsolutePath", "()Ljava/lang/String;")); got != "/a/../b" {
+		t.Fatal(got)
+	}
+	if got := m.rutaDeFichero(call(rel, "getAbsoluteFile", "()Ljava/io/File;").(*objetoDalvik)); got != "/a/../b" {
+		t.Fatal(got)
+	}
+	if got := call(rel, "isAbsolute", "()Z"); got != int32(0) {
+		t.Fatal(got)
+	}
+	target := call(objetoDeRuta("/sdcard/Download/./d11.bin"), "getCanonicalFile", "()Ljava/io/File;").(*objetoDalvik)
+	before := r.bloquesLibresStatFs()
+	out := objDe("Ljava/io/FileOutputStream;")
+	call(out, "<init>", "(Ljava/io/File;)V", target)
+	call(out, "write", "([B)V", &arregloDalvik{tipo: "[B", bytes: []byte{65, 66, 67}})
+	call(out, "close", "()V")
+	if r.bloquesLibresStatFs() != before-1 {
+		t.Fatal("incorrect allocation")
+	}
+	in := objDe("Ljava/io/FileInputStream;")
+	call(in, "<init>", "(Ljava/io/File;)V", target)
+	if got := call(in, "read", "()I"); got != int32(65) {
+		t.Fatal(got)
+	}
+	call(in, "close", "()V")
+	if got := call(target, "delete", "()Z"); got != int32(1) || r.bloquesLibresStatFs() != before {
+		t.Fatal(got, "allocation not restored")
+	}
+	forbidden := objetoDeRuta("/etc/passwd")
+	if got := call(forbidden, "exists", "()Z"); got != int32(0) {
+		t.Fatal("host exposed", got)
+	}
+	_ = f
+}
