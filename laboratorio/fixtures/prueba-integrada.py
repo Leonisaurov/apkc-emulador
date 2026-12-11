@@ -10,7 +10,7 @@ from playwright.sync_api import sync_playwright
 lab=Path(__file__).resolve().parents[1]
 parser=argparse.ArgumentParser(description=__doc__)
 parser.add_argument('dist',type=Path);parser.add_argument('apk',type=Path);parser.add_argument('out',type=Path)
-parser.add_argument('caso',nargs='?',choices=['contador','navegacion','semantica','cronometro','lienzo','explorador','input','d13','d14','d15','d16','d17','d18'],default='contador')
+parser.add_argument('caso',nargs='?',choices=['contador','navegacion','semantica','cronometro','lienzo','explorador','input','d13','d14','d15','d16','d17','d18','d19'],default='contador')
 parser.add_argument('--url',help='Origen local permitido; prueba producción sin sustituciones')
 args=parser.parse_args();dist,apk,out=map(Path.resolve,(args.dist,args.apk,args.out));out.mkdir(parents=True,exist_ok=True);caso=args.caso
 if args.url:
@@ -153,6 +153,15 @@ with sync_playwright() as p:
         click_text('RETIRAR LISTENER');assert txt('LAST=UNREGISTERED') and txt('COUNT=2'),page.evaluate('window.__textos');shot('D12-unregister')
         pos=page.evaluate('''()=>{let a=window.__textos.filter(v=>v.text==='CONSULTAR').at(-1),r=document.querySelector('canvas').getBoundingClientRect();return {x:r.left+a.x,y:r.top+a.y}}''');page.touchscreen.tap(pos['x'],pos['y']);idle();assert txt('LAST=UNREGISTERED') and txt('COUNT=3') and txt('APKC virtual touch') and txt('ADD=2 CHANGE=0 REMOVE=0'),page.evaluate('window.__textos');shot('D12-touch-after-unregister')
         print('PASS: fuentes observadas por ratón, teclado y toque de Chromium; unregister mantiene inventario sin callback',flush=True)
+    elif caso == 'd19':
+        groups=['INFLATE','COPY','PIXELS','CANVAS','MUTABILITY','GEOMETRY']
+        assert all(txt(g+'=PASS') for g in groups),page.evaluate('window.__textos')
+        def pixels(rgb):
+            return c.evaluate('''(c,rgb)=>{const a=c.getContext('2d').getImageData(0,0,c.width,c.height).data;let n=0;for(let i=0;i<a.length;i+=4)if(a[i]===rgb[0]&&a[i+1]===rgb[1]&&a[i+2]===rgb[2]&&a[i+3]===255)n++;return n}''',rgb)
+        assert txt('ARCO') and pixels([23,107,145])>100 and pixels([242,172,50])>100;shot('D19-arco')
+        click_text('CAMBIAR IMAGEN');assert txt('CANVAS BITMAP') and pixels([214,70,78])>100 and pixels([242,172,50])>100;shot('D19-bitmap')
+        click_text('CAMBIAR IMAGEN');assert txt('ARCO') and pixels([23,107,145])>100;shot('D19-arco-restaurado')
+        print('PASS: D19 seis grupos, Canvas sobre Bitmap y arco rasterizados',flush=True)
     elif caso == 'd18':
         groups=['IDENTITY','GRAVITY','CHILDREN','PREFS','BITMAP','CROP_BOUNDS']
         assert all(txt(g+'=PASS') for g in groups),page.evaluate('window.__textos')

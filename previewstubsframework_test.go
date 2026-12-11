@@ -8674,7 +8674,53 @@ func TestD18VectorPaths(t *testing.T) {
 	if !ok || !vectorInsideD18(p, 5, 5, false) {
 		t.Fatal("quadratic path")
 	}
-	if _, ok = vectorContoursD18("M0 0 A5 5 0 0 1 10 10 Z"); ok {
-		t.Fatal("arc must not silently approximate")
+	p, ok = vectorContoursD18("M0 5 A5 5 0 1 1 10 5 A5 5 0 1 1 0 5 Z")
+	if !ok || !vectorInsideD18(p, 5, 5, false) || vectorInsideD18(p, 11, 5, false) || vectorInsideD18(p, 0, 0, false) {
+		t.Fatal("arc circle geometry")
+	}
+	if _, ok = vectorContoursD18("M0 0 A5 5 0 2 1 10 10 Z"); ok {
+		t.Fatal("invalid arc flag accepted")
+	}
+}
+
+func TestD19ManagedBitmap(t *testing.T) {
+	m := &maquinaDalvik{}
+	cfg := m.graphicsEnumD19("Landroid/graphics/Bitmap$Config;", "ARGB_8888")
+	if cfg != m.graphicsEnumD19(cfg.clase, "ARGB_8888") {
+		t.Fatal("enum identity")
+	}
+	call := func(b, c, paint bool, o *objetoDalvik, n, p string, a ...any) any {
+		t.Helper()
+		v, ok, e := m.graphicsD19(b, c, paint, o, n, p, a)
+		if e != nil || !ok {
+			t.Fatalf("%s: %v %v", n, ok, e)
+		}
+		return v
+	}
+	orig := call(true, false, false, nil, "createBitmap", "(IILandroid/graphics/Bitmap$Config;)Landroid/graphics/Bitmap;", int32(8), int32(8), cfg).(*objetoDalvik)
+	call(true, false, false, orig, "eraseColor", "(I)V", int32(-16776961))
+	cp := call(true, false, false, orig, "copy", "(Landroid/graphics/Bitmap$Config;Z)Landroid/graphics/Bitmap;", cfg, int32(1)).(*objetoDalvik)
+	call(true, false, false, cp, "setPixel", "(III)V", int32(0), int32(0), int32(-65536))
+	if bitmapRasterD18(orig).NRGBAAt(0, 0).B != 255 || bitmapRasterD18(cp).NRGBAAt(0, 0).R != 255 {
+		t.Fatal("copy aliases original")
+	}
+	pen := &objetoDalvik{campos: map[string]any{}, paintColor: 0x80ff0000, paintPuesto: true}
+	cv := &objetoDalvik{campos: map[string]any{}}
+	call(false, true, false, cv, "<init>", "(Landroid/graphics/Bitmap;)V", cp)
+	call(false, true, false, cv, "drawRect", "(FFFFLandroid/graphics/Paint;)V", float32(2), float32(2), float32(5), float32(5), pen)
+	got := bitmapRasterD18(cp).NRGBAAt(3, 3)
+	if got.R < 127 || got.R > 129 || got.B < 126 || got.B > 128 || got.A != 255 {
+		t.Fatalf("alpha: %v", got)
+	}
+	if bitmapRasterD18(cp).NRGBAAt(7, 7).B != 255 {
+		t.Fatal("outside rect changed")
+	}
+	immutable := call(true, false, false, cp, "copy", "(Landroid/graphics/Bitmap$Config;Z)Landroid/graphics/Bitmap;", cfg, int32(0)).(*objetoDalvik)
+	if _, _, e := m.graphicsD19(true, false, false, immutable, "setPixel", "(III)V", []any{int32(0), int32(0), int32(0)}); e == nil {
+		t.Fatal("immutable mutation")
+	}
+	call(true, false, false, cp, "recycle", "()V")
+	if _, _, e := m.graphicsD19(true, false, false, cp, "getPixel", "(II)I", []any{int32(0), int32(0)}); e == nil {
+		t.Fatal("recycled access")
 	}
 }

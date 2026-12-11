@@ -70,7 +70,7 @@ func apkConLienzoDeToquesFuente(t *testing.T, fuente string) []byte {
 	}
 	dex := dexDeFuentes(t,
 		fuenteJava{nombre: "src/p/q/MainActivity.java", contenido: fuente},
-		fuenteJava{nombre: "src/p/q/Lienzo.java", contenido: fuenteLienzoBancoDibujo},
+		fuenteJava{nombre: "src/p/q/Lienzo.java", contenido: strings.Replace(fuenteLienzoBancoDibujo, "public Lienzo(Context contexto) {", "public Lienzo(Context contexto, android.util.AttributeSet attrs) { this(contexto); }\n    public Lienzo(Context contexto) {", 1)},
 		fuenteJava{nombre: "src/p/q/R.java", contenido: r},
 	)
 	manifiestoBinario, err := escribeAXML(salida.manifiesto)

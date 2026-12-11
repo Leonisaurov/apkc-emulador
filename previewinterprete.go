@@ -1607,7 +1607,8 @@ type maquinaDalvik struct {
 	virtualProcessID int32
 	virtualProcesses []nativearm64.VirtualSubprocessExecution
 	// timeUnits conserva las instancias singleton de las constantes enum usadas por el JDK.
-	timeUnits map[string]*objetoDalvik
+	timeUnits        map[string]*objetoDalvik
+	graphicsEnumsD19 map[string]*objetoDalvik
 	// classLoader es el cargador sintético común a las clases DEX de esta APK.
 	classLoader *objetoDalvik
 	// cola son las tareas diferidas que esta pantalla posteó. Al cubrir una actividad sus tareas
@@ -9797,6 +9798,12 @@ func (m *maquinaDalvik) errorDeInicializador(err error) error {
 }
 
 func (m *maquinaDalvik) leeEstatico(f dexField) (any, error) {
+	if f.owner == f.typeOf {
+		if v := m.graphicsEnumD19(f.owner, f.name); v != nil {
+			return v, nil
+		}
+	}
+
 	if f.name == "TYPE" && f.typeOf == "Ljava/lang/Class;" {
 		if desc, ok := map[string]string{"Ljava/lang/Boolean;": "Z", "Ljava/lang/Byte;": "B", "Ljava/lang/Character;": "C", "Ljava/lang/Short;": "S", "Ljava/lang/Integer;": "I", "Ljava/lang/Long;": "J", "Ljava/lang/Float;": "F", "Ljava/lang/Double;": "D", "Ljava/lang/Void;": "V"}[f.owner]; ok {
 			return m.clasePrimitiva(desc), nil
@@ -14700,6 +14707,9 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			"Landroid/widget/CompoundButton;", "Landroid/widget/CheckedTextView;")
 	}
 	obj, _ := receptor.(*objetoDalvik)
+	if v, ok, err := m.viewGeometryD19(es("Landroid/view/View$MeasureSpec;"), esVista(), obj, nombre, proto, vals); ok || err != nil {
+		return v, ok, err
+	}
 	if obj != nil && esVista() {
 		switch nombre {
 		case "setLayoutDirection":
@@ -14745,6 +14755,9 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 	}
 
 	if v, ok, err := m.intentaStubXML(candidatos, nombre, proto, vals, receptor); ok || err != nil {
+		return v, ok, err
+	}
+	if v, ok, err := m.graphicsD19(es("Landroid/graphics/Bitmap;"), es("Landroid/graphics/Canvas;"), es("Landroid/graphics/Paint;"), obj, nombre, proto, vals); ok || err != nil {
 		return v, ok, err
 	}
 	if v, ok, err := m.bitmapD18(es("Landroid/graphics/BitmapFactory;"), es("Landroid/graphics/Bitmap;"), obj, nombre, proto, vals); ok || err != nil {
@@ -18436,6 +18449,13 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 					obj.campos["actividad.contenido"] = o
 				}
 				return nil, true, nil
+			}
+			if proto == "(I)V" && obj != nil && obj == m.actividad && m.apk != nil && m.tabla != nil && m.prog != nil {
+				id, e := aInt32(vals[0])
+				if e != nil {
+					return nil, true, e
+				}
+				return nil, true, m.setContentResourceD19(obj, uint32(id))
 			}
 			if id, err := aInt32(vals[0]); err == nil {
 				if obj == m.actividad && obj != nil {
@@ -25436,7 +25456,7 @@ func vectorContoursD18(data string) ([][]vectorPointD18, bool) {
 		if relative {
 			upper -= 32
 		}
-		n := map[byte]int{'M': 2, 'L': 2, 'H': 1, 'V': 1, 'C': 6, 'S': 4, 'Q': 4, 'T': 2}[upper]
+		n := map[byte]int{'M': 2, 'L': 2, 'H': 1, 'V': 1, 'C': 6, 'S': 4, 'Q': 4, 'T': 2, 'A': 7}[upper]
 		if n == 0 || i+n > len(tokens) {
 			return nil, false
 		}
@@ -25487,6 +25507,20 @@ func vectorContoursD18(data string) ([][]vectorPointD18, bool) {
 				}
 			}
 			poly = append(poly, cur)
+		case 'A':
+			if len(poly) == 0 {
+				poly = append(poly, cur)
+			}
+			end := pt(v[5], v[6])
+			if (v[3] != 0 && v[3] != 1) || (v[4] != 0 && v[4] != 1) {
+				return nil, false
+			}
+			var valid bool
+			poly, valid = appendArcD19(poly, cur, end, v[0], v[1], v[2], v[3] == 1, v[4] == 1)
+			if !valid {
+				return nil, false
+			}
+			cur = end
 		case 'C', 'S', 'Q', 'T':
 			if len(poly) == 0 {
 				poly = append(poly, cur)
@@ -25663,4 +25697,655 @@ func (m *maquinaDalvik) vectorImageD18(id uint32) *imagenVista {
 		draw.Draw(dst, dst.Bounds(), layer, image.Point{}, draw.Over)
 	}
 	return imageRasterD18(dst)
+}
+
+// D19 managed graphics. Native Bitmap objects remain on their existing path.
+func (m *maquinaDalvik) graphicsEnumD19(owner, name string) *objetoDalvik {
+	names := map[string][]string{"Landroid/graphics/Bitmap$Config;": {"ALPHA_8", "RGB_565", "ARGB_4444", "ARGB_8888", "RGBA_F16", "HARDWARE", "RGBA_1010102"}, "Landroid/graphics/Paint$Style;": {"FILL", "STROKE", "FILL_AND_STROKE"}}
+	for i, n := range names[owner] {
+		if n == name {
+			if m.graphicsEnumsD19 == nil {
+				m.graphicsEnumsD19 = map[string]*objetoDalvik{}
+			}
+			k := owner + name
+			if m.graphicsEnumsD19[k] == nil {
+				m.graphicsEnumsD19[k] = &objetoDalvik{clase: owner, campos: map[string]any{"graphics.enumD19": name, "enum.ordinal": int32(i)}}
+			}
+			return m.graphicsEnumsD19[k]
+		}
+	}
+	return nil
+}
+func configD19(v any) string {
+	if o, ok := v.(*objetoDalvik); ok && o != nil && o.clase == "Landroid/graphics/Bitmap$Config;" {
+		s, _ := o.campos["graphics.enumD19"].(string)
+		return s
+	}
+	return ""
+}
+func configPixelD19(c color.NRGBA, cfg string) color.NRGBA {
+	switch cfg {
+	case "ALPHA_8":
+		return color.NRGBA{A: c.A}
+	case "RGB_565":
+		r, g, b := c.R>>3, c.G>>2, c.B>>3
+		return color.NRGBA{r<<3 | r>>2, g<<2 | g>>4, b<<3 | b>>2, 255}
+	}
+	return c
+}
+func argbD19(i int32) color.NRGBA {
+	u := uint32(i)
+	return color.NRGBA{uint8(u >> 16), uint8(u >> 8), uint8(u), uint8(u >> 24)}
+}
+func bitmapConfigD19(o *objetoDalvik) string {
+	if c, ok := o.campos["bitmap.configD19"].(string); ok {
+		return c
+	}
+	return "ARGB_8888"
+}
+func validConfigD19(c string) bool { return c == "ARGB_8888" || c == "RGB_565" || c == "ALPHA_8" }
+func (m *maquinaDalvik) graphicsD19(bitmap, canvas, paint bool, o *objetoDalvik, n, p string, a []any) (any, bool, error) {
+	fail := func(cls, msg string) (any, bool, error) {
+		return nil, true, nuevaExcepcion("Ljava/lang/"+cls+";", "%s", msg)
+	}
+	bad := func(msg string) (any, bool, error) { return fail("IllegalArgumentException", msg) }
+	if bitmap && o == nil && n == "createBitmap" && p == "(IILandroid/graphics/Bitmap$Config;)Landroid/graphics/Bitmap;" && len(a) == 3 {
+		w, e := aInt32(a[0])
+		if e != nil {
+			return nil, true, e
+		}
+		h, e := aInt32(a[1])
+		if e != nil {
+			return nil, true, e
+		}
+		cfg := configD19(a[2])
+		if cfg == "" {
+			return fail("NullPointerException", "Bitmap config")
+		}
+		if !validConfigD19(cfg) {
+			return nil, false, nil
+		}
+		if w <= 0 || h <= 0 || int64(w)*int64(h) > 16000000 {
+			return bad("invalid bitmap dimensions")
+		}
+		b := image.NewNRGBA(image.Rect(0, 0, int(w), int(h)))
+		if cfg == "RGB_565" {
+			draw.Draw(b, b.Bounds(), image.NewUniform(color.NRGBA{A: 255}), image.Point{}, draw.Src)
+		}
+		out := newBitmapD18(b, true)
+		out.campos["bitmap.configD19"] = cfg
+		return out, true, nil
+	}
+	if bitmap && o != nil && o.campos["bitmap.recycledD19"] == true {
+		switch n {
+		case "isRecycled":
+			return int32(1), true, nil
+		case "recycle":
+			return nil, true, nil
+		case "getWidth", "getHeight", "getConfig", "isMutable", "getDensity": // cached metadata remains available
+		default:
+			return fail("IllegalStateException", "recycled Bitmap")
+		}
+	}
+	if b := bitmapRasterD18(o); bitmap && b != nil {
+		cfg := bitmapConfigD19(o)
+		switch n {
+		case "copy":
+			if p == "(Landroid/graphics/Bitmap$Config;Z)Landroid/graphics/Bitmap;" && len(a) == 2 {
+				c := configD19(a[0])
+				if c == "" {
+					return fail("NullPointerException", "Bitmap config")
+				}
+				if !validConfigD19(c) {
+					return nil, false, nil
+				}
+				dst := image.NewNRGBA(b.Bounds())
+				for y := 0; y < b.Bounds().Dy(); y++ {
+					for x := 0; x < b.Bounds().Dx(); x++ {
+						dst.SetNRGBA(x, y, configPixelD19(b.NRGBAAt(x, y), c))
+					}
+				}
+				out := newBitmapD18(dst, boolDe(a[1]))
+				out.campos["bitmap.configD19"] = c
+				out.campos["bitmap.densityD19"] = o.campos["bitmap.densityD19"]
+				return out, true, nil
+			}
+		case "getConfig":
+			return m.graphicsEnumD19("Landroid/graphics/Bitmap$Config;", cfg), true, nil
+		case "getDensity":
+			if d, ok := o.campos["bitmap.densityD19"].(int32); ok {
+				return d, true, nil
+			}
+			return int32(dpiPantalla), true, nil
+		case "setDensity":
+			if len(a) == 1 {
+				d, e := aInt32(a[0])
+				if e != nil {
+					return nil, true, e
+				}
+				o.campos["bitmap.densityD19"] = d
+				return nil, true, nil
+			}
+		case "isRecycled":
+			return int32(0), true, nil
+		case "recycle":
+			o.campos["bitmap.recycledD19"] = true
+			return nil, true, nil
+		case "hasAlpha":
+			return boolAInt(cfg != "RGB_565"), true, nil
+		case "getRowBytes", "getByteCount", "getAllocationByteCount":
+			bytes := 4
+			if cfg == "RGB_565" {
+				bytes = 2
+			}
+			if cfg == "ALPHA_8" {
+				bytes = 1
+			}
+			count := b.Bounds().Dx() * bytes
+			if n != "getRowBytes" {
+				count *= b.Bounds().Dy()
+			}
+			return int32(count), true, nil
+		case "getPixels", "setPixels":
+			if p == "([IIIIIII)V" && len(a) == 7 {
+				if n == "setPixels" && o.campos["bitmap.mutableD18"] != true {
+					return fail("IllegalStateException", "immutable Bitmap")
+				}
+				arr, _ := a[0].(*arregloDalvik)
+				if arr == nil {
+					return fail("NullPointerException", "pixels array")
+				}
+				v := make([]int32, 6)
+				for i := range v {
+					q, e := aInt32(a[i+1])
+					if e != nil {
+						return nil, true, e
+					}
+					v[i] = q
+				}
+				off, stride, x, y, w, h := int64(v[0]), int64(v[1]), int64(v[2]), int64(v[3]), int64(v[4]), int64(v[5])
+				if x < 0 || y < 0 || w < 0 || h < 0 || x+w > int64(b.Bounds().Dx()) || y+h > int64(b.Bounds().Dy()) || stride < w && stride > -w {
+					return bad("invalid bitmap region or stride")
+				}
+				if w == 0 || h == 0 {
+					return nil, true, nil
+				}
+				last := off + (h-1)*stride
+				if min(off, last) < 0 || max(off, last)+w > int64(len(arr.datos)) {
+					return fail("ArrayIndexOutOfBoundsException", "pixels array range")
+				}
+				for iy := int64(0); iy < h; iy++ {
+					for ix := int64(0); ix < w; ix++ {
+						idx := off + iy*stride + ix
+						if n == "getPixels" {
+							c := b.NRGBAAt(int(x+ix), int(y+iy))
+							arr.datos[idx] = int32(uint32(c.A)<<24 | uint32(c.R)<<16 | uint32(c.G)<<8 | uint32(c.B))
+						} else {
+							c, e := aInt32(arr.datos[idx])
+							if e != nil {
+								return nil, true, e
+							}
+							b.SetNRGBA(int(x+ix), int(y+iy), configPixelD19(argbD19(c), cfg))
+						}
+					}
+				}
+				return nil, true, nil
+			}
+		case "setPixel", "eraseColor":
+			if o.campos["bitmap.mutableD18"] != true {
+				return fail("IllegalStateException", "immutable Bitmap")
+			}
+			if n == "eraseColor" && len(a) == 1 {
+				c, e := aInt32(a[0])
+				if e != nil {
+					return nil, true, e
+				}
+				draw.Draw(b, b.Bounds(), image.NewUniform(configPixelD19(argbD19(c), cfg)), image.Point{}, draw.Src)
+				return nil, true, nil
+			}
+			if n == "setPixel" && len(a) == 3 {
+				x, e := aInt32(a[0])
+				if e != nil {
+					return nil, true, e
+				}
+				y, e := aInt32(a[1])
+				if e != nil {
+					return nil, true, e
+				}
+				c, e := aInt32(a[2])
+				if e != nil {
+					return nil, true, e
+				}
+				if !image.Pt(int(x), int(y)).In(b.Bounds()) {
+					return bad("pixel outside bitmap")
+				}
+				b.SetNRGBA(int(x), int(y), configPixelD19(argbD19(c), cfg))
+				return nil, true, nil
+			}
+		}
+	}
+	if paint && o != nil {
+		switch n {
+		case "setAlpha":
+			if len(a) == 1 {
+				v, e := aInt32(a[0])
+				if e != nil {
+					return nil, true, e
+				}
+				o.paintColor = colorDePaint(o)&0xffffff | uint32(max(0, min(255, v)))<<24
+				o.paintPuesto = true
+				return nil, true, nil
+			}
+		case "getAlpha":
+			return int32(colorDePaint(o) >> 24), true, nil
+		case "setStyle":
+			if len(a) == 1 {
+				v, _ := a[0].(*objetoDalvik)
+				if v == nil {
+					return fail("NullPointerException", "Paint style")
+				}
+				o.campos["paint.styleD19"] = v
+				return nil, true, nil
+			}
+		case "getStyle":
+			if v := o.campos["paint.styleD19"]; v != nil {
+				return v, true, nil
+			}
+			return m.graphicsEnumD19("Landroid/graphics/Paint$Style;", "FILL"), true, nil
+		}
+	}
+	if canvas && o != nil {
+		if (n == "<init>" || n == "setBitmap") && len(a) == 1 && p == "(Landroid/graphics/Bitmap;)V" {
+			target, _ := a[0].(*objetoDalvik)
+			if target == nil {
+				return fail("NullPointerException", "Canvas bitmap")
+			}
+			if bitmapRasterD18(target) == nil {
+				return nil, false, nil
+			}
+			if target.campos["bitmap.mutableD18"] != true || target.campos["bitmap.recycledD19"] == true {
+				return bad("Canvas needs mutable live bitmap")
+			}
+			o.campos["canvas.bitmapD19"] = target
+			return nil, true, nil
+		}
+		target, _ := o.campos["canvas.bitmapD19"].(*objetoDalvik)
+		b := bitmapRasterD18(target)
+		if b == nil {
+			return nil, false, nil
+		}
+		if target.campos["bitmap.recycledD19"] == true {
+			return fail("IllegalStateException", "recycled canvas bitmap")
+		}
+		cfg := bitmapConfigD19(target)
+		if n == "getWidth" {
+			return int32(b.Bounds().Dx()), true, nil
+		}
+		if n == "getHeight" {
+			return int32(b.Bounds().Dy()), true, nil
+		}
+		if n == "drawColor" && p == "(I)V" && len(a) == 1 {
+			c, e := aInt32(a[0])
+			if e != nil {
+				return nil, true, e
+			}
+			draw.Draw(b, b.Bounds(), image.NewUniform(argbD19(c)), image.Point{}, draw.Over)
+			normalizeBitmapD19(b, cfg, b.Bounds())
+			return nil, true, nil
+		}
+		if n == "drawRect" && p == "(FFFFLandroid/graphics/Paint;)V" && len(a) == 5 || n == "drawCircle" && p == "(FFFLandroid/graphics/Paint;)V" && len(a) == 4 {
+			pen, _ := a[len(a)-1].(*objetoDalvik)
+			if pen == nil {
+				return fail("NullPointerException", "Canvas paint")
+			}
+			style, _ := pen.campos["paint.styleD19"].(*objetoDalvik)
+			if style != nil && style.campos["graphics.enumD19"] != "FILL" {
+				return fail("UnsupportedOperationException", "bitmap-backed Canvas stroke is not implemented")
+			}
+			x, y, z := flotanteDeDibujo(a[0]), flotanteDeDibujo(a[1]), flotanteDeDibujo(a[2])
+			w := z
+			if n == "drawRect" {
+				w = flotanteDeDibujo(a[3])
+			}
+			for _, v := range []float64{x, y, z, w} {
+				if math.IsNaN(v) || math.IsInf(v, 0) {
+					return bad("nonfinite draw geometry")
+				}
+			}
+			if n == "drawRect" && (z <= x || w <= y) || n == "drawCircle" && z <= 0 {
+				return nil, true, nil
+			}
+			col := argbD19(int32(colorDePaint(pen)))
+			for iy := 0; iy < b.Bounds().Dy(); iy++ {
+				for ix := 0; ix < b.Bounds().Dx(); ix++ {
+					px, py := float64(ix)+.5, float64(iy)+.5
+					inside := px >= x && px < z && py >= y && py < w
+					if n == "drawCircle" {
+						inside = (px-x)*(px-x)+(py-y)*(py-y) < z*z
+					}
+					if inside {
+						q := image.Rect(ix, iy, ix+1, iy+1)
+						draw.Draw(b, q, image.NewUniform(col), image.Point{}, draw.Over)
+						b.SetNRGBA(ix, iy, configPixelD19(b.NRGBAAt(ix, iy), cfg))
+					}
+				}
+			}
+			return nil, true, nil
+		}
+		if n == "drawBitmap" && p == "(Landroid/graphics/Bitmap;FFLandroid/graphics/Paint;)V" && len(a) == 4 {
+			src := bitmapRasterD18(a[0])
+			if src == nil {
+				return fail("NullPointerException", "source Bitmap")
+			}
+			source, _ := a[0].(*objetoDalvik)
+			if source.campos["bitmap.recycledD19"] == true {
+				return bad("recycled source Bitmap")
+			}
+			x, y := flotanteDeDibujo(a[1]), flotanteDeDibujo(a[2])
+			if math.IsNaN(x) || math.IsNaN(y) || math.Abs(x) > 1e8 || math.Abs(y) > 1e8 {
+				return bad("invalid bitmap position")
+			}
+			if src == b {
+				copy := image.NewNRGBA(src.Bounds())
+				draw.Draw(copy, copy.Bounds(), src, image.Point{}, draw.Src)
+				src = copy
+			}
+			r := src.Bounds().Add(image.Pt(int(math.Round(x)), int(math.Round(y))))
+			pen, _ := a[3].(*objetoDalvik)
+			mask := image.NewUniform(color.Alpha{uint8(colorDePaint(pen) >> 24)})
+			draw.DrawMask(b, r, src, src.Bounds().Min, mask, image.Point{}, draw.Over)
+			normalizeBitmapD19(b, cfg, r)
+			return nil, true, nil
+		}
+		if strings.HasPrefix(n, "draw") || n == "save" || n == "restore" || n == "translate" || n == "scale" || n == "rotate" || strings.HasPrefix(n, "clip") {
+			return nil, true, fmt.Errorf("bitmap-backed Canvas: %s%s not implemented", n, p)
+		}
+	}
+	return nil, false, nil
+}
+func normalizeBitmapD19(b *image.NRGBA, cfg string, r image.Rectangle) {
+	if cfg == "ARGB_8888" {
+		return
+	}
+	r = r.Intersect(b.Bounds())
+	for y := r.Min.Y; y < r.Max.Y; y++ {
+		for x := r.Min.X; x < r.Max.X; x++ {
+			b.SetNRGBA(x, y, configPixelD19(b.NRGBAAt(x, y), cfg))
+		}
+	}
+}
+
+// SVG endpoint-to-center elliptical arc; bounded tessellation.
+func appendArcD19(poly []vectorPointD18, start, end vectorPointD18, rx, ry, rotation float64, large, sweep bool) ([]vectorPointD18, bool) {
+	if start == end {
+		return poly, true
+	}
+	rx = math.Abs(rx)
+	ry = math.Abs(ry)
+	if rx == 0 || ry == 0 {
+		return append(poly, end), true
+	}
+	phi := math.Mod(rotation, 360) * math.Pi / 180
+	co, si := math.Cos(phi), math.Sin(phi)
+	dx, dy := (start.x-end.x)/2, (start.y-end.y)/2
+	xp, yp := co*dx+si*dy, -si*dx+co*dy
+	u, v := xp/rx, yp/ry
+	lambda := u*u + v*v
+	if math.IsInf(lambda, 0) || math.IsNaN(lambda) || lambda == 0 {
+		return nil, false
+	}
+	if lambda > 1 {
+		f := math.Sqrt(lambda)
+		rx *= f
+		ry *= f
+		u, v = xp/rx, yp/ry
+		lambda = u*u + v*v
+	}
+	k := math.Sqrt(math.Max(0, (1-lambda)/lambda))
+	if large == sweep {
+		k = -k
+	}
+	cxp, cyp := k*rx*v, -k*ry*u
+	cx, cy := co*cxp-si*cyp+(start.x+end.x)/2, si*cxp+co*cyp+(start.y+end.y)/2
+	a := math.Atan2((yp-cyp)/ry, (xp-cxp)/rx)
+	b := math.Atan2((-yp-cyp)/ry, (-xp-cxp)/rx)
+	delta := b - a
+	if sweep && delta < 0 {
+		delta += 2 * math.Pi
+	}
+	if !sweep && delta > 0 {
+		delta -= 2 * math.Pi
+	}
+	steps := max(1, int(math.Ceil(math.Abs(delta)*16/math.Pi)))
+	for i := 1; i < steps; i++ {
+		t := a + delta*float64(i)/float64(steps)
+		x, y := rx*math.Cos(t), ry*math.Sin(t)
+		q := vectorPointD18{cx + co*x - si*y, cy + si*x + co*y}
+		if math.IsNaN(q.x) || math.IsNaN(q.y) || math.IsInf(q.x, 0) || math.IsInf(q.y, 0) {
+			return nil, false
+		}
+		poly = append(poly, q)
+	}
+	return append(poly, end), true
+}
+
+// D19: the content container has stable identity; XML is inflated before replacing old children.
+func (m *maquinaDalvik) setContentResourceD19(act *objetoDalvik, id uint32) error {
+	w, _ := act.campos["ventana.window"].(*objetoDalvik)
+	if w == nil {
+		w = &objetoDalvik{clase: "Landroid/view/Window;", campos: map[string]any{}}
+		act.campos["ventana.window"] = w
+	}
+	container, _ := w.campos["ventana.decorView"].(*objetoDalvik)
+	if container == nil {
+		container = &objetoDalvik{clase: "Landroid/widget/FrameLayout;", id: 0x01020002, campos: map[string]any{}}
+		w.campos["ventana.decorView"] = container
+	}
+	staging := &objetoDalvik{clase: "Landroid/widget/FrameLayout;", id: 0x01020002, campos: map[string]any{"vista.infladaD17": true}, vistas: map[uint32]*objetoDalvik{}}
+	previousLayout := m.layoutID
+	if _, err := m.inflateD17(id, act, staging, true, inflaterD17(act)); err != nil {
+		m.layoutID = previousLayout
+		return err
+	}
+	for _, old := range container.hijosCodigo {
+		if old != nil && old.campos[clavePadreVista] == container {
+			delete(old.campos, clavePadreVista)
+		}
+	}
+	container.hijosCodigo = staging.hijosCodigo
+	container.vistas = staging.vistas
+	container.campos["vista.infladaD17"] = true
+	for _, v := range container.hijosCodigo {
+		v.campos[clavePadreVista] = container
+	}
+	delete(act.campos, "actividad.contenido")
+	act.campos["actividad.raizD18"] = container
+	w.campos["ventana.contenido"] = container
+	m.vistas = map[uint32]*objetoDalvik{}
+	m.registerInflatedD18(container)
+	m.layoutID = id
+	return nil
+}
+
+// View's encoded measure specs and explicit geometry state. This is not a LayoutManager.
+func (m *maquinaDalvik) viewGeometryD19(spec, view bool, o *objetoDalvik, n, p string, a []any) (any, bool, error) {
+	const mask uint32 = 0xc0000000
+	const sizeMask uint32 = 0x3fffffff
+	if spec && o == nil {
+		switch n {
+		case "makeMeasureSpec":
+			if len(a) == 2 {
+				x, e := aInt32(a[0])
+				if e != nil {
+					return nil, true, e
+				}
+				mode, e := aInt32(a[1])
+				if e != nil {
+					return nil, true, e
+				}
+				return int32(uint32(x)&sizeMask | uint32(mode)&mask), true, nil
+			}
+		case "getSize", "getMode":
+			if len(a) == 1 {
+				x, e := aInt32(a[0])
+				if e != nil {
+					return nil, true, e
+				}
+				if n == "getSize" {
+					return int32(uint32(x) & sizeMask), true, nil
+				}
+				return int32(uint32(x) & mask), true, nil
+			}
+		}
+	}
+	if !view || o == nil {
+		return nil, false, nil
+	}
+	if o.campos == nil {
+		o.campos = map[string]any{}
+	}
+	key := func(n string) string { return "vista.geometryD19." + n }
+	get := func(n string) int32 { v, _ := o.campos[key(n)].(int32); return v }
+	set := func(n string, v int32) { o.campos[key(n)] = v }
+	read := func() (v []int32, e error) {
+		for _, x := range a {
+			q, err := aInt32(x)
+			if err != nil {
+				return nil, err
+			}
+			v = append(v, q)
+		}
+		return
+	}
+	switch n {
+	case "setMeasuredDimension":
+		if p == "(II)V" && len(a) == 2 {
+			v, e := read()
+			if e != nil {
+				return nil, true, e
+			}
+			set("measuredWidth", v[0])
+			set("measuredHeight", v[1])
+			o.campos[key("measured")] = true
+			return nil, true, nil
+		}
+	case "getMeasuredWidth", "getMeasuredHeight", "getMeasuredWidthAndState", "getMeasuredHeightAndState":
+		if p == "()I" {
+			v := get("measuredWidth")
+			if strings.Contains(n, "Height") {
+				v = get("measuredHeight")
+			}
+			if !strings.HasSuffix(n, "AndState") {
+				v = int32(uint32(v) & 0x00ffffff)
+			}
+			return v, true, nil
+		}
+	case "measure":
+		if p == "(II)V" && len(a) == 2 {
+			v, e := read()
+			if e != nil {
+				return nil, true, e
+			}
+			owner := ownerOfD17(o)
+			if m.prog != nil {
+				if met := m.buscaMetodo(owner, "onMeasure", "(II)V"); met != nil && met.item != nil {
+					delete(o.campos, key("measured"))
+					_, e = m.ejecutaCuerpo(owner, met, []any{o, v[0], v[1]}, []string{owner, "I", "I"})
+					if e != nil {
+						return nil, true, e
+					}
+					if o.campos[key("measured")] != true {
+						return nil, true, nuevaExcepcion("Ljava/lang/IllegalStateException;", "onMeasure did not setMeasuredDimension")
+					}
+					return nil, true, nil
+				}
+			}
+			// Exact dimensions are prescribed by parent; wrap-content of widgets needs a real measure implementation.
+			if uint32(v[0])&mask == 0x40000000 && uint32(v[1])&mask == 0x40000000 {
+				set("measuredWidth", int32(uint32(v[0])&sizeMask))
+				set("measuredHeight", int32(uint32(v[1])&sizeMask))
+				o.campos[key("measured")] = true
+				return nil, true, nil
+			}
+			if owner == "Landroid/view/View;" {
+				for i, k := range []string{"measuredWidth", "measuredHeight"} {
+					size := int32(0)
+					if uint32(v[i])&mask != 0 {
+						size = int32(uint32(v[i]) & sizeMask)
+					}
+					set(k, size)
+				}
+				o.campos[key("measured")] = true
+				return nil, true, nil
+			}
+		}
+	case "layout":
+		if p == "(IIII)V" && len(a) == 4 {
+			v, e := read()
+			if e != nil {
+				return nil, true, e
+			}
+			changed := o.campos[key("laidOut")] != true || get("left") != v[0] || get("top") != v[1] || get("right") != v[2] || get("bottom") != v[3]
+			for i, k := range []string{"left", "top", "right", "bottom"} {
+				set(k, v[i])
+			}
+			o.campos[key("laidOut")] = true
+			o.anchoVista = v[2] - v[0]
+			o.altoVista = v[3] - v[1]
+			owner := ownerOfD17(o)
+			if m.prog != nil {
+				if met := m.buscaMetodo(owner, "onLayout", "(ZIIII)V"); met != nil && met.item != nil {
+					_, e = m.ejecutaCuerpo(owner, met, []any{o, boolAInt(changed), v[0], v[1], v[2], v[3]}, []string{owner, "Z", "I", "I", "I", "I"})
+					if e != nil {
+						return nil, true, e
+					}
+				}
+			}
+			return nil, true, nil
+		}
+	case "getLeft", "getTop", "getRight", "getBottom":
+		if p == "()I" {
+			return get(strings.ToLower(n[3:])), true, nil
+		}
+	case "getWidth", "getHeight":
+		if p == "()I" && o.campos[key("laidOut")] == true {
+			if n == "getWidth" {
+				return get("right") - get("left"), true, nil
+			}
+			return get("bottom") - get("top"), true, nil
+		}
+	case "offsetLeftAndRight", "offsetTopAndBottom":
+		if p == "(I)V" && len(a) == 1 {
+			v, e := aInt32(a[0])
+			if e != nil {
+				return nil, true, e
+			}
+			x, y := "left", "right"
+			if n == "offsetTopAndBottom" {
+				x, y = "top", "bottom"
+			}
+			set(x, get(x)+v)
+			set(y, get(y)+v)
+			return nil, true, nil
+		}
+	case "getScrollX", "getScrollY":
+		if p == "()I" {
+			return get(n[3:]), true, nil
+		}
+	case "scrollTo", "scrollBy":
+		if p == "(II)V" && len(a) == 2 {
+			v, e := read()
+			if e != nil {
+				return nil, true, e
+			}
+			if n == "scrollBy" {
+				v[0] += get("ScrollX")
+				v[1] += get("ScrollY")
+			}
+			set("ScrollX", v[0])
+			set("ScrollY", v[1])
+			return nil, true, nil
+		}
+	}
+	return nil, false, nil
 }
