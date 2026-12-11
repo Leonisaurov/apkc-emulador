@@ -556,9 +556,9 @@ const (
 	limiteELFDependencias  = 32
 	limiteELFSymbols       = 64
 	limiteELFNombre        = 256
-	// Las bibliotecas se abren solo cuando System.loadLibrary las pide. El tope coincide con el
-	// span máximo del loader Go y evita que un ZIP inflado reserve memoria sin límite en WASM.
-	limiteNativaEjecutable = 64 << 20
+	// Presupuesto de extracción separado del espacio virtual ELF. El guest aplica su
+	// propio presupuesto agregado de imágenes antes de reservarlas.
+	limiteNativaEjecutable = 128 << 20
 )
 
 type abiELFEsperada struct {
@@ -808,6 +808,13 @@ func inventarioNativoDeLaAPK(zr *zip.Reader) []libreriaNativaVista {
 // bibliotecas no solicitadas y limita tanto el tamaño declarado como los bytes leídos, algo
 // importante para que abrir una APK en WASM no multiplique el consumo de memoria por todas sus ABI.
 func cargadorNativoARM64DeAPK(zr *zip.Reader) func(string) ([]byte, error) {
+	return cargadorNativoARM64DeAPKConLimite(zr, limiteNativaEjecutable)
+}
+
+func cargadorNativoARM64DeAPKConLimite(zr *zip.Reader, limite uint64) func(string) ([]byte, error) {
+	if limite > limiteNativaEjecutable {
+		limite = limiteNativaEjecutable
+	}
 	porNombre := make(map[string][]*zip.File)
 	for _, f := range zr.File {
 		partes := strings.Split(f.Name, "/")
@@ -825,24 +832,31 @@ func cargadorNativoARM64DeAPK(zr *zip.Reader) func(string) ([]byte, error) {
 			return nil, fmt.Errorf("%s aparece %d veces en lib/arm64-v8a de la APK", nombre, len(archivos))
 		}
 		f := archivos[0]
-		if f.UncompressedSize64 > limiteNativaEjecutable {
+		if f.UncompressedSize64 == 0 || f.UncompressedSize64 > limite {
 			return nil, fmt.Errorf("%s mide %d bytes descomprimido; el límite Go/WASM es %d",
-				nombre, f.UncompressedSize64, limiteNativaEjecutable)
+				nombre, f.UncompressedSize64, limite)
 		}
 		rc, err := f.Open()
 		if err != nil {
 			return nil, fmt.Errorf("abrir %s: %w", f.Name, err)
 		}
-		data, readErr := io.ReadAll(io.LimitReader(rc, int64(limiteNativaEjecutable)+1))
+		// El tamaño central está acotado; una sola asignación evita el crecimiento
+		// geométrico y las copias de ReadAll. Leer EOF verifica también el CRC ZIP.
+		data := make([]byte, int(f.UncompressedSize64))
+		_, readErr := io.ReadFull(rc, data)
+		if readErr == nil {
+			var extra [1]byte
+			n, endErr := io.ReadFull(rc, extra[:])
+			if n != 0 || endErr != io.EOF {
+				readErr = fmt.Errorf("tamaño o CRC ZIP inválido: bytes extra=%d, error=%v", n, endErr)
+			}
+		}
 		closeErr := rc.Close()
 		if readErr != nil {
 			return nil, fmt.Errorf("leer %s: %w", f.Name, readErr)
 		}
 		if closeErr != nil {
 			return nil, fmt.Errorf("cerrar %s: %w", f.Name, closeErr)
-		}
-		if len(data) > limiteNativaEjecutable {
-			return nil, fmt.Errorf("%s excede el límite de %d bytes", f.Name, limiteNativaEjecutable)
 		}
 		return data, nil
 	}
