@@ -591,7 +591,7 @@ func TestFidelidadIconosGestor(t *testing.T) {
 		{Tipo: ordenPulsarTipo, Dato: "id/list:0"},
 	}
 	m, err := modeloVistaDeAPKConOpciones(apk, opcionesPreview{
-		permisos: []string{"android.permission.READ_EXTERNAL_STORAGE"}, guion: guion})
+		permisos: []string{"android.permission.READ_EXTERNAL_STORAGE", "android.permission.WRITE_EXTERNAL_STORAGE"}, guion: guion})
 	if err != nil {
 		t.Fatalf("el preview del gestor falló: %v", err)
 	}

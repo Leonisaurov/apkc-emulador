@@ -8478,3 +8478,24 @@ func TestD4InsetsMascaraEIdentidad(t *testing.T) {
 		t.Fatal(v, ok, err)
 	}
 }
+
+func TestD5NormalizacionROMConPermisos(t *testing.T) {
+	const leer = "android.permission.READ_EXTERNAL_STORAGE"
+	const escribir = "android.permission.WRITE_EXTERNAL_STORAGE"
+	r, err := cargaRom("", []string{leer}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.canonica("/storage/emulated/0/") != "/storage/emulated/0" {
+		t.Fatal("barra final")
+	}
+	if r.canonica("/sdcard/Download/../Documents") != "/storage/emulated/0/Documents" {
+		t.Fatal("alias")
+	}
+	if !r.accesoPermitido("/storage/emulated/0/", leer) || r.accesoPermitido("/storage/emulated/0/", escribir) {
+		t.Fatal("permiso lectura/escritura")
+	}
+	if r.accesoPermitido("/sdcard/../../etc", leer) || r.accesoPermitido("/storage/emulated/0/\x00", leer) {
+		t.Fatal("ruta fuera de ROM")
+	}
+}

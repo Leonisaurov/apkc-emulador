@@ -54,6 +54,7 @@ import (
 	"path"
 	"reflect"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -221,10 +222,17 @@ type lineaConsola struct {
 // dialogoVista es la capa de un `AlertDialog` propio tal como se ve: título, mensaje y los botones
 // que se pueden pulsar. No modela el fondo ni la posición; eso lo pinta el consumidor encima de la
 // pantalla, que es lo único que hace falta para reconocer un diálogo.
+type campoDialogoVista struct {
+	ID    string `json:"id"`
+	Texto string `json:"texto"`
+	Pista string `json:"pista,omitempty"`
+}
+
 type dialogoVista struct {
-	Titulo  string         `json:"titulo,omitempty"`
-	Mensaje string         `json:"mensaje,omitempty"`
-	Botones []botonDialogo `json:"botones,omitempty"`
+	Campos  []campoDialogoVista `json:"campos,omitempty"`
+	Titulo  string              `json:"titulo,omitempty"`
+	Mensaje string              `json:"mensaje,omitempty"`
+	Botones []botonDialogo      `json:"botones,omitempty"`
 }
 
 // botonDialogo es un botón de un diálogo: su papel (`positivo`, `negativo` o `neutro`, que es el
@@ -941,9 +949,12 @@ type claseDalvik struct {
 
 // programaDalvik es el dex cargado como programa: clases con sus métodos y sus estáticos.
 type programaDalvik struct {
-	dex    *dexFile
-	dexes  []*dexFile
-	clases map[string]*claseDalvik
+	configurarMaquina func(*maquinaDalvik)
+	apkRecursosVivos  *zip.Reader
+	tablaRecursosViva *tablaRecursos
+	dex               *dexFile
+	dexes             []*dexFile
+	clases            map[string]*claseDalvik
 	// androidSystemProfile is shared by activities and survives machine recreation for this app run.
 	androidSystemProfile *nativearm64.AndroidGuestSystemProfile
 	// serviciosDeclarados es la lista del manifiesto instalado. Context no puede crear servicios
@@ -1260,13 +1271,15 @@ func (m *maquinaDalvik) composerSintetico() *objetoDalvik {
 
 // maquinaDalvik es el estado de una ejecución.
 type maquinaDalvik struct {
-	prog  *programaDalvik
-	tabla *tablaRecursos
+	recrearPendiente bool
+	prog             *programaDalvik
+	tabla            *tablaRecursos
 	// androidSystemProfile keeps platform ELFs separate from each app's private ROM.
 	androidSystemProfile *nativearm64.AndroidGuestSystemProfile
 	// apk y apkPackage permiten que Resources resuelva archivos del APK actual sin acceder al
 	// filesystem del host. La vista previa retiene el lector ZIP de la entrada que ya abrió.
 	apk                 *zip.Reader
+	tablaInflado        *tablaRecursos // tabla de recursos viva para inflados tras hot swap
 	zipReaders          map[*objetoDalvik]*zip.Reader
 	apkPackage          string
 	apkVersion          string
@@ -1978,9 +1991,23 @@ func (m *maquinaDalvik) nodoRom(ruta string, seguirEnlaces bool) (string, *romNo
 	return "", nil, nuevaExcepcion("Ljava/io/IOException;", "Too many symbolic links")
 }
 
+// normalizaRutaFile reproduce la normalización de separadores de java.io.File en Unix.
+// No resuelve puntos ni enlaces en getPath; esa resolución corresponde a la ROM.
+func normalizaRutaFile(ruta string) string {
+	if ruta == "" {
+		return ruta
+	}
+	partes := strings.FieldsFunc(ruta, func(r rune) bool { return r == '/' })
+	resultado := strings.Join(partes, "/")
+	if strings.HasPrefix(ruta, "/") {
+		return "/" + resultado
+	}
+	return resultado
+}
+
 // objetoDeRuta construye un File del framework con la ruta ya sembrada.
 func objetoDeRuta(ruta string) *objetoDalvik {
-	return &objetoDalvik{clase: "Ljava/io/File;", campos: map[string]any{"file.ruta": ruta}}
+	return &objetoDalvik{clase: "Ljava/io/File;", campos: map[string]any{"file.ruta": normalizaRutaFile(ruta)}}
 }
 
 // aceptaHijoFiltro invoca `accept` sobre el filtro que la app entregó a File.listFiles. Los filtros
@@ -2493,7 +2520,7 @@ func nuevaMaquina(p *programaDalvik, tabla *tablaRecursos) *maquinaDalvik {
 	if p != nil {
 		perfilSistema = p.androidSystemProfile
 	}
-	return &maquinaDalvik{prog: p, tabla: tabla, androidSystemProfile: perfilSistema, vistos: map[string]bool{},
+	m := &maquinaDalvik{prog: p, tabla: tabla, androidSystemProfile: perfilSistema, vistos: map[string]bool{},
 		avisosClave:           map[claveAviso]bool{},
 		diagnosticosClave:     map[claveDiagnosticoEjecucion]bool{},
 		intentosNativosVistos: map[intentoCargaNativa]bool{},
@@ -2506,6 +2533,14 @@ func nuevaMaquina(p *programaDalvik, tabla *tablaRecursos) *maquinaDalvik {
 		marcasConocidas:   map[uint32]bool{}, gruposRadio: map[uint32][]uint32{},
 		grupoDe: map[uint32]uint32{}, reloj: &reloj, enArranque: true,
 		memoriaTotalBytes: 512 << 20, memoriaDisponibleBytes: 256 << 20, memoriaUmbralBytes: 64 << 20}
+	if p != nil && p.configurarMaquina != nil {
+		p.configurarMaquina(m)
+	}
+	if p != nil && p.apkRecursosVivos != nil {
+		m.apk = p.apkRecursosVivos
+		m.tablaInflado = p.tablaRecursosViva
+	}
+	return m
 }
 
 func (m *maquinaDalvik) nivelAPIDelSistema() int {
@@ -5675,6 +5710,13 @@ func ejecutaOnCreateConEventosConRom(dxs []*dexFile, tabla *tablaRecursos, activ
 				errEventos = err
 				break
 			}
+			if m.recrearPendiente {
+				m.recrearPendiente = false
+				if err := recreaActual(); err != nil {
+					errEventos = err
+					break
+				}
+			}
 			estabiliza()
 			drena(m.ahora())
 		}
@@ -5781,6 +5823,19 @@ func (m *maquinaDalvik) entregaEvento(tabla *tablaRecursos, e eventoUsuario, res
 		res.Pulsaciones = append(res.Pulsaciones, e.Dato)
 	case "escribir":
 		idParte, texto := partirEscribir(e.Dato)
+		if strings.HasPrefix(idParte, "dialogo-campo-") {
+			v := m.controlDialogo(strings.TrimPrefix(idParte, "dialogo-campo-"))
+			if v == nil || !admiteTecleo(tipoDeVista(v.clase)) {
+				return fmt.Errorf("campo de diálogo no editable: %q", idParte)
+			}
+			anterior := v.texto
+			v.texto = texto
+			v.textoEscrito = true
+			m.interaccion++
+			m.avisaTecleo(v, anterior, texto)
+			res.Escrituras = append(res.Escrituras, e.Dato)
+			return nil
+		}
 		id, err := idDeEvento(tabla, e.Tipo, idParte)
 		if err != nil {
 			return err
@@ -6875,6 +6930,64 @@ func (m *maquinaDalvik) cierraDialogo(d *objetoDalvik) {
 // dialogoDeObjeto arma la capa publicable de un diálogo: título, mensaje y los botones que tiene, en
 // el orden del framework. Un botón sin texto no se publica; uno sin oyente sí, porque se ve y se
 // puede pulsar aunque solo cierre.
+// Un Dialog con layout XML tiene su propio mapa de vistas, no el de Activity.
+// Se publican solo los controles de entrada y botones que realmente declaró el layout.
+func (m *maquinaDalvik) inflaDialogo(d *objetoDalvik, id uint32) {
+	if m.apk == nil || m.tabla == nil {
+		return
+	}
+	tabla := m.tabla
+	if m.tablaInflado != nil {
+		tabla = m.tablaInflado
+	}
+	ruta, err := rutaDeLayoutPorId(tabla, id)
+	if err != nil {
+		return
+	}
+	datos, err := entradaDeZip(m.apk, ruta)
+	if err != nil {
+		return
+	}
+	axml, err := leeAXML(datos)
+	if err != nil {
+		return
+	}
+	ctx := &contextoVista{axml: axml, tabla: tabla}
+	raiz, err := ctx.arbol()
+	if err != nil {
+		return
+	}
+	d.vistas = map[uint32]*objetoDalvik{}
+	orden := []uint32{}
+	var recorre func(*elementoLeido)
+	recorre = func(e *elementoLeido) {
+		if a, ok := e.atributo(uriDeRecursos, "id"); ok && a.datos != 0 {
+			tipo := e.nombre
+			clase := "Landroid/widget/" + tipo + ";"
+			if strings.Contains(tipo, ".") {
+				clase = "L" + strings.ReplaceAll(tipo, ".", "/") + ";"
+			}
+			v := &objetoDalvik{clase: clase, id: a.datos, campos: map[string]any{}, texto: ctx.textoDeAtributo(e, uriDeRecursos, "text"), pista: ctx.textoDeAtributo(e, uriDeRecursos, "hint")}
+			d.vistas[a.datos] = v
+			orden = append(orden, a.datos)
+		}
+		for _, h := range e.hijos {
+			recorre(h)
+		}
+	}
+	recorre(raiz)
+	d.campos["dialogo.ids"] = orden
+}
+func (m *maquinaDalvik) controlDialogo(clave string) *objetoDalvik {
+	if len(m.dialogos) == 0 {
+		return nil
+	}
+	n, err := strconv.ParseUint(strings.TrimPrefix(clave, "vista-"), 16, 32)
+	if err != nil {
+		return nil
+	}
+	return m.dialogos[len(m.dialogos)-1].vistas[uint32(n)]
+}
 func dialogoDeObjeto(d *objetoDalvik) dialogoVista {
 	v := dialogoVista{}
 	if s, ok := d.campos[campoDialogoTitulo].(string); ok {
@@ -6889,6 +7002,18 @@ func dialogoDeObjeto(d *objetoDalvik) dialogoVista {
 			continue
 		}
 		v.Botones = append(v.Botones, botonDialogo{Tipo: tipo, Texto: texto})
+	}
+	if ids, ok := d.campos["dialogo.ids"].([]uint32); ok {
+		for _, id := range ids {
+			if c := d.vistas[id]; c != nil {
+				clave := fmt.Sprintf("vista-%08x", id)
+				if admiteTecleo(tipoDeVista(c.clase)) {
+					v.Campos = append(v.Campos, campoDialogoVista{ID: "dialogo-campo-" + clave, Texto: c.texto, Pista: c.pista})
+				} else if c.oyente != nil && c.texto != "" {
+					v.Botones = append(v.Botones, botonDialogo{Tipo: clave, Texto: c.texto})
+				}
+			}
+		}
 	}
 	return v
 }
@@ -6911,6 +7036,17 @@ func (m *maquinaDalvik) dialogosDeVista() []dialogoVista {
 // de su papel.
 func (m *maquinaDalvik) pulsaBotonDeDialogo(pedido string) error {
 	tipo := strings.TrimPrefix(strings.TrimSpace(pedido), "dialogo/")
+	if strings.HasPrefix(tipo, "vista-") {
+		v := m.controlDialogo(tipo)
+		if v == nil || v.oyente == nil {
+			return fmt.Errorf("control de diálogo no pulsable: %q", pedido)
+		}
+		base := m.pasosBase
+		m.pasosBase = m.pasos
+		defer func() { m.pasosBase = base }()
+		m.ejecutaOnClick(oyenteRegistrado{oyente: v.oyente, vista: v}, pedido)
+		return nil
+	}
 	if _, ok := whichDeBotonDialogo[tipo]; !ok {
 		return fmt.Errorf("no se puede pulsar %q: un diálogo solo tiene dialogo/positivo, "+
 			"dialogo/negativo o dialogo/neutro", pedido)
@@ -14414,6 +14550,11 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			}
 			return cadenaObjeto(paquete), true, nil
 		}
+	case "recreate":
+		if len(vals) == 0 && obj != nil && obj == m.actividad {
+			m.recrearPendiente = true
+			return nil, true, nil
+		}
 	case "setTheme":
 		// el tema lo elige el manifiesto o la configuración; en el modelo no hay estilos que
 		// aplicar, pero el id se guarda en la actividad para que el Theme sintético sepa qué
@@ -15181,6 +15322,16 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 					proto == "(Landroid/content/ComponentName;)V" && len(vals) == 1)) {
 			return nil, true, nil
 		}
+	case "checkPermission":
+		// PackageManager no concede por omisión ni consulta otros paquetes del host.
+		if obj != nil && es("Landroid/content/pm/PackageManager;") && proto == "(Ljava/lang/String;Ljava/lang/String;)I" && len(vals) == 2 {
+			permiso := textoDe(vals[0])
+			rom := m.romActiva()
+			if m.apkPackage != "" && textoDe(vals[1]) == m.apkPackage && rom.declarados[permiso] && rom.concedido(permiso) && !m.permisoEnEspera(permiso) {
+				return int32(0), true, nil
+			}
+			return int32(-1), true, nil
+		}
 	case "checkSelfPermission":
 		// La ROM tiene un solo usuario y deniega por defecto: PERMISSION_DENIED es -1 en Android y
 		// PERMISSION_GRANTED es cero. Solo `--permiso` concede, y ni así se salta el límite de
@@ -15667,13 +15818,25 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 					ruta = rom.almacen
 				}
 			}
-			obj.campos["file.ruta"] = ruta
+			obj.campos["file.ruta"] = normalizaRutaFile(ruta)
 		}
 		// `new File(String padre, String hijo)` compone la ruta con un solo separador.
-		if obj != nil && es("Ljava/io/File;") && proto == "(Ljava/lang/String;Ljava/lang/String;)V" && len(vals) == 2 {
-			padre := strings.TrimSuffix(textoDe(vals[0]), "/")
-			hijo := strings.TrimPrefix(textoDe(vals[1]), "/")
-			obj.campos["file.ruta"] = padre + "/" + hijo
+		if obj != nil && es("Ljava/io/File;") && (proto == "(Ljava/lang/String;Ljava/lang/String;)V" || proto == "(Ljava/io/File;Ljava/lang/String;)V") && len(vals) == 2 {
+			if esNuloDalvikRef(vals[1]) {
+				return nil, true, nuevaExcepcion("Ljava/lang/NullPointerException;", "File child")
+			}
+			padre := textoDe(vals[0])
+			if f, ok := vals[0].(*objetoDalvik); proto == "(Ljava/io/File;Ljava/lang/String;)V" && ok && f != nil {
+				padre = m.rutaDeFichero(f)
+			}
+			if esNuloDalvikRef(vals[0]) {
+				padre = ""
+			}
+			hijo := textoDe(vals[1])
+			if padre != "" {
+				hijo = strings.TrimSuffix(padre, "/") + "/" + strings.TrimPrefix(hijo, "/")
+			}
+			obj.campos["file.ruta"] = normalizaRutaFile(hijo)
 		}
 		// el constructor de un ArrayAdapter recibe sus elementos: se guardan para el respaldo de
 		// getCount/getItem/getView de una subclase del proyecto que no los reescriba. Un arreglo
@@ -16057,6 +16220,11 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			// pantalla, que sigue siendo el que pidió la actividad con `setContentView(R.layout…)`.
 			if obj != nil && es("Landroid/app/Dialog;") {
 				obj.campos["dialogo.vista"] = vals[0]
+				if proto == "(I)V" {
+					if id, err := aInt32(vals[0]); err == nil {
+						m.inflaDialogo(obj, uint32(id))
+					}
+				}
 				return nil, true, nil
 			}
 			if proto == "(Landroid/view/View;)V" && obj != nil && obj == m.actividad {
@@ -16091,6 +16259,9 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			}
 			// dentro de una vista inflada, el findViewById es el de esa instancia: dos filas del
 			// mismo layout no comparten sus vistas, como no las comparten en el aparato
+			if obj != nil && es("Landroid/app/Dialog;") && obj.vistas != nil {
+				return obj.vistas[uint32(id)], true, nil
+			}
 			return m.vistaDeInstancia(obj, uint32(id)), true, nil
 		}
 	case "setLayoutParams":
@@ -16217,9 +16388,19 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 		// Quitar una vista suelta la retira del contenedor: el modelo debe dejar de publicarla
 		// aunque el intérprete la conserve como hijo persistente.
 		if len(vals) == 1 && obj != nil && (esVista() || es("Landroid/view/ViewGroup;")) {
-			if hijo, ok := vals[0].(*objetoDalvik); ok {
+			if hijo, ok := vals[0].(*objetoDalvik); ok && hijo != nil {
 				marcaRetiradas(hijo)
 				m.registraRetiradas(hijo)
+				obj.hijosCodigo = slices.DeleteFunc(obj.hijosCodigo, func(v *objetoDalvik) bool { return v == hijo })
+				if obj.vistas[hijo.id] == hijo {
+					delete(obj.vistas, hijo.id)
+				}
+				if obj.id != 0 {
+					m.contenedores[obj.id] = slices.DeleteFunc(m.contenedores[obj.id], func(v *objetoDalvik) bool { return v == hijo })
+				}
+				if hijo.campos[clavePadreVista] == obj {
+					delete(hijo.campos, clavePadreVista)
+				}
 			}
 			return nil, true, nil
 		}
@@ -16347,6 +16528,9 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 		// sin adaptador, los hijos del contenedor son las vistas que la app añadió con `addView`
 		if len(vals) == 0 && obj != nil && obj.adaptador == nil &&
 			(es("Landroid/view/ViewGroup;") || esVista()) {
+			if obj.hijosCodigo != nil {
+				return int32(len(obj.hijosCodigo)), true, nil
+			}
 			return int32(len(obj.vistas)), true, nil
 		}
 		// la aproximación documentada: los hijos de la lista son las filas del adaptador
@@ -16359,6 +16543,16 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			return int32(n), true, nil
 		}
 	case "getChildAt":
+		if len(vals) == 1 && obj != nil && obj.adaptador == nil && (esVista() || es("Landroid/view/ViewGroup;")) {
+			i, err := aInt32(vals[0])
+			if err != nil {
+				return nil, true, err
+			}
+			if i < 0 || int(i) >= len(obj.hijosCodigo) {
+				return nil, true, nil
+			}
+			return obj.hijosCodigo[i], true, nil
+		}
 		if len(vals) == 1 && obj != nil && obj.adaptador != nil {
 			i, err := aInt32(vals[0])
 			if err != nil {
@@ -17568,6 +17762,15 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 	case "toggle":
 		if len(vals) == 0 && obj != nil && esMarcable() {
 			m.marcaVista(obj, !obj.marcado)
+			return nil, true, nil
+		}
+	case "setMinimumWidth", "setMinimumHeight", "setMaxWidth", "setMaxHeight":
+		if len(vals) == 1 && obj != nil && (esVista() || es("Landroid/widget/ImageView;")) && proto == "(I)V" {
+			n, err := aInt32(vals[0])
+			if err != nil {
+				return nil, true, err
+			}
+			obj.campos["vista."+nombre] = n
 			return nil, true, nil
 		}
 	case "setImageResource":
@@ -19701,6 +19904,11 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 				return nil, true, nil
 			}
 			return cadenaObjeto(ruta[:i]), true, nil
+		}
+	case "isHidden":
+		if len(vals) == 0 && obj != nil && es("Ljava/io/File;") && proto == "()Z" {
+			ruta := m.rutaDeFichero(obj)
+			return boolAInt(ruta != "" && strings.HasPrefix(path.Base(ruta), ".")), true, nil
 		}
 	case "exists", "isDirectory", "isFile", "canRead", "canWrite", "canExecute":
 		if len(vals) == 0 && obj != nil && es("Ljava/util/zip/ZipEntry;") &&

@@ -1174,6 +1174,12 @@ func (r *romDalvik) canonica(ruta string) string {
 	if r == nil || ruta == "" {
 		return ruta
 	}
+	// Las comprobaciones de permisos y la búsqueda deben usar la misma ruta.
+	// No se resuelve ningún directorio del host.
+	if strings.IndexByte(ruta, 0) >= 0 {
+		return ""
+	}
+	ruta = path.Clean(ruta)
 	for _, a := range r.alias {
 		if ruta == a.alias {
 			return a.canonico
@@ -2115,6 +2121,16 @@ func modeloVistaDeAPKConOpciones(datos []byte, o opcionesPreview) (*modeloVista,
 					preparaVistasDelLayout(m, zr, tabla, o.layout, nombreActividad)
 				},
 				declaradas, rom, modelo.Paquete, func(prog *programaDalvik) {
+					prog.configurarMaquina = func(m *maquinaDalvik) {
+						m.apk = zr
+						m.apkPackage = modelo.Paquete
+						m.apkVersion = modelo.Version
+						m.apkVersionCode = versionCode
+						m.apkTargetSDK = targetSDK
+						m.apkApplicationFlags = applicationFlags
+						m.apkCertificate = certificado
+						m.manifest = ctxManifiesto
+					}
 					prog.androidSystemProfile = perfilSistema
 					prog.serviciosDeclarados = servicios
 					prog.caracteristicasSistema = make(map[string]bool, len(o.caracteristicas))
@@ -2138,6 +2154,11 @@ func modeloVistaDeAPKConOpciones(datos []byte, o opcionesPreview) (*modeloVista,
 			}
 			// el diálogo propio que quedó abierto se publica como capa; el último de la pila es
 			// el que está delante
+			if modelo.Ejecucion != nil && modelo.Ejecucion.maquina != nil && modelo.Ejecucion.maquina.actividad != nil {
+				if id, err := aInt32(modelo.Ejecucion.maquina.actividad.campos["tema.id"]); err == nil && id != 0 {
+					coloresTema = ctxManifiesto.coloresDelTema(uint32(id))
+				}
+			}
 			if modelo.Ejecucion != nil && len(modelo.Ejecucion.Dialogos) > 0 {
 				capa := modelo.Ejecucion.Dialogos[len(modelo.Ejecucion.Dialogos)-1]
 				modelo.Dialogo = &capa
@@ -2733,12 +2754,23 @@ func expandeListas(raiz *nodoVista, ejecucion *resultadoEjecucion, tabla *tablaR
 			n.orientacion = "vertical"
 		}
 	}
-	// La otra forma de poblar una lista es `addView` en código, sin adaptador. El gestor limpia con
-	// `removeAllViews` el contenedor id/drive_list (0x7f030001) y añade un Button por cada ruta
-	// legible de la ROM; el modelo expone esas filas en id/list, que es el nodo de lista que se
-	// enseña. Solo se publica el contenedor refrescado: los `addView` de los diálogos no son filas.
-	if id := ejecucion.maquina.listaRefrescada; id != 0 {
-		if n := porID["id/list"]; n != nil {
+	// Publica cada contenedor real por su id: el selector de almacenamiento no
+	// reemplaza la lista de archivos. No se proyectan controles de diálogos aquí.
+	if tabla != nil {
+		for _, clave := range []string{"list", "drive_list"} {
+			id, ok := tabla.idDeNombre("id", clave)
+			if !ok {
+				continue
+			}
+			n := porID["id/"+clave]
+			if n == nil {
+				continue
+			}
+			_, existe := ejecucion.maquina.contenedores[id]
+			if !existe && ejecucion.maquina.listaRefrescada != id {
+				continue
+			}
+
 			filas := make([]*nodoVista, 0)
 			for _, hijo := range ejecucion.maquina.contenedores[id] {
 				// una vista que la app retiró (removeView/removeAllViews) o puso
@@ -2751,7 +2783,26 @@ func expandeListas(raiz *nodoVista, ejecucion *resultadoEjecucion, tabla *tablaR
 				// el drawable lo puso la app con `setImageResource` dentro de esta fila: se busca
 				// por identidad, como en las filas del adaptador, para no deducirlo del texto.
 				fila.RecursoID = drawableDeVista(ejecucion.maquina, hijo)
-				filas = append(filas, nodoDeFila(fila, tabla, zr))
+				filaNodo := nodoDeFila(fila, tabla, zr)
+				// La fila compacta usa los límites de ImageView fijados por el código del APK.
+				// Solo se aplica cuando el mismo objeto que aportó el drawable declara tamaño fijo.
+				if w, h := medidaDrawableDeFila(ejecucion.maquina, hijo, fila.RecursoID); w > 0 && h > 0 {
+					filaNodo.imagenAncho, filaNodo.imagenAlto = w, h
+				}
+
+				filaNodo.IDRef = fmt.Sprintf("%#08x:%d", id, len(filas))
+				if tabla != nil {
+					if tipo, clave, ok := tabla.nombreDeId(id); ok {
+						filaNodo.IDRef = fmt.Sprintf("%s/%s:%d", tipo, clave, len(filas))
+					}
+				}
+				for _, reg := range ejecucion.maquina.oyentes {
+					if reg.vista == hijo {
+						filaNodo.Oyente = true
+						break
+					}
+				}
+				filas = append(filas, filaNodo)
 			}
 			n.Hijos = filas
 			if n.orientacion == "" {
@@ -2766,6 +2817,36 @@ func expandeListas(raiz *nodoVista, ejecucion *resultadoEjecucion, tabla *tablaR
 // cuando una lista se quedó sin filas: ese texto pasa a ser el contenido visible de la lista vacía.
 // No se inventa ninguna fila de paquete ni ningún texto: solo se publica lo que la app escribió de
 // verdad, con su id resuelto, y la lista mide el alto del mensaje en vez del cero que medía vacía.
+func medidaDrawableDeFila(m *maquinaDalvik, v *objetoDalvik, id uint32) (int, int) {
+	if m == nil || v == nil || id == 0 {
+		return 0, 0
+	}
+	vistos := map[*objetoDalvik]bool{}
+	var busca func(*objetoDalvik) (int, int)
+	busca = func(o *objetoDalvik) (int, int) {
+		if o == nil || vistos[o] {
+			return 0, 0
+		}
+		vistos[o] = true
+		if m.recursos[o] == id {
+			w, _ := aInt32(o.campos["vista.setMaxWidth"])
+			h, _ := aInt32(o.campos["vista.setMaxHeight"])
+			mw, _ := aInt32(o.campos["vista.setMinimumWidth"])
+			mh, _ := aInt32(o.campos["vista.setMinimumHeight"])
+			if w > 0 && h > 0 && w == mw && h == mh {
+				return int(w), int(h)
+			}
+		}
+		for _, c := range o.hijosCodigo {
+			if w, h := busca(c); w > 0 && h > 0 {
+				return w, h
+			}
+		}
+		return 0, 0
+	}
+	return busca(v)
+}
+
 func publicaTextoDeListaVacia(n *nodoVista, capturas []capturaTexto, porID map[string]*nodoVista) {
 	if n == nil {
 		return

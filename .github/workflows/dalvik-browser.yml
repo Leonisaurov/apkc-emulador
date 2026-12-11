@@ -56,12 +56,10 @@ jobs:
           set -o pipefail
           python3 laboratorio/fixtures/prueba-integrada.py dist evidence/contador.apk evidence/opfs contador --url http://127.0.0.1:8765/ | tee evidence/opfs.log
           python3 laboratorio/fixtures/prueba-opfs.py dist evidence/contador.apk evidence/perfil http://127.0.0.1:8765/ | tee evidence/opfs-restart.log
-      - name: Download external unmodified APKs
-        if: always()
-        run: |
           mkdir -p evidence/external
-          curl --fail --location --retry 2 --max-time 360 https://f-droid.org/repo/com.yepgoryo.EggReturnsHome_1.apk -o evidence/external/godot-egg.apk
-          sha256sum evidence/external/*.apk | tee evidence/external/SHA256SUMS
+          curl -fsSL --retry 2 --max-time 180 https://f-droid.org/repo/com.martinmimigames.simplefileexplorer_20.apk -o evidence/external/little-file-explorer.apk
+          echo "fc6c9134fd714ef059305eef43ca093880bf0937eb8f3ed750c06899a7162fe0  evidence/external/little-file-explorer.apk" | sha256sum -c -
+          python3 laboratorio/fixtures/prueba-integrada.py dist evidence/external/little-file-explorer.apk evidence/explorador explorador --url http://127.0.0.1:8765/ | tee evidence/explorador.log
       - uses: actions/upload-artifact@v4
         if: always()
         with:

@@ -507,6 +507,9 @@ func TestElHotSwapDeRecursosRepintaElLayoutSinReiniciar(t *testing.T) {
 	if s.base == base {
 		t.Fatal("el dex no se intercambió en la misma orden")
 	}
+	if s.m.apk == nil || s.m.prog.apkRecursosVivos != s.m.apk || s.m.tablaInflado == nil {
+		t.Fatal("los futuros inflados deben usar el APK nuevo, sin reiniciar la máquina")
+	}
 	if !bytes.Equal(s.datos, apkNuevo) {
 		t.Fatal("la sesión no guardó el apk nuevo como fuente del layout")
 	}
@@ -1049,7 +1052,7 @@ func TestLaSesionEntregaClicDeFilaEnOrdenesVivas(t *testing.T) {
 	apk := apkRealDeFidelidad(t, "com.martinmimigames.simplefileexplorer_20.apk")
 	s, err := nuevaSesionPreviewDelEntornoConOpciones(apk, opcionesPreview{
 		rom:      rutaDelFicheroRom(),
-		permisos: []string{"android.permission.READ_EXTERNAL_STORAGE"},
+		permisos: []string{"android.permission.READ_EXTERNAL_STORAGE", "android.permission.WRITE_EXTERNAL_STORAGE"},
 	})
 	if err != nil {
 		t.Fatalf("la sesión del gestor no arrancó: %v", err)
@@ -1091,7 +1094,7 @@ func TestLaSesionArrancaConLaRomDelPanel(t *testing.T) {
 	apk := apkRealDeFidelidad(t, "com.martinmimigames.simplefileexplorer_20.apk")
 	s, err := nuevaSesionPreviewDelEntornoConOpciones(apk, opcionesPreview{
 		rom:      rutaDelFicheroRom(),
-		permisos: []string{"android.permission.READ_EXTERNAL_STORAGE"},
+		permisos: []string{"android.permission.READ_EXTERNAL_STORAGE", "android.permission.WRITE_EXTERNAL_STORAGE"},
 	})
 	if err != nil {
 		t.Fatalf("el arranque con la ROM del panel falló: %v", err)
@@ -1128,7 +1131,7 @@ func TestElCaminoDeUnaPasadaSigueAbriendoLaFila(t *testing.T) {
 	apk := apkRealDeFidelidad(t, "com.martinmimigames.simplefileexplorer_20.apk")
 	m, err := modeloVistaDeAPKConOpciones(apk, opcionesPreview{
 		rom:      rutaDelFicheroRom(),
-		permisos: []string{"android.permission.READ_EXTERNAL_STORAGE"},
+		permisos: []string{"android.permission.READ_EXTERNAL_STORAGE", "android.permission.WRITE_EXTERNAL_STORAGE"},
 		guion: []eventoUsuario{
 			{Tipo: ordenPulsarTipo, Dato: "id/menu_quick_switch"},
 			{Tipo: ordenPulsarTipo, Dato: "id/drive_list:0"},
@@ -1371,5 +1374,66 @@ func TestLaSesionEntregaBotonesDeDialogo(t *testing.T) {
 		if m.Ejecucion.Pulsaciones[len(m.Ejecucion.Pulsaciones)-1] != prueba.pedido {
 			t.Fatal("falta historial de botón")
 		}
+	}
+}
+
+// Original APK: permission gate, actual programmatic dialog callbacks and guest ROM mutations.
+func TestD5ExploradorRealCarpetasYRecreacion(t *testing.T) {
+	apk := apkRealDeFidelidad(t, "com.martinmimigames.simplefileexplorer_20.apk")
+	s, err := nuevaSesionPreviewConOpciones(apk, opcionesPreview{permisos: []string{"android.permission.READ_EXTERNAL_STORAGE", "android.permission.WRITE_EXTERNAL_STORAGE"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	orden := func(args ...string) {
+		t.Helper()
+		line, cod := entrega(t, s, "D5", args)
+		if cod != 0 || leeModeloPublicado(t, line).Ejecucion.Error != "" {
+			t.Fatalf("orden %v: %d", args, cod)
+		}
+	}
+	pulsa := func(id string) { t.Helper(); orden("--pulsar", id) }
+	pulsa("id/list:0")
+	abre := func() { pulsa("id/menu_button"); pulsa("id/menu_create_new_directory") }
+	abre()
+	orden("--escribir", "dialogo-campo-vista-7f03000f/Prueba_D5")
+	pulsa("dialogo/vista-7f03000e")
+	rom := s.m.romActiva()
+	base := "/storage/emulated/0/Download/"
+	if n := rom.arbol[base+"Prueba_D5"]; n == nil || !n.directorio {
+		t.Fatal("Create no creó directorio en ROM")
+	}
+	abre()
+	orden("--escribir", "dialogo-campo-vista-7f03000f/No_crear")
+	pulsa("dialogo/vista-7f03000d")
+	if rom.arbol[base+"No_crear"] != nil {
+		t.Fatal("Cancel creó directorio")
+	}
+	abre()
+	orden("--escribir", "dialogo-campo-vista-7f03000f/.oculto_D5")
+	pulsa("dialogo/vista-7f03000e")
+	if rom.arbol[base+".oculto_D5"] == nil {
+		t.Fatal("falta carpeta oculta")
+	}
+	modelo, err := s.modeloConResultado()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(strings.Join(filasVisiblesDe(t, modelo.Raiz, "id/list"), "|"), ".oculto_D5") {
+		t.Fatal("oculto visible antes del toggle")
+	}
+	pulsa("id/menu_button")
+	pulsa("id/menu_toggle_hidden")
+	modelo, err = s.modeloConResultado()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(strings.Join(filasVisiblesDe(t, modelo.Raiz, "id/list"), "|"), ".oculto_D5") {
+		t.Fatal("toggle no mostró oculto")
+	}
+	m := s.m
+	pulsa("id/menu_button")
+	pulsa("id/menu_toggle_theme")
+	if s.m == m || s.m.romActiva() != rom || rom.arbol[base+"Prueba_D5"] == nil {
+		t.Fatal("recreate no conservó ROM o no recreó actividad")
 	}
 }

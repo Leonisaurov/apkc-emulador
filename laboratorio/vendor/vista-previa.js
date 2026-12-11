@@ -1128,6 +1128,8 @@ function ajustaCabeceraGestor(modelo) {
   cabecera.rect = { ...rc, alto: 86 };
   atras.rect = { ...atras.rect, x: 0, y: 0, ancho: 33, alto: 86 };
   menu.rect = { ...menu.rect, x: 327, y: 0, ancho: 33, alto: 86 };
+  // 30sp * 1.5 (240dpi) / (960/360), misma conversión X que título/filtro.
+  atras.tamTexto = menu.tamTexto = "16.875dp";
   titulo.rect = { ...titulo.rect, x: 33, ancho: 294 };
   titulo.tamTexto = TAM_TITULO;
   filtro.rect = { ...filtro.rect, x: 33, y: 42, ancho: 294, alto: 41 };
@@ -1240,6 +1242,9 @@ function dialogoDeModelo(modelo, ejecucion) {
   const capa = {};
   for (const clave of ["titulo", "mensaje"]) {
     if (typeof fuente[clave] === "string" && fuente[clave] !== "") capa[clave] = fuente[clave];
+  }
+  if (Array.isArray(fuente.campos)) {
+    capa.campos = fuente.campos.filter(c=>c && typeof c.id === "string").map(c=>({id:c.id,texto:String(c.texto || ""),pista:String(c.pista || "")}));
   }
   if (Array.isArray(fuente.botones)) {
     const botones = fuente.botones.filter((b) => b && typeof b === "object").map((b) => {
@@ -2247,7 +2252,9 @@ function pintarDialogo(ctx, capa, marcoRect, tema) {
   const mensajePx = Math.max(10, Math.round(16 * escala));
   const botonPx = Math.max(10, Math.round(14 * escala));
   const altoBoton = Math.max(18, 40 * escalaY);
-  const altoTexto = tituloPx + (capa.mensaje ? hueco + mensajePx : 0);
+  const campos = Array.isArray(capa.campos) ? capa.campos : [];
+  const altoCampo = Math.max(24, 44 * escalaY);
+  const altoTexto = tituloPx + (capa.mensaje ? hueco + mensajePx : 0) + campos.length * (hueco + altoCampo);
   const anchoCaja = Math.min(marcoRect.ancho * 0.9, 300 * escala);
   const altoCaja = Math.min(marcoRect.alto * 0.72,
     relleno * 2 + altoTexto + (botones.length ? hueco + altoBoton : 0));
@@ -2282,6 +2289,19 @@ function pintarDialogo(ctx, capa, marcoRect, tema) {
     ctx.font = mensajePx + "px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
     ctx.fillText(capa.mensaje, centro, y + relleno + tituloPx + hueco + mensajePx / 2);
   }
+  const zonas = [];
+  let campoY = y + relleno + tituloPx + (capa.mensaje ? hueco + mensajePx : 0) + hueco;
+  for (const campo of campos) {
+    const cx = x + relleno, cw = Math.max(1, anchoCaja - relleno*2);
+    ctx.fillStyle = colorCampoDe(tema); ctx.fillRect(cx,campoY,cw,altoCampo);
+    ctx.fillStyle = campo.texto ? (colorOpacoDe(tema && tema.texto) || TEMA_APARATO.texto) : colorPistaSobre(colorCampoDe(tema));
+    ctx.font = mensajePx + "px " + FUENTE_APP; ctx.textAlign="left";
+    ctx.fillText(campo.texto || campo.pista, cx+4, campoY+altoCampo/2, Math.max(1,cw-8));
+    ctx.strokeStyle = ctx.fillStyle; ctx.beginPath(); ctx.moveTo(cx,campoY+altoCampo-1);ctx.lineTo(cx+cw,campoY+altoCampo-1);ctx.stroke();
+    zonas.push({id:campo.id, x:cx,y:campoY,ancho:cw,alto:altoCampo,editable:true,texto:campo.texto});
+    campoY+=altoCampo+hueco;
+  }
+  ctx.textAlign="center";
   if (botones.length) {
     const parte = anchoCaja / botones.length;
     const margen = Math.max(2, 6 * escala);
@@ -2289,6 +2309,7 @@ function pintarDialogo(ctx, capa, marcoRect, tema) {
     const botonY = y + altoCaja - relleno - altoBoton;
     for (let i = 0; i < botones.length; i++) {
       const bx = x + i * parte + margen;
+      zonas.push({id:"dialogo/"+botones[i].tipo,x:bx,y:botonY,ancho:botonAncho,alto:altoBoton});
       ctx.beginPath();
       if (typeof ctx.roundRect === "function") {
         ctx.roundRect(bx, botonY, botonAncho, altoBoton,
@@ -2305,7 +2326,7 @@ function pintarDialogo(ctx, capa, marcoRect, tema) {
   }
   ctx.restore();
   ctx.restore();
-  return botones.length;
+  return {botones:botones.length,zonas};
 }
 
 // Pinta el modelo en el canvas. `medir` existe para las pruebas: permite fijar la caja lógica sin
@@ -2662,8 +2683,10 @@ export function pintarModelo(canvas, modelo, medir) {
         const aLaIzquierda = xTextoFinal < ancho / 2;
         const desplazamiento = (aLaIzquierda ? r.relleno.izq : r.relleno.der) * escalaTexto *
           (aLaIzquierda ? 0.35 : 0.9);
-        pintarSimbolos(ctx, simbolos, xTextoFinal + desplazamiento,
-          centro - r.relleno.arr * escalaTexto * 1.5, medida.px, ctx.fillStyle);
+        const cabeceraMedida = (r.id === "id/back_button" || r.id === "id/menu_button") &&
+          String(modelo.paquete || "") === "com.martinmimigames.simplefileexplorer";
+        pintarSimbolos(ctx, simbolos, cabeceraMedida ? r.x+r.ancho/2 : xTextoFinal + desplazamiento,
+          cabeceraMedida ? r.y+r.alto/2 : centro - r.relleno.arr * escalaTexto * 1.5, medida.px, ctx.fillStyle);
       } else {
         // Cada línea se centra en su renglón: la primera sube y la última baja medio
         // interlineado respecto del centro de la caja, como el reparto de ART.
@@ -2756,7 +2779,7 @@ export function pintarModelo(canvas, modelo, medir) {
   canvas.__espacio = { ancho, alto, desplazamiento: corre, desplazamientoX: correX };
   return { ancho, alto, nodos: rects.length, escala: marcoRect.escala, valida: true, modelo, resumen,
     desplazamiento: corre, cabecera, decor, operaciones: operacionesPintadas, texto: metricasTexto, densidad: dpr,
-    dialogo: capaDialogo ? { titulo: capaDialogo.titulo || "", botones: botonesDialogo } : null,
+    dialogo: capaDialogo ? { titulo: capaDialogo.titulo || "", ...botonesDialogo } : null,
     lista: listaPintada ? { filas: listaPintada.filas.length, fondo: LISTA_FONDO,
       texto: LISTA_TINTA, divisor: divisorDe(LISTA_FONDO) } : null,
     sintesis: { filas: filasCompuestas, cabeceras: cabecerasCompuestas } };

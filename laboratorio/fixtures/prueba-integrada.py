@@ -59,6 +59,7 @@ with sync_playwright() as p:
         page.evaluate('window.__textos=[]');page.mouse.click(pos['x'],pos['y']);idle()
     assert black();shot('D3-00-vacio');print('PASS: negro inicial',flush=True)
     page.locator('#apk').set_input_files({'name':'falso.apk','mimeType':'application/vnd.android.package-archive','buffer':b'bad'});page.wait_for_function("document.querySelector('#estado').textContent.startsWith('Error:')");assert black();print('PASS: APK inválida rechazada',flush=True)
+    if caso=='explorador': page.locator('#permisoAlmacen').check()
     open_apk();print('ESTADO',status.inner_text(),page.evaluate('window.__textos'),flush=True);shot('D3-01-inicio');print('PASS: APK real a través de worker',flush=True)
     if caso == 'contador':
         assert txt('0');click_text('SUMAR');assert txt('1');shot('D3-02-uno');click_text('SUMAR');assert txt('2');shot('D3-03-dos');assert c.get_attribute('data-instancias-sesion')=='1';print('PASS: dos clics reales, una instancia WASM',flush=True)
@@ -91,9 +92,25 @@ with sync_playwright() as p:
             shot(f'D4-0{i+1}-toques-{i}')
         print('PASS: vista creada en código, dos clics y dibujo de la instancia real',flush=True)
     elif caso == 'explorador':
-        assert txt('/storage/emulated/0/'),page.evaluate('window.__textos')
-        r=c.bounding_box();page.evaluate('window.__textos=[]');page.mouse.click(r['x']+r['width']*0.972,r['y']+r['height']*0.12);idle();assert txt('Theme: System'),page.evaluate('window.__textos');shot('D4-02-menu')
-        print('PASS: gestor externo original, menú real abierto mediante listener',flush=True)
+        assert all(txt(t) for t in ['Download','Documents','Music','Android','test_files']),page.evaluate('window.__textos')
+        def cabecera(x):
+            r=c.bounding_box();page.evaluate('window.__textos=[]');page.mouse.click(r['x']+r['width']*x,r['y']+r['height']*.14);idle()
+        def menu(): cabecera(.96)
+        click_text('Download');assert txt('leeme.txt') and txt('fotos'),page.evaluate('window.__textos');shot('D5-02-download')
+        menu();assert txt('New folder');shot('D5-03-menu')
+        click_text('New folder');assert txt('Create new folder') and txt('Enter folder name') and txt('Create') and txt('Cancel');shot('D5-04-dialogo')
+        def nombre(t):
+            click_text(next(v for v in ['Enter folder name','No_crear','Prueba_D5'] if txt(v)),30);assert page.locator('#entrada').is_visible();page.locator('#texto').fill(t);page.locator('#entrada button[type=submit]').click();idle();assert txt(t)
+        nombre('Prueba_D5');shot('D5-05-nombre');click_text('Create');assert txt('Prueba_D5') and not txt('Create new folder');shot('D5-06-creada')
+        menu();click_text('New folder');nombre('No_crear');click_text('Cancel');assert not txt('No_crear') and not txt('Create new folder');shot('D5-07-cancelada')
+        menu();click_text('New folder');nombre('.oculto_D5');click_text('Create');assert not txt('.oculto_D5');shot('D5-08-oculto')
+        menu();click_text('Toggle hidden');assert txt('.oculto_D5');shot('D5-09-visible')
+        menu();click_text('Toggle hidden');assert not txt('.oculto_D5')
+        menu();click_text('Theme: System');menu();assert txt('Theme: Light');shot('D5-10-tema-claro')
+        click_text('Theme: Light');menu();assert txt('Theme: Dark');shot('D5-11-tema-oscuro')
+        menu();cabecera(.04);assert all(txt(t) for t in ['Download','Documents','Music','Android','test_files']),page.evaluate('window.__textos');shot('D5-12-regreso')
+        assert c.get_attribute('data-instancias-sesion')=='1'
+        print('PASS: APK externa: listar, navegar, crear/cancelar carpeta, ocultos, temas y volver en sesión WASM',flush=True)
     elif caso == 'semantica':
         assert txt('Sin ejecutar');click_text('EJECUTAR CASOS');assert txt('Casos correctos: 11 / 11'),page.evaluate('window.__textos');shot('D3-02-onclick');print('PASS: 11 casos de excepciones en APK real',flush=True)
     else:

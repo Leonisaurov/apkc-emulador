@@ -434,6 +434,26 @@ func (s *sesionPreview) aplicaEvento(ev eventoUsuario) error {
 			return fmt.Errorf("--%s: el apk nuevo no sirve para esta sesión: %w",
 				banderaIntercambiarRecursos, err)
 		}
+		zr, err := zip.NewReader(bytes.NewReader(ev.Dex), int64(len(ev.Dex)))
+		if err != nil {
+			return err
+		}
+		var tabla *tablaRecursos
+		if arsc, err := entradaDeZip(zr, "resources.arsc"); err == nil {
+			tabla, err = leeTabla(arsc)
+			if err != nil {
+				return err
+			}
+			tabla.locale = s.locale
+		}
+		// Las vistas existentes conservan sus referencias. Los inflados posteriores
+		// leen el APK nuevo, sin cambiar las tablas usadas por el bytecode vivo.
+		for _, m := range append(append([]*maquinaDalvik(nil), s.pila...), s.m) {
+			m.apk = zr
+			m.tablaInflado = tabla
+		}
+		s.m.prog.apkRecursosVivos = zr
+		s.m.prog.tablaRecursosViva = tabla
 		s.datos = ev.Dex
 		return nil
 	}
@@ -502,6 +522,41 @@ func (s *sesionPreview) aplicaEvento(ev eventoUsuario) error {
 		if err := s.m.entregaEvento(s.m.tabla, ev, s.res); err != nil {
 			return err
 		}
+	}
+	if s.m.recrearPendiente || ev.Tipo == ordenRecrearTipo {
+		m := s.m
+		m.recrearPendiente = false
+		if m.actividad == nil {
+			return fmt.Errorf("recrear sin actividad")
+		}
+		s.acumulaIntentosNativos(m)
+		bundle := m.despideParaRecrear()
+		nueva := nuevaMaquina(m.prog, m.tabla)
+		nueva.declaradas = m.declaradas
+		nueva.apkPackage = m.apkPackage
+		nueva.apk = m.apk
+		nueva.tablaInflado = m.tablaInflado
+		nueva.manifest = m.manifest
+		nueva.apkTargetSDK = m.apkTargetSDK
+		nueva.apkVersion = m.apkVersion
+		nueva.apkVersionCode = m.apkVersionCode
+		nueva.apkApplicationFlags = m.apkApplicationFlags
+		nueva.apkCertificate = m.apkCertificate
+		nueva.registro = m.registro
+		nueva.almacen = m.almacen
+		nueva.reloj = m.reloj
+		nueva.rom = m.rom
+		nueva.intent = m.intent
+		nueva.bundleInicial = bundle
+		nueva.estadoGuardado = m.estadoGuardado
+		nueva.concederTrasPeticion = m.concederTrasPeticion
+		nueva.permisosResueltos = m.permisosResueltos
+		if err := nueva.abreActividad(m.claseActividad(), s.preparadorSesion(), true); err != nil {
+			return err
+		}
+		nueva.enArranque = false
+		s.m = nueva
+		s.pantallas = append(s.pantallas, claseCorta(nueva.claseActividad()))
 	}
 	s.acumulaIntentosNativos(s.m)
 	// un clic puede llamar a `startActivity` o a `finish()`: estabilizar aquí abre la actividad
@@ -767,8 +822,13 @@ func (s *sesionPreview) modeloConResultado() (*modeloVista, error) {
 	// de la APK que la sesión tiene en este momento (el hot swap de recursos puede haberla
 	// sustituido), igual que en el camino de una sola pasada.
 	if arbolManifiesto != nil {
-		coloresTema := ctxManifiesto.coloresDelTema(
-			temaDelManifiesto(arbolManifiesto, actividad, s.paquete, ctxManifiesto))
+		idTema := temaDelManifiesto(arbolManifiesto, actividad, s.paquete, ctxManifiesto)
+		if s.m.actividad != nil {
+			if id, err := aInt32(s.m.actividad.campos["tema.id"]); err == nil && id != 0 {
+				idTema = uint32(id)
+			}
+		}
+		coloresTema := ctxManifiesto.coloresDelTema(idTema)
 		aplicaColoresDelTema(raiz, coloresTema, true)
 	}
 	// Igual que en la pasada única: la franja se inserta tras el tema y antes de medir y contar,

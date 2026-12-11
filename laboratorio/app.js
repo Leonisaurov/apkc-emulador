@@ -1,6 +1,6 @@
 import { modeloDeSalida, pintarModelo, nodosAplanados, maxDesplazamiento,
   modeloConMinimos } from './vendor/vista-previa.js';
-import { oyenteEnPunto, editableEnPunto, textoEditableDe, botonDialogoEnPunto } from './interaccion.js';
+import { oyenteEnPunto, editableEnPunto, textoEditableDe, controlDialogoEnPunto } from './interaccion.js';
 import { crearHost } from './host.js';
 
 const $ = id => document.getElementById(id);
@@ -16,6 +16,7 @@ function status(s) { estado.textContent = s; log(s); }
 const host = crearHost(log);
 function controles() {
   $('abrir').disabled = ocupado;
+  $('permisoAlmacen').disabled = ocupado || !!ultimo;
   $('reiniciar').disabled = ocupado || !ultimo;
   // No se permite una segunda carga durante el arranque; apagar sí cancela el worker.
   $('cerrar').disabled = !ocupado && !ultimo && !modelo;
@@ -127,7 +128,8 @@ async function arrancar(file) {
       await host.pedir({ tipo: 'montar', ruta: rutaAPK, datos: bytes }); vigente(turno);
       // El worker de Studio recuerda la ruta en preview clásico y abre la sesión
       // persistente en la primera orden. El primer modelo se publica desde esa sesión.
-      await ejecutar(['preview', rutaAPK], turno);
+      const permisos = $('permisoAlmacen').checked ? ['--permiso','android.permission.READ_EXTERNAL_STORAGE','--permiso','android.permission.WRITE_EXTERNAL_STORAGE'] : [];
+      await ejecutar(['preview', ...permisos, rutaAPK], turno);
       sesion++;
       const m = await ejecutar(['preview', '--sesion', String(sesion)], turno);
       ultimo = file; presentar(m);
@@ -148,8 +150,12 @@ function elegir(e) {
   let y = (e.clientY - rect.top) * pintado.alto / rect.height;
   if (pintado.modelo?.dialogoVista) {
     cerrarCampo();
-    const id = botonDialogoEnPunto(pintado, x, y);
-    if (id) orden('--pulsar', id);
+    const z = controlDialogoEnPunto(pintado,x,y);
+    if (z?.editable) {
+      campo=z.id; $('texto').value=z.texto || '';
+      const form=$('entrada'); form.style.left='8px';form.style.right='8px';form.style.top=Math.max(4,Math.min(pintado.alto-40,z.y+z.alto+5))+'px';
+      form.hidden=false; $('texto').focus();
+    } else if(z) orden('--pulsar',z.id);
     return; // modal: nunca atraviesa la capa hacia vistas de la actividad
   }
   if (y >= pintado.alto - (pintado.decor?.abajo || 0)) return;
