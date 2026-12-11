@@ -2936,3 +2936,42 @@ func TestExcepcionesOpcodeJava(t *testing.T) {
 		})
 	}
 }
+
+func TestD4PrivilegedActionYBits(t *testing.T) {
+	fuente := `package p.q;
+ import java.security.AccessController;
+ import java.security.PrivilegedAction;
+ public class Sonda { public static void main(String[] args){
+  Object valor=AccessController.doPrivileged(new PrivilegedAction<Object>(){public Object run(){return "callback-real";}});
+  System.out.println(valor);
+  System.out.println(Long.numberOfTrailingZeros(0L));
+  System.out.println(Long.numberOfTrailingZeros(1L << 63));
+  System.out.println(Integer.numberOfLeadingZeros(1));
+ }}`
+	d, err := readDex(dexDeFuentes(t, fuenteJava{nombre: "Sonda.java", contenido: fuente}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, _ := ejecutaOnCreate(d, nil, "Lp/q/Sonda;")
+	if res.Error != "" {
+		t.Fatal(res.Error)
+	}
+	var textos []string
+	for _, c := range res.Capturas {
+		textos = append(textos, c.Texto)
+	}
+	if strings.Join(textos, "|") != "callback-real|64|63|31" {
+		t.Fatalf("capturas: %v", textos)
+	}
+}
+
+func TestD4ValorStringDelDexPropietario(t *testing.T) {
+	a := &dexFile{strings: []string{"uno", "principal"}}
+	b := &dexFile{strings: []string{"otro", "secundario"}}
+	if valorCodificadoDeDex(a, valueString, 1, 1) != "principal" || valorCodificadoDeDex(b, valueString, 1, 1) != "secundario" {
+		t.Fatal("string_id no resuelto en su DEX")
+	}
+	if valorCodificadoDeDex(b, valueString, 99, 1) != nil {
+		t.Fatal("índice inválido aceptado")
+	}
+}

@@ -2259,7 +2259,7 @@ func descriptorDeActividad(paquete, nombre string) string {
 // patrón de los contadores de tutorial— se ejecutaba con `oyentes` vacío y el emulador no tenía a
 // quién pulsar, aunque la app funcionara en el aparato.
 func preparaVistasDelLayout(m *maquinaDalvik, zr *zip.Reader, tabla *tablaRecursos, layout, actividad string) {
-	if m == nil {
+	if m == nil || m.contenidoProgramatico() != nil {
 		return
 	}
 	ruta, err := rutaDelLayoutDeLaActividad(tabla, zr, layout, m.layoutID, actividad)
@@ -3806,11 +3806,91 @@ func portadaDelApk(modelo *modeloVista, manifiesto *elementoLeido, ctx *contexto
 		return false
 	}
 	comp := res.maquina.composicionDe()
-	if comp == nil || !comp.activa || len(comp.emitidos) == 0 {
-		return false
+	if comp != nil && comp.activa && len(comp.emitidos) > 0 {
+		publicaCompose(modelo, actividad, comp)
+		return true
 	}
-	publicaCompose(modelo, actividad, comp)
-	return true
+	if v := res.maquina.contenidoProgramatico(); v != nil {
+		publicaContenidoProgramatico(modelo, res.maquina, v)
+		if len(res.Dialogos) > 0 {
+			capa := res.Dialogos[len(res.Dialogos)-1]
+			modelo.Dialogo = &capa
+		}
+		return true
+	}
+	return false
+}
+
+// publicaContenidoProgramatico dibuja las instancias entregadas por la APK, sin inflar XML
+// inexistente ni reconstruir objetos cuyo constructor ya se ejecutó.
+func publicaContenidoProgramatico(modelo *modeloVista, m *maquinaDalvik, v *objetoDalvik) {
+	vistos := map[*objetoDalvik]bool{}
+	objetos := map[*nodoVista]*objetoDalvik{}
+	var arbol func(*objetoDalvik, string) *nodoVista
+	arbol = func(v *objetoDalvik, ruta string) *nodoVista {
+		if v == nil || vistos[v] {
+			return nil
+		}
+		vistos[v] = true
+		desc := v.clase
+		if v.claseConcreta != "" {
+			desc = v.claseConcreta
+		}
+		tipo := claseCorta(desc)
+		tipo = strings.TrimPrefix(strings.TrimPrefix(tipo, "android.widget."), "android.view.")
+		n := &nodoVista{Tipo: tipo, IDRef: ruta, Visible: visibilidadMedidaDeVista(v, m), Oyente: v.oyente != nil, Texto: v.texto, Pista: v.pista, declAncho: medidaWrap, declAlto: medidaWrap, layoutGravity: -1}
+		if bits, ok := bitsDeVisibilidad(v.campos["vista.visibilidad"]); ok {
+			n.visibilidad = bits
+		}
+		if v.marcadoPuesto {
+			b := v.marcado
+			n.Marcado = &b
+		}
+		if p, ok := v.campos["vista.layoutParams"].(*objetoDalvik); ok && p != nil {
+			if a, err := aInt32(p.campos[campoLayoutParamsAncho]); err == nil && a >= -2 {
+				n.declAncho = int(a)
+			}
+			if a, err := aInt32(p.campos[campoLayoutParamsAlto]); err == nil && a >= -2 {
+				n.declAlto = int(a)
+			}
+		}
+		n.contenedor, n.orientacion = claseBaseContenedor(tipo, modelo.Paquete, m)
+		if o := orientacionDeVista(v); o != "" {
+			n.orientacion = o
+		}
+		objetos[n] = v
+		for i, h := range v.hijosCodigo {
+			if hijo := arbol(h, ruta+"."+strconv.Itoa(i)); hijo != nil {
+				n.Hijos = append(n.Hijos, hijo)
+			}
+		}
+		return n
+	}
+	raiz := arbol(v, "vista-codigo-0")
+	raiz.declAncho = medidaMatch
+	raiz.declAlto = medidaMatch
+	coloca(raiz, 0, 0, dpPantallaAncho, dpPantallaAlto)
+	var dibuja func(*nodoVista)
+	dibuja = func(n *nodoVista) {
+		if !n.Visible {
+			return
+		}
+		obj := objetos[n]
+		desc := obj.clase
+		if obj.claseConcreta != "" {
+			desc = obj.claseConcreta
+		}
+		if m.prog.clases[desc] != nil {
+			n.Dibujo = m.dibujaVistaConInstancia(claseCorta(desc), n.Rect, obj)
+		}
+		for _, h := range n.Hijos {
+			dibuja(h)
+		}
+	}
+	dibuja(raiz)
+	modelo.Raiz = raiz
+	modelo.Nodos = contarNodos(raiz)
+	modelo.Layout = ""
 }
 
 // avisoSinLayoutDevuelve los avisos con el centinela de esta familia, sin repetirlo.

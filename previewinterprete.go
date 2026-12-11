@@ -49,6 +49,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"math/bits"
 	"os"
 	"path"
 	"reflect"
@@ -1028,7 +1029,7 @@ func cargaPrograma(dxs ...*dexFile) (*programaDalvik, error) {
 				cl.camposDeclarados[declarado.name] = declarado
 				cl.camposEstaticos[declarado.name] = true
 				clave := claveCampo(declarado)
-				valor := valorCodificado(f.valueType, f.value, f.valueWidth)
+				valor := valorCodificadoDeDex(d, f.valueType, f.value, f.valueWidth)
 				cl.estaticos[clave] = valor
 				cl.estaticosIniciales[clave] = valor
 			}
@@ -1076,6 +1077,17 @@ func valorCodificado(vf byte, v uint64, ancho byte) any {
 		return v != 0
 	}
 	return nil
+}
+
+// Resuelve VALUE_STRING en el pool del DEX propietario, no en el principal de multidex.
+func valorCodificadoDeDex(d *dexFile, vf byte, v uint64, ancho byte) any {
+	if vf&0x1f == valueString {
+		if d != nil && v < uint64(len(d.strings)) {
+			return d.strings[v]
+		}
+		return nil
+	}
+	return valorCodificado(vf, v, ancho)
 }
 
 // encoded_value almacena enteros con el menor número de bytes posible. El tamaño forma parte
@@ -3241,7 +3253,42 @@ func buscaVistaPorId(v *objetoDalvik, id uint32, vistos map[*objetoDalvik]bool) 
 // las comparte con las demás ni con la pantalla. La búsqueda baja por los hijos antes de inventar
 // una vista: los ids sintéticos que la app pone con `setId` a un TextView creado en código viven en
 // el LinearLayout al que se añadió, no en el mapa de la actividad.
+func (m *maquinaDalvik) contenidoProgramatico() *objetoDalvik {
+	if m == nil || m.actividad == nil {
+		return nil
+	}
+	v, _ := m.actividad.campos["actividad.contenido"].(*objetoDalvik)
+	return v
+}
+
+// El identificador del modelo es una ruta de interfaz, nunca un id Android inventado.
+func (m *maquinaDalvik) vistaCodigoPorRuta(ruta string) *objetoDalvik {
+	partes := strings.Split(strings.TrimPrefix(ruta, "vista-codigo-"), ".")
+	if len(partes) == 0 || partes[0] != "0" {
+		return nil
+	}
+	v := m.contenidoProgramatico()
+	for _, parte := range partes[1:] {
+		i, err := strconv.Atoi(parte)
+		if err != nil || v == nil || i < 0 || i >= len(v.hijosCodigo) {
+			return nil
+		}
+		v = v.hijosCodigo[i]
+	}
+	return v
+}
+
 func (m *maquinaDalvik) vistaDeInstancia(padre *objetoDalvik, id uint32) *objetoDalvik {
+	if padre != nil && padre == m.actividad && m.contenidoProgramatico() != nil {
+		if id == 0 || id == 0xffffffff {
+			return nil
+		}
+		v := buscaVistaPorId(m.contenidoProgramatico(), id, map[*objetoDalvik]bool{})
+		if v != nil {
+			return v
+		}
+		return nil
+	}
 	if id == 0 {
 		return &objetoDalvik{clase: "Landroid/view/View;", campos: map[string]any{}}
 	}
@@ -5711,6 +5758,18 @@ func ejecutaOnCreateConEventosConRom(dxs []*dexFile, tabla *tablaRecursos, activ
 func (m *maquinaDalvik) entregaEvento(tabla *tablaRecursos, e eventoUsuario, res *resultadoEjecucion) error {
 	switch e.Tipo {
 	case "pulsar":
+		if strings.HasPrefix(e.Dato, "vista-codigo-") {
+			v := m.vistaCodigoPorRuta(e.Dato)
+			if v == nil || v.oyente == nil || !visibilidadMedidaDeVista(v, m) {
+				return fmt.Errorf("vista programática no pulsable: %q", e.Dato)
+			}
+			base := m.pasosBase
+			m.pasosBase = m.pasos
+			defer func() { m.pasosBase = base }()
+			m.ejecutaOnClick(oyenteRegistrado{oyente: v.oyente, vista: v}, e.Dato)
+			res.Pulsaciones = append(res.Pulsaciones, e.Dato)
+			return nil
+		}
 		id, err := idDeEvento(tabla, e.Tipo, e.Dato)
 		if err != nil {
 			return err
@@ -5803,13 +5862,13 @@ func (m *maquinaDalvik) abreActividad(clase string, preparar func(*maquinaDalvik
 	// de la lanzadora y la pantalla mentía. `estabiliza` ya avisa con este error y reanuda la
 	// actividad anterior. No es un defecto si la pantalla navega o se cierra en su `onCreate`
 	// (un redirect de arranque): en ese caso nunca llega a pintarse y la pila sigue su curso.
-	if exigirLayout && m.layoutID == 0 && m.pendiente == "" && !m.terminada {
+	if exigirLayout && m.layoutID == 0 && m.contenidoProgramatico() == nil && m.pendiente == "" && !m.terminada {
 		return fmt.Errorf("%s no llamó a setContentView: una actividad abierta no hereda el layout "+
 			"de la lanzadora", claseCorta(clase))
 	}
 	// el layout ya se sabe (lo dijo `setContentView`): sus `android:onClick` se enlazan aquí, como
 	// haría el inflado, antes de que la app lea nada en `onStart` o `onResume`
-	if preparar != nil && (!exigirLayout || m.layoutID != 0) {
+	if preparar != nil && m.contenidoProgramatico() == nil && (!exigirLayout || m.layoutID != 0) {
 		preparar(m)
 	}
 	if m.pendiente == "" && !m.terminada {
@@ -13966,21 +14025,6 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			x |= x >> 16
 			return int32(x &^ (x >> 1)), true, nil
 		}
-	case "numberOfLeadingZeros":
-		// `Integer.numberOfLeadingZeros` es una función pura del entero: la cuenta de ceros a la
-		// izquierda. `androidx.collection` la llama al calcular capacidades, dentro del `<clinit>`
-		// que ya se ejecuta; devolver cero aquí falsearía esa cuenta sin ninguna medición detrás.
-		if proto == "(I)I" && len(vals) == 1 && es("Ljava/lang/Integer;") {
-			v, err := aInt32(vals[0])
-			if err != nil {
-				return nil, true, err
-			}
-			cuenta := int32(0)
-			for x := uint32(v); x != 0; x >>= 1 {
-				cuenta++
-			}
-			return int32(32) - cuenta, true, nil
-		}
 	case "asList":
 		// `Arrays.asList(Object[])` entrega una lista de tamaño fijo sobre esos elementos. Se copian
 		// al objeto para que el arreglo original y la lista no compartan estado; la marca distingue
@@ -14431,11 +14475,8 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 		// Termux pide los Resources del Context antes de leer el tamaño de letra. El objeto es
 		// sintético y no nulo, y está enlazado a la tabla del APK; el aviso deja claro que no hay
 		// sistema de recursos detrás. Sin esto el receptor de getDisplayMetrics llegaba nulo.
-		// La extensión a View solo se abre cuando el propio dex trae Compose: en las APK sin
-		// Compose ese receptor seguía cayendo en el guardián de nulo y la ejecución paraba antes.
-		composeEnElDex := m.prog != nil && m.prog.clases["Landroidx/compose/runtime/Composer;"] != nil
-		if len(vals) == 0 && (esContexto() || es("Landroid/content/Context;") ||
-			(composeEnElDex && (esVista() || es("Landroid/view/View;")))) {
+		// View.getResources usa la misma tabla invitada; no depende de Compose.
+		if len(vals) == 0 && proto == "()Landroid/content/res/Resources;" && (esContexto() || es("Landroid/content/Context;") || (obj != nil && (esVista() || es("Landroid/view/View;")))) {
 			m.avisa("recursos-sinteticos: Context.getResources entrega los recursos de la tabla del APK")
 			return m.recursosSinteticos(), true, nil
 		}
@@ -14670,6 +14711,35 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			v := &objetoDalvik{clase: "Landroid/view/Window;", campos: map[string]any{}}
 			obj.campos["ventana.window"] = v
 			return v, true, nil
+		}
+	case "getInsetsController":
+		if len(vals) == 0 && proto == "()Landroid/view/WindowInsetsController;" && obj != nil && es("Landroid/view/Window;") {
+			if c, ok := obj.campos["ventana.insetsController"].(*objetoDalvik); ok && c != nil {
+				return c, true, nil
+			}
+			c := &objetoDalvik{clase: "Landroid/view/WindowInsetsController;", campos: map[string]any{"insets.appearance": int32(0)}}
+			obj.campos["ventana.insetsController"] = c
+			m.avisa("insets-modelo: se conserva la apariencia solicitada; no se emulan barras ni Surface del sistema")
+			return c, true, nil
+		}
+	case "setSystemBarsAppearance":
+		if len(vals) == 2 && proto == "(II)V" && obj != nil && es("Landroid/view/WindowInsetsController;") {
+			valor, err := aInt32(vals[0])
+			if err != nil {
+				return nil, true, err
+			}
+			mascara, err := aInt32(vals[1])
+			if err != nil {
+				return nil, true, err
+			}
+			anterior, _ := obj.campos["insets.appearance"].(int32)
+			obj.campos["insets.appearance"] = (anterior &^ mascara) | (valor & mascara)
+			return nil, true, nil
+		}
+	case "getSystemBarsAppearance":
+		if len(vals) == 0 && proto == "()I" && obj != nil && es("Landroid/view/WindowInsetsController;") {
+			a, _ := obj.campos["insets.appearance"].(int32)
+			return a, true, nil
 		}
 	case "getCallback":
 		// `AppCompatDelegateImpl.attachToWindow` (classes.dis, 1980e8) envuelve el callback que
@@ -15989,11 +16059,26 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 				obj.campos["dialogo.vista"] = vals[0]
 				return nil, true, nil
 			}
+			if proto == "(Landroid/view/View;)V" && obj != nil && obj == m.actividad {
+				o, ok := vals[0].(*objetoDalvik)
+				if !ok || o == nil {
+					return nil, true, nuevaExcepcion("Ljava/lang/NullPointerException;", "setContentView(null)")
+				}
+				delete(obj.campos, "actividad.contenido")
+				m.layoutID = o.layoutID
+				if o.layoutID == 0 {
+					obj.campos["actividad.contenido"] = o
+				}
+				return nil, true, nil
+			}
 			if id, err := aInt32(vals[0]); err == nil {
+				if obj == m.actividad && obj != nil {
+					delete(obj.campos, "actividad.contenido")
+				}
 				m.layoutID = uint32(id)
 				return nil, true, nil
 			}
-			if o, ok := vals[0].(*objetoDalvik); ok && o.id != 0 {
+			if o, ok := vals[0].(*objetoDalvik); ok && o != nil && o.id != 0 {
 				m.layoutID = o.id
 				return nil, true, nil
 			}
@@ -17603,6 +17688,49 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			return obj, true, nil
 		}
 	case "indexOf":
+		// Java busca puntos de código, devuelve índice UTF-16; el inicio negativo se acota a cero.
+		if es("Ljava/lang/String;") && ((proto == "(I)I" && len(vals) == 1) || (proto == "(II)I" && len(vals) == 2)) {
+			texto, ok := cadenaDe(receptor)
+			if !ok {
+				return nil, true, fmt.Errorf("indexOf sobre valor no String")
+			}
+			codigo, err := aInt32(vals[0])
+			if err != nil {
+				return nil, true, err
+			}
+			if codigo < 0 || codigo > 0x10ffff {
+				return int32(-1), true, nil
+			}
+			inicio := int32(0)
+			if len(vals) == 2 {
+				inicio, err = aInt32(vals[1])
+				if err != nil {
+					return nil, true, err
+				}
+			}
+			if inicio < 0 {
+				inicio = 0
+			}
+			unidades := unidadesDeCadena(texto)
+			if codigo < 0x10000 {
+				for i := int(inicio); i < len(unidades); i++ {
+					if unidades[i] == uint16(codigo) {
+						return int32(i), true, nil
+					}
+				}
+			} else {
+				resto := uint32(codigo) - 0x10000
+				alta := uint16(0xd800 + (resto >> 10))
+				baja := uint16(0xdc00 + (resto & 0x3ff))
+				for i := int(inicio); i+1 < len(unidades); i++ {
+					if unidades[i] == alta && unidades[i+1] == baja {
+						return int32(i), true, nil
+					}
+				}
+			}
+			return int32(-1), true, nil
+		}
+
 		// Las sobrecargas de String.indexOf(String) buscan en unidades de 16 bits, como el índice
 		// que la propia cadena cuenta; la variante con fromIndex parte de su posición acotada.
 		firmaIndexOf := proto == "(Ljava/lang/String;)I" && len(vals) == 1 ||
@@ -17727,6 +17855,44 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 				}
 			}
 			return int32(-1), true, nil
+		}
+	case "getStringArray":
+		if len(vals) == 1 && proto == "(I)[Ljava/lang/String;" && esRecursosSinteticos(obj) {
+			tabla := tablaDeRecursosSinteticos(obj)
+			id, err := aInt32(vals[0])
+			if err != nil {
+				return nil, true, err
+			}
+			if tabla != nil {
+				bl, e, ok := tabla.entradaDeIdLocalizada(uint32(id))
+				if !ok || e.ausente {
+					bl, e, ok = tabla.entradaDeId(uint32(id))
+				}
+				if ok && !e.ausente && e.compleja && bl.nombre == "array" && len(e.crudo)%12 == 0 {
+					datos := make([]any, 0, len(e.crudo)/12)
+					for i := 0; i < len(e.crudo); i += 12 {
+						tipo := e.crudo[i+7]
+						dato := u32re(e.crudo, i+8)
+						var texto string
+						var encontrado bool
+						switch tipo {
+						case tipoCadena:
+							if int(dato) < len(tabla.global.cadenas) {
+								texto = tabla.global.cadenas[dato]
+								encontrado = true
+							}
+						case tipoReferencia:
+							texto, encontrado = m.textoDeReferencia(dato, map[uint32]bool{}, 0)
+						}
+						if !encontrado {
+							return nil, true, nuevaExcepcion("Landroid/content/res/Resources$NotFoundException;", "array %x: valor %d no es una cadena resuelta", uint32(id), i/12)
+						}
+						datos = append(datos, cadenaObjeto(texto))
+					}
+					return &arregloDalvik{tipo: "[Ljava/lang/String;", datos: datos}, true, nil
+				}
+			}
+			return nil, true, nuevaExcepcion("Landroid/content/res/Resources$NotFoundException;", "array %x no encontrado", uint32(id))
 		}
 	case "getString":
 		// `Resources.getString(id)` lee la tabla enlazada al objeto sintético; un id que no esté en
@@ -17869,6 +18035,45 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			m.avisa("ClassLoader.loadClass(%s): el nombre no está en la tabla de tipos del dex; se lanza ClassNotFoundException",
 				nombreClase)
 			return nil, true, nuevaExcepcion("Ljava/lang/ClassNotFoundException;", "%s", nombreClase)
+		}
+	case "doPrivileged":
+		if es("Ljava/security/AccessController;") && proto == "(Ljava/security/PrivilegedAction;)Ljava/lang/Object;" && len(vals) == 1 {
+			accion, _ := vals[0].(*objetoDalvik)
+			if accion == nil {
+				return nil, true, nuevaExcepcion("Ljava/lang/NullPointerException;", "PrivilegedAction nula")
+			}
+			clase := accion.clase
+			if accion.claseConcreta != "" {
+				clase = accion.claseConcreta
+			}
+			met := m.buscaMetodo(clase, "run", "()Ljava/lang/Object;")
+			if met == nil || met.item == nil {
+				return m.rechaza(candidatos, nombre, proto, "PrivilegedAction sin cuerpo DEX ejecutable", "Ljava/lang/Object;")
+			}
+			// Solo ejecuta el callback invitado; no eleva permisos ni modifica la política del host.
+			valor, err := m.ejecutaCuerpo(clase, met, []any{accion}, []string{clase})
+			return valor, true, err
+		}
+	case "numberOfTrailingZeros", "numberOfLeadingZeros":
+		if len(vals) == 1 && es("Ljava/lang/Long;") && proto == "(J)I" {
+			v, err := aInt64(vals[0])
+			if err != nil {
+				return nil, true, err
+			}
+			if nombre == "numberOfTrailingZeros" {
+				return int32(bits.TrailingZeros64(uint64(v))), true, nil
+			}
+			return int32(bits.LeadingZeros64(uint64(v))), true, nil
+		}
+		if len(vals) == 1 && es("Ljava/lang/Integer;") && proto == "(I)I" {
+			v, err := aInt32(vals[0])
+			if err != nil {
+				return nil, true, err
+			}
+			if nombre == "numberOfTrailingZeros" {
+				return int32(bits.TrailingZeros32(uint32(v))), true, nil
+			}
+			return int32(bits.LeadingZeros32(uint32(v))), true, nil
 		}
 	case "getClassLoader":
 		if len(vals) == 0 && obj != nil && es("Ljava/lang/Class;") && claseDeLiteral(obj) != "" {

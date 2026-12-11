@@ -205,7 +205,7 @@ func siembraEstaticos(cl *claseDalvik, datos map[string]classData, nuevo *dexFil
 		}
 		clave := claveCampo(nuevo.fields[f.fieldIdx])
 		if _, hay := cl.estaticos[clave]; !hay {
-			valor := valorCodificado(f.valueType, f.value, f.valueWidth)
+			valor := valorCodificadoDeDex(nuevo, f.valueType, f.value, f.valueWidth)
 			cl.estaticos[clave] = valor
 			if cl.estaticosIniciales == nil {
 				cl.estaticosIniciales = map[string]any{}

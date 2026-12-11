@@ -41,3 +41,12 @@ Por indicación expresa de Leo, `laboratorio/` contiene SOLO marco/canvas de Stu
 - Laboratorio: prueba integrada con Worker clásico auténtico, WASM real y adaptador de raíz volátil exclusivo de tests. Producción conserva OPFS y worker de módulos. No se eluden políticas de seguridad. Gate HTTP/OPFS nativo y persistencia tras recarga sigue sin ejecutarse por restricción del entorno; arnés admite `--url` en origen permitido.
 - Nuevo metadato opcional `ejecucion.relojPendiente` para la cola lógica de la sesión; frontend del laboratorio avanza 50 ms lógicos de forma serializada, sin inferir reloj a partir del texto de apps. No es reloj de tiempo real. Cronómetro del banco pasa inicio/vuelta/pausa/reinicio en navegador.
 - Suite general con SDK 34 y JDK17: 2154 PASS, 0 FAIL, 85 SKIP (incluye subtests). Banco original: 5 APK construidas, 4 secuencias CLI comprobadas; Lienzo aún requiere soporte de `setContentView(View)` programático, no se simula su salida. Próximo foco: vistas programáticas, lifecycle más amplio y corpus público externo; no afirmar compatibilidad universal ni persistencia OPFS.
+
+
+## D4 — 2026-12-10/11
+
+Composición validada: Web `6773c1c79fb3a299a04b500bc4a63c34ab1e8889` (`chatgpt/dalvik-resources`), Studio `7333393a6403f2f892d7e98b2c530a37aef1ddbe`, Emulador rama `chatgpt/dalvik-development`. Sin cambios en gitlinks ni en ramas nativas de Codex. Web aporta exclusivamente lectura de arrays posicionales de recursos; no fusionar sin coordinación.
+
+OPFS auténtico: GitHub Actions run 48677410966, commit 9f5111d, Chromium con worker de módulos, COOP/COEP y perfil persistente; APK intacta tras recarga y cierre/reapertura, SHA256 verificado. Local ChatGPT: arnés volátil explícito; no se altera política del navegador. D4 local: 2154 PASS, 92 SKIP, 0 FAIL; build WASM 24534519 bytes, SHA256 e0dcdfc1f7ba33c18f31bd33d547516bbd3b2eca1923d0142f3d5ccb150e55ed. Lienzo programático: misma vista, dos pulsaciones y dibujo real. Little File Explorer APK original: inicio y menú real por listener, almacenamiento no concedido. F-Droid, Solitaire y Godot avanzan hasta nuevos puntos de bloqueo; Termux inicia actividad pero no se certifica terminal. No declarar compatibilidad total.
+
+Artefactos y APK originales en Biblioteca /APKC/Pruebas; evidencia CI run 48677410966 y APK externas run 48676851556. No modificar trabajo de Codex.

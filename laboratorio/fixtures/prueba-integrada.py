@@ -10,7 +10,7 @@ from playwright.sync_api import sync_playwright
 lab=Path(__file__).resolve().parents[1]
 parser=argparse.ArgumentParser(description=__doc__)
 parser.add_argument('dist',type=Path);parser.add_argument('apk',type=Path);parser.add_argument('out',type=Path)
-parser.add_argument('caso',nargs='?',choices=['contador','navegacion','semantica','cronometro'],default='contador')
+parser.add_argument('caso',nargs='?',choices=['contador','navegacion','semantica','cronometro','lienzo','explorador'],default='contador')
 parser.add_argument('--url',help='Origen local permitido; prueba producción sin sustituciones')
 args=parser.parse_args();dist,apk,out=map(Path.resolve,(args.dist,args.apk,args.out));out.mkdir(parents=True,exist_ok=True);caso=args.caso
 if args.url:
@@ -83,6 +83,17 @@ with sync_playwright() as p:
         page.wait_for_timeout(350);assert page.evaluate("window.__textos.filter(v=>/^\\d\\d:\\d\\d\\.\\d\\d$/.test(v.text)).at(-1).text")==pausa
         shot('D3-04-pausa');print('PASS: vuelta, pausa y ausencia de latidos tras pausar',flush=True)
         click_text('REINICIAR');assert txt('00:00.00') and c.get_attribute('data-instancias-sesion')=='1';shot('D3-05-reiniciar');print('PASS: reinicio de app, misma instancia',flush=True)
+    elif caso == 'lienzo':
+        assert txt('toques 0'),page.evaluate('window.__textos')
+        for i in (1,2):
+            page.evaluate('window.__textos=[]');r=c.bounding_box();page.mouse.click(r['x']+r['width']/2,r['y']+r['height']/2);idle()
+            assert txt(f'toques {i}') and c.get_attribute('data-instancias-sesion')=='1',page.evaluate('window.__textos')
+            shot(f'D4-0{i+1}-toques-{i}')
+        print('PASS: vista creada en código, dos clics y dibujo de la instancia real',flush=True)
+    elif caso == 'explorador':
+        assert txt('/storage/emulated/0/'),page.evaluate('window.__textos')
+        r=c.bounding_box();page.evaluate('window.__textos=[]');page.mouse.click(r['x']+r['width']*0.972,r['y']+r['height']*0.12);idle();assert txt('Theme: System'),page.evaluate('window.__textos');shot('D4-02-menu')
+        print('PASS: gestor externo original, menú real abierto mediante listener',flush=True)
     elif caso == 'semantica':
         assert txt('Sin ejecutar');click_text('EJECUTAR CASOS');assert txt('Casos correctos: 11 / 11'),page.evaluate('window.__textos');shot('D3-02-onclick');print('PASS: 11 casos de excepciones en APK real',flush=True)
     else:

@@ -49,6 +49,9 @@ const layoutLienzoRaiz = `<?xml version="1.0" encoding="utf-8"?>
 
 // apkConLienzoDeToques arma la APK de la plantilla con el compilador del fork, sin javac ni d8.
 func apkConLienzoDeToques(t *testing.T) []byte {
+	return apkConLienzoDeToquesFuente(t, fuenteMainLienzoToques)
+}
+func apkConLienzoDeToquesFuente(t *testing.T, fuente string) []byte {
 	t.Helper()
 	m, err := marcoDelAndroidJar(jarDelSDK(t))
 	if err != nil {
@@ -66,7 +69,7 @@ func apkConLienzoDeToques(t *testing.T) []byte {
 		t.Fatalf("la R: %v", err)
 	}
 	dex := dexDeFuentes(t,
-		fuenteJava{nombre: "src/p/q/MainActivity.java", contenido: fuenteMainLienzoToques},
+		fuenteJava{nombre: "src/p/q/MainActivity.java", contenido: fuente},
 		fuenteJava{nombre: "src/p/q/Lienzo.java", contenido: fuenteLienzoBancoDibujo},
 		fuenteJava{nombre: "src/p/q/R.java", contenido: r},
 	)
@@ -220,5 +223,37 @@ func TestSesionLienzoConservaLosToques(t *testing.T) {
 		if strings.Contains(aviso, "onDraw") || strings.Contains(aviso, "setTextSize") {
 			t.Errorf("la sesión dejó el aviso %q", aviso)
 		}
+	}
+}
+
+func TestD4LienzoProgramaticoConservaInstancia(t *testing.T) {
+	fuente := strings.Replace(fuenteMainLienzoToques, "setContentView(R.layout.lienzo);\n        lienzo = (Lienzo) findViewById(R.id.lienzo);", "lienzo = new Lienzo(this);\n        setContentView(lienzo);", 1)
+	apk := apkConLienzoDeToquesFuente(t, fuente)
+	s, err := nuevaSesionPreview(apk, "lienzo", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	raiz := s.m.contenidoProgramatico()
+	if raiz == nil {
+		t.Fatal("no se retuvo la instancia de View")
+	}
+	for i, quiero := range []string{"toques 1", "toques 2"} {
+		linea, codigo := entrega(t, s, "d4-"+string(rune('1'+i)), []string{"--pulsar", "vista-codigo-0"})
+		if codigo != 0 {
+			t.Fatalf("evento rechazado: %s", linea)
+		}
+		textos, _ := textosYDibujo(t, []byte(linea))
+		if !strings.Contains(strings.Join(textos, "|"), quiero) {
+			t.Fatalf("dibujo %v no contiene %q", textos, quiero)
+		}
+		if s.m.contenidoProgramatico() != raiz {
+			t.Fatal("View reemplazada")
+		}
+	}
+	if s.m.vistaDeInstancia(s.m.actividad, 123456) != nil {
+		t.Fatal("findViewById inventó una vista")
+	}
+	if err := s.m.entregaEvento(nil, eventoUsuario{Tipo: "pulsar", Dato: "vista-codigo-0.999"}, s.res); err == nil {
+		t.Fatal("ruta inválida aceptada")
 	}
 }

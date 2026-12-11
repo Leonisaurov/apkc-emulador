@@ -8436,3 +8436,45 @@ func TestIntentLanzadorConservaIdentidad(t *testing.T) {
 		t.Fatal("Intent cambió", r, s, err)
 	}
 }
+
+func TestD4ViewRecursosSinCompose(t *testing.T) {
+	m := maquinaDeStubs()
+	m.tabla = tablaDeSondaParaRecursos(t)
+	v, ok, err := m.intentaStub([]string{"Landroid/view/View;"}, "getResources", "()Landroid/content/res/Resources;", nil, objDe("Landroid/view/View;"))
+	o, _ := v.(*objetoDalvik)
+	if !ok || err != nil || tablaDeRecursosSinteticos(o) != m.tabla {
+		t.Fatalf("View.getResources: %v %v %v", v, ok, err)
+	}
+}
+
+func TestD4IndexOfCodigoUTF16(t *testing.T) {
+	m := maquinaDeStubs()
+	for _, c := range []struct{ codigo, inicio, esperado int32 }{{46, 5, 6}, {46, 7, -1}, {0x1f600, 0, 2}, {0x1f600, 3, -1}, {-1, 0, -1}, {46, -1, 1}} {
+		v, ok, err := m.intentaStub([]string{"Ljava/lang/String;"}, "indexOf", "(II)I", []any{c.codigo, c.inicio}, "a.😀bc.d")
+		if err != nil || !ok || v != c.esperado {
+			t.Fatalf("indexOf %+v: %v %v %v", c, v, ok, err)
+		}
+	}
+}
+func TestD4InsetsMascaraEIdentidad(t *testing.T) {
+	m := maquinaDeStubs()
+	w := objDe("Landroid/view/Window;")
+	c, ok, err := m.intentaStub([]string{w.clase}, "getInsetsController", "()Landroid/view/WindowInsetsController;", nil, w)
+	if err != nil || !ok || c == nil {
+		t.Fatal(c, ok, err)
+	}
+	c2, _, _ := m.intentaStub([]string{w.clase}, "getInsetsController", "()Landroid/view/WindowInsetsController;", nil, w)
+	if c2 != c {
+		t.Fatal("controlador no estable")
+	}
+	cand := []string{"Landroid/view/WindowInsetsController;"}
+	for _, args := range [][]any{{int32(24), int32(24)}, {int32(0), int32(8)}} {
+		if _, ok, err := m.intentaStub(cand, "setSystemBarsAppearance", "(II)V", args, c); !ok || err != nil {
+			t.Fatal(ok, err)
+		}
+	}
+	v, ok, err := m.intentaStub(cand, "getSystemBarsAppearance", "()I", nil, c)
+	if v != int32(16) || !ok || err != nil {
+		t.Fatal(v, ok, err)
+	}
+}
