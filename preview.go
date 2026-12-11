@@ -1574,6 +1574,7 @@ func registrarBanderasPreview(set *flag.FlagSet, o *opcionesPreview) {
 	set.StringVar(&o.locale, "locale", "", "idioma cuyos valores se leen (p. ej. es o es-MX; por defecto los valores base)")
 	set.StringVar(&o.perfilSistema, "perfil-sistema", "", "paquete ZIP de bibliotecas Android del sistema (API/ABI), separado de la ROM de la app")
 	set.BoolVar(&o.sinEjecutar, "sin-ejecutar", false, "no interpreta classes.dex: solo el modelo del layout")
+	set.Var(guionDeEntrada{tipo: "input-device", eventos: &o.guion}, "input-device", "fuente virtual: set:id:keyboard|mouse|touch|pen o remove:id")
 	set.Var(guionDeEntrada{tipo: "pulsar", eventos: &o.guion}, "pulsar",
 		"id de la vista (o dialogo/positivo|negativo|neutro, o id/lista:fila) cuyo oyente se ejecuta (repetible, en orden)")
 	set.Var(guionDeEntrada{tipo: "escribir", eventos: &o.guion}, "escribir",
@@ -1703,6 +1704,7 @@ process is started and nothing is written, so it runs inside the tab.
 	// `--pulsar a --escribir b/hola --recrear --pulsar c` se entrega como se escribió, y la lista de
 	// clics, textos, marcas, recreaciones y avances del reloj no pierde su sitio
 	guion := []eventoUsuario{}
+	set.Var(guionDeEntrada{tipo: "input-device", eventos: &guion}, "input-device", "fuente virtual: set:id:keyboard|mouse|touch|pen o remove:id")
 	set.Var(guionDeEntrada{tipo: "pulsar", eventos: &guion}, "pulsar",
 		"id de la vista (o dialogo/positivo|negativo|neutro, o id/lista:fila) cuyo oyente se ejecuta "+
 			"(repetible, en orden)")
@@ -1805,6 +1807,11 @@ func (g guionDeEntrada) Set(v string) error {
 		if id, _, ok := strings.Cut(dato, "/"); !ok || strings.TrimSpace(id) == "" {
 			return fmt.Errorf("--escribir necesita id/texto: el id de la vista y el texto, " +
 				"separados por «/»")
+		}
+	}
+	if g.tipo == "input-device" {
+		if _, _, err := parseInputDalvik(dato); err != nil {
+			return err
 		}
 	}
 	if g.tipo == ordenAvanzarTipo {

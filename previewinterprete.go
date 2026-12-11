@@ -927,6 +927,8 @@ type claseDalvik struct {
 
 // programaDalvik es el dex cargado como programa: clases con sus métodos y sus estáticos.
 type programaDalvik struct {
+	inputDevices      map[int32]*objetoDalvik
+	inputManager      *objetoDalvik
 	configurarMaquina func(*maquinaDalvik)
 	apkRecursosVivos  *zip.Reader
 	tablaRecursosViva *tablaRecursos
@@ -1249,6 +1251,7 @@ func (m *maquinaDalvik) composerSintetico() *objetoDalvik {
 
 // maquinaDalvik es el estado de una ejecución.
 type maquinaDalvik struct {
+	inputListeners   []*registroInputDalvik
 	recrearPendiente bool
 	prog             *programaDalvik
 	tabla            *tablaRecursos
@@ -5995,12 +5998,212 @@ func ejecutaOnCreateConEventosConRom(dxs []*dexFile, tabla *tablaRecursos, activ
 	return res, m.layoutID, errEventos
 }
 
+// Las fuentes son virtuales y solo existen si el host las anuncia explícitamente.
+const inputManagerDalvik = "Landroid/hardware/input/InputManager;"
+const inputDeviceDalvik = "Landroid/view/InputDevice;"
+
+type registroInputDalvik struct {
+	listener *objetoDalvik
+	handler  *objetoDalvik
+	activo   bool
+}
+
+func fuenteInputDalvik(kind string) (int32, int32, bool) {
+	switch kind {
+	case "keyboard":
+		return 0x101, 2, true
+	case "mouse":
+		return 0x2002, 0, true
+	case "touch":
+		return 0x1002, 0, true
+	case "pen":
+		return 0x4002, 0, true
+	}
+	return 0, 0, false
+}
+func parseInputDalvik(dato string) (int32, string, error) {
+	p := strings.Split(dato, ":")
+	if len(p) < 2 {
+		return 0, "", fmt.Errorf("input-device: set:id:keyboard|mouse|touch|pen o remove:id")
+	}
+	id, err := strconv.ParseInt(p[1], 10, 32)
+	if err != nil || id <= 0 {
+		return 0, "", fmt.Errorf("input-device: id positivo requerido")
+	}
+	if p[0] == "remove" && len(p) == 2 {
+		return int32(id), "", nil
+	}
+	if p[0] == "set" && len(p) == 3 {
+		if _, _, ok := fuenteInputDalvik(p[2]); ok {
+			return int32(id), p[2], nil
+		}
+	}
+	return 0, "", fmt.Errorf("input-device: operación o fuente no soportada: %q", dato)
+}
+func (m *maquinaDalvik) gestorInputDalvik() *objetoDalvik {
+	if m.prog.inputManager == nil {
+		m.prog.inputManager = &objetoDalvik{clase: inputManagerDalvik, campos: map[string]any{}}
+	}
+	return m.prog.inputManager
+}
+func (m *maquinaDalvik) cambiaInputDalvik(dato string) error {
+	id, kind, err := parseInputDalvik(dato)
+	if err != nil {
+		return err
+	}
+	if m.prog == nil {
+		return fmt.Errorf("input-device: sin programa")
+	}
+	if m.prog.inputDevices == nil {
+		m.prog.inputDevices = map[int32]*objetoDalvik{}
+	}
+	previo := m.prog.inputDevices[id]
+	callback := "onInputDeviceRemoved"
+	if kind == "" {
+		if previo == nil {
+			return nil
+		}
+		delete(m.prog.inputDevices, id)
+	} else {
+		if previo != nil && previo.campos["input.kind"] == kind {
+			return nil
+		}
+		if previo == nil && len(m.prog.inputDevices) >= 32 {
+			return fmt.Errorf("input-device: límite de 32 fuentes virtuales")
+		}
+		gen := int32(1)
+		callback = "onInputDeviceAdded"
+		if previo != nil {
+			gen = previo.campos["input.generation"].(int32) + 1
+			callback = "onInputDeviceChanged"
+		}
+		sources, keyboard, _ := fuenteInputDalvik(kind)
+		m.prog.inputDevices[id] = &objetoDalvik{clase: inputDeviceDalvik, campos: map[string]any{"input.id": id, "input.kind": kind, "input.sources": sources, "input.keyboard": keyboard, "input.generation": gen, "input.descriptor": fmt.Sprintf("apkc:virtual:%d", id)}}
+	}
+	for _, reg := range m.inputListeners {
+		r := reg
+		if !r.activo {
+			continue
+		}
+		m.programa(m.ahora(), "InputManager."+callback, nil, func() error {
+			if !r.activo {
+				return nil
+			}
+			clase := r.listener.clase
+			if r.listener.claseConcreta != "" {
+				clase = r.listener.claseConcreta
+			}
+			met := m.buscaMetodo(clase, callback, "(I)V")
+			if met == nil {
+				return fmt.Errorf("listener %s no declara %s(I)V", clase, callback)
+			}
+			_, err := m.ejecutaCuerpo(clase, met, []any{r.listener, id}, []string{clase, "I"})
+			return err
+		})
+	}
+	return nil
+}
+func (m *maquinaDalvik) intentaInputDalvik(manager, device bool, nombre, proto string, vals []any, obj *objetoDalvik) (any, bool, error) {
+	if m.prog == nil || !stubsFrameworkActivos {
+		return nil, false, nil
+	}
+	if (manager && obj == m.gestorInputDalvik()) || (device && obj == nil) {
+		switch {
+		case (manager && nombre == "getInputDeviceIds" || device && nombre == "getDeviceIds") && proto == "()[I" && len(vals) == 0:
+			ids := make([]int, 0, len(m.prog.inputDevices))
+			for id := range m.prog.inputDevices {
+				ids = append(ids, int(id))
+			}
+			sort.Ints(ids)
+			a := &arregloDalvik{tipo: "[I", datos: make([]any, 0, len(ids))}
+			for _, id := range ids {
+				a.datos = append(a.datos, int32(id))
+			}
+			return a, true, nil
+		case (manager && nombre == "getInputDevice" || device && nombre == "getDevice") && proto == "(I)Landroid/view/InputDevice;" && len(vals) == 1:
+			id, err := aInt32(vals[0])
+			if err != nil {
+				return nil, true, err
+			}
+			if d := m.prog.inputDevices[id]; d != nil {
+				return d, true, nil
+			}
+			return nil, true, nil
+		case manager && nombre == "registerInputDeviceListener" && proto == "(Landroid/hardware/input/InputManager$InputDeviceListener;Landroid/os/Handler;)V" && len(vals) == 2:
+			l, _ := vals[0].(*objetoDalvik)
+			if l == nil {
+				return nil, true, nuevaExcepcion("Ljava/lang/IllegalArgumentException;", "listener nulo")
+			}
+			h, _ := vals[1].(*objetoDalvik)
+			for _, r := range m.inputListeners {
+				if r.listener == l && r.activo {
+					return nil, true, nil
+				}
+			}
+			if len(m.inputListeners) >= 128 {
+				return nil, true, fmt.Errorf("InputManager: límite de listeners")
+			}
+			m.inputListeners = append(m.inputListeners, &registroInputDalvik{l, h, true})
+			return nil, true, nil
+		case manager && nombre == "unregisterInputDeviceListener" && proto == "(Landroid/hardware/input/InputManager$InputDeviceListener;)V" && len(vals) == 1:
+			l, _ := vals[0].(*objetoDalvik)
+			if l == nil {
+				return nil, true, nuevaExcepcion("Ljava/lang/IllegalArgumentException;", "listener nulo")
+			}
+			quedan := m.inputListeners[:0]
+			for _, r := range m.inputListeners {
+				if r.listener == l {
+					r.activo = false
+				} else {
+					quedan = append(quedan, r)
+				}
+			}
+			m.inputListeners = quedan
+			return nil, true, nil
+		}
+	}
+	if device && obj != nil && obj.campos["input.id"] != nil {
+		if len(vals) == 0 {
+			switch nombre + proto {
+			case "getId()I":
+				return obj.campos["input.id"], true, nil
+			case "getGeneration()I":
+				return obj.campos["input.generation"], true, nil
+			case "getSources()I":
+				return obj.campos["input.sources"], true, nil
+			case "getKeyboardType()I":
+				return obj.campos["input.keyboard"], true, nil
+			case "getName()Ljava/lang/String;":
+				return cadenaObjeto("APKC virtual " + obj.campos["input.kind"].(string)), true, nil
+			case "getDescriptor()Ljava/lang/String;":
+				return cadenaObjeto(obj.campos["input.descriptor"].(string)), true, nil
+			case "isVirtual()Z":
+				return int32(1), true, nil
+			case "isExternal()Z", "getVendorId()I", "getProductId()I":
+				return int32(0), true, nil
+			case "getMotionRanges()Ljava/util/List;":
+				return &objetoDalvik{clase: "Ljava/util/ArrayList;", campos: map[string]any{}, lista: []any{}}, true, nil
+			}
+		}
+		if nombre == "supportsSource" && proto == "(I)Z" && len(vals) == 1 {
+			src, err := aInt32(vals[0])
+			if err != nil {
+				return nil, true, err
+			}
+			return boolAInt(obj.campos["input.sources"].(int32)&src == src), true, nil
+		}
+	}
+	return nil, false, nil
+}
+
 // entregaEvento ejecuta una orden de entrada sobre la pantalla que está delante. Cada tipo comprueba
 // que la vista exista y que la orden le corresponda: un id que no resuelve, un clic sin oyente, texto
 // a una vista que no es un EditText o una marca sobre algo que no se marca devuelven error, porque un
 // modelo a medias se leería como si la orden hubiera funcionado.
 func (m *maquinaDalvik) entregaEvento(tabla *tablaRecursos, e eventoUsuario, res *resultadoEjecucion) error {
 	switch e.Tipo {
+	case "input-device":
+		return m.cambiaInputDalvik(e.Dato)
 	case "pulsar":
 		if strings.HasPrefix(e.Dato, "vista-codigo-") {
 			v := m.vistaCodigoPorRuta(e.Dato)
@@ -14009,6 +14212,19 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 		return marcado || strings.HasSuffix(obj.clase, "Landroid/app/Application;") ||
 			strings.HasSuffix(obj.clase, "Landroid/content/Context;") ||
 			m.prog != nil && m.esDe(obj, "Landroid/app/Service;")
+	}
+	if m.prog != nil && stubsFrameworkActivos {
+		if esContexto() && nombre == "getSystemService" && len(vals) == 1 && ((proto == "(Ljava/lang/String;)Ljava/lang/Object;" && textoDe(vals[0]) == "input") || (proto == "(Ljava/lang/Class;)Ljava/lang/Object;" && claseDeLiteral(vals[0]) == inputManagerDalvik)) {
+			return m.gestorInputDalvik(), true, nil
+		}
+		if esContexto() && nombre == "getSystemServiceName" && proto == "(Ljava/lang/Class;)Ljava/lang/String;" && len(vals) == 1 && claseDeLiteral(vals[0]) == inputManagerDalvik {
+			return cadenaObjeto("input"), true, nil
+		}
+		if es(inputManagerDalvik, inputDeviceDalvik) {
+			if v, ok, err := m.intentaInputDalvik(es(inputManagerDalvik), es(inputDeviceDalvik), nombre, proto, vals, obj); ok || err != nil {
+				return v, ok, err
+			}
+		}
 	}
 	// Familia 5: las dos APIs de red que la app puede tocar se atienden sin abrir conexión. No hay
 	// transporte, socket ni llamada al navegador detrás: cada método deja el aviso de siempre

@@ -10,7 +10,7 @@ from playwright.sync_api import sync_playwright
 lab=Path(__file__).resolve().parents[1]
 parser=argparse.ArgumentParser(description=__doc__)
 parser.add_argument('dist',type=Path);parser.add_argument('apk',type=Path);parser.add_argument('out',type=Path)
-parser.add_argument('caso',nargs='?',choices=['contador','navegacion','semantica','cronometro','lienzo','explorador'],default='contador')
+parser.add_argument('caso',nargs='?',choices=['contador','navegacion','semantica','cronometro','lienzo','explorador','input'],default='contador')
 parser.add_argument('--url',help='Origen local permitido; prueba producción sin sustituciones')
 args=parser.parse_args();dist,apk,out=map(Path.resolve,(args.dist,args.apk,args.out));out.mkdir(parents=True,exist_ok=True);caso=args.caso
 if args.url:
@@ -31,7 +31,7 @@ host=rep(host,"const origen = await navigator.storage.getDirectory();\n      con
 lienzo=mod((lab/'vendor/lienzo.js').read_text());vista=mod((lab/'vendor/vista-previa.js').read_text().replace('"./lienzo.js"',json.dumps(lienzo)));inter=mod((lab/'interaccion.js').read_text().replace('"./vendor/vista-previa.js"',json.dumps(vista)));app=mod((lab/'app.js').read_text().replace("'./vendor/vista-previa.js'",json.dumps(vista)).replace("'./interaccion.js'",json.dumps(inter)).replace("'./host.js'",json.dumps(mod(host))))
 html=(lab/'index.html').read_text().replace('<link rel="stylesheet" href="style.css">','<style>'+(lab/'style.css').read_text()+'</style>').replace('<script type="module" src="app.js"></script>','').replace('<footer id="estado"','<aside style="text-align:center;font:12px system-ui">Prueba en worker real · almacenamiento volátil (sin OPFS)</aside><footer id="estado"')
 with sync_playwright() as p:
-    b=p.chromium.launch(executable_path='/usr/bin/chromium',args=['--no-sandbox','--disable-dev-shm-usage'],headless=True);page=b.new_page(viewport={'width':760,'height':1120},device_scale_factor=1)
+    b=p.chromium.launch(executable_path='/usr/bin/chromium',args=['--no-sandbox','--disable-dev-shm-usage'],headless=True);page=b.new_page(viewport={'width':760,'height':1120},device_scale_factor=1,has_touch=caso=='input')
     errors=[];requests=[];page.on('pageerror',lambda e:errors.append(str(e)));page.on('request',lambda r:requests.append(r.url) if r.url.startswith(('http:','https:')) else None)
     if args.url:
         page.goto(args.url,wait_until='load')
@@ -146,6 +146,13 @@ with sync_playwright() as p:
         menu();click_text('<-');assert all(txt(t) for t in ['Download','Documents','Music','Android','test_files']),page.evaluate('window.__textos');shot('D5-12-regreso')
         assert c.get_attribute('data-instancias-sesion')=='1'
         print('PASS: APK externa: listar, navegar, crear/cancelar carpeta, ocultos, temas y volver en sesión WASM',flush=True)
+    elif caso == 'input':
+        assert txt('SAME=true') and txt('COUNT=0'),page.evaluate('window.__textos')
+        click_text('CONSULTAR');assert txt('LAST=ADD 1') and txt('COUNT=1') and txt('APKC virtual mouse'),page.evaluate('window.__textos');shot('D12-mouse')
+        c.focus();page.keyboard.press('a');idle();assert txt('LAST=ADD 4') and txt('COUNT=2') and txt('APKC virtual keyboard'),page.evaluate('window.__textos');shot('D12-keyboard')
+        click_text('RETIRAR LISTENER');assert txt('LAST=UNREGISTERED') and txt('COUNT=2'),page.evaluate('window.__textos');shot('D12-unregister')
+        pos=page.evaluate('''()=>{let a=window.__textos.filter(v=>v.text==='CONSULTAR').at(-1),r=document.querySelector('canvas').getBoundingClientRect();return {x:r.left+a.x,y:r.top+a.y}}''');page.touchscreen.tap(pos['x'],pos['y']);idle();assert txt('LAST=UNREGISTERED') and txt('COUNT=3') and txt('APKC virtual touch') and txt('ADD=2 CHANGE=0 REMOVE=0'),page.evaluate('window.__textos');shot('D12-touch-after-unregister')
+        print('PASS: fuentes observadas por ratón, teclado y toque de Chromium; unregister mantiene inventario sin callback',flush=True)
     elif caso == 'semantica':
         assert txt('Sin ejecutar');click_text('EJECUTAR CASOS');assert txt('Casos correctos: 11 / 11'),page.evaluate('window.__textos');shot('D3-02-onclick');print('PASS: 11 casos de excepciones en APK real',flush=True)
     else:

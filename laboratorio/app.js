@@ -12,6 +12,16 @@ let modelo = null, pintado = null, ocupado = false, sesion = 0, ultimo = null;
 let desplazamiento = 0, campo = null, gesto = null, epoca = 0;
 let pulso = null, avanceReloj = null, relojSuspendido = false;
 const cadenciaReloj = 50;
+// Fuentes virtuales de esta sesión, no enumeración de hardware del equipo.
+const idsEntrada = {mouse:1,touch:2,pen:3,keyboard:4};
+let observadas = new Set(), pendientesEntrada = new Set();
+canvas.tabIndex = 0;
+function observarEntrada(tipo, e) {
+  if (e.isTrusted && modelo && !ocupado && Object.hasOwn(idsEntrada,tipo) && !observadas.has(tipo)) pendientesEntrada.add(tipo);
+}
+function comandosEntrada() {
+  return [...pendientesEntrada].flatMap(tipo=>['--input-device',`set:${idsEntrada[tipo]}:${tipo}`]);
+}
 function log(s) { registro.textContent = (registro.textContent + '\n' + String(s)).slice(-16000); }
 function status(s) { estado.textContent = s; log(s); }
 const host = crearHost(log);
@@ -118,7 +128,7 @@ function cerrarCampo() { campo = null; $('entrada').hidden = true; }
 async function arrancar(file) {
   await trabajo(async turno => {
     // No conserva una pantalla que pertenezca a otro APK, tampoco si el nuevo es inválido.
-    modelo = null; desplazamiento = 0; ultimo = null; rutaRom = null; cerrarCampo(); pintar();
+    modelo = null; desplazamiento = 0; ultimo = null; rutaRom = null; observadas.clear(); pendientesEntrada.clear(); cerrarCampo(); pintar();
     status('Abriendo ' + file.name + '…');
     if (!/\.apk$/i.test(file.name) || file.size === 0 || file.size > limiteAPK) {
       host.cerrar(); throw Error('Selecciona un APK de hasta 128 MiB');
@@ -152,7 +162,9 @@ async function orden(...args) {
   const origen = modelo?.actividad;
   await trabajo(async turno => {
     if (!modelo || modelo.actividad !== origen) return;
-    presentar(await ejecutar(['preview', '--sesion', String(sesion), ...args], turno));
+    const tipos = [...pendientesEntrada];
+    presentar(await ejecutar(['preview', '--sesion', String(sesion), ...comandosEntrada(), ...args], turno));
+    for (const tipo of tipos) { observadas.add(tipo); pendientesEntrada.delete(tipo); }
   });
 }
 function elegir(e) {
@@ -208,9 +220,18 @@ canvas.addEventListener('pointermove', e => {
 });
 canvas.addEventListener('pointerup', e => {
   if (!gesto || gesto.id !== e.pointerId) return;
-  const movido = gesto.movido; gesto = null; if (!movido) elegir(e);
+  const movido = gesto.movido; gesto = null;
+  observarEntrada(e.pointerType,e);
+  if (!movido) elegir(e);
+  if (!ocupado && pendientesEntrada.size) orden();
 });
 canvas.addEventListener('pointercancel', () => gesto = null);
+canvas.addEventListener('keydown', e => {
+  // Solo se anuncia la fuente si el teclado realmente llegó al canvas. No se simula KeyEvent.
+  if (e.key === 'Tab') return;
+  observarEntrada('keyboard',e);
+  if (!ocupado && pendientesEntrada.size) orden();
+});
 canvas.addEventListener('wheel', e => {
   if (!modelo || ocupado) return;
   e.preventDefault(); if (pintado?.modelo?.dialogoVista) return; desplazamiento = Math.max(0, Math.min(maxDesplazamiento(modelo), desplazamiento + e.deltaY / (pintado?.escala || 1))); pintar();

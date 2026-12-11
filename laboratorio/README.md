@@ -36,3 +36,18 @@ python3 laboratorio/fixtures/prueba-integrada.py /ruta/dist /ruta/semantica.apk 
 En un entorno donde esté permitida la navegación a loopback, iniciar `servir.py` y añadir `--url http://127.0.0.1:8765/` al mismo arnés (origen exclusivo). Esa modalidad abre los módulos originales y comprueba contexto seguro, aislamiento, OPFS y hash del APK conservado después de recargar. **No ejecutada en el entorno restringido**. No activar flags para deshabilitar políticas de origen. La prueba volátil no sustituye ese gate. Los diálogos de la app reciben ahora sus botones positivo/negativo/neutro a través de la sesión viva; los clics de fondo quedan bloqueados.
 
 La sesión publica `ejecucion.relojPendiente` solo mientras la máquina delantera tiene tareas lógicas por ejecutar y no está cortada. El laboratorio envía `--avanzar 50` secuencialmente (sin inferirlo del texto de una app); pausa los latidos al ocultarse, al apagar y cuando ya no hay trabajo. Tiempo lógico, no garantía de tiempo real ni reloj del sistema Android.
+
+## D12 — InputManager
+
+El inventario pertenece al programa invitado; empieza vacío. `Context.getSystemService("input")` y la variante por Class devuelven el mismo gestor. `getInputDeviceIds`, `getInputDevice` y los equivalentes estáticos de InputDevice consultan fuentes explícitamente anunciadas. `--input-device set:7:mouse` añade la fuente virtual 7; repetirlo no cambia nada; `--input-device set:7:keyboard` cambia su configuración; `--input-device remove:7` la retira. Identificadores positivos, máximo 32 fuentes y 128 listeners por máquina. No se enumeran dispositivos físicos del anfitrión. Los callbacks Added/Changed/Removed se despachan por la cola lógica de la pantalla activa; registrar dos veces el mismo listener no lo duplica y retirar invalida mensajes pendientes. El Handler se conserva, pero el modelo tiene un solo Looper lógico. El inventario sobrevive a recreación/navegación dentro del proceso; no se garantiza entrega a pantallas cubiertas.
+
+El laboratorio anuncia cada fuente virtual la primera vez que observa un evento confiable de mouse/touch/pen o una tecla en el canvas; no utiliza el número de dedos ni UA para inventar hardware, no registra teclas pulsadas, no detecta desconexión física, no anuncia gamepads, no entrega KeyEvent/MotionEvent a callbacks Android. Los punteros mantienen el hit-test existente. No hay ejes calibrados. Studio y los pins no se modifican.
+
+```sh
+bash laboratorio/fixtures/input/build.sh /tmp/input.apk
+python3 laboratorio/fixtures/prueba-integrada.py /tmp/dist /tmp/input.apk /tmp/capturas input
+apkc preview --input-device set:7:mouse --input-device set:7:keyboard --input-device remove:7 /tmp/input.apk
+apkc preview --input-device set:7:mouse --input-device set:7:mouse --pulsar id/stop --input-device set:7:keyboard --input-device remove:7 --pulsar id/query /tmp/input.apk
+```
+
+El fixture real de Java/D8 imprime identidad, inventario y contadores de callbacks. El primer comando CLI debe dejar ADD=1 CHANGE=1 REMOVE=1 y COUNT=0; el segundo ADD=1 CHANGE=0 REMOVE=0 y COUNT=0. Chromium prueba ratón, teclado y toque por el canal de la UI, sin inyectar modelos de pantalla. `--url` prueba el worker de módulos y OPFS en CI.

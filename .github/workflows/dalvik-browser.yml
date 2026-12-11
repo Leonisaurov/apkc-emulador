@@ -42,6 +42,7 @@ jobs:
           echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
           mkdir -p evidence
           bash laboratorio/fixtures/contador/build.sh "$PWD/evidence/contador.apk"
+          bash laboratorio/fixtures/input/build.sh "$PWD/evidence/input.apk"
       - name: Real browser and OPFS
         run: |
           python3 -m pip install playwright
@@ -55,6 +56,7 @@ jobs:
           for i in {1..20}; do curl -fsS http://127.0.0.1:8765/ >/dev/null && break; sleep 1; done
           set -o pipefail
           python3 laboratorio/fixtures/prueba-integrada.py dist evidence/contador.apk evidence/opfs contador --url http://127.0.0.1:8765/ | tee evidence/opfs.log
+          python3 laboratorio/fixtures/prueba-integrada.py dist evidence/input.apk evidence/input input --url http://127.0.0.1:8765/ | tee evidence/input.log
           python3 laboratorio/fixtures/prueba-opfs.py dist evidence/contador.apk evidence/perfil http://127.0.0.1:8765/ | tee evidence/opfs-restart.log
           mkdir -p evidence/external
           curl -fsSL --retry 2 --max-time 180 https://f-droid.org/repo/com.martinmimigames.simplefileexplorer_20.apk -o evidence/external/little-file-explorer.apk

@@ -3384,3 +3384,117 @@ func TestD11CanonicalGuestPaths(t *testing.T) {
 	}
 	_ = f
 }
+
+// D12: inventario virtual real del guion y registros de listeners, aislados por programa.
+func TestD12InputManagerInventory(t *testing.T) {
+	m := maquinaDeStubs()
+	m.prog = &programaDalvik{clases: map[string]*claseDalvik{}}
+	call := func(owner string, obj any, name, proto string, args ...any) any {
+		t.Helper()
+		v, ok, err := m.intentaStub([]string{owner}, name, proto, args, obj)
+		if !ok || err != nil {
+			t.Fatalf("%s.%s: %v %v", owner, name, ok, err)
+		}
+		return v
+	}
+	ctx := objDe("Landroid/content/Context;")
+	manager := call(ctx.clase, ctx, "getSystemService", "(Ljava/lang/String;)Ljava/lang/Object;", cadenaObjeto("input"))
+	if manager != m.gestorInputDalvik() {
+		t.Fatal("identidad")
+	}
+	ids := func() *arregloDalvik {
+		return call(inputManagerDalvik, manager, "getInputDeviceIds", "()[I").(*arregloDalvik)
+	}
+	if len(ids().datos) != 0 {
+		t.Fatal("inventario no anunciado")
+	}
+	add := func(s string) {
+		t.Helper()
+		if err := m.cambiaInputDalvik(s); err != nil {
+			t.Fatal(err)
+		}
+	}
+	add("set:7:mouse")
+	add("set:2:touch")
+	if got := ids().datos; len(got) != 2 || got[0] != int32(2) || got[1] != int32(7) {
+		t.Fatal(got)
+	}
+	d := call(inputManagerDalvik, manager, "getInputDevice", "(I)Landroid/view/InputDevice;", int32(7))
+	if d != call(inputDeviceDalvik, nil, "getDevice", "(I)Landroid/view/InputDevice;", int32(7)) {
+		t.Fatal("static lookup")
+	}
+	if call(inputDeviceDalvik, d, "supportsSource", "(I)Z", int32(0x2002)) != int32(1) || call(inputDeviceDalvik, d, "supportsSource", "(I)Z", int32(0x401)) != int32(0) {
+		t.Fatal("source bits")
+	}
+	add("set:7:mouse")
+	if d != m.prog.inputDevices[7] {
+		t.Fatal("duplicated observation")
+	}
+	add("set:7:keyboard")
+	if m.prog.inputDevices[7] == d || m.prog.inputDevices[7].campos["input.generation"] != int32(2) {
+		t.Fatal("generation")
+	}
+	add("remove:7")
+	if call(inputManagerDalvik, manager, "getInputDevice", "(I)Landroid/view/InputDevice;", int32(7)) != nil {
+		t.Fatal("removed device")
+	}
+	other := nuevaMaquina(m.prog, nil)
+	if other.gestorInputDalvik() != manager || len(other.prog.inputDevices) != 1 {
+		t.Fatal("process inventory")
+	}
+	isolated := nuevaMaquina(&programaDalvik{}, nil)
+	if isolated.gestorInputDalvik() == manager || len(isolated.prog.inputDevices) != 0 {
+		t.Fatal("isolation")
+	}
+	for _, s := range []string{"set:0:mouse", "set:1:gamepad", "remove:2:mouse", "set:2147483648:touch", "abc"} {
+		if _, _, err := parseInputDalvik(s); err == nil {
+			t.Fatal(s)
+		}
+	}
+}
+func TestD12InputManagerListenerQueue(t *testing.T) {
+	m := maquinaDeStubs()
+	m.prog = &programaDalvik{clases: map[string]*claseDalvik{}}
+	manager := m.gestorInputDalvik()
+	listener := objDe("Ltest/Listener;")
+	h := objDe("Landroid/os/Handler;")
+	reg := func(l any) error {
+		_, ok, err := m.intentaStub([]string{inputManagerDalvik}, "registerInputDeviceListener", "(Landroid/hardware/input/InputManager$InputDeviceListener;Landroid/os/Handler;)V", []any{l, h}, manager)
+		if !ok {
+			t.Fatal("register")
+		}
+		return err
+	}
+	if err := reg(nil); err == nil {
+		t.Fatal("null listener")
+	}
+	if err := reg(listener); err != nil {
+		t.Fatal(err)
+	}
+	if err := reg(listener); err != nil {
+		t.Fatal(err)
+	}
+	if len(m.inputListeners) != 1 || m.inputListeners[0].handler != h {
+		t.Fatal("duplicate or handler")
+	}
+	for _, s := range []string{"set:1:mouse", "set:1:mouse", "set:1:touch", "remove:1", "remove:1"} {
+		if err := m.cambiaInputDalvik(s); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(m.cola) != 3 || m.cola[0].origen != "InputManager.onInputDeviceAdded" || m.cola[1].origen != "InputManager.onInputDeviceChanged" || m.cola[2].origen != "InputManager.onInputDeviceRemoved" {
+		t.Fatal("queue order")
+	}
+	_, ok, err := m.intentaStub([]string{inputManagerDalvik}, "unregisterInputDeviceListener", "(Landroid/hardware/input/InputManager$InputDeviceListener;)V", []any{listener}, manager)
+	if !ok || err != nil || len(m.inputListeners) != 0 {
+		t.Fatal(ok, err)
+	}
+	for _, task := range m.cola {
+		if err := task.ejecuta(); err != nil {
+			t.Fatal("cancelled callback executed", err)
+		}
+	}
+	if err := m.cambiaInputDalvik("set:2:pen"); err != nil || len(m.cola) != 3 {
+		t.Fatal("callback after unregister", err)
+	}
+}

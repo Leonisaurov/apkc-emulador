@@ -1,0 +1,6 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical" android:padding="16dp" android:background="#ffffff">
+<TextView android:layout_width="match_parent" android:layout_height="48dp" android:text="InputManager D12" android:textColor="#172b43" android:textSize="24sp"/>
+<TextView android:id="@+id/resultado" android:layout_width="match_parent" android:layout_height="380dp" android:text="Sin ejecutar" android:textColor="#202020" android:textSize="16sp"/>
+<Button android:id="@+id/stop" android:layout_width="match_parent" android:layout_height="48dp" android:text="RETIRAR LISTENER"/>
+<Button android:id="@+id/query" android:layout_width="match_parent" android:layout_height="48dp" android:text="CONSULTAR"/>
+</LinearLayout>
