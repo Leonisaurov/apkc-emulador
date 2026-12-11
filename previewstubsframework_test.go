@@ -6446,16 +6446,13 @@ func TestViewTreeObserverNoNuloLigadoALaVista(t *testing.T) {
 	if _, hayAncho := observer.campos[campoLayoutParamsAncho]; hayAncho {
 		t.Error("el observador inventó una medida de ancho")
 	}
-	if avisos := strings.Join(m.avisos, "\n"); !strings.Contains(avisos,
-		"no hay ciclo de layout ni medidas reales (aproximación)") {
-		t.Errorf("getViewTreeObserver no avisó de la aproximación: %s", avisos)
+	if len(observer.lista) != 0 {
+		t.Error("el observador nuevo no debe tener listeners")
 	}
 }
 
-// TestViewTreeObserverListenerInerteConAviso comprueba que registrar o quitar un
-// `OnGlobalLayoutListener` no ejecuta ningún callback ni inventa medidas: solo deja el aviso de
-// aproximación, que es lo que impide confundir el observador inerte con un layout real.
-func TestViewTreeObserverListenerInerteConAviso(t *testing.T) {
+// D20 registra listeners sin ejecutarlos hasta que el layout haya medido la vista.
+func TestViewTreeObserverRegistroYRetirada(t *testing.T) {
 	m := maquinaDeStubs()
 	observer := objDe("Landroid/view/ViewTreeObserver;")
 	listener := objDe("Lcom/termux/app/terminal/TermuxActivityRootView;")
@@ -6464,18 +6461,21 @@ func TestViewTreeObserverListenerInerteConAviso(t *testing.T) {
 		v, ok, err := m.intentaStub([]string{"Landroid/view/ViewTreeObserver;"}, nombre, proto,
 			[]any{listener}, observer)
 		if err != nil || !ok || v != nil {
-			t.Errorf("%s: v=%v ok=%v err=%v", nombre, v, ok, err)
+			t.Fatalf("%s: v=%v ok=%v err=%v", nombre, v, ok, err)
+		}
+		if nombre == "addOnGlobalLayoutListener" {
+			if len(observer.lista) != 1 || observer.lista[0] != listener {
+				t.Fatal("no se registró la instancia del listener")
+			}
+		} else if len(observer.lista) != 0 {
+			t.Fatal("no se retiró el listener")
 		}
 	}
 	if len(listener.campos) != 0 {
-		t.Error("el listener recibió estado: el modelo no debe ejecutar callbacks de layout")
+		t.Error("el registro o retirada ejecutó prematuramente el listener")
 	}
-	avisos := strings.Join(m.avisos, "\n")
-	if !strings.Contains(avisos, "listener inerte, sin callbacks de layout (aproximación)") {
-		t.Errorf("no se avisó de que el listener es inerte: %s", avisos)
-	}
-	if strings.Contains(avisos, "no está en el dex ni en los stubs") {
-		t.Errorf("alguna llamada cayó en el aviso de stub ausente: %s", avisos)
+	if strings.Contains(strings.Join(m.avisos, "\n"), "no está en el dex ni en los stubs") {
+		t.Errorf("alguna llamada cayó en el aviso de stub ausente: %v", m.avisos)
 	}
 }
 
