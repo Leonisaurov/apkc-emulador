@@ -25,7 +25,8 @@ public class MainActivity extends Activity {
     ColorStateList one=getColorStateList(R.color.only_pressed);
     report+=check("FALLBACK",one.getDefaultColor()==0xff123456&&one.getColorForState(new int[]{e},0xffabcdef)==0xffabcdef&&ColorStateList.valueOf(0xff001122).getDefaultColor()==0xff001122)+"\n";
     boolean missing=false;try{getColorStateList(0x7f0fffff);}catch(Resources.NotFoundException expected){missing=true;}
-    report+=check("NOTFOUND",missing)+"\n";
+    boolean missingColor=false;try{getResources().getColor(0x7f0fffff);}catch(Resources.NotFoundException expected){missingColor=true;}
+    report+=check("NOTFOUND",missing&&missingColor)+"\n";
     Looper loop=Looper.getMainLooper();sync=new Handler(loop,new Handler.Callback(){public boolean handleMessage(Message m){record(m.isAsynchronous()?"X":"S");return true;}});
     boolean reflected=false,bad=false,wrapped=false;
     try{

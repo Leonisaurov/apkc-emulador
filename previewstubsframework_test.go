@@ -4392,8 +4392,10 @@ func TestRecursosSinteticosNoInventanRecursos(t *testing.T) {
 	}
 	color, ok, err := m.intentaStub([]string{"Landroid/content/res/Resources;"}, "getColor",
 		"(I)I", []any{ausente}, recursos)
-	if err != nil || !ok || color != int32(0) {
-		t.Errorf("getColor de un id ausente: v=%v ok=%v err=%v", color, ok, err)
+	// D16: Android throws Resources.NotFoundException for missing colors, rather than returning black.
+	ex := excepcionDe(err)
+	if !ok || color != nil || ex == nil || ex.objeto.clase != "Landroid/content/res/Resources$NotFoundException;" {
+		t.Errorf("getColor de un id ausente debe lanzar NotFoundException: v=%v ok=%v err=%v", color, ok, err)
 	}
 	dimen, ok, err := m.intentaStub([]string{"Landroid/content/res/Resources;"}, "getDimension",
 		"(I)F", []any{ausente}, recursos)

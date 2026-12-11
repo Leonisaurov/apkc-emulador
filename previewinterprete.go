@@ -11955,11 +11955,13 @@ func (m *maquinaDalvik) resolveAttributeDeTema(tema *objetoDalvik, id any, dest 
 		for i := 0; i < 32 && v.tipo == tipoAtributo; i++ {
 			a, ok := colorAttrD16(tema, v.datos)
 			if !ok {
+				m.avisa("tema-sintetico: attr %#08x apunta a un id ausente de resources.arsc; devuelve false", idAttr)
 				return int32(0), true, nil
 			}
 			v = a
 		}
 		if v.tipo == tipoAtributo {
+			m.avisa("tema-sintetico: attr %#08x contiene una cadena cíclica o demasiado profunda; devuelve false", idAttr)
 			return int32(0), true, nil
 		}
 	}
@@ -15181,6 +15183,7 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			if found {
 				c, e := m.colorListD16(t, theme, v, 0)
 				if e != nil {
+					m.avisa("recursos-sinteticos: %s(%d): %v", nombre, id, e)
 					return nil, true, e
 				}
 				if nombre == "getColor" {
