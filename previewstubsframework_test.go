@@ -1781,9 +1781,11 @@ func maquinaConTiposDeForName() *maquinaDalvik {
 		"Lcom/godot/game/GodotApp;",
 		"Landroidx/lifecycle/GeneratedAdapter;",
 		"Ljava/lang/String;",
+		"Lcom/example/ReferencedButAbsent;",
 	}}
 	return nuevaMaquina(&programaDalvik{dex: d, clases: map[string]*claseDalvik{
-		"Lcom/godot/game/GodotApp;": {nombre: "Lcom/godot/game/GodotApp;"},
+		"Lcom/godot/game/GodotApp;":             {nombre: "Lcom/godot/game/GodotApp;"},
+		"Landroidx/lifecycle/GeneratedAdapter;": {nombre: "Landroidx/lifecycle/GeneratedAdapter;"},
 	}}, nil)
 }
 
@@ -1823,6 +1825,7 @@ func TestForNameConNombreAusenteLanzaClassNotFoundException(t *testing.T) {
 		"com.godot.game.GodotApp_LifecycleAdapter",
 		"androidx.lifecycle.GeneratedAdapter_LifecycleAdapter",
 		"no.esta.EnElDex",
+		"com.example.ReferencedButAbsent",
 		"",
 	}
 	for _, nombre := range ausentes {
@@ -8598,6 +8601,49 @@ func TestD8MathBitsYLimites(t *testing.T) {
 		_, ok, e := m.intentaMatematica(mathClass, n, "(II)I", []any{int32(1), int32(0)})
 		if !ok || e == nil {
 			t.Errorf("%s: no exception", n)
+		}
+	}
+}
+
+func TestD17ElevationAnimationLogicalClock(t *testing.T) {
+	clock := int64(0)
+	m := &maquinaDalvik{reloj: &clock}
+	v := &objetoDalvik{clase: "Landroid/view/View;", campos: map[string]any{}}
+	a := &floatAnimatorD17{target: v, property: "elevation", values: []float32{0, 10}, duration: 100}
+	if err := a.start(m); err != nil {
+		t.Fatal(err)
+	}
+	if !a.running || len(m.cola) != 1 || elevationD17(v, 0) != 0 {
+		t.Fatal("invalid start")
+	}
+	clock = 50
+	if math.Abs(float64(elevationD17(v, clock)-5)) > 1e-5 {
+		t.Fatal("midpoint differs from accelerate-decelerate interpolation")
+	}
+	a.finish(m, false)
+	clock = 100
+	if a.running || elevationD17(v, clock) != 5 {
+		t.Fatal("cancel failed to retain sampled value")
+	}
+	b := &floatAnimatorD17{target: v, property: "elevation", values: []float32{20}, duration: 0}
+	if e := b.start(m); e != nil || b.running || elevationD17(v, clock) != 20 {
+		t.Fatalf("zero duration: %v", e)
+	}
+}
+
+func TestD17StateMatch(t *testing.T) {
+	for _, c := range []struct {
+		spec, actual []int32
+		want         bool
+	}{
+		{[]int32{1, -2}, []int32{1, 3}, true},
+		{[]int32{1, -2}, []int32{1, 2}, false},
+		{[]int32{1}, nil, false},
+		{[]int32{-2}, nil, true},
+		{[]int32{0, 3}, nil, true},
+	} {
+		if got := stateMatchesD17(c.spec, c.actual); got != c.want {
+			t.Errorf("spec %v actual %v: %v != %v", c.spec, c.actual, got, c.want)
 		}
 	}
 }

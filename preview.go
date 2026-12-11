@@ -2635,6 +2635,7 @@ func anotaVisibilidadConIndice(n *nodoVista, porID map[uint32]*objetoDalvik) {
 	if n.IDRef != "" {
 		if id, err := strconv.ParseUint(strings.TrimPrefix(strings.ToLower(n.IDRef), "0x"), 16, 32); err == nil {
 			if vista := porID[uint32(id)]; vista != nil {
+				aplicaColoresVistaD17(n, vista)
 				if bits, ok := bitsDeVisibilidad(vista.campos["vista.visibilidad"]); ok {
 					n.visibilidad = bits
 					n.Visibilidad = nombreDeVisibilidad(bits)
@@ -3997,6 +3998,7 @@ func publicaContenidoProgramatico(modelo *modeloVista, m *maquinaDalvik, v *obje
 		tipo := claseCorta(desc)
 		tipo = strings.TrimPrefix(strings.TrimPrefix(tipo, "android.widget."), "android.view.")
 		n := &nodoVista{Tipo: tipo, IDRef: ruta, Visible: visibilidadMedidaDeVista(v, m), Oyente: v.oyente != nil, Texto: v.texto, Pista: v.pista, declAncho: medidaWrap, declAlto: medidaWrap, layoutGravity: -1}
+		aplicaColoresVistaD17(n, v)
 		if bits, ok := bitsDeVisibilidad(v.campos["vista.visibilidad"]); ok {
 			n.visibilidad = bits
 		}
@@ -6365,4 +6367,21 @@ func esConfiguracionBase(config []byte) bool {
 		}
 	}
 	return true
+}
+
+// Apply the color currently resolved by the actual View state, not a static screenshot.
+func aplicaColoresVistaD17(n *nodoVista, v *objetoDalvik) {
+	if c, ok := currentColorD17(v, "vista.textColorsD17"); ok {
+		n.Color = formatoColor(uint32(c))
+	}
+	if c, ok := currentColorD17(v, "vista.backgroundColorD17"); ok {
+		n.Fondo = formatoColor(uint32(c))
+	}
+	// A tint is applied to a color background only. General drawable tint modes
+	// require the drawable compositor and are intentionally not approximated here.
+	if n.Fondo != "" {
+		if c, ok := currentColorD17(v, "vista.backgroundTintD17"); ok {
+			n.Fondo = formatoColor(uint32(c))
+		}
+	}
 }

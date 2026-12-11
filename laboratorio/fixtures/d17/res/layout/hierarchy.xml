@@ -1,0 +1,5 @@
+<com.apkc.d17.ProbeLayout xmlns:android="http://schemas.android.com/apk/res/android" android:id="@+id/probe" android:orientation="vertical" android:layout_width="match_parent" android:layout_height="wrap_content">
+ <TextView android:layout_width="match_parent" android:layout_height="wrap_content"/>
+ <include layout="@layout/child" android:id="@+id/replaced" android:layout_width="match_parent" android:layout_height="wrap_content"/>
+ <include layout="@layout/merged"/>
+</com.apkc.d17.ProbeLayout>

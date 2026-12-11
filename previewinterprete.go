@@ -3427,6 +3427,16 @@ func (m *maquinaDalvik) vista(id uint32) *objetoDalvik {
 		pista: m.pistas[id]}
 	if attrs := m.attributeSetsDeLayout[id]; attrs != nil {
 		v.campos["vista.attributeSet"] = attrs
+		if a, ok := attrs.campos["attributeSet.valores"].(map[uint32]valor); ok {
+			if c, ok := a[idVistaTextColor]; ok {
+				if list, e := m.colorListD16(m.tabla, m.temaSintetico(m.actividad), c, 0); e == nil {
+					v.campos["vista.textColorsD17"] = colorObjectD16(list)
+				}
+			}
+			if e, ok := a[0x0101000e]; ok {
+				v.campos["vista.enabledD17"] = e.datos != 0
+			}
+		}
 	}
 	m.siembraVisibilidad(v)
 	if m.vistas == nil {
@@ -3643,7 +3653,7 @@ func (m *maquinaDalvik) buscaVistaInflada(raiz *objetoDalvik, id uint32, vistos 
 			return v, err
 		}
 	}
-	if raiz.layoutID != 0 {
+	if raiz.layoutID != 0 && raiz.campos["vista.infladaD17"] != true {
 		v, err := m.construyeVistaDeclarada(raiz.layoutID, id, raiz.campos["layoutInflater.context"])
 		if err != nil {
 			return nil, err
@@ -7559,22 +7569,31 @@ func filaPintadaDe(v any, m *maquinaDalvik) filaPintada {
 		return filaPintada{Tipo: "View"}
 	}
 	f := filaPintada{LayoutID: obj.layoutID, RecursoID: drawableDeVista(m, obj)}
-	if len(obj.vistas) > 0 {
-		f.Textos = map[uint32]string{}
-		// el orden de un mapa no es el de la fila: se recorren los ids en orden para que los textos
-		// y el drawable dejen siempre el mismo resultado.
-		ids := make([]uint32, 0, len(obj.vistas))
-		for id := range obj.vistas {
+	// Include the real root (a row may itself be a TextView) and its descendants.
+	f.Textos = map[uint32]string{}
+	seen := map[*objetoDalvik]bool{}
+	var walk func(*objetoDalvik)
+	walk = func(v *objetoDalvik) {
+		if v == nil || seen[v] {
+			return
+		}
+		seen[v] = true
+		if v.id != 0 && v.id != 0xffffffff && (v.textoEscrito || v.texto != "") {
+			f.Textos[v.id] = v.texto
+		}
+		for _, h := range v.hijosCodigo {
+			walk(h)
+		}
+		ids := make([]uint32, 0, len(v.vistas))
+		for id := range v.vistas {
 			ids = append(ids, id)
 		}
 		sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
 		for _, id := range ids {
-			sub := obj.vistas[id]
-			if sub != nil && (sub.textoEscrito || sub.texto != "") {
-				f.Textos[id] = sub.texto
-			}
+			walk(v.vistas[id])
 		}
 	}
+	walk(obj)
 	if f.LayoutID == 0 {
 		f.Tipo = tipoDeVista(obj.clase)
 		f.Texto = obj.texto
@@ -9525,6 +9544,17 @@ func (m *maquinaDalvik) resuelveCampoDEX(f dexField, estatico bool) (dexField, e
 			return dexField{}, false, false
 		}
 		vistos[owner] = true
+		// Public/protected framework fields with known declaring owners.
+		if (owner == "Landroid/database/Observable;" || owner == "Landroid/database/DataSetObservable;") && f.name == "mObservers" && f.typeOf == "Ljava/util/ArrayList;" {
+			d := f
+			d.owner = "Landroid/database/Observable;"
+			return d, false, true
+		}
+		if (owner == windowParamsD17 || owner == "Landroid/view/ViewGroup$LayoutParams;" || owner == "Landroid/view/ViewGroup$MarginLayoutParams;" || owner == "Landroid/widget/LinearLayout$LayoutParams;" || owner == "Landroid/widget/FrameLayout$LayoutParams;" || owner == "Landroid/widget/RelativeLayout$LayoutParams;") && (f.name == "width" || f.name == "height") && f.typeOf == "I" {
+			d := f
+			d.owner = "Landroid/view/ViewGroup$LayoutParams;"
+			return d, false, true
+		}
 		cl := m.prog.clases[owner]
 		if cl == nil {
 			return dexField{}, false, false
@@ -13631,6 +13661,21 @@ func (m *maquinaDalvik) atiendeCompose(ref *dexMethod, receptor any, vals []any)
 		}
 		m.avisaCompose("compose:Scaffold: ranuras ejecutadas; medidas y colocación no modeladas")
 		return nil, true, nil
+	case ref.owner == "Landroidx/compose/runtime/ComposablesKt;" && ref.name == "getCurrentCompositeKeyHashCode" && ref.proto.returnType == "J" && len(ref.proto.params) == 2 && ref.proto.params[0] == "Landroidx/compose/runtime/Composer;" && ref.proto.params[1] == "I" && len(vals) == 2:
+		// The tracked group path identifies model slots, not the full Android Composer internals.
+		// Use a deterministic hash of the actual model path, not an arbitrary null long.
+		if c, ok := vals[0].(*objetoDalvik); ok && c != nil && c.campos[marcadorComposer] == true {
+			var h uint64
+			for _, g := range m.composicionDe().grupos {
+				n, e := strconv.ParseInt(g, 10, 64)
+				if e != nil {
+					continue
+				}
+				h = (h<<3 | h>>61) ^ uint64(n)
+			}
+			m.avisaCompose("compose: CompositeKeyHashCode de la ruta de grupos del modelo (aproximacion)")
+			return int64(h), true, nil
+		}
 	case ref.owner == "Landroidx/compose/runtime/ComposablesKt;" &&
 		ref.name == "getCurrentCompositeKeyHash" && len(vals) == 2:
 		// El modelo asigna identidad de slot por método y grupos Compose; no tiene el hash interno
@@ -14617,6 +14662,9 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 	// las clases a las que se les reconoce texto y etiqueta de view: la View genérica que crea
 	// `findViewById` (que un `check-cast` especializa) y los widgets que heredan de TextView
 	esVista := func() bool {
+		if v, ok := receptor.(*objetoDalvik); ok && v != nil && m.prog != nil && (m.esVistaDelProyecto(v.clase) || m.esVistaDelProyecto(v.claseConcreta)) {
+			return true
+		}
 		return es("Landroid/view/View;", "Landroid/widget/TextView;", "Landroid/widget/Button;",
 			"Landroid/widget/EditText;", "Landroid/widget/CheckBox;", "Landroid/widget/Switch;",
 			"Landroid/widget/RadioButton;", "Landroid/widget/CompoundButton;",
@@ -14632,6 +14680,31 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			"Landroid/widget/CompoundButton;", "Landroid/widget/CheckedTextView;")
 	}
 	obj, _ := receptor.(*objetoDalvik)
+	if obj != nil {
+		if x, ok := obj.campos["xml.parserD17"].(*xmlParserD17); ok {
+			if v, ok, e := x.call(obj, nombre, proto, vals); ok || e != nil {
+				return v, ok, e
+			}
+		}
+		if obj.campos["typedArray.sintetico"] == true {
+			if v, ok, e := m.typedArrayD17(obj, nombre, proto, vals); ok || e != nil {
+				return v, ok, e
+			}
+		}
+	}
+	if obj != nil {
+		if a, ok := obj.campos["animator.floatD17"].(*floatAnimatorD17); ok {
+			if v, ok, e := m.floatAnimatorCallD17(obj, a, nombre, proto, vals); ok || e != nil {
+				return v, ok, e
+			}
+		}
+	}
+	if obj != nil && obj.campos["drawable.resourceD17"] != nil {
+		if v, ok, e := drawableMethodD17(obj, nombre, proto, vals); ok || e != nil {
+			return v, ok, e
+		}
+	}
+
 	if v, ok, err := m.intentaStubXML(candidatos, nombre, proto, vals, receptor); ok || err != nil {
 		return v, ok, err
 	}
@@ -14951,7 +15024,7 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 		_, marcado := obj.campos["esContexto"]
 		return marcado || strings.HasSuffix(obj.clase, "Landroid/app/Application;") ||
 			strings.HasSuffix(obj.clase, "Landroid/content/Context;") ||
-			m.prog != nil && m.esDe(obj, "Landroid/app/Service;")
+			m.prog != nil && (m.esDe(obj, "Landroid/app/Service;") || m.esDe(obj, "Landroid/content/Context;")) || es("Landroid/content/ContextWrapper;", "Landroid/view/ContextThemeWrapper;")
 	}
 	if stubsFrameworkActivos {
 		if es(handlerD16) && nombre == "createAsync" && receptor == nil {
@@ -15303,6 +15376,78 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 	}
 
 	switch nombre {
+	case "getLayout", "getXml", "getAnimation":
+		if esRecursosSinteticos(obj) && len(vals) == 1 && proto == "(I)Landroid/content/res/XmlResourceParser;" {
+			id, e := aInt32(vals[0])
+			if e != nil {
+				return nil, true, e
+			}
+			x, e := m.openXMLD17(uint32(id))
+			return x, true, e
+		}
+	case "asAttributeSet":
+		if es("Landroid/util/Xml;") && proto == "(Lorg/xmlpull/v1/XmlPullParser;)Landroid/util/AttributeSet;" && len(vals) == 1 {
+			if v, ok := vals[0].(*objetoDalvik); ok && v != nil && v.campos["xml.parserD17"] != nil {
+				return v, true, nil
+			}
+			return nil, false, nil
+		}
+	case "registerObserver", "unregisterObserver", "unregisterAll", "notifyChanged", "notifyInvalidated":
+		if obj != nil && (es("Landroid/database/Observable;", "Landroid/database/DataSetObservable;") || m.prog != nil && m.esDe(obj, "Landroid/database/Observable;")) {
+			if list, ok := obj.campos["Landroid/database/Observable;.mObservers"].(*objetoDalvik); ok && list != nil {
+				switch nombre {
+				case "registerObserver", "unregisterObserver":
+					if len(vals) == 1 {
+						if esNuloDalvikRef(vals[0]) {
+							return nil, true, nuevaExcepcion("Ljava/lang/IllegalArgumentException;", "observer is null")
+						}
+						idx := -1
+						for i, v := range list.lista {
+							if v == vals[0] {
+								idx = i
+								break
+							}
+						}
+						if nombre == "registerObserver" {
+							if idx >= 0 {
+								return nil, true, nuevaExcepcion("Ljava/lang/IllegalStateException;", "observer already registered")
+							}
+							list.lista = append(list.lista, vals[0])
+						} else {
+							if idx < 0 {
+								return nil, true, nuevaExcepcion("Ljava/lang/IllegalStateException;", "observer not registered")
+							}
+							list.lista = append(list.lista[:idx], list.lista[idx+1:]...)
+						}
+						return nil, true, nil
+					}
+				case "unregisterAll":
+					if len(vals) == 0 {
+						list.lista = nil
+						return nil, true, nil
+					}
+				case "notifyChanged", "notifyInvalidated":
+					if len(vals) == 0 && es("Landroid/database/DataSetObservable;") {
+						method := "onChanged"
+						if nombre == "notifyInvalidated" {
+							method = "onInvalidated"
+						}
+						items := append([]any(nil), list.lista...)
+						for i := len(items) - 1; i >= 0; i-- {
+							if cb, ok := items[i].(*objetoDalvik); ok && cb != nil {
+								owner := ownerOfD17(cb)
+								if met := m.buscaMetodo(owner, method, "()V"); met != nil && met.item != nil {
+									if _, e := m.ejecutaCuerpo(owner, met, []any{cb}, []string{owner}); e != nil {
+										return nil, true, e
+									}
+								}
+							}
+						}
+						return nil, true, nil
+					}
+				}
+			}
+		}
 	case "getAttributeBooleanValue":
 		if es("Landroid/util/AttributeSet;") && proto == "(IZ)Z" && len(vals) == 2 {
 			indice, err := aInt32(vals[0])
@@ -16215,6 +16360,18 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			}
 			return nil, true, nuevaExcepcion("Ljava/io/FileNotFoundException;", "%s", nombreAsset)
 		}
+	case "getBaseContext":
+		if obj != nil && esContexto() && len(vals) == 0 {
+			return obj.campos["context.baseD17"], true, nil
+		}
+	case "attachBaseContext":
+		if obj != nil && esContexto() && proto == "(Landroid/content/Context;)V" && len(vals) == 1 {
+			if obj.campos["context.baseD17"] != nil {
+				return nil, true, nuevaExcepcion("Ljava/lang/IllegalStateException;", "Base context already set")
+			}
+			obj.campos["context.baseD17"] = vals[0]
+			return nil, true, nil
+		}
 	case "getResources":
 		// Termux pide los Resources del Context antes de leer el tamaño de letra. El objeto es
 		// sintético y no nulo, y está enlazado a la tabla del APK; el aviso deja claro que no hay
@@ -16436,6 +16593,205 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 				"typedArray.attributeSet": attributeSet,
 			}}, true, nil
 		}
+	case "setTextColor", "getTextColors", "getCurrentTextColor", "setBackgroundTintList", "getBackgroundTintList", "setBackgroundColor", "setSelected", "isSelected", "setPressed", "isPressed", "getDrawableState", "refreshDrawableState":
+		if obj != nil && (esVista() || es("Landroid/view/ViewGroup;") || m.prog != nil && m.esVistaDelProyecto(obj.clase)) {
+			if v, ok, e := m.viewStateD17(obj, nombre, proto, vals); ok || e != nil {
+				return v, ok, e
+			}
+		}
+	case "getDrawable":
+		if obj != nil && (esContexto() || esRecursosSinteticos(obj)) && (proto == "(I)Landroid/graphics/drawable/Drawable;" || proto == "(ILandroid/content/res/Resources$Theme;)Landroid/graphics/drawable/Drawable;") && (len(vals) == 1 || len(vals) == 2) {
+			id, e := aInt32(vals[0])
+			if e != nil {
+				return nil, true, e
+			}
+			v, e := m.drawableResourceD17(uint32(id))
+			return v, true, e
+		}
+		if obj != nil && obj.campos["typedArray.sintetico"] == true && proto == "(I)Landroid/graphics/drawable/Drawable;" && len(vals) == 1 {
+			index, e := aInt32(vals[0])
+			if e != nil {
+				return nil, true, e
+			}
+			attrs, _ := obj.campos["typedArray.attrs"].(*arregloDalvik)
+			tema, _ := obj.campos["typedArray.tema"].(*objetoDalvik)
+			if attrs == nil || index < 0 || int(index) >= len(attrs.datos) {
+				return nil, true, nil
+			}
+			id, _ := aInt32(attrs.datos[index])
+			v, _, ok := valorDeTypedArray(obj, uint32(id))
+			if !ok {
+				return nil, true, nil
+			}
+			for i := 0; i < 32 && v.tipo == tipoAtributo; i++ {
+				a, ok := colorAttrD16(tema, v.datos)
+				if !ok {
+					return nil, true, nil
+				}
+				v = a
+			}
+			if v.tipo == tipoReferencia {
+				d, e := m.drawableResourceD17(v.datos)
+				return d, true, e
+			}
+			if v.tipo >= 0x1c && v.tipo <= 0x1f {
+				return colorDrawableD17(int32(v.datos)), true, nil
+			}
+			return nil, true, nil
+		}
+	case "getInteger":
+		if esRecursosSinteticos(obj) && proto == "(I)I" && len(vals) == 1 {
+			id, e := aInt32(vals[0])
+			if e != nil {
+				return nil, true, e
+			}
+			v, _, e := resolveResourceD17(tablaDeRecursosSinteticos(obj), uint32(id), true)
+			if e != nil {
+				return nil, true, e
+			}
+			if v.tipo != tipoEnteroHex && v.tipo != tipoEnteroDec {
+				return nil, true, nuevaExcepcion("Landroid/content/res/Resources$NotFoundException;", "not an integer resource %#x", id)
+			}
+			return int32(v.datos), true, nil
+		}
+	case "ofFloat":
+		if es("Landroid/animation/ObjectAnimator;") && proto == "(Ljava/lang/Object;Ljava/lang/String;[F)Landroid/animation/ObjectAnimator;" && len(vals) == 3 {
+			target, _ := vals[0].(*objetoDalvik)
+			arr, _ := vals[2].(*arregloDalvik)
+			if arr == nil || len(arr.datos) == 0 {
+				return nil, true, nuevaExcepcion("Ljava/lang/IllegalArgumentException;", "empty float values")
+			}
+			a := &floatAnimatorD17{target: target, property: textoDe(vals[1]), duration: 300}
+			for _, x := range arr.datos {
+				n, e := aFloat32(x)
+				if e != nil {
+					return nil, true, e
+				}
+				a.values = append(a.values, n)
+			}
+			return &objetoDalvik{clase: "Landroid/animation/ObjectAnimator;", campos: map[string]any{"animator.floatD17": a}}, true, nil
+		}
+	case "addState":
+		if obj != nil && es("Landroid/animation/StateListAnimator;") && proto == "([ILandroid/animation/Animator;)V" && len(vals) == 2 {
+			arr, _ := vals[0].(*arregloDalvik)
+			anim, _ := vals[1].(*objetoDalvik)
+			if arr == nil || anim == nil {
+				return nil, true, nuevaExcepcion("Ljava/lang/NullPointerException;", "state animator")
+			}
+			a, ok := anim.campos["animator.floatD17"].(*floatAnimatorD17)
+			if !ok {
+				return nil, false, nil
+			}
+			var states []int32
+			for _, v := range arr.datos {
+				n, e := aInt32(v)
+				if e != nil {
+					return nil, true, e
+				}
+				states = append(states, n)
+			}
+			items, _ := obj.campos["animator.statesD17"].([]stateAnimatorD17)
+			obj.campos["animator.statesD17"] = append(items, stateAnimatorD17{states: states, a: a})
+			return nil, true, nil
+		}
+	case "setStateListAnimator", "getStateListAnimator", "jumpDrawablesToCurrentState", "setElevation", "getElevation":
+		if obj != nil && esVista() {
+			switch nombre {
+			case "setStateListAnimator":
+				if len(vals) == 1 && proto == "(Landroid/animation/StateListAnimator;)V" {
+					obj.campos["vista.animatorD17"] = vals[0]
+					delete(obj.campos, "vista.animatorSelectedD17")
+					m.updateStateAnimatorD17(obj)
+					return nil, true, nil
+				}
+			case "getStateListAnimator":
+				if len(vals) == 0 {
+					return obj.campos["vista.animatorD17"], true, nil
+				}
+			case "jumpDrawablesToCurrentState":
+				if len(vals) == 0 {
+					if a, ok := obj.campos["vista.activeAnimatorD17"].(*floatAnimatorD17); ok {
+						a.finish(m, true)
+					}
+					return nil, true, nil
+				}
+			case "setElevation":
+				if len(vals) == 1 && proto == "(F)V" {
+					v, e := aFloat32(vals[0])
+					if e != nil {
+						return nil, true, e
+					}
+					obj.campos["vista.elevationD17"] = v
+					return nil, true, nil
+				}
+			case "getElevation":
+				if len(vals) == 0 && proto == "()F" {
+					return elevationD17(obj, m.ahora()), true, nil
+				}
+			}
+		}
+	case "getResourceId", "getDimensionPixelSize", "getDimensionPixelOffset":
+		if obj != nil && obj.campos["typedArray.sintetico"] == true && len(vals) == 2 && proto == "(II)I" {
+			index, e := aInt32(vals[0])
+			if e != nil {
+				return nil, true, e
+			}
+			fallback, e := aInt32(vals[1])
+			if e != nil {
+				return nil, true, e
+			}
+			attrs, _ := obj.campos["typedArray.attrs"].(*arregloDalvik)
+			tema, _ := obj.campos["typedArray.tema"].(*objetoDalvik)
+			if attrs == nil || index < 0 || int(index) >= len(attrs.datos) {
+				return fallback, true, nil
+			}
+			id, _ := aInt32(attrs.datos[index])
+			v, _, ok := valorDeTypedArray(obj, uint32(id))
+			if !ok {
+				return fallback, true, nil
+			}
+			for i := 0; i < 32 && v.tipo == tipoAtributo; i++ {
+				a, ok := colorAttrD16(tema, v.datos)
+				if !ok {
+					return fallback, true, nil
+				}
+				v = a
+			}
+			if nombre == "getResourceId" {
+				if v.tipo == tipoReferencia {
+					return int32(v.datos), true, nil
+				}
+				return fallback, true, nil
+			}
+			t := tablaDeTemaSintetico(tema)
+			if t != nil {
+				_, d, typ, r := resuelveValorDeTema(t, v, true, 0)
+				if r {
+					v = valor{tipo: byte(typ), datos: d}
+				}
+			}
+			if v.tipo == tipoDimension {
+				if dp, ok := dpDeComplejo(v.datos); ok {
+					px := float64(dp) * dpiPantalla / 160
+					if nombre == "getDimensionPixelSize" {
+						n := int32(px + 0.5)
+						if px < 0 {
+							n = int32(px - 0.5)
+						}
+						if n == 0 && px != 0 {
+							if px < 0 {
+								n = -1
+							} else {
+								n = 1
+							}
+						}
+						return n, true, nil
+					}
+					return int32(px), true, nil
+				}
+			}
+			return fallback, true, nil
+		}
 	case "getWindow":
 		// AppCompat observa la ventana de la actividad en `ensureWindow`; sin objeto llegaba a
 		// `attachToWindow` con cero y lanzaba «We have not been given a Window». Se entrega una
@@ -16455,6 +16811,12 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			v := &objetoDalvik{clase: "Landroid/view/Window;", campos: map[string]any{}}
 			obj.campos["ventana.window"] = v
 			return v, true, nil
+		}
+	case "getAttributes", "setAttributes", "addFlags", "clearFlags", "setLayout", "setSoftInputMode", "setDimAmount", "setType", "setFormat":
+		if obj != nil && es("Landroid/view/Window;") {
+			if v, ok, err := m.windowD17(obj, nombre, proto, vals); ok || err != nil {
+				return v, ok, err
+			}
 		}
 	case "getInsetsController":
 		if len(vals) == 0 && proto == "()Landroid/view/WindowInsetsController;" && obj != nil && es("Landroid/view/Window;") {
@@ -16550,15 +16912,7 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 		// tanto el Resources del sistema como el sintético del Context.
 		if len(vals) == 0 && obj != nil &&
 			(es("Landroid/content/res/Resources;") || esRecursosSinteticos(obj)) {
-			return &objetoDalvik{clase: "Landroid/util/DisplayMetrics;", campos: map[string]any{
-				"Landroid/util/DisplayMetrics;.widthPixels":   int32(360),
-				"Landroid/util/DisplayMetrics;.heightPixels":  int32(640),
-				"Landroid/util/DisplayMetrics;.density":       float32(1),
-				"Landroid/util/DisplayMetrics;.scaledDensity": float32(1),
-				"Landroid/util/DisplayMetrics;.densityDpi":    int32(160),
-				"Landroid/util/DisplayMetrics;.xdpi":          float32(160),
-				"Landroid/util/DisplayMetrics;.ydpi":          float32(160),
-			}}, true, nil
+			return &objetoDalvik{clase: "Landroid/util/DisplayMetrics;", campos: displayMetricsD17()}, true, nil
 		}
 	case "applyDimension":
 		// TypedValue convierte unidades con las métricas que entrega Resources. El perfil del preview
@@ -16754,7 +17108,36 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			}
 			return nil, true, nil
 		}
+	case "getWindowManager":
+		if obj != nil && len(vals) == 0 && esContexto() {
+			return windowManagerD17(obj), true, nil
+		}
+	case "getDefaultDisplay":
+		if obj != nil && es("Landroid/view/WindowManager;") && len(vals) == 0 {
+			if d, ok := obj.campos["wm.display"].(*objetoDalvik); ok {
+				return d, true, nil
+			}
+			d := &objetoDalvik{clase: "Landroid/view/Display;", campos: map[string]any{}}
+			obj.campos["wm.display"] = d
+			return d, true, nil
+		}
+	case "getMetrics", "getRealMetrics":
+		if obj != nil && es("Landroid/view/Display;") && len(vals) == 1 {
+			if d, ok := vals[0].(*objetoDalvik); ok && d != nil {
+				for k, v := range displayMetricsD17() {
+					d.campos[k] = v
+				}
+				return nil, true, nil
+			}
+			return nil, true, nuevaExcepcion("Ljava/lang/NullPointerException;", "metrics")
+		}
 	case "getSystemService":
+		if len(vals) == 1 && obj != nil && esContexto() && textoDe(vals[0]) == "window" {
+			return windowManagerD17(obj), true, nil
+		}
+		if len(vals) == 1 && obj != nil && esContexto() && textoDe(vals[0]) == "layout_inflater" {
+			return inflaterD17(obj), true, nil
+		}
 		// StorageManager refleja el volumen virtual, no descubre dispositivos del host.
 		if len(vals) == 1 && esContexto() && stubsFrameworkActivos &&
 			((proto == "(Ljava/lang/String;)Ljava/lang/Object;" && textoDe(vals[0]) == "storage") ||
@@ -17118,6 +17501,16 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			}
 			return paqueteSembrado(appInstaladaSembrada{paquete: "", etiqueta: ""}), true, nil
 		}
+	case "setBackground", "setBackgroundDrawable":
+		if len(vals) == 1 && obj != nil && (esVista() || es("Landroid/view/ViewGroup;")) && proto == "(Landroid/graphics/drawable/Drawable;)V" {
+			obj.campos["vista.backgroundD17"] = vals[0]
+			if d, _ := vals[0].(*objetoDalvik); d != nil {
+				if c, ok := d.campos["drawable.colorD17"].(int32); ok {
+					obj.campos["vista.backgroundColorD17"] = colorObjectD16(colorListD16{{color: c}})
+				}
+			}
+			return nil, true, nil
+		}
 	case "setImageDrawable":
 		// Un Drawable opaco aún no se puede rasterizar, pero la llamada sí sustituye el contenido
 		// anterior del ImageView. Se acepta sin fingir que la imagen quedó pintada.
@@ -17129,6 +17522,14 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			m.imagenActualizada[obj] = true
 			delete(m.recursos, obj)
 			delete(m.bitmaps, obj)
+			if d, _ := vals[0].(*objetoDalvik); d != nil {
+				if id, ok := d.campos["drawable.resourceD17"].(uint32); ok && id != 0 {
+					if m.recursos == nil {
+						m.recursos = map[*objetoDalvik]uint32{}
+					}
+					m.recursos[obj] = id
+				}
+			}
 			return nil, true, nil
 		}
 	case "queryBroadcastReceivers":
@@ -17221,6 +17622,25 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			return obj, true, nil
 		}
 	case "<init>":
+		if obj != nil && es("Landroid/view/ViewGroup$LayoutParams;", "Landroid/view/ViewGroup$MarginLayoutParams;", "Landroid/widget/LinearLayout$LayoutParams;", "Landroid/widget/FrameLayout$LayoutParams;", "Landroid/widget/RelativeLayout$LayoutParams;") && proto == "(Landroid/content/Context;Landroid/util/AttributeSet;)V" && len(vals) == 2 {
+			attrs, _ := vals[1].(*objetoDalvik)
+			fillLayoutParamsD17(obj, attrs)
+			return nil, true, nil
+		}
+		if obj != nil && es("Landroid/database/Observable;", "Landroid/database/DataSetObservable;") && proto == "()V" {
+			obj.campos["Landroid/database/Observable;.mObservers"] = &objetoDalvik{clase: "Ljava/util/ArrayList;", campos: map[string]any{}, lista: []any{}}
+			return nil, true, nil
+		}
+		if obj != nil && es("Landroid/content/ContextWrapper;", "Landroid/view/ContextThemeWrapper;") && len(vals) > 0 && strings.HasPrefix(proto, "(Landroid/content/Context;") {
+			obj.campos["context.baseD17"] = vals[0]
+			obj.campos["esContexto"] = true
+			return nil, true, nil
+		}
+		if obj != nil && es("Landroid/view/WindowManager$LayoutParams;") && proto == "()V" {
+			initWindowParamsD17(obj)
+			return nil, true, nil
+		}
+
 		if obj != nil && es("Ljava/util/AbstractMap$SimpleEntry;", "Ljava/util/AbstractMap$SimpleImmutableEntry;") &&
 			proto == "(Ljava/lang/Object;Ljava/lang/Object;)V" && len(vals) == 2 {
 			if obj.campos == nil {
@@ -17644,6 +18064,12 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 		return nil, true, nil
 	case "setUsage", "setContentType", "setFlags", "setLegacyStreamType",
 		"setAudioAttributes", "setMaxStreams":
+
+		if obj != nil && es("Landroid/view/Window;") {
+			if v, ok, e := m.windowD17(obj, nombre, proto, vals); ok || e != nil {
+				return v, ok, e
+			}
+		}
 		// Los setters del builder de AudioAttributes son inertes: devuelven el MISMO builder para
 		// que la cadena encadenada del dex siga viva, sin aplicar ningún atributo ni invertir en
 		// reproducir sonido. El receptor tiene que ser el builder; si es el cero, `invoca` ya cortó
@@ -17813,6 +18239,16 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 				"Ljava/lang/Long;.value": valor,
 			}}, true, nil
 		}
+		if nombre == "getBoolean" && len(vals) == 1 && proto == "(I)Z" && esRecursosSinteticos(obj) {
+			v, ok := valorDeRecursosSinteticos(obj, vals[0])
+			if ok {
+				_, d, t, r := resuelveValorDeTema(tablaDeRecursosSinteticos(obj), v, true, 0)
+				if r && byte(t) == tipoBooleano {
+					return boolAInt(d != 0), true, nil
+				}
+			}
+			return nil, true, nuevaExcepcion("Landroid/content/res/Resources$NotFoundException;", "boolean resource %v", vals[0])
+		}
 		if nombre == "getBoolean" && len(vals) == 2 && obj != nil && obj.campos["typedArray.sintetico"] == true {
 			porDefecto := boolAInt(boolDe(vals[1]))
 			indice, err := aInt32(vals[0])
@@ -17937,6 +18373,9 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 					delete(obj.campos, "actividad.contenido")
 				}
 				m.layoutID = uint32(id)
+				if obj == m.actividad && m.apk != nil && m.tabla != nil {
+					preparaVistasDelLayout(m, m.apk, m.tabla, "", claseCorta(obj.clase))
+				}
 				return nil, true, nil
 			}
 			if o, ok := vals[0].(*objetoDalvik); ok && o != nil && o.id != 0 {
@@ -17955,6 +18394,9 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 					if v, err := m.buscaVistaInflada(raiz, uint32(id), map[*objetoDalvik]bool{}); err != nil || v != nil {
 						return v, true, err
 					}
+					if raiz.campos["vista.infladaD17"] == true {
+						return nil, true, nil
+					}
 					// Todavía no se materializan todos los widgets del framework.
 				}
 			}
@@ -17962,6 +18404,12 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			// mismo layout no comparten sus vistas, como no las comparten en el aparato
 			if obj != nil && es("Landroid/app/Dialog;") && obj.vistas != nil {
 				return obj.vistas[uint32(id)], true, nil
+			}
+			if obj != nil && obj.campos["vista.infladaD17"] == true {
+				if id == -1 {
+					return nil, true, nil
+				}
+				return buscaVistaPorId(obj, uint32(id), map[*objetoDalvik]bool{}), true, nil
 			}
 			if obj != nil && obj.layoutID != 0 && obj.vistas != nil {
 				if v := buscaVistaPorId(obj, uint32(id), map[*objetoDalvik]bool{}); v != nil {
@@ -18170,6 +18618,12 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			return nil, true, nil
 		}
 	case "setOrientation", "setGravity", "setForegroundGravity":
+
+		if obj != nil && es("Landroid/view/Window;") {
+			if v, ok, e := m.windowD17(obj, nombre, proto, vals); ok || e != nil {
+				return v, ok, e
+			}
+		}
 		// propiedades de los contenedores que no alteran el modelo: se guardan en la vista.
 		if len(vals) == 1 && obj != nil && (esVista() || es("Landroid/view/View;")) {
 			obj.campos["vista."+nombre] = vals[0]
@@ -18294,15 +18748,35 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			return v, true, nil
 		}
 	case "getLayoutInflater":
-		if len(vals) == 0 && obj != nil && obj == m.actividad {
-			return &objetoDalvik{clase: "Landroid/view/LayoutInflater;", campos: map[string]any{"layoutInflater.context": obj}}, true, nil
+		if len(vals) == 0 && obj != nil && esContexto() {
+			return inflaterD17(obj), true, nil
 		}
-	case "getFactory":
+	case "cloneInContext":
+		if obj != nil && es("Landroid/view/LayoutInflater;") && len(vals) == 1 {
+			v := &objetoDalvik{clase: obj.clase, campos: map[string]any{}}
+			for k, x := range obj.campos {
+				v.campos[k] = x
+			}
+			v.campos["layoutInflater.context"] = vals[0]
+			return v, true, nil
+		}
+	case "getFactory", "getFactory2":
 		if len(vals) == 0 && obj != nil && es("Landroid/view/LayoutInflater;") {
 			if factory2 := obj.campos["layoutInflater.mFactory2"]; factory2 != nil {
 				return factory2, true, nil
 			}
+			if nombre == "getFactory2" {
+				return nil, true, nil
+			}
 			return obj.campos["layoutInflater.factory"], true, nil
+		}
+	case "setFactory":
+		if obj != nil && es("Landroid/view/LayoutInflater;") && proto == "(Landroid/view/LayoutInflater$Factory;)V" && len(vals) == 1 {
+			if obj.campos["layoutInflater.factory"] != nil || obj.campos["layoutInflater.mFactory2"] != nil {
+				return nil, true, nuevaExcepcion("Ljava/lang/IllegalStateException;", "Factory already set")
+			}
+			obj.campos["layoutInflater.factory"] = vals[0]
+			return nil, true, nil
 		}
 	case "setFactory2":
 		if len(vals) == 1 && obj != nil && es("Landroid/view/LayoutInflater;") &&
@@ -18325,7 +18799,22 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			if obj != nil && obj.campos["layoutInflater.context"] != nil {
 				contexto = obj.campos["layoutInflater.context"]
 			}
-			v := &objetoDalvik{clase: "Landroid/view/View;", campos: map[string]any{"layoutInflater.context": contexto},
+			var v *objetoDalvik
+			var padre *objetoDalvik
+			if len(vals) >= 2 {
+				padre, _ = vals[1].(*objetoDalvik)
+			}
+			adjunta := padre != nil && (len(vals) == 2 || len(vals) == 3 && boolDe(vals[2]))
+			if m.apk != nil && m.prog != nil && (m.tabla != nil || m.tablaInflado != nil) {
+				v, err = m.inflateD17(uint32(id), contexto, padre, adjunta, obj)
+				if err != nil {
+					return nil, true, err
+				}
+				if v != nil {
+					return v, true, nil
+				}
+			}
+			v = &objetoDalvik{clase: "Landroid/view/View;", campos: map[string]any{"layoutInflater.context": contexto},
 				layoutID: uint32(id), vistas: map[uint32]*objetoDalvik{}}
 			if len(vals) >= 2 {
 				padre, _ := vals[1].(*objetoDalvik)
@@ -18354,12 +18843,18 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 		}
 	case "from":
 		if len(vals) == 1 && es("Landroid/view/LayoutInflater;") {
-			return &objetoDalvik{clase: "Landroid/view/LayoutInflater;", campos: map[string]any{"layoutInflater.context": vals[0]}}, true, nil
+			if ctx, ok := vals[0].(*objetoDalvik); ok && ctx != nil {
+				return inflaterD17(ctx), true, nil
+			}
+			return nil, true, nuevaExcepcion("Ljava/lang/NullPointerException;", "context")
 		}
 	case "getContext":
 		// el contexto de una view es la actividad que la infló: es lo que el adaptador necesita
 		// para construir sus filas
 		if len(vals) == 0 && obj != nil && m.actividad != nil {
+			if ctx := obj.campos["layoutInflater.context"]; !esNuloDalvikRef(ctx) {
+				return ctx, true, nil
+			}
 			return m.actividad, true, nil
 		}
 	case "invalidate":
@@ -18369,6 +18864,10 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 		// Se silencia el aviso y no se deja huella (ni captura ni contador), porque publicar un
 		// efecto que el modelo no puede dibujar sería inventar lo que la app no ha medido.
 		if len(vals) == 0 && esVista() {
+			return nil, true, nil
+		}
+	case "onFinishInflate":
+		if len(vals) == 0 && obj != nil && esVista() {
 			return nil, true, nil
 		}
 	case "onDraw":
@@ -18427,6 +18926,11 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			return boolAInt(m.wallpaperVisible), true, nil
 		}
 	case "setEnabled":
+		if len(vals) == 1 && obj != nil && proto == "(Z)V" && (esVista() || es("Landroid/view/ViewGroup;")) {
+			obj.campos["vista.enabledD17"] = boolDe(vals[0])
+			m.updateStateAnimatorD17(obj)
+			return nil, true, nil
+		}
 		if len(vals) == 1 && obj != nil && es("Landroid/view/MenuItem;") {
 			obj.itemHabilitado = boolDe(vals[0])
 			return obj, true, nil
@@ -18586,6 +19090,9 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 				campos: map[string]any{}, bluetoothActivo: conectado}, true, nil
 		}
 	case "isEnabled":
+		if len(vals) == 0 && obj != nil && proto == "()Z" && (esVista() || es("Landroid/view/ViewGroup;")) {
+			return boolAInt(enabledD17(obj)), true, nil
+		}
 		if len(vals) == 0 && obj != nil && es("Landroid/view/MenuItem;") {
 			return boolAInt(obj.itemHabilitado), true, nil
 		}
@@ -18851,6 +19358,29 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			return cadenaObjeto(clave), true, nil
 		}
 	case "getValue":
+		if esRecursosSinteticos(obj) && proto == "(ILandroid/util/TypedValue;Z)V" && len(vals) == 3 {
+			id, e := aInt32(vals[0])
+			if e != nil {
+				return nil, true, e
+			}
+			dest, _ := vals[1].(*objetoDalvik)
+			if dest == nil {
+				return nil, true, nuevaExcepcion("Ljava/lang/NullPointerException;", "TypedValue")
+			}
+			t := tablaDeRecursosSinteticos(obj)
+			v, actual, err := resolveResourceD17(t, uint32(id), boolDe(vals[2]))
+			if err != nil {
+				return nil, true, err
+			}
+			escribeTypedValueDeTema(dest, actual, v.datos, uint32(v.tipo))
+			dest.campos["Landroid/util/TypedValue;.assetCookie"] = int32(1)
+			dest.campos["Landroid/util/TypedValue;.string"] = nil
+			if v.tipo == tipoCadena && t != nil && int(v.datos) < len(t.global.cadenas) {
+				dest.campos["Landroid/util/TypedValue;.string"] = cadenaObjeto(t.global.cadenas[v.datos])
+			}
+			return nil, true, nil
+		}
+
 		if len(vals) == 0 && obj != nil && es("Ljava/util/Map$Entry;", "Ljava/util/AbstractMap$SimpleEntry;", "Ljava/util/AbstractMap$SimpleImmutableEntry;") {
 			return obj.campos["entrada.valor"], true, nil
 		}
@@ -19235,7 +19765,18 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 				return nil, true, nil
 			}
 		}
+	case "getScaledTouchSlop", "getScaledPagingTouchSlop", "getScaledEdgeSlop", "getScaledMinimumFlingVelocity", "getScaledMaximumFlingVelocity", "getScaledDoubleTapSlop", "getScaledWindowTouchSlop":
+		if obj != nil && es("Landroid/view/ViewConfiguration;") && len(vals) == 0 {
+			return map[string]int32{"getScaledTouchSlop": 8, "getScaledPagingTouchSlop": 16, "getScaledEdgeSlop": 12, "getScaledMinimumFlingVelocity": 50, "getScaledMaximumFlingVelocity": 8000, "getScaledDoubleTapSlop": 100, "getScaledWindowTouchSlop": 16}[nombre], true, nil
+		}
 	case "get":
+		if es("Landroid/view/ViewConfiguration;") && proto == "(Landroid/content/Context;)Landroid/view/ViewConfiguration;" && len(vals) == 1 {
+			ctx, ok := vals[0].(*objetoDalvik)
+			if !ok || ctx == nil {
+				return nil, true, nuevaExcepcion("Ljava/lang/NullPointerException;", "context")
+			}
+			return &objetoDalvik{clase: "Landroid/view/ViewConfiguration;", campos: map[string]any{}}, true, nil
+		}
 		// Java NIO Paths.get(first, more...) es usado por el parser Watch para formar rutas de
 		// recursos (`res/watchface.xml`). Se conserva la ruta lógica Android; no se consulta el FS
 		// del host ni el del navegador.
@@ -19996,7 +20537,7 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 		if len(vals) == 1 && es("Ljava/lang/Class;") {
 			nombreClase := textoDe(vals[0])
 			descriptor := descriptorDeNombreBinario(nombreClase)
-			if descriptor != "" && m.tipoEnDex(descriptor) {
+			if descriptor != "" && m.claseCargableD17(descriptor) {
 				return m.clasePrimitiva(descriptor), true, nil
 			}
 			m.avisa("forName(%s): el nombre no está en la tabla de tipos del dex; se lanza ClassNotFoundException",
@@ -20013,7 +20554,7 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 				(len(vals) == 2 && proto == "(Ljava/lang/String;Z)Ljava/lang/Class;")) {
 			nombreClase := textoDe(vals[0])
 			descriptor := descriptorDeNombreBinario(nombreClase)
-			if descriptor != "" && m.tipoEnDex(descriptor) {
+			if descriptor != "" && m.claseCargableD17(descriptor) {
 				return m.clasePrimitiva(descriptor), true, nil
 			}
 			m.avisa("ClassLoader.loadClass(%s): el nombre no está en la tabla de tipos del dex; se lanza ClassNotFoundException",
@@ -20302,6 +20843,10 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			descriptor := claseDeLiteral(obj)
 			nombreMetodo := textoDe(vals[0])
 			parametros, ok := vals[1].(*arregloDalvik)
+			if esNuloDalvikRef(vals[1]) {
+				parametros = &arregloDalvik{tipo: "[Ljava/lang/Class;"}
+				ok = true
+			}
 			if descriptor != "" && ok && parametros != nil {
 				tipos := make([]string, len(parametros.datos))
 				validos := true
@@ -21875,6 +22420,9 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			}}, true, nil
 		}
 	case "getAbsolutePath", "getParent":
+		if obj != nil && len(vals) == 0 && proto == "()Landroid/view/ViewParent;" && (esVista() || es("Landroid/view/ViewGroup;") || m.prog != nil && m.esVistaDelProyecto(obj.clase)) {
+			return obj.campos[clavePadreVista], true, nil
+		}
 		if len(vals) == 0 && obj != nil && es("Ljava/io/File;") {
 			ruta := strings.TrimSuffix(m.rutaDeFichero(obj), "/")
 			if nombre == "getAbsolutePath" {
@@ -23282,4 +23830,1232 @@ func intentExtrasDalvik(obj *objetoDalvik, nombre, proto string, vals []any) (an
 		}
 	}
 	return nil, false, nil
+}
+
+// D17: Window owns its mutable attributes. setAttributes copies into the same
+// LayoutParams object, as Window does; direct field writes are visible to the next call.
+const windowParamsD17 = "Landroid/view/WindowManager$LayoutParams;"
+
+func initWindowParamsD17(p *objetoDalvik) {
+	if p.campos == nil {
+		p.campos = map[string]any{}
+	}
+	for k, v := range map[string]any{"width": int32(-1), "height": int32(-1), "type": int32(2), "format": int32(-1), "flags": int32(0), "gravity": int32(0), "layoutInDisplayCutoutMode": int32(0), "softInputMode": int32(0), "alpha": float32(1), "dimAmount": float32(1), "screenBrightness": float32(-1), "buttonBrightness": float32(-1)} {
+		p.campos[windowParamsD17+"."+k] = v
+	}
+	for _, k := range []string{"width", "height"} {
+		p.campos["Landroid/view/ViewGroup$LayoutParams;."+k] = int32(-1)
+		p.campos["android/view/ViewGroup$LayoutParams."+k] = int32(-1)
+	}
+}
+func windowAttributesD17(w *objetoDalvik) *objetoDalvik {
+	if w.campos == nil {
+		w.campos = map[string]any{}
+	}
+	p, _ := w.campos["ventana.attributes"].(*objetoDalvik)
+	if p == nil {
+		p = &objetoDalvik{clase: windowParamsD17}
+		initWindowParamsD17(p)
+		w.campos["ventana.attributes"] = p
+	}
+	return p
+}
+func (m *maquinaDalvik) windowD17(w *objetoDalvik, name, proto string, vals []any) (any, bool, error) {
+	p := windowAttributesD17(w)
+	set := func(k string, v any) {
+		p.campos[windowParamsD17+"."+k] = v
+		if k == "width" || k == "height" {
+			p.campos["Landroid/view/ViewGroup$LayoutParams;."+k] = v
+			p.campos["android/view/ViewGroup$LayoutParams."+k] = v
+		}
+	}
+	switch name {
+	case "getAttributes":
+		if proto == "()"+windowParamsD17 && len(vals) == 0 {
+			return p, true, nil
+		}
+	case "setAttributes":
+		if proto == "("+windowParamsD17+")V" && len(vals) == 1 {
+			a, _ := vals[0].(*objetoDalvik)
+			if a == nil {
+				return nil, true, nuevaExcepcion("Ljava/lang/NullPointerException;", "Window.setAttributes")
+			}
+			if a != p {
+				for k, v := range a.campos {
+					p.campos[k] = v
+				}
+			}
+			return nil, true, m.notifyWindowAttrsD17(w, p)
+		}
+	case "setFlags", "addFlags", "clearFlags":
+		if (name == "setFlags" && proto == "(II)V" && len(vals) == 2) || (name != "setFlags" && proto == "(I)V" && len(vals) == 1) {
+			v, e := aInt32(vals[0])
+			if e != nil {
+				return nil, true, e
+			}
+			mask := v
+			if name == "setFlags" {
+				mask, e = aInt32(vals[1])
+				if e != nil {
+					return nil, true, e
+				}
+			}
+			if name == "clearFlags" {
+				v = 0
+			}
+			old, _ := aInt32(p.campos[windowParamsD17+".flags"])
+			set("flags", (old&^mask)|(v&mask))
+			return nil, true, m.notifyWindowAttrsD17(w, p)
+		}
+	case "setLayout":
+		if proto == "(II)V" && len(vals) == 2 {
+			set("width", vals[0])
+			set("height", vals[1])
+			return nil, true, m.notifyWindowAttrsD17(w, p)
+		}
+	case "setDimAmount":
+		if proto == "(F)V" && len(vals) == 1 {
+			set("dimAmount", vals[0])
+			return nil, true, m.notifyWindowAttrsD17(w, p)
+		}
+	case "setSoftInputMode", "setGravity", "setType", "setFormat":
+		if proto == "(I)V" && len(vals) == 1 {
+			k := map[string]string{"setSoftInputMode": "softInputMode", "setGravity": "gravity", "setType": "type", "setFormat": "format"}[name]
+			set(k, vals[0])
+			return nil, true, m.notifyWindowAttrsD17(w, p)
+		}
+	}
+	return nil, false, nil
+}
+func (m *maquinaDalvik) notifyWindowAttrsD17(w, p *objetoDalvik) error {
+	cb, _ := w.campos["ventana.callback"].(*objetoDalvik)
+	if cb == nil {
+		return nil
+	}
+	sig := "(" + windowParamsD17 + ")V"
+	if met := m.buscaMetodo(cb.clase, "onWindowAttributesChanged", sig); met != nil && met.item != nil {
+		_, e := m.ejecutaCuerpo(cb.clase, met, []any{cb, p}, []string{cb.clase, windowParamsD17})
+		return e
+	}
+	return nil
+}
+
+// D17: each inflated XML element is represented by a distinct object. The root
+// and custom children execute their declared constructors instead of being cast
+// from a placeholder View. The old path remains for synthetic test models without APKs.
+func inflaterD17(ctx *objetoDalvik) *objetoDalvik {
+	if ctx.campos == nil {
+		ctx.campos = map[string]any{}
+	}
+	if x, ok := ctx.campos["context.inflaterD17"].(*objetoDalvik); ok && x != nil {
+		return x
+	}
+	x := &objetoDalvik{clase: "Landroid/view/LayoutInflater;", campos: map[string]any{"layoutInflater.context": ctx}}
+	ctx.campos["context.inflaterD17"] = x
+	return x
+}
+
+func (m *maquinaDalvik) inflateD17(layout uint32, ctx any, parent *objetoDalvik, attach bool, inflater *objetoDalvik) (*objetoDalvik, error) {
+	t := m.tabla
+	if m.tablaInflado != nil {
+		t = m.tablaInflado
+	}
+	if t == nil {
+		return nil, nil
+	}
+	active := map[uint32]bool{}
+	budget := 4096
+	var open func(uint32, *objetoDalvik, bool) (*objetoDalvik, error)
+	var build func(*elementoLeido, *contextoVista, *objetoDalvik, bool) (*objetoDalvik, error)
+	add := func(p, v *objetoDalvik) {
+		v.campos[clavePadreVista] = p
+		p.hijosCodigo = append(p.hijosCodigo, v)
+		if p.vistas == nil {
+			p.vistas = map[uint32]*objetoDalvik{}
+		}
+		if v.id != 0 && v.id != 0xffffffff {
+			p.vistas[v.id] = v
+		}
+	}
+	open = func(id uint32, p *objetoDalvik, att bool) (*objetoDalvik, error) {
+		if active[id] || len(active) >= 32 {
+			return nil, nuevaExcepcion("Landroid/view/InflateException;", "recursive layout %#x", id)
+		}
+		active[id] = true
+		defer delete(active, id)
+		route, e := rutaDeLayoutPorId(t, id)
+		if e != nil || route == "" {
+			return nil, nuevaExcepcion("Landroid/content/res/Resources$NotFoundException;", "layout %#x", id)
+		}
+		data, e := entradaDeZip(m.apk, route)
+		if e != nil {
+			return nil, e
+		}
+		ax, e := leeAXML(data)
+		if e != nil {
+			return nil, e
+		}
+		c := &contextoVista{axml: ax, tabla: t}
+		root, e := c.arbol()
+		if e != nil {
+			return nil, e
+		}
+		if root.nombre == "merge" {
+			if p == nil || !att {
+				return nil, nuevaExcepcion("Landroid/view/InflateException;", "merge requires a root and attachToRoot")
+			}
+			for _, h := range root.hijos {
+				if _, e := build(h, c, p, true); e != nil {
+					return nil, e
+				}
+			}
+			return p, nil
+		}
+		v, e := build(root, c, p, att)
+		if e != nil {
+			return nil, e
+		}
+		v.layoutID = id
+		return v, nil
+	}
+	build = func(e *elementoLeido, c *contextoVista, p *objetoDalvik, att bool) (*objetoDalvik, error) {
+		budget--
+		if budget < 0 {
+			return nil, nuevaExcepcion("Landroid/view/InflateException;", "layout budget exceeded")
+		}
+		if e.nombre == "include" {
+			a, ok := e.atributo("", "layout")
+			if !ok || a.tipo != tipoReferencia {
+				return nil, nuevaExcepcion("Landroid/view/InflateException;", "include without layout")
+			}
+			v, err := open(a.datos, p, true)
+			if err != nil {
+				return nil, err
+			}
+			if v == p {
+				return v, nil
+			} // merge inserted its children directly
+			if id, ok := e.atributo(uriDeRecursos, "id"); ok {
+				if p != nil && p.vistas[v.id] == v {
+					delete(p.vistas, v.id)
+				}
+				v.id = id.datos
+				if p != nil && p.vistas != nil {
+					p.vistas[v.id] = v
+				}
+			}
+			if vis, ok := e.atributo(uriDeRecursos, "visibility"); ok {
+				v.campos["vista.visibilidad"] = int32(vis.datos)
+			}
+			return v, nil
+		}
+		name := e.nombre
+		if name == "view" {
+			if a, ok := e.atributo("", "class"); ok {
+				name = c.texto(a)
+			}
+		}
+		desc := descriptorClaseManifest(name)
+		if !strings.Contains(name, ".") {
+			prefix := "android.widget."
+			switch name {
+			case "View", "ViewGroup", "ViewStub", "SurfaceView", "TextureView":
+				prefix = "android.view."
+			case "WebView":
+				prefix = "android.webkit."
+			}
+			desc = descriptorClaseManifest(prefix + name)
+		}
+		id := uint32(0xffffffff)
+		if a, ok := e.atributo(uriDeRecursos, "id"); ok {
+			id = a.datos
+		}
+		attributes := map[uint32]valor{}
+		for _, a := range e.attrs {
+			if a.id != 0 {
+				attributes[a.id] = a.valor
+			}
+		}
+		attrs := &objetoDalvik{clase: "Landroid/util/AttributeSet;", id: id, campos: map[string]any{"attributeSet.valores": attributes, "attributeSet.atributos": append([]atributoLeido(nil), e.attrs...), "attributeSet.contextD17": c}}
+		if a, ok := e.atributo("", "style"); ok && a.tipo == tipoReferencia {
+			attrs.campos["attributeSet.style"] = int32(a.datos)
+		}
+		var v *objetoDalvik
+		factoryBuilt := false
+		if inflater != nil {
+			for _, f := range []struct {
+				key, sig string
+				args     []any
+				types    []string
+			}{
+				{"layoutInflater.mFactory2", "(Landroid/view/View;Ljava/lang/String;Landroid/content/Context;Landroid/util/AttributeSet;)Landroid/view/View;", []any{p, cadenaObjeto(name), ctx, attrs}, []string{"Landroid/view/View;", "Ljava/lang/String;", "Landroid/content/Context;", "Landroid/util/AttributeSet;"}},
+				{"layoutInflater.factory", "(Ljava/lang/String;Landroid/content/Context;Landroid/util/AttributeSet;)Landroid/view/View;", []any{cadenaObjeto(name), ctx, attrs}, []string{"Ljava/lang/String;", "Landroid/content/Context;", "Landroid/util/AttributeSet;"}},
+			} {
+				if cb, ok := inflater.campos[f.key].(*objetoDalvik); ok && cb != nil {
+					owner := cb.clase
+					if cb.claseConcreta != "" {
+						owner = cb.claseConcreta
+					}
+					if met := m.buscaMetodo(owner, "onCreateView", f.sig); met != nil && met.item != nil {
+						args := append([]any{cb}, f.args...)
+						types := append([]string{owner}, f.types...)
+						r, err := m.ejecutaCuerpo(owner, met, args, types)
+						if err != nil {
+							return nil, err
+						}
+						v, _ = r.(*objetoDalvik)
+						if v != nil {
+							factoryBuilt = true
+							desc = ownerOfD17(v)
+							break
+						}
+					}
+				}
+			}
+		}
+		if v == nil {
+			v = &objetoDalvik{clase: desc, campos: map[string]any{}, vistas: map[uint32]*objetoDalvik{}}
+		}
+		if v.campos == nil {
+			v.campos = map[string]any{}
+		}
+		v.id = id
+		v.campos["vista.attributeSet"] = attrs
+		v.campos["layoutInflater.context"] = ctx
+		v.campos["vista.infladaD17"] = true
+		if a, ok := e.atributo(uriDeRecursos, "text"); ok {
+			v.texto = c.texto(a)
+		}
+		if a, ok := e.atributo(uriDeRecursos, "hint"); ok {
+			v.pista = c.texto(a)
+		}
+		if a, ok := e.atributo(uriDeRecursos, "visibility"); ok {
+			v.campos["vista.visibilidad"] = int32(a.datos)
+		}
+		if a, ok := e.atributo(uriDeRecursos, "enabled"); ok {
+			v.campos["vista.enabledD17"] = a.datos != 0
+		}
+		if a, ok := e.atributo(uriDeRecursos, "checked"); ok {
+			v.marcado = a.datos != 0
+			v.marcadoPuesto = true
+		}
+		var st map[uint32]valor
+		if a, ok := e.atributo("", "style"); ok && a.tipo == tipoReferencia {
+			st = c.valoresDeEstilo(a.datos, 0)
+		}
+		context, _ := ctx.(*objetoDalvik)
+		theme := m.temaSintetico(context)
+		if a, ok := valorDeVista(e, st, "textColor", idVistaTextColor); ok {
+			if list, err := m.colorListD16(t, theme, a, 0); err == nil {
+				v.campos["vista.textColorsD17"] = colorObjectD16(list)
+			}
+		}
+
+		if cl := m.prog.clases[desc]; !factoryBuilt && cl != nil && m.esVistaDelProyecto(desc) {
+			if err := m.inicializaClaseConError(cl); err != nil {
+				return nil, err
+			}
+			sig := "(Landroid/content/Context;Landroid/util/AttributeSet;)V"
+			met := cl.metodos["<init>"+sig]
+			if met == nil || met.item == nil {
+				return nil, nuevaExcepcion("Landroid/view/InflateException;", "no XML constructor on %s", desc)
+			}
+			if _, err := m.ejecutaCuerpo(desc, met, []any{v, ctx, attrs}, []string{desc, "Landroid/content/Context;", "Landroid/util/AttributeSet;"}); err != nil {
+				return nil, err
+			}
+		}
+		if p != nil {
+			params, err := m.layoutParamsD17(p, attrs)
+			if err != nil {
+				return nil, err
+			}
+			v.campos["vista.layoutParams"] = params
+		}
+		for _, h := range e.hijos {
+			if _, err := build(h, c, v, true); err != nil {
+				return nil, err
+			}
+		}
+		if met := m.buscaMetodo(desc, "onFinishInflate", "()V"); met != nil && met.item != nil {
+			if _, err := m.ejecutaCuerpo(desc, met, []any{v}, []string{desc}); err != nil {
+				return nil, err
+			}
+		}
+		if att && p != nil {
+			add(p, v)
+		}
+		return v, nil
+	}
+	v, err := open(layout, parent, attach)
+	if err != nil {
+		return nil, err
+	}
+	if attach && parent != nil {
+		if parent.id == 0x01020002 {
+			m.layoutID = layout
+		}
+		return parent, nil
+	}
+	return v, nil
+}
+
+func enabledD17(v *objetoDalvik) bool {
+	if x, ok := v.campos["vista.enabledD17"].(bool); ok {
+		return x
+	}
+	return true
+}
+func drawableStateD17(v *objetoDalvik) []int32 {
+	var a []int32
+	// android.R.attr values (SDK34); positive states only, selector handles negation.
+	if enabledD17(v) {
+		a = append(a, 0x0101009e)
+	}
+	if boolDe(v.campos["vista.pressedD17"]) {
+		a = append(a, 0x010100a7)
+	}
+	if boolDe(v.campos["vista.selectedD17"]) {
+		a = append(a, 0x010100a1)
+	}
+	if v.marcado {
+		a = append(a, 0x010100a0)
+	}
+	return a
+}
+func currentColorD17(v *objetoDalvik, k string) (int32, bool) {
+	o, _ := v.campos[k].(*objetoDalvik)
+	if o == nil {
+		return 0, false
+	}
+	c, ok := o.campos["color.list"].(colorListD16)
+	if !ok {
+		return 0, false
+	}
+	return c.colorFor(drawableStateD17(v), c.defaultColor()), true
+}
+func (m *maquinaDalvik) viewStateD17(v *objetoDalvik, name, proto string, vals []any) (any, bool, error) {
+	if v.campos == nil {
+		v.campos = map[string]any{}
+	}
+	switch name {
+	case "setTextColor", "setBackgroundTintList", "setBackgroundColor":
+		if len(vals) != 1 {
+			break
+		}
+		key := "vista.textColorsD17"
+		if name == "setBackgroundTintList" {
+			key = "vista.backgroundTintD17"
+		}
+		if name == "setBackgroundColor" {
+			key = "vista.backgroundColorD17"
+		}
+		if proto == "(I)V" && (name == "setTextColor" || name == "setBackgroundColor") {
+			n, e := aInt32(vals[0])
+			if e != nil {
+				return nil, true, e
+			}
+			v.campos[key] = colorObjectD16(colorListD16{{color: n}})
+			return nil, true, nil
+		}
+		if proto == "(Landroid/content/res/ColorStateList;)V" {
+			if name == "setTextColor" && esNuloDalvikRef(vals[0]) {
+				return nil, true, nuevaExcepcion("Ljava/lang/NullPointerException;", "text colors")
+			}
+			v.campos[key] = vals[0]
+			return nil, true, nil
+		}
+	case "getTextColors", "getBackgroundTintList":
+		if len(vals) == 0 && proto == "()Landroid/content/res/ColorStateList;" {
+			k := "vista.textColorsD17"
+			if name == "getBackgroundTintList" {
+				k = "vista.backgroundTintD17"
+			}
+			return v.campos[k], true, nil
+		}
+	case "getCurrentTextColor":
+		if len(vals) == 0 && proto == "()I" {
+			if c, ok := currentColorD17(v, "vista.textColorsD17"); ok {
+				return c, true, nil
+			}
+			return nil, false, nil
+		}
+	case "setSelected", "setPressed":
+		if len(vals) == 1 && proto == "(Z)V" {
+			k := "vista.selectedD17"
+			if name == "setPressed" {
+				k = "vista.pressedD17"
+			}
+			v.campos[k] = boolDe(vals[0])
+			m.updateStateAnimatorD17(v)
+			return nil, true, nil
+		}
+	case "isSelected", "isPressed":
+		if len(vals) == 0 && proto == "()Z" {
+			k := "vista.selectedD17"
+			if name == "isPressed" {
+				k = "vista.pressedD17"
+			}
+			return boolAInt(boolDe(v.campos[k])), true, nil
+		}
+	case "getDrawableState":
+		if len(vals) == 0 && proto == "()[I" {
+			a := &arregloDalvik{tipo: "[I"}
+			for _, x := range drawableStateD17(v) {
+				a.datos = append(a.datos, x)
+			}
+			return a, true, nil
+		}
+	case "refreshDrawableState":
+		if len(vals) == 0 && proto == "()V" {
+			return nil, true, nil
+		}
+	}
+	return nil, false, nil
+}
+
+func resolveResourceD17(t *tablaRecursos, id uint32, follow bool) (valor, uint32, error) {
+	seen := map[uint32]bool{}
+	for len(seen) < 32 && !seen[id] {
+		seen[id] = true
+		if argb, ok := colorFrameworkD16(id); ok {
+			return valor{tipo: tipoColor, datos: argb}, id, nil
+		}
+		if t != nil {
+			if v, ok := t.valorDeId(id); ok {
+				if follow && v.tipo == tipoReferencia {
+					id = v.datos
+					continue
+				}
+				return v, id, nil
+			}
+		}
+		break
+	}
+	return valor{}, 0, nuevaExcepcion("Landroid/content/res/Resources$NotFoundException;", "resource %#x", id)
+}
+func colorDrawableD17(color int32) *objetoDalvik {
+	return &objetoDalvik{clase: "Landroid/graphics/drawable/ColorDrawable;", campos: map[string]any{"drawable.resourceD17": uint32(0), "drawable.colorD17": color, "drawable.alphaD17": int32(255)}}
+}
+func (m *maquinaDalvik) drawableResourceD17(id uint32) (*objetoDalvik, error) {
+	v, actual, e := resolveResourceD17(m.tabla, id, true)
+	if e != nil {
+		return nil, e
+	}
+	if v.tipo >= 0x1c && v.tipo <= 0x1f {
+		d := colorDrawableD17(int32(v.datos))
+		d.campos["drawable.resourceD17"] = actual
+		return d, nil
+	}
+	if v.tipo != tipoCadena || m.tabla == nil || int(v.datos) >= len(m.tabla.global.cadenas) || m.apk == nil {
+		return nil, nuevaExcepcion("Landroid/content/res/Resources$NotFoundException;", "not a drawable %#x", id)
+	}
+	route := m.tabla.global.cadenas[v.datos]
+	data, e := entradaDeZip(m.apk, route)
+	if e != nil {
+		return nil, e
+	}
+	var class string
+	w, h := int32(-1), int32(-1)
+	if strings.HasSuffix(route, ".xml") {
+		ax, e := leeAXML(data)
+		if e != nil {
+			return nil, e
+		}
+		c := &contextoVista{axml: ax, tabla: m.tabla}
+		root, e := c.arbol()
+		if e != nil {
+			return nil, e
+		}
+		class = map[string]string{"vector": "VectorDrawable", "animated-vector": "AnimatedVectorDrawable", "shape": "GradientDrawable", "selector": "StateListDrawable", "layer-list": "LayerDrawable", "ripple": "RippleDrawable", "inset": "InsetDrawable", "bitmap": "BitmapDrawable", "level-list": "LevelListDrawable", "rotate": "RotateDrawable", "scale": "ScaleDrawable", "clip": "ClipDrawable", "animation-list": "AnimationDrawable"}[root.nombre]
+		if class == "" {
+			return nil, nuevaExcepcion("Landroid/content/res/Resources$NotFoundException;", "unsupported drawable XML %s", root.nombre)
+		}
+		if a, ok := root.atributo(uriDeRecursos, "width"); ok {
+			if n, ok := c.dpDe(a); ok {
+				w = int32(n)
+			}
+		}
+		if a, ok := root.atributo(uriDeRecursos, "height"); ok {
+			if n, ok := c.dpDe(a); ok {
+				h = int32(n)
+			}
+		}
+		if class == "GradientDrawable" {
+			for _, ch := range root.hijos {
+				if ch.nombre == "size" {
+					if a, ok := ch.atributo(uriDeRecursos, "width"); ok {
+						if n, ok := c.dpDe(a); ok {
+							w = int32(n)
+						}
+					}
+					if a, ok := ch.atributo(uriDeRecursos, "height"); ok {
+						if n, ok := c.dpDe(a); ok {
+							h = int32(n)
+						}
+					}
+				}
+			}
+		}
+		m.avisa("drawable-D17: %s parsed from APK; XML drawing is partial", route)
+	} else {
+		img, e := decodificaDrawable(data)
+		if e != nil {
+			return nil, nuevaExcepcion("Landroid/content/res/Resources$NotFoundException;", "invalid bitmap %s", route)
+		}
+		class = "BitmapDrawable"
+		w = int32(img.Bounds().Dx())
+		h = int32(img.Bounds().Dy())
+	}
+	return &objetoDalvik{clase: "Landroid/graphics/drawable/" + class + ";", campos: map[string]any{"drawable.resourceD17": actual, "drawable.widthD17": w, "drawable.heightD17": h, "drawable.alphaD17": int32(255), "drawable.pathD17": route}}, nil
+}
+func drawableMethodD17(o *objetoDalvik, name, proto string, vals []any) (any, bool, error) {
+	switch name {
+	case "getIntrinsicWidth", "getIntrinsicHeight":
+		if len(vals) == 0 && proto == "()I" {
+			k := "drawable.widthD17"
+			if name == "getIntrinsicHeight" {
+				k = "drawable.heightD17"
+			}
+			if v, ok := o.campos[k]; ok {
+				return v, true, nil
+			}
+			return int32(-1), true, nil
+		}
+	case "getChangingConfigurations":
+		if len(vals) == 0 && proto == "()I" {
+			v, _ := aInt32(o.campos["drawable.configD17"])
+			return v, true, nil
+		}
+	case "setChangingConfigurations":
+		if len(vals) == 1 && proto == "(I)V" {
+			o.campos["drawable.configD17"] = vals[0]
+			return nil, true, nil
+		}
+	case "mutate":
+		if len(vals) == 0 && proto == "()Landroid/graphics/drawable/Drawable;" {
+			return o, true, nil
+		}
+	case "setTintList":
+		if len(vals) == 1 && proto == "(Landroid/content/res/ColorStateList;)V" {
+			o.campos["drawable.tintD17"] = vals[0]
+			return nil, true, nil
+		}
+	case "getColorFilter":
+		if len(vals) == 0 && proto == "()Landroid/graphics/ColorFilter;" {
+			return o.campos["drawable.filterD17"], true, nil
+		}
+	case "setColorFilter":
+		if len(vals) == 1 && proto == "(Landroid/graphics/ColorFilter;)V" {
+			o.campos["drawable.filterD17"] = vals[0]
+			return nil, true, nil
+		}
+	case "clearColorFilter":
+		if len(vals) == 0 && proto == "()V" {
+			delete(o.campos, "drawable.filterD17")
+			return nil, true, nil
+		}
+	case "setAlpha":
+		if len(vals) == 1 && proto == "(I)V" {
+			o.campos["drawable.alphaD17"] = vals[0]
+			return nil, true, nil
+		}
+	case "getAlpha":
+		if len(vals) == 0 && proto == "()I" {
+			return o.campos["drawable.alphaD17"], true, nil
+		}
+	case "isStateful":
+		if len(vals) == 0 && proto == "()Z" {
+			if o.clase == "Landroid/graphics/drawable/StateListDrawable;" {
+				return int32(1), true, nil
+			}
+			if tint, _ := o.campos["drawable.tintD17"].(*objetoDalvik); tint != nil {
+				if c, ok := tint.campos["color.list"].(colorListD16); ok {
+					return boolAInt(len(c) > 0 && len(c[0].states) > 0), true, nil
+				}
+			}
+			return int32(0), true, nil
+		}
+	}
+	return nil, false, nil
+}
+
+// A referenced application/AndroidX type is not a loaded class. Platform API
+// metadata is still limited to descriptors referenced by the program; the full
+// AOSP catalog isn't linked into this VM yet.
+func (m *maquinaDalvik) claseCargableD17(desc string) bool {
+	if m == nil || m.prog == nil {
+		return false
+	}
+	if m.prog.clases[desc] != nil {
+		return true
+	}
+	if strings.HasPrefix(desc, "[") {
+		return m.claseCargableD17(desc[1:]) || len(desc) == 2
+	}
+	for _, p := range []string{"Landroid/", "Ljava/", "Ljavax/", "Ldalvik/", "Lorg/xml/", "Lorg/w3c/", "Lorg/json/", "Lorg/apache/http/"} {
+		if strings.HasPrefix(desc, p) && !strings.HasPrefix(desc, "Landroid/support/") {
+			return m.tipoEnDex(desc)
+		}
+	}
+	return false
+}
+
+func ownerOfD17(v *objetoDalvik) string {
+	if v.claseConcreta != "" {
+		return v.claseConcreta
+	}
+	return v.clase
+}
+
+func windowManagerD17(ctx *objetoDalvik) *objetoDalvik {
+	if ctx.campos == nil {
+		ctx.campos = map[string]any{}
+	}
+	if w, ok := ctx.campos["context.wmD17"].(*objetoDalvik); ok && w != nil {
+		return w
+	}
+	w := &objetoDalvik{clase: "Landroid/view/WindowManager;", campos: map[string]any{}}
+	ctx.campos["context.wmD17"] = w
+	return w
+}
+func displayMetricsD17() map[string]any {
+	return map[string]any{"Landroid/util/DisplayMetrics;.widthPixels": int32(360), "Landroid/util/DisplayMetrics;.heightPixels": int32(640), "Landroid/util/DisplayMetrics;.density": float32(1), "Landroid/util/DisplayMetrics;.scaledDensity": float32(1), "Landroid/util/DisplayMetrics;.densityDpi": int32(160), "Landroid/util/DisplayMetrics;.xdpi": float32(160), "Landroid/util/DisplayMetrics;.ydpi": float32(160)}
+}
+
+// D17 elevation-only float property animator on the VM clock. No host time or
+// synthetic success for unsupported properties; shadows are not yet rendered.
+type floatAnimatorD17 struct {
+	target              *objetoDalvik
+	property            string
+	values, frames      []float32
+	duration, startedAt int64
+	running             bool
+	generation          int64
+}
+type stateAnimatorD17 struct {
+	states []int32
+	a      *floatAnimatorD17
+}
+
+func elevationD17(v *objetoDalvik, now int64) float32 {
+	if a, ok := v.campos["vista.activeAnimatorD17"].(*floatAnimatorD17); ok && a.running {
+		return a.sample(now)
+	}
+	f, _ := aFloat32(v.campos["vista.elevationD17"])
+	return f
+}
+func (a *floatAnimatorD17) sample(now int64) float32 {
+	if len(a.frames) == 0 {
+		return 0
+	}
+	if len(a.frames) == 1 || a.duration == 0 {
+		return a.frames[len(a.frames)-1]
+	}
+	t := float64(now-a.startedAt) / float64(a.duration)
+	if t <= 0 {
+		return a.frames[0]
+	}
+	if t >= 1 {
+		return a.frames[len(a.frames)-1]
+	}
+	t = (1 - math.Cos(t*math.Pi)) * 0.5
+	f := t * float64(len(a.frames)-1)
+	i := int(f)
+	return a.frames[i] + float32(f-float64(i))*(a.frames[i+1]-a.frames[i])
+}
+func (a *floatAnimatorD17) finish(m *maquinaDalvik, end bool) {
+	if !a.running {
+		return
+	}
+	v := a.sample(m.ahora())
+	if end && len(a.frames) > 0 {
+		v = a.frames[len(a.frames)-1]
+	}
+	a.running = false
+	a.generation++
+	if a.target != nil && a.target.campos["vista.activeAnimatorD17"] == a {
+		delete(a.target.campos, "vista.activeAnimatorD17")
+		a.target.campos["vista.elevationD17"] = v
+	}
+}
+func (a *floatAnimatorD17) start(m *maquinaDalvik) error {
+	if a.target == nil {
+		return nil
+	}
+	if a.property != "elevation" {
+		return nuevaExcepcion("Ljava/lang/UnsupportedOperationException;", "ObjectAnimator property %s not modeled", a.property)
+	}
+	if a.target.campos == nil {
+		a.target.campos = map[string]any{}
+	}
+	from := elevationD17(a.target, m.ahora())
+	if old, ok := a.target.campos["vista.activeAnimatorD17"].(*floatAnimatorD17); ok {
+		old.finish(m, false)
+	}
+	a.frames = append([]float32(nil), a.values...)
+	if len(a.frames) == 1 {
+		a.frames = append([]float32{from}, a.frames...)
+	}
+	a.startedAt = m.ahora()
+	a.running = true
+	a.generation++
+	a.target.campos["vista.activeAnimatorD17"] = a
+	if a.duration == 0 {
+		a.finish(m, true)
+		return nil
+	}
+	gen := a.generation
+	if a.duration > math.MaxInt64-m.ahora() {
+		return nuevaExcepcion("Ljava/lang/IllegalArgumentException;", "animation duration overflow")
+	}
+	m.programa(m.ahora()+a.duration, "ObjectAnimator.elevation", nil, func() error {
+		if a.generation == gen {
+			a.finish(m, true)
+		}
+		return nil
+	})
+	return nil
+}
+func (m *maquinaDalvik) floatAnimatorCallD17(o *objetoDalvik, a *floatAnimatorD17, n, p string, v []any) (any, bool, error) {
+	switch n {
+	case "setDuration":
+		if len(v) == 1 && strings.HasPrefix(p, "(J)") {
+			d, e := aInt64(v[0])
+			if e != nil {
+				return nil, true, e
+			}
+			if d < 0 {
+				return nil, true, nuevaExcepcion("Ljava/lang/IllegalArgumentException;", "negative duration")
+			}
+			a.duration = d
+			return o, true, nil
+		}
+	case "getDuration":
+		if len(v) == 0 {
+			return a.duration, true, nil
+		}
+	case "start":
+		if len(v) == 0 {
+			return nil, true, a.start(m)
+		}
+	case "cancel", "end":
+		if len(v) == 0 {
+			a.finish(m, n == "end")
+			return nil, true, nil
+		}
+	case "isStarted", "isRunning":
+		if len(v) == 0 {
+			return boolAInt(a.running), true, nil
+		}
+	}
+	return nil, false, nil
+}
+func stateMatchesD17(spec, states []int32) bool {
+	for _, x := range spec {
+		if x == 0 {
+			break
+		}
+		target := x
+		if target < 0 {
+			target = -target
+		}
+		found := slices.Contains(states, target)
+		if found != (x > 0) {
+			return false
+		}
+	}
+	return true
+}
+func (m *maquinaDalvik) updateStateAnimatorD17(v *objetoDalvik) {
+	o, _ := v.campos["vista.animatorD17"].(*objetoDalvik)
+	if o == nil {
+		return
+	}
+	items, _ := o.campos["animator.statesD17"].([]stateAnimatorD17)
+	var next *floatAnimatorD17
+	for _, it := range items {
+		if stateMatchesD17(it.states, drawableStateD17(v)) {
+			next = it.a
+			break
+		}
+	}
+	old, _ := v.campos["vista.animatorSelectedD17"].(*floatAnimatorD17)
+	if old == next {
+		return
+	}
+	if old != nil {
+		old.finish(m, false)
+	}
+	v.campos["vista.animatorSelectedD17"] = next
+	if next != nil {
+		next.target = v
+		if e := next.start(m); e != nil {
+			m.avisa("StateListAnimator: %v", e)
+		}
+		m.avisa("StateListAnimator: logical elevation modeled; visual shadows not implemented")
+	}
+}
+
+// Resource XML pull parser: retains the document pool and updates the very same
+// AttributeSet as the cursor advances. This lets support-library menu parsers
+// run their original bytecode instead of substituting fabricated MenuItems.
+type xmlEventD17 struct {
+	kind, depth int32
+	node        *elementoLeido
+}
+type xmlParserD17 struct {
+	events  []xmlEventD17
+	pos     int
+	context *contextoVista
+	closed  bool
+}
+
+func (m *maquinaDalvik) openXMLD17(id uint32) (*objetoDalvik, error) {
+	v, _, err := resolveResourceD17(m.tabla, id, true)
+	if err != nil {
+		return nil, err
+	}
+	if v.tipo != tipoCadena || m.tabla == nil || int(v.datos) >= len(m.tabla.global.cadenas) || m.apk == nil {
+		return nil, nuevaExcepcion("Landroid/content/res/Resources$NotFoundException;", "not XML resource %#x", id)
+	}
+	route := m.tabla.global.cadenas[v.datos]
+	data, err := entradaDeZip(m.apk, route)
+	if err != nil {
+		return nil, err
+	}
+	ax, err := leeAXML(data)
+	if err != nil {
+		return nil, err
+	}
+	c := &contextoVista{axml: ax, tabla: m.tabla}
+	root, err := c.arbol()
+	if err != nil {
+		return nil, err
+	}
+	x := &xmlParserD17{context: c, events: []xmlEventD17{{kind: 0}}}
+	var walk func(*elementoLeido, int32)
+	walk = func(e *elementoLeido, d int32) {
+		x.events = append(x.events, xmlEventD17{kind: 2, depth: d, node: e})
+		for _, h := range e.hijos {
+			walk(h, d+1)
+		}
+		x.events = append(x.events, xmlEventD17{kind: 3, depth: d, node: e})
+	}
+	walk(root, 1)
+	x.events = append(x.events, xmlEventD17{kind: 1})
+	o := &objetoDalvik{clase: "Landroid/content/res/XmlResourceParser;", campos: map[string]any{"xml.parserD17": x}}
+	x.sync(o)
+	return o, nil
+}
+func (x *xmlParserD17) sync(o *objetoDalvik) {
+	e := x.events[x.pos]
+	delete(o.campos, "attributeSet.style")
+	delete(o.campos, "attributeSet.atributos")
+	delete(o.campos, "attributeSet.valores")
+	delete(o.campos, "attributeSet.contextD17")
+	if e.kind != 2 {
+		return
+	}
+	a := map[uint32]valor{}
+	for _, at := range e.node.attrs {
+		if at.id != 0 {
+			a[at.id] = at.valor
+		}
+	}
+	o.campos["attributeSet.valores"] = a
+	o.campos["attributeSet.atributos"] = e.node.attrs
+	o.campos["attributeSet.contextD17"] = x.context
+	if v, ok := e.node.atributo("", "style"); ok && v.tipo == tipoReferencia {
+		o.campos["attributeSet.style"] = int32(v.datos)
+	}
+}
+func (x *xmlParserD17) call(o *objetoDalvik, n, p string, v []any) (any, bool, error) {
+	if n == "close" && len(v) == 0 {
+		x.closed = true
+		x.pos = len(x.events) - 1
+		x.sync(o)
+		return nil, true, nil
+	}
+	if x.closed && (n == "next" || n == "nextToken") {
+		return int32(1), true, nil
+	}
+	e := x.events[x.pos]
+	if len(v) == 0 {
+		switch n {
+		case "getEventType":
+			return e.kind, true, nil
+		case "next", "nextToken":
+			if x.pos < len(x.events)-1 {
+				x.pos++
+			}
+			x.sync(o)
+			return x.events[x.pos].kind, true, nil
+		case "getDepth":
+			return e.depth, true, nil
+		case "getName":
+			if e.node == nil {
+				return nil, true, nil
+			}
+			return cadenaObjeto(e.node.nombre), true, nil
+		case "getNamespace":
+			if e.node == nil {
+				return nil, true, nil
+			}
+			return cadenaObjeto(e.node.ns), true, nil
+		case "getAttributeCount":
+			if e.kind != 2 {
+				return int32(-1), true, nil
+			}
+			return int32(len(e.node.attrs)), true, nil
+		case "getText":
+			return nil, true, nil
+		case "getStyleAttribute":
+			id, _ := aInt32(o.campos["attributeSet.style"])
+			return id, true, nil
+		}
+	}
+	if e.kind == 2 && len(v) > 0 {
+		var at atributoLeido
+		var ok bool
+		if p == "(I)Ljava/lang/String;" || p == "(I)I" || (len(v) == 2 && (n == "getAttributeResourceValue" || n == "getAttributeIntValue" || n == "getAttributeBooleanValue")) {
+			i, err := aInt32(v[0])
+			if err == nil {
+				at, ok = atributoDeAttributeSetPorIndice(o, i)
+			}
+		} else if len(v) >= 2 {
+			ns := ""
+			if !esNuloDalvikRef(v[0]) {
+				ns = textoDe(v[0])
+			}
+			at, ok = atributoDeAttributeSet(o, ns, textoDe(v[1]))
+		}
+		if ok {
+			switch n {
+			case "getAttributeName":
+				return cadenaObjeto(at.nombre), true, nil
+			case "getAttributeNamespace":
+				return cadenaObjeto(at.ns), true, nil
+			case "getAttributeNameResource":
+				return int32(at.id), true, nil
+			case "getAttributeValue":
+				if t, ok := textoDeAtributoXML(at); ok {
+					return cadenaObjeto(t), true, nil
+				}
+				return cadenaObjeto(x.context.texto(at.valor)), true, nil
+			case "getAttributeResourceValue":
+				if at.valor.tipo == tipoReferencia {
+					return int32(at.valor.datos), true, nil
+				}
+			case "getAttributeIntValue":
+				if i, ok := enteroDeAtributoXML(at); ok {
+					return i, true, nil
+				}
+			case "getAttributeBooleanValue":
+				if b, ok := booleanoDeAtributoXML(at); ok {
+					return boolAInt(b), true, nil
+				}
+			}
+		}
+		switch n {
+		case "getAttributeValue":
+			return nil, true, nil
+		case "getAttributeResourceValue", "getAttributeIntValue", "getAttributeBooleanValue":
+			return v[len(v)-1], true, nil
+		}
+	}
+	return nil, false, nil
+}
+func (m *maquinaDalvik) typedArrayD17(o *objetoDalvik, n, p string, args []any) (any, bool, error) {
+	if n != "getText" && n != "getString" && n != "getInt" && n != "getInteger" && n != "getValue" && n != "getIndexCount" && n != "getIndex" && n != "length" {
+		return nil, false, nil
+	}
+	arr, _ := o.campos["typedArray.attrs"].(*arregloDalvik)
+	if arr == nil {
+		return nil, false, nil
+	}
+	if n == "length" && len(args) == 0 {
+		return int32(len(arr.datos)), true, nil
+	}
+	if n == "getIndexCount" || n == "getIndex" {
+		var ids []int32
+		for i, raw := range arr.datos {
+			id, _ := aInt32(raw)
+			if _, _, ok := valorDeTypedArray(o, uint32(id)); ok {
+				ids = append(ids, int32(i))
+			}
+		}
+		if n == "getIndexCount" && len(args) == 0 {
+			return int32(len(ids)), true, nil
+		}
+		if n == "getIndex" && len(args) == 1 {
+			i, e := aInt32(args[0])
+			if e != nil || i < 0 || int(i) >= len(ids) {
+				return nil, true, nuevaExcepcion("Ljava/lang/IndexOutOfBoundsException;", "TypedArray index")
+			}
+			return ids[i], true, nil
+		}
+		return nil, false, nil
+	}
+	if len(args) == 0 {
+		return nil, false, nil
+	}
+	i, e := aInt32(args[0])
+	if e != nil {
+		return nil, true, e
+	}
+	if i < 0 || int(i) >= len(arr.datos) {
+		return nil, true, nuevaExcepcion("Ljava/lang/IndexOutOfBoundsException;", "TypedArray index %d", i)
+	}
+	id, _ := aInt32(arr.datos[i])
+	v, style, ok := valorDeTypedArray(o, uint32(id))
+	theme, _ := o.campos["typedArray.tema"].(*objetoDalvik)
+	t := tablaDeTemaSintetico(theme)
+	for j := 0; j < 32 && ok && v.tipo == tipoAtributo; j++ {
+		v, ok = colorAttrD16(theme, v.datos)
+	}
+	if !ok {
+		switch n {
+		case "getInt", "getInteger":
+			if len(args) == 2 {
+				return args[1], true, nil
+			}
+		case "getValue":
+			return int32(0), true, nil
+		case "getString", "getText":
+			return nil, true, nil
+		}
+		return nil, false, nil
+	}
+	var textValue any
+	var rid uint32
+	if v.tipo == tipoReferencia {
+		rid = v.datos
+		r, actual, err := resolveResourceD17(t, rid, true)
+		if err != nil {
+			if n == "getValue" {
+				return int32(0), true, nil
+			}
+			return nil, true, err
+		}
+		v = r
+		rid = actual
+		if v.tipo == tipoCadena && t != nil && int(v.datos) < len(t.global.cadenas) {
+			textValue = cadenaObjeto(t.global.cadenas[v.datos])
+		}
+	} else if v.tipo == tipoCadena {
+		if style == 0 {
+			if at, _ := o.campos["typedArray.attributeSet"].(*objetoDalvik); at != nil {
+				if c, ok := at.campos["attributeSet.contextD17"].(*contextoVista); ok {
+					textValue = cadenaObjeto(c.texto(v))
+				} else {
+					attrs, _ := at.campos["attributeSet.atributos"].([]atributoLeido)
+					for _, a := range attrs {
+						if a.id == uint32(id) && a.hayRaw {
+							textValue = cadenaObjeto(a.raw)
+							break
+						}
+					}
+				}
+			}
+		}
+		if textValue == nil && style != 0 && t != nil && int(v.datos) < len(t.global.cadenas) {
+			textValue = cadenaObjeto(t.global.cadenas[v.datos])
+		}
+	}
+	switch n {
+	case "getText", "getString":
+		if len(args) == 1 {
+			if textValue != nil {
+				return textValue, true, nil
+			}
+			if v.tipo >= 0x10 && v.tipo <= 0x1f {
+				return cadenaObjeto(strconv.FormatInt(int64(int32(v.datos)), 10)), true, nil
+			}
+			return nil, true, nil
+		}
+	case "getInt", "getInteger":
+		if len(args) == 2 {
+			if v.tipo >= 0x10 && v.tipo <= 0x1f {
+				return int32(v.datos), true, nil
+			}
+			return args[1], true, nil
+		}
+	case "getValue":
+		if len(args) == 2 {
+			dst, _ := args[1].(*objetoDalvik)
+			if dst == nil {
+				return nil, true, nuevaExcepcion("Ljava/lang/NullPointerException;", "TypedValue")
+			}
+			escribeTypedValueDeTema(dst, rid, v.datos, uint32(v.tipo))
+			dst.campos["Landroid/util/TypedValue;.string"] = textValue
+			return int32(1), true, nil
+		}
+	}
+	return nil, false, nil
+}
+
+// Parent layout parameters use its real generateLayoutParams override when
+// present. XML dimensions and margins initialize the framework base slots.
+func (m *maquinaDalvik) layoutParamsD17(parent, attrs *objetoDalvik) (*objetoDalvik, error) {
+	owner := ownerOfD17(parent)
+	sig := "(Landroid/util/AttributeSet;)Landroid/view/ViewGroup$LayoutParams;"
+	if met := m.buscaMetodo(owner, "generateLayoutParams", sig); met != nil && met.item != nil {
+		r, e := m.ejecutaCuerpo(owner, met, []any{parent, attrs}, []string{owner, "Landroid/util/AttributeSet;"})
+		if e != nil {
+			return nil, e
+		}
+		if p, ok := r.(*objetoDalvik); ok && p != nil {
+			return p, nil
+		}
+		return nil, nuevaExcepcion("Landroid/view/InflateException;", "generateLayoutParams returned null")
+	}
+	cls := "Landroid/view/ViewGroup$LayoutParams;"
+	for _, c := range []string{"Landroid/widget/LinearLayout;", "Landroid/widget/FrameLayout;", "Landroid/widget/RelativeLayout;"} {
+		if m.esDe(parent, c) {
+			cls = strings.TrimSuffix(c, ";") + "$LayoutParams;"
+			break
+		}
+	}
+	p := &objetoDalvik{clase: cls, campos: map[string]any{}}
+	fillLayoutParamsD17(p, attrs)
+	return p, nil
+}
+func fillLayoutParamsD17(p, attrs *objetoDalvik) {
+	if p.campos == nil {
+		p.campos = map[string]any{}
+	}
+	read := func(name string, def int32) int32 {
+		if a, ok := atributoDeAttributeSet(attrs, uriDeRecursos, name); ok {
+			if a.valor.tipo == tipoDimension {
+				if n, ok := dpDeComplejo(a.valor.datos); ok {
+					return int32(n)
+				}
+			}
+			if a.valor.tipo == tipoEnteroDec || a.valor.tipo == tipoEnteroHex {
+				return int32(a.valor.datos)
+			}
+			if attrs != nil {
+				if c, ok := attrs.campos["attributeSet.contextD17"].(*contextoVista); ok {
+					if _, n := c.valorDeMedida(a.valor); n != 0 {
+						return int32(n)
+					}
+				}
+			}
+		}
+		return def
+	}
+	for _, k := range []string{"width", "height"} {
+		n := read("layout_"+k, -2)
+		p.campos["Landroid/view/ViewGroup$LayoutParams;."+k] = n
+		p.campos["android/view/ViewGroup$LayoutParams."+k] = n
+	}
+	margin := read("layout_margin", 0)
+	for _, k := range []string{"left", "top", "right", "bottom"} {
+		p.campos["Landroid/view/ViewGroup$MarginLayoutParams;."+k+"Margin"] = read("layout_margin"+strings.ToUpper(k[:1])+k[1:], margin)
+	}
+	for _, c := range []string{"Landroid/widget/LinearLayout$LayoutParams;", "Landroid/widget/FrameLayout$LayoutParams;"} {
+		if p.clase == c {
+			p.campos[c+".gravity"] = read("layout_gravity", -1)
+		}
+	}
 }

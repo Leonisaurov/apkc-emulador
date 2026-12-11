@@ -1,0 +1,5 @@
+<resources>
+ <attr name="iconProbe" format="reference"/><attr name="sizeProbe" format="dimension"/>
+ <style name="ProbeStyle"><item name="iconProbe">@drawable/probe</item><item name="sizeProbe">24dp</item></style>
+ <bool name="probeBoolean">true</bool>
+</resources>

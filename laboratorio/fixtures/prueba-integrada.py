@@ -10,7 +10,7 @@ from playwright.sync_api import sync_playwright
 lab=Path(__file__).resolve().parents[1]
 parser=argparse.ArgumentParser(description=__doc__)
 parser.add_argument('dist',type=Path);parser.add_argument('apk',type=Path);parser.add_argument('out',type=Path)
-parser.add_argument('caso',nargs='?',choices=['contador','navegacion','semantica','cronometro','lienzo','explorador','input','d13','d14','d15','d16'],default='contador')
+parser.add_argument('caso',nargs='?',choices=['contador','navegacion','semantica','cronometro','lienzo','explorador','input','d13','d14','d15','d16','d17'],default='contador')
 parser.add_argument('--url',help='Origen local permitido; prueba producción sin sustituciones')
 args=parser.parse_args();dist,apk,out=map(Path.resolve,(args.dist,args.apk,args.out));out.mkdir(parents=True,exist_ok=True);caso=args.caso
 if args.url:
@@ -57,7 +57,7 @@ with sync_playwright() as p:
     proto.fillText=function(text,...a){if(this.canvas.id==='vista-previa'){const t=this.getTransform(),c=this.canvas,rect=c.getBoundingClientRect(),w=this.measureText(String(text)),dx=rect.width/c.width,dy=rect.height/c.height;
       const x=a[0]+(this.textAlign==='right'||this.textAlign==='end'?-w.width/2:this.textAlign==='center'?0:w.width/2);
       const y=a[1]+(w.actualBoundingBoxDescent-w.actualBoundingBoxAscent)/2;
-      window.__textos.push({text:String(text),x:(t.a*x+t.c*y+t.e)*dx,y:(t.b*x+t.d*y+t.f)*dy})};return fn.call(this,text,...a)}}''')
+      window.__textos.push({text:String(text),color:String(this.fillStyle),x:(t.a*x+t.c*y+t.e)*dx,y:(t.b*x+t.d*y+t.f)*dy})};return fn.call(this,text,...a)}}''')
     if args.url:
         vista_url = args.url.rstrip('/') + '/vendor/vista-previa.js'
     else:
@@ -153,6 +153,15 @@ with sync_playwright() as p:
         click_text('RETIRAR LISTENER');assert txt('LAST=UNREGISTERED') and txt('COUNT=2'),page.evaluate('window.__textos');shot('D12-unregister')
         pos=page.evaluate('''()=>{let a=window.__textos.filter(v=>v.text==='CONSULTAR').at(-1),r=document.querySelector('canvas').getBoundingClientRect();return {x:r.left+a.x,y:r.top+a.y}}''');page.touchscreen.tap(pos['x'],pos['y']);idle();assert txt('LAST=UNREGISTERED') and txt('COUNT=3') and txt('APKC virtual touch') and txt('ADD=2 CHANGE=0 REMOVE=0'),page.evaluate('window.__textos');shot('D12-touch-after-unregister')
         print('PASS: fuentes observadas por ratón, teclado y toque de Chromium; unregister mantiene inventario sin callback',flush=True)
+    elif caso == 'd17':
+        grupos=['WINDOW','CONSTRUCT','INCLUDE','ATTACH','FACTORY','RESOURCES','CLASS','LAYOUT_PARAMS','XML_PARSER','OBSERVERS','ANIMATOR','XML_COLOR']
+        assert all(txt(n+'=PASS') for n in grupos),page.evaluate('window.__textos')
+        def color():return page.evaluate("window.__textos.filter(v=>v.text==='COLOR DE ESTADO').at(-1)?.color")
+        assert color()=='#336699',color();shot('D17-default')
+        for state,expected in [('SELECTED','#bb8800'),('DISABLED','#770000'),('DEFAULT','#336699')]:
+            click_text('CAMBIAR ESTADO');assert txt('STATE=PASS '+state) and color()==expected,(state,color(),page.evaluate('window.__textos'))
+            shot('D17-'+state.lower()+'-after');print('PASS: color Canvas',state,expected,flush=True)
+        print('PASS: doce grupos D17 y tres transiciones de color reales',flush=True)
     elif caso == 'd16':
         assert all(txt(v) for v in ['PLAIN=PASS','SELECTOR=PASS','PRIORITY=PASS','FALLBACK=PASS','NOTFOUND=PASS','REFLECTION=PASS','EXCEPTION=PASS']),page.evaluate('window.__textos')
         shot('D16-colores-reflexion');click_text('COMPROBAR COLA')

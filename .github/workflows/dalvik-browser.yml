@@ -48,8 +48,9 @@ jobs:
           bash laboratorio/fixtures/d14/build.sh "$PWD/evidence/d14.apk"
           bash laboratorio/fixtures/d15/build.sh "$PWD/evidence/d15.apk"
           bash laboratorio/fixtures/d16/build.sh "$PWD/evidence/d16.apk"
+          bash laboratorio/fixtures/d17/build.sh "$PWD/evidence/d17.apk"
           (cd web/apkc && go build -trimpath -o "$GITHUB_WORKSPACE/evidence/apkc" .)
-          (cd web/apkc && go test -count=1 -run 'TestD13|TestD14|TestD15|TestD16|TestElRelojNoDesbordaEnDifiere|TestRecursosSinteticosNoInventanRecursos|TestResolveAttribute' -v .) | tee evidence/d16-focused.log
+          (cd web/apkc && go test -count=1 -run 'TestD13|TestD14|TestD15|TestD16|TestD17|TestElRelojNoDesbordaEnDifiere|TestRecursosSinteticosNoInventanRecursos|TestResolveAttribute' -v .) | tee evidence/d16-focused.log
       - name: Real browser and OPFS
         run: |
           python3 -m pip install playwright
@@ -68,6 +69,7 @@ jobs:
           python3 laboratorio/fixtures/prueba-integrada.py dist evidence/d14.apk evidence/d14 d14 --url http://127.0.0.1:8765/ | tee evidence/d14.log
           python3 laboratorio/fixtures/prueba-integrada.py dist evidence/d15.apk evidence/d15 d15 --url http://127.0.0.1:8765/ | tee evidence/d15.log
           python3 laboratorio/fixtures/prueba-integrada.py dist evidence/d16.apk evidence/d16 d16 --url http://127.0.0.1:8765/ | tee evidence/d16.log
+          python3 laboratorio/fixtures/prueba-integrada.py dist evidence/d17.apk evidence/d17 d17 --url http://127.0.0.1:8765/ | tee evidence/d17.log
           python3 laboratorio/fixtures/prueba-opfs.py dist evidence/contador.apk evidence/perfil http://127.0.0.1:8765/ | tee evidence/opfs-restart.log
           mkdir -p evidence/external
           curl -fsSL --retry 2 --max-time 180 https://f-droid.org/repo/com.martinmimigames.simplefileexplorer_20.apk -o evidence/external/little-file-explorer.apk
