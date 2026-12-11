@@ -8540,3 +8540,76 @@ func TestD6AssetManagerLeeBytesOriginales(t *testing.T) {
 		}
 	}
 }
+func TestD8ConversionFlotanteSaturada(t *testing.T) {
+	for _, c := range []struct {
+		v float64
+		i int32
+		l int64
+	}{
+		{math.NaN(), 0, 0}, {math.Inf(1), math.MaxInt32, math.MaxInt64}, {math.Inf(-1), math.MinInt32, math.MinInt64},
+		{0x1p31, math.MaxInt32, 2147483648}, {-0x1p31, math.MinInt32, -2147483648}, {0x1p63, math.MaxInt32, math.MaxInt64}, {-0x1p63, math.MinInt32, math.MinInt64},
+		{-1.99, -1, -1}, {1.99, 1, 1}, {math.SmallestNonzeroFloat64, 0, 0}, {math.Copysign(0, -1), 0, 0},
+	} {
+		for _, raw := range []any{c.v, int64(math.Float64bits(c.v))} {
+			a, w, e := unaria(0x8a, raw)
+			if e != nil || w != 1 || a != c.i {
+				t.Errorf("d2i %v: %v %d %v want %v", raw, a, w, e, c.i)
+			}
+			a, w, e = unaria(0x8b, raw)
+			if e != nil || w != 2 || a != c.l {
+				t.Errorf("d2l %v: %v %d %v want %v", raw, a, w, e, c.l)
+			}
+		}
+		for _, raw := range []any{float32(c.v), int32(math.Float32bits(float32(c.v)))} {
+			a, w, e := unaria(0x87, raw)
+			if e != nil || w != 1 || a != c.i {
+				t.Errorf("f2i %v: %v %d %v want %v", raw, a, w, e, c.i)
+			}
+			a, w, e = unaria(0x88, raw)
+			if e != nil || w != 2 || a != c.l {
+				t.Errorf("f2l %v: %v %d %v want %v", raw, a, w, e, c.l)
+			}
+		}
+	}
+}
+func TestD8MathBitsYLimites(t *testing.T) {
+	m := maquinaDeStubs()
+	mathClass := []string{"Ljava/lang/Math;"}
+	for _, c := range []struct {
+		n, p string
+		args []any
+		want any
+	}{
+		{"sqrt", "(D)D", []any{int64(math.Float64bits(9))}, float64(3)},
+		{"abs", "(F)F", []any{int32(math.Float32bits(-12.5))}, float32(12.5)},
+		{"pow", "(DD)D", []any{int64(math.Float64bits(2)), float64(4)}, float64(16)},
+		{"scalb", "(DI)D", []any{int64(math.Float64bits(1.5)), int32(3)}, float64(12)},
+		{"round", "(F)I", []any{math.Nextafter32(.5, 0)}, int32(0)},
+		{"round", "(F)I", []any{float32(8388609)}, int32(8388609)},
+		{"round", "(D)J", []any{math.Nextafter(.5, 0)}, int64(0)},
+		{"round", "(D)J", []any{float64(4503599627370497)}, int64(4503599627370497)},
+		{"round", "(D)J", []any{math.Nextafter(-.5, math.Inf(-1))}, int64(-1)},
+		{"round", "(D)J", []any{float64(-.5)}, int64(0)},
+	} {
+		a, ok, e := m.intentaMatematica(mathClass, c.n, c.p, c.args)
+		if !ok || e != nil || a != c.want {
+			t.Errorf("%s %s %v: %v %v %v; want %v", c.n, c.p, c.args, a, ok, e, c.want)
+		}
+	}
+	for _, n := range []string{"min", "max"} {
+		for _, inf := range []float64{math.Inf(1), math.Inf(-1)} {
+			for _, a := range [][]any{{math.NaN(), inf}, {inf, math.NaN()}} {
+				v, ok, e := m.intentaMatematica(mathClass, n, "(DD)D", a)
+				if !ok || e != nil || !math.IsNaN(v.(float64)) {
+					t.Errorf("%s %v: %v %v", n, a, v, e)
+				}
+			}
+		}
+	}
+	for _, n := range []string{"floorDiv", "floorMod"} {
+		_, ok, e := m.intentaMatematica(mathClass, n, "(II)I", []any{int32(1), int32(0)})
+		if !ok || e == nil {
+			t.Errorf("%s: no exception", n)
+		}
+	}
+}

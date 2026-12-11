@@ -107,8 +107,9 @@ async function trabajo(fn) {
 function presentar(m, silencioso = false) {
   const cambiaActividad = modelo?.actividad !== m.actividad;
   if (modelo && cambiaActividad) { desplazamiento = 0; gesto = null; cerrarCampo(); }
-  modelo = m;
-  desplazamiento = Math.min(desplazamiento, maxDesplazamiento(m));
+  // El lienzo del laboratorio representa el área cliente, no un SystemUI simulado.
+  modelo = { ...m, decorSistema: false };
+  desplazamiento = Math.min(desplazamiento, maxDesplazamiento(modelo));
   pintar();
   if (!silencioso || cambiaActividad) status(`${m.paquete || 'APK'} · ${m.aproximado === false ? 'modelo' : 'modelo aproximado'} · ${m.actividad || ''}`);
   canvas.dataset.sesion = String(sesion);

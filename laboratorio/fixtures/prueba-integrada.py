@@ -52,11 +52,16 @@ with sync_playwright() as p:
     def open_apk():
         page.locator('#apk').set_input_files(str(apk));page.wait_for_function("document.querySelector('canvas').getAttribute('aria-busy')==='true'",timeout=5000);idle();assert c.get_attribute('data-instancias-sesion')=='1'
     # Observa únicamente texto pintado, no modifica modelo ni simula eventos.
-    page.evaluate('''()=>{const fn=CanvasRenderingContext2D.prototype.fillText;window.__textos=[];CanvasRenderingContext2D.prototype.fillText=function(text,...a){if(this.canvas.id==='vista-previa'){const t=this.getTransform(),d=this.canvas.width/this.canvas.clientWidth;window.__textos.push({text:String(text),x:(t.a*a[0]+t.c*a[1]+t.e)/d,y:(t.b*a[0]+t.d*a[1]+t.f)/d})};return fn.call(this,text,...a)}}''')
+    page.evaluate('''()=>{const proto=CanvasRenderingContext2D.prototype, fn=proto.fillText, clear=proto.clearRect;window.__textos=[];
+    proto.clearRect=function(...a){if(this.canvas.id==='vista-previa')window.__textos=[];return clear.apply(this,a)};
+    proto.fillText=function(text,...a){if(this.canvas.id==='vista-previa'){const t=this.getTransform(),c=this.canvas,rect=c.getBoundingClientRect(),w=this.measureText(String(text)),dx=rect.width/c.width,dy=rect.height/c.height;
+      const x=a[0]+(this.textAlign==='right'||this.textAlign==='end'?-w.width/2:this.textAlign==='center'?0:w.width/2);
+      const y=a[1]+(w.actualBoundingBoxDescent-w.actualBoundingBoxAscent)/2;
+      window.__textos.push({text:String(text),x:(t.a*x+t.c*y+t.e)*dx,y:(t.b*x+t.d*y+t.f)*dy})};return fn.call(this,text,...a)}}''')
     def txt(t):return page.evaluate('t=>window.__textos.some(v=>v.text===t)',t)
     def click_text(t, dx=0, primero=False):
-        pos=page.evaluate('''([t,dx,primero])=>{let a=window.__textos.filter(v=>v.text===t).at(primero?0:-1);if(!a)throw Error('No se pintó '+t);let c=document.querySelector('canvas'),r=c.getBoundingClientRect();return {x:r.left+a.x+dx,y:r.top+a.y-4}}''',[t,dx,primero])
-        page.evaluate('window.__textos=[]');page.mouse.click(pos['x'],pos['y']);idle()
+        pos=page.evaluate('''([t,dx,primero])=>{let a=window.__textos.filter(v=>v.text===t).at(primero?0:-1);if(!a)throw Error('No se pintó '+t);let c=document.querySelector('canvas'),r=c.getBoundingClientRect();return {x:r.left+a.x+dx,y:r.top+a.y}}''',[t,dx,primero])
+        page.mouse.click(pos['x'],pos['y']);idle()
     assert black();shot('D3-00-vacio');print('PASS: negro inicial',flush=True)
     page.locator('#apk').set_input_files({'name':'falso.apk','mimeType':'application/vnd.android.package-archive','buffer':b'bad'});page.wait_for_function("document.querySelector('#estado').textContent.startsWith('Error:')");assert black();print('PASS: APK inválida rechazada',flush=True)
     if caso=='explorador': page.locator('#permisoAlmacen').check()
@@ -71,7 +76,7 @@ with sync_playwright() as p:
         click_text('VOLVER');assert 'MainActivity' in status.inner_text();assert txt('1') and txt('Actividad reanudada'),page.evaluate('window.__textos');shot('D3-03-retorno');print('PASS: finish, estado y onRestart',flush=True)
         click_text('CONFIRMAR');assert txt('Confirmación') and txt('Aceptar');shot('D3-04-dialogo');print('PASS: diálogo real',flush=True)
         # Un botón de la actividad permanece dibujado debajo del modal, pero no debe recibir el clic.
-        pos=page.evaluate('''()=>{let a=window.__textos.filter(v=>v.text==='SUMAR').at(-1),r=document.querySelector('canvas').getBoundingClientRect();return {x:r.left+a.x,y:r.top+a.y-4}}''');page.mouse.click(pos['x'],pos['y']);idle();assert txt('Confirmación') and txt('1');print('PASS: modal bloquea clic de fondo',flush=True)
+        pos=page.evaluate('''()=>{let a=window.__textos.filter(v=>v.text==='SUMAR').at(-1),r=document.querySelector('canvas').getBoundingClientRect();return {x:r.left+a.x,y:r.top+a.y}}''');page.mouse.click(pos['x'],pos['y']);idle();assert txt('Confirmación') and txt('1');print('PASS: modal bloquea clic de fondo',flush=True)
         click_text('Aceptar');assert txt('Aceptado') and txt('1') and not txt('Confirmación'),page.evaluate('window.__textos');shot('D3-05-aceptado');print('PASS: callback positivo',flush=True)
         click_text('CONFIRMAR');assert txt('Cancelar');click_text('Cancelar');assert txt('Cancelado');shot('D3-06-cancelado');assert c.get_attribute('data-instancias-sesion')=='1';print('PASS: callback negativo, misma instancia',flush=True)
     elif caso == 'cronometro':
@@ -107,7 +112,7 @@ with sync_playwright() as p:
             return page.evaluate("""()=>window.__textos.filter(v=>['Download','Documents','Music','Android','test_files'].includes(v.text)).sort((a,b)=>a.y-b.y).map(v=>v.text)""")
         assert orden_filas()==['Android','Documents','Download','Music','test_files'],orden_filas()
         assert any(v['text'].startswith('Available size:') for v in page.evaluate('window.__textos')) and txt('Capacity size: 4.29GB'),page.evaluate('window.__textos')
-        menu();assert txt('Switch drive menu');click_text('Switch drive menu');shot('D6-01-drive');assert txt('/storage/emulated/0');click_text('/STORAGE/EMULATED/0');shot('D6-01b-drive-selected');assert txt('Download'),(status.inner_text(),page.evaluate('window.__textos'),page.locator('#registro').text_content())
+        menu();page.wait_for_function("window.__textos.some(v=>v.text==='Switch drive menu')",timeout=10000);assert txt('Switch drive menu');click_text('Switch drive menu');shot('D6-01-drive');assert txt('/storage/emulated/0');click_text('/STORAGE/EMULATED/0');shot('D6-01b-drive-selected');assert txt('Download'),(status.inner_text(),page.evaluate('window.__textos'),page.locator('#registro').text_content())
         for modo in ['By character ASC','By modified DESC','By modified ASC','By size DESC','By size ASC','By character DESC']:
             if not txt('New folder'): menu()
             assert txt(modo),page.evaluate('window.__textos');shot('D6-sort-'+modo.replace(' ','-'))

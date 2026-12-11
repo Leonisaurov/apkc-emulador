@@ -891,7 +891,7 @@ const DECORO_SISTEMA = { color: "#000000", arriba: 48, abajo: 24, referencia: 64
 // `maxDesplazamiento` pueda contar la banda inferior con la MISMA regla que el pintor, sin necesitar
 // el canvas. No es una medición nueva: solo consulta el árbol que el propio JSON publica.
 function modeloConDecor(modelo) {
-  if (!modelo || !modelo.raiz) return false;
+  if (!modelo || !modelo.raiz || modelo.decorSistema === false) return false;
   const pantalla = modelo.pantalla || PANTALLA_POR_DEFECTO;
   const altoPantalla = aNumeroOFinito(pantalla.alto) || PANTALLA_POR_DEFECTO.alto;
   if (!(altoPantalla > 0)) return false;

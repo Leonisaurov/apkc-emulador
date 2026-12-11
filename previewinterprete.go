@@ -9351,22 +9351,42 @@ func (m *maquinaDalvik) intentaMatematica(candidatos []string, nombre, proto str
 			return javaMathRoundFloat64(valor), true, nil
 		}
 	}
-	num := func(i int) float64 {
-		if i >= len(vals) {
-			return 0
-		}
-		switch v := vals[i].(type) {
-		case float64:
-			return v
-		case float32:
-			return float64(v)
-		case int64:
-			return float64(v)
-		case int32:
-			return float64(v)
-		}
-		return 0
+	// El descriptor distingue una constante int/long de los bits IEEE de float/double.
+	if len(vals) != len(ps) {
+		return nil, false, nil
 	}
+	numeros := make([]float64, len(vals))
+	for i, tipo := range ps {
+		switch tipo {
+		case "F":
+			v, err := aFloat32(vals[i])
+			if err != nil {
+				return nil, true, err
+			}
+			numeros[i] = float64(v)
+		case "D":
+			v, err := aFloat64(vals[i])
+			if err != nil {
+				return nil, true, err
+			}
+			numeros[i] = v
+		case "I":
+			v, err := aInt32(vals[i])
+			if err != nil {
+				return nil, true, err
+			}
+			numeros[i] = float64(v)
+		case "J":
+			v, err := aInt64(vals[i])
+			if err != nil {
+				return nil, true, err
+			}
+			numeros[i] = float64(v)
+		default:
+			return nil, false, nil
+		}
+	}
+	num := func(i int) float64 { return numeros[i] }
 	unarias := map[string]func(float64) float64{
 		"sqrt": math.Sqrt, "cbrt": math.Cbrt, "exp": math.Exp, "expm1": math.Expm1,
 		"log": math.Log, "log10": math.Log10, "log1p": math.Log1p,
@@ -9400,6 +9420,9 @@ func (m *maquinaDalvik) intentaMatematica(candidatos []string, nombre, proto str
 			return math.Ldexp(num(0), int(num(1))), true, nil
 		}
 	case "abs":
+		if len(vals) != 1 {
+			return nil, false, nil
+		}
 		switch ret {
 		case "D":
 			return math.Abs(num(0)), true, nil
@@ -9421,15 +9444,15 @@ func (m *maquinaDalvik) intentaMatematica(candidatos []string, nombre, proto str
 			switch ret {
 			case "D":
 				if nombre == "min" {
-					return math.Min(num(0), num(1)), true, nil
+					return javaMinMax(num(0), num(1), false), true, nil
 				}
-				return math.Max(num(0), num(1)), true, nil
+				return javaMinMax(num(0), num(1), true), true, nil
 			case "F":
 				a, b := num(0), num(1)
 				if nombre == "min" {
-					return float32(math.Min(a, b)), true, nil
+					return float32(javaMinMax(a, b, false)), true, nil
 				}
-				return float32(math.Max(a, b)), true, nil
+				return float32(javaMinMax(a, b, true)), true, nil
 			case "I":
 				a, _ := vals[0].(int32)
 				b, _ := vals[1].(int32)
@@ -9458,6 +9481,9 @@ func (m *maquinaDalvik) intentaMatematica(candidatos []string, nombre, proto str
 		if ret == "I" && len(ps) >= 2 && ps[0] == "I" {
 			a, _ := vals[0].(int32)
 			b, _ := vals[1].(int32)
+			if b == 0 {
+				return nil, true, nuevaExcepcion("Ljava/lang/ArithmeticException;", "/ by zero")
+			}
 			q := a / b
 			if b != 0 && a%b != 0 && (a < 0) != (b < 0) {
 				q--
@@ -9468,6 +9494,9 @@ func (m *maquinaDalvik) intentaMatematica(candidatos []string, nombre, proto str
 		if ret == "I" && len(ps) >= 2 && ps[0] == "I" {
 			a, _ := vals[0].(int32)
 			b, _ := vals[1].(int32)
+			if b == 0 {
+				return nil, true, nuevaExcepcion("Ljava/lang/ArithmeticException;", "/ by zero")
+			}
 			r := a % b
 			if b != 0 && r != 0 && (a < 0) != (b < 0) {
 				r += b
@@ -9478,31 +9507,66 @@ func (m *maquinaDalvik) intentaMatematica(candidatos []string, nombre, proto str
 	return nil, false, nil
 }
 
-func javaMathRoundFloat32(valor float32) int32 {
-	if math.IsNaN(float64(valor)) {
-		return 0
+// Java prioriza NaN incluso si el otro operando es infinito; Go Min/Max no.
+func javaMinMax(a, b float64, max bool) float64 {
+	if math.IsNaN(a) {
+		return a
 	}
-	if math.IsInf(float64(valor), 1) || valor >= float32(math.MaxInt32) {
-		return math.MaxInt32
+	if math.IsNaN(b) {
+		return b
 	}
-	if math.IsInf(float64(valor), -1) || valor <= float32(math.MinInt32) {
-		return math.MinInt32
+	if max {
+		return math.Max(a, b)
 	}
-	return int32(math.Floor(float64(float32(valor + 0.5))))
+	return math.Min(a, b)
 }
 
-func javaMathRoundFloat64(valor float64) int64 {
-	if math.IsNaN(valor) {
+// JLS: truncamiento hacia cero, NaN a cero, saturación en ambos extremos.
+func javaFloatToInt(v float64) int32 {
+	if math.IsNaN(v) {
 		return 0
 	}
-	if math.IsInf(valor, 1) || valor >= 0x1p63 {
+	if v >= 0x1p31 {
+		return math.MaxInt32
+	}
+	if v <= -0x1p31 {
+		return math.MinInt32
+	}
+	return int32(v)
+}
+func javaFloatToLong(v float64) int64 {
+	if math.IsNaN(v) {
+		return 0
+	}
+	if v >= 0x1p63 {
 		return math.MaxInt64
 	}
-	if math.IsInf(valor, -1) || valor <= -0x1p63 {
+	if v <= -0x1p63 {
 		return math.MinInt64
 	}
-	return int64(math.Floor(valor + 0.5))
+	return int64(v)
 }
+
+// Comparar la fracción evita el redondeo adicional de x+0.5 cerca de medio y de enteros grandes.
+func javaRound(v float64) float64 {
+	if math.IsNaN(v) || math.IsInf(v, 0) {
+		return v
+	}
+	if math.Abs(v) >= 0x1p52 {
+		return v
+	}
+	// La resta exacta para positivos y negativos cerca de medio evita perder el bit de redondeo.
+	i, f := math.Modf(v)
+	if f >= 0.5 {
+		return i + 1
+	}
+	if f < -0.5 {
+		return i - 1
+	}
+	return i
+}
+func javaMathRoundFloat32(v float32) int32 { return javaFloatToInt(javaRound(float64(v))) }
+func javaMathRoundFloat64(v float64) int64 { return javaFloatToLong(javaRound(v)) }
 
 // intentaAtomico modela la familia `java.util.concurrent.atomic` sin nombrar ninguna aplicación.
 // `AtomicReferenceFieldUpdater` no guarda el valor: enlaza un campo de un objeto Dalvik; y
@@ -21065,19 +21129,19 @@ func unaria(op byte, v any) (any, int, error) {
 		return float64(x), 2, err
 	case 0x87: // float-to-int
 		x, err := aFloat32(v)
-		return int32(x), 1, err
+		return javaFloatToInt(float64(x)), 1, err
 	case 0x88: // float-to-long
 		x, err := aFloat32(v)
-		return int64(x), 2, err
+		return javaFloatToLong(float64(x)), 2, err
 	case 0x89: // float-to-double
 		x, err := aFloat32(v)
 		return float64(x), 2, err
 	case 0x8a: // double-to-int
 		x, err := aFloat64(v)
-		return int32(x), 1, err
+		return javaFloatToInt(float64(x)), 1, err
 	case 0x8b: // double-to-long
 		x, err := aFloat64(v)
-		return int64(x), 2, err
+		return javaFloatToLong(float64(x)), 2, err
 	case 0x8c: // double-to-float
 		x, err := aFloat64(v)
 		return float32(x), 1, err
