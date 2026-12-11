@@ -811,6 +811,18 @@ func cargadorNativoARM64DeAPK(zr *zip.Reader) func(string) ([]byte, error) {
 	return cargadorNativoARM64DeAPKConLimite(zr, limiteNativaEjecutable)
 }
 
+// El puente de System.loadLibrary recibe el mismo catálogo que DT_NEEDED.
+// El perfil nunca se mezcla con la ROM privada de la aplicación.
+func cargadorNativoARM64ConPerfil(zr *zip.Reader, perfil *nativearm64.AndroidGuestSystemProfile) func(string) ([]byte, error) {
+	apk := cargadorNativoARM64DeAPK(zr)
+	return func(nombre string) ([]byte, error) {
+		if nativearm64.IsAndroidSystemLibrary(nombre) {
+			return perfil.OpenLibrary(nombre)
+		}
+		return apk(nombre)
+	}
+}
+
 func cargadorNativoARM64DeAPKConLimite(zr *zip.Reader, limite uint64) func(string) ([]byte, error) {
 	if limite > limiteNativaEjecutable {
 		limite = limiteNativaEjecutable
@@ -2218,7 +2230,7 @@ func modeloVistaDeAPKConOpciones(datos []byte, o opcionesPreview) (*modeloVista,
 					for _, caracteristica := range o.caracteristicas {
 						prog.caracteristicasSistema[caracteristica] = true
 					}
-				}, cargadorNativoARM64DeAPK(zr))
+				}, cargadorNativoARM64ConPerfil(zr, perfilSistema))
 			if errEventos != nil {
 				return nil, errEventos
 			}
