@@ -810,6 +810,7 @@ func (s *sesionPreview) modeloConResultado() (*modeloVista, error) {
 	raiz = expandeIncludes(raiz, zr, tabla, map[uint32]bool{})
 	anotaRecursos(raiz, s.res)
 	cargaImagenes(raiz, zr, tabla)
+	anotaImagenes(raiz, s.res)
 	coloca(raiz, 0, 0, dpPantallaAncho, dpPantallaAlto)
 	anotaTextoDinamico(raiz, s.res)
 	anotaVisibilidad(raiz, s.res)

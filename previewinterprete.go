@@ -47,6 +47,9 @@ import (
 	"crypto/sha256"
 	"crypto/sha512"
 	"fmt"
+	"image"
+	"image/color"
+	"image/draw"
 	"io"
 	"math"
 	"math/bits"
@@ -3308,7 +3311,7 @@ func (m *maquinaDalvik) recursosDeVista() []recursoVista {
 	}
 	pares := make([]par, 0, len(m.recursos)+len(m.bitmaps))
 	for v, d := range m.recursos {
-		pares = append(pares, par{vista: v, drawable: d,
+		pares = append(pares, par{vista: v, drawable: d, imagen: m.vectorImageD18(d),
 			clave: fmt.Sprintf("recurso/%08x", d)})
 	}
 	for v, bitmap := range m.bitmaps {
@@ -3321,6 +3324,10 @@ func (m *maquinaDalvik) recursosDeVista() []recursoVista {
 		pares = append(pares, par{vista: v, imagen: imagen, clave: clave})
 	}
 	for v := range m.imagenActualizada {
+		if bmp := bitmapRasterD18(v.campos["vista.bitmapD18"]); bmp != nil {
+			pares = append(pares, par{vista: v, imagen: imageRasterD18(bmp), clave: "bitmap/managed"})
+			continue
+		}
 		if _, ok := m.recursos[v]; ok {
 			continue
 		}
@@ -5237,8 +5244,10 @@ func claveDeMapaConProfundidad(v any, profundidad int, vistos map[*objetoDalvik]
 		return textoDe(v)
 	}
 	// El `KClass` de Kotlin envuelve el `java.lang.Class` en su campo `jClass`.
-	if jc, hay := o.campos["Lkotlin/jvm/internal/ClassReference;.jClass"].(*objetoDalvik); hay && jc != nil {
-		if t, _ := jc.campos["Ljava/lang/Class;.$tipo"].(string); t != "" {
+	// Both Kotlin reflection implementations wrap a Java Class. KClass equality is
+	// class identity, not identity of the wrapper allocated by getOrCreateKotlinClass.
+	for _, owner := range []string{"Lkotlin/jvm/internal/ClassReference;", "Lkotlin/reflect/jvm/internal/KClassImpl;"} {
+		if t := claseDeLiteral(o.campos[owner+".jClass"]); t != "" {
 			return t
 		}
 	}
@@ -14657,6 +14666,17 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			return boolAInt(v&mask != 0), true, nil
 		}
 	}
+	if es("Landroid/view/Gravity;") && nombre == "getAbsoluteGravity" && proto == "(II)I" && len(vals) == 2 {
+		g, e := aInt32(vals[0])
+		if e != nil {
+			return nil, true, e
+		}
+		d, e := aInt32(vals[1])
+		if e != nil {
+			return nil, true, e
+		}
+		return absoluteGravityD18(g, d), true, nil
+	}
 	// La familia de `Sequence`/`Iterator` se atiende en `atiendeSecuencia`, antes de que el dex
 	// ejecute `generateSequence` y entregue un iterador nulo (enganche en `invoca`).
 	// las clases a las que se les reconoce texto y etiqueta de view: la View genérica que crea
@@ -14680,6 +14700,25 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			"Landroid/widget/CompoundButton;", "Landroid/widget/CheckedTextView;")
 	}
 	obj, _ := receptor.(*objetoDalvik)
+	if obj != nil && esVista() {
+		switch nombre {
+		case "setLayoutDirection":
+			if proto == "(I)V" && len(vals) == 1 {
+				d, e := aInt32(vals[0])
+				if e != nil {
+					return nil, true, e
+				}
+				if d >= 0 && d <= 3 {
+					obj.campos["vista.layoutDirectionD18"] = d
+				}
+				return nil, true, nil
+			}
+		case "getLayoutDirection":
+			if proto == "()I" && len(vals) == 0 {
+				return layoutDirectionD18(obj), true, nil
+			}
+		}
+	}
 	if obj != nil {
 		if x, ok := obj.campos["xml.parserD17"].(*xmlParserD17); ok {
 			if v, ok, e := x.call(obj, nombre, proto, vals); ok || e != nil {
@@ -14706,6 +14745,9 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 	}
 
 	if v, ok, err := m.intentaStubXML(candidatos, nombre, proto, vals, receptor); ok || err != nil {
+		return v, ok, err
+	}
+	if v, ok, err := m.bitmapD18(es("Landroid/graphics/BitmapFactory;"), es("Landroid/graphics/Bitmap;"), obj, nombre, proto, vals); ok || err != nil {
 		return v, ok, err
 	}
 	if obj != nil && obj.nativeBitmap != nil {
@@ -16810,6 +16852,9 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			}
 			v := &objetoDalvik{clase: "Landroid/view/Window;", campos: map[string]any{}}
 			obj.campos["ventana.window"] = v
+			if root := obj.campos["actividad.raizD18"]; root != nil {
+				v.campos["ventana.contenido"] = root
+			}
 			return v, true, nil
 		}
 	case "getAttributes", "setAttributes", "addFlags", "clearFlags", "setLayout", "setSoftInputMode", "setDimAmount", "setType", "setFormat":
@@ -17520,6 +17565,7 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 				m.imagenActualizada = map[*objetoDalvik]bool{}
 			}
 			m.imagenActualizada[obj] = true
+			delete(obj.campos, "vista.bitmapD18")
 			delete(m.recursos, obj)
 			delete(m.bitmaps, obj)
 			if d, _ := vals[0].(*objetoDalvik); d != nil {
@@ -18094,6 +18140,22 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 		if es("Landroid/app/Activity;", "Landroid/app/ListActivity;", "Landroid/app/ActivityGroup;") {
 			return nil, true, nil
 		}
+	case "getDefaultSharedPreferences", "getDefaultSharedPreferencesName":
+		if es("Landroid/preference/PreferenceManager;", "Landroidx/preference/PreferenceManager;") && len(vals) == 1 {
+			ctx, _ := vals[0].(*objetoDalvik)
+			if ctx == nil {
+				return nil, true, nuevaExcepcion("Ljava/lang/NullPointerException;", "context")
+			}
+			pkg := ""
+			if pkg == "" && m.tabla != nil {
+				pkg = m.tabla.nombrePaquete
+			}
+			name := pkg + "_preferences"
+			if nombre == "getDefaultSharedPreferencesName" {
+				return cadenaObjeto(name), true, nil
+			}
+			return &objetoDalvik{clase: "Landroid/content/SharedPreferences;", campos: map[string]any{}, prefsFichero: name}, true, nil
+		}
 	case "getSharedPreferences":
 		// el SharedPreferences de la app: un almacén en memoria por nombre de fichero, compartido por
 		// todas las pantallas y por la instancia recreada. El fichero no se crea hasta que se escribe,
@@ -18362,6 +18424,13 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 					return nil, true, nuevaExcepcion("Ljava/lang/NullPointerException;", "setContentView(null)")
 				}
 				delete(obj.campos, "actividad.contenido")
+				obj.campos["actividad.raizD18"] = o
+				if w, _ := obj.campos["ventana.window"].(*objetoDalvik); w != nil {
+					w.campos["ventana.contenido"] = o
+				}
+				if o.campos["vista.infladaD17"] == true {
+					m.registerInflatedD18(o)
+				}
 				m.layoutID = o.layoutID
 				if o.layoutID == 0 {
 					obj.campos["actividad.contenido"] = o
@@ -18371,6 +18440,10 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			if id, err := aInt32(vals[0]); err == nil {
 				if obj == m.actividad && obj != nil {
 					delete(obj.campos, "actividad.contenido")
+					delete(obj.campos, "actividad.raizD18")
+					if w, _ := obj.campos["ventana.window"].(*objetoDalvik); w != nil {
+						delete(w.campos, "ventana.contenido")
+					}
 				}
 				m.layoutID = uint32(id)
 				if obj == m.actividad && m.apk != nil && m.tabla != nil {
@@ -18398,6 +18471,12 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 						return nil, true, nil
 					}
 					// Todavía no se materializan todos los widgets del framework.
+				}
+			}
+			if obj != nil && obj == m.actividad {
+				if root, _ := obj.campos["actividad.raizD18"].(*objetoDalvik); root != nil && root.campos["vista.infladaD17"] == true {
+					v, e := m.buscaVistaInflada(root, uint32(id), map[*objetoDalvik]bool{})
+					return v, true, e
 				}
 			}
 			// dentro de una vista inflada, el findViewById es el de esa instancia: dos filas del
@@ -18514,9 +18593,26 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 						restaura(h)
 					}
 				}
+				idx := len(obj.hijosCodigo)
+				indexed := proto == "(Landroid/view/View;I)V" || proto == "(Landroid/view/View;ILandroid/view/ViewGroup$LayoutParams;)V"
+				if indexed {
+					i, e := aInt32(vals[1])
+					if e != nil {
+						return nil, true, e
+					}
+					if i >= 0 {
+						idx = int(i)
+					}
+					if idx > len(obj.hijosCodigo) {
+						return nil, true, nuevaExcepcion("Ljava/lang/IndexOutOfBoundsException;", "addView index %d", idx)
+					}
+				}
+				if padre, _ := hijo.campos[clavePadreVista].(*objetoDalvik); padre != nil && (indexed || obj.campos["vista.infladaD17"] == true) {
+					return nil, true, nuevaExcepcion("Ljava/lang/IllegalStateException;", "child already has a parent")
+				}
 				restaura(hijo)
 				hijo.campos[clavePadreVista] = obj
-				obj.hijosCodigo = append(obj.hijosCodigo, hijo)
+				obj.hijosCodigo = slices.Insert(obj.hijosCodigo, idx, hijo)
 				if hijo.id != 0 {
 					if obj.vistas == nil {
 						obj.vistas = map[uint32]*objetoDalvik{}
@@ -18527,7 +18623,7 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 					if m.contenedores == nil {
 						m.contenedores = map[uint32][]*objetoDalvik{}
 					}
-					m.contenedores[obj.id] = append(m.contenedores[obj.id], hijo)
+					m.contenedores[obj.id] = append([]*objetoDalvik(nil), obj.hijosCodigo...)
 				}
 			}
 			return nil, true, nil
@@ -18560,6 +18656,22 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 				m.listaRefrescada = obj.id
 			}
 			return nil, true, nil
+		}
+	case "indexOfChild":
+		if len(vals) == 1 && obj != nil && (esVista() || es("Landroid/view/ViewGroup;")) {
+			v, _ := vals[0].(*objetoDalvik)
+			return int32(slices.Index(obj.hijosCodigo, v)), true, nil
+		}
+	case "removeViewAt":
+		if len(vals) == 1 && obj != nil && (esVista() || es("Landroid/view/ViewGroup;")) {
+			i, e := aInt32(vals[0])
+			if e != nil {
+				return nil, true, e
+			}
+			if i < 0 || int(i) >= len(obj.hijosCodigo) {
+				return nil, true, nuevaExcepcion("Ljava/lang/IndexOutOfBoundsException;", "removeViewAt %d", i)
+			}
+			return m.intentaStub(candidatos, "removeView", "(Landroid/view/View;)V", []any{obj.hijosCodigo[i]}, obj)
 		}
 	case "removeView":
 		// Quitar una vista suelta la retira del contenedor: el modelo debe dejar de publicarla
@@ -20116,6 +20228,7 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 				m.imagenActualizada = map[*objetoDalvik]bool{}
 			}
 			m.imagenActualizada[obj] = true
+			delete(obj.campos, "vista.bitmapD18")
 			delete(m.bitmaps, obj)
 			if n == 0 {
 				delete(m.recursos, obj)
@@ -20132,8 +20245,12 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 				m.imagenActualizada = map[*objetoDalvik]bool{}
 			}
 			m.imagenActualizada[obj] = true
+			delete(obj.campos, "vista.bitmapD18")
 			delete(m.recursos, obj)
 			bitmap, _ := vals[0].(*objetoDalvik)
+			if bitmapRasterD18(bitmap) != nil {
+				obj.campos["vista.bitmapD18"] = bitmap
+			}
 			if bitmap == nil || bitmap.nativeBitmap == nil {
 				delete(m.bitmaps, obj)
 			} else {
@@ -24123,6 +24240,9 @@ func (m *maquinaDalvik) inflateD17(layout uint32, ctx any, parent *objetoDalvik,
 		v.campos["vista.attributeSet"] = attrs
 		v.campos["layoutInflater.context"] = ctx
 		v.campos["vista.infladaD17"] = true
+		if a, ok := e.atributo(uriDeRecursos, "layoutDirection"); ok {
+			v.campos["vista.layoutDirectionD18"] = int32(a.datos)
+		}
 		if a, ok := e.atributo(uriDeRecursos, "text"); ok {
 			v.texto = c.texto(a)
 		}
@@ -25058,4 +25178,489 @@ func fillLayoutParamsD17(p, attrs *objetoDalvik) {
 			p.campos[c+".gravity"] = read("layout_gravity", -1)
 		}
 	}
+}
+
+// Android Gravity.getAbsoluteGravity: resolve relative horizontal bits, preserving vertical and clip flags.
+func absoluteGravityD18(g, d int32) int32 {
+	const relative int32 = 0x00800000
+	const start int32 = relative | 3
+	const end int32 = relative | 5
+	if g&relative != 0 {
+		if g&start == start {
+			g &^= start
+			if d == 1 {
+				g |= 5
+			} else {
+				g |= 3
+			}
+		} else if g&end == end {
+			g &^= end
+			if d == 1 {
+				g |= 3
+			} else {
+				g |= 5
+			}
+		}
+		g &^= relative
+	}
+	return g
+}
+
+// Views inherit layout direction unless explicitly set. The current virtual display defaults to LTR.
+func layoutDirectionD18(v *objetoDalvik) int32 {
+	seen := map[*objetoDalvik]bool{}
+	for v != nil && !seen[v] {
+		seen[v] = true
+		if d, ok := v.campos["vista.layoutDirectionD18"].(int32); ok {
+			if d == 0 || d == 1 {
+				return d
+			}
+			if d == 3 {
+				return 0
+			}
+		}
+		v, _ = v.campos[clavePadreVista].(*objetoDalvik)
+	}
+	return 0
+}
+
+// D18 managed raster: no JNI memory or ABI changes.
+func bitmapRasterD18(v any) *image.NRGBA {
+	o, _ := v.(*objetoDalvik)
+	if o == nil {
+		return nil
+	}
+	b, _ := o.campos["bitmap.rasterD18"].(*image.NRGBA)
+	return b
+}
+func newBitmapD18(b *image.NRGBA, mutable bool) *objetoDalvik {
+	return &objetoDalvik{clase: "Landroid/graphics/Bitmap;", campos: map[string]any{"bitmap.rasterD18": b, "bitmap.mutableD18": mutable}}
+}
+func imageRasterD18(b *image.NRGBA) *imagenVista {
+	w, h := b.Bounds().Dx(), b.Bounds().Dy()
+	sw, sh := dimensionesMuestreoImagen(w, h)
+	out := &imagenVista{Ancho: w, Alto: h}
+	for y := 0; y < sh; y++ {
+		for x := 0; x < sw; x++ {
+			c := b.NRGBAAt((2*x+1)*w/(2*sw), (2*y+1)*h/(2*sh))
+			out.Pixeles = append(out.Pixeles, fmt.Sprintf("#%02x%02x%02x%02x", c.R, c.G, c.B, c.A))
+		}
+	}
+	return out
+}
+func (m *maquinaDalvik) registerInflatedD18(root *objetoDalvik) {
+	if m.vistas == nil {
+		m.vistas = map[uint32]*objetoDalvik{}
+	}
+	seen := map[*objetoDalvik]bool{}
+	var walk func(*objetoDalvik)
+	walk = func(v *objetoDalvik) {
+		if v == nil || seen[v] {
+			return
+		}
+		seen[v] = true
+		if v.id != 0 && v.id != 0xffffffff {
+			m.vistas[v.id] = v
+		}
+		for _, h := range v.hijosCodigo {
+			walk(h)
+		}
+	}
+	walk(root)
+}
+func (m *maquinaDalvik) bitmapD18(factory, bitmap bool, o *objetoDalvik, name, proto string, a []any) (any, bool, error) {
+	bad := func(msg string) (any, bool, error) {
+		return nil, true, nuevaExcepcion("Ljava/lang/IllegalArgumentException;", "%s", msg)
+	}
+	if factory && name == "decodeResource" && proto == "(Landroid/content/res/Resources;I)Landroid/graphics/Bitmap;" && len(a) == 2 {
+		id, e := aInt32(a[1])
+		if e != nil {
+			return nil, true, e
+		}
+		if m.apk == nil || m.tabla == nil {
+			return nil, true, nil
+		}
+		rid := uint32(id)
+		var bl bloqueTipo
+		var en entradaRecurso
+		var ok bool
+		for i := 0; i < 32; i++ {
+			bl, en, ok = entradaDeIdPorDensidad(m.tabla, rid, dpiPantalla)
+			if !ok || en.ausente || en.compleja {
+				return nil, true, nil
+			}
+			if en.valor.tipo != tipoReferencia {
+				break
+			}
+			rid = en.valor.datos
+		}
+		if en.valor.tipo != tipoCadena || int(en.valor.datos) >= len(m.tabla.global.cadenas) {
+			return nil, true, nil
+		}
+		route := m.tabla.global.cadenas[en.valor.datos]
+		data, e := entradaDeZip(m.apk, route)
+		if e != nil {
+			return nil, true, nil
+		}
+		cfg, _, e := image.DecodeConfig(bytes.NewReader(data))
+		if e != nil || cfg.Width <= 0 || cfg.Height <= 0 || int64(cfg.Width)*int64(cfg.Height) > 16_000_000 {
+			return nil, true, nil
+		}
+		src, e := decodificaDrawable(data)
+		if e != nil {
+			return nil, true, nil
+		}
+		w, h := cfg.Width, cfg.Height
+		d := densidadDeBloque(bl, route)
+		if densidadDeConfig(bl.config) == 0xffff {
+			d = dpiPantalla
+		}
+		if d > 0 && d != dpiPantalla {
+			w = max(1, (w*dpiPantalla+d/2)/d)
+			h = max(1, (h*dpiPantalla+d/2)/d)
+		}
+		if int64(w)*int64(h) > 16_000_000 {
+			return nil, true, nil
+		}
+		dst := image.NewNRGBA(image.Rect(0, 0, w, h))
+		for y := 0; y < h; y++ {
+			for x := 0; x < w; x++ {
+				dst.Set(x, y, src.At(src.Bounds().Min.X+x*cfg.Width/w, src.Bounds().Min.Y+y*cfg.Height/h))
+			}
+		}
+		return newBitmapD18(dst, false), true, nil
+	}
+	if bitmap && name == "createBitmap" && o == nil && (proto == "(Landroid/graphics/Bitmap;)Landroid/graphics/Bitmap;" || proto == "(Landroid/graphics/Bitmap;IIII)Landroid/graphics/Bitmap;") {
+		if len(a) == 1 || len(a) == 5 {
+			if src := bitmapRasterD18(a[0]); src != nil {
+				r := src.Bounds()
+				if len(a) == 5 {
+					v := make([]int32, 4)
+					for i := range v {
+						n, e := aInt32(a[i+1])
+						if e != nil {
+							return nil, true, e
+						}
+						v[i] = n
+					}
+					if v[0] < 0 || v[1] < 0 || v[2] <= 0 || v[3] <= 0 || int64(v[0])+int64(v[2]) > int64(r.Dx()) || int64(v[1])+int64(v[3]) > int64(r.Dy()) {
+						return bad("invalid bitmap crop")
+					}
+					r = image.Rect(int(v[0]), int(v[1]), int(v[0]+v[2]), int(v[1]+v[3]))
+				}
+				if r == src.Bounds() {
+					if b, _ := a[0].(*objetoDalvik); b.campos["bitmap.mutableD18"] != true {
+						return b, true, nil
+					}
+				}
+				dst := image.NewNRGBA(image.Rect(0, 0, r.Dx(), r.Dy()))
+				draw.Draw(dst, dst.Bounds(), src, r.Min, draw.Src)
+				return newBitmapD18(dst, false), true, nil
+			}
+		}
+	}
+	if b := bitmapRasterD18(o); b != nil && bitmap {
+		w, h := b.Bounds().Dx(), b.Bounds().Dy()
+		switch name {
+		case "getWidth":
+			return int32(w), true, nil
+		case "getHeight":
+			return int32(h), true, nil
+		case "getRowBytes":
+			return int32(b.Stride), true, nil
+		case "getByteCount", "getAllocationByteCount":
+			return int32(len(b.Pix)), true, nil
+		case "hasAlpha":
+			return int32(1), true, nil
+		case "isMutable":
+			return boolAInt(o.campos["bitmap.mutableD18"] == true), true, nil
+		case "getPixel":
+			if len(a) == 2 {
+				x, e := aInt32(a[0])
+				if e != nil {
+					return nil, true, e
+				}
+				y, e := aInt32(a[1])
+				if e != nil {
+					return nil, true, e
+				}
+				if !image.Pt(int(x), int(y)).In(b.Bounds()) {
+					return bad("pixel outside bitmap")
+				}
+				c := b.NRGBAAt(int(x), int(y))
+				return int32(uint32(c.A)<<24 | uint32(c.R)<<16 | uint32(c.G)<<8 | uint32(c.B)), true, nil
+			}
+		}
+	}
+	return nil, false, nil
+}
+
+// D18: filled vector paths, with explicit rejection of unsupported constructs.
+// Raster coordinates are mapped from viewport units; subpixel sampling is deterministic.
+var vectorTokenD18 = regexp.MustCompile(`[A-Za-z]|[-+]?(?:[0-9]*\.[0-9]+|[0-9]+\.?[0-9]*)(?:[eE][-+]?[0-9]+)?`)
+
+type vectorPointD18 struct{ x, y float64 }
+
+func vectorContoursD18(data string) ([][]vectorPointD18, bool) {
+	tokens := vectorTokenD18.FindAllString(data, -1)
+	if len(tokens) > 4096 {
+		return nil, false
+	}
+	var paths [][]vectorPointD18
+	var cur, start vectorPointD18
+	var poly []vectorPointD18
+	var cmd byte
+	var control vectorPointD18
+	var prev byte
+	finish := func() {
+		if len(poly) > 2 {
+			paths = append(paths, poly)
+		}
+		poly = nil
+	}
+	for i := 0; i < len(tokens); {
+		t := tokens[i]
+		if len(t) == 1 && ((t[0] >= 'A' && t[0] <= 'Z') || (t[0] >= 'a' && t[0] <= 'z')) {
+			cmd = t[0]
+			i++
+			if cmd == 'Z' || cmd == 'z' {
+				finish()
+				cur = start
+				prev = cmd
+				cmd = 0
+				continue
+			}
+		}
+		relative := cmd >= 'a' && cmd <= 'z'
+		upper := cmd
+		if relative {
+			upper -= 32
+		}
+		n := map[byte]int{'M': 2, 'L': 2, 'H': 1, 'V': 1, 'C': 6, 'S': 4, 'Q': 4, 'T': 2}[upper]
+		if n == 0 || i+n > len(tokens) {
+			return nil, false
+		}
+		v := make([]float64, n)
+		for j := range v {
+			f, e := strconv.ParseFloat(tokens[i+j], 64)
+			if e != nil || math.IsInf(f, 0) || math.IsNaN(f) {
+				return nil, false
+			}
+			v[j] = f
+		}
+		i += n
+		pt := func(x, y float64) vectorPointD18 {
+			if relative {
+				return vectorPointD18{x + cur.x, y + cur.y}
+			}
+			return vectorPointD18{x, y}
+		}
+		switch upper {
+		case 'M':
+			finish()
+			cur = pt(v[0], v[1])
+			start = cur
+			poly = append(poly, cur)
+			if relative {
+				cmd = 'l'
+			} else {
+				cmd = 'L'
+			}
+		case 'L', 'H', 'V':
+			if len(poly) == 0 {
+				poly = append(poly, cur)
+			}
+			switch upper {
+			case 'L':
+				cur = pt(v[0], v[1])
+			case 'H':
+				if relative {
+					cur.x += v[0]
+				} else {
+					cur.x = v[0]
+				}
+			case 'V':
+				if relative {
+					cur.y += v[0]
+				} else {
+					cur.y = v[0]
+				}
+			}
+			poly = append(poly, cur)
+		case 'C', 'S', 'Q', 'T':
+			if len(poly) == 0 {
+				poly = append(poly, cur)
+			}
+			a, b, end := cur, cur, cur
+			if upper == 'C' {
+				a, b, end = pt(v[0], v[1]), pt(v[2], v[3]), pt(v[4], v[5])
+			} else if upper == 'S' {
+				if prev == 'C' || prev == 'S' {
+					a = vectorPointD18{2*cur.x - control.x, 2*cur.y - control.y}
+				}
+				b, end = pt(v[0], v[1]), pt(v[2], v[3])
+			} else if upper == 'Q' {
+				a, end = pt(v[0], v[1]), pt(v[2], v[3])
+			} else {
+				if prev == 'Q' || prev == 'T' {
+					a = vectorPointD18{2*cur.x - control.x, 2*cur.y - control.y}
+				}
+				end = pt(v[0], v[1])
+			}
+			for k := 1; k <= 16; k++ {
+				t := float64(k) / 16
+				u := 1 - t
+				var p vectorPointD18
+				if upper == 'C' || upper == 'S' {
+					p = vectorPointD18{u*u*u*cur.x + 3*u*u*t*a.x + 3*u*t*t*b.x + t*t*t*end.x, u*u*u*cur.y + 3*u*u*t*a.y + 3*u*t*t*b.y + t*t*t*end.y}
+				} else {
+					p = vectorPointD18{u*u*cur.x + 2*u*t*a.x + t*t*end.x, u*u*cur.y + 2*u*t*a.y + t*t*end.y}
+				}
+				poly = append(poly, p)
+			}
+			if upper == 'C' || upper == 'S' {
+				control = b
+			} else {
+				control = a
+			}
+			cur = end
+		}
+		prev = upper
+	}
+	finish()
+	return paths, len(paths) > 0
+}
+func vectorInsideD18(paths [][]vectorPointD18, x, y float64, even bool) bool {
+	w := 0
+	for _, p := range paths {
+		for i, a := range p {
+			b := p[(i+1)%len(p)]
+			cross := (b.x-a.x)*(y-a.y) - (x-a.x)*(b.y-a.y)
+			if a.y <= y && b.y > y && cross > 0 {
+				w++
+			}
+			if a.y > y && b.y <= y && cross < 0 {
+				w--
+			}
+		}
+	}
+	if even {
+		return w%2 != 0
+	}
+	return w != 0
+}
+func (m *maquinaDalvik) vectorImageD18(id uint32) *imagenVista {
+	v, _, e := resolveResourceD17(m.tabla, id, true)
+	if e != nil || v.tipo != tipoCadena || m.apk == nil || m.tabla == nil || int(v.datos) >= len(m.tabla.global.cadenas) {
+		return nil
+	}
+	route := m.tabla.global.cadenas[v.datos]
+	if !strings.HasSuffix(route, ".xml") {
+		return nil
+	}
+	data, e := entradaDeZip(m.apk, route)
+	if e != nil {
+		return nil
+	}
+	ax, e := leeAXML(data)
+	if e != nil {
+		return nil
+	}
+	c := &contextoVista{axml: ax, tabla: m.tabla}
+	root, e := c.arbol()
+	if e != nil || root.nombre != "vector" {
+		return nil
+	}
+	dim := func(n string) int {
+		a, ok := root.atributo(uriDeRecursos, n)
+		if !ok {
+			return 0
+		}
+		v, ok := c.dpDe(a)
+		if !ok {
+			return 0
+		}
+		return int(v)
+	}
+	fl := func(el *elementoLeido, n string, def float64) float64 {
+		a, ok := el.atributo(uriDeRecursos, n)
+		if !ok {
+			return def
+		}
+		if a.tipo == 0x04 {
+			return float64(math.Float32frombits(a.datos))
+		}
+		f, e := strconv.ParseFloat(c.texto(a), 64)
+		if e != nil {
+			return def
+		}
+		return f
+	}
+	w, h := dim("width"), dim("height")
+	vw, vh := fl(root, "viewportWidth", 0), fl(root, "viewportHeight", 0)
+	if w <= 0 || h <= 0 || vw <= 0 || vh <= 0 || w > 256 || h > 256 || len(root.hijos) > 32 {
+		return nil
+	}
+	if _, ok := root.atributo(uriDeRecursos, "tint"); ok {
+		return nil
+	}
+	dst := image.NewNRGBA(image.Rect(0, 0, w, h))
+	for _, ch := range root.hijos {
+		if ch.nombre != "path" {
+			return nil
+		}
+		for _, n := range []string{"strokeColor", "trimPathStart", "trimPathEnd", "trimPathOffset"} {
+			if _, ok := ch.atributo(uriDeRecursos, n); ok {
+				return nil
+			}
+		}
+		a, ok := ch.atributo(uriDeRecursos, "pathData")
+		if !ok {
+			return nil
+		}
+		paths, ok := vectorContoursD18(c.texto(a))
+		if !ok {
+			return nil
+		}
+		edges := 0
+		for _, p := range paths {
+			edges += len(p)
+		}
+		if int64(edges)*int64(w)*int64(h) > 8_000_000 {
+			return nil
+		}
+		f, ok := ch.atributo(uriDeRecursos, "fillColor")
+		if !ok {
+			continue
+		}
+		list, e := m.colorListD16(m.tabla, m.temaSintetico(m.actividad), f, 0)
+		if e != nil || len(list) == 0 {
+			return nil
+		}
+		argb := uint32(list[0].color)
+		alpha := fl(root, "alpha", 1) * fl(ch, "fillAlpha", 1)
+		even := false
+		if ft, ok := ch.atributo(uriDeRecursos, "fillType"); ok {
+			even = ft.datos == 1 || c.texto(ft) == "evenOdd"
+		}
+		layer := image.NewNRGBA(dst.Bounds())
+		for y := 0; y < h; y++ {
+			for x := 0; x < w; x++ {
+				hits := 0
+				for _, dy := range []float64{.25, .75} {
+					for _, dx := range []float64{.25, .75} {
+						if vectorInsideD18(paths, (float64(x)+dx)*vw/float64(w), (float64(y)+dy)*vh/float64(h), even) {
+							hits++
+						}
+					}
+				}
+				if hits > 0 {
+					a := uint8(math.Round(math.Max(0, math.Min(1, alpha)) * float64(argb>>24) * float64(hits) / 4))
+					layer.SetNRGBA(x, y, color.NRGBA{uint8(argb >> 16), uint8(argb >> 8), uint8(argb), a})
+				}
+			}
+		}
+		draw.Draw(dst, dst.Bounds(), layer, image.Point{}, draw.Over)
+	}
+	return imageRasterD18(dst)
 }

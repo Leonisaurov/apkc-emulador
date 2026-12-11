@@ -5289,12 +5289,20 @@ func entradaDeIdPorDensidad(tabla *tablaRecursos, id uint32, dpi int) (bloqueTip
 	if tabla == nil || id>>24 != tabla.idPaquete&0xff {
 		return bloqueTipo{}, entradaRecurso{}, false
 	}
-	bl := bloquePorDensidad(tabla, byte((id>>16)&0xff), dpi)
-	if bl == nil {
-		return bloqueTipo{}, entradaRecurso{}, false
-	}
 	indice := int(id & 0xffff)
-	if indice < 0 || indice >= len(bl.entradas) {
+	tipo := byte((id >> 16) & 0xff)
+	// Select only configurations that actually contain this entry. A sparse mdpi
+	// block cannot shadow a nodpi drawable in the same resource type.
+	var candidates []bloqueTipo
+	for _, bl := range tabla.bloques {
+		if bl.id == tipo && indice < len(bl.entradas) && !bl.entradas[indice].ausente {
+			candidates = append(candidates, bl)
+		}
+	}
+	copyTable := *tabla
+	copyTable.bloques = candidates
+	bl := bloquePorDensidad(&copyTable, tipo, dpi)
+	if bl == nil {
 		return bloqueTipo{}, entradaRecurso{}, false
 	}
 	return *bl, bl.entradas[indice], true

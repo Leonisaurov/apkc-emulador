@@ -8647,3 +8647,34 @@ func TestD17StateMatch(t *testing.T) {
 		}
 	}
 }
+
+func TestD18AbsoluteGravity(t *testing.T) {
+	for _, c := range []struct{ g, d, w int32 }{{0x800003, 0, 3}, {0x800003, 1, 5}, {0x800005 | 80, 0, 5 | 80}, {0x800005 | 80, 1, 3 | 80}, {3 | 48, 1, 3 | 48}} {
+		if g := absoluteGravityD18(c.g, c.d); g != c.w {
+			t.Fatalf("%x %d = %x, want %x", c.g, c.d, g, c.w)
+		}
+	}
+}
+func TestD18KClassKey(t *testing.T) {
+	c := &objetoDalvik{clase: "Ljava/lang/Class;", campos: map[string]any{"Ljava/lang/Class;.$tipo": "Ldemo/Route;"}}
+	mk := func() *objetoDalvik {
+		return &objetoDalvik{clase: "Lkotlin/reflect/jvm/internal/KClassImpl;", campos: map[string]any{"Lkotlin/reflect/jvm/internal/KClassImpl;.jClass": c}}
+	}
+	a, b := mk(), mk()
+	if a == b || claveDeMapa(a) != claveDeMapa(b) || claveDeMapa(a) != "Ldemo/Route;" {
+		t.Fatal("KClass equality key differs")
+	}
+}
+func TestD18VectorPaths(t *testing.T) {
+	p, ok := vectorContoursD18("M0,0 H10 V10 H0 Z M2,2 L8,2 8,8 2,8 Z")
+	if !ok || !vectorInsideD18(p, 1, 1, true) || vectorInsideD18(p, 5, 5, true) || !vectorInsideD18(p, 5, 5, false) || vectorInsideD18(p, 11, 5, false) {
+		t.Fatal("winding or evenOdd mismatch")
+	}
+	p, ok = vectorContoursD18("M0 5 Q5 -5 10 5 T20 5 L20 10 H0 Z")
+	if !ok || !vectorInsideD18(p, 5, 5, false) {
+		t.Fatal("quadratic path")
+	}
+	if _, ok = vectorContoursD18("M0 0 A5 5 0 0 1 10 10 Z"); ok {
+		t.Fatal("arc must not silently approximate")
+	}
+}
