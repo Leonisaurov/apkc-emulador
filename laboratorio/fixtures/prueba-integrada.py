@@ -109,6 +109,32 @@ with sync_playwright() as p:
         assert later!=initial and any(t.startswith('Time:') for t in later), (initial,later)
         c.screenshot(path=str(out/'D211-clock-after.png'))
         print('PASS: original timer updates in Chromium',flush=True)
+        # The deterministic original deck starts with 9♥, 4♣, 7♦, 8♦.
+        # Compare the complete card region (including the waste and deck) but not the timer.
+        def all_cards():
+            return c.evaluate("""c=>{let ctx=c.getContext('2d'),h=Math.floor(c.height*140/640);return Array.from(ctx.getImageData(0,0,c.width,h).data)}""")
+        click_text('Undo');page.wait_for_timeout(5000)
+        restored=card_region();assert restored==before,('Undo did not restore the actual four columns',sum(a!=b for a,b in zip(before,restored)))
+        c.screenshot(path=str(out/'D212-undo-deck.png'))
+        print('PASS: original Undo restores all tableau pixels',flush=True)
+        def drag(x,y,tx,ty):
+            r=c.bounding_box();point=lambda x,y:(r['x']+x/360*r['width'],r['y']+y/640*r['height'])
+            page.mouse.move(*point(x,y));page.mouse.down();page.mouse.move(*point(tx,ty),steps=12);page.mouse.up();idle();page.wait_for_timeout(5000)
+        initial_cards=all_cards()
+        # 9 hearts cannot be discarded with these exposed cards. 7 diamonds can, because 8 diamonds is exposed.
+        drag(104,67,33,67)
+        assert all_cards()==initial_cards,'illegal drag mutated cards'
+        c.screenshot(path=str(out/'D212-invalid-drag.png'))
+        print('PASS: invalid discard rejected by original DEX',flush=True)
+        drag(204,67,33,67)
+        discarded=all_cards();assert discarded!=initial_cards,'legal drag did not move a card'
+        c.screenshot(path=str(out/'D212-valid-drag.png'))
+        print('PASS: actual pointer drag changes card pixels',sum(1 for i in range(0,len(discarded),4) if discarded[i:i+4]!=initial_cards[i:i+4]),flush=True)
+        click_text('Undo');page.wait_for_timeout(5000)
+        assert all_cards()==initial_cards,'Undo did not restore discarded card'
+        c.screenshot(path=str(out/'D212-undo-drag.png'))
+        print('PASS: Undo restores dragged card, pixel-identical',flush=True)
+
 
     elif caso == 'fdroid':
         assert 'MainActivity' in status.inner_text(),status.inner_text()

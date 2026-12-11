@@ -84,7 +84,7 @@ async function ejecutar(argv, turno) {
 // ni se fabrica un reloj de Android. Se congela al ocultar el laboratorio.
 function detenerReloj() { if (pulso !== null) clearTimeout(pulso); pulso = null; marcaReloj = null; }
 function programarReloj() {
-  if (pulso !== null || avanceReloj || ocupado || document.hidden || relojSuspendido ||
+  if (pulso !== null || avanceReloj || ocupado || gesto?.tactil || document.hidden || relojSuspendido ||
       !host.activo() || modelo?.ejecucion?.relojPendiente !== true) {
     if (!avanceReloj && pulso === null) marcaReloj = null;
     return;
@@ -217,24 +217,41 @@ $('cancelarTexto').onclick = cerrarCampo;
 canvas.addEventListener('pointerdown', e => {
   if (!modelo || ocupado || !e.isPrimary) return;
   gesto = { id: e.pointerId, y: e.clientY, x: e.clientX, base: desplazamiento, movido: false };
+  if (pintado?.valida && !pintado.modelo?.dialogoVista) {
+    const bounds=canvas.getBoundingClientRect();
+    const px=(e.clientX-bounds.left)*pintado.ancho/bounds.width;
+    const py=(e.clientY-bounds.top)*pintado.alto/bounds.height-(pintado.decor?.arriba||0);
+    const r=oyenteEnPunto(pintado.modelo,pintado.ancho,pintado.alto,px,py,desplazamiento,0,pintado.rects);
+    const n=r && nodosAplanados(pintado.modelo).map(v=>v.nodo).find(n=>n?.idRef===r.idRef);
+    if(n?.tactil && r.idRef.startsWith('vista-dinamica-')) {
+      gesto.tactil={ref:r.idRef, fx:Math.max(0,Math.min(1,(px-r.x)/r.ancho)), fy:Math.max(0,Math.min(1,(py-r.y)/r.alto)), sx:pintado.ancho/bounds.width/pintado.escala,sy:pintado.alto/bounds.height/pintado.escala};
+      detenerReloj();
+    }
+  }
   try { canvas.setPointerCapture(e.pointerId); } catch (_) { /* sin captura */ }
 });
 canvas.addEventListener('pointermove', e => {
   if (!gesto || gesto.id !== e.pointerId || ocupado) return;
   if (Math.hypot(e.clientX - gesto.x, e.clientY - gesto.y) > 8) gesto.movido = true;
-  if (gesto.movido && !pintado?.modelo?.dialogoVista) {
+  if (gesto.movido && !gesto.tactil && !pintado?.modelo?.dialogoVista) {
     desplazamiento = Math.max(0, Math.min(maxDesplazamiento(modelo), gesto.base + (gesto.y - e.clientY) / (pintado?.escala || 1)));
     pintar();
   }
 });
 canvas.addEventListener('pointerup', e => {
   if (!gesto || gesto.id !== e.pointerId) return;
-  const movido = gesto.movido; gesto = null;
+  const g=gesto; gesto = null;
   observarEntrada(e.pointerType,e);
-  if (!movido) elegir(e);
+  if (g.movido && g.tactil) {
+    const t=g.tactil;
+    orden('--arrastrar',`${t.ref}:${(e.clientX-g.x)*t.sx}:${(e.clientY-g.y)*t.sy}:${t.fx}:${t.fy}`);
+    return;
+  }
+  if (!g.movido) elegir(e);
   if (!ocupado && pendientesEntrada.size) orden();
+  programarReloj();
 });
-canvas.addEventListener('pointercancel', () => gesto = null);
+canvas.addEventListener('pointercancel', () => {gesto = null;programarReloj();});
 canvas.addEventListener('keydown', e => {
   // Solo se anuncia la fuente si el teclado realmente llegó al canvas. No se simula KeyEvent.
   if (e.key === 'Tab') return;

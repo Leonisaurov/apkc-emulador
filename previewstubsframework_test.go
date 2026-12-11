@@ -8913,3 +8913,78 @@ func TestD211VirtualWallClock(t *testing.T) {
 		}
 	}
 }
+
+func TestArrayListAddAllPreservesReferencesD212(t *testing.T) {
+	m := maquinaDeStubs()
+	c := []string{"Ljava/util/ArrayList;"}
+	a, b, cobj := objDe("Ljava/lang/Object;"), objDe("Ljava/lang/Object;"), objDe("Ljava/lang/Object;")
+	dst := objDe(c[0])
+	dst.lista = []any{a}
+	src := objDe(c[0])
+	src.lista = []any{b, cobj}
+	invoke := func(p string, v []any, w int32) {
+		t.Helper()
+		got, ok, e := m.intentaStub(c, "addAll", p, v, dst)
+		if e != nil || !ok || got != w {
+			t.Fatalf("addAll %v %v %v", got, ok, e)
+		}
+	}
+	invoke("(Ljava/util/Collection;)Z", []any{src}, 1)
+	if len(dst.lista) != 3 || dst.lista[0] != a || dst.lista[1] != b || dst.lista[2] != cobj {
+		t.Fatal("append did not preserve identity/order")
+	}
+	src.lista[0] = a
+	if dst.lista[1] != b {
+		t.Fatal("source alias")
+	}
+	invoke("(ILjava/util/Collection;)Z", []any{int32(1), dst}, 1)
+	want := []any{a, a, b, cobj, b, cobj}
+	for i, v := range want {
+		if dst.lista[i] != v {
+			t.Fatalf("self insertion index %d", i)
+		}
+	}
+	src.lista = []any{}
+	invoke("(Ljava/util/Collection;)Z", []any{src}, 0)
+	for _, tc := range []struct {
+		p    string
+		args []any
+		ex   string
+	}{{"(Ljava/util/Collection;)Z", []any{nil}, "Ljava/lang/NullPointerException;"}, {"(ILjava/util/Collection;)Z", []any{int32(99), src}, "Ljava/lang/IndexOutOfBoundsException;"}} {
+		_, ok, e := m.intentaStub(c, "addAll", tc.p, tc.args, dst)
+		var x *excepcionDalvik
+		if !ok || !errors.As(e, &x) || x.tipo != tc.ex {
+			t.Fatalf("%v: %v %v", tc, ok, e)
+		}
+	}
+}
+
+func TestArrayListRemoveD212(t *testing.T) {
+	m := maquinaDeStubs()
+	c := []string{"Ljava/util/ArrayList;"}
+	a, b := objDe("Ljava/lang/Object;"), objDe("Ljava/lang/Object;")
+	dst := objDe(c[0])
+	dst.lista = []any{a, b, a, nil}
+	call := func(p string, arg, want any) {
+		t.Helper()
+		v, ok, e := m.intentaStub(c, "remove", p, []any{arg}, dst)
+		if e != nil || !ok || v != want {
+			t.Fatalf("remove %s: %v %v %v", p, v, ok, e)
+		}
+	}
+	call("(Ljava/lang/Object;)Z", a, int32(1))
+	if len(dst.lista) != 3 || dst.lista[0] != b || dst.lista[1] != a {
+		t.Fatal("first equal element not removed")
+	}
+	call("(I)Ljava/lang/Object;", int32(1), a)
+	call("(Ljava/lang/Object;)Z", a, int32(0))
+	call("(Ljava/lang/Object;)Z", nil, int32(1))
+	if len(dst.lista) != 1 || dst.lista[0] != b {
+		t.Fatal("remaining list corrupt")
+	}
+	_, ok, e := m.intentaStub(c, "remove", "(I)Ljava/lang/Object;", []any{int32(-1)}, dst)
+	var x *excepcionDalvik
+	if !ok || !errors.As(e, &x) || x.tipo != "Ljava/lang/IndexOutOfBoundsException;" {
+		t.Fatalf("bounds: %v %v", ok, e)
+	}
+}

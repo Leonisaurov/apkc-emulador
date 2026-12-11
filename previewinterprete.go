@@ -6555,10 +6555,87 @@ func (m *maquinaDalvik) intentaInputDalvik(manager, device bool, nombre, proto s
 // que la vista exista y que la orden le corresponda: un id que no resuelve, un clic sin oyente, texto
 // a una vista que no es un EditText o una marca sobre algo que no se marca devuelven error, porque un
 // modelo a medias se leería como si la orden hubiera funcionado.
+// arrastraVistaD212 dispatches one primary pointer to the original OnTouchListener.
+// It does not infer an app-specific drop action. Coordinates are logical view pixels.
+func (m *maquinaDalvik) arrastraVistaD212(v *objetoDalvik, dx, dy, fx, fy float32) error {
+	l, ok := v.campos["vista.touchD20"].(*objetoDalvik)
+	if !ok || l == nil {
+		return fmt.Errorf("vista sin OnTouchListener")
+	}
+	met := m.buscaMetodo(l.clase, "onTouch", "(Landroid/view/View;Landroid/view/MotionEvent;)Z")
+	if met == nil {
+		return fmt.Errorf("listener sin onTouch")
+	}
+	if v.anchoVista <= 0 || v.altoVista <= 0 {
+		return fmt.Errorf("vista sin medir")
+	}
+	pos := func(axis string) float32 {
+		f, _, _ := m.viewGeometryD19(false, true, v, "get"+axis, "()F", nil)
+		x, _ := aFloat32(f)
+		return x
+	}
+	sx, sy := pos("X")+float32(v.anchoVista)*fx, pos("Y")+float32(v.altoVista)*fy
+	base := m.pasosBase
+	m.pasosBase = m.pasos
+	defer func() { m.pasosBase = base }()
+	m.interaccion++
+	send := func(action int32, x, y float32) (bool, error) {
+		ev := &objetoDalvik{clase: "Landroid/view/MotionEvent;", campos: map[string]any{"motion.actionD20": action, "motion.xD20": x - pos("X"), "motion.yD20": y - pos("Y"), "motion.rawXD20": x, "motion.rawYD20": y}}
+		result, err := m.ejecutaCuerpo(l.clase, met, []any{l, v, ev}, []string{l.clase, "Landroid/view/View;", "Landroid/view/MotionEvent;"})
+		return boolDe(result), err
+	}
+	handled, err := send(0, sx, sy)
+	if err != nil {
+		return err
+	}
+	if !handled {
+		return nil
+	}
+	for i := 1; i <= 4; i++ {
+		f := float32(i) / 4
+		if _, err = send(2, sx+dx*f, sy+dy*f); err != nil {
+			return err
+		}
+	}
+	_, err = send(1, sx+dx, sy+dy)
+	return err
+}
+
 func (m *maquinaDalvik) entregaEvento(tabla *tablaRecursos, e eventoUsuario, res *resultadoEjecucion) error {
 	switch e.Tipo {
 	case "input-device":
 		return m.cambiaInputDalvik(e.Dato)
+	case "arrastrar":
+		// A single captured pointer moves relative to its initial center. Convert each
+		// point to the target's current local coordinates, even if its listener moves it.
+		parts := strings.Split(e.Dato, ":")
+		if len(parts) != 3 && len(parts) != 5 {
+			return fmt.Errorf("arrastrar requiere id:dx:dy[:fracciónX:fracciónY]")
+		}
+		v := m.vistaTablaD20(parts[0])
+		if v == nil || !visibilidadMedidaDeVista(v, m) {
+			return fmt.Errorf("vista no encontrada: %s", parts[0])
+		}
+		dx, err := strconv.ParseFloat(parts[1], 32)
+		if err != nil || math.IsNaN(dx) || math.IsInf(dx, 0) || math.Abs(dx) > 16384 {
+			return fmt.Errorf("dx inválido")
+		}
+		dy, err := strconv.ParseFloat(parts[2], 32)
+		if err != nil || math.IsNaN(dy) || math.IsInf(dy, 0) || math.Abs(dy) > 16384 {
+			return fmt.Errorf("dy inválido")
+		}
+		fx, fy := 0.5, 0.5
+		if len(parts) == 5 {
+			fx, err = strconv.ParseFloat(parts[3], 32)
+			if err != nil || math.IsNaN(fx) || fx < 0 || fx > 1 {
+				return fmt.Errorf("fracción X inválida")
+			}
+			fy, err = strconv.ParseFloat(parts[4], 32)
+			if err != nil || math.IsNaN(fy) || fy < 0 || fy > 1 {
+				return fmt.Errorf("fracción Y inválida")
+			}
+		}
+		return m.arrastraVistaD212(v, float32(dx), float32(dy), float32(fx), float32(fy))
 	case "pulsar":
 		if strings.HasPrefix(e.Dato, "vista-dinamica-") {
 			v := m.vistaTablaD20(e.Dato)
@@ -14825,13 +14902,35 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			return v, ok, e
 		}
 	}
+	if obj != nil && es("Landroid/view/MotionEvent;") && obj.campos["motion.actionD20"] != nil && nombre == "getPointerId" && proto == "(I)I" && len(vals) == 1 {
+		i, e := aInt32(vals[0])
+		if e != nil {
+			return nil, true, e
+		}
+		if i != 0 {
+			return nil, true, nuevaExcepcion("Ljava/lang/IllegalArgumentException;", "pointerIndex")
+		}
+		return int32(0), true, nil
+	}
 	if obj != nil && es("Landroid/view/MotionEvent;") && obj.campos["motion.actionD20"] != nil && len(vals) == 0 {
 		switch nombre {
 		case "getAction", "getActionMasked":
 			return obj.campos["motion.actionD20"], true, nil
-		case "getX", "getRawX":
+		case "getPointerCount":
+			return int32(1), true, nil
+		case "getRawX":
+			if v, ok := obj.campos["motion.rawXD20"]; ok {
+				return v, true, nil
+			}
+			fallthrough
+		case "getX":
 			return obj.campos["motion.xD20"], true, nil
-		case "getY", "getRawY":
+		case "getRawY":
+			if v, ok := obj.campos["motion.rawYD20"]; ok {
+				return v, true, nil
+			}
+			fallthrough
+		case "getY":
 			return obj.campos["motion.yD20"], true, nil
 		}
 	}
@@ -14972,6 +15071,127 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 					}
 				}
 				return nil, true, nil
+			}
+		}
+	}
+	// RectF's public coordinates are also read directly by guest DEX instructions.
+	if es("Landroid/graphics/RectF;") {
+		read := func(v any) ([4]float32, error) {
+			var r [4]float32
+			o, ok := v.(*objetoDalvik)
+			if !ok || o == nil {
+				return r, nuevaExcepcion("Ljava/lang/NullPointerException;", "RectF")
+			}
+			for i, k := range []string{"left", "top", "right", "bottom"} {
+				r[i], _ = aFloat32(o.campos["Landroid/graphics/RectF;."+k])
+			}
+			return r, nil
+		}
+		write := func(r [4]float32) {
+			for i, k := range []string{"left", "top", "right", "bottom"} {
+				obj.campos["Landroid/graphics/RectF;."+k] = r[i]
+			}
+		}
+		overlap := func(a, b [4]float32) bool { return a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3] }
+		if nombre == "intersects" && proto == "(Landroid/graphics/RectF;Landroid/graphics/RectF;)Z" && len(vals) == 2 {
+			a, e := read(vals[0])
+			if e != nil {
+				return nil, true, e
+			}
+			b, e := read(vals[1])
+			if e != nil {
+				return nil, true, e
+			}
+			return boolAInt(overlap(a, b)), true, nil
+		}
+		if obj != nil {
+			r, _ := read(obj)
+			switch nombre {
+			case "<init>", "set":
+				if proto == "()V" && nombre == "<init>" {
+					write([4]float32{})
+					return nil, true, nil
+				}
+				if proto == "(FFFF)V" && len(vals) == 4 {
+					for i, v := range vals {
+						f, e := aFloat32(v)
+						if e != nil {
+							return nil, true, e
+						}
+						r[i] = f
+					}
+					write(r)
+					return nil, true, nil
+				}
+				if proto == "(Landroid/graphics/Rect;)V" && len(vals) == 1 {
+					o, ok := vals[0].(*objetoDalvik)
+					if !ok || o == nil {
+						return nil, true, nuevaExcepcion("Ljava/lang/NullPointerException;", "Rect")
+					}
+					for i, k := range []string{"left", "top", "right", "bottom"} {
+						n, _ := aInt32(o.campos["Landroid/graphics/Rect;."+k])
+						r[i] = float32(n)
+					}
+					write(r)
+					return nil, true, nil
+				}
+				if proto == "(Landroid/graphics/RectF;)V" && len(vals) == 1 {
+					v, e := read(vals[0])
+					if e != nil {
+						return nil, true, e
+					}
+					write(v)
+					return nil, true, nil
+				}
+			case "offset":
+				if proto == "(FF)V" && len(vals) == 2 {
+					x, e := aFloat32(vals[0])
+					if e != nil {
+						return nil, true, e
+					}
+					y, e := aFloat32(vals[1])
+					if e != nil {
+						return nil, true, e
+					}
+					r[0] += x
+					r[2] += x
+					r[1] += y
+					r[3] += y
+					write(r)
+					return nil, true, nil
+				}
+			case "centerX":
+				if proto == "()F" {
+					return (r[0] + r[2]) / 2, true, nil
+				}
+			case "centerY":
+				if proto == "()F" {
+					return (r[1] + r[3]) / 2, true, nil
+				}
+			case "width":
+				if proto == "()F" {
+					return r[2] - r[0], true, nil
+				}
+			case "height":
+				if proto == "()F" {
+					return r[3] - r[1], true, nil
+				}
+			case "isEmpty":
+				if proto == "()Z" {
+					return boolAInt(r[0] >= r[2] || r[1] >= r[3]), true, nil
+				}
+			case "contains":
+				if proto == "(FF)Z" && len(vals) == 2 {
+					x, e := aFloat32(vals[0])
+					if e != nil {
+						return nil, true, e
+					}
+					y, e := aFloat32(vals[1])
+					if e != nil {
+						return nil, true, e
+					}
+					return boolAInt(r[0] < r[2] && r[1] < r[3] && x >= r[0] && x < r[2] && y >= r[1] && y < r[3]), true, nil
+				}
 			}
 		}
 	}
@@ -20096,6 +20316,71 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 		if len(vals) == 0 && esIterador() {
 			return int32(obj.indice - 1), true, nil
 		}
+	case "remove":
+		if esLista() && len(vals) == 1 && (proto == "(I)Ljava/lang/Object;" || proto == "(Ljava/lang/Object;)Z") {
+			if boolDe(obj.campos["lista.inmutable"]) {
+				return nil, true, nuevaExcepcion("Ljava/lang/UnsupportedOperationException;", "")
+			}
+			if proto == "(I)Ljava/lang/Object;" {
+				i, err := aInt32(vals[0])
+				if err != nil {
+					return nil, true, err
+				}
+				if i < 0 || int(i) >= len(obj.lista) {
+					return nil, true, nuevaExcepcion("Ljava/lang/IndexOutOfBoundsException;", "Index: %d, Size: %d", i, len(obj.lista))
+				}
+				v := obj.lista[i]
+				obj.lista = slices.Delete(obj.lista, int(i), int(i)+1)
+				return v, true, nil
+			}
+			// Use the same equality contract as List.indexOf, including guest equals.
+			v, handled, err := m.intentaStub(candidatos, "indexOf", "(Ljava/lang/Object;)I", vals, receptor)
+			if err != nil || !handled {
+				return nil, handled, err
+			}
+			i, err := aInt32(v)
+			if err != nil {
+				return nil, true, err
+			}
+			if i < 0 {
+				return int32(0), true, nil
+			}
+			obj.lista = slices.Delete(obj.lista, int(i), int(i)+1)
+			return int32(1), true, nil
+		}
+
+	case "addAll":
+		// ArrayList copies the actual source collection, including for self-insertion.
+		if esLista() && ((proto == "(Ljava/util/Collection;)Z" && len(vals) == 1) || (proto == "(ILjava/util/Collection;)Z" && len(vals) == 2)) {
+			if boolDe(obj.campos["lista.inmutable"]) {
+				return nil, true, nuevaExcepcion("Ljava/lang/UnsupportedOperationException;", "")
+			}
+			pos := len(obj.lista)
+			if len(vals) == 2 {
+				i, e := aInt32(vals[0])
+				if e != nil {
+					return nil, true, e
+				}
+				if i < 0 || int(i) > len(obj.lista) {
+					return nil, true, nuevaExcepcion("Ljava/lang/IndexOutOfBoundsException;", "Index: %d, Size: %d", i, len(obj.lista))
+				}
+				pos = int(i)
+			}
+			src := vals[len(vals)-1]
+			if esNuloDalvikRef(src) {
+				return nil, true, nuevaExcepcion("Ljava/lang/NullPointerException;", "collection")
+			}
+			elems, ok := elementosDeColeccionFramework(src)
+			if !ok {
+				return nil, true, fmt.Errorf("ArrayList.addAll: collection without modeled elements")
+			}
+			if len(elems) == 0 {
+				return int32(0), true, nil
+			}
+			// Do not alias the source; copy before mutating the destination.
+			obj.lista = slices.Insert(obj.lista, pos, elems...)
+			return int32(1), true, nil
+		}
 	case "add":
 		// `Menu.add`: el ítem nace con su título (o su id de cadena) y se publica en el menú de la
 		// pantalla; devuelve el propio ítem para la cadena `menu.add(...).setOnMenuItemClickListener(...)`
@@ -20614,7 +20899,7 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 	case "indexOf":
 		if esLista() && proto == "(Ljava/lang/Object;)I" && len(vals) == 1 {
 			for i, item := range obj.lista {
-				if igualesEnCopyOnWriteSet(vals[0], item) || igualesDalvik(vals[0], item) {
+				if (esNuloDalvikRef(vals[0]) && esNuloDalvikRef(item)) || igualesEnCopyOnWriteSet(vals[0], item) || igualesDalvik(vals[0], item) {
 					return int32(i), true, nil
 				}
 				if needle, ok := vals[0].(*objetoDalvik); ok && needle != nil && m.prog != nil {

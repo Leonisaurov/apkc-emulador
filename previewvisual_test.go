@@ -1927,6 +1927,64 @@ func TestD21SolitaireDeck(t *testing.T) {
 		walk(root)
 		return coords, hist, top
 	}
+	// Inspect the original game's actual card lists, not synthetic view paths, which can
+	// change when Android bringToFront reorders sibling views.
+	piles := func() [][]any {
+		t.Helper()
+		cl := s.m.prog.clases["Lde/tobiasbielefeld/solitaire/b;"]
+		arr, ok := cl.estaticos["Lde/tobiasbielefeld/solitaire/b;.f"].(*arregloDalvik)
+		if !ok || arr == nil {
+			t.Fatal("original pile array absent")
+		}
+		var out [][]any
+		for _, item := range arr.datos {
+			p, ok := item.(*objetoDalvik)
+			if !ok || p == nil {
+				t.Fatal("original pile absent")
+			}
+			l, ok := p.campos["Lde/tobiasbielefeld/solitaire/classes/j;.u"].(*objetoDalvik)
+			if !ok || l == nil {
+				t.Fatal("original pile list absent")
+			}
+			out = append(out, append([]any(nil), l.lista...))
+		}
+		return out
+	}
+	counts := func(p [][]any) []int {
+		n := make([]int, len(p))
+		for i, l := range p {
+			n[i] = len(l)
+		}
+		return n
+	}
+	checkCards := func(p [][]any) {
+		t.Helper()
+		seen := map[any]bool{}
+		ids := map[int32]bool{}
+		for _, l := range p {
+			for _, v := range l {
+				c, ok := v.(*objetoDalvik)
+				if !ok || c == nil || seen[c] {
+					t.Fatalf("duplicate/missing original card: %v", v)
+				}
+				seen[c] = true
+				id, err := aInt32(c.campos["Lde/tobiasbielefeld/solitaire/classes/a;.i"])
+				if err != nil || id < 0 || id >= 52 || ids[id] {
+					t.Fatalf("duplicate or invalid card id %d: %v", id, err)
+				}
+				ids[id] = true
+			}
+		}
+		if len(seen) != 52 {
+			t.Fatalf("original card total %d", len(seen))
+		}
+	}
+	initialPiles := piles()
+	t.Logf("original pile counts initial %v", counts(initialPiles))
+	checkCards(initialPiles)
+	if !slices.Equal(counts(initialPiles), []int{1, 1, 1, 1, 0, 48}) {
+		t.Fatal("initial four columns incorrect")
+	}
 	before, hist, top := scan(model.Raiz)
 	var deck point
 	max := 0
@@ -1951,6 +2009,12 @@ func TestD21SolitaireDeck(t *testing.T) {
 	}
 	if model.Ejecucion.Error != "" {
 		t.Fatal(model.Ejecucion.Error)
+	}
+	dealtPiles := piles()
+	t.Logf("original pile counts dealt %v", counts(dealtPiles))
+	checkCards(dealtPiles)
+	if !slices.Equal(counts(dealtPiles), []int{2, 2, 2, 2, 0, 44}) {
+		t.Fatal("deal did not move one card to each column")
 	}
 	after, hist2, _ := scan(model.Raiz)
 	moved := 0
@@ -2020,6 +2084,160 @@ func TestD21SolitaireDeck(t *testing.T) {
 		t.Fatalf("finish %v running=%v", v, cfg.running)
 	}
 	t.Logf("original animator tracks=%+v duration=%d, midpoint and final scale verified", cfg.tracks, cfg.duration)
+	var undo string
+	var look func(*nodoVista)
+	look = func(n *nodoVista) {
+		if n == nil {
+			return
+		}
+		if n.ID == "id/mainButtonUndo" && n.Oyente {
+			undo = n.IDRef
+		}
+		for _, h := range n.Hijos {
+			look(h)
+		}
+	}
+	look(model.Raiz)
+	if undo == "" {
+		t.Fatal("original Undo missing")
+	}
+	if e = s.aplicaEvento(eventoUsuario{Tipo: "pulsar", Dato: undo}); e != nil {
+		t.Fatal(e)
+	}
+	if e = s.aplicaEvento(eventoUsuario{Tipo: ordenAvanzarTipo, Dato: "1000"}); e != nil {
+		t.Fatal(e)
+	}
+	s.actualizaRes()
+	model, e = s.modeloConResultado()
+	if e != nil {
+		t.Fatal(e)
+	}
+	_, hist3, _ := scan(model.Raiz)
+	restored := piles()
+	checkCards(restored)
+	for i, p := range restored {
+		if !slices.Equal(p, initialPiles[i]) {
+			t.Fatalf("Undo did not restore actual pile %d and order", i)
+		}
+	}
+	if len(hist3) != len(hist) {
+		t.Fatalf("Undo visual histogram %v != %v", hist3, hist)
+	}
+	for k, v := range hist {
+		if hist3[k] != v {
+			t.Fatalf("Undo visual histogram %v != %v", hist3, hist)
+		}
+	}
+	t.Logf("original Undo restored all 52 card identities and order: %v; visual deck %d -> %d -> %d", counts(restored), max, hist2[deck], hist3[deck])
+	// Exercise the original listener on each legal discard/deal until the deck is exhausted.
+	// The test chooses moves; only the APK mutates game state. No game rules are in the runtime.
+	clickCard := func(card any, dest ...int) {
+		t.Helper()
+		v := card.(*objetoDalvik).campos["Lde/tobiasbielefeld/solitaire/classes/a;.d"]
+		var id string
+		var walk func(*nodoVista)
+		walk = func(n *nodoVista) {
+			if n == nil {
+				return
+			}
+			if n.Visible && n.Oyente && s.m.vistaTablaD20(n.IDRef) == v {
+				id = n.IDRef
+			}
+			for _, h := range n.Hijos {
+				walk(h)
+			}
+		}
+		walk(model.Raiz)
+		if id == "" {
+			t.Fatal("actual card view not clickable")
+		}
+		ev := eventoUsuario{Tipo: "pulsar", Dato: id}
+		if len(dest) > 0 {
+			arr := s.m.prog.clases["Lde/tobiasbielefeld/solitaire/b;"].estaticos["Lde/tobiasbielefeld/solitaire/b;.f"].(*arregloDalvik)
+			target := arr.datos[dest[0]].(*objetoDalvik).campos["Lde/tobiasbielefeld/solitaire/classes/j;.t"].(*objetoDalvik)
+			source := v.(*objetoDalvik)
+			pos := func(o *objetoDalvik, a string) float32 {
+				f, _, _ := s.m.viewGeometryD19(false, true, o, "get"+a, "()F", nil)
+				n, _ := aFloat32(f)
+				return n
+			}
+			dx := pos(target, "X") - pos(source, "X")
+			dy := pos(target, "Y") - pos(source, "Y")
+			ev = eventoUsuario{Tipo: "arrastrar", Dato: fmt.Sprintf("%s:%f:%f", id, dx, dy)}
+		}
+		if err := s.aplicaEvento(ev); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.aplicaEvento(eventoUsuario{Tipo: ordenAvanzarTipo, Dato: "1000"}); err != nil {
+			t.Fatal(err)
+		}
+		s.actualizaRes()
+		model, e = s.modeloConResultado()
+		if e != nil || model.Ejecucion.Error != "" {
+			t.Fatalf("game click: %v, %v", e, model.Ejecucion.Error)
+		}
+	}
+	topCard := func(p []any) any {
+		if len(p) == 0 {
+			return nil
+		}
+		return p[len(p)-1]
+	}
+	value := func(card any, key string) int32 {
+		n, _ := aInt32(card.(*objetoDalvik).campos["Lde/tobiasbielefeld/solitaire/classes/a;."+key])
+		return n
+	}
+	rank := func(card any) int32 {
+		n := value(card, "g")
+		if n == 1 {
+			return 14
+		}
+		return n
+	}
+	deals, discards := 0, 0
+	for turn := 0; turn < 100; turn++ {
+		p := piles()
+		checkCards(p)
+		var discard any
+		for i := 0; i < 4 && discard == nil; i++ {
+			a := topCard(p[i])
+			if a == nil {
+				continue
+			}
+			for j := 0; j < 4; j++ {
+				b := topCard(p[j])
+				if i != j && b != nil && value(a, "f") == value(b, "f") && rank(a) < rank(b) {
+					discard = a
+					break
+				}
+			}
+		}
+		if discard != nil {
+			clickCard(discard, 4)
+			q := piles()
+			checkCards(q)
+			if len(q[4]) != len(p[4])+1 {
+				t.Fatalf("legal discard did not enter waste: %v -> %v, card=%d", counts(p), counts(q), value(discard, "i"))
+			}
+			discards++
+			continue
+		}
+		if len(p[5]) == 0 {
+			t.Logf("deck exhausted: %v, %d deals and %d legal discards", counts(p), deals, discards)
+			break
+		}
+		clickCard(topCard(p[5]))
+		q := piles()
+		checkCards(q)
+		if len(q[5]) != len(p[5])-4 {
+			t.Fatalf("deal did not consume 4 cards: %v -> %v", counts(p), counts(q))
+		}
+		deals++
+	}
+	if deals != 12 || len(piles()[5]) != 0 || discards == 0 {
+		t.Fatalf("full round not completed: %v deals=%d discards=%d", counts(piles()), deals, discards)
+	}
+
 }
 
 // The APK is compiled with aapt2 and d8 from laboratorio/fixtures/d21.

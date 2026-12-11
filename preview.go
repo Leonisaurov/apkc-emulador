@@ -258,6 +258,7 @@ type nodoVista struct {
 	// Oyente marca la vista que registró un OnClickListener: es la que responde a un clic en el
 	// render y la única a la que se le puede pedir `--pulsar`.
 	Oyente  bool        `json:"oyente,omitempty"`
+	Tactil  bool        `json:"tactil,omitempty"`
 	Estilo  string      `json:"estilo,omitempty"`
 	Ancho   string      `json:"ancho,omitempty"`
 	Alto    string      `json:"alto,omitempty"`
@@ -1579,6 +1580,7 @@ func registrarBanderasPreview(set *flag.FlagSet, o *opcionesPreview) {
 	set.StringVar(&o.locale, "locale", "", "idioma cuyos valores se leen (p. ej. es o es-MX; por defecto los valores base)")
 	set.StringVar(&o.perfilSistema, "perfil-sistema", "", "paquete ZIP de bibliotecas Android del sistema (API/ABI), separado de la ROM de la app")
 	set.BoolVar(&o.sinEjecutar, "sin-ejecutar", false, "no interpreta classes.dex: solo el modelo del layout")
+	set.Var(guionDeEntrada{tipo: "arrastrar", eventos: &o.guion}, "arrastrar", "gesto de un puntero: id:dx:dy (píxeles lógicos)")
 	set.Var(guionDeEntrada{tipo: "input-device", eventos: &o.guion}, "input-device", "fuente virtual: set:id:keyboard|mouse|touch|pen o remove:id")
 	set.Var(guionDeEntrada{tipo: "pulsar", eventos: &o.guion}, "pulsar",
 		"id de la vista (o dialogo/positivo|negativo|neutro, o id/lista:fila) cuyo oyente se ejecuta (repetible, en orden)")
@@ -1709,6 +1711,7 @@ process is started and nothing is written, so it runs inside the tab.
 	// `--pulsar a --escribir b/hola --recrear --pulsar c` se entrega como se escribió, y la lista de
 	// clics, textos, marcas, recreaciones y avances del reloj no pierde su sitio
 	guion := []eventoUsuario{}
+	set.Var(guionDeEntrada{tipo: "arrastrar", eventos: &guion}, "arrastrar", "gesto de un puntero: id:dx:dy (píxeles lógicos)")
 	set.Var(guionDeEntrada{tipo: "input-device", eventos: &guion}, "input-device", "fuente virtual: set:id:keyboard|mouse|touch|pen o remove:id")
 	set.Var(guionDeEntrada{tipo: "pulsar", eventos: &guion}, "pulsar",
 		"id de la vista (o dialogo/positivo|negativo|neutro, o id/lista:fila) cuyo oyente se ejecuta "+
@@ -6458,7 +6461,7 @@ func nodoTablaD20(m *maquinaDalvik, v *objetoDalvik, ruta string, vistos map[*ob
 			break
 		}
 	}
-	n := &nodoVista{Tipo: tipo, IDRef: ruta, Visible: true, Oyente: v.oyente != nil || v.campos["vista.touchD20"] != nil, Texto: v.texto, declAncho: medidaWrap, declAlto: medidaWrap, layoutGravity: -1}
+	n := &nodoVista{Tipo: tipo, IDRef: ruta, Visible: true, Oyente: v.oyente != nil || v.campos["vista.touchD20"] != nil, Tactil: v.campos["vista.touchD20"] != nil, Texto: v.texto, declAncho: medidaWrap, declAlto: medidaWrap, layoutGravity: -1}
 	if tipo == "TableRow" {
 		n.declAncho = medidaMatch
 		n.orientacion = "horizontal"
