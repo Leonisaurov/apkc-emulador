@@ -6518,3 +6518,17 @@ func (m *maquinaDalvik) JNIInstructionBudget() uint64 {
 	}
 	return n
 }
+
+// JNIExecutionDiagnosticsEnabled limits extra diagnostics to the explicit
+// laboratory mode. Normal Java/native execution keeps its existing output.
+func (m *maquinaDalvik) JNIExecutionDiagnosticsEnabled() bool {
+	return os.Getenv("APKC_JNI_DIAGNOSTICS") == "1"
+}
+func (m *maquinaDalvik) ObserveJNIExecution(method nativearm64.NativeMethod, steps uint64, status string, booleanResult *bool) {
+	result := ""
+	if booleanResult != nil {
+		result = fmt.Sprintf(" boolean=%t", *booleanResult)
+	}
+	m.avisaConCategoria("runtime-nativo", "jni-call-"+status, method.Class+"."+method.Name+method.Signature,
+		"JNI %s.%s%s %s steps=%d%s", method.Class, method.Name, method.Signature, status, steps, result)
+}
