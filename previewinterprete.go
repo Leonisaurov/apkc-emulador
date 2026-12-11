@@ -25735,7 +25735,7 @@ func vectorContoursD18(data string) ([][]vectorPointD18, bool) {
 	var control vectorPointD18
 	var prev byte
 	finish := func() {
-		if len(poly) > 2 {
+		if len(poly) >= 2 {
 			paths = append(paths, poly)
 		}
 		poly = nil
@@ -25746,6 +25746,9 @@ func vectorContoursD18(data string) ([][]vectorPointD18, bool) {
 			cmd = t[0]
 			i++
 			if cmd == 'Z' || cmd == 'z' {
+				if len(poly) > 0 && poly[len(poly)-1] != start {
+					poly = append(poly, start)
+				}
 				finish()
 				cur = start
 				prev = cmd
@@ -25937,68 +25940,356 @@ func (m *maquinaDalvik) vectorImageD18(id uint32) *imagenVista {
 	if w <= 0 || h <= 0 || vw <= 0 || vh <= 0 || w > 256 || h > 256 || len(root.hijos) > 32 {
 		return nil
 	}
-	if _, ok := root.atributo(uriDeRecursos, "tint"); ok {
+	dst, ok := m.vectorRasterD21(c, root, w, h, vw, vh, fl)
+	if !ok {
 		return nil
 	}
-	dst := image.NewNRGBA(image.Rect(0, 0, w, h))
-	for _, ch := range root.hijos {
-		if ch.nombre != "path" {
-			return nil
-		}
-		for _, n := range []string{"strokeColor", "trimPathStart", "trimPathEnd", "trimPathOffset"} {
-			if _, ok := ch.atributo(uriDeRecursos, n); ok {
-				return nil
-			}
-		}
-		a, ok := ch.atributo(uriDeRecursos, "pathData")
-		if !ok {
-			return nil
-		}
-		paths, ok := vectorContoursD18(c.texto(a))
-		if !ok {
-			return nil
-		}
-		edges := 0
-		for _, p := range paths {
-			edges += len(p)
-		}
-		if int64(edges)*int64(w)*int64(h) > 8_000_000 {
-			return nil
-		}
-		f, ok := ch.atributo(uriDeRecursos, "fillColor")
-		if !ok {
+	return imageRasterD18(dst)
+}
+
+// D21 vector groups, clip paths, SRC_IN tint and polyline stroke. Clip scope is
+// inherited through nested groups; clips do not escape their containing group.
+type vectorClipD21 struct {
+	paths [][]vectorPointD18
+	inv   canvasMatrixD20
+	even  bool
+}
+
+func vectorGroupMatrixD21(px, py, sx, sy, rot, tx, ty float64) canvasMatrixD20 {
+	rad := rot * math.Pi / 180
+	co, si := math.Cos(rad), math.Sin(rad)
+	return (canvasMatrixD20{a: 1, d: 1, x: tx + px, y: ty + py}).concat(canvasMatrixD20{a: co * sx, b: si * sx, c: -si * sy, d: co * sy}).concat(canvasMatrixD20{a: 1, d: 1, x: -px, y: -py})
+}
+func vectorStrokeD21(paths [][]vectorPointD18, x, y, r float64, cap, join string) bool {
+	for _, p := range paths {
+		if len(p) < 2 {
 			continue
 		}
-		list, e := m.colorListD16(m.tabla, m.temaSintetico(m.actividad), f, 0)
+		closed := p[0] == p[len(p)-1]
+		for i := 1; i < len(p); i++ {
+			a, b := p[i-1], p[i]
+			dx, dy := b.x-a.x, b.y-a.y
+			ll := dx*dx + dy*dy
+			if ll == 0 {
+				continue
+			}
+			u := ((x-a.x)*dx + (y-a.y)*dy) / ll
+			lo, hi := 0., 1.
+			if !closed && cap == "square" {
+				if i == 1 {
+					lo = -r / math.Sqrt(ll)
+				}
+				if i == len(p)-1 {
+					hi = 1 + r/math.Sqrt(ll)
+				}
+			}
+			if u >= lo && u <= hi && math.Hypot(x-a.x-u*dx, y-a.y-u*dy) <= r {
+				return true
+			}
+		}
+		// Round joins/caps; miter and bevel use explicit outer polygons below.
+		for i, v := range p {
+			if closed && i == len(p)-1 {
+				continue
+			}
+			end := !closed && (i == 0 || i == len(p)-1)
+			if (end && cap == "round") || (!end && join == "round") {
+				if math.Hypot(x-v.x, y-v.y) <= r {
+					return true
+				}
+			}
+			if end || join == "round" {
+				continue
+			}
+			j, k := i-1, i+1
+			if j < 0 {
+				j = len(p) - 2
+			}
+			if k >= len(p) {
+				k = 1
+			}
+			a, b := p[j], p[k]
+			ux, uy := v.x-a.x, v.y-a.y
+			vx, vy := b.x-v.x, b.y-v.y
+			ul, vl := math.Hypot(ux, uy), math.Hypot(vx, vy)
+			if ul == 0 || vl == 0 {
+				continue
+			}
+			ux, uy = ux/ul, uy/ul
+			vx, vy = vx/vl, vy/vl
+			cross := ux*vy - uy*vx
+			if math.Abs(cross) < 1e-9 {
+				continue
+			}
+			sgn := 1.
+			if cross > 0 {
+				sgn = -1
+			}
+			q := vectorPointD18{v.x - sgn*uy*r, v.y + sgn*ux*r}
+			z := vectorPointD18{v.x - sgn*vy*r, v.y + sgn*vx*r}
+			poly := []vectorPointD18{v, q, z}
+			if join == "miter" {
+				t := ((z.x-q.x)*vy - (z.y-q.y)*vx) / cross
+				tip := vectorPointD18{q.x + t*ux, q.y + t*uy}
+				if math.Hypot(tip.x-v.x, tip.y-v.y) <= 4*r {
+					poly = []vectorPointD18{v, q, tip, z}
+				}
+			}
+			if vectorInsideD18([][]vectorPointD18{poly}, x, y, false) {
+				return true
+			}
+		}
+	}
+	return false
+}
+func vectorTrimD21(paths [][]vectorPointD18, start, end, offset float64) [][]vectorPointD18 {
+	if start == 0 && end == 1 {
+		return paths
+	}
+	if len(paths) == 0 || len(paths[0]) < 2 {
+		return nil
+	}
+	p := paths[0]
+	total := 0.
+	for i := 1; i < len(p); i++ {
+		total += math.Hypot(p[i].x-p[i-1].x, p[i].y-p[i-1].y)
+	}
+	if total == 0 {
+		return nil
+	}
+	norm := func(f float64) float64 {
+		f = math.Mod(f, 1)
+		if f < 0 {
+			f += 1
+		}
+		return f
+	}
+	a, b := norm(start+offset)*total, norm(end+offset)*total
+	if a == b {
+		return nil
+	}
+	ranges := [][2]float64{{a, b}}
+	if a > b {
+		ranges = [][2]float64{{a, total}, {0, b}}
+	}
+	var out [][]vectorPointD18
+	for _, rr := range ranges {
+		var q []vectorPointD18
+		at := 0.
+		for i := 1; i < len(p); i++ {
+			u, v := p[i-1], p[i]
+			l := math.Hypot(v.x-u.x, v.y-u.y)
+			if l == 0 {
+				continue
+			}
+			lo, hi := math.Max(at, rr[0]), math.Min(at+l, rr[1])
+			if hi > lo {
+				pt := func(d float64) vectorPointD18 {
+					f := (d - at) / l
+					return vectorPointD18{u.x + (v.x-u.x)*f, u.y + (v.y-u.y)*f}
+				}
+				if len(q) == 0 {
+					q = append(q, pt(lo))
+				}
+				q = append(q, pt(hi))
+			}
+			at += l
+		}
+		if len(q) > 1 {
+			out = append(out, q)
+		}
+	}
+	return out
+}
+func (m *maquinaDalvik) vectorRasterD21(c *contextoVista, root *elementoLeido, w, h int, vw, vh float64, fl func(*elementoLeido, string, float64) float64) (*image.NRGBA, bool) {
+	dst := image.NewNRGBA(image.Rect(0, 0, w, h))
+	theme := m.temaSintetico(m.actividad)
+	budget := int64(0)
+	nodes := 0
+	argbOf := func(v valor) (uint32, bool) {
+		list, e := m.colorListD16(m.tabla, theme, v, 0)
 		if e != nil || len(list) == 0 {
-			return nil
+			return 0, false
 		}
-		argb := uint32(list[0].color)
-		alpha := fl(root, "alpha", 1) * fl(ch, "fillAlpha", 1)
-		even := false
-		if ft, ok := ch.atributo(uriDeRecursos, "fillType"); ok {
-			even = ft.datos == 1 || c.texto(ft) == "evenOdd"
+		return uint32(list[0].color), true
+	}
+	fillRule := func(el *elementoLeido) bool {
+		if v, ok := el.atributo(uriDeRecursos, "fillType"); ok {
+			return v.datos == 1 || c.texto(v) == "evenOdd"
 		}
-		layer := image.NewNRGBA(dst.Bounds())
-		for y := 0; y < h; y++ {
-			for x := 0; x < w; x++ {
-				hits := 0
-				for _, dy := range []float64{.25, .75} {
-					for _, dx := range []float64{.25, .75} {
-						if vectorInsideD18(paths, (float64(x)+dx)*vw/float64(w), (float64(y)+dy)*vh/float64(h), even) {
-							hits++
+		return false
+	}
+	var children func(*elementoLeido, canvasMatrixD20, []vectorClipD21, int) bool
+	children = func(parent *elementoLeido, mat canvasMatrixD20, clips []vectorClipD21, depth int) bool {
+		if depth > 12 {
+			return false
+		}
+		clips = append([]vectorClipD21(nil), clips...)
+		for _, ch := range parent.hijos {
+			nodes++
+			if nodes > 96 {
+				return false
+			}
+			if ch.nombre == "group" {
+				g := vectorGroupMatrixD21(fl(ch, "pivotX", 0), fl(ch, "pivotY", 0), fl(ch, "scaleX", 1), fl(ch, "scaleY", 1), fl(ch, "rotation", 0), fl(ch, "translateX", 0), fl(ch, "translateY", 0))
+				if !children(ch, mat.concat(g), clips, depth+1) {
+					return false
+				}
+				continue
+			}
+			if ch.nombre != "path" && ch.nombre != "clip-path" {
+				return false
+			}
+			a, ok := ch.atributo(uriDeRecursos, "pathData")
+			if !ok {
+				return false
+			}
+			paths, ok := vectorContoursD18(c.texto(a))
+			if !ok {
+				return false
+			}
+			inv, ok := mat.inverse()
+			if !ok {
+				continue
+			}
+			even := fillRule(ch)
+			edges := 0
+			for _, p := range paths {
+				edges += len(p)
+			}
+			for _, clip := range clips {
+				for _, p := range clip.paths {
+					edges += len(p)
+				}
+			}
+			budget += int64(edges) * int64(w) * int64(h)
+			if budget > 16000000 {
+				return false
+			}
+			if ch.nombre == "clip-path" {
+				clips = append(clips, vectorClipD21{paths, inv, even})
+				continue
+			}
+			start, end, offset := fl(ch, "trimPathStart", 0), fl(ch, "trimPathEnd", 1), fl(ch, "trimPathOffset", 0)
+			paths = vectorTrimD21(paths, start, end, offset)
+			type layerSpec struct {
+				argb         uint32
+				alpha, width float64
+				stroke       bool
+			}
+			var layers []layerSpec
+			if v, ok := ch.atributo(uriDeRecursos, "fillColor"); ok {
+				col, good := argbOf(v)
+				if !good {
+					return false
+				}
+				layers = append(layers, layerSpec{argb: col, alpha: fl(ch, "fillAlpha", 1)})
+			}
+			cap, join := "butt", "miter"
+			if v, ok := ch.atributo(uriDeRecursos, "strokeLineCap"); ok {
+				switch v.datos {
+				case 0:
+				case 1:
+					cap = "round"
+				case 2:
+					cap = "square"
+				default:
+					return false
+				}
+			}
+			if v, ok := ch.atributo(uriDeRecursos, "strokeLineJoin"); ok {
+				switch v.datos {
+				case 0:
+				case 1:
+					join = "round"
+				case 2:
+					join = "bevel"
+				default:
+					return false
+				}
+			}
+			if v, ok := ch.atributo(uriDeRecursos, "strokeColor"); ok {
+				col, good := argbOf(v)
+				if !good {
+					return false
+				}
+				sw := fl(ch, "strokeWidth", 0)
+				if sw > 0 {
+					if fl(ch, "strokeMiterLimit", 4) != 4 && join == "miter" {
+						return false
+					}
+					layers = append(layers, layerSpec{argb: col, alpha: fl(ch, "strokeAlpha", 1), width: sw, stroke: true})
+				}
+			}
+			for _, ls := range layers {
+				if ls.argb>>24 == 0 || ls.alpha <= 0 {
+					continue
+				}
+				layer := image.NewNRGBA(dst.Bounds())
+				for y := 0; y < h; y++ {
+					for x := 0; x < w; x++ {
+						hits := 0
+						for _, dy := range []float64{.25, .75} {
+							for _, dx := range []float64{.25, .75} {
+								vx, vy := (float64(x)+dx)*vw/float64(w), (float64(y)+dy)*vh/float64(h)
+								visible := true
+								for _, clip := range clips {
+									cx, cy := clip.inv.mapXY(vx, vy)
+									if !vectorInsideD18(clip.paths, cx, cy, clip.even) {
+										visible = false
+										break
+									}
+								}
+								if !visible {
+									continue
+								}
+								lx, ly := inv.mapXY(vx, vy)
+								if (!ls.stroke && vectorInsideD18(paths, lx, ly, even)) || (ls.stroke && vectorStrokeD21(paths, lx, ly, ls.width/2, cap, join)) {
+									hits++
+								}
+							}
+						}
+						if hits > 0 {
+							a := uint8(math.Round(math.Max(0, math.Min(1, ls.alpha)) * float64(ls.argb>>24) * float64(hits) / 4))
+							layer.SetNRGBA(x, y, color.NRGBA{uint8(ls.argb >> 16), uint8(ls.argb >> 8), uint8(ls.argb), a})
 						}
 					}
 				}
-				if hits > 0 {
-					a := uint8(math.Round(math.Max(0, math.Min(1, alpha)) * float64(argb>>24) * float64(hits) / 4))
-					layer.SetNRGBA(x, y, color.NRGBA{uint8(argb >> 16), uint8(argb >> 8), uint8(argb), a})
-				}
+				draw.Draw(dst, dst.Bounds(), layer, image.Point{}, draw.Over)
 			}
 		}
-		draw.Draw(dst, dst.Bounds(), layer, image.Point{}, draw.Over)
+		return true
 	}
-	return imageRasterD18(dst)
+	if !children(root, canvasMatrixD20{a: 1, d: 1}, nil, 0) {
+		return nil, false
+	}
+	alpha := math.Max(0, math.Min(1, fl(root, "alpha", 1)))
+	var tint uint32
+	hasTint := false
+	if v, ok := root.atributo(uriDeRecursos, "tint"); ok {
+		tint, hasTint = argbOf(v)
+		if !hasTint {
+			return nil, false
+		}
+		if mode, ok := root.atributo(uriDeRecursos, "tintMode"); ok && mode.datos != 5 && c.texto(mode) != "src_in" {
+			return nil, false
+		}
+	}
+	if alpha != 1 || hasTint {
+		for y := 0; y < h; y++ {
+			for x := 0; x < w; x++ {
+				p := dst.NRGBAAt(x, y)
+				a := float64(p.A) * alpha
+				if hasTint {
+					p.R, p.G, p.B = uint8(tint>>16), uint8(tint>>8), uint8(tint)
+					a *= float64(tint>>24) / 255
+				}
+				p.A = uint8(math.Round(a))
+				dst.SetNRGBA(x, y, p)
+			}
+		}
+	}
+	return dst, true
 }
 
 // D19 managed graphics. Native Bitmap objects remain on their existing path.

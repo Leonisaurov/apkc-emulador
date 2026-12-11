@@ -1,0 +1,5 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:orientation="vertical" android:padding="16dp" android:background="#FFFFFFFF" android:layout_width="match_parent" android:layout_height="match_parent">
+<TextView android:layout_width="match_parent" android:layout_height="48dp" android:text="VECTOR D21" android:textColor="#FF202020"/>
+<ImageView android:id="@+id/groups" android:layout_width="240dp" android:layout_height="240dp" android:scaleType="fitCenter"/>
+<ImageView android:id="@+id/tinted" android:layout_width="160dp" android:layout_height="160dp" android:scaleType="fitCenter"/>
+</LinearLayout>

@@ -51,6 +51,8 @@ jobs:
           bash laboratorio/fixtures/d17/build.sh "$PWD/evidence/d17.apk"
           bash laboratorio/fixtures/d18/build.sh "$PWD/evidence/d18.apk"
           bash laboratorio/fixtures/d19/build.sh "$PWD/evidence/d19.apk"
+          bash laboratorio/fixtures/d21/build.sh "$PWD/evidence/d21.apk"
+          export APKC_D21_VECTOR_APK="$PWD/evidence/d21.apk"
           (cd web/apkc && go build -trimpath -o "$GITHUB_WORKSPACE/evidence/apkc" .)
           (cd web/apkc && go test -count=1 -run 'TestD13|TestD14|TestD15|TestD16|TestD17|TestD18|TestD19|TestD21|TestElRelojNoDesbordaEnDifiere|TestRecursosSinteticosNoInventanRecursos|TestResolveAttribute' -v .) | tee evidence/d16-focused.log
       - name: Real browser and OPFS
@@ -74,6 +76,7 @@ jobs:
           python3 laboratorio/fixtures/prueba-integrada.py dist evidence/d17.apk evidence/d17 d17 --url http://127.0.0.1:8765/ | tee evidence/d17.log
           python3 laboratorio/fixtures/prueba-integrada.py dist evidence/d18.apk evidence/d18 d18 --url http://127.0.0.1:8765/ | tee evidence/d18.log
           python3 laboratorio/fixtures/prueba-integrada.py dist evidence/d19.apk evidence/d19 d19 --url http://127.0.0.1:8765/ | tee evidence/d19.log
+          python3 laboratorio/fixtures/prueba-integrada.py dist evidence/d21.apk evidence/d21 d21 --url http://127.0.0.1:8765/ | tee evidence/d21.log
           python3 laboratorio/fixtures/prueba-opfs.py dist evidence/contador.apk evidence/perfil http://127.0.0.1:8765/ | tee evidence/opfs-restart.log
           mkdir -p evidence/external
           curl -fsSL --retry 2 --max-time 180 https://f-droid.org/repo/de.tobiasbielefeld.solitaire_71.apk -o evidence/external/solitaire.apk

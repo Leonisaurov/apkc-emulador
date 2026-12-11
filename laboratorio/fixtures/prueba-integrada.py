@@ -10,7 +10,7 @@ from playwright.sync_api import sync_playwright
 lab=Path(__file__).resolve().parents[1]
 parser=argparse.ArgumentParser(description=__doc__)
 parser.add_argument('dist',type=Path);parser.add_argument('apk',type=Path);parser.add_argument('out',type=Path)
-parser.add_argument('caso',nargs='?',choices=['contador','navegacion','semantica','cronometro','lienzo','explorador','input','d13','d14','d15','d16','d17','d18','d19','solitaire','fdroid'],default='contador')
+parser.add_argument('caso',nargs='?',choices=['contador','navegacion','semantica','cronometro','lienzo','explorador','input','d13','d14','d15','d16','d17','d18','d19','d21','solitaire','fdroid'],default='contador')
 parser.add_argument('--url',help='Origen local permitido; prueba producción sin sustituciones')
 args=parser.parse_args();dist,apk,out=map(Path.resolve,(args.dist,args.apk,args.out));out.mkdir(parents=True,exist_ok=True);caso=args.caso
 if args.url:
@@ -183,6 +183,14 @@ with sync_playwright() as p:
         click_text('RETIRAR LISTENER');assert txt('LAST=UNREGISTERED') and txt('COUNT=2'),page.evaluate('window.__textos');shot('D12-unregister')
         pos=page.evaluate('''()=>{let a=window.__textos.filter(v=>v.text==='CONSULTAR').at(-1),r=document.querySelector('canvas').getBoundingClientRect();return {x:r.left+a.x,y:r.top+a.y}}''');page.touchscreen.tap(pos['x'],pos['y']);idle();assert txt('LAST=UNREGISTERED') and txt('COUNT=3') and txt('APKC virtual touch') and txt('ADD=2 CHANGE=0 REMOVE=0'),page.evaluate('window.__textos');shot('D12-touch-after-unregister')
         print('PASS: fuentes observadas por ratón, teclado y toque de Chromium; unregister mantiene inventario sin callback',flush=True)
+    elif caso == 'd21':
+        assert txt('VECTOR D21'),page.evaluate('window.__textos')
+        def color_pixels(rgb):
+            return c.evaluate("""(c,rgb)=>{let d=c.getContext('2d').getImageData(0,0,c.width,c.height).data,n=0;for(let i=0;i<d.length;i+=4)if(d[i]===rgb[0]&&d[i+1]===rgb[1]&&d[i+2]===rgb[2]&&d[i+3]===255)n++;return n}""",rgb)
+        counts=[color_pixels(rgb) for rgb in ([23,107,145],[242,172,50],[214,70,78],[0,255,0])]
+        assert min(counts)>100,counts
+        shot('D21-vector');c.screenshot(path=str(out/'D21-vector-canvas.png'))
+        print('PASS: vector compiled XML colors from actual Canvas',counts,flush=True)
     elif caso == 'd19':
         groups=['INFLATE','COPY','PIXELS','CANVAS','MUTABILITY','GEOMETRY']
         assert all(txt(g+'=PASS') for g in groups),page.evaluate('window.__textos')

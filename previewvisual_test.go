@@ -1992,3 +1992,66 @@ func TestD21SolitaireDeck(t *testing.T) {
 	}
 	t.Logf("original animator tracks=%+v duration=%d, midpoint and final scale verified", cfg.tracks, cfg.duration)
 }
+
+// The APK is compiled with aapt2 and d8 from laboratorio/fixtures/d21.
+func TestD21VectorAPK(t *testing.T) {
+	p := os.Getenv("APKC_D21_VECTOR_APK")
+	if p == "" {
+		t.Skip("D21 compiled vector fixture unavailable")
+	}
+	b, e := os.ReadFile(p)
+	if e != nil {
+		t.Fatal(e)
+	}
+	s, e := nuevaSesionPreview(b, "", "")
+	if e != nil {
+		t.Fatal(e)
+	}
+	model, e := s.modeloConResultado()
+	if e != nil {
+		t.Fatal(e)
+	}
+	if model.Ejecucion.Error != "" {
+		t.Fatal(model.Ejecucion.Error)
+	}
+	var imgs []*imagenVista
+	var visit func(*nodoVista)
+	visit = func(n *nodoVista) {
+		if n == nil {
+			return
+		}
+		if n.Tipo == "ImageView" && n.Imagen != nil {
+			imgs = append(imgs, n.Imagen)
+		}
+		for _, v := range n.Hijos {
+			visit(v)
+		}
+	}
+	visit(model.Raiz)
+	if len(imgs) != 2 {
+		t.Fatalf("images=%d", len(imgs))
+	}
+	at := func(im *imagenVista, x, y int) string {
+		w, h := im.MuestraAncho, im.MuestraAlto
+		if w == 0 {
+			w = im.Ancho
+		}
+		if h == 0 {
+			h = im.Alto
+		}
+		i := y*h/64*w + x*w/64
+		if i < 0 || i >= len(im.Pixeles) {
+			t.Fatalf("invalid sample %d", i)
+		}
+		return im.Pixeles[i]
+	}
+	for _, c := range []struct {
+		i, x, y int
+		want    string
+	}{{0, 4, 4, "#176b91ff"}, {0, 20, 30, "#f2ac32ff"}, {0, 30, 20, "#d6464eff"}, {0, 50, 20, "#176b91ff"}, {0, 32, 54, "#00ff00ff"}, {0, 10, 54, "#176b91ff"}, {1, 8, 8, "#8844cc80"}, {1, 32, 32, "#8844cc80"}} {
+		if got := at(imgs[c.i], c.x, c.y); got != c.want {
+			t.Fatalf("image %d at %d,%d: %s != %s", c.i, c.x, c.y, got, c.want)
+		}
+	}
+	t.Log("actual compiled XML: nested transform, clip scope, trim stroke, SRC_IN tint and whole-vector alpha verified")
+}
