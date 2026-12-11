@@ -2262,7 +2262,9 @@ function pintarDialogo(ctx, capa, marcoRect, tema) {
   const escala = marcoRect.escala > 0 ? marcoRect.escala : 1;
   const escalaY = Number.isFinite(marcoRect.escalaY) && marcoRect.escalaY > 0
     ? marcoRect.escalaY : escala;
-  const botones = Array.isArray(capa.botones) ? capa.botones : [];
+  const todos = Array.isArray(capa.botones) ? capa.botones : [];
+  const items = todos.filter(b => /^item-\d+$/.test(b.tipo));
+  const botones = todos.filter(b => !/^item-\d+$/.test(b.tipo));
   const relleno = Math.max(8, 20 * escala);
   const hueco = Math.max(4, 8 * escalaY);
   const tituloPx = Math.max(11, Math.round(20 * escala));
@@ -2271,7 +2273,7 @@ function pintarDialogo(ctx, capa, marcoRect, tema) {
   const altoBoton = Math.max(18, 40 * escalaY);
   const campos = Array.isArray(capa.campos) ? capa.campos : [];
   const altoCampo = Math.max(24, 44 * escalaY);
-  const altoTexto = tituloPx + (capa.mensaje ? hueco + mensajePx : 0) + campos.length * (hueco + altoCampo);
+  const altoTexto = tituloPx + (capa.mensaje ? hueco + mensajePx : 0) + campos.length * (hueco + altoCampo) + items.length * (hueco + altoBoton);
   const anchoCaja = Math.min(marcoRect.ancho * 0.9, 300 * escala);
   const altoCaja = Math.min(marcoRect.alto * 0.72,
     relleno * 2 + altoTexto + (botones.length ? hueco + altoBoton : 0));
@@ -2317,6 +2319,14 @@ function pintarDialogo(ctx, capa, marcoRect, tema) {
     ctx.strokeStyle = ctx.fillStyle; ctx.beginPath(); ctx.moveTo(cx,campoY+altoCampo-1);ctx.lineTo(cx+cw,campoY+altoCampo-1);ctx.stroke();
     zonas.push({id:campo.id, x:cx,y:campoY,ancho:cw,alto:altoCampo,editable:true,texto:campo.texto});
     campoY+=altoCampo+hueco;
+  }
+  for (const item of items) {
+    const cx=x+relleno, cw=Math.max(1,anchoCaja-relleno*2);
+    ctx.fillStyle=colorOpacoDe(tema && tema.texto) || TEMA_APARATO.texto;
+    ctx.font=mensajePx+"px "+FUENTE_APP;ctx.textAlign="left";
+    ctx.fillText(item.texto,cx+4,campoY+altoBoton/2,Math.max(1,cw-8));
+    zonas.push({id:"dialogo/"+item.tipo,x:cx,y:campoY,ancho:cw,alto:altoBoton});
+    campoY+=altoBoton+hueco;
   }
   ctx.textAlign="center";
   if (botones.length) {

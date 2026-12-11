@@ -81,7 +81,7 @@ jobs:
           mkdir -p evidence/external
           curl -fsSL --retry 2 --max-time 180 https://f-droid.org/repo/de.tobiasbielefeld.solitaire_71.apk -o evidence/external/solitaire.apk
           echo "fdfaf7cad18e4416989b337b5c60b71158c54652384e564fe3e6386421504220  evidence/external/solitaire.apk" | sha256sum -c -
-          (cd web/apkc && APKC_SOLITAIRE_APK="$GITHUB_WORKSPACE/evidence/external/solitaire.apk" go test -count=1 -run 'TestD20SolitaireOriginal|TestD21SolitaireDeck' -v .) | tee evidence/solitaire-go.log
+          (cd web/apkc && APKC_SOLITAIRE_APK="$GITHUB_WORKSPACE/evidence/external/solitaire.apk" go test -count=1 -run 'TestD20SolitaireOriginal|TestD21SolitaireDeck|TestD213SolitaireMenu' -v .) | tee evidence/solitaire-go.log
           python3 laboratorio/fixtures/prueba-integrada.py dist evidence/external/solitaire.apk evidence/solitaire solitaire --url http://127.0.0.1:8765/ | tee evidence/solitaire.log
           curl -fsSL --retry 2 --max-time 180 https://f-droid.org/repo/com.martinmimigames.simplefileexplorer_20.apk -o evidence/external/little-file-explorer.apk
           echo "fc6c9134fd714ef059305eef43ca093880bf0937eb8f3ed750c06899a7162fe0  evidence/external/little-file-explorer.apk" | sha256sum -c -

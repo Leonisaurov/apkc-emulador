@@ -7057,15 +7057,19 @@ func (m *maquinaDalvik) ejecutaOnClick(reg oyenteRegistrado, etiqueta string) bo
 	if reg.metodo != "" {
 		nombre = reg.metodo
 	}
-	met := m.buscaMetodo(obj.clase, nombre, "(Landroid/view/View;)V")
+	clase := obj.clase
+	if obj.claseConcreta != "" {
+		clase = obj.claseConcreta
+	}
+	met := m.buscaMetodo(clase, nombre, "(Landroid/view/View;)V")
 	if met == nil {
-		m.avisa("%s se registró como listener y no tiene %s", claseCorta(obj.clase), nombre)
+		m.avisa("%s se registró como listener y no tiene %s", claseCorta(clase), nombre)
 		return true
 	}
 	m.interaccion++
-	if _, err := m.ejecutaCuerpo(obj.clase, met, []any{obj, reg.vista},
-		[]string{obj.clase, "Landroid/view/View;"}); err != nil {
-		m.avisa("el onClick de %s falló: %v", claseCorta(obj.clase), err)
+	if _, err := m.ejecutaCuerpo(clase, met, []any{obj, reg.vista},
+		[]string{clase, "Landroid/view/View;"}); err != nil {
+		m.avisa("el onClick de %s falló: %v", claseCorta(clase), err)
 	}
 	return true
 }
@@ -7875,6 +7879,11 @@ func dialogoDeObjeto(d *objetoDalvik) dialogoVista {
 	if s, ok := d.campos[campoDialogoMensaje].(string); ok {
 		v.Mensaje = s
 	}
+	if items, ok := d.campos["dialogo.items"].([]string); ok {
+		for i, t := range items {
+			v.Botones = append(v.Botones, botonDialogo{Tipo: fmt.Sprintf("item-%d", i), Texto: t})
+		}
+	}
 	for _, tipo := range []string{"positivo", "negativo", "neutro"} {
 		texto, ok := d.campos[campoBotonDialogo(tipo, "texto")].(string)
 		if !ok {
@@ -7926,6 +7935,36 @@ func (m *maquinaDalvik) pulsaBotonDeDialogo(pedido string) error {
 		m.ejecutaOnClick(oyenteRegistrado{oyente: v.oyente, vista: v}, pedido)
 		return nil
 	}
+	if strings.HasPrefix(tipo, "item-") {
+		if len(m.dialogos) == 0 {
+			return fmt.Errorf("no dialog open")
+		}
+		d := m.dialogos[len(m.dialogos)-1]
+		i, err := strconv.Atoi(strings.TrimPrefix(tipo, "item-"))
+		items, _ := d.campos["dialogo.items"].([]string)
+		if err != nil || i < 0 || i >= len(items) {
+			return fmt.Errorf("invalid dialog item: %q", tipo)
+		}
+		m.interaccion++
+		base := m.pasosBase
+		m.pasosBase = m.pasos
+		defer func() { m.pasosBase = base }()
+		if oy, _ := d.campos["dialogo.itemsListener"].(*objetoDalvik); oy != nil {
+			cl := oy.clase
+			if oy.claseConcreta != "" {
+				cl = oy.claseConcreta
+			}
+			met := m.buscaMetodo(cl, "onClick", "(Landroid/content/DialogInterface;I)V")
+			if met == nil {
+				return fmt.Errorf("dialog item listener has no onClick")
+			}
+			if _, err := m.ejecutaCuerpo(cl, met, []any{oy, d, int32(i)}, []string{cl, "Landroid/content/DialogInterface;", "I"}); err != nil {
+				m.avisa("dialog item onClick: %v", err)
+			}
+		}
+		m.dismissDialogoD213(d)
+		return nil
+	}
 	if _, ok := whichDeBotonDialogo[tipo]; !ok {
 		return fmt.Errorf("no se puede pulsar %q: un diálogo solo tiene dialogo/positivo, "+
 			"dialogo/negativo o dialogo/neutro", pedido)
@@ -7938,6 +7977,7 @@ func (m *maquinaDalvik) pulsaBotonDeDialogo(pedido string) error {
 		return fmt.Errorf("no se puede pulsar %q: el diálogo no tiene botón %s", pedido, tipo)
 	}
 	m.cierraDialogo(d)
+	defer m.notificaDismissD213(d)
 	m.interaccion++
 	oyente, _ := d.campos[campoBotonDialogo(tipo, "oyente")].(*objetoDalvik)
 	if oyente == nil {
@@ -14845,6 +14885,11 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			"Landroid/widget/CompoundButton;", "Landroid/widget/CheckedTextView;")
 	}
 	obj, _ := receptor.(*objetoDalvik)
+	if obj != nil && es("Landroid/util/SparseArray;") {
+		if v, ok, err := sparseArrayD213(obj, nombre, proto, vals); ok || err != nil {
+			return v, ok, err
+		}
+	}
 	if obj != nil && es("Landroid/graphics/PointF;") && (nombre == "<init>" || nombre == "set") {
 		if proto == "(FF)V" && len(vals) == 2 {
 			x, e := aFloat32(vals[0])
@@ -17219,7 +17264,7 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 		// `attachToWindow` con cero y lanzaba «We have not been given a Window». Se entrega una
 		// Window inerte y estable: `attachToWindow` le pone un callback y `EdgeToEdge.enable`
 		// vuelve a pedirla desde la actividad (`classes.dis`, 18d4a2) antes de pedir el decorador.
-		if len(vals) == 0 && (esContexto() || es("Landroid/app/Activity;") ||
+		if len(vals) == 0 && (esContexto() || es("Landroid/app/Activity;", "Landroid/app/Dialog;", "Landroid/app/AlertDialog;") ||
 			(obj != nil && strings.Contains(obj.clase, "Activity"))) {
 			if obj == nil {
 				return &objetoDalvik{clase: "Landroid/view/Window;", campos: map[string]any{}}, true, nil
@@ -21617,6 +21662,44 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			obj.campos["dialogo.oyenteCancelacion"] = vals[0]
 			return nil, true, nil
 		}
+	case "setItems":
+		if obj != nil && es("Landroid/app/AlertDialog$Builder;") && len(vals) == 2 && (proto == "(ILandroid/content/DialogInterface$OnClickListener;)Landroid/app/AlertDialog$Builder;" || proto == "([Ljava/lang/CharSequence;Landroid/content/DialogInterface$OnClickListener;)Landroid/app/AlertDialog$Builder;") {
+			var source any = vals[0]
+			if strings.HasPrefix(proto, "(I") {
+				a, _, err := m.intentaStub([]string{"Landroid/content/res/Resources;"}, "getStringArray", "(I)[Ljava/lang/String;", []any{vals[0]}, m.recursosSinteticos())
+				if err != nil {
+					return nil, true, err
+				}
+				source = a
+			}
+			arr, ok := source.(*arregloDalvik)
+			if !ok || arr == nil {
+				return nil, true, nuevaExcepcion("Ljava/lang/NullPointerException;", "AlertDialog items")
+			}
+			items := make([]string, len(arr.datos))
+			for i, a := range arr.datos {
+				if a != nil {
+					items[i] = textoDe(a)
+				}
+			}
+			obj.campos["dialogo.items"] = items
+			obj.campos["dialogo.itemsListener"] = vals[1]
+			return obj, true, nil
+		}
+	case "setOnDismissListener":
+		if obj != nil && es("Landroid/app/Dialog;", "Landroid/app/AlertDialog;") && len(vals) == 1 {
+			obj.campos["dialogo.dismissListener"] = vals[0]
+			return nil, true, nil
+		}
+	case "setOwnerActivity":
+		if obj != nil && es("Landroid/app/Dialog;", "Landroid/app/AlertDialog;") && len(vals) == 1 {
+			obj.campos["dialogo.ownerActivity"] = vals[0]
+			return nil, true, nil
+		}
+	case "getOwnerActivity":
+		if obj != nil && es("Landroid/app/Dialog;", "Landroid/app/AlertDialog;") && len(vals) == 0 {
+			return obj.campos["dialogo.ownerActivity"], true, nil
+		}
 	case "setTitle", "setMessage":
 		// el título y el mensaje de un `AlertDialog.Builder`: se guardan para publicarlos como capa.
 		// El `setTitle` de la actividad sigue siendo otro: lo distingue la clase del receptor.
@@ -21751,7 +21834,11 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 		// `hide` deja el diálogo vivo en el framework, pero en el modelo no hay diferencia visible
 		// entre ocultarlo y cerrarlo: los dos lo quitan de la capa que se pinta.
 		if len(vals) == 0 && obj != nil && es("Landroid/app/AlertDialog;", "Landroid/app/Dialog;", "Landroid/app/ProgressDialog;") {
-			m.cierraDialogo(obj)
+			if nombre == "hide" {
+				m.cierraDialogo(obj)
+			} else {
+				m.dismissDialogoD213(obj)
+			}
 			return nil, true, nil
 		}
 	case "isShowing":
@@ -28738,4 +28825,101 @@ func formatoJavaD211(pattern string, args []any, nullArray bool) (string, bool, 
 		}
 	}
 	return out.String(), true, nil
+}
+
+// DialogInterface.OnDismissListener is called once for a shown dialog; removal precedes the callback
+// so reentrant DialogFragment.dismiss() cannot deliver it a second time.
+func (m *maquinaDalvik) dismissDialogoD213(d *objetoDalvik) {
+	if m.dialogoAbierto(d) {
+		m.cierraDialogo(d)
+		m.notificaDismissD213(d)
+	}
+}
+func (m *maquinaDalvik) notificaDismissD213(d *objetoDalvik) {
+	oy, _ := d.campos["dialogo.dismissListener"].(*objetoDalvik)
+	if oy == nil {
+		return
+	}
+	cl := oy.clase
+	if oy.claseConcreta != "" {
+		cl = oy.claseConcreta
+	}
+	met := m.buscaMetodo(cl, "onDismiss", "(Landroid/content/DialogInterface;)V")
+	if met == nil {
+		return
+	}
+	if _, err := m.ejecutaCuerpo(cl, met, []any{oy, d}, []string{cl, "Landroid/content/DialogInterface;"}); err != nil {
+		m.avisa("dialog onDismiss: %v", err)
+	}
+}
+
+// SparseArray preserves null values and orders integer keys as Android does.
+func sparseArrayD213(o *objetoDalvik, name, proto string, vals []any) (any, bool, error) {
+	data, _ := o.campos["sparse.entries"].(map[int32]any)
+	if data == nil {
+		data = map[int32]any{}
+		o.campos["sparse.entries"] = data
+	}
+	switch name + proto {
+	case "<init>()V", "<init>(I)V":
+		o.campos["sparse.entries"] = map[int32]any{}
+		return nil, true, nil
+	case "size()I":
+		return int32(len(data)), true, nil
+	case "clear()V":
+		clear(data)
+		return nil, true, nil
+	}
+	if len(vals) == 0 {
+		return nil, false, nil
+	}
+	key, e := aInt32(vals[0])
+	if e != nil {
+		return nil, true, e
+	}
+	switch name + proto {
+	case "put(ILjava/lang/Object;)V", "append(ILjava/lang/Object;)V":
+		data[key] = vals[1]
+		return nil, true, nil
+	case "get(I)Ljava/lang/Object;":
+		return data[key], true, nil
+	case "get(ILjava/lang/Object;)Ljava/lang/Object;":
+		if v, ok := data[key]; ok {
+			return v, true, nil
+		}
+		return vals[1], true, nil
+	case "delete(I)V", "remove(I)V":
+		delete(data, key)
+		return nil, true, nil
+	case "keyAt(I)I", "valueAt(I)Ljava/lang/Object;", "indexOfKey(I)I", "removeAt(I)V", "setValueAt(ILjava/lang/Object;)V":
+		keys := make([]int32, 0, len(data))
+		for k := range data {
+			keys = append(keys, k)
+		}
+		slices.Sort(keys)
+		if name == "indexOfKey" {
+			i, ok := slices.BinarySearch(keys, key)
+			if !ok {
+				return int32(^i), true, nil
+			}
+			return int32(i), true, nil
+		}
+		if key < 0 || int(key) >= len(keys) {
+			return nil, true, nuevaExcepcion("Ljava/lang/ArrayIndexOutOfBoundsException;", "SparseArray index %d", key)
+		}
+		k := keys[key]
+		switch name {
+		case "keyAt":
+			return k, true, nil
+		case "valueAt":
+			return data[k], true, nil
+		case "removeAt":
+			delete(data, k)
+			return nil, true, nil
+		case "setValueAt":
+			data[k] = vals[1]
+			return nil, true, nil
+		}
+	}
+	return nil, false, nil
 }

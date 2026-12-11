@@ -336,7 +336,7 @@ func (s *sesionPreview) estabilizaSesion() {
 				// pantallas sin fin, como en el comando de una pasada.
 				actividad := ""
 				if m.actividad != nil {
-					actividad = claseCorta(m.actividad.clase)
+					actividad = claseCorta(m.claseActividad())
 				}
 				detalle := fmt.Sprintf("startActivity a %s no se abrió: el tope de %d pantallas",
 					claseCorta(destino), pantallasMaximas)
@@ -591,7 +591,7 @@ func (s *sesionPreview) actualizaRes() {
 	// un error es de LA orden que lo produjo, no del modelo acumulado: si una orden mala no lo
 	// limpiara, la siguiente buena seguiría publicando `error` con codigo 0 (json:"error,omitempty")
 	res.Error = ""
-	res.Actividad = claseCorta(m.actividad.clase)
+	res.Actividad = claseCorta(m.claseActividad())
 	// el recorrido se publica desde la sesión, no desde la máquina delantera: `startActivity` y
 	// `finish()` cambian la máquina, y el historial de pantallas tiene que seguir acumulado para
 	// que el panel y la vista Pantalla vean la actividad que quedó delante.

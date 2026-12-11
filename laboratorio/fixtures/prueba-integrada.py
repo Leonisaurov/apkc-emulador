@@ -134,6 +134,20 @@ with sync_playwright() as p:
         assert all_cards()==initial_cards,'Undo did not restore discarded card'
         c.screenshot(path=str(out/'D212-undo-drag.png'))
         print('PASS: Undo restores dragged card, pixel-identical',flush=True)
+        # The menu is constructed by the APK's real support-library DialogFragment.
+        click_text('Menu');page.wait_for_function("window.__textos.some(v=>v.text==='Give cards again')",timeout=20000)
+        assert txt('Start new game') and txt('Return to main menu') and txt('Cancel')
+        c.screenshot(path=str(out/'D213-menu.png'));print('PASS: original DialogFragment menu',flush=True)
+        click_text('Cancel');page.wait_for_function("!window.__textos.some(v=>v.text==='Give cards again')",timeout=20000)
+        click_text('Menu');page.wait_for_function("window.__textos.some(v=>v.text==='Give cards again')",timeout=20000)
+        click_text('Give cards again');page.wait_for_function("window.__textos.some(v=>v.text==='Confirm')",timeout=20000)
+        c.screenshot(path=str(out/'D213-redeal-confirm.png'));click_text('Confirm');page.wait_for_timeout(5000)
+        assert all_cards()==initial_cards,'original redeal did not restore original cards'
+        c.screenshot(path=str(out/'D213-redeal.png'));print('PASS: original redeal confirmation and exact tableau',flush=True)
+        click_text('Menu');page.wait_for_function("window.__textos.some(v=>v.text==='Return to main menu')",timeout=20000)
+        click_text('Return to main menu');page.wait_for_function("document.querySelector('#estado').textContent.includes('GameSelector')",timeout=20000)
+        c.screenshot(path=str(out/'D213-return.png'));print('PASS: original return to selector',flush=True)
+
 
 
     elif caso == 'fdroid':

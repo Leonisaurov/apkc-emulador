@@ -2194,50 +2194,203 @@ func TestD21SolitaireDeck(t *testing.T) {
 		}
 		return n
 	}
-	deals, discards := 0, 0
-	for turn := 0; turn < 100; turn++ {
+	// A fixed legal winning route for the deterministically shuffled original APK v71.
+	// The test sends only input events and checks the actual DEX-owned lists after each event.
+	moves := [][2]int{{2, 4}, {5, 5}, {3, 4}, {5, 5}, {3, 4}, {3, 4}, {5, 5}, {0, 4}, {3, 4}, {5, 5}, {1, 4}, {2, 4}, {2, 4}, {1, 4}, {3, 4}, {1, 3}, {1, 4}, {1, 4}, {2, 1}, {5, 5}, {5, 5}, {3, 4}, {5, 5}, {0, 4}, {0, 4}, {2, 4}, {0, 4}, {0, 4}, {3, 4}, {3, 4}, {5, 5}, {3, 4}, {3, 4}, {5, 5}, {2, 4}, {3, 4}, {0, 3}, {0, 4}, {3, 4}, {0, 3}, {0, 4}, {0, 4}, {3, 0}, {1, 3}, {1, 4}, {5, 5}, {1, 4}, {2, 4}, {2, 4}, {2, 4}, {2, 4}, {2, 4}, {0, 2}, {2, 4}, {0, 2}, {5, 5}, {0, 4}, {1, 0}, {0, 4}, {1, 0}, {1, 4}, {1, 4}, {0, 4}, {5, 5}, {3, 4}, {0, 4}, {2, 0}, {2, 4}, {2, 4}, {3, 2}, {2, 4}, {3, 2}, {1, 4}}
+	deals, discards, transfers := 0, 0, 0
+	for i, a := range moves {
 		p := piles()
 		checkCards(p)
-		var discard any
-		for i := 0; i < 4 && discard == nil; i++ {
-			a := topCard(p[i])
-			if a == nil {
-				continue
-			}
-			for j := 0; j < 4; j++ {
-				b := topCard(p[j])
-				if i != j && b != nil && value(a, "f") == value(b, "f") && rank(a) < rank(b) {
-					discard = a
-					break
-				}
+		c := topCard(p[a[0]])
+		if c == nil {
+			t.Fatalf("move %d empty source %v", i, counts(p))
+		}
+		if a[0] == 5 {
+			clickCard(c)
+			deals++
+		} else {
+			clickCard(c, a[1])
+			if a[1] == 4 {
+				discards++
+			} else {
+				transfers++
 			}
 		}
-		if discard != nil {
-			clickCard(discard, 4)
-			q := piles()
-			checkCards(q)
-			if len(q[4]) != len(p[4])+1 {
-				t.Fatalf("legal discard did not enter waste: %v -> %v, card=%d", counts(p), counts(q), value(discard, "i"))
-			}
-			discards++
-			continue
-		}
-		if len(p[5]) == 0 {
-			t.Logf("deck exhausted: %v, %d deals and %d legal discards", counts(p), deals, discards)
-			break
-		}
-		clickCard(topCard(p[5]))
 		q := piles()
 		checkCards(q)
-		if len(q[5]) != len(p[5])-4 {
-			t.Fatalf("deal did not consume 4 cards: %v -> %v", counts(p), counts(q))
+		if a[0] == 5 {
+			if len(q[5]) != len(p[5])-4 {
+				t.Fatalf("move %d deal failed %v -> %v", i, counts(p), counts(q))
+			}
+		} else if len(q[a[0]]) != len(p[a[0]])-1 || len(q[a[1]]) != len(p[a[1]])+1 {
+			t.Fatalf("move %d %v %d/%d failed %v -> %v", i, a, value(c, "f"), rank(c), counts(p), counts(q))
 		}
-		deals++
 	}
-	if deals != 12 || len(piles()[5]) != 0 || discards == 0 {
-		t.Fatalf("full round not completed: %v deals=%d discards=%d", counts(piles()), deals, discards)
+	q := piles()
+	if !slices.Equal(counts(q), []int{1, 1, 1, 1, 48, 0}) {
+		t.Fatalf("not won: %v", counts(q))
 	}
+	suits := map[int32]bool{}
+	for i := 0; i < 4; i++ {
+		if rank(q[i][0]) != 14 {
+			t.Fatal("not ace")
+		}
+		suits[value(q[i][0], "f")] = true
+	}
+	if len(suits) != 4 || deals != 12 || discards != 48 || transfers != 13 {
+		t.Fatal("winning state or counts wrong")
+	}
+	t.Logf("original winning state %v; %d deals, %d discards, %d transfers; all 52 identities conserved", counts(q), deals, discards, transfers)
+}
 
+func TestD213SolitaireMenu(t *testing.T) {
+	ruta := os.Getenv("APKC_SOLITAIRE_APK")
+	if ruta == "" {
+		t.Skip("original Solitaire APK unavailable")
+	}
+	data, e := os.ReadFile(ruta)
+	if e != nil {
+		t.Fatal(e)
+	}
+	s, e := nuevaSesionPreview(data, "", "")
+	if e != nil {
+		t.Fatal(e)
+	}
+	model, e := s.modeloConResultado()
+	if e != nil {
+		t.Fatal(e)
+	}
+	var tiles []*nodoVista
+	var visit func(*nodoVista)
+	visit = func(n *nodoVista) {
+		if n == nil {
+			return
+		}
+		if n.Tipo == "ImageView" && n.Oyente && n.Imagen != nil && strings.HasPrefix(n.IDRef, "vista-dinamica-") {
+			tiles = append(tiles, n)
+		}
+		for _, h := range n.Hijos {
+			visit(h)
+		}
+	}
+	visit(model.Raiz)
+	if len(tiles) != 17 {
+		t.Fatalf("tiles=%d", len(tiles))
+	}
+	if e = s.aplicaEvento(eventoUsuario{Tipo: "pulsar", Dato: tiles[0].IDRef}); e != nil {
+		t.Fatal(e)
+	}
+	s.actualizaRes()
+	model, e = s.modeloConResultado()
+	if e != nil {
+		t.Fatal(e)
+	}
+	for _, delay := range []string{"500", "1000", "3000"} {
+		if e = s.aplicaEvento(eventoUsuario{Tipo: ordenAvanzarTipo, Dato: delay}); e != nil {
+			t.Fatal(e)
+		}
+		s.actualizaRes()
+		model, e = s.modeloConResultado()
+		if e != nil {
+			t.Fatal(e)
+		}
+	}
+	s.actualizaRes()
+	model, e = s.modeloConResultado()
+	if e != nil {
+		t.Fatal(e)
+	}
+	if !strings.HasSuffix(model.Actividad, "GameManager") || model.Ejecucion.Error != "" {
+		t.Fatalf("activity=%s error=%s", model.Actividad, model.Ejecucion.Error)
+	}
+	// All actions use the genuine XML onClick and DialogInterface listeners.
+	press := func(id string) {
+		t.Helper()
+		if err := s.aplicaEvento(eventoUsuario{Tipo: "pulsar", Dato: id}); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.aplicaEvento(eventoUsuario{Tipo: ordenAvanzarTipo, Dato: "1500"}); err != nil {
+			t.Fatal(err)
+		}
+		s.actualizaRes()
+		model, e = s.modeloConResultado()
+		if e != nil || model.Ejecucion.Error != "" {
+			t.Fatalf("%s: %v / %s", id, e, model.Ejecucion.Error)
+		}
+	}
+	var menu string
+	var seek func(*nodoVista)
+	seek = func(n *nodoVista) {
+		if n == nil {
+			return
+		}
+		if n.ID == "id/mainButtonRestart" && n.Oyente {
+			menu = n.IDRef
+		}
+		for _, h := range n.Hijos {
+			seek(h)
+		}
+	}
+	seek(model.Raiz)
+	if menu == "" {
+		t.Fatal("original Menu missing")
+	}
+	readPiles := func() []int {
+		cl := s.m.prog.clases["Lde/tobiasbielefeld/solitaire/b;"]
+		arr := cl.estaticos["Lde/tobiasbielefeld/solitaire/b;.f"].(*arregloDalvik)
+		var sizes []int
+		for _, p := range arr.datos {
+			l := p.(*objetoDalvik).campos["Lde/tobiasbielefeld/solitaire/classes/j;.u"].(*objetoDalvik)
+			sizes = append(sizes, len(l.lista))
+		}
+		return sizes
+	}
+	open := func() {
+		t.Helper()
+		press(menu)
+		if model.Dialogo == nil || model.Dialogo.Titulo != "Aces Up" || len(model.Dialogo.Botones) != 4 {
+			t.Fatalf("original menu: %+v", model.Dialogo)
+		}
+		expected := []string{"Start new game", "Give cards again", "Return to main menu", "Cancel"}
+		for i, b := range model.Dialogo.Botones {
+			if b.Texto != expected[i] {
+				t.Fatalf("menu item %d: %q", i, b.Texto)
+			}
+		}
+	}
+	open()
+	press("dialogo/negativo")
+	if model.Dialogo != nil {
+		t.Fatal("cancel failed")
+	}
+	open()
+	press("dialogo/item-1")
+	if model.Dialogo == nil || model.Dialogo.Titulo != "Give cards again" {
+		t.Fatalf("redeal confirmation: %+v", model.Dialogo)
+	}
+	press("dialogo/positivo")
+	if model.Dialogo != nil || !slices.Equal(readPiles(), []int{1, 1, 1, 1, 0, 48}) {
+		t.Fatalf("redeal: %+v %v", model.Dialogo, readPiles())
+	}
+	t.Log("original menu cancel/reopen and redeal confirmed")
+	open()
+	press("dialogo/item-0")
+	if model.Dialogo != nil {
+		if model.Dialogo.Titulo != "Start new game" {
+			t.Fatalf("new game dialog: %+v", model.Dialogo)
+		}
+		press("dialogo/positivo")
+	}
+	if !slices.Equal(readPiles(), []int{1, 1, 1, 1, 0, 48}) {
+		t.Fatalf("new game: %v", readPiles())
+	}
+	t.Log("original new game confirmed")
+	open()
+	press("dialogo/item-2")
+	if !strings.HasSuffix(model.Actividad, "GameSelector") {
+		t.Fatalf("return to main menu: %s", model.Actividad)
+	}
+	t.Log("original return to GameSelector")
 }
 
 // The APK is compiled with aapt2 and d8 from laboratorio/fixtures/d21.
