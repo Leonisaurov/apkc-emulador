@@ -3144,3 +3144,97 @@ func TestD9ClassModifiersDEX(t *testing.T) {
 		}
 	}
 }
+
+func TestD10ModifierJavaMasks(t *testing.T) {
+	m := nuevaMaquina(&programaDalvik{}, nil)
+	for i, name := range strings.Fields("Public Private Protected Static Final Synchronized Volatile Transient Native Interface Abstract Strict") {
+		for _, flags := range []int32{0, 1 << i, 0xfff &^ (1 << i), 0xfff, -1} {
+			v, ok, err := m.intentaStub([]string{"Ljava/lang/reflect/Modifier;"}, "is"+name, "(I)Z", []any{flags}, nil)
+			if !ok || err != nil || v != boolAInt(flags&(1<<i) != 0) {
+				t.Fatalf("%s flags=%x: %v %v %v", name, flags, v, ok, err)
+			}
+		}
+	}
+	if _, ok, _ := m.intentaStub([]string{"Lother/Modifier;"}, "isPublic", "(I)Z", []any{int32(1)}, nil); ok {
+		t.Fatal("matched unrelated class")
+	}
+}
+
+func TestD10ReflectionMultidex(t *testing.T) {
+	const outer = "Lfixture/Outer;"
+	const nested = "Lfixture/Outer$Nested;"
+	const inner = "Lfixture/Outer$Inner;"
+	const dollar = "Lfixture/Top$Dollar;"
+	const local = "Lfixture/Outer$1Local;"
+	const anon = "Lfixture/Outer$1;"
+	a, err := dexDeClases([]classFull{{Name: outer, Super: "Ljava/lang/Object;", Access: 1, Inners: []classInner{{inner: nested, outer: outer, name: "Nested", access: 9}, {inner: inner, outer: outer, name: "Inner", access: 18}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := dexDeClases([]classFull{
+		{Name: nested, Super: "Ljava/lang/Object;", Access: 1, Inners: []classInner{{inner: nested, outer: outer, name: "Nested", access: 9}}},
+		{Name: inner, Super: "Ljava/lang/Object;", Access: 16, Inners: []classInner{{inner: inner, outer: outer, name: "Inner", access: 18}}},
+		{Name: dollar, Super: "Ljava/lang/Object;", Access: 1},
+		{Name: local, Super: "Ljava/lang/Object;", Inners: []classInner{{inner: local, outer: outer, name: "Local"}}},
+		{Name: anon, Super: "Ljava/lang/Object;", Inners: []classInner{{inner: anon}}, Anotaciones: []anotacion{{tipo: anotacionEnclosingClass, visibilidad: visibilidadSistema, elementos: []par{{elementoValue, valorTipo(outer)}}}}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	d1, err := readDex(a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d2, err := readDex(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := cargaPrograma(d1, d2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := nuevaMaquina(p, nil)
+	for _, c := range []struct {
+		desc                       string
+		flags, member, local, anon int32
+		enclosing                  string
+	}{{outer, 1, 0, 0, 0, ""}, {nested, 9, 1, 0, 0, outer}, {inner, 18, 1, 0, 0, outer}, {dollar, 1, 0, 0, 0, ""}, {local, 0, 0, 1, 0, outer}, {anon, 0, 0, 0, 1, outer}} {
+		obj := &objetoDalvik{clase: "Ljava/lang/Class;", campos: map[string]any{"Ljava/lang/Class;.$tipo": c.desc}}
+		for _, probe := range []struct {
+			name, proto string
+			want        int32
+		}{{"getModifiers", "()I", c.flags}, {"isMemberClass", "()Z", c.member}, {"isAnonymousClass", "()Z", c.anon}, {"isLocalClass", "()Z", c.local}} {
+			got, ok, e := m.intentaStub([]string{"Ljava/lang/Class;"}, probe.name, probe.proto, nil, obj)
+			if !ok || e != nil || got != probe.want {
+				t.Fatalf("%s %s: %v %v %v", c.desc, probe.name, got, ok, e)
+			}
+		}
+		for _, name := range []string{"getDeclaringClass", "getEnclosingClass"} {
+			got, ok, e := m.intentaStub([]string{"Ljava/lang/Class;"}, name, "()Ljava/lang/Class;", nil, obj)
+			want := c.enclosing
+			if name == "getDeclaringClass" && c.member == 0 {
+				want = ""
+			}
+			if !ok || e != nil || claseDeLiteral(got) != want {
+				t.Fatalf("%s %s: %v %v %v", c.desc, name, got, ok, e)
+			}
+		}
+	}
+}
+
+func TestD10ClassReferenceIdentity(t *testing.T) {
+	mk := func(desc string) *objetoDalvik {
+		return &objetoDalvik{clase: "Ljava/lang/Class;", campos: map[string]any{"Ljava/lang/Class;.$tipo": desc}}
+	}
+	a, b, c := mk("LA;"), mk("LA;"), mk("LB;")
+	if !igualesDalvik(a, b) || igualesDalvik(a, c) || igualesDalvik(mk(""), mk("")) {
+		t.Fatal("incorrect Class reference comparison")
+	}
+	b.clase, b.claseConcreta = "Ljava/lang/Object;", "Ljava/lang/Class;"
+	if !igualesDalvik(a, b) {
+		t.Fatal("cast lost class identity")
+	}
+	if igualesDalvik(&objetoDalvik{clase: "LA;"}, &objetoDalvik{clase: "LA;"}) {
+		t.Fatal("ordinary object identity changed")
+	}
+}

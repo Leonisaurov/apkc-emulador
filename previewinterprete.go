@@ -5035,11 +5035,177 @@ func subcadenaDe(v, inicio, fin any) string {
 // necesita para saber a qué actividad apunta.
 func claseDeLiteral(v any) string {
 	o, ok := v.(*objetoDalvik)
-	if !ok || o.clase != "Ljava/lang/Class;" {
+	if !ok || o == nil || (o.clase != "Ljava/lang/Class;" && o.claseConcreta != "Ljava/lang/Class;") {
 		return ""
 	}
 	tipo, _ := o.campos["Ljava/lang/Class;.$tipo"].(string)
 	return tipo
+}
+
+// mascaraModifierJava uses the Java reflection flags (including shared method/field bits).
+func mascaraModifierJava(nombre string) (int32, bool) {
+	switch nombre {
+	case "isPublic":
+		return 0x0001, true
+	case "isPrivate":
+		return 0x0002, true
+	case "isProtected":
+		return 0x0004, true
+	case "isStatic":
+		return 0x0008, true
+	case "isFinal":
+		return 0x0010, true
+	case "isSynchronized":
+		return 0x0020, true
+	case "isVolatile":
+		return 0x0040, true
+	case "isTransient":
+		return 0x0080, true
+	case "isNative":
+		return 0x0100, true
+	case "isInterface":
+		return 0x0200, true
+	case "isAbstract":
+		return 0x0400, true
+	case "isStrict":
+		return 0x0800, true
+	}
+	return 0, false
+}
+
+func dexPropietarioDeClase(p *programaDalvik, desc string) *dexFile {
+	// Include methodless classes in secondary DEX files.
+	dexes := p.dexes
+	if len(dexes) == 0 {
+		dexes = dexesDelPrograma(p)
+	}
+	for _, candidate := range dexes {
+		if candidate == nil {
+			continue
+		}
+		for _, c := range candidate.classes {
+			if c.name == desc {
+				return candidate
+			}
+		}
+	}
+	return nil
+}
+
+// reflexionClaseDEX uses system annotations, not '$' naming conventions. A class without
+// class_def remains unknown, rather than being described as a public static member.
+func (m *maquinaDalvik) reflexionClaseDEX(desc, nombre, proto string) (any, bool, error) {
+	want := "()Z"
+	switch nombre {
+	case "getModifiers":
+		want = "()I"
+	case "getDeclaringClass", "getEnclosingClass":
+		want = "()Ljava/lang/Class;"
+	}
+	if proto != want || m.prog == nil {
+		return nil, false, nil
+	}
+	cl := m.prog.clases[desc]
+	if cl == nil {
+		if (strings.HasPrefix(desc, "[") || esTipoPrimitivoClass(desc)) && nombre != "getModifiers" {
+			if want == "()Z" {
+				return int32(0), true, nil
+			}
+			return nil, true, nil
+		}
+		return nil, false, nil
+	}
+	d := dexPropietarioDeClase(m.prog, desc)
+	flags := cl.acceso
+	inner, anonymous := false, false
+	if d != nil {
+		a, found, err := d.classAnnotationWithVisibility(desc, anotacionInnerClass, visibilidadSistema)
+		if err != nil {
+			return nil, true, err
+		}
+		if found {
+			f, fok := a.elements["accessFlags"]
+			n, nok := a.elements["name"]
+			if !fok || f.kind != valueInt || f.width > 4 || !nok || (n.kind != valueNull && n.kind != valueString) {
+				return nil, true, fmt.Errorf("InnerClass inválida en %s", desc)
+			}
+			flags, inner, anonymous = uint32(f.raw), true, n.kind == valueNull
+		}
+	}
+	if nombre == "getModifiers" {
+		return int32(flags & 0x761f), true, nil
+	}
+	var enclosing string
+	member, local := false, false
+	if d != nil && inner {
+		for _, anno := range []string{anotacionEnclosingClass, anotacionEnclosingMethod} {
+			a, found, err := d.classAnnotationWithVisibility(desc, anno, visibilidadSistema)
+			if err != nil {
+				return nil, true, err
+			}
+			if !found {
+				continue
+			}
+			v, ok := a.elements[elementoValue]
+			kind := byte(valueType)
+			if anno == anotacionEnclosingMethod {
+				kind = valueMethod
+			}
+			if !ok || v.kind != kind || v.text == "" || enclosing != "" {
+				return nil, true, fmt.Errorf("%s inválida en %s", anno, desc)
+			}
+			enclosing = v.text
+			if !anonymous {
+				if anno == anotacionEnclosingMethod {
+					local = true
+				} else {
+					// D8 uses EnclosingClass for both members and classes in an initializer.
+					// Only the outer class's MemberClasses list distinguishes them.
+					if ownerDex := dexPropietarioDeClase(m.prog, enclosing); ownerDex != nil {
+						members, found, err := ownerDex.classAnnotationWithVisibility(enclosing, anotacionMemberClasses, visibilidadSistema)
+						if err != nil {
+							return nil, true, err
+						}
+						if found {
+							v, ok := members.elements[elementoValue]
+							if !ok || v.kind != valueArray {
+								return nil, true, fmt.Errorf("MemberClasses inválida en %s", enclosing)
+							}
+							for _, item := range v.items {
+								if item.kind != valueType {
+									return nil, true, fmt.Errorf("MemberClasses inválida en %s", enclosing)
+								}
+								if item.text == desc {
+									member = true
+								}
+							}
+						}
+						local = !member
+					} else if nombre != "isAnonymousClass" && nombre != "getEnclosingClass" {
+						// An outer class outside the loaded DEX cannot establish membership.
+						return nil, false, nil
+					}
+				}
+			}
+		}
+	}
+	switch nombre {
+	case "isAnonymousClass":
+		return boolAInt(anonymous), true, nil
+	case "isMemberClass":
+		return boolAInt(member), true, nil
+	case "isLocalClass":
+		return boolAInt(local), true, nil
+	case "getDeclaringClass":
+		if !member {
+			return nil, true, nil
+		}
+	case "getEnclosingClass":
+	}
+	if enclosing == "" {
+		return nil, true, nil
+	}
+	return &objetoDalvik{clase: "Ljava/lang/Class;", campos: map[string]any{"Ljava/lang/Class;.$tipo": enclosing}}, true, nil
 }
 
 type campoReflexivoDalvik struct {
@@ -13486,6 +13652,15 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 	if v, ok, err := m.intentaMatematica(candidatos, nombre, proto, vals); ok || err != nil {
 		return v, ok, err
 	}
+	if es("Ljava/lang/reflect/Modifier;") && receptor == nil && len(vals) == 1 && proto == "(I)Z" {
+		if mask, ok := mascaraModifierJava(nombre); ok {
+			v, err := aInt32(vals[0])
+			if err != nil {
+				return nil, true, err
+			}
+			return boolAInt(v&mask != 0), true, nil
+		}
+	}
 	// La familia de `Sequence`/`Iterator` se atiende en `atiendeSecuencia`, antes de que el dex
 	// ejecute `generateSequence` y entregue un iterador nulo (enganche en `invoca`).
 	// las clases a las que se les reconoce texto y etiqueta de view: la View genérica que crea
@@ -19117,12 +19292,10 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 				}}, true, nil
 			}
 		}
-	case "getModifiers":
-		// The flags for a top-level DEX class come from its class_def, not from its name.
-		// InnerClass annotation modifiers (including static/private) need separate decoding.
-		if len(vals) == 0 && obj != nil && es("Ljava/lang/Class;") && proto == "()I" && m.prog != nil {
-			if cl := m.prog.clases[claseDeLiteral(obj)]; cl != nil {
-				return int32(cl.acceso & 0x7611), true, nil
+	case "getModifiers", "isAnonymousClass", "isMemberClass", "isLocalClass", "getDeclaringClass", "getEnclosingClass":
+		if len(vals) == 0 && obj != nil && es("Ljava/lang/Class;") {
+			if v, ok, err := m.reflexionClaseDEX(claseDeLiteral(obj), nombre, proto); ok || err != nil {
+				return v, ok, err
 			}
 		}
 	case "getSuperclass":
@@ -19591,7 +19764,7 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			// referencias que entregó el dex, sin nombrar clase ni aplicación.
 			if a, ok := receptor.(*objetoDalvik); ok && a != nil {
 				b, _ := vals[0].(*objetoDalvik)
-				return boolAInt(a == b), true, nil
+				return boolAInt(igualesDalvik(a, b)), true, nil
 			}
 		}
 	case "equalsIgnoreCase":
@@ -21042,6 +21215,13 @@ func igualesDalvik(a, b any) bool {
 	switch x := a.(type) {
 	case *objetoDalvik:
 		y, ok := b.(*objetoDalvik)
+		if ok && x != nil && y != nil {
+			// The guest has one class loader. A Class literal and a reflection result naming
+			// the same defined type denote the same Class, not two independent instances.
+			if tipo := claseDeLiteral(x); tipo != "" && tipo == claseDeLiteral(y) {
+				return true
+			}
+		}
 		return ok && x == y
 	case *arregloDalvik:
 		y, ok := b.(*arregloDalvik)
