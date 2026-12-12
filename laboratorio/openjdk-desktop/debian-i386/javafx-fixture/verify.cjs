@@ -1,6 +1,6 @@
 const {chromium}=require("playwright");
 const assert=require("node:assert/strict"), fs=require("node:fs"), crypto=require("node:crypto");
-const [rawOrigin,jar]=process.argv.slice(2), origin=rawOrigin?.replace(/\/$/,"");
+const [rawOrigin,jar,profile]=process.argv.slice(2), origin=rawOrigin?.replace(/\/$/,"");
 assert(/^http:\/\/127\.0\.0\.1:\d+$/.test(origin));
 (async()=>{
   const browser=await chromium.launch({executablePath:process.env.CHROME,args:["--disable-background-networking"]});
@@ -16,8 +16,13 @@ assert(/^http:\/\/127\.0\.0\.1:\d+$/.test(origin));
       forbidden.push(q.method()+" "+q.url());return r.abort();
     });
     await page.goto(origin+"/java-desktop/");
+    const launch=page.getByRole("button",{name:profile === "--prepared" ? "Abrir demo JavaFX" : "Abrir JAR"});
+    if (profile === "--prepared") {
+      await launch.waitFor();
+      assert.equal(await page.locator("#executable-mode").inputValue(),"javafx");
+    }
     await page.getByLabel("JAR local",{exact:true}).setInputFiles(jar);
-    await page.getByRole("button",{name:"Abrir JAR"}).tap();
+    await launch.tap();
     timer=setInterval(async()=>{try {console.log("FX_PROGRESS",await page.locator("#status").innerText(),(await page.evaluate(()=>window.serial||"")).slice(-260));}catch{}},12000);
     await page.waitForFunction(()=>window.serial?.includes("APKC_OPENJFX_PINNED_FIXTURE_SOFTWARE"),null,{timeout:110000});
     const hash=crypto.createHash("sha256").update(fs.readFileSync(jar)).digest("hex"), serial=await page.evaluate(()=>window.serial);

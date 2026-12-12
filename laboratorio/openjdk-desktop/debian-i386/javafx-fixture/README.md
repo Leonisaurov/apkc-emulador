@@ -5,6 +5,29 @@ El puente de captura existente sigue utilizando su propia infraestructura
 X11. No es un modo público ni un sustituto de la JVM o de Android.
 No cubre JavaFX WebView, multimedia, Prism GPU, SWT ni JAR arbitrario.
 
+## Preparar el perfil dedicado
+
+Después de verificar y descargar las dos dependencias del paso 1, guárdalas
+con el nombre de archivo Debian, sin renombrarlas. Desde el laboratorio:
+
+```sh
+python3 stage.py CACHE PUENTE.jar FX_OUT --offline --local-jar-loader \
+  --local-javafx-packages DEBS_OPENJFX
+python3 ../../preparar-java-desktop.py DIST V86 VMLINUZ FX_OUT
+```
+
+Usa la distribución Java normal (`preparar-java.sh`) como base de DIST y
+levanta el servidor local. Aparece «JavaFX · demo FxColor»; elige el propio
+`FX_OUT/fxcolor.jar`. El navegador y el invitado cotejan el SHA del demo.
+El selector normal aparece en distribuciones sin perfil; el disco dedicado
+no admite JAR arbitrarios, bibliotecas extra, ELF ni consola. El componente
+activo se limita a `javafx.controls`, GTK2 y Prism software.
+
+Para verificar el disco dedicado, usa `node verify.cjs URL FX_OUT/fxcolor.jar --prepared`.
+El perfil vincula disco y demo y se elimina al volver a instalar un disco normal.
+
+## Receta manual del primer ensayo (referencia)
+
 1. Comprueba `debs.lock` contra `main/binary-i386/Packages.xz` de Debian
    Bookworm, verificando el SHA256 del índice contra `InRelease` firmado
    con el llavero de Debian. Descarga **solo** esos dos archivos del

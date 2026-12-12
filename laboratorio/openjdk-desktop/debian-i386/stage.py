@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import zipfile
 from urllib.parse import urlparse
 
 HERE = Path(__file__).resolve().parent
@@ -46,6 +47,58 @@ def prepare_package(row, cache, offline):
     return destination
 
 
+def javafx_packages(directory):
+    """Resolve only the two archive pins recorded from Debian's signed index."""
+    rows = (HERE / "javafx-fixture/debs.lock").read_text().splitlines()
+    found = {}
+    for line in rows:
+        name, version, arch, url, size, digest = line.split("\t")
+        archive = directory / Path(url).name
+        if (version != "11.0.11+1-3" or not archive.is_file()
+                or archive.stat().st_size != int(size) or sha256(archive) != digest):
+            raise ValueError(f"OpenJFX package does not match the reviewed Debian pin: {name}")
+        found[(name, arch)] = archive
+    if set(found) != {("libopenjfx-java", "all"), ("libopenjfx-jni", "i386")}:
+        raise ValueError("unexpected OpenJFX package set")
+    return tuple(found.values())
+
+
+def stage_javafx(archives, working, root, javac, output):
+    extracted = working / "javafx-debs"
+    for archive in archives:
+        subprocess.run(["dpkg-deb", "-x", str(archive), str(extracted)], check=True)
+    profile = root / "opt/apkc-fx"
+    jars, jni = profile / "jars", profile / "jni"
+    jars.mkdir(parents=True)
+    jni.mkdir()
+    modules = ("javafx-base-11.jar", "javafx-graphics-11.jar", "javafx-controls-11.jar")
+    for name in modules:
+        shutil.copyfile(extracted / "usr/share/java" / name, jars / name)
+    for name in ("decora_sse", "glass", "glassgtk2", "javafx_font", "javafx_font_freetype",
+                 "javafx_font_pango", "javafx_iio", "prism_common", "prism_sw"):
+        lib = f"lib{name}.so"
+        shutil.copyfile(extracted / "usr/lib/i386-linux-gnu/jni" / lib, jni / lib)
+    classes = working / "javafx-classes"
+    classes.mkdir()
+    subprocess.run([javac, "-source", "11", "-target", "11", "-proc:none",
+                    "-cp", os.pathsep.join(str(jars / name) for name in modules),
+                    "-d", str(classes), str(HERE / "javafx-fixture/FxColor.java")], check=True)
+    for directory in (profile, jars, jni):
+        directory.chmod(0o755)
+    for file in (*jars.iterdir(), *jni.iterdir()):
+        file.chmod(0o644)
+    demo = output / "fxcolor.jar"
+    with zipfile.ZipFile(demo, "w") as bundle:
+        bundle.writestr(zipfile.ZipInfo("META-INF/MANIFEST.MF"),
+                        "Manifest-Version: 1.0\r\nMain-Class: FxColor\r\n\r\n")
+        for name in ("FxColor.class", "FxColor$Window.class"):
+            bundle.writestr(zipfile.ZipInfo(name), (classes / name).read_bytes())
+    pin = sha256(demo)
+    (profile / "demo.sha256").write_text(pin + "\n", encoding="ascii")
+    (profile / "demo.sha256").chmod(0o644)
+    return pin
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("cache", type=Path)
@@ -65,7 +118,17 @@ def main():
     parser.add_argument("--local-x11-twm", type=Path, help="official Debian i386 twm_1.0.10-1 archive")
     parser.add_argument("--local-tty", action="store_true",
                         help="build the original i386 PTY broker for local JARs")
+    parser.add_argument("--local-javafx-packages", type=Path,
+                        help="dedicated FxColor demo image using two pinned offline Debian packages")
+    parser.add_argument("--javafx-javac", default="javac", help="compiler for the authored FxColor demo only")
     args = parser.parse_args()
+    if args.local_javafx_packages:
+        if not args.local_jar_loader or args.local_tty or args.local_x11_xcalc or args.local_x11_fixture:
+            parser.error("JavaFX requires a dedicated --local-jar-loader image, without other optional profiles")
+        try:
+            fx_archives = javafx_packages(args.local_javafx_packages)
+        except ValueError as error:
+            parser.error(str(error))
     if args.local_tty and not args.local_jar_loader:
         parser.error("the terminal profile requires --local-jar-loader")
     if args.local_x11_twm and not args.local_x11_fixture:
@@ -153,6 +216,8 @@ def main():
         else:
             shutil.copyfile(args.fixture, root / "opt/openjdk-swing-desktop.jar")
             shutil.copyfile(HERE / "guest-init.sh", root / "init")
+        if args.local_javafx_packages:
+            fx_pin = stage_javafx(fx_archives, Path(working), root, args.javafx_javac, args.output)
         (root / "init").chmod(0o755)
         # No GLX in this Xvfb-only proof: do not stage unused Mesa DRI/LLVM.
         for directory in ("usr/share/doc", "usr/share/man", "usr/share/locale", "usr/lib/i386-linux-gnu/dri"):
@@ -174,6 +239,9 @@ def main():
     if args.local_tty:
         (args.output / "terminal-profile.sha256").write_text(
             sha256(args.output / "desktop.ext2") + "\n", encoding="ascii")
+    if args.local_javafx_packages:
+        (args.output / "javafx-profile.sha256").write_text(
+            sha256(args.output / "desktop.ext2") + "\n" + fx_pin + "\n", encoding="ascii")
     for name in ("boot.gz", "desktop.ext2"):
         path = args.output / name
         print("DEBIAN_I386_STAGED", len(archives), name, path.stat().st_size, sha256(path))

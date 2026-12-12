@@ -38,6 +38,7 @@ const base = new URL("./", import.meta.url);
 const asset = name => new URL(name, base).href;
 const options = {mode:"same-origin", redirect:"error"};
 let images;
+const validPin = value => typeof value === "string" && /^[0-9a-f]{64}$/.test(value);
 async function readiness() {
   try {
     const response = await fetch(asset("sizes"), options);
@@ -45,34 +46,37 @@ async function readiness() {
     const info = await response.json();
     if (![info.kernel, info.boot, info.disk].every(n => Number.isSafeInteger(n) && n > 0 && n <= max)) throw new Error();
     images = info;
-    const canElf = typeof info.elfSha256 === "string" && /^[0-9a-f]{64}$/.test(info.elfSha256);
+    const canFx = validPin(info.javafxSha256);
+    const canElf = !canFx && validPin(info.elfSha256);
     if (info.elfSha256 === XCALC_I386_SHA256)
       mode.querySelector('option[value="elf"]').textContent = "X11 i386 · XCalc (Debian)";
-    const canTerminal = info.ttyVersion === 1;
-    for (const [value,available] of [["elf",canElf],["terminal",canTerminal]]) {
+    const canTerminal = !canFx && info.ttyVersion === 1;
+    for (const [value,available] of [["jar",!canFx],["elf",canElf],["terminal",canTerminal],["javafx",canFx]]) {
       const option = mode.querySelector(`option[value="${value}"]`);
       option.hidden = option.disabled = !available;
     }
-    mode.hidden = document.getElementById("executable-mode-label").hidden = !canElf && !canTerminal;
+    mode.value = canFx ? "javafx" : "jar";
+    mode.hidden = document.getElementById("executable-mode-label").hidden = !canElf && !canTerminal && !canFx;
     button.disabled = false;
-    status.textContent = "Selecciona un JAR de hasta 1 MiB.";
+    updateMode(canFx);
   } catch {
     status.textContent = "No está preparada la imagen local de Java. Instala los recursos siguiendo el README del laboratorio. No se descargó la imagen.";
   }
 }
-await readiness();
-mode.addEventListener("change", () => {
-  const native = mode.value === "elf";
-  input.value = dependencies.value = "";
-  dependencies.hidden = document.getElementById("jar-deps-label").hidden = native;
+function updateMode(clearFiles) {
+  const native = mode.value === "elf", javafx = mode.value === "javafx";
+  if (clearFiles) input.value = dependencies.value = "";
+  dependencies.hidden = document.getElementById("jar-deps-label").hidden = native || javafx;
   input.accept = native ? ".elf,application/x-elf,application/octet-stream" : ".jar,application/java-archive";
   label.textContent = native ? "ELF local" : "JAR local";
-  button.textContent = native ? "Abrir ELF" : mode.value === "terminal" ? "Abrir consola" : "Abrir JAR";
-  status.textContent = native ? (images.elfSha256 === XCALC_I386_SHA256
+  button.textContent = native ? "Abrir ELF" : javafx ? "Abrir demo JavaFX" : mode.value === "terminal" ? "Abrir consola" : "Abrir JAR";
+  status.textContent = javafx ? "Selecciona fxcolor.jar, el demo que se generó con este disco." : native ? (images.elfSha256 === XCALC_I386_SHA256
     ? "Selecciona el ejecutable XCalc i386 original de Debian."
     : "Selecciona el ELF i386 aprobado para este laboratorio.") : mode.value === "terminal"
     ? "Selecciona un JAR de consola de hasta 1 MiB." : "Selecciona un JAR de hasta 1 MiB.";
-});
+}
+await readiness();
+mode.addEventListener("change", () => updateMode(true));
 function loadEngine() {
   if (typeof window.V86 === "function") return Promise.resolve();
   return new Promise((resolve, reject) => {
@@ -258,7 +262,8 @@ form.addEventListener("submit", async event => {
   if (active || stopping || !images || input.files.length !== 1) return;
   const native = mode.value === "elf";
   const terminal = mode.value === "terminal";
-  if ((native && mode.querySelector('option[value="elf"]').disabled)
+  const javafx = mode.value === "javafx";
+  if (javafx !== validPin(images.javafxSha256) || (native && mode.querySelector('option[value="elf"]').disabled)
       || (terminal && images.ttyVersion !== 1)) return;
   retainedTerminal?.destroy();
   retainedTerminal = null;
@@ -279,7 +284,14 @@ form.addEventListener("submit", async event => {
     if (file.size < 4 || file.size > MAX_LOCAL_JAR) throw new Error("El archivo debe tener como máximo 1 MiB.");
     const bytes = new Uint8Array(await file.arrayBuffer());
     if (active !== run) return;
-    const libraries = native ? [] : Array.from(dependencies.files);
+    if (javafx) {
+      const pin = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)),
+        byte => byte.toString(16).padStart(2,"0")).join("");
+      if (pin !== images.javafxSha256 || dependencies.files.length)
+        throw new Error("Este disco solo abre el demo JavaFX exacto con que se preparó.");
+    }
+    if (active !== run) return;
+    const libraries = native || javafx ? [] : Array.from(dependencies.files);
     if (libraries.length > MAX_LOCAL_DEPENDENCIES || libraries.some(lib=>lib.size > MAX_LOCAL_JAR))
       throw new Error("Elige hasta 12 bibliotecas JAR, de hasta 1 MiB cada una.");
     const extra = await Promise.all(libraries.map(async lib=>({name:lib.name,bytes:new Uint8Array(await lib.arrayBuffer())})));
@@ -303,7 +315,7 @@ form.addEventListener("submit", async event => {
       bzimage: {url:asset("guest-kernel"), size:info.kernel, async:false},
       initrd: {url:asset("guest-initrd"), size:info.boot, async:false},
       hda: {url:asset("guest-disk"), size:info.disk, async:true},
-      cmdline:"tsc=reliable random.trust_cpu=on console=tty0 console=ttyS0 rdinit=/init" + (terminal ? " apkc.terminal=1" : ""),
+      cmdline:"tsc=reliable random.trust_cpu=on console=tty0 console=ttyS0 rdinit=/init" + (terminal ? " apkc.terminal=1" : javafx ? " apkc.javafx=1" : ""),
       autostart:false,
     });
     const vm = run.vm;

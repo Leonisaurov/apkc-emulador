@@ -53,7 +53,19 @@ def main():
                 terminal.read_text(encoding='ascii') != digest(assets['guest-disk']) + '\n'):
                 raise ValueError('perfil de terminal no corresponde al disco')
             assets['terminal-profile.sha256'] = terminal
-        # While replacing a combined disk, do not advertise a stale terminal profile.
+        fx = args.artifacts / 'javafx-profile.sha256'
+        if fx.is_file():
+            if terminal.is_file() or pin.is_file() or fx.stat().st_size != 130:
+                raise ValueError('perfil JavaFX inválido o combinado')
+            disk_pin, demo_pin = fx.read_text(encoding='ascii').splitlines()
+            demo = args.artifacts / 'fxcolor.jar'
+            if (disk_pin != digest(assets['guest-disk']) or not re.fullmatch(r'[0-9a-f]{64}', demo_pin)
+                    or not demo.is_file() or not 0 < demo.stat().st_size <= 1024 * 1024
+                    or demo_pin != digest(demo)):
+                raise ValueError('el perfil JavaFX no corresponde al disco y al demo')
+            assets['javafx-profile.sha256'] = fx
+        # While replacing a disk, do not advertise stale optional profiles.
+        (dest / 'javafx-profile.sha256').unlink(missing_ok=True)
         (dest / 'terminal-profile.sha256').unlink(missing_ok=True)
         for name, source in assets.items():
             tmp = dest / ('.staging-' + name)

@@ -7,6 +7,7 @@ export function desktopSession() {
       if (line === "APKC_LOCAL_JAR_STARTED_AS_UID_1000") started = true;
       if (line === "APKC_LOCAL_JAR_WINDOW_MAPPED" && started) mapped = true;
       const errors = {
+        APKC_LOCAL_JAVAFX_REJECTED: "Este disco solo abre su demo JavaFX preparado.",
         APKC_LOCAL_ELF_REJECTED: "El huésped rechazó el ejecutable ELF no aprobado.",
         APKC_LOCAL_JAR_REJECTED: "El entorno aislado rechazó el archivo.",
         APKC_LOCAL_JAR_DISK_REJECTED: "No se pudo montar el JAR en modo de solo lectura.",

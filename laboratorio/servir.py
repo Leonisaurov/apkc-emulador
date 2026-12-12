@@ -1,11 +1,18 @@
 #!/usr/bin/env python3
 """Sirve exclusivamente una distribución preparada, en loopback."""
 import argparse
+import hashlib
 import json
 import re
-from functools import partial
+from functools import lru_cache, partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+
+@lru_cache(maxsize=4)
+def disk_sha256(path, fingerprint):
+    with path.open('rb') as handle:
+        return hashlib.file_digest(handle, 'sha256').hexdigest()
+
 
 class Handler(SimpleHTTPRequestHandler):
     def send_head(self):
@@ -33,6 +40,21 @@ class Handler(SimpleHTTPRequestHandler):
                 if (terminal.is_file() and terminal.stat().st_size == 65
                         and re.fullmatch(r'[0-9a-f]{64}\n', terminal.read_text(encoding='ascii'))):
                     sizes['ttyVersion'] = 1
+            except (OSError, UnicodeError):
+                pass
+            fx = base / 'javafx-profile.sha256'
+            try:
+                if fx.is_file() and fx.stat().st_size == 130:
+                    pins = fx.read_text(encoding='ascii')
+                    if re.fullmatch(r'(?:[0-9a-f]{64}\n){2}', pins):
+                        disk_pin, demo_pin = pins.splitlines()
+                        disk = base / 'guest-disk'
+                        stat = disk.stat()
+                        fingerprint = (stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)
+                        if disk_pin == disk_sha256(disk, fingerprint):
+                            sizes['javafxSha256'] = demo_pin
+                            sizes.pop('elfSha256', None)
+                            sizes.pop('ttyVersion', None)
             except (OSError, UnicodeError):
                 pass
             data = json.dumps(sizes).encode()

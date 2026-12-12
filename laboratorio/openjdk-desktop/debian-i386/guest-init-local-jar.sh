@@ -52,6 +52,25 @@ native_client=client
 native_bridge=--external-native
 module=
 reject_jar() { echo APKC_LOCAL_JAR_REJECTED bundle; exec $B sleep 3600; }
+reject_javafx() { echo APKC_LOCAL_JAVAFX_REJECTED; exec $B sleep 3600; }
+fx_profile=/opt/apkc-fx
+javafx=0
+cmdline=" $($B cat /proc/cmdline) "
+case "$cmdline" in
+ *" apkc.javafx=1 "*) javafx=1 ;;
+esac
+if [ "$javafx" = 1 ]; then
+ [ -f "$fx_profile/demo.sha256" ] && [ ! -e /mnt/apkc-input/app.elf ] || reject_javafx
+ case "$cmdline" in *" apkc.terminal=1 "*) reject_javafx ;; esac
+ # Keep the pinned runtime and its ancestors non-writable by the demo UID.
+ $B chown 0:0 /opt
+ $B chmod 0755 /opt
+ $B chown -R 0:0 "$fx_profile"
+ $B chmod -R go-w "$fx_profile"
+elif [ -e "$fx_profile/demo.sha256" ]; then
+ # The separate FX disk cannot be used to run a regular or native payload.
+ reject_javafx
+fi
 $B chown 1000:1000 /tmp/apkc-user
 $B chmod 700 /tmp/apkc-user
 as_user() {
@@ -86,6 +105,10 @@ if [ -f /mnt/apkc-input/app.elf ]; then
 else
  digest=$($B sha256sum "$source") || { echo APKC_LOCAL_JAR_REJECTED; exec $B sleep 3600; }
  echo "APKC_LOCAL_JAR_SHA256 ${digest%% *}"
+ if [ "$javafx" = 1 ]; then
+  expected_fx=$($B cat "$fx_profile/demo.sha256") || reject_javafx
+  [ "${digest%% *}" = "$expected_fx" ] || reject_javafx
+ fi
  guard=/tmp/apkc-jar-admission
  if ! as_user "$JAVA" -Xint -XX:ActiveProcessorCount=1 -Xmx64m -cp /opt/swing-frame.jar LocalJarGuard > "$guard"; then
   $B cat "$guard"
@@ -196,6 +219,11 @@ $B chmod 660 /tmp/.X11-unix/X81
   set -- -jar /mnt/apkc-input/app.jar
   if [ -n "$module" ]; then
    set -- --module-path /mnt/apkc-input/app.jar --module "$module"
+  fi
+  if [ "$javafx" = 1 ]; then
+   set -- --module-path "$fx_profile/jars" --add-modules javafx.controls \
+      -Djava.library.path="$fx_profile/jni" -Dprism.order=sw -Djdk.gtk.version=2 "$@"
+   echo APKC_OPENJFX_PINNED_FIXTURE_SOFTWARE
   fi
   as_user "$JAVA" -Xint -XX:ActiveProcessorCount=1 -Xmx96m -Djava.awt.headless=false \
    "$@" > /tmp/apkc-user/application.log 2>&1 || result=$?
