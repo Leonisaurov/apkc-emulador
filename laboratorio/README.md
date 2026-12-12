@@ -85,3 +85,7 @@ javac --release 8 -d /tmp/java-preview-classes laboratorio/fixtures/JavaPreviewI
 jar cfe /tmp/JavaPreviewImage.jar JavaPreviewImage -C /tmp/java-preview-classes JavaPreviewImage.class
 java -Djava.awt.headless=true -jar /tmp/JavaPreviewImage.jar
 ```
+
+El [ejemplo de rectángulos](fixtures/JavaPreviewRect.java) también funciona
+con esta receta sustituyendo la clase por `JavaPreviewRect`. Usa un contexto
+Graphics2D limitado a color opaco, rectángulo con recorte y cierre del contexto.

@@ -43,17 +43,27 @@ const (
 	stringBuilder
 	arguments
 	imageValue
+	graphicsValue
+	colorValue
+	imageReference // Operand category, never stored as a value.
 )
 
 type builder struct {
 	constructed bool
 	text        strings.Builder
 }
+
+func accepts(kind, have int) bool {
+	return have != invalid && (kind == invalid || kind == have ||
+		kind == imageReference && (have == imageValue || have == graphicsValue || have == colorValue))
+}
+
 type value struct {
 	kind    int
 	num     int32
 	text    string
 	builder *builder
+	color   *previewColor
 }
 
 type operandStack struct {
@@ -77,7 +87,7 @@ func (s *operandStack) pop(kind int) value {
 	}
 	v := s.values[n-1]
 	s.values = s.values[:n-1]
-	if v.kind == invalid || kind != invalid && v.kind != kind {
+	if !accepts(kind, v.kind) {
 		s.bad = true
 		return value{}
 	}
@@ -173,7 +183,7 @@ func executePreview(m *mainCode, budget int, frame *Frame) (string, error) {
 	}
 	load := func(n, kind int) {
 		if index(n) {
-			if locals[n].kind != kind {
+			if !accepts(kind, locals[n].kind) {
 				stack.bad = true
 			} else {
 				stack.push(locals[n])
@@ -188,6 +198,7 @@ func executePreview(m *mainCode, budget int, frame *Frame) (string, error) {
 	}
 	var out strings.Builder
 	var allocated bool
+	var drawing previewGraphics
 	for pc, steps := 0, 0; steps < budget; steps++ {
 		if pc >= len(code) {
 			return "", errors.New("fell through method")
@@ -200,11 +211,11 @@ func executePreview(m *mainCode, budget int, frame *Frame) (string, error) {
 		case op >= 0x1a && op <= 0x1d:
 			load(int(op-0x1a), integer)
 		case op >= 0x2a && op <= 0x2d:
-			load(int(op-0x2a), imageValue)
+			load(int(op-0x2a), imageReference)
 		case op >= 0x3b && op <= 0x3e:
 			store(int(op-0x3b), integer)
 		case op >= 0x4b && op <= 0x4e:
-			store(int(op-0x4b), imageValue)
+			store(int(op-0x4b), imageReference)
 		case op >= 0x99 && op <= 0xa4:
 			b := stack.pop(integer).num
 			a := int32(0)
@@ -265,11 +276,11 @@ func executePreview(m *mainCode, budget int, frame *Frame) (string, error) {
 			case 0x15:
 				load(int(code[pc+1]), integer)
 			case 0x19:
-				load(int(code[pc+1]), imageValue)
+				load(int(code[pc+1]), imageReference)
 			case 0x36:
 				store(int(code[pc+1]), integer)
 			case 0x3a:
-				store(int(code[pc+1]), imageValue)
+				store(int(code[pc+1]), imageReference)
 			case 0x84:
 				i := int(code[pc+1])
 				if index(i) {
@@ -299,6 +310,9 @@ func executePreview(m *mainCode, budget int, frame *Frame) (string, error) {
 				if stack.bad || len(stack.values) != 0 || allocated && frame.Width == 0 {
 					return "", errors.New("invalid void return")
 				}
+				if drawing.open {
+					return "", errors.New("Graphics2D must be disposed before return")
+				}
 				return out.String(), nil
 			case 0xb2:
 				if member(word(pc+1), 9) != (symbol{"java/lang/System", "out", "Ljava/io/PrintStream;"}) {
@@ -315,11 +329,26 @@ func executePreview(m *mainCode, budget int, frame *Frame) (string, error) {
 					}
 					allocated = true
 					stack.push(value{kind: imageValue})
+				case awtColor:
+					if frame == nil || drawing.colors >= maxPreviewColors {
+						return "", errors.New("Color allocation outside graphics preview")
+					}
+					drawing.colors++
+					stack.push(value{kind: colorValue, color: &previewColor{}})
 				default:
 					return "", errors.New("allocation outside console profile")
 				}
 			case 0xb7:
 				ref := member(word(pc+1), 10)
+				if ref == (symbol{awtColor, "<init>", "(I)V"}) {
+					rgb := uint32(stack.pop(integer).num)
+					c := stack.pop(colorValue).color
+					if stack.bad || c == nil || c.ready {
+						return "", errors.New("invalid Color initialization")
+					}
+					c.rgb, c.ready = rgb&0xffffff, true
+					break
+				}
 				if ref == (symbol{bufferedImage, "<init>", "(III)V"}) {
 					mode, height, width := stack.pop(integer).num, stack.pop(integer).num, stack.pop(integer).num
 					stack.pop(imageValue)
@@ -340,6 +369,35 @@ func executePreview(m *mainCode, budget int, frame *Frame) (string, error) {
 			case 0xb6:
 				ref := member(word(pc+1), 10)
 				switch ref {
+				case (symbol{bufferedImage, "createGraphics", "()Ljava/awt/Graphics2D;"}):
+					stack.pop(imageValue)
+					if stack.bad || frame == nil || frame.Width == 0 || drawing.created {
+						return "", errors.New("only one Graphics2D for an initialized preview image")
+					}
+					drawing.created, drawing.open = true, true
+					stack.push(value{kind: graphicsValue})
+				case (symbol{graphics2D, "setColor", "(Ljava/awt/Color;)V"}), (symbol{graphics, "setColor", "(Ljava/awt/Color;)V"}):
+					c := stack.pop(colorValue).color
+					stack.pop(graphicsValue)
+					if stack.bad || !drawing.open || c == nil || !c.ready {
+						return "", errors.New("setColor requires open Graphics2D and initialized Color")
+					}
+					drawing.color = c
+				case (symbol{graphics2D, "fillRect", "(IIII)V"}), (symbol{graphics, "fillRect", "(IIII)V"}):
+					h, w, y, x := stack.pop(integer).num, stack.pop(integer).num, stack.pop(integer).num, stack.pop(integer).num
+					stack.pop(graphicsValue)
+					if stack.bad || !drawing.open || drawing.color == nil {
+						return "", errors.New("fillRect requires open Graphics2D and explicit Color")
+					}
+					if err := drawing.fill(frame, x, y, w, h); err != nil {
+						return "", err
+					}
+				case (symbol{graphics2D, "dispose", "()V"}), (symbol{graphics, "dispose", "()V"}):
+					stack.pop(graphicsValue)
+					if stack.bad || !drawing.open {
+						return "", errors.New("dispose requires open Graphics2D")
+					}
+					drawing.open = false
 				case (symbol{bufferedImage, "setRGB", "(III)V"}), (symbol{bufferedImage, "getRGB", "(II)I"}):
 					write := ref.name == "setRGB"
 					var rgb uint32
@@ -353,7 +411,7 @@ func executePreview(m *mainCode, budget int, frame *Frame) (string, error) {
 					}
 					i := (int(y)*frame.Width + int(x)) * 4
 					if write {
-						frame.RGBA[i], frame.RGBA[i+1], frame.RGBA[i+2] = byte(rgb>>16), byte(rgb>>8), byte(rgb)
+						frame.writeRGB(i, rgb)
 					} else {
 						pushInt(int32(0xff000000 | uint32(frame.RGBA[i])<<16 | uint32(frame.RGBA[i+1])<<8 | uint32(frame.RGBA[i+2])))
 					}

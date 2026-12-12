@@ -60,3 +60,12 @@ opaque. The image starts black. Unsupported types, allocations, APIs and
 out-of-bounds pixels fail the whole run without publishing text or image.
 This is software rendering into the browser Canvas, not Swing/AWT windows,
 Graphics2D, or JNI.
+
+The same image can open one `createGraphics()` context. The only operations
+are `setColor(new Color(int))`, `fillRect(int,int,int,int)` and `dispose()`.
+An explicit opaque color is required before drawing (the high input byte is
+ignored), and the context must be disposed before returning from main.
+Rectangles clip to the image; non-positive dimensions draw nothing.
+Arguments are limited to signed 16-bit values, with per-run limits on
+colors and total pixels painted. Transforms, strokes, compositing/alpha,
+text, windows and all other Graphics2D operations are outside the profile.
