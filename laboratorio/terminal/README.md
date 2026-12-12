@@ -163,3 +163,19 @@ El JAR escribe secuencias DEC ACS de prueba por el PTY del invitado
 del juego, bloqueo de OSC/DCS y cierre natural por entrada del usuario.
 La prueba separada `test-ncurses-acs.mjs` comprueba la salida de ncurses
 real en el host.
+
+### Flechas en modo de aplicación con PTY real
+
+En la misma distribución con terminal, compila `TerminalCursorKeys.java`
+con `javac --release 8 -d /ruta/proof`. Crea un JAR de prueba con
+`jar cfe /ruta/cursor.jar TerminalCursorKeys -C /ruta/proof TerminalCursorKeys.class`:
+
+```sh
+CHROME=/ruta/a/chromium node laboratorio/terminal/probar-cursor-keys-real.cjs \
+  http://127.0.0.1:8765 /ruta/cursor.jar
+```
+
+El JAR propio exige bytes exactos en la entrada del PTY y sale con error
+si recibe una tecla incorrecta. Alterna entre cursor de aplicación
+(`ESC O`) y cursor normal (`ESC [`), comprueba el reinicio RIS y combina
+botones táctiles y teclado en vista vertical y horizontal de Chromium.
