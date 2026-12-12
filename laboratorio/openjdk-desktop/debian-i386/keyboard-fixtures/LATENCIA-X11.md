@@ -34,3 +34,22 @@ antes de leer la próxima, por lo que una captura repetida compite con la
 entrada. La diferencia controlada respalda ese mecanismo como contribuyente,
 no el intervalo de ocho segundos como recomendación de producto. No se
 modificó el producto ni se usaron dos máquinas en paralelo.
+
+## Política del frontend comprobada
+
+El panel de escritorio conserva una captura pendiente y una solicitud de
+seguimiento como máximo antes de que llegue un cuadro válido. Un temporizador
+de recuperación de 12 s permite enviar el seguimiento si no llega un cuadro,
+sin convertir ese plazo en el ritmo normal de refresco. El protocolo antiguo
+no distingue aquí los cuadros de acción de los de captura: un cuadro válido
+se toma como señal de progreso, no como recibo individual de una orden. Los
+mandos de teclado, puntero y arrastre se transmiten por su ruta original.
+Cerrar la sesión cancela el temporizador y las capturas pendientes.
+
+En una nueva pasada real de las mismas tres acciones, con el producto
+modificado y el arnés **sin limitador**, se enviaron 20 capturas `S` (control
+anterior: 62), con tres clics idénticos y un solo envío de cada uno. Cerrar
+aviso tomó 10.428 s, abrir File 15.423 s y abrir New 27.041 s. Chromium y el
+huésped cerraron correctamente. Se conservan las condiciones de admisión
+local e invitado sin NIC. Estos tiempos siguen siendo altos y no son una
+garantía de rendimiento ni un nuevo ensayo de inversión completa.

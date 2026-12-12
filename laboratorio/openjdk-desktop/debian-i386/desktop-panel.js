@@ -1,3 +1,40 @@
+// A refresh can race startup (no drawable window yet) or a discarded
+// frame. Keep just one trailing request, and then recover on a watchdog,
+// not at the UI's faster polling rate. This is not an input queue.
+export function desktopRefresh(send, {schedule=setTimeout,cancel=clearTimeout,watchdogMs=12_000}={}) {
+  let waiting=false, pending=false, ticket=null, closed=false;
+  function finish() {
+    if (closed || !waiting) return;
+    waiting=false;
+    if (ticket!==null) cancel(ticket);
+    ticket=null;
+    if (pending) {
+      pending=false;
+      request();
+    }
+  }
+  function request() {
+    if (closed) return;
+    if (waiting) {
+      pending=true;
+      return;
+    }
+    waiting=true;
+    const expiry=schedule(()=>{
+      if (ticket!==expiry) return;
+      finish();
+    },watchdogMs);
+    ticket=expiry;
+    send();
+  }
+  return {request,frame:finish,close(){
+    closed=true;
+    waiting=pending=false;
+    if(ticket!==null)cancel(ticket);
+    ticket=null;
+  }};
+}
+
 export function desktopPanel(vm, canvas, session, onMarker, onFrame) {
   const context = canvas.getContext("2d");
   const encoder = new TextEncoder();
@@ -9,9 +46,10 @@ export function desktopPanel(vm, canvas, session, onMarker, onFrame) {
     // Robot's EDT belongs to the viewer, not to the JAR. Sample again after
     // giving the other process time to handle input and paint its own window.
     refreshTimers.forEach(clearTimeout);
-    refreshTimers = [650, 1900].map(ms => setTimeout(() => send("S"), ms));
+    refreshTimers = [650, 1900].map(ms => setTimeout(refresh.request, ms));
   }
   function send(msg) { if (!closed) vm.serial_send_bytes(1, encoder.encode(msg + "\n")); }
+  const refresh=desktopRefresh(()=>send("S"));
   function flush() {
     if (!pending) return;
     const text = pending;
@@ -49,6 +87,7 @@ export function desktopPanel(vm, canvas, session, onMarker, onFrame) {
       context.drawImage(img, 0, 0);
       onFrame();
       if (enter) { enter = false; send("E"); settle(); }
+      refresh.frame();
     };
     img.src = "data:image/png;base64," + data;
   }
@@ -89,7 +128,7 @@ export function desktopPanel(vm, canvas, session, onMarker, onFrame) {
     if (!dragProbe && now - dragSampleAt >= 350) {
       dragSampleAt = now;
       dragProbe = true;
-      send("S");
+      refresh.request();
     }
   }
   function move(ev) {
@@ -163,10 +202,11 @@ export function desktopPanel(vm, canvas, session, onMarker, onFrame) {
   window?.addEventListener("blur", abandonPointer);
   document?.addEventListener("visibilitychange", onVisibility);
   return {
-    probe() { send("S"); },
+    probe: refresh.request,
     settle, typeText, pressEnter,
     close() {
       abandonPointer();
+      refresh.close();
       closed = true;
       clearTimeout(timer);
       refreshTimers.forEach(clearTimeout);

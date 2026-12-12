@@ -6,7 +6,42 @@ const load = name => import('data:text/javascript;base64,' +
   readFileSync(join(__dirname,name)).toString('base64'));
 (async () => {
   const {desktopSession} = await load('desktop-session.js');
-  const {desktopPanel} = await load('desktop-panel.js');
+  const {desktopPanel,desktopRefresh} = await load('desktop-panel.js');
+  let id=0,time=0;
+  const calls=[], tasks=new Map(), callbackHistory=new Map();
+  const opts={schedule:(fn,delay)=>{
+    const next=++id;
+    tasks.set(next,{at:time+delay,fn});
+    callbackHistory.set(next,fn);
+    return next;
+  },cancel:id=>tasks.delete(id),watchdogMs:10};
+  function advance(until) {
+    time=until;
+    for(const [key,task] of [...tasks])if(task.at<=time){tasks.delete(key);task.fn();}
+  }
+  const prior=desktopRefresh(()=>calls.push(['prior',time]),opts);
+  for(let i=0;i<100;i++)prior.request();
+  assert.deepEqual(calls,[['prior',0]]);
+  advance(3);prior.frame();
+  assert.deepEqual(calls,[['prior',0],['prior',3]]);
+  assert.equal(tasks.size,1);
+  for(let i=0;i<100;i++)prior.request();
+  advance(12);
+  assert.equal(calls.length,2);
+  advance(13);
+  assert.deepEqual(calls,[['prior',0],['prior',3],['prior',13]]);
+  prior.request();
+  prior.close();
+  const fresh=desktopRefresh(()=>calls.push(['fresh',time]),opts);
+  fresh.request();fresh.request();
+  callbackHistory.get(3)();prior.frame();prior.request();
+  assert.deepEqual(calls.at(-1),['fresh',13]);
+  advance(23);
+  assert.deepEqual(calls.at(-1),['fresh',23]);
+  fresh.close();
+  advance(100);
+  assert.equal(calls.length,5);
+  assert.equal(tasks.size,0);
   const events = new Map(), canvasEvents = new Map(), images = [], frames = [], output = [];
   global.Image = class { constructor(){images.push(this); this.width=640; this.height=480;} };
   const vm = {
@@ -18,6 +53,8 @@ const load = name => import('data:text/javascript;base64,' +
   const canvas = {
     ownerDocument:{...targetEvents(pageEvents),defaultView:targetEvents(windowEvents)},
     width:640,height:480,hidden:true,
+    getBoundingClientRect:()=>({left:0,top:0,width:640,height:480}),
+    setPointerCapture(){}, focus(){},
     getContext:()=>({drawImage:img=>frames.push(img), clearRect:()=>frames.push('clear')}),
     addEventListener:(name,fn)=>canvasEvents.set(name,fn),
     removeEventListener:name=>canvasEvents.delete(name),
@@ -37,6 +74,13 @@ const load = name => import('data:text/javascript;base64,' +
   assert.equal(images.length,2); assert.equal(readyFrames,0);
   images[1].onload(); images[0].onload();
   assert.equal(readyFrames,1); assert.deepEqual(frames,[images[1]]);
+  canvas.hidden=false;
+  target.probe();target.probe();
+  const inputStart=output.length;
+  const tap={button:0,isPrimary:true,clientX:42,clientY:61,pointerId:1};
+  canvasEvents.get('pointerdown')(tap);canvasEvents.get('pointerup')(tap);
+  assert(target.typeText('apkcproof'));
+  assert.deepEqual(output.slice(inputStart),[[1,'C 42 61\n'],[1,'T apkcproof\n']]);
   send(picture);
   session.terminate(); target.close(); images[2].onload();
   assert.equal(readyFrames,1); assert.equal(events.size,0); assert.equal(canvasEvents.size,0);
