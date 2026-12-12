@@ -59,7 +59,14 @@ def main():
                         help="run a preflight-bounded JAR loaded in the guest optical drive")
     parser.add_argument("--local-x11-fixture", action="store_true",
                         help="also approve only the authored libX11 executable for the local selector")
+    parser.add_argument("--local-x11-twm", type=Path, help="official Debian i386 twm_1.0.10-1 archive")
     args = parser.parse_args()
+    if args.local_x11_twm and not args.local_x11_fixture:
+        parser.error("twm requires the exact local X11 fixture profile")
+    if args.local_x11_twm and (not args.local_x11_twm.is_file()
+            or args.local_x11_twm.stat().st_size != 123_412
+            or sha256(args.local_x11_twm) != "baa13f9e011315585b942b4f087c08c3d07c7ab8ea1f608fdeccc52ba6b9954e"):
+        parser.error("twm does not match the Debian i386 package pin")
     if args.local_x11_fixture and not args.local_jar_loader:
         parser.error("the local X11 fixture requires --local-jar-loader")
     if args.local_jar_loader and args.visible_fixture:
@@ -94,6 +101,11 @@ def main():
                 exe = args.output / "apkc-native-dialog.elf"
                 subprocess.run(["sh", str(HERE / "native-x11/twm/dialog/build-i386.sh"),
                                 str(root), str(exe)], check=True)
+                if args.local_x11_twm:
+                    twm = Path(working, "twm")
+                    subprocess.run(["dpkg-deb", "-x", str(args.local_x11_twm), str(twm)], check=True)
+                    shutil.copy2(twm / "usr/bin/twm", root / "usr/bin/twm")
+                    shutil.copyfile(HERE / "native-x11/twm/twmrc", root / "opt/apkc-test-twmrc")
                 pin = sha256(exe) + "\n"
                 (root / "opt/apkc-native.sha256").write_text(pin, encoding="ascii")
                 (args.output / "native-profile.sha256").write_text(pin, encoding="ascii")

@@ -63,15 +63,22 @@ final class X11VisibleWindow implements AutoCloseable {
         return value;
     }
 
-    boolean hasMappedWindow() throws IOException {
-        request(15, root); // QueryTree(root)
+    boolean hasMappedWindow(boolean pinnedNative) throws IOException {
+        return hasMappedWindow(root, pinnedNative, pinnedNative ? 3 : 0, new int[]{pinnedNative ? 72 : 512}, 0, 0);
+    }
+
+    private boolean hasMappedWindow(int window, boolean pinnedNative, int depth, int[] budget,
+                                    int parentX, int parentY) throws IOException {
+        request(15, window); // QueryTree
         ByteBuffer tree = read(socket, 32);
         if (tree.get(0) != 1) return false;
         int count = Short.toUnsignedInt(tree.getShort(16));
         if (count != tree.getInt(4) || count > 512) throw new IOException("unsupported X11 child count");
         ByteBuffer children = read(socket, count * 4);
-        // Query each direct child. No WM is present in the selected-JAR guest.
+        // JARs have no WM and still use direct root children. For the
+        // pinned native fixture, walk bounded twm reparenting frames.
         while (children.hasRemaining()) {
+            if (budget[0]-- <= 0) return false;
             int child = children.getInt();
             request(3, child); // GetWindowAttributes
             ByteBuffer attrs = read(socket, 32);
@@ -79,17 +86,39 @@ final class X11VisibleWindow implements AutoCloseable {
             if (attrs.get(0) != 1 || attrs.getInt(4) != 3) throw new IOException("bad X11 attributes");
             read(socket, 12);
             if (attrs.getShort(12) != 1 || attrs.get(26) != 2) continue; // InputOutput, IsViewable
-            request(14, child); // GetGeometry for a direct child of the Xvfb root
+            request(14, child); // GetGeometry relative to the parent
             ByteBuffer bounds = read(socket, 32);
             if (bounds.get(0) != 1 || bounds.getInt(4) != 0) continue;
-            int x = bounds.getShort(12), y = bounds.getShort(14);
+            int x = parentX + bounds.getShort(12), y = parentY + bounds.getShort(14);
+            int border = Short.toUnsignedInt(bounds.getShort(20));
             int width = Short.toUnsignedInt(bounds.getShort(16));
             int height = Short.toUnsignedInt(bounds.getShort(18));
             // Do not mistake toolkit focus/clipboard helper windows or a
             // fully off-screen mapped window for actual presentation.
-            if (width > 1 && height > 1 && x < 640 && y < 480 && x + width > 0 && y + height > 0) return true;
+            if (width <= 1 || height <= 1 || x >= 640 || y >= 480 || x + width <= 0 || y + height <= 0)
+                continue;
+            if (!pinnedNative || isPinnedMain(child)) return true;
+            if (depth > 0 && budget[0] > 0 && hasMappedWindow(child, true, depth - 1, budget,
+                    x + border, y + border)) return true;
         }
         return false;
+    }
+
+    private boolean isPinnedMain(int window) throws IOException {
+        // Core X11 GetProperty(WM_NAME=39, STRING=31). A twm decoration
+        // isn't the client's window even if it is visible already.
+        write(socket, little(24).put((byte) 20).put((byte) 0).putShort((short) 6)
+              .putInt(window).putInt(39).putInt(31).putInt(0).putInt(16).flip());
+        ByteBuffer reply = read(socket, 32);
+        if (reply.get(0) == 0) return false;
+        int words = reply.getInt(4);
+        if (reply.get(0) != 1 || words < 0 || words > 16) throw new IOException("bad window name");
+        ByteBuffer raw = read(socket, words * 4);
+        byte[] expected = "APKC Native Main".getBytes(StandardCharsets.US_ASCII);
+        if (reply.get(1) != 8 || reply.getInt(8) != 31 || reply.getInt(12) != 0
+                || reply.getInt(16) != expected.length || raw.remaining() < expected.length) return false;
+        for (byte value : expected) if (raw.get() != value) return false;
+        return true;
     }
 
     private void request(int op, int id) throws IOException {

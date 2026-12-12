@@ -96,6 +96,18 @@ until [ -S /tmp/.X11-unix/X81 ]; do
  $B sleep 1
 done
 echo DEBIAN_I386_XVFB_SOCKET_READY
+if [ "$native" = 1 ] && [ -x /usr/bin/twm ] && [ -f /opt/apkc-test-twmrc ]; then
+ /usr/bin/twm -f /opt/apkc-test-twmrc > /tmp/twm.log 2>&1 &
+ wm=$!
+ $B sleep 2
+ if ! $B kill -0 "$wm"; then
+  echo APKC_LOCAL_JAR_DISPLAY_FAILED
+  exec $B sleep 3600
+ fi
+ echo APKC_LOCAL_ELF_TWM_STARTED
+fi
+bridge=--external
+[ "$native" = 0 ] || bridge=--external-native
 # The same per-session cookie in two private authority files. Never use xhost or TCP.
 user_authority=/tmp/apkc-user/.Xauthority
 $B cp "$XAUTHORITY" "$user_authority"
@@ -133,5 +145,5 @@ $B chmod 660 /tmp/.X11-unix/X81
 ) &
 echo APKC_LOCAL_JAR_STARTED_AS_UID_1000
 $B stty -F /dev/ttyS1 raw -echo ispeed 115200 ospeed 115200
-"$JAVA" -Xint -XX:ActiveProcessorCount=1 -Xmx96m -Djava.awt.headless=false  -jar /opt/swing-frame.jar --external < /dev/ttyS1
+"$JAVA" -Xint -XX:ActiveProcessorCount=1 -Xmx96m -Djava.awt.headless=false  -jar /opt/swing-frame.jar "$bridge" < /dev/ttyS1
 exec $B sleep 3600

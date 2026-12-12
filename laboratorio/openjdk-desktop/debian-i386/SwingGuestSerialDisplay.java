@@ -41,15 +41,16 @@ public final class SwingGuestSerialDisplay {
 
     public static void main(String[] args) throws Exception {
         if (args.length == 0) OpenJdkSwingDesktop.main(new String[0]);
-        else if (args.length != 1 || !args[0].equals("--external")) throw new IllegalArgumentException();
+        else if (args.length != 1 || !(args[0].equals("--external") || args[0].equals("--external-native")))
+            throw new IllegalArgumentException();
         if (GraphicsEnvironment.isHeadless()) throw new IllegalStateException("expected X11");
         Robot robot = new Robot();
         robot.setAutoDelay(20);
         if (args.length == 0) {
-            frames(robot, null);
+            frames(robot, null, false);
         } else {
             try (X11VisibleWindow x11 = X11VisibleWindow.open(Path.of("/tmp/xauth"), Path.of("/tmp/.X11-unix/X81"))) {
-                frames(robot, x11);
+                frames(robot, x11, args[0].equals("--external-native"));
             } catch (Exception error) {
                 System.out.println("APKC_LOCAL_JAR_DISPLAY_FAILED");
                 throw error;
@@ -57,13 +58,13 @@ public final class SwingGuestSerialDisplay {
         }
     }
 
-    private static void frames(Robot robot, X11VisibleWindow x11) throws Exception {
+    private static void frames(Robot robot, X11VisibleWindow x11, boolean pinnedNative) throws Exception {
         boolean mapped = false;
         if (x11 == null) frame(robot);
         for (String line; (line = command(System.in)) != null;) {
             String[] words = line.split(" ");
             if (x11 != null && !mapped) {
-                if (!line.equals("S") || !x11.hasMappedWindow()) continue;
+                if (!line.equals("S") || !x11.hasMappedWindow(pinnedNative)) continue;
                 mapped = true;
                 System.out.println("APKC_LOCAL_JAR_WINDOW_MAPPED");
             }

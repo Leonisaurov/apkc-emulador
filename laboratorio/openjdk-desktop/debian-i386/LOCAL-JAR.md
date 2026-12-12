@@ -118,6 +118,15 @@ CHROME=/path/to/chromium node "$tool/probar-elf-local.cjs" "$DIST" \
     "$tmp/elf-artifacts/apkc-native-dialog.elf"
 ```
 
-Este perfil verifica que el cliente aprobado arranca y dibuja su ventana
-real. El enfoque de teclado de clientes nativos con `twm` se verifica en
-[un arnés separado](native-x11/twm/README.md), no en este selector Xvfb.
+El perfil anterior verifica que el cliente aprobado arranca y dibuja su
+ventana. Para probar también el enfoque de teclado y el diálogo de
+ese mismo ejecutable en el **mismo selector**, añade
+`--local-x11-twm "$TWM_DEB"` al comando de preparación. El paquete se
+comprueba con el mismo pin de Debian que usa el [arnés de twm](native-x11/twm/README.md);
+no se ejecutan scripts instaladores. Solo el arranque de ELF inicia
+twm. El perfil Java no cambia. El huésped no usa el servidor X del
+ordenador anfitrión ni permite conexiones X11 remotas. El botón se
+habilita cuando aparece la ventana X11 visible del cliente, no una
+decoración de twm. Ejecuta `probar-elf-local.cjs` con `twm` como tercer
+argumento para comprobar la entrada y cerrar el diálogo. Sigue siendo
+solo el ejecutable aprobado, no un escritorio o cargador universal.

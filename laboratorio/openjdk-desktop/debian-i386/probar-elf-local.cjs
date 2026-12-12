@@ -5,8 +5,8 @@ const crypto=require('node:crypto');
 const {spawn}=require('node:child_process');
 const {resolve}=require('node:path');
 const {chromium}=require('playwright');
-const [dist, input]=process.argv.slice(2);
-assert(dist&&input,'Usage: node probar-elf-local.cjs DIST ALLOWLISTED_ELF');
+const [dist, input, wm]=process.argv.slice(2);
+assert(dist&&input,'Usage: node probar-elf-local.cjs DIST ALLOWLISTED_ELF [twm]');
 const server=spawn('python3',[resolve(__dirname,'../../servir.py'),resolve(dist),'--port','0'],{stdio:['ignore','pipe','inherit']});
 const trusted=fs.readFileSync(input), changed=Buffer.from(trusted);
 changed[changed.length-1]^=1;
@@ -60,11 +60,12 @@ const digest=bytes=>crypto.createHash('sha256').update(bytes).digest('hex');
           'APKC_LOCAL_ELF_ADMITTED_PINNED_COPY','APKC_LOCAL_ELF_UID_CAPS_GUARD_OK','APKC_LOCAL_JAR_WINDOW_MAPPED']) {
           assert(trace.includes(word),word+' missing');
         }
-        const pixel=async rgb=>{
+        if (wm==="twm") assert(trace.includes('APKC_LOCAL_ELF_TWM_STARTED'));
+        const pixel=async (at,rgb)=>{
           for(let i=0;;i++) {
             try {
-              await page.waitForFunction(rgb=>Array.from(document.querySelector('#openjdk').getContext('2d')
-                .getImageData(140,112,1,1).data).join()===rgb.join(),[...rgb,255],{timeout:6000});
+              await page.waitForFunction(([at,rgb])=>Array.from(document.querySelector('#openjdk').getContext('2d')
+                .getImageData(...at,1,1).data).join()===rgb.join(),[at,[...rgb,255]],{timeout:9500});
               return;
             } catch(error) {
               if(i>=5)throw error;
@@ -72,7 +73,31 @@ const digest=bytes=>crypto.createHash('sha256').update(bytes).digest('hex');
             }
           }
         };
-        await pixel([36,78,196]);
+        const main=[140,112],dialog=[430,220];
+        const inputKey = async (at,key) => {
+          const before=await page.evaluate(()=>window.frames);
+          await canvas.click({position:{x:at[0],y:at[1]}});
+          await page.waitForFunction(previous=>window.frames>previous,before,{timeout:35000});
+          await canvas.press(key);
+        };
+        await pixel(main,[36,78,196]);
+        if(wm==="twm"){
+          await inputKey(main,'a');
+          await pixel(main,[131,46,199]);
+          const background=await page.evaluate(at=>Array.from(document.querySelector('#openjdk').getContext('2d')
+            .getImageData(...at,1,1).data).slice(0,3),dialog);
+          await inputKey(main,'Enter');
+          await pixel(dialog,[195,75,33]);
+          await inputKey(dialog,'b');
+          await pixel(dialog,[40,126,174]);
+          await inputKey(main,'c');
+          await pixel(main,[54,161,69]);
+          await pixel(dialog,[40,126,174]);
+          await inputKey(dialog,'Enter');
+          await pixel(dialog,background);
+          await pixel(main,[54,161,69]);
+          console.log('ELF_PICKER_TWM_REAL_KEY_FOCUS_DIALOG_AND_CLOSE_OK');
+        }
         console.log('ELF_LOCAL_APPROVED_X11_REAL_WINDOW_AND_PIXELS_NO_UPLOAD_OK');
       }
       assert.deepEqual(errors,[]);assert.deepEqual(denied,[]);assert.deepEqual(ws,[]);
