@@ -31,10 +31,10 @@ window.V86=class {
  }
  async destroy(){this.destroyed=true;}
 };`;
-let version=1;
+let version=1, jarIntakeVersion=1;
 const server=http.createServer((q,r)=>{
  if(q.method!=="GET"){r.writeHead(405).end();return;}
- if(q.url==="/sizes"){r.writeHead(200,{"Content-Type":"application/json"}).end(JSON.stringify({kernel:1,boot:1,disk:1,ttyVersion:version}));return;}
+ if(q.url==="/sizes"){r.writeHead(200,{"Content-Type":"application/json"}).end(JSON.stringify({kernel:1,boot:1,disk:1,ttyVersion:version,jarIntakeVersion}));return;}
  if(q.url==="/libv86.js"){r.writeHead(200,{"Content-Type":"text/javascript"}).end(fake);return;}
  let file;
  if(q.url==="/"){file=path.join(dir,"local-jar-view.html");}
@@ -193,5 +193,42 @@ const server=http.createServer((q,r)=>{
   assert.equal(await mode.isVisible(),false);
   assert.equal(await mode.locator("option[value=terminal]").isDisabled(),true);
   console.log("APKC_TERMINAL_CHOOSER_WIRE_ISOLATION_AND_DESKTOP_FALLBACK_OK");
+  const fileOf=(name,size)=>{const buffer=Buffer.alloc(size);buffer.set([80,75,3,4]);
+    return {name,mimeType:"application/java-archive",buffer};};
+  const MiB=1024*1024, big=fileOf("big.jar",2*MiB);
+  await page.evaluate(()=>{
+    window.readCount=0;
+    const original=Blob.prototype.arrayBuffer;
+    Blob.prototype.arrayBuffer=function(){readCount++;return original.apply(this,arguments);};
+  });
+  await file.setInputFiles(big);
+  await page.getByRole("button",{name:"Abrir JAR"}).click();
+  await page.getByText("El archivo debe tener como máximo 1 MiB.").waitFor();
+  assert.equal(await page.evaluate(()=>readCount),0,"legacy pre-reads nothing");
+  jarIntakeVersion=2;
+  await page.reload();
+  await page.getByText("Selecciona un JAR de hasta 2 MiB.").waitFor();
+  await page.evaluate(()=>{
+    window.readCount=0;
+    const original=Blob.prototype.arrayBuffer;
+    Blob.prototype.arrayBuffer=function(){readCount++;return original.apply(this,arguments);};
+  });
+  const launch=page.getByRole("button",{name:"Abrir JAR"}), deps=page.locator("#jar-deps");
+  await file.setInputFiles(fileOf("too-big.jar",2*MiB+1));await launch.click();
+  await page.getByText("El archivo debe tener como máximo 2 MiB.").waitFor();
+  await file.setInputFiles(big);
+  await deps.setInputFiles(Array.from({length:12},(_,i)=>fileOf("dep"+i+".jar",MiB)));
+  await launch.click();
+  await page.getByText("Todos los JAR juntos deben ocupar hasta 13 MiB.").waitFor();
+  assert.equal(await page.evaluate(()=>readCount),0,"no archive read before cumulative approval");
+  assert.equal(await page.evaluate(()=>typeof window.V86),"undefined","VM not constructed on refusals");
+  await deps.setInputFiles([]);
+  await launch.click();
+  await page.waitForFunction(()=>window.fakeRuns?.length===1);
+  assert(await page.evaluate(()=>fakeRuns[0].options.cmdline.includes(" apkc.jar-intake=2")));
+  assert.equal(await page.evaluate(()=>readCount),1);
+  assert.deepEqual(failures,[]);
+  console.log("APKC_JAR_V2_BROWSER_LEGACY_AND_PRE_READ_AGGREGATE_OK");
+
  }finally{await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;}).finally(()=>server.close());

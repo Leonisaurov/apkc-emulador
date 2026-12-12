@@ -20,6 +20,7 @@ with tempfile.TemporaryDirectory() as tmp:
     for item in ("guest-disk", "guest-kernel", "guest-initrd", "libv86.js", "v86.wasm", "seabios.bin", "vgabios.bin"):
         (assets / item).write_bytes(b"asset")
     disk, fx = assets / "guest-disk", assets / "javafx-profile.sha256"
+    intake = assets / "jar-intake-v2.sha256"
     with ThreadingHTTPServer(("127.0.0.1", 0), partial(app.Handler, directory=tmp)) as server:
         thread = Thread(target=server.serve_forever, daemon=True)
         thread.start()
@@ -34,13 +35,20 @@ with tempfile.TemporaryDirectory() as tmp:
             fx.write_text("bad\n")
             assert "javafxSha256" not in sizes()
             digest = hashlib.sha256(disk.read_bytes()).hexdigest()
+            assert "jarIntakeVersion" not in sizes()
+            intake.write_text("bad\n")
+            assert "jarIntakeVersion" not in sizes()
+            intake.write_text(digest + "\n")
+            assert sizes()["jarIntakeVersion"] == 2
             expected = "a" * 64
             fx.write_text(digest + "\n" + expected + "\n")
             (assets / "terminal-profile.sha256").write_text(digest + "\n")
             assert sizes()["javafxSha256"] == expected and "ttyVersion" not in sizes()
+            assert "jarIntakeVersion" not in sizes(), "dedicated profile wins"
             disk.write_bytes(b"sames")
-            assert "javafxSha256" not in sizes()
+            assert "javafxSha256" not in sizes() and "jarIntakeVersion" not in sizes()
         finally:
             server.shutdown()
             thread.join()
 print("APKC_JAVAFX_HTTP_PROFILE_DISK_BINDING_OK")
+print("APKC_JAR_V2_HTTP_PROFILE_DISK_BINDING_AND_LEGACY_OK")

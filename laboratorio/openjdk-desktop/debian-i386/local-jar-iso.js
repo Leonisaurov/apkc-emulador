@@ -3,18 +3,22 @@
 const BLOCK = 2048;
 const DATA = 21;
 
-export const MAX_LOCAL_JAR = 1024 * 1024;
+export const MAX_LOCAL_JAR = 1024 * 1024;  // libraries and the legacy main archive
+export const MAX_MAIN_JAR_V2 = 2 * MAX_LOCAL_JAR;
+export const MAX_LOCAL_COMPRESSED = 13 * MAX_LOCAL_JAR;
 
 export const MAX_LOCAL_DEPENDENCIES = 12;
 const dependencyName = /^[a-z0-9][a-z0-9._-]{0,22}\.jar$/;
-export function localJarIso(bytes, dependencies = []) {
-  function validateZip(zip) {
-    if (!(zip instanceof Uint8Array) || zip.length < 4 || zip.length > MAX_LOCAL_JAR ||
+export function localJarIso(bytes, dependencies = [], wideMain = false) {
+  const mainCap = wideMain === true ? MAX_MAIN_JAR_V2 : MAX_LOCAL_JAR;
+  function validateZip(zip, cap) {
+    if (!(zip instanceof Uint8Array) || zip.length < 4 || zip.length > cap ||
         zip[0] !== 80 || zip[1] !== 75 || zip[2] !== 3 || zip[3] !== 4) {
-      throw new Error("Elige archivos JAR ZIP de hasta 1 MiB cada uno.");
+      throw new Error("El archivo no es un JAR ZIP válido o excede su límite.");
     }
   }
-  validateZip(bytes);
+  validateZip(bytes, mainCap);
+  let compressed = bytes.length;
   if (!Array.isArray(dependencies) || dependencies.length > MAX_LOCAL_DEPENDENCIES)
     throw new Error("Selecciona como máximo 12 bibliotecas JAR.");
   const entries = [{bytes, id:"APP.JAR;1"}], known = new Set(["app.jar"]);
@@ -23,7 +27,9 @@ export function localJarIso(bytes, dependencies = []) {
         dep.name.includes("..") || known.has(dep.name)) {
       throw new Error("Usa nombres únicos de JAR en minúsculas, sin rutas ni espacios.");
     }
-    validateZip(dep.bytes);
+    validateZip(dep.bytes, MAX_LOCAL_JAR);
+    compressed += dep.bytes.length;
+    if (compressed > MAX_LOCAL_COMPRESSED) throw new Error("Todos los JAR juntos deben ocupar hasta 13 MiB.");
     known.add(dep.name);
     entries.push({bytes:dep.bytes, id:dep.name.toUpperCase()+";1"});
   }

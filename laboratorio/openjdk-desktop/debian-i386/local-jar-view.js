@@ -1,4 +1,4 @@
-import {localJarIso, localPinnedElfIso, MAX_LOCAL_DEPENDENCIES, MAX_LOCAL_JAR, XCALC_I386_SHA256} from "./local-jar-iso.js";
+import {localJarIso, localPinnedElfIso, MAX_LOCAL_DEPENDENCIES, MAX_LOCAL_JAR, MAX_MAIN_JAR_V2, MAX_LOCAL_COMPRESSED, XCALC_I386_SHA256} from "./local-jar-iso.js";
 import {desktopSession} from "./desktop-session.js";
 import {desktopPanel} from "./desktop-panel.js";
 
@@ -73,10 +73,11 @@ function updateMode(clearFiles) {
   input.accept = native ? ".elf,application/x-elf,application/octet-stream" : ".jar,application/java-archive";
   label.textContent = native ? "ELF local" : "JAR local";
   button.textContent = native ? "Abrir ELF" : javafx ? "Abrir demo JavaFX" : mode.value === "terminal" ? "Abrir consola" : "Abrir JAR";
+  const mainMiB = images.jarIntakeVersion === 2 ? 2 : 1;
   status.textContent = javafx ? "Selecciona fxcolor.jar, el demo que se generó con este disco." : native ? (images.elfSha256 === XCALC_I386_SHA256
     ? "Selecciona el ejecutable XCalc i386 original de Debian."
     : "Selecciona el ELF i386 aprobado para este laboratorio.") : mode.value === "terminal"
-    ? "Selecciona un JAR de consola de hasta 1 MiB." : "Selecciona un JAR de hasta 1 MiB.";
+    ? `Selecciona un JAR de consola de hasta ${mainMiB} MiB.` : `Selecciona un JAR de hasta ${mainMiB} MiB.`;
 }
 await readiness();
 mode.addEventListener("change", () => updateMode(true));
@@ -272,6 +273,7 @@ async function openDesktop(builtin) {
   const native = !builtin && mode.value === "elf";
   const terminal = !builtin && mode.value === "terminal";
   const javafx = !builtin && mode.value === "javafx";
+  const wideMain = !builtin && !native && !javafx && images.jarIntakeVersion === 2;
   if (javafx !== validPin(images.javafxSha256) || (native && mode.querySelector('option[value="elf"]').disabled)
       || (terminal && images.ttyVersion !== 1)) return;
   retainedTerminal?.destroy();
@@ -291,7 +293,14 @@ async function openDesktop(builtin) {
   try {
     if (!builtin) {
       const file = input.files[0];
-      if (file.size < 4 || file.size > MAX_LOCAL_JAR) throw new Error("El archivo debe tener como máximo 1 MiB.");
+      const mainCap = wideMain ? MAX_MAIN_JAR_V2 : MAX_LOCAL_JAR;
+      if (file.size < 4 || file.size > mainCap)
+        throw new Error(`El archivo debe tener como máximo ${mainCap / MAX_LOCAL_JAR} MiB.`);
+      const libraries = native || javafx ? [] : Array.from(dependencies.files);
+      if (libraries.length > MAX_LOCAL_DEPENDENCIES || libraries.some(lib=>lib.size > MAX_LOCAL_JAR))
+        throw new Error("Elige hasta 12 bibliotecas JAR, de hasta 1 MiB cada una.");
+      if (libraries.reduce((total, lib)=>total+lib.size, file.size) > MAX_LOCAL_COMPRESSED)
+        throw new Error("Todos los JAR juntos deben ocupar hasta 13 MiB.");
       const bytes = new Uint8Array(await file.arrayBuffer());
       if (active !== run) return;
       if (javafx) {
@@ -301,12 +310,9 @@ async function openDesktop(builtin) {
           throw new Error("Este disco solo abre el demo JavaFX exacto con que se preparó.");
       }
       if (active !== run) return;
-      const libraries = native || javafx ? [] : Array.from(dependencies.files);
-      if (libraries.length > MAX_LOCAL_DEPENDENCIES || libraries.some(lib=>lib.size > MAX_LOCAL_JAR))
-        throw new Error("Elige hasta 12 bibliotecas JAR, de hasta 1 MiB cada una.");
       const extra = await Promise.all(libraries.map(async lib=>({name:lib.name,bytes:new Uint8Array(await lib.arrayBuffer())})));
       if (active !== run) return;
-      run.media = native ? await localPinnedElfIso(bytes, images.elfSha256) : localJarIso(bytes, extra);
+      run.media = native ? await localPinnedElfIso(bytes, images.elfSha256) : localJarIso(bytes, extra, wideMain);
       if (active !== run) return;
     }
     const info = images;
@@ -326,7 +332,7 @@ async function openDesktop(builtin) {
       bzimage: {url:asset("guest-kernel"), size:info.kernel, async:false},
       initrd: {url:asset("guest-initrd"), size:info.boot, async:false},
       hda: {url:asset("guest-disk"), size:info.disk, async:true},
-      cmdline:"tsc=reliable random.trust_cpu=on console=tty0 console=ttyS0 rdinit=/init" + (terminal ? " apkc.terminal=1" : javafx ? " apkc.javafx=1" : builtin ? " apkc.xcalc=1" : ""),
+      cmdline:"tsc=reliable random.trust_cpu=on console=tty0 console=ttyS0 rdinit=/init" + (terminal ? " apkc.terminal=1" : javafx ? " apkc.javafx=1" : builtin ? " apkc.xcalc=1" : "") + (wideMain ? " apkc.jar-intake=2" : ""),
       autostart:false,
     });
     const vm = run.vm;

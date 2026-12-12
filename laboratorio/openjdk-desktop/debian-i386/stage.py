@@ -123,7 +123,20 @@ def main():
     parser.add_argument("--local-javafx-packages", type=Path,
                         help="dedicated FxColor demo image using two pinned offline Debian packages")
     parser.add_argument("--javafx-javac", default="javac", help="compiler for the authored FxColor demo only")
+    parser.add_argument("--local-jar-v2", action="store_true",
+                        help="advertise 2 MiB main JAR intake for the compiled v2 bridge")
     args = parser.parse_args()
+    if args.local_jar_v2:
+        if not args.local_jar_loader or args.local_javafx_packages:
+            parser.error("v2 JAR intake requires --local-jar-loader without a dedicated JavaFX disk")
+        try:
+            with zipfile.ZipFile(args.fixture) as bridge:
+                info = bridge.getinfo("LocalJarGuard.class")
+                if not 0 < info.file_size <= 1048576 or b"APKC_LOCAL_JAR_INTAKE_V2" not in bridge.read(info):
+                    raise ValueError("v2 guard marker absent")
+        except (OSError, KeyError, ValueError, zipfile.BadZipFile):
+            parser.error("compile the reviewed v2 bridge before staging v2 JAR intake")
+
     if args.local_javafx_packages:
         if not args.local_jar_loader or args.local_tty or args.local_x11_xcalc or args.local_x11_fixture:
             parser.error("JavaFX requires a dedicated --local-jar-loader image, without other optional profiles")
@@ -173,6 +186,10 @@ def main():
             shutil.copyfile(args.fixture, root / "opt/swing-frame.jar")
             launcher = "guest-init-local-jar.sh" if args.local_jar_loader else "guest-init-canvas.sh"
             shutil.copyfile(HERE / launcher, root / "init")
+            if args.local_jar_v2:
+                feature = root / "opt/apkc-jar-intake-v2"
+                feature.write_text("2\n", encoding="ascii")
+                feature.chmod(0o444)
             if args.local_tty:
                 # The only stty staged is the already pinned BusyBox applet.
                 # Guest boot checks the applet before advertising it to a JAR.
@@ -241,6 +258,9 @@ def main():
                        check=True)
         subprocess.run([args.mke2fs, "-q", "-t", "ext2", "-F", "-b", "4096", "-I", "256", "-m", "0",
                         "-d", str(root), str(args.output / "desktop.ext2"), "114688"], check=True)
+    if args.local_jar_v2:
+        (args.output / "jar-intake-v2.sha256").write_text(
+            sha256(args.output / "desktop.ext2") + "\n", encoding="ascii")
     if args.local_x11_xcalc:
         (args.output / "xcalc-profile.sha256").write_text(
             sha256(args.output / "desktop.ext2") + "\n", encoding="ascii")

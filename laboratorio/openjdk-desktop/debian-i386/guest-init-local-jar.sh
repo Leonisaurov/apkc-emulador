@@ -120,6 +120,18 @@ if [ "$builtin_xcalc" = 1 ] || [ -f /mnt/apkc-input/app.elf ]; then
  echo APKC_LOCAL_ELF_ADMITTED_PINNED_COPY
  [ "$builtin_xcalc" != 1 ] || echo APKC_LOCAL_XCALC_BUILTIN_VERIFIED
 else
+ max_jar=1048576
+ intake=
+ case "$cmdline" in
+  *" apkc.jar-intake=2 "*)
+   [ "$javafx" = 0 ] && [ "$builtin_xcalc" = 0 ] &&
+    [ -f /opt/apkc-jar-intake-v2 ] && [ "$($B cat /opt/apkc-jar-intake-v2)" = 2 ] || reject_jar
+   max_jar=2097152
+   intake=2 ;;
+ esac
+ [ -f "$source" ] && [ ! -L "$source" ] || reject_jar
+ len=$($B stat -c '%s' "$source") || reject_jar
+ [ "$len" -ge 4 ] && [ "$len" -le "$max_jar" ] || reject_jar
  digest=$($B sha256sum "$source") || { echo APKC_LOCAL_JAR_REJECTED; exec $B sleep 3600; }
  echo "APKC_LOCAL_JAR_SHA256 ${digest%% *}"
  if [ "$javafx" = 1 ]; then
@@ -127,11 +139,14 @@ else
   [ "${digest%% *}" = "$expected_fx" ] || reject_javafx
  fi
  guard=/tmp/apkc-jar-admission
- if ! as_user "$JAVA" -Xint -XX:ActiveProcessorCount=1 -Xmx64m -cp /opt/swing-frame.jar LocalJarGuard > "$guard"; then
+ if ! as_user "$JAVA" -Xint -XX:ActiveProcessorCount=1 -Xmx64m -cp /opt/swing-frame.jar LocalJarGuard ${intake:+"$intake"} > "$guard"; then
   $B cat "$guard"
   exec $B sleep 3600
  fi
  $B cat "$guard"
+ if [ -n "$intake" ]; then
+  $B grep -qx APKC_LOCAL_JAR_INTAKE_V2 "$guard" || reject_jar
+ fi
  module=$($B sed -n 's/^APKC_LOCAL_JAR_MODULE //p' "$guard")
  # Module names are checked again before they become a single JVM argument.
  if [ -n "$module" ]; then

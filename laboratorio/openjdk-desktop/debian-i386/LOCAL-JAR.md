@@ -1,7 +1,8 @@
 # Selector experimental de JAR de escritorio
 
 La página toma un archivo elegido mediante el selector del navegador,
-hasta 1 MiB. Crea en memoria un CD ISO-9660 con una sola entrada y nombre
+hasta 1 MiB por defecto. Un disco preparado con el perfil opcional de
+abajo admite un principal de hasta 2 MiB. Crea en memoria un CD ISO-9660 con una sola entrada y nombre
 fijo `APP.JAR`. No envía el JAR por HTTP ni lo escribe en el anfitrión.
 El CD se inserta después de que Linux arranca para que el firmware nunca
 intente arrancar el archivo elegido. Linux lo monta en modo
@@ -172,7 +173,7 @@ coincide con el manifiesto antes de iniciar el Java real. La JVM sigue
 resolviendo el `Class-Path` y las variantes Multi-Release; el laboratorio
 no reescribe el manifiesto ni mezcla bytecode.
 
-Se admiten hasta 12 bibliotecas de 1 MiB cada una (también 1 MiB para
+Se admiten hasta 12 bibliotecas de 1 MiB cada una (por defecto 1 MiB para
 el JAR principal). Los nombres deben estar en minúsculas, sin espacios
 ni directorios, con hasta 23 caracteres antes de `.jar`. No se
 buscan dependencias en Internet, no se aceptan rutas relativas con
@@ -399,3 +400,39 @@ corresponde. Usa los nombres de caché de `packages.lock.json`:
 `<Package>.deb`. No descarga nada, no crea una imagen ni arranca un
 servidor. La preparación normal ejecuta la misma revisión antes de
 invocar el compilador.
+
+## Principal de 2 MiB (perfil optativo)
+
+Reconstruye el puente con `compile-bridge.py`, prepara el disco habitual
+con `stage.py ... --local-jar-loader --local-jar-v2` e instálalo con
+`preparar-java-desktop.py`. El servidor anuncia la capacidad sólo si el
+sello `jar-intake-v2.sha256` coincide con el disco servido. Sin ese sello
+se conserva 1 MiB. No se combina con el perfil dedicado JavaFX y no cambia
+el límite del ELF aprobado. La misma ruta es compatible con la consola
+si el disco también se prepara con su perfil correspondiente.
+
+El perfil permite **2 MiB comprimidos para el JAR principal**, hasta 12
+bibliotecas declaradas de hasta 1 MiB cada una, y **13 MiB comprimidos
+sumados**. Se conservan 512 entradas por JAR, 2.048 por lote,
+4 MiB por entrada expandida, 8 MiB expandidos por JAR y 32.000.000 bytes
+expandidos por lote. El navegador aplica los límites antes de leer
+archivos y al crear el ISO; el invitado verifica antes de leer/hash,
+repite los límites de admisión y no lanza el JAR si faltan los marcadores
+del perfil y puente. No se extraen los archivos ni se cambian permisos,
+rutas, orígenes permitidos o requisitos de aislamiento.
+
+Para reproducir el caso de frontera sin descargar una aplicación, compila
+`intake-fixtures/LargePainter.java` como Java 8 en `classes/` y empaquétalo:
+
+```sh
+python3 intake-fixtures/build-swing-fixture.py \
+  classes/proof/intake/LargePainter.class painter-2m.jar 2
+CHROME=/ruta/chromium node intake-fixtures/probar-v2-swing-real.cjs \
+  http://127.0.0.1:8765 painter-2m.jar
+```
+
+El JAR de prueba contiene exactamente 2 MiB y coloca un recurso cerca del
+final. El botón Swing debe cambiar de azul a verde únicamente si la JVM
+puede leer ese recurso. Pasar `1` al empaquetador genera el control de
+1 MiB, también válido para una imagen sin v2. No uses el JAR de prueba
+en la JVM del host; el arnés lo abre mediante el selector en Chromium.

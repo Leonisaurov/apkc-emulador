@@ -4,7 +4,7 @@ const assert = require("node:assert/strict");
 
 (async () => {
   const js = fs.readFileSync(path.join(__dirname, "local-jar-iso.js"));
-  const {localJarIso, MAX_LOCAL_JAR} = await import("data:text/javascript;base64," + js.toString("base64"));
+  const {localJarIso, MAX_LOCAL_JAR, MAX_MAIN_JAR_V2, MAX_LOCAL_COMPRESSED} = await import("data:text/javascript;base64," + js.toString("base64"));
   for (const bytes of [new Uint8Array(0), Uint8Array.of(0,0,0,0), new Uint8Array(MAX_LOCAL_JAR+1)]) {
     assert.throws(() => localJarIso(bytes));
   }
@@ -22,5 +22,14 @@ const assert = require("node:assert/strict");
   assert.equal(image.toString("ascii",entry+33,entry+33+image[entry+32]),"APP.JAR;1");
   assert.deepEqual(image.subarray(21*block,21*block+input.length),Buffer.from(input));
   assert(image.subarray(21*block+input.length).every(n=>n===0));
+  const zip=size=>{const bytes=new Uint8Array(size);bytes.set([80,75,3,4]);return bytes;};
+  const big=zip(MAX_MAIN_JAR_V2), dep=zip(MAX_LOCAL_JAR);
+  assert.throws(()=>localJarIso(big));
+  assert.throws(()=>localJarIso(zip(MAX_MAIN_JAR_V2+1),[],true));
+  assert.equal(Buffer.from(localJarIso(big,[],true)).readUInt32LE(entry+10),MAX_MAIN_JAR_V2);
+  const deps=Array.from({length:11},(_,i)=>({name:`lib${i}.jar`,bytes:dep}));
+  assert.equal(localJarIso(big,deps,true).byteLength,MAX_LOCAL_COMPRESSED+21*block);
+  assert.throws(()=>localJarIso(big,[...deps,{name:"extra.jar",bytes:zip(4)}],true),/13 MiB/);
+  assert.throws(()=>localJarIso(big,[{name:"bad.jar",bytes:zip(MAX_LOCAL_JAR+1)}],true));
   console.log("LOCAL_JAR_RAM_ISO_BOUNDED_FIXED_NAME_EXACT_OK");
 })().catch(error=>{console.error(error);process.exitCode=1;});

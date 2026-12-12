@@ -18,6 +18,8 @@ public final class LocalJarGuard {
     private static final String MAIN = "app.jar";
     private static final int MAX_LIBRARIES = 12;
     private static final long MAX_ARCHIVE_BYTES = 1_048_576;
+    private static final long MAX_MAIN_V2_BYTES = 2 * MAX_ARCHIVE_BYTES;
+    private static final long MAX_COMPRESSED_BUNDLE = 13 * MAX_ARCHIVE_BYTES;
     private static final long MAX_ENTRY_BYTES = 4_194_304;
     private static final long MAX_BUNDLE_BYTES = 32_000_000;
     private static final int MAX_JAR_ENTRIES = 512;
@@ -43,9 +45,14 @@ public final class LocalJarGuard {
         return value != null && !value.matches("[ \\t]*") ? value : null;
     }
 
+    private static long archiveSize(Path file, long cap) throws IOException {
+        if (!Files.isRegularFile(file) || Files.isSymbolicLink(file) || !Files.isReadable(file)) throw new IllegalArgumentException("media-file");
+        long size = Files.size(file);
+        if (size < 4 || size > cap) throw new IllegalArgumentException("media-file");
+        return size;
+    }
+
     private static CheckedJar check(Path file, boolean mainJar) throws IOException {
-        if (!Files.isRegularFile(file) || Files.isSymbolicLink(file) || !Files.isReadable(file)
-                || Files.size(file) > MAX_ARCHIVE_BYTES) throw new IllegalArgumentException("media-file");
         try (JarFile jar = new JarFile(file.toFile(), false, ZipFile.OPEN_READ, Runtime.version())) {
             if (jar.size() > MAX_JAR_ENTRIES) throw new IllegalArgumentException("archive");
             long total = 0;
@@ -101,7 +108,13 @@ public final class LocalJarGuard {
     }
 
     static Admission checkBundle(Path media) throws IOException {
-        CheckedJar app = check(media.resolve(MAIN), true);
+        return checkBundle(media, false);
+    }
+
+    static Admission checkBundle(Path media, boolean wideMain) throws IOException {
+        Path main = media.resolve(MAIN);
+        long compressed = archiveSize(main, wideMain ? MAX_MAIN_V2_BYTES : MAX_ARCHIVE_BYTES);
+        CheckedJar app = check(main, true);
         String manifest = manifestClassPath(app.attributes());
         Set<String> libraries = new HashSet<>();
         if (manifest != null) {
@@ -126,7 +139,10 @@ public final class LocalJarGuard {
         long expanded = app.expandedBytes();
         int entries = app.entries();
         for (String library : libraries) {
-            CheckedJar dep = check(media.resolve(library),false);
+            Path dependency = media.resolve(library);
+            compressed += archiveSize(dependency, MAX_ARCHIVE_BYTES);
+            if (compressed > MAX_COMPRESSED_BUNDLE) throw new IllegalArgumentException("bundle-size");
+            CheckedJar dep = check(dependency,false);
             expanded += dep.expandedBytes();
             entries += dep.entries();
             if (expanded > MAX_BUNDLE_BYTES || entries > MAX_BUNDLE_ENTRIES)
@@ -147,7 +163,10 @@ public final class LocalJarGuard {
             }
             System.out.println("APKC_LOCAL_JAR_UID_CAPS_GUARD_OK");
             phase = "bundle";
-            Admission admission = checkBundle(MEDIA);
+            if (args.length > 1 || (args.length == 1 && !args[0].equals("2")))
+                throw new IllegalArgumentException("mode");
+            Admission admission = checkBundle(MEDIA, args.length == 1);
+            if (args.length == 1) System.out.println("APKC_LOCAL_JAR_INTAKE_V2");
             System.out.println("APKC_LOCAL_JAR_LOCAL_LIBRARIES " + admission.libraries());
             if (!admission.module().isEmpty()) System.out.println("APKC_LOCAL_JAR_MODULE " + admission.module());
             System.out.println("APKC_LOCAL_JAR_VALIDATED");

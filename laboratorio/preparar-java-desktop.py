@@ -67,6 +67,13 @@ def main():
                     or demo_pin != digest(demo)):
                 raise ValueError('el perfil JavaFX no corresponde al disco y al demo')
             assets['javafx-profile.sha256'] = fx
+        jar_intake = args.artifacts / 'jar-intake-v2.sha256'
+        if jar_intake.is_file():
+            if (fx.is_file() or jar_intake.stat().st_size != 65
+                    or jar_intake.read_text(encoding='ascii') != digest(assets['guest-disk']) + '\n'):
+                raise ValueError('el perfil JAR v2 no corresponde al disco')
+            assets['jar-intake-v2.sha256'] = jar_intake
+        (dest / 'jar-intake-v2.sha256').unlink(missing_ok=True)
         # While replacing a disk, do not advertise stale optional profiles.
         (dest / 'javafx-profile.sha256').unlink(missing_ok=True)
         (dest / 'terminal-profile.sha256').unlink(missing_ok=True)
