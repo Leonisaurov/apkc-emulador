@@ -54,7 +54,10 @@ export function desktopPanel(vm, canvas, session, onMarker, onFrame) {
   function presented() {
     dragProbe = false;
     onFrame();
-    if (enter) { enter = false; send("E"); settle(); }
+    if (enter) {
+      enter = false;
+      if (!document?.hidden) { send("E"); settle(); }
+    }
     refresh.frame();
   }
   function version(raw) {
@@ -63,6 +66,7 @@ export function desktopPanel(vm, canvas, session, onMarker, onFrame) {
     return number<=0x7fffffff ? number : 0;
   }
   function flush() {
+    if (document?.hidden) { dropQueuedKeys(); return; }
     if (!pending) return;
     const text = pending;
     pending = "";
@@ -181,7 +185,16 @@ export function desktopPanel(vm, canvas, session, onMarker, onFrame) {
     if (dragTimer === undefined) dragTimer = setTimeout(pumpDrag, 80);
   }
   function cancel(ev) { if (pointer?.id === ev.pointerId) abandonPointer(); }
-  function onVisibility() { if (document?.hidden) abandonPointer(); }
+  function dropQueuedKeys() {
+    clearTimeout(timer);
+    pending = "";
+    enter = false;
+  }
+  function loseFocus() {
+    dropQueuedKeys();
+    abandonPointer();
+  }
+  function onVisibility() { if (document?.hidden) loseFocus(); }
   function up(ev) {
     if (!pointer || pointer.id !== ev.pointerId) return;
     const target = point(ev);
@@ -195,13 +208,13 @@ export function desktopPanel(vm, canvas, session, onMarker, onFrame) {
     }
   }
   function pressEnter() {
-    if (closed || canvas.hidden || pointer?.held) return;
+    if (closed || canvas.hidden || document?.hidden || pointer?.held) return;
     clearTimeout(timer);
     if (pending) { enter = true; flush(); }
     else if (!enter) { send("E"); settle(); }
   }
   function typeText(text) {
-    if (closed || canvas.hidden || pointer?.held || !/^[a-z0-9]{1,12}$/.test(text)) return false;
+    if (closed || canvas.hidden || document?.hidden || pointer?.held || !/^[a-z0-9]{1,12}$/.test(text)) return false;
     clearTimeout(timer);
     flush();
     send("T " + text);
@@ -209,7 +222,7 @@ export function desktopPanel(vm, canvas, session, onMarker, onFrame) {
     return true;
   }
   function keydown(ev) {
-    if (canvas.hidden || pointer?.held || ev.isComposing || ev.altKey || ev.ctrlKey || ev.metaKey) return;
+    if (canvas.hidden || document?.hidden || pointer?.held || ev.isComposing || ev.altKey || ev.ctrlKey || ev.metaKey) return;
     if (ev.key === "Enter") {
       ev.preventDefault();
       if (!ev.repeat) pressEnter();
@@ -222,24 +235,23 @@ export function desktopPanel(vm, canvas, session, onMarker, onFrame) {
   }
   vm.add_listener("serial0-output-byte", serial);
   const pointers = {pointerdown:down, pointermove:move, pointerup:up,
-    pointercancel:cancel, lostpointercapture:cancel, blur:abandonPointer};
+    pointercancel:cancel, lostpointercapture:cancel, blur:loseFocus};
   for (const [event, handler] of Object.entries(pointers)) canvas.addEventListener(event, handler);
   canvas.addEventListener("keydown", keydown);
-  window?.addEventListener("blur", abandonPointer);
+  window?.addEventListener("blur", loseFocus);
   document?.addEventListener("visibilitychange", onVisibility);
   return {
     probe: refresh.request,
     settle, typeText, pressEnter,
     close() {
-      abandonPointer();
+      loseFocus();
       refresh.close();
       closed = true;
-      clearTimeout(timer);
       refreshTimers.forEach(clearTimeout);
       vm.remove_listener("serial0-output-byte", serial);
       for (const [event, handler] of Object.entries(pointers)) canvas.removeEventListener(event, handler);
       canvas.removeEventListener("keydown", keydown);
-      window?.removeEventListener("blur", abandonPointer);
+      window?.removeEventListener("blur", loseFocus);
       document?.removeEventListener("visibilitychange", onVisibility);
       context.clearRect(0, 0, canvas.width, canvas.height);
     },
