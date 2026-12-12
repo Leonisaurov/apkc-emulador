@@ -384,3 +384,18 @@ durante el proceso.
 
 Después puedes volver a servir la misma carpeta, sin reconstruir la
 imagen: `python3 laboratorio/servir.py --java-desktop-only /ruta/nueva/xcalc-local`.
+
+Para revisar la caché antes de construir:
+
+```sh
+python3 laboratorio/preparar-xcalc-local.py --check \
+  --debs "$CACHE_DEB" --xcalc-deb "$XCALC_DEB" \
+  --v86 "$PINNED" --tinycore-iso "$PINNED/TinyCore-11.0.iso"
+```
+
+La revisión lista juntos los archivos ausentes, de tamaño incorrecto o
+con SHA-256 distinto, y muestra las fuentes Debian fijadas cuando
+corresponde. Usa los nombres de caché de `packages.lock.json`:
+`<Package>.deb`. No descarga nada, no crea una imagen ni arranca un
+servidor. La preparación normal ejecuta la misma revisión antes de
+invocar el compilador.

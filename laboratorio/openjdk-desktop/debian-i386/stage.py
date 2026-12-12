@@ -14,6 +14,8 @@ import zipfile
 from urllib.parse import urlparse
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parents[1]))
+from desktop_pins import XCALC_DEB_SIZE, XCALC_DEB_SHA256
 
 def sha256(path):
     with path.open("rb") as f:
@@ -138,8 +140,8 @@ def main():
             or sha256(args.local_x11_twm) != "baa13f9e011315585b942b4f087c08c3d07c7ab8ea1f608fdeccc52ba6b9954e"):
         parser.error("twm does not match the Debian i386 package pin")
     if args.local_x11_xcalc and (not args.local_x11_xcalc.is_file()
-            or args.local_x11_xcalc.stat().st_size != 680_492
-            or sha256(args.local_x11_xcalc) != "f80dd35d29fb196e67dca247dfc6d4675510cddc3b2a8b0fff62be1b192671ce"):
+            or args.local_x11_xcalc.stat().st_size != XCALC_DEB_SIZE
+            or sha256(args.local_x11_xcalc) != XCALC_DEB_SHA256):
         parser.error("XCalc does not match the Debian i386 package pin")
     if (args.local_x11_fixture or args.local_x11_xcalc) and not args.local_jar_loader:
         parser.error("the local X11 fixture requires --local-jar-loader")

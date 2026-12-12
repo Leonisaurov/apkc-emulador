@@ -4,9 +4,10 @@ from pathlib import Path
 import struct
 import sys
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from desktop_pins import TINYCORE_ISO as ISO_SHA256, KERNEL as KERNEL_SHA256
+
 SECTOR = 2048
-ISO_SHA256 = "778fc3788d9df3de72970827968b2b195aca827401db6f6f9cbdb737d4300bda"
-KERNEL_SHA256 = "e44a37f8ba1dcd92faa809469d5fa1ffff7093684380af450c696f2333d37056"
 
 def read_fields(record):
     sector_offset = struct.unpack_from("<I", record, 2)[0]
