@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const {spawn, execFileSync} = require('node:child_process');
 const {chromium} = require('playwright');
+const {performance} = require('node:perf_hooks');
 
 const [work, server, jar, diagnostic] = process.argv.slice(2);
 assert(diagnostic === undefined || diagnostic === '--verify-writing' || diagnostic === '--diagnose-tab-retention');
@@ -45,11 +46,12 @@ const serv = spawn('python3', [server, path.join(work, 'dist'), '--port', '0'],
     const canvas = page.getByLabel('Pantalla de OpenJDK');
     const click = (x,y) => canvas.click({position:{x,y}});
     let capture = 0;
-    async function scan(stage, bounds, psm, accept) {
-      for (let i=0; i<(stage==='typed'?20:12); i++) {
+    async function scan(stage, bounds, psm, accept, expectedTab) {
+      const started=performance.now(), deadline=started+90_000;
+      while (performance.now()<deadline) {
         const old = await page.evaluate(()=>window.frames);
-        await page.getByRole('button',{name:'Actualizar pantalla'}).click();
-        await page.waitForFunction(old=>window.frames>old,old,{timeout:45000});
+        await page.getByRole('button',{name:'Actualizar pantalla'}).click({timeout: Math.max(1,deadline-performance.now())});
+        await page.waitForFunction(old=>window.frames>old,old,{timeout:Math.ceil(Math.max(1,deadline-performance.now()))});
         const picture = await page.evaluate(([x,y,w,h])=>{
           const canvas=document.querySelector('#openjdk');
           const buf=document.createElement('canvas');
@@ -63,8 +65,16 @@ const serv = spawn('python3', [server, path.join(work, 'dist'), '--port', '0'],
         fs.writeFileSync(file,Buffer.from(picture,'base64'));
         const text=execFileSync('tesseract',[file,'stdout','--psm',String(psm)],
           {timeout:15000,stdio:['ignore','pipe','ignore']}).toString().trim();
-        console.log('RUNE_SCREEN',stage,id,JSON.stringify(text));
-        if (accept(text)) { await canvas.screenshot({path:path.join(work,'rune-'+stage+'.png')}); return; }
+        const tab=expectedTab === undefined ? undefined : await page.evaluate(()=>{
+          const context=document.querySelector('#openjdk').getContext('2d');
+          const isBlue=x=>{
+            const p=context.getImageData(x,38,1,1).data;
+            return p[0]===200 && p[1]===221 && p[2]===242;
+          };
+          return isBlue(83) && !isBlue(175) ? 1 : isBlue(175) && !isBlue(83) ? 2 : 0;
+        });
+        console.log('RUNE_SCREEN',stage,id,Math.round(performance.now()-started),tab,JSON.stringify(text));
+        if (accept(text) && tab===expectedTab) { await canvas.screenshot({path:path.join(work,'rune-'+stage+'.png')}); return; }
       }
       assert.fail('No se observó '+stage);
     }
@@ -115,16 +125,20 @@ const serv = spawn('python3', [server, path.join(work, 'dist'), '--port', '0'],
     await page.getByLabel('Escribir en la ventana',{exact:true}).fill('apkcproof');
     await page.getByRole('button',{name:'Enviar',exact:true}).click();
     assert.deepEqual(await page.evaluate(()=>window.sentText),['T apkcproof']);
-    await scan('typed',[16,47,150,24],7,t=>/^apkcproof\|?$/.test(t));
+    await scan('typed',[16,47,150,24],7,t=>/^apkcproof\|?$/.test(t),2);
     assert.deepEqual([denied,errors,sockets],[[],[],[]]);
     console.log('APKC_RUNE_REAL_SECOND_TAB_EXACT_SINGLE_WRITE_OK',digest);
     if (diagnostic !== '--diagnose-tab-retention') return;
     await click(57,31);
-    await scan('first-empty',[16,47,150,24],7,t=>!/apkcproof|[a-z]{3}/i.test(t));
+    await scan('first-empty',[16,47,150,24],7,t=>!/apkcproof|[a-z]{3}/i.test(t),1);
     await click(156,31);
-    await scan('second-restored',[16,47,150,24],7,t=>/^apkcproof\|?$/.test(t));
+    await scan('second-restored',[16,47,150,24],7,t=>/^apkcproof\|?$/.test(t),2);
     assert.deepEqual([denied,errors,sockets],[[],[],[]]);
     console.log('APKC_RUNE_REAL_NEW_TAB_EXACT_TYPING_ISOLATED_AND_RETAINED_OK',digest);
+    await page.getByRole('button',{name:'Cerrar sesión'}).click();
+    await page.waitForFunction(()=>window.vm===null&&!document.getElementById('boot-jar').disabled&&document.getElementById('stop-jar').hidden, null, {timeout:30_000});
+    assert.deepEqual([denied,errors,sockets],[[],[],[]]);
+    console.log('APKC_RUNE_DESKTOP_CLOSED_OK');
   } catch (e) {
     console.error(await page.evaluate(()=>[window.frames,window.serial?.slice(-6000)]));
     throw e;
