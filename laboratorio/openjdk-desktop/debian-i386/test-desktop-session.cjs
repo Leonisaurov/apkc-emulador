@@ -13,7 +13,10 @@ const load = name => import('data:text/javascript;base64,' +
     add_listener:(name,fn)=>events.set(name,fn), remove_listener:name=>events.delete(name),
     serial_send_bytes:(uart,chunk)=>output.push([uart,Buffer.from(chunk).toString()]),
   };
+  const pageEvents=new Map(), windowEvents=new Map();
+  const targetEvents=map=>({addEventListener:(name,fn)=>map.set(name,fn),removeEventListener:name=>map.delete(name)});
   const canvas = {
+    ownerDocument:{...targetEvents(pageEvents),defaultView:targetEvents(windowEvents)},
     width:640,height:480,hidden:true,
     getContext:()=>({drawImage:img=>frames.push(img), clearRect:()=>frames.push('clear')}),
     addEventListener:(name,fn)=>canvasEvents.set(name,fn),
@@ -25,6 +28,7 @@ const load = name => import('data:text/javascript;base64,' +
   const session = desktopSession();
   let readyFrames=0;
   const target=desktopPanel(vm,canvas,session,line=>session.marker(line),()=>readyFrames++);
+  assert(pageEvents.has("visibilitychange") && windowEvents.has("blur"));
   send(picture); assert.equal(readyFrames,0); assert.equal(images.length,0);
   send(mapped); send(picture); assert.equal(images.length,0); // requires start, then observed map
   send(start); send(picture); assert.equal(images.length,0);
@@ -36,6 +40,7 @@ const load = name => import('data:text/javascript;base64,' +
   send(picture);
   session.terminate(); target.close(); images[2].onload();
   assert.equal(readyFrames,1); assert.equal(events.size,0); assert.equal(canvasEvents.size,0);
+  assert.equal(pageEvents.size,0); assert.equal(windowEvents.size,0);
   assert.deepEqual(frames,[images[1],'clear']);
   const retry=desktopSession();
   assert.equal(retry.acceptsFrame(),false);

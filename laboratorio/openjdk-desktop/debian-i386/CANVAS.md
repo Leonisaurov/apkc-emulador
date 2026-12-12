@@ -20,10 +20,14 @@ tmp=$(mktemp -d)
 mkdir -p "$tmp/classes"
 javac --release 17 -encoding UTF-8 -d "$tmp/classes" \
     laboratorio/openjdk-desktop/OpenJdkSwingDesktop.java \
-    "$tool/SwingGuestSerialDisplay.java"
+    "$tool/SwingGuestSerialDisplay.java" "$tool/X11VisibleWindow.java"
 jar cfe "$tmp/demo.jar" SwingGuestSerialDisplay \
     -C "$tmp/classes" OpenJdkSwingDesktop.class \
-    -C "$tmp/classes" SwingGuestSerialDisplay.class
+    -C "$tmp/classes" SwingGuestSerialDisplay.class \
+    -C "$tmp/classes" 'SwingGuestSerialDisplay$Pointer.class' \
+    -C "$tmp/classes" 'SwingGuestSerialDisplay$PointerDevice.class' \
+    -C "$tmp/classes" 'SwingGuestSerialDisplay$1.class' \
+    -C "$tmp/classes" X11VisibleWindow.class
 python "$tool/extract-tinycore-kernel.py" "$PINNED/TinyCore-11.0.iso" "$tmp/vmlinuz"
 python "$tool/stage.py" --offline --visible-fixture "$CACHE_DEB" \
     "$tmp/demo.jar" "$tmp/artifacts"

@@ -38,6 +38,19 @@ La prueba actual limita el teclado a pulsaciones
 de texto ASCII y Enter y no demuestra compatibilidad universal, arranque
 rápido, OpenGL, audio, impresoras o portapapeles.
 
+## Puntero del puente serie
+
+Una vez disponible el Canvas, el invitado acepta `P 1 x y` (presionar),
+`M x y` (mover mientras se mantiene presionado), `R 1 x y` (soltar)
+y `X` (soltar en la última posición, o no hacer nada si ya está suelto).
+Solo usa el botón principal, con coordenadas enteras dentro de 640 × 480.
+`P` y `M` no generan PNG; `R` y `X` sí, al igual que el ya existente
+`S` que puede refrescar durante el arrastre. `C`, `T` y `E` se usan
+fuera de un arrastre. Un error o fin de entrada suelta el botón; no
+deshace acciones que el programa X11 ya observó, y la aplicación
+puede reaccionar a esa liberación. El navegador solo activa este protocolo cuando el invitado anuncia
+`APKC_LOCAL_JAR_POINTER_V1`; con una imagen antigua conserva el toque.
+
 ## Construir y probar
 
 ```sh
@@ -47,14 +60,20 @@ mkdir -p "$tmp/classes"
 javac --release 17 -encoding UTF-8 -d "$tmp/classes" \
     laboratorio/openjdk-desktop/OpenJdkSwingDesktop.java \
     "$tool/SwingGuestSerialDisplay.java" "$tool/LocalJarGuard.java" "$tool/X11VisibleWindow.java" \
-    "$tool"/local-fixtures/*.java
+    "$tool/SwingGuestPointerHarness.java" "$tool"/local-fixtures/*.java
+java -cp "$tmp/classes" SwingGuestPointerHarness
 jar cfe "$tmp/bridge.jar" SwingGuestSerialDisplay \
     -C "$tmp/classes" OpenJdkSwingDesktop.class \
-    -C "$tmp/classes" SwingGuestSerialDisplay.class -C "$tmp/classes" LocalJarGuard.class \
+    -C "$tmp/classes" SwingGuestSerialDisplay.class \
+    -C "$tmp/classes" 'SwingGuestSerialDisplay$Pointer.class' \
+    -C "$tmp/classes" 'SwingGuestSerialDisplay$PointerDevice.class' \
+    -C "$tmp/classes" 'SwingGuestSerialDisplay$1.class' \
+    -C "$tmp/classes" LocalJarGuard.class \
     -C "$tmp/classes" X11VisibleWindow.class -C "$tmp/classes" 'LocalJarGuard$CheckedJar.class'
 jar cfe "$tmp/painter.jar" proof.painter.PaintToggle -C "$tmp/classes" proof/painter/PaintToggle.class
 jar cfe "$tmp/gauge.jar" proof.controls.GaugePad -C "$tmp/classes" proof/controls/GaugePad.class
 jar cf "$tmp/no-main.jar" -C "$tmp/classes" proof/painter/PaintToggle.class
+jar cfe "$tmp/drag.jar" proof.drag.DragPad -C "$tmp/classes" proof/drag
 python "$tool/extract-tinycore-kernel.py" "$PINNED/TinyCore-11.0.iso" "$tmp/vmlinuz"
 python "$tool/stage.py" --offline --local-jar-loader "$CACHE_DEB" \
     "$tmp/bridge.jar" "$tmp/artifacts"
@@ -68,6 +87,15 @@ Para abrir la página manualmente, ejecuta el mismo comando Node con
 imprime en el mismo computador. El servidor escucha solo en loopback,
 admite únicamente GET y sirve rutas fijas de código y disco. Los artefactos
 son temporales, no se incluyen en Git.
+Con ese mismo servidor exclusivo de loopback, la sonda de arrastre envía
+el protocolo del invitado directamente para verificar movimiento,
+cancelación y nueva pulsación con Swing real, sin depender del manejo
+de gestos del navegador:
+
+```sh
+CHROME=/path/to/chromium node "$tool/probar-arrastre-local.cjs" \
+    http://127.0.0.1:PUERTO "$tmp/drag.jar"
+```
 
 ## Abrir desde la distribución del laboratorio
 
@@ -165,9 +193,11 @@ prueba escritos para el arnés y no ejecutan su clase principal.
 
 ## Controles táctiles
 En pantallas pequeñas la ventana se ajusta sin variar sus coordenadas X11.
-Toca para hacer clic. Un gesto que supere 8 píxeles, se cancele o termine fuera
-de la ventana no activa un clic. El desplazamiento normal de la página sigue
-disponible **fuera** de la ventana. El puente actual no envía arrastres X11.
+Toca para hacer clic. Mueve el dedo más de 8 píxeles dentro de la ventana
+para arrastrar con el botón primario de X11; los movimientos seguidos se
+agrupan. Salir de la ventana, perder el foco o cancelar el toque libera el
+botón sin emitir otro clic. El desplazamiento normal sigue disponible
+**fuera** de la ventana.
 
 Para escribir, toca primero el campo dentro de la ventana X11 y luego usa
 **Escribir en la ventana** para abrir el teclado del navegador. **Enviar** pasa
@@ -181,3 +211,9 @@ y horizontal, desplazamiento exterior y comandos enviados a un invitado de
 prueba. Para los dos JAR Swing reales, añade `APKC_MOBILE=1` al comando
 de `probar-jar-local-chromium.cjs` anterior. Con `APKC_SINGLE_PAINTER=1` basta
 el primer JAR y se arranca un único invitado. No es una prueba en teléfono.
+
+Para verificar arrastre real, deja activo el servidor local anterior y usa
+`APKC_MOBILE=1 CHROME=/ruta/a/chromium node probar-arrastre-local.cjs URL drag.jar`.
+La prueba toca la interfaz de Chromium, no invoca comandos de entrada del
+invitado directamente, y comprueba cuatro colores distintos de la ventana
+Swing (arrastre, cancelación, nuevo arrastre y liberación).

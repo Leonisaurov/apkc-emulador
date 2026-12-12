@@ -1,9 +1,10 @@
 export function desktopPanel(vm, canvas, session, onMarker, onFrame) {
   const context = canvas.getContext("2d");
   const encoder = new TextEncoder();
+  const document = canvas.ownerDocument, window = document?.defaultView;
   let closed = false, line = "", overflow = false, pending = "", timer, enter = false;
   let frame = 0, drawn = 0, pointer = null;
-  let refreshTimers = [];
+  let refreshTimers = [], dragTimer, dragProbe = false, dragSampleAt = 0, dragSupported = false;
   function settle() {
     // Robot's EDT belongs to the viewer, not to the JAR. Sample again after
     // giving the other process time to handle input and paint its own window.
@@ -31,6 +32,7 @@ export function desktopPanel(vm, canvas, session, onMarker, onFrame) {
     line = "";
     overflow = false;
     if (!complete.startsWith("SWING_FRAME_PNG ")) {
+      if (complete === "APKC_LOCAL_JAR_POINTER_V1" && session.acceptsFrame()) dragSupported = true;
       if (complete) onMarker(complete);
       return;
     }
@@ -43,47 +45,98 @@ export function desktopPanel(vm, canvas, session, onMarker, onFrame) {
           img.width !== canvas.width || img.height !== canvas.height) return;
       if (!session.activeFrame()) return;
       drawn = sequence;
+      dragProbe = false;
       context.drawImage(img, 0, 0);
       onFrame();
       if (enter) { enter = false; send("E"); settle(); }
     };
     img.src = "data:image/png;base64," + data;
   }
-  function abandonPointer() { pointer = null; }
+  function point(ev) {
+    const rect = canvas.getBoundingClientRect();
+    if (!rect.width || !rect.height) return null;
+    const x = Math.floor((ev.clientX - rect.left) * canvas.width / rect.width);
+    const y = Math.floor((ev.clientY - rect.top) * canvas.height / rect.height);
+    return x >= 0 && x < canvas.width && y >= 0 && y < canvas.height ? x + " " + y : null;
+  }
+  function abandonPointer() {
+    const active = pointer;
+    pointer = null;
+    clearTimeout(dragTimer); dragTimer = undefined;
+    if (!active) return;
+    if (active.held) { send("X"); settle(); }
+    if (canvas.hasPointerCapture(active.id)) canvas.releasePointerCapture(active.id);
+  }
   function down(ev) {
-    if (canvas.hidden || !ev.isPrimary || ev.button !== 0 || pointer) return;
-    pointer = {id: ev.pointerId, x: ev.clientX, y: ev.clientY, moved: false};
+    if (canvas.hidden || ev.button !== 0 || !session.acceptsFrame()) return;
+    if (!ev.isPrimary) { abandonPointer(); return; }
+    if (pointer) return;
+    const origin = point(ev);
+    if (!origin) return;
     canvas.setPointerCapture(ev.pointerId);
     canvas.focus({preventScroll:true});
+    pointer = {id:ev.pointerId, x:ev.clientX, y:ev.clientY, origin, moved:false, held:false, next:null, last:null};
+  }
+  function pumpDrag() {
+    dragTimer = undefined;
+    if (!pointer?.held || !pointer.next) return;
+    if (pointer.next !== pointer.last) {
+      send("M " + pointer.next);
+      pointer.last = pointer.next;
+    }
+    pointer.next = null;
+    const now = performance.now();
+    if (!dragProbe && now - dragSampleAt >= 350) {
+      dragSampleAt = now;
+      dragProbe = true;
+      send("S");
+    }
   }
   function move(ev) {
     if (!pointer || pointer.id !== ev.pointerId) return;
-    if (Math.hypot(ev.clientX - pointer.x, ev.clientY - pointer.y) > 8) pointer.moved = true;
+    pointer.moved ||= Math.hypot(ev.clientX - pointer.x, ev.clientY - pointer.y) > 8;
+    if (!pointer.moved || !dragSupported) return;
+    const target = point(ev);
+    if (!target) { abandonPointer(); return; }
+    if (!pointer.held) {
+      clearTimeout(timer);
+      flush();
+      if (enter) { enter = false; send("E"); }
+      refreshTimers.forEach(clearTimeout);
+      dragSampleAt = -Infinity;
+      dragProbe = false;
+      pointer.held = true;
+      // Establish the drag before a fast cancel can release at its origin.
+      // Only later motion is coalesced.
+      send("P 1 " + pointer.origin);
+      send("M " + target);
+      pointer.last = target;
+    }
+    pointer.next = target;
+    if (dragTimer === undefined) dragTimer = setTimeout(pumpDrag, 80);
   }
   function cancel(ev) { if (pointer?.id === ev.pointerId) abandonPointer(); }
+  function onVisibility() { if (document?.hidden) abandonPointer(); }
   function up(ev) {
     if (!pointer || pointer.id !== ev.pointerId) return;
-    move(ev);
-    const moved = pointer.moved;
-    abandonPointer();
-    if (canvas.hidden || moved) return;
-    const rect = canvas.getBoundingClientRect();
-    if (!rect.width || !rect.height) return;
-    const x = Math.floor((ev.clientX - rect.left) * canvas.width / rect.width);
-    const y = Math.floor((ev.clientY - rect.top) * canvas.height / rect.height);
-    if (x >= 0 && x < canvas.width && y >= 0 && y < canvas.height) {
-      send("C " + x + " " + y);
-      settle();
+    const target = point(ev);
+    if (canvas.hidden || !target) { abandonPointer(); return; }
+    const active = pointer;
+    pointer = null;
+    clearTimeout(dragTimer); dragTimer = undefined;
+    if (active.held) { send("R 1 " + target); settle(); }
+    else if (!active.moved && Math.hypot(ev.clientX - active.x, ev.clientY - active.y) <= 8) {
+      send("C " + target); settle();
     }
   }
   function pressEnter() {
-    if (closed || canvas.hidden) return;
+    if (closed || canvas.hidden || pointer?.held) return;
     clearTimeout(timer);
     if (pending) { enter = true; flush(); }
     else if (!enter) { send("E"); settle(); }
   }
   function typeText(text) {
-    if (closed || canvas.hidden || !/^[a-z0-9]{1,12}$/.test(text)) return false;
+    if (closed || canvas.hidden || pointer?.held || !/^[a-z0-9]{1,12}$/.test(text)) return false;
     clearTimeout(timer);
     flush();
     send("T " + text);
@@ -91,7 +144,7 @@ export function desktopPanel(vm, canvas, session, onMarker, onFrame) {
     return true;
   }
   function keydown(ev) {
-    if (canvas.hidden || ev.isComposing || ev.altKey || ev.ctrlKey || ev.metaKey) return;
+    if (canvas.hidden || pointer?.held || ev.isComposing || ev.altKey || ev.ctrlKey || ev.metaKey) return;
     if (ev.key === "Enter") {
       ev.preventDefault();
       if (!ev.repeat) pressEnter();
@@ -107,18 +160,21 @@ export function desktopPanel(vm, canvas, session, onMarker, onFrame) {
     pointercancel:cancel, lostpointercapture:cancel, blur:abandonPointer};
   for (const [event, handler] of Object.entries(pointers)) canvas.addEventListener(event, handler);
   canvas.addEventListener("keydown", keydown);
+  window?.addEventListener("blur", abandonPointer);
+  document?.addEventListener("visibilitychange", onVisibility);
   return {
     probe() { send("S"); },
     settle, typeText, pressEnter,
     close() {
+      abandonPointer();
       closed = true;
       clearTimeout(timer);
       refreshTimers.forEach(clearTimeout);
       vm.remove_listener("serial0-output-byte", serial);
-      if (pointer && canvas.hasPointerCapture(pointer.id)) canvas.releasePointerCapture(pointer.id);
-      abandonPointer();
       for (const [event, handler] of Object.entries(pointers)) canvas.removeEventListener(event, handler);
       canvas.removeEventListener("keydown", keydown);
+      window?.removeEventListener("blur", abandonPointer);
+      document?.removeEventListener("visibilitychange", onVisibility);
       context.clearRect(0, 0, canvas.width, canvas.height);
     },
   };
