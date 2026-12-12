@@ -1,0 +1,7 @@
+BorderWidth 3
+TitleFont "fixed"
+DontMoveOff
+MoveDelta 2
+OpaqueMove
+Button1 = : title : f.move
+Button3 = : title : f.resize
