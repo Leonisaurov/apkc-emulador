@@ -1,0 +1,105 @@
+"""Rebuild a test ext2 disk and boot capsule from hash-locked Debian archives; never run maintainer scripts."""
+
+import argparse
+import concurrent.futures
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+from urllib.parse import urlparse
+
+HERE = Path(__file__).resolve().parent
+
+def sha256(path):
+    with path.open("rb") as f:
+        return hashlib.file_digest(f, "sha256").hexdigest()
+
+
+def prepare_package(row, cache, offline):
+    filename = row["Package"] + ".deb"
+    if Path(filename).name != filename or row["Architecture"] not in ("i386", "all"):
+        raise ValueError("unexpected package lock entry: " + filename)
+    destination = cache / filename
+
+    def verified(path):
+        return path.is_file() and path.stat().st_size == row["Size"] and             sha256(path) == row["SHA256"]
+
+    if verified(destination):
+        return destination
+    if offline:
+        raise ValueError("missing or invalid locked file: " + filename)
+    address = urlparse(row["URL"])
+    if address.scheme != "https" or address.netloc != "deb.debian.org" or             not address.path.startswith(("/debian/pool/", "/debian-security/pool/")):
+        raise ValueError("not a Debian archive pool address: " + row["URL"])
+    with tempfile.NamedTemporaryFile(prefix=filename, dir=cache) as blob:
+        subprocess.run(["curl", "--fail", "--silent", "--show-error",
+                        "--proto", "=https", "--tlsv1.2", "--max-time", "120",
+                        "--retry", "2", "--output", blob.name, row["URL"]], check=True)
+        tmp = Path(blob.name)
+        if not verified(tmp):
+            raise ValueError("package hash/length mismatch: " + filename)
+        shutil.copyfile(tmp, destination)
+    return destination
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("cache", type=Path)
+    parser.add_argument("fixture", type=Path, help="locally compiled trusted OpenJDK Swing fixture JAR")
+    parser.add_argument("output", type=Path, help="destination directory for desktop.ext2 and boot.gz")
+    parser.add_argument("--mke2fs", default="mke2fs")
+    parser.add_argument("--offline", action="store_true", help="reject missing packages; no download")
+    args = parser.parse_args()
+    args.cache.mkdir(parents=True, exist_ok=True)
+    if not args.fixture.is_file() or args.output.exists():
+        parser.error("trusted source fixture must exist; output directory must not exist")
+    args.output.mkdir(parents=True)
+    manifest = json.loads((HERE / "packages.lock.json").read_text())
+    with concurrent.futures.ThreadPoolExecutor(max_workers=12) as pool:
+        archives = list(pool.map(lambda row: prepare_package(row, args.cache, args.offline), manifest))
+    with tempfile.TemporaryDirectory(prefix="debian-jdk-i386-") as working:
+        root = Path(working, "root")
+        root.mkdir()
+        for archive in archives:
+            subprocess.run(["dpkg-deb", "-x", str(archive), str(root)], check=True)
+        for directory in ("proc", "sys", "dev", "tmp", "run", "opt", "root", "etc/fonts"):
+            (root / directory).mkdir(exist_ok=True, parents=True)
+        if not (root / "etc/passwd").exists():
+            (root / "etc/passwd").write_text("root:x:0:0:root:/root:/bin/sh\n")
+        if not (root / "etc/group").exists():
+            (root / "etc/group").write_text("root:x:0:\n")
+        (root / "etc/hosts").write_text("127.0.0.1 localhost\n")
+        (root / "etc/nsswitch.conf").write_text("passwd: files\ngroup: files\nhosts: files\n")
+        if not os.path.lexists(root / "bin/sh"):
+            (root / "bin/sh").symlink_to("/bin/busybox")
+        shutil.copyfile(args.fixture, root / "opt/openjdk-swing-desktop.jar")
+        shutil.copyfile(HERE / "guest-init.sh", root / "init")
+        (root / "init").chmod(0o755)
+        # No GLX in this Xvfb-only proof: do not stage unused Mesa DRI/LLVM.
+        for directory in ("usr/share/doc", "usr/share/man", "usr/share/locale", "usr/lib/i386-linux-gnu/dri"):
+            shutil.rmtree(root / directory, ignore_errors=True)
+        for pattern in ("libLLVM-15.so*", "libz3.so*"):
+            for path in (root / "usr/lib/i386-linux-gnu").glob(pattern):
+                path.unlink()
+        capsule = Path(working, "boot")
+        capsule.mkdir()
+        busybox = next(path for path in archives if path.name == "busybox-static.deb")
+        subprocess.run(["dpkg-deb", "-x", str(busybox), str(capsule)], check=True)
+        (capsule / "dev").mkdir()
+        shutil.copyfile(HERE / "disk-bootstrap.sh", capsule / "init")
+        (capsule / "init").chmod(0o755)
+        subprocess.run([sys.executable, str(HERE / "mkinitrd.py"), str(capsule), str(args.output / "boot.gz")],
+                       check=True)
+        subprocess.run([args.mke2fs, "-q", "-t", "ext2", "-F", "-b", "4096", "-I", "256", "-m", "0",
+                        "-d", str(root), str(args.output / "desktop.ext2"), "114688"], check=True)
+    for name in ("boot.gz", "desktop.ext2"):
+        path = args.output / name
+        print("DEBIAN_I386_STAGED", len(archives), name, path.stat().st_size, sha256(path))
+
+
+if __name__ == "__main__":
+    main()

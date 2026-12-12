@@ -1,0 +1,1394 @@
+[
+  {
+    "Package": "adwaita-icon-theme",
+    "Version": "43-1",
+    "Architecture": "all",
+    "Size": 5124100,
+    "SHA256": "4b67610565d16b604d3efd9908e8e4b5d71873c5d0f9347433df509020f22af7",
+    "URL": "https://deb.debian.org/debian/pool/main/a/adwaita-icon-theme/adwaita-icon-theme_43-1_all.deb"
+  },
+  {
+    "Package": "at-spi2-common",
+    "Version": "2.46.0-5",
+    "Architecture": "all",
+    "Size": 161668,
+    "SHA256": "441bc1c6cefdc01f519310abf55823deb868898480dee09a05aa44e8c83cabc2",
+    "URL": "https://deb.debian.org/debian/pool/main/a/at-spi2-core/at-spi2-common_2.46.0-5_all.deb"
+  },
+  {
+    "Package": "busybox-static",
+    "Version": "1:1.35.0-4+deb12u1+b1",
+    "Architecture": "i386",
+    "Size": 958344,
+    "SHA256": "725ef9e6fbac4ab79b353165b05005e8c140d6e42177ebbc202ff1e13ded8b7c",
+    "URL": "https://deb.debian.org/debian/pool/main/b/busybox/busybox-static_1.35.0-4+deb12u1+b1_i386.deb"
+  },
+  {
+    "Package": "ca-certificates",
+    "Version": "20250419~deb12u2",
+    "Architecture": "all",
+    "Size": 160948,
+    "SHA256": "b9f76b5271a7ac373fd5e7e1b5b826a71ddd702b42a0d104955ecb1acfffc94b",
+    "URL": "https://deb.debian.org/debian-security/pool/updates/main/c/ca-certificates/ca-certificates_20250419~deb12u2_all.deb"
+  },
+  {
+    "Package": "ca-certificates-java",
+    "Version": "20230710~deb12u1",
+    "Architecture": "all",
+    "Size": 11856,
+    "SHA256": "b90651d2079354ba26c950d387278697059b49c1be2b60181a6de546a0a97ef1",
+    "URL": "https://deb.debian.org/debian/pool/main/c/ca-certificates-java/ca-certificates-java_20230710~deb12u1_all.deb"
+  },
+  {
+    "Package": "debconf",
+    "Version": "1.5.82",
+    "Architecture": "all",
+    "Size": 121212,
+    "SHA256": "74ab14194a3762b2fc717917dcfda42929ab98e3c59295a063344dc551cd7cc8",
+    "URL": "https://deb.debian.org/debian/pool/main/d/debconf/debconf_1.5.82_all.deb"
+  },
+  {
+    "Package": "fontconfig",
+    "Version": "2.14.1-4",
+    "Architecture": "i386",
+    "Size": 449504,
+    "SHA256": "505b939b3da47dd67311996cb0b022c2c848fc60b2afe138d892ed8686bdbfad",
+    "URL": "https://deb.debian.org/debian/pool/main/f/fontconfig/fontconfig_2.14.1-4_i386.deb"
+  },
+  {
+    "Package": "fontconfig-config",
+    "Version": "2.14.1-4",
+    "Architecture": "i386",
+    "Size": 314888,
+    "SHA256": "33e9236d3c8e11a0cdb3d1982d2461a1186734cf399706ed1573e741743a4be7",
+    "URL": "https://deb.debian.org/debian/pool/main/f/fontconfig/fontconfig-config_2.14.1-4_i386.deb"
+  },
+  {
+    "Package": "fonts-dejavu-core",
+    "Version": "2.37-6",
+    "Architecture": "all",
+    "Size": 1067728,
+    "SHA256": "8892669e51aab4dc56682c8e39d8ddb7d70fad83c369344e1e240bf3ca22bb76",
+    "URL": "https://deb.debian.org/debian/pool/main/f/fonts-dejavu/fonts-dejavu-core_2.37-6_all.deb"
+  },
+  {
+    "Package": "gcc-12-base",
+    "Version": "12.2.0-14+deb12u1",
+    "Architecture": "i386",
+    "Size": 37608,
+    "SHA256": "611c6f95b952c021a9cb3e02d8c10d0bdbf20c318be567a95fb79d8a44521844",
+    "URL": "https://deb.debian.org/debian/pool/main/g/gcc-12/gcc-12-base_12.2.0-14+deb12u1_i386.deb"
+  },
+  {
+    "Package": "gtk-update-icon-cache",
+    "Version": "3.24.38-2~deb12u3",
+    "Architecture": "i386",
+    "Size": 44784,
+    "SHA256": "f5ce6e44454caf37a46ffae20c1f5b8d3729471dfb3220917b628c4478aa01ab",
+    "URL": "https://deb.debian.org/debian/pool/main/g/gtk+3.0/gtk-update-icon-cache_3.24.38-2~deb12u3_i386.deb"
+  },
+  {
+    "Package": "hicolor-icon-theme",
+    "Version": "0.17-2",
+    "Architecture": "all",
+    "Size": 11396,
+    "SHA256": "20304d34b85a734ec1e4830badf3a3a70a5dc5f9c1afc0b2230ecd760c81b5e0",
+    "URL": "https://deb.debian.org/debian/pool/main/h/hicolor-icon-theme/hicolor-icon-theme_0.17-2_all.deb"
+  },
+  {
+    "Package": "java-common",
+    "Version": "0.74",
+    "Architecture": "all",
+    "Size": 6388,
+    "SHA256": "1133db3d800fce107089fbee5d435c67d30deed18978af2635c8e7bc45bfc550",
+    "URL": "https://deb.debian.org/debian/pool/main/j/java-common/java-common_0.74_all.deb"
+  },
+  {
+    "Package": "libasound2",
+    "Version": "1.2.8-1+b1",
+    "Architecture": "i386",
+    "Size": 388148,
+    "SHA256": "f5257503c01bc56bf089e2f4d75c5d20a9c28fa16fd0a777aa64af8c439f50c8",
+    "URL": "https://deb.debian.org/debian/pool/main/a/alsa-lib/libasound2_1.2.8-1+b1_i386.deb"
+  },
+  {
+    "Package": "libasound2-data",
+    "Version": "1.2.8-1",
+    "Architecture": "all",
+    "Size": 20488,
+    "SHA256": "fe0780d2d3674b2977e0acb0d48b448ad72ba1642564b7dc537f55e839984c2d",
+    "URL": "https://deb.debian.org/debian/pool/main/a/alsa-lib/libasound2-data_1.2.8-1_all.deb"
+  },
+  {
+    "Package": "libatk1.0-0",
+    "Version": "2.46.0-5",
+    "Architecture": "i386",
+    "Size": 49360,
+    "SHA256": "a78c838dbcb9abf0d8bfb50140a4907ae370b0cb6b13b9fe0fc7883481c3beef",
+    "URL": "https://deb.debian.org/debian/pool/main/a/at-spi2-core/libatk1.0-0_2.46.0-5_i386.deb"
+  },
+  {
+    "Package": "libatomic1",
+    "Version": "12.2.0-14+deb12u1",
+    "Architecture": "i386",
+    "Size": 7692,
+    "SHA256": "4c9e99e98b0372160ffcb6ee2548ca2a8e007283b08df3395f0eeca0d2288361",
+    "URL": "https://deb.debian.org/debian/pool/main/g/gcc-12/libatomic1_12.2.0-14+deb12u1_i386.deb"
+  },
+  {
+    "Package": "libaudit-common",
+    "Version": "1:3.0.9-1",
+    "Architecture": "all",
+    "Size": 10448,
+    "SHA256": "17d0341ca6ce604ce59c296780ac2c2a24141a769823c50669af942c025e6591",
+    "URL": "https://deb.debian.org/debian/pool/main/a/audit/libaudit-common_3.0.9-1_all.deb"
+  },
+  {
+    "Package": "libaudit1",
+    "Version": "1:3.0.9-1",
+    "Architecture": "i386",
+    "Size": 48320,
+    "SHA256": "2616ac36b3f589332d3ca8b4fafcbdd52b3475f9037d33cbcfebece785b7d6ac",
+    "URL": "https://deb.debian.org/debian/pool/main/a/audit/libaudit1_3.0.9-1_i386.deb"
+  },
+  {
+    "Package": "libavahi-client3",
+    "Version": "0.8-10+deb12u1",
+    "Architecture": "i386",
+    "Size": 47872,
+    "SHA256": "122a81fdce4bde95c13a5ffbcf6dedd41a23a637239bb445542abe7b1c32625b",
+    "URL": "https://deb.debian.org/debian/pool/main/a/avahi/libavahi-client3_0.8-10+deb12u1_i386.deb"
+  },
+  {
+    "Package": "libavahi-common-data",
+    "Version": "0.8-10+deb12u1",
+    "Architecture": "i386",
+    "Size": 107144,
+    "SHA256": "398c24169d27c1d2d0f32515d3b28f23ddf08c83efb6c28bc46d49ad645c2732",
+    "URL": "https://deb.debian.org/debian/pool/main/a/avahi/libavahi-common-data_0.8-10+deb12u1_i386.deb"
+  },
+  {
+    "Package": "libavahi-common3",
+    "Version": "0.8-10+deb12u1",
+    "Architecture": "i386",
+    "Size": 44124,
+    "SHA256": "f529239c32fd24574df89f5f71ddf07f0a354e67e7631b3f6d329f6307915995",
+    "URL": "https://deb.debian.org/debian/pool/main/a/avahi/libavahi-common3_0.8-10+deb12u1_i386.deb"
+  },
+  {
+    "Package": "libblkid1",
+    "Version": "2.38.1-5+deb12u4",
+    "Architecture": "i386",
+    "Size": 162172,
+    "SHA256": "487c08ee4821df99783d84d3ca834d3c078cbace7979261fb6b7b1baec0021a2",
+    "URL": "https://deb.debian.org/debian-security/pool/updates/main/u/util-linux/libblkid1_2.38.1-5+deb12u4_i386.deb"
+  },
+  {
+    "Package": "libbrotli1",
+    "Version": "1.0.9-2+deb12u1",
+    "Architecture": "i386",
+    "Size": 274008,
+    "SHA256": "c776b4551da12a8f0f11fe73c443ea6dcbe6818fbe3e25c951161d31c33a11ad",
+    "URL": "https://deb.debian.org/debian-security/pool/updates/main/b/brotli/libbrotli1_1.0.9-2+deb12u1_i386.deb"
+  },
+  {
+    "Package": "libbsd0",
+    "Version": "0.11.7-2",
+    "Architecture": "i386",
+    "Size": 120856,
+    "SHA256": "527d1696a70421227c3de01a82a3eceaeb9f78a927eac0d8a1b41924199bf48b",
+    "URL": "https://deb.debian.org/debian/pool/main/libb/libbsd/libbsd0_0.11.7-2_i386.deb"
+  },
+  {
+    "Package": "libbz2-1.0",
+    "Version": "1.0.8-5+b1",
+    "Architecture": "i386",
+    "Size": 47128,
+    "SHA256": "275c8f3e8d82f0c58f286e7ec0ca3001380895906be1f1f5b4d929f4469a54a2",
+    "URL": "https://deb.debian.org/debian/pool/main/b/bzip2/libbz2-1.0_1.0.8-5+b1_i386.deb"
+  },
+  {
+    "Package": "libc6",
+    "Version": "2.36-9+deb12u15",
+    "Architecture": "i386",
+    "Size": 2627088,
+    "SHA256": "8387195ed5d0458950c8f2d5b0695368b1cdd963343a1b291a29e8c3ac6ba81c",
+    "URL": "https://deb.debian.org/debian-security/pool/updates/main/g/glibc/libc6_2.36-9+deb12u15_i386.deb"
+  },
+  {
+    "Package": "libcairo2",
+    "Version": "1.16.0-7",
+    "Architecture": "i386",
+    "Size": 626672,
+    "SHA256": "f20f81f188864a3e21b496a12008d56c91802414d36cefb74dd0e20895c97c8c",
+    "URL": "https://deb.debian.org/debian/pool/main/c/cairo/libcairo2_1.16.0-7_i386.deb"
+  },
+  {
+    "Package": "libcap-ng0",
+    "Version": "0.8.3-1+b3",
+    "Architecture": "i386",
+    "Size": 17396,
+    "SHA256": "19213eb53138a1c848db34bb8fb0baa8eafcf80bbf90b9141894329b2f1333f2",
+    "URL": "https://deb.debian.org/debian/pool/main/libc/libcap-ng/libcap-ng0_0.8.3-1+b3_i386.deb"
+  },
+  {
+    "Package": "libcap2",
+    "Version": "1:2.66-4+deb12u3+b1",
+    "Architecture": "i386",
+    "Size": 29056,
+    "SHA256": "ec2df8503ee282fa5ca129cb0272bb2b0c05b9969aa8568bca567ab62bca15ad",
+    "URL": "https://deb.debian.org/debian/pool/main/libc/libcap2/libcap2_2.66-4+deb12u3+b1_i386.deb"
+  },
+  {
+    "Package": "libcom-err2",
+    "Version": "1.47.0-2+b2",
+    "Architecture": "i386",
+    "Size": 20392,
+    "SHA256": "ccdcdc4211cd85ba9b70f8618c9ba42867254086f0d5c8ef7e257272b1db46a3",
+    "URL": "https://deb.debian.org/debian/pool/main/e/e2fsprogs/libcom-err2_1.47.0-2+b2_i386.deb"
+  },
+  {
+    "Package": "libcrypt1",
+    "Version": "1:4.4.33-2",
+    "Architecture": "i386",
+    "Size": 95572,
+    "SHA256": "bbed3f2db1b1e800c7356212b4ede73ebb28f73b87857931dece725601aa67ad",
+    "URL": "https://deb.debian.org/debian/pool/main/libx/libxcrypt/libcrypt1_4.4.33-2_i386.deb"
+  },
+  {
+    "Package": "libcups2",
+    "Version": "2.4.2-3+deb12u11",
+    "Architecture": "i386",
+    "Size": 262856,
+    "SHA256": "b99a83ef0aff6c7867a5c58d2f29a9532394c5c1ba870e5ccbecefbc2259c6c2",
+    "URL": "https://deb.debian.org/debian-security/pool/updates/main/c/cups/libcups2_2.4.2-3+deb12u11_i386.deb"
+  },
+  {
+    "Package": "libdatrie1",
+    "Version": "0.2.13-2+b1",
+    "Architecture": "i386",
+    "Size": 45036,
+    "SHA256": "f3333ceab99d9eaf3d9e8289637c19ab59d77c7cdecdf33c0f33889015acd7e3",
+    "URL": "https://deb.debian.org/debian/pool/main/libd/libdatrie/libdatrie1_0.2.13-2+b1_i386.deb"
+  },
+  {
+    "Package": "libdbus-1-3",
+    "Version": "1.14.10-1~deb12u2",
+    "Architecture": "i386",
+    "Size": 215380,
+    "SHA256": "2d303d1c0b53ac7fde96840d604586a9f1d0de07cb3beef90e5674d61ff3566a",
+    "URL": "https://deb.debian.org/debian-security/pool/updates/main/d/dbus/libdbus-1-3_1.14.10-1~deb12u2_i386.deb"
+  },
+  {
+    "Package": "libdeflate0",
+    "Version": "1.14-1",
+    "Architecture": "i386",
+    "Size": 57516,
+    "SHA256": "b55625c3f1c39e3a76e545198b68e773aff4dcc94a6e41aa889a24c1f4df9ad4",
+    "URL": "https://deb.debian.org/debian/pool/main/libd/libdeflate/libdeflate0_1.14-1_i386.deb"
+  },
+  {
+    "Package": "libdrm-amdgpu1",
+    "Version": "2.4.114-1+b1",
+    "Architecture": "i386",
+    "Size": 24132,
+    "SHA256": "35d99e5ace41b687384110e6c714cd48fa210e16410f290b3559f05319305f1f",
+    "URL": "https://deb.debian.org/debian/pool/main/libd/libdrm/libdrm-amdgpu1_2.4.114-1+b1_i386.deb"
+  },
+  {
+    "Package": "libdrm-common",
+    "Version": "2.4.114-1",
+    "Architecture": "all",
+    "Size": 7112,
+    "SHA256": "32f9664138b38b224383c6986457d5ad2ec8efd559b1a0ce7749405f7a451aad",
+    "URL": "https://deb.debian.org/debian/pool/main/libd/libdrm/libdrm-common_2.4.114-1_all.deb"
+  },
+  {
+    "Package": "libdrm-intel1",
+    "Version": "2.4.114-1+b1",
+    "Architecture": "i386",
+    "Size": 67856,
+    "SHA256": "3114962de53247c720044dd78263aabefbcf71edb6e5c3bc0c5d20b6e15043ee",
+    "URL": "https://deb.debian.org/debian/pool/main/libd/libdrm/libdrm-intel1_2.4.114-1+b1_i386.deb"
+  },
+  {
+    "Package": "libdrm-nouveau2",
+    "Version": "2.4.114-1+b1",
+    "Architecture": "i386",
+    "Size": 20684,
+    "SHA256": "b3ed51cf15a315a4771c7030a363fbcd113475b271d5b53fc8b596c3b3e36d39",
+    "URL": "https://deb.debian.org/debian/pool/main/libd/libdrm/libdrm-nouveau2_2.4.114-1+b1_i386.deb"
+  },
+  {
+    "Package": "libdrm-radeon1",
+    "Version": "2.4.114-1+b1",
+    "Architecture": "i386",
+    "Size": 22840,
+    "SHA256": "2523ac6b4366999aade876acb846af9bcf90bac826e787c938591dda6f34813d",
+    "URL": "https://deb.debian.org/debian/pool/main/libd/libdrm/libdrm-radeon1_2.4.114-1+b1_i386.deb"
+  },
+  {
+    "Package": "libdrm2",
+    "Version": "2.4.114-1+b1",
+    "Architecture": "i386",
+    "Size": 40832,
+    "SHA256": "33846903c53e3c1a13ae366437286a9e019917f2f3467648ca510d8af31fb59e",
+    "URL": "https://deb.debian.org/debian/pool/main/libd/libdrm/libdrm2_2.4.114-1+b1_i386.deb"
+  },
+  {
+    "Package": "libedit2",
+    "Version": "3.1-20221030-2",
+    "Architecture": "i386",
+    "Size": 97152,
+    "SHA256": "e8b738e18c73a6661601452f9689babbee2f524491a15154cbda606b7857b6f8",
+    "URL": "https://deb.debian.org/debian/pool/main/libe/libedit/libedit2_3.1-20221030-2_i386.deb"
+  },
+  {
+    "Package": "libelf1",
+    "Version": "0.188-2.1",
+    "Architecture": "i386",
+    "Size": 179320,
+    "SHA256": "d55c01c10209b1746e6637449357d3feb3de8c8b0102d8286553a07260d718c2",
+    "URL": "https://deb.debian.org/debian/pool/main/e/elfutils/libelf1_0.188-2.1_i386.deb"
+  },
+  {
+    "Package": "libexpat1",
+    "Version": "2.5.0-1+deb12u5",
+    "Architecture": "i386",
+    "Size": 108724,
+    "SHA256": "4d9bc59aadad4a94846a84043a9511ea8e56626f93efd4a9c1d07f707652d1d8",
+    "URL": "https://deb.debian.org/debian-security/pool/updates/main/e/expat/libexpat1_2.5.0-1+deb12u5_i386.deb"
+  },
+  {
+    "Package": "libffi8",
+    "Version": "3.4.4-1",
+    "Architecture": "i386",
+    "Size": 21084,
+    "SHA256": "21b4d7de1cea73aa8d594106e473c1c6b6f33fd11cb66af5db35f9317f5f9a60",
+    "URL": "https://deb.debian.org/debian/pool/main/libf/libffi/libffi8_3.4.4-1_i386.deb"
+  },
+  {
+    "Package": "libfontconfig1",
+    "Version": "2.14.1-4",
+    "Architecture": "i386",
+    "Size": 398068,
+    "SHA256": "f581ad1f64c1efadd4df10bb09d7e1a036c7df0db3fde325c941a149a829216f",
+    "URL": "https://deb.debian.org/debian/pool/main/f/fontconfig/libfontconfig1_2.14.1-4_i386.deb"
+  },
+  {
+    "Package": "libfontenc1",
+    "Version": "1:1.1.4-1",
+    "Architecture": "i386",
+    "Size": 24496,
+    "SHA256": "d1b5277ff60dd4b91e52d72ed3c038708b161562aba2a29b3898e09eef715855",
+    "URL": "https://deb.debian.org/debian/pool/main/libf/libfontenc/libfontenc1_1.1.4-1_i386.deb"
+  },
+  {
+    "Package": "libfreetype6",
+    "Version": "2.12.1+dfsg-5+deb12u4",
+    "Architecture": "i386",
+    "Size": 409064,
+    "SHA256": "5945f490940c8c7dd5054aa58a0fdeac5b362ce0ef648e9cce1d7b68a0914fc7",
+    "URL": "https://deb.debian.org/debian-security/pool/updates/main/f/freetype/libfreetype6_2.12.1+dfsg-5+deb12u4_i386.deb"
+  },
+  {
+    "Package": "libfribidi0",
+    "Version": "1.0.8-2.1",
+    "Architecture": "i386",
+    "Size": 65568,
+    "SHA256": "26edb54d5fb29820c328ca63ce597b1b6bc10439716785ab0e02412c1e9bf1b3",
+    "URL": "https://deb.debian.org/debian/pool/main/f/fribidi/libfribidi0_1.0.8-2.1_i386.deb"
+  },
+  {
+    "Package": "libgcc-s1",
+    "Version": "12.2.0-14+deb12u1",
+    "Architecture": "i386",
+    "Size": 59560,
+    "SHA256": "56b95a550b342418f6c4765d5c9b08df2c7167134767e44f1f1bc82ced363ece",
+    "URL": "https://deb.debian.org/debian/pool/main/g/gcc-12/libgcc-s1_12.2.0-14+deb12u1_i386.deb"
+  },
+  {
+    "Package": "libgcrypt20",
+    "Version": "1.10.1-3+deb12u1",
+    "Architecture": "i386",
+    "Size": 679268,
+    "SHA256": "737d4f16368232608bfa2320fc6a12420062ca43d0b7fce0158d8f49ccd3bc46",
+    "URL": "https://deb.debian.org/debian-security/pool/updates/main/libg/libgcrypt20/libgcrypt20_1.10.1-3+deb12u1_i386.deb"
+  },
+  {
+    "Package": "libgdk-pixbuf-2.0-0",
+    "Version": "2.42.10+dfsg-1+deb12u4",
+    "Architecture": "i386",
+    "Size": 147856,
+    "SHA256": "5bc4a2835fb9ee225d061d05e646e78cadf0f8d4849d9fa362b2a38a4b209dca",
+    "URL": "https://deb.debian.org/debian-security/pool/updates/main/g/gdk-pixbuf/libgdk-pixbuf-2.0-0_2.42.10+dfsg-1+deb12u4_i386.deb"
+  },
+  {
+    "Package": "libgdk-pixbuf2.0-common",
+    "Version": "2.42.10+dfsg-1+deb12u4",
+    "Architecture": "all",
+    "Size": 306756,
+    "SHA256": "0f3df073ca7eed5564ea3faceff819d94932d924c56474f1e42799a8017a2d30",
+    "URL": "https://deb.debian.org/debian-security/pool/updates/main/g/gdk-pixbuf/libgdk-pixbuf2.0-common_2.42.10+dfsg-1+deb12u4_all.deb"
+  },
+  {
+    "Package": "libgif7",
+    "Version": "5.2.1-2.5+deb12u1",
+    "Architecture": "i386",
+    "Size": 44388,
+    "SHA256": "cd417226e2c8566f4d825ea81b77ac71b0fdb414a157cd13ffe94231d2b594e0",
+    "URL": "https://deb.debian.org/debian/pool/main/g/giflib/libgif7_5.2.1-2.5+deb12u1_i386.deb"
+  },
+  {
+    "Package": "libgl1",
+    "Version": "1.6.0-1",
+    "Architecture": "i386",
+    "Size": 82112,
+    "SHA256": "56127382186908408be0f87fa009ef6e322e0d6079fd84a4e9135de18949d6f6",
+    "URL": "https://deb.debian.org/debian/pool/main/libg/libglvnd/libgl1_1.6.0-1_i386.deb"
+  },
+  {
+    "Package": "libgl1-mesa-dri",
+    "Version": "22.3.6-1+deb12u2",
+    "Architecture": "i386",
+    "Size": 7416536,
+    "SHA256": "59274e06de7ba5866e6b07128224b48c128475a7c47cc97f950d65fee17c4927",
+    "URL": "https://deb.debian.org/debian/pool/main/m/mesa/libgl1-mesa-dri_22.3.6-1+deb12u2_i386.deb"
+  },
+  {
+    "Package": "libglapi-mesa",
+    "Version": "22.3.6-1+deb12u2",
+    "Architecture": "i386",
+    "Size": 35724,
+    "SHA256": "9d4cb7e86dccdc27220a167708022b1394abb1c4f6587fd919790d4038beeb0c",
+    "URL": "https://deb.debian.org/debian/pool/main/m/mesa/libglapi-mesa_22.3.6-1+deb12u2_i386.deb"
+  },
+  {
+    "Package": "libglib2.0-0",
+    "Version": "2.74.6-2+deb12u9",
+    "Architecture": "i386",
+    "Size": 1473636,
+    "SHA256": "b29fac9486146be26bc1bc9bacd2d0ba86874856594fa2bba84a3e395f880d68",
+    "URL": "https://deb.debian.org/debian/pool/main/g/glib2.0/libglib2.0-0_2.74.6-2+deb12u9_i386.deb"
+  },
+  {
+    "Package": "libglvnd0",
+    "Version": "1.6.0-1",
+    "Architecture": "i386",
+    "Size": 42728,
+    "SHA256": "057b79f23b040f7d7fab1b5ec2d7c027c195c827b8a136d14ee2ab8a513aecf9",
+    "URL": "https://deb.debian.org/debian/pool/main/libg/libglvnd/libglvnd0_1.6.0-1_i386.deb"
+  },
+  {
+    "Package": "libglx-mesa0",
+    "Version": "22.3.6-1+deb12u2",
+    "Architecture": "i386",
+    "Size": 155936,
+    "SHA256": "fdd94ac99bcf301b9a85662d216abb813020b0ae64176b35c5026446188fb099",
+    "URL": "https://deb.debian.org/debian/pool/main/m/mesa/libglx-mesa0_22.3.6-1+deb12u2_i386.deb"
+  },
+  {
+    "Package": "libglx0",
+    "Version": "1.6.0-1",
+    "Architecture": "i386",
+    "Size": 36580,
+    "SHA256": "3c7df84621b49ce93355183041c58a5540e46e35b799209a1fade10a61dfb114",
+    "URL": "https://deb.debian.org/debian/pool/main/libg/libglvnd/libglx0_1.6.0-1_i386.deb"
+  },
+  {
+    "Package": "libgmp10",
+    "Version": "2:6.2.1+dfsg1-1.1",
+    "Architecture": "i386",
+    "Size": 573712,
+    "SHA256": "996d31008cebdda7acb16431b70b8c2021fd0da544ec643597b172b6a7707e48",
+    "URL": "https://deb.debian.org/debian/pool/main/g/gmp/libgmp10_6.2.1+dfsg1-1.1_i386.deb"
+  },
+  {
+    "Package": "libgnutls30",
+    "Version": "3.7.9-2+deb12u7",
+    "Architecture": "i386",
+    "Size": 1409032,
+    "SHA256": "0018a71515bd08ecb10e88450098414a3d64f264d0986f12e952f0797f4825c2",
+    "URL": "https://deb.debian.org/debian-security/pool/updates/main/g/gnutls28/libgnutls30_3.7.9-2+deb12u7_i386.deb"
+  },
+  {
+    "Package": "libgpg-error0",
+    "Version": "1.46-1",
+    "Architecture": "i386",
+    "Size": 81736,
+    "SHA256": "9e4109555b4971a2466bdda6fdc3ca90d47a1d0c4b8d7f11ad5720d0e0028392",
+    "URL": "https://deb.debian.org/debian/pool/main/libg/libgpg-error/libgpg-error0_1.46-1_i386.deb"
+  },
+  {
+    "Package": "libgraphite2-3",
+    "Version": "1.3.14-1+deb12u1",
+    "Architecture": "i386",
+    "Size": 77844,
+    "SHA256": "601da445354ab8c02199ce304a829d29af5157d072f37b435e33788101b92a6c",
+    "URL": "https://deb.debian.org/debian/pool/main/g/graphite2/libgraphite2-3_1.3.14-1+deb12u1_i386.deb"
+  },
+  {
+    "Package": "libgssapi-krb5-2",
+    "Version": "1.20.1-2+deb12u5",
+    "Architecture": "i386",
+    "Size": 145000,
+    "SHA256": "40da2c7c127d6b3c17ae8990270e7e5b3fd25e78562e12d5806512f9cf200f52",
+    "URL": "https://deb.debian.org/debian-security/pool/updates/main/k/krb5/libgssapi-krb5-2_1.20.1-2+deb12u5_i386.deb"
+  },
+  {
+    "Package": "libgtk2.0-0",
+    "Version": "2.24.33-2+deb12u1",
+    "Architecture": "i386",
+    "Size": 1934932,
+    "SHA256": "59b4a428b6f5b76a7e1038a209fc4d8aee7ddf58dfbcf2159cd524f99fabd9c2",
+    "URL": "https://deb.debian.org/debian/pool/main/g/gtk+2.0/libgtk2.0-0_2.24.33-2+deb12u1_i386.deb"
+  },
+  {
+    "Package": "libgtk2.0-common",
+    "Version": "2.24.33-2+deb12u1",
+    "Architecture": "all",
+    "Size": 2659900,
+    "SHA256": "f55a9800d3721b1de246e4bfaf94a63ca50efdfa49eb5fa2362ed4fa79258299",
+    "URL": "https://deb.debian.org/debian/pool/main/g/gtk+2.0/libgtk2.0-common_2.24.33-2+deb12u1_all.deb"
+  },
+  {
+    "Package": "libharfbuzz0b",
+    "Version": "6.0.0+dfsg-3",
+    "Architecture": "i386",
+    "Size": 1965524,
+    "SHA256": "5a997711a272459b6c174fb5a6a0b6d2ded8022ae070fad9f1b8bb226f16017e",
+    "URL": "https://deb.debian.org/debian/pool/main/h/harfbuzz/libharfbuzz0b_6.0.0+dfsg-3_i386.deb"
+  },
+  {
+    "Package": "libhogweed6",
+    "Version": "3.8.1-2",
+    "Architecture": "i386",
+    "Size": 330636,
+    "SHA256": "d54aad2cf3e5104c80a2ed03511f7502558607df5d535f77e441e13bb26e01a8",
+    "URL": "https://deb.debian.org/debian/pool/main/n/nettle/libhogweed6_3.8.1-2_i386.deb"
+  },
+  {
+    "Package": "libice6",
+    "Version": "2:1.0.10-1",
+    "Architecture": "i386",
+    "Size": 60752,
+    "SHA256": "31a146af05db6925c722ca6411fa0d567d70f42d0392fd02130e74275514990a",
+    "URL": "https://deb.debian.org/debian/pool/main/libi/libice/libice6_1.0.10-1_i386.deb"
+  },
+  {
+    "Package": "libicu72",
+    "Version": "72.1-3+deb12u1",
+    "Architecture": "i386",
+    "Size": 9541508,
+    "SHA256": "4c64bdd09608dfa525f41f5988f371c32a88eab33da425c83a6d41d5b4c95501",
+    "URL": "https://deb.debian.org/debian-security/pool/updates/main/i/icu/libicu72_72.1-3+deb12u1_i386.deb"
+  },
+  {
+    "Package": "libidn2-0",
+    "Version": "2.3.3-1+b1",
+    "Architecture": "i386",
+    "Size": 125528,
+    "SHA256": "49167c0ddd749810a5242b60c7e280860f4fbcb7b4ee9ee456f44d97cd5baef5",
+    "URL": "https://deb.debian.org/debian/pool/main/libi/libidn2/libidn2-0_2.3.3-1+b1_i386.deb"
+  },
+  {
+    "Package": "libjbig0",
+    "Version": "2.1-6.1",
+    "Architecture": "i386",
+    "Size": 31588,
+    "SHA256": "54a64993ef415f1332ee4f66552b9dd823aeb566ea19dfad1dc6cd9068cedc7c",
+    "URL": "https://deb.debian.org/debian/pool/main/j/jbigkit/libjbig0_2.1-6.1_i386.deb"
+  },
+  {
+    "Package": "libjpeg62-turbo",
+    "Version": "1:2.1.5-2",
+    "Architecture": "i386",
+    "Size": 169380,
+    "SHA256": "3c42ca19e27311d692eb97df6b42f1cedc5543896ad428562c4c226932726c00",
+    "URL": "https://deb.debian.org/debian/pool/main/libj/libjpeg-turbo/libjpeg62-turbo_2.1.5-2_i386.deb"
+  },
+  {
+    "Package": "libk5crypto3",
+    "Version": "1.20.1-2+deb12u5",
+    "Architecture": "i386",
+    "Size": 83328,
+    "SHA256": "2badc281ffa1dc716a701413e01c48ee2b17c73d1e194ee2228b11e6200f4278",
+    "URL": "https://deb.debian.org/debian-security/pool/updates/main/k/krb5/libk5crypto3_1.20.1-2+deb12u5_i386.deb"
+  },
+  {
+    "Package": "libkeyutils1",
+    "Version": "1.6.3-2",
+    "Architecture": "i386",
+    "Size": 9284,
+    "SHA256": "124ebf5b8307e2182afaaa166f057144ccc7132e2391164bd86d6c493efc94ef",
+    "URL": "https://deb.debian.org/debian/pool/main/k/keyutils/libkeyutils1_1.6.3-2_i386.deb"
+  },
+  {
+    "Package": "libkrb5-3",
+    "Version": "1.20.1-2+deb12u5",
+    "Architecture": "i386",
+    "Size": 360440,
+    "SHA256": "1f70267f4e6a623efc785dcd24427692afb499951c058d24db95540003b99468",
+    "URL": "https://deb.debian.org/debian-security/pool/updates/main/k/krb5/libkrb5-3_1.20.1-2+deb12u5_i386.deb"
+  },
+  {
+    "Package": "libkrb5support0",
+    "Version": "1.20.1-2+deb12u5",
+    "Architecture": "i386",
+    "Size": 36048,
+    "SHA256": "8d51bd1c6fa9d3546b28b5c2215eb92cd5fe2085179c37347622b7c5f580ef98",
+    "URL": "https://deb.debian.org/debian-security/pool/updates/main/k/krb5/libkrb5support0_1.20.1-2+deb12u5_i386.deb"
+  },
+  {
+    "Package": "liblcms2-2",
+    "Version": "2.14-2+deb12u1",
+    "Architecture": "i386",
+    "Size": 165184,
+    "SHA256": "a9a09b3e455c2fde0f7e0454966a71864b2e3f7f05f04ce662e4fe96cc6a28e0",
+    "URL": "https://deb.debian.org/debian-security/pool/updates/main/l/lcms2/liblcms2-2_2.14-2+deb12u1_i386.deb"
+  },
+  {
+    "Package": "liblerc4",
+    "Version": "4.0.0+ds-2",
+    "Architecture": "i386",
+    "Size": 181488,
+    "SHA256": "c966a773ef469a0a079fbfde9d58cdb88fc2cf26e91e1b5442af8bd16658603a",
+    "URL": "https://deb.debian.org/debian/pool/main/l/lerc/liblerc4_4.0.0+ds-2_i386.deb"
+  },
+  {
+    "Package": "libllvm15",
+    "Version": "1:15.0.6-4+b1",
+    "Architecture": "i386",
+    "Size": 26486216,
+    "SHA256": "b892bb1c7c88498f280524917740174cb8d8fab147f682911c8574a3feebac80",
+    "URL": "https://deb.debian.org/debian/pool/main/l/llvm-toolchain-15/libllvm15_15.0.6-4+b1_i386.deb"
+  },
+  {
+    "Package": "liblz4-1",
+    "Version": "1.9.4-1",
+    "Architecture": "i386",
+    "Size": 65220,
+    "SHA256": "6ca34fa9139be02a118dd22b969f34018fc4628b02acd1d21c4621d16057ac6a",
+    "URL": "https://deb.debian.org/debian/pool/main/l/lz4/liblz4-1_1.9.4-1_i386.deb"
+  },
+  {
+    "Package": "liblzma5",
+    "Version": "5.4.1-1+deb12u2",
+    "Architecture": "i386",
+    "Size": 215168,
+    "SHA256": "833ccfd933fa965977c8d1a1b9a92660a231bab5c691628e4aba3c551f640730",
+    "URL": "https://deb.debian.org/debian-security/pool/updates/main/x/xz-utils/liblzma5_5.4.1-1+deb12u2_i386.deb"
+  },
+  {
+    "Package": "libmd0",
+    "Version": "1.0.4-2",
+    "Architecture": "i386",
+    "Size": 30488,
+    "SHA256": "5416c6fcbfb73c21d1e7bf1aeeb3d7efc1d6cf7274c2332ec9d5648d04e5d0ca",
+    "URL": "https://deb.debian.org/debian/pool/main/libm/libmd/libmd0_1.0.4-2_i386.deb"
+  },
+  {
+    "Package": "libmount1",
+    "Version": "2.38.1-5+deb12u4",
+    "Architecture": "i386",
+    "Size": 178024,
+    "SHA256": "585fc4c7feb9c7b0461372f7c8e9db7991ee3ffd0f434bbce1d9032a971e3f18",
+    "URL": "https://deb.debian.org/debian-security/pool/updates/main/u/util-linux/libmount1_2.38.1-5+deb12u4_i386.deb"
+  },
+  {
+    "Package": "libnettle8",
+    "Version": "3.8.1-2",
+    "Architecture": "i386",
+    "Size": 301444,
+    "SHA256": "3e928be29ce533c1e2d9e1bdf520a2925688b01b329533e71551ebfab7f6a402",
+    "URL": "https://deb.debian.org/debian/pool/main/n/nettle/libnettle8_3.8.1-2_i386.deb"
+  },
+  {
+    "Package": "libnspr4",
+    "Version": "2:4.35-1",
+    "Architecture": "i386",
+    "Size": 122912,
+    "SHA256": "0cc7916cba32c944e7d266260cab1586120e8e02f56f74a3b09ac1b68ef3c735",
+    "URL": "https://deb.debian.org/debian/pool/main/n/nspr/libnspr4_4.35-1_i386.deb"
+  },
+  {
+    "Package": "libnss3",
+    "Version": "2:3.87.1-1+deb12u4",
+    "Architecture": "i386",
+    "Size": 1436456,
+    "SHA256": "7beae719eb27477f0e67a879dc1c8cf57615ee4839eb27c40414e1d6dd78e5d4",
+    "URL": "https://deb.debian.org/debian-security/pool/updates/main/n/nss/libnss3_3.87.1-1+deb12u4_i386.deb"
+  },
+  {
+    "Package": "libp11-kit0",
+    "Version": "0.24.1-2",
+    "Architecture": "i386",
+    "Size": 335372,
+    "SHA256": "f8e5a6f2201eb0317e6149ec95fc08e5c6879fe1247e729e0635dfd9c9f063b3",
+    "URL": "https://deb.debian.org/debian/pool/main/p/p11-kit/libp11-kit0_0.24.1-2_i386.deb"
+  },
+  {
+    "Package": "libpam0g",
+    "Version": "1.5.2-6+deb12u3",
+    "Architecture": "i386",
+    "Size": 95420,
+    "SHA256": "35fda87365dbec896160d3a7790979cd2919fa0a1021a784a9d13742b7e2beec",
+    "URL": "https://deb.debian.org/debian-security/pool/updates/main/p/pam/libpam0g_1.5.2-6+deb12u3_i386.deb"
+  },
+  {
+    "Package": "libpango-1.0-0",
+    "Version": "1.50.12+ds-1",
+    "Architecture": "i386",
+    "Size": 219520,
+    "SHA256": "786aa29d90d330fd5cd7f10e145d77b3bdf75175ed895afe1efbc8fb7836bd8e",
+    "URL": "https://deb.debian.org/debian/pool/main/p/pango1.0/libpango-1.0-0_1.50.12+ds-1_i386.deb"
+  },
+  {
+    "Package": "libpangocairo-1.0-0",
+    "Version": "1.50.12+ds-1",
+    "Architecture": "i386",
+    "Size": 35360,
+    "SHA256": "7462f08820dc4d81ea873eea4cc9c5a5cb6a344ed85255a4c697fb676c38237d",
+    "URL": "https://deb.debian.org/debian/pool/main/p/pango1.0/libpangocairo-1.0-0_1.50.12+ds-1_i386.deb"
+  },
+  {
+    "Package": "libpangoft2-1.0-0",
+    "Version": "1.50.12+ds-1",
+    "Architecture": "i386",
+    "Size": 50524,
+    "SHA256": "afdd5026de7976dc86043117c4b515e15566da2a45ee3093231be7e5c4e048ac",
+    "URL": "https://deb.debian.org/debian/pool/main/p/pango1.0/libpangoft2-1.0-0_1.50.12+ds-1_i386.deb"
+  },
+  {
+    "Package": "libpciaccess0",
+    "Version": "0.17-2",
+    "Architecture": "i386",
+    "Size": 53412,
+    "SHA256": "24b690b1045c2d4403103348abfba74d5d58b5e29da00b798b7bd55d0aa1e28a",
+    "URL": "https://deb.debian.org/debian/pool/main/libp/libpciaccess/libpciaccess0_0.17-2_i386.deb"
+  },
+  {
+    "Package": "libpcre2-8-0",
+    "Version": "10.42-1+deb12u2",
+    "Architecture": "i386",
+    "Size": 259212,
+    "SHA256": "ced5373613eb41c47d0a2a2eacf353db329e99c4755a07a2df73b59f2c08cacd",
+    "URL": "https://deb.debian.org/debian-security/pool/updates/main/p/pcre2/libpcre2-8-0_10.42-1+deb12u2_i386.deb"
+  },
+  {
+    "Package": "libpcsclite1",
+    "Version": "1.9.9-2",
+    "Architecture": "i386",
+    "Size": 50880,
+    "SHA256": "b5463919edc25bb895496f57e9836df5d7f0d429d6282c49634c5626c5a78d4b",
+    "URL": "https://deb.debian.org/debian/pool/main/p/pcsc-lite/libpcsclite1_1.9.9-2_i386.deb"
+  },
+  {
+    "Package": "libpixman-1-0",
+    "Version": "0.42.2-1",
+    "Architecture": "i386",
+    "Size": 547516,
+    "SHA256": "bc4bf4f18077e520d676c7fd18b4ae61a39617ca0aba6af4fd2aba735c1f13d0",
+    "URL": "https://deb.debian.org/debian/pool/main/p/pixman/libpixman-1-0_0.42.2-1_i386.deb"
+  },
+  {
+    "Package": "libpng16-16",
+    "Version": "1.6.39-2+deb12u6",
+    "Architecture": "i386",
+    "Size": 284920,
+    "SHA256": "2e9b486b343f59c06b492807776b0c1ebc8be86fa6063d77cd701f393efe0b04",
+    "URL": "https://deb.debian.org/debian-security/pool/updates/main/libp/libpng1.6/libpng16-16_1.6.39-2+deb12u6_i386.deb"
+  },
+  {
+    "Package": "libselinux1",
+    "Version": "3.4-1+b6",
+    "Architecture": "i386",
+    "Size": 77600,
+    "SHA256": "1af838cdb8342802e3fdbf334f75c42d3027246bcec72f2c2ca26a996014f143",
+    "URL": "https://deb.debian.org/debian/pool/main/libs/libselinux/libselinux1_3.4-1+b6_i386.deb"
+  },
+  {
+    "Package": "libsensors-config",
+    "Version": "1:3.6.0-7.1",
+    "Architecture": "all",
+    "Size": 14252,
+    "SHA256": "7f3c9fbd822858a9e30335e4a7f66c9468962eb26cd375b93bc8b789660bf02f",
+    "URL": "https://deb.debian.org/debian/pool/main/l/lm-sensors/libsensors-config_3.6.0-7.1_all.deb"
+  },
+  {
+    "Package": "libsensors5",
+    "Version": "1:3.6.0-7.1",
+    "Architecture": "i386",
+    "Size": 35108,
+    "SHA256": "fd15c95bacd6dfd3cb389296079a9a9abfd66b60af7aed674fe179db2ada869b",
+    "URL": "https://deb.debian.org/debian/pool/main/l/lm-sensors/libsensors5_3.6.0-7.1_i386.deb"
+  },
+  {
+    "Package": "libsm6",
+    "Version": "2:1.2.3-1",
+    "Architecture": "i386",
+    "Size": 35672,
+    "SHA256": "cfbf119e71f44d29ab3074317c2d52edb40ab011c13289d5db2c48395f0d535f",
+    "URL": "https://deb.debian.org/debian/pool/main/libs/libsm/libsm6_1.2.3-1_i386.deb"
+  },
+  {
+    "Package": "libsmartcols1",
+    "Version": "2.38.1-5+deb12u4",
+    "Architecture": "i386",
+    "Size": 113352,
+    "SHA256": "eefb08104e4cd761ba330e90dc371ce1e91f2dbeb7dc1f77e4b79195490a0111",
+    "URL": "https://deb.debian.org/debian-security/pool/updates/main/u/util-linux/libsmartcols1_2.38.1-5+deb12u4_i386.deb"
+  },
+  {
+    "Package": "libsqlite3-0",
+    "Version": "3.40.1-2+deb12u2",
+    "Architecture": "i386",
+    "Size": 907712,
+    "SHA256": "8b96faa7a4a16a24576dd034a10e0cb46258e96449e96fd577e52afd9c79b92c",
+    "URL": "https://deb.debian.org/debian/pool/main/s/sqlite3/libsqlite3-0_3.40.1-2+deb12u2_i386.deb"
+  },
+  {
+    "Package": "libssl3",
+    "Version": "3.0.22-1~deb12u2",
+    "Architecture": "i386",
+    "Size": 2045696,
+    "SHA256": "a385b698131fcaeb2e5c1337c9c459b8cc076a85428870341546e5856eebda9a",
+    "URL": "https://deb.debian.org/debian-security/pool/updates/main/o/openssl/libssl3_3.0.22-1~deb12u2_i386.deb"
+  },
+  {
+    "Package": "libstdc++6",
+    "Version": "12.2.0-14+deb12u1",
+    "Architecture": "i386",
+    "Size": 661256,
+    "SHA256": "a262f9ad4e4b4adcb6a2663051e36e6c117159b048ae7ce8d4af215e90de3e5e",
+    "URL": "https://deb.debian.org/debian/pool/main/g/gcc-12/libstdc++6_12.2.0-14+deb12u1_i386.deb"
+  },
+  {
+    "Package": "libsystemd0",
+    "Version": "252.39-1~deb12u2",
+    "Architecture": "i386",
+    "Size": 353668,
+    "SHA256": "0b28141a9c39a6be717b1e561d61cf8301a740182f480a246d4664e3aec52a41",
+    "URL": "https://deb.debian.org/debian/pool/main/s/systemd/libsystemd0_252.39-1~deb12u2_i386.deb"
+  },
+  {
+    "Package": "libtasn1-6",
+    "Version": "4.19.0-2+deb12u1",
+    "Architecture": "i386",
+    "Size": 50368,
+    "SHA256": "b21b8068b333245ddeaafd2903f55f7b986217e80e060670f21af23b19cf8a04",
+    "URL": "https://deb.debian.org/debian-security/pool/updates/main/libt/libtasn1-6/libtasn1-6_4.19.0-2+deb12u1_i386.deb"
+  },
+  {
+    "Package": "libthai-data",
+    "Version": "0.1.29-1",
+    "Architecture": "all",
+    "Size": 176200,
+    "SHA256": "eed65a75269411e47d7b393d82bc30471da5c499e9f311abbfd8c54ca1a42d9e",
+    "URL": "https://deb.debian.org/debian/pool/main/libt/libthai/libthai-data_0.1.29-1_all.deb"
+  },
+  {
+    "Package": "libthai0",
+    "Version": "0.1.29-1",
+    "Architecture": "i386",
+    "Size": 58600,
+    "SHA256": "b553e6c69425c0325c7193e3f41241f449c86b865bd0c0e75bee76bae81485e2",
+    "URL": "https://deb.debian.org/debian/pool/main/libt/libthai/libthai0_0.1.29-1_i386.deb"
+  },
+  {
+    "Package": "libtiff6",
+    "Version": "4.5.0-6+deb12u5",
+    "Architecture": "i386",
+    "Size": 332696,
+    "SHA256": "cecd2de03d614f0478755ad953018e805e734d89c0d49ebcaeffb5e10e6b5612",
+    "URL": "https://deb.debian.org/debian-security/pool/updates/main/t/tiff/libtiff6_4.5.0-6+deb12u5_i386.deb"
+  },
+  {
+    "Package": "libtinfo6",
+    "Version": "6.4-4",
+    "Architecture": "i386",
+    "Size": 332836,
+    "SHA256": "d6de1d8daeadda8ba57f86d42273919fba9e57f699036b7c51062d91778f4a16",
+    "URL": "https://deb.debian.org/debian/pool/main/n/ncurses/libtinfo6_6.4-4_i386.deb"
+  },
+  {
+    "Package": "libudev1",
+    "Version": "252.39-1~deb12u2",
+    "Architecture": "i386",
+    "Size": 112592,
+    "SHA256": "4c7b427632d2ce9ac822cb00a8376e79edbe42dadc0414629de27885e82d13df",
+    "URL": "https://deb.debian.org/debian/pool/main/s/systemd/libudev1_252.39-1~deb12u2_i386.deb"
+  },
+  {
+    "Package": "libunistring2",
+    "Version": "1.0-2",
+    "Architecture": "i386",
+    "Size": 435364,
+    "SHA256": "04aed8ddaa8f92fcdb378bd92eb23a78bda0f3e3be59501329b1968362492781",
+    "URL": "https://deb.debian.org/debian/pool/main/libu/libunistring/libunistring2_1.0-2_i386.deb"
+  },
+  {
+    "Package": "libunwind8",
+    "Version": "1.6.2-3",
+    "Architecture": "i386",
+    "Size": 49020,
+    "SHA256": "39d3ddf6f813d3137f70fc3c05f6cfb6b3ad17251430df7cef7463b1adf6d29a",
+    "URL": "https://deb.debian.org/debian/pool/main/libu/libunwind/libunwind8_1.6.2-3_i386.deb"
+  },
+  {
+    "Package": "libuuid1",
+    "Version": "2.38.1-5+deb12u4",
+    "Architecture": "i386",
+    "Size": 30008,
+    "SHA256": "39492ce7179091e5a93b630ca96ee1be4a60b0127b9e4319907bac73284fe9fe",
+    "URL": "https://deb.debian.org/debian-security/pool/updates/main/u/util-linux/libuuid1_2.38.1-5+deb12u4_i386.deb"
+  },
+  {
+    "Package": "libwebp7",
+    "Version": "1.2.4-0.2+deb12u1",
+    "Architecture": "i386",
+    "Size": 293556,
+    "SHA256": "b596ae0e0f830a514e3b26451b2c3404074ed3cc677799a588c0ed38952db4e8",
+    "URL": "https://deb.debian.org/debian-security/pool/updates/main/libw/libwebp/libwebp7_1.2.4-0.2+deb12u1_i386.deb"
+  },
+  {
+    "Package": "libx11-6",
+    "Version": "2:1.8.4-2+deb12u2",
+    "Architecture": "i386",
+    "Size": 782456,
+    "SHA256": "df42dab90a6f0d064ba0aa9f0857056021b1d0c37c82ac495b83a953a5e52799",
+    "URL": "https://deb.debian.org/debian-security/pool/updates/main/libx/libx11/libx11-6_1.8.4-2+deb12u2_i386.deb"
+  },
+  {
+    "Package": "libx11-data",
+    "Version": "2:1.8.4-2+deb12u2",
+    "Architecture": "all",
+    "Size": 291884,
+    "SHA256": "987a848aeb1c358e4186368871b0526f10bb14c6b53214ab3bf8b69abb830191",
+    "URL": "https://deb.debian.org/debian-security/pool/updates/main/libx/libx11/libx11-data_1.8.4-2+deb12u2_all.deb"
+  },
+  {
+    "Package": "libx11-xcb1",
+    "Version": "2:1.8.4-2+deb12u2",
+    "Architecture": "i386",
+    "Size": 192380,
+    "SHA256": "4d96d62f7204767e68d936648c70e717f6d5915b03f74ee159140111dbd0062c",
+    "URL": "https://deb.debian.org/debian-security/pool/updates/main/libx/libx11/libx11-xcb1_1.8.4-2+deb12u2_i386.deb"
+  },
+  {
+    "Package": "libxau6",
+    "Version": "1:1.0.9-1",
+    "Architecture": "i386",
+    "Size": 20004,
+    "SHA256": "3003e98e7ecef061ec2f1df1fc106f55b9c051469bc2ab4be743b85851ea7d25",
+    "URL": "https://deb.debian.org/debian/pool/main/libx/libxau/libxau6_1.0.9-1_i386.deb"
+  },
+  {
+    "Package": "libxaw7",
+    "Version": "2:1.0.14-1",
+    "Architecture": "i386",
+    "Size": 209132,
+    "SHA256": "ee0dcb8938bc7f2234d4547386b0d1fa720cf2f920fdc64e72b8c759a18660eb",
+    "URL": "https://deb.debian.org/debian/pool/main/libx/libxaw/libxaw7_1.0.14-1_i386.deb"
+  },
+  {
+    "Package": "libxcb-dri2-0",
+    "Version": "1.15-1",
+    "Architecture": "i386",
+    "Size": 107148,
+    "SHA256": "035ee3f61661486fa13927a19120de9ddfb08694781db055b113384c8da05e9d",
+    "URL": "https://deb.debian.org/debian/pool/main/libx/libxcb/libxcb-dri2-0_1.15-1_i386.deb"
+  },
+  {
+    "Package": "libxcb-dri3-0",
+    "Version": "1.15-1",
+    "Architecture": "i386",
+    "Size": 107016,
+    "SHA256": "2142f830d1d7ab016f79e026a13100f6622e113405402a2e02d9dea0ba381e41",
+    "URL": "https://deb.debian.org/debian/pool/main/libx/libxcb/libxcb-dri3-0_1.15-1_i386.deb"
+  },
+  {
+    "Package": "libxcb-glx0",
+    "Version": "1.15-1",
+    "Architecture": "i386",
+    "Size": 123764,
+    "SHA256": "46baab50fae8c6c2c5ce4413c5d81f8710d75cc92e84c43903f83a8039928e51",
+    "URL": "https://deb.debian.org/debian/pool/main/libx/libxcb/libxcb-glx0_1.15-1_i386.deb"
+  },
+  {
+    "Package": "libxcb-present0",
+    "Version": "1.15-1",
+    "Architecture": "i386",
+    "Size": 105540,
+    "SHA256": "6160f8121510d59d5b1c1fc7d94695954272205b577dbcf82037c936b40f1974",
+    "URL": "https://deb.debian.org/debian/pool/main/libx/libxcb/libxcb-present0_1.15-1_i386.deb"
+  },
+  {
+    "Package": "libxcb-randr0",
+    "Version": "1.15-1",
+    "Architecture": "i386",
+    "Size": 118224,
+    "SHA256": "d8b9bfb75a1ce0dfa822c06ba62c9db9b995557d8a0f070542690362869ca94a",
+    "URL": "https://deb.debian.org/debian/pool/main/libx/libxcb/libxcb-randr0_1.15-1_i386.deb"
+  },
+  {
+    "Package": "libxcb-render0",
+    "Version": "1.15-1",
+    "Architecture": "i386",
+    "Size": 115916,
+    "SHA256": "11addf305dc9ac23c78694517b272f6b4dee6d2e9d89497f1da6221fd93e92c6",
+    "URL": "https://deb.debian.org/debian/pool/main/libx/libxcb/libxcb-render0_1.15-1_i386.deb"
+  },
+  {
+    "Package": "libxcb-shm0",
+    "Version": "1.15-1",
+    "Architecture": "i386",
+    "Size": 105592,
+    "SHA256": "c9071375b6e4b672cef68cef9dc6b4fe35fcca1424d1a544a027589aa9dc37b4",
+    "URL": "https://deb.debian.org/debian/pool/main/libx/libxcb/libxcb-shm0_1.15-1_i386.deb"
+  },
+  {
+    "Package": "libxcb-sync1",
+    "Version": "1.15-1",
+    "Architecture": "i386",
+    "Size": 109052,
+    "SHA256": "100459b1552d17ed5a32e02d1ef8f6c16814c64a656980155744382fe5b454e9",
+    "URL": "https://deb.debian.org/debian/pool/main/libx/libxcb/libxcb-sync1_1.15-1_i386.deb"
+  },
+  {
+    "Package": "libxcb-xfixes0",
+    "Version": "1.15-1",
+    "Architecture": "i386",
+    "Size": 109832,
+    "SHA256": "a2cd10b18bce111a6ebd7a4a1737e35e50cf2c7dd76cd0fed9be5b0f2248063e",
+    "URL": "https://deb.debian.org/debian/pool/main/libx/libxcb/libxcb-xfixes0_1.15-1_i386.deb"
+  },
+  {
+    "Package": "libxcb1",
+    "Version": "1.15-1",
+    "Architecture": "i386",
+    "Size": 148040,
+    "SHA256": "58eac13b8d4614a9804b8fbfd8090a4da725ee70ebda435cb807144348d8a216",
+    "URL": "https://deb.debian.org/debian/pool/main/libx/libxcb/libxcb1_1.15-1_i386.deb"
+  },
+  {
+    "Package": "libxcomposite1",
+    "Version": "1:0.4.5-1",
+    "Architecture": "i386",
+    "Size": 16884,
+    "SHA256": "0ee1b09337cd00581f2923170be8d0334f60614edfd2b0754b9aef7e0d087178",
+    "URL": "https://deb.debian.org/debian/pool/main/libx/libxcomposite/libxcomposite1_0.4.5-1_i386.deb"
+  },
+  {
+    "Package": "libxcursor1",
+    "Version": "1:1.2.1-1",
+    "Architecture": "i386",
+    "Size": 42360,
+    "SHA256": "6a9b8a2db0884bc2e8335a845433ee7bebace56621d3c65f7134578c455d587c",
+    "URL": "https://deb.debian.org/debian/pool/main/libx/libxcursor/libxcursor1_1.2.1-1_i386.deb"
+  },
+  {
+    "Package": "libxdamage1",
+    "Version": "1:1.1.6-1",
+    "Architecture": "i386",
+    "Size": 15336,
+    "SHA256": "a070323379f77a7712a4070cc0bba7756ca8012d11519b463a9f5c7a8e182c35",
+    "URL": "https://deb.debian.org/debian/pool/main/libx/libxdamage/libxdamage1_1.1.6-1_i386.deb"
+  },
+  {
+    "Package": "libxdmcp6",
+    "Version": "1:1.1.2-3",
+    "Architecture": "i386",
+    "Size": 26684,
+    "SHA256": "186935868181faae5f7956ab250a7a135b28d139d163a575050ad31bbfd56e33",
+    "URL": "https://deb.debian.org/debian/pool/main/libx/libxdmcp/libxdmcp6_1.1.2-3_i386.deb"
+  },
+  {
+    "Package": "libxext6",
+    "Version": "2:1.3.4-1+b1",
+    "Architecture": "i386",
+    "Size": 55260,
+    "SHA256": "ebb222c1d9c1fbb98d1663e8f18f7b9fd4747133494cec8c566a86037c5f26cf",
+    "URL": "https://deb.debian.org/debian/pool/main/libx/libxext/libxext6_1.3.4-1+b1_i386.deb"
+  },
+  {
+    "Package": "libxfixes3",
+    "Version": "1:6.0.0-2",
+    "Architecture": "i386",
+    "Size": 23044,
+    "SHA256": "35539777d881fbff6f93a71571fb065932efa1bf2392cc3a19b33df996352249",
+    "URL": "https://deb.debian.org/debian/pool/main/libx/libxfixes/libxfixes3_6.0.0-2_i386.deb"
+  },
+  {
+    "Package": "libxfont2",
+    "Version": "1:2.0.6-1+deb12u1",
+    "Architecture": "i386",
+    "Size": 135348,
+    "SHA256": "af742c7f611f7c776eee1e9190b5353cd8e049aa57ca3be1808fb72738109a39",
+    "URL": "https://deb.debian.org/debian-security/pool/updates/main/libx/libxfont/libxfont2_2.0.6-1+deb12u1_i386.deb"
+  },
+  {
+    "Package": "libxi6",
+    "Version": "2:1.8-1+b1",
+    "Architecture": "i386",
+    "Size": 86184,
+    "SHA256": "bd083eb583445cc13138520ce8b0753bed467bf9582eb75a286615a2833c4aa9",
+    "URL": "https://deb.debian.org/debian/pool/main/libx/libxi/libxi6_1.8-1+b1_i386.deb"
+  },
+  {
+    "Package": "libxinerama1",
+    "Version": "2:1.1.4-3",
+    "Architecture": "i386",
+    "Size": 18056,
+    "SHA256": "8640bf38f7c6f948eb88a94ac6192c6b726506fa6e2316b0b061fde3e00d0154",
+    "URL": "https://deb.debian.org/debian/pool/main/libx/libxinerama/libxinerama1_1.1.4-3_i386.deb"
+  },
+  {
+    "Package": "libxkbfile1",
+    "Version": "1:1.1.0-1",
+    "Architecture": "i386",
+    "Size": 78924,
+    "SHA256": "572c2470218506bacc587fd905b77214add5766b641185748c95c1ad87f534e9",
+    "URL": "https://deb.debian.org/debian/pool/main/libx/libxkbfile/libxkbfile1_1.1.0-1_i386.deb"
+  },
+  {
+    "Package": "libxml2",
+    "Version": "2.9.14+dfsg-1.3~deb12u6",
+    "Architecture": "i386",
+    "Size": 722380,
+    "SHA256": "56e525a42ebec9e88ebcbf352c72d98dc0536557dc3459fce97f3e28d8ec89df",
+    "URL": "https://deb.debian.org/debian/pool/main/libx/libxml2/libxml2_2.9.14+dfsg-1.3~deb12u6_i386.deb"
+  },
+  {
+    "Package": "libxmu6",
+    "Version": "2:1.1.3-3",
+    "Architecture": "i386",
+    "Size": 62472,
+    "SHA256": "07a5ed194525ebd2c1695fba285ce06bd3a6955f779229c3e71b3f9f7b5146dc",
+    "URL": "https://deb.debian.org/debian/pool/main/libx/libxmu/libxmu6_1.1.3-3_i386.deb"
+  },
+  {
+    "Package": "libxmuu1",
+    "Version": "2:1.1.3-3",
+    "Architecture": "i386",
+    "Size": 24116,
+    "SHA256": "85ca3406d9b2a79255de367765f7fa1d38c80363ec277443c3a506d5086192f3",
+    "URL": "https://deb.debian.org/debian/pool/main/libx/libxmu/libxmuu1_1.1.3-3_i386.deb"
+  },
+  {
+    "Package": "libxpm4",
+    "Version": "1:3.5.12-1.1+deb12u1",
+    "Architecture": "i386",
+    "Size": 50352,
+    "SHA256": "62b0c9721c00484db846829c83bce3fb6589df2915ef2cce6b8db4bce1b32528",
+    "URL": "https://deb.debian.org/debian-security/pool/updates/main/libx/libxpm/libxpm4_3.5.12-1.1+deb12u1_i386.deb"
+  },
+  {
+    "Package": "libxrandr2",
+    "Version": "2:1.5.2-2+b1",
+    "Architecture": "i386",
+    "Size": 40820,
+    "SHA256": "1f619d4db7107c0c6344183e5e0254c6ee8d4da74d7ee46f52cdef327354fd4b",
+    "URL": "https://deb.debian.org/debian/pool/main/libx/libxrandr/libxrandr2_1.5.2-2+b1_i386.deb"
+  },
+  {
+    "Package": "libxrender1",
+    "Version": "1:0.9.10-1.1",
+    "Architecture": "i386",
+    "Size": 34116,
+    "SHA256": "5368cbe5f3a78f6518e156536676c3acd7d596d45612c23c1c4bd04f1886e6c7",
+    "URL": "https://deb.debian.org/debian/pool/main/libx/libxrender/libxrender1_0.9.10-1.1_i386.deb"
+  },
+  {
+    "Package": "libxshmfence1",
+    "Version": "1.3-1",
+    "Architecture": "i386",
+    "Size": 8976,
+    "SHA256": "828d6a5e40fd9d084770b25ddf37d3e688e0aa7c4e4079913f225d7bb25a33e2",
+    "URL": "https://deb.debian.org/debian/pool/main/libx/libxshmfence/libxshmfence1_1.3-1_i386.deb"
+  },
+  {
+    "Package": "libxt6",
+    "Version": "1:1.2.1-1.1",
+    "Architecture": "i386",
+    "Size": 192468,
+    "SHA256": "deb11356dd96774ed75b31cd42d30410991d60048c2cfaf0b087db16556b8863",
+    "URL": "https://deb.debian.org/debian/pool/main/libx/libxt/libxt6_1.2.1-1.1_i386.deb"
+  },
+  {
+    "Package": "libxtst6",
+    "Version": "2:1.2.3-1.1",
+    "Architecture": "i386",
+    "Size": 28560,
+    "SHA256": "d70b41ff8ccac0ab02eb53817189af9ac0397c9bbcc2e4afd04896000e771f5b",
+    "URL": "https://deb.debian.org/debian/pool/main/libx/libxtst/libxtst6_1.2.3-1.1_i386.deb"
+  },
+  {
+    "Package": "libxxf86vm1",
+    "Version": "1:1.1.4-1+b2",
+    "Architecture": "i386",
+    "Size": 21684,
+    "SHA256": "42f33f431d669d23cdb5912e804f6a694200b4ea51fca6ca283c6a5804a0f9dc",
+    "URL": "https://deb.debian.org/debian/pool/main/libx/libxxf86vm/libxxf86vm1_1.1.4-1+b2_i386.deb"
+  },
+  {
+    "Package": "libz3-4",
+    "Version": "4.8.12-3.1",
+    "Architecture": "i386",
+    "Size": 7853080,
+    "SHA256": "e8836fe68ad6165e22b215a18a07305a92ef30b86f4cc544052543033d0e3b0a",
+    "URL": "https://deb.debian.org/debian/pool/main/z/z3/libz3-4_4.8.12-3.1_i386.deb"
+  },
+  {
+    "Package": "libzstd1",
+    "Version": "1.5.4+dfsg2-5+deb12u1",
+    "Architecture": "i386",
+    "Size": 274476,
+    "SHA256": "0192d5f2f894393e115ad351786f54f4e8173d3e06d3f74dada6bceeba6af85f",
+    "URL": "https://deb.debian.org/debian-security/pool/updates/main/libz/libzstd/libzstd1_1.5.4+dfsg2-5+deb12u1_i386.deb"
+  },
+  {
+    "Package": "lsb-base",
+    "Version": "11.6",
+    "Architecture": "all",
+    "Size": 4584,
+    "SHA256": "f8bedd167280e76636df3a1bc023cd2906d458916c1af4c1d7912c5b971fc642",
+    "URL": "https://deb.debian.org/debian/pool/main/l/lsb/lsb-base_11.6_all.deb"
+  },
+  {
+    "Package": "openjdk-17-jre",
+    "Version": "17.0.21.1+2-1~deb12u1",
+    "Architecture": "i386",
+    "Size": 212196,
+    "SHA256": "a3045a7e61b85d70a2b144c1a4eeab7117ea16e4e738714e7717995fa08a8e65",
+    "URL": "https://deb.debian.org/debian-security/pool/updates/main/o/openjdk-17/openjdk-17-jre_17.0.21.1+2-1~deb12u1_i386.deb"
+  },
+  {
+    "Package": "openjdk-17-jre-headless",
+    "Version": "17.0.21.1+2-1~deb12u1",
+    "Architecture": "i386",
+    "Size": 42920852,
+    "SHA256": "61facbcdf0e5dbd0986827da8b234d8832e159eba56072a286d32821e80412d8",
+    "URL": "https://deb.debian.org/debian-security/pool/updates/main/o/openjdk-17/openjdk-17-jre-headless_17.0.21.1+2-1~deb12u1_i386.deb"
+  },
+  {
+    "Package": "openssl",
+    "Version": "3.0.22-1~deb12u2",
+    "Architecture": "i386",
+    "Size": 1447320,
+    "SHA256": "79141baaf983d6e34fbb00ea2b21423e96d77fffe7c40c573698db49a2d6108c",
+    "URL": "https://deb.debian.org/debian-security/pool/updates/main/o/openssl/openssl_3.0.22-1~deb12u2_i386.deb"
+  },
+  {
+    "Package": "shared-mime-info",
+    "Version": "2.2-1",
+    "Architecture": "i386",
+    "Size": 729892,
+    "SHA256": "9ee5aee837510dee2dca4dd8ad5330e296a4a38af527a3d4fc8c75ef0a75895a",
+    "URL": "https://deb.debian.org/debian/pool/main/s/shared-mime-info/shared-mime-info_2.2-1_i386.deb"
+  },
+  {
+    "Package": "sysvinit-utils",
+    "Version": "3.06-4",
+    "Architecture": "i386",
+    "Size": 31640,
+    "SHA256": "ee0c29862d479abd54577b78a7514f0f9a080f372a692c8b2aaedab599895235",
+    "URL": "https://deb.debian.org/debian/pool/main/s/sysvinit/sysvinit-utils_3.06-4_i386.deb"
+  },
+  {
+    "Package": "util-linux",
+    "Version": "2.38.1-5+deb12u4",
+    "Architecture": "i386",
+    "Size": 1208220,
+    "SHA256": "286c59d3d86b5902ef650bcc95b0592a30b53787072f9af214dab8fe2b1e7c23",
+    "URL": "https://deb.debian.org/debian-security/pool/updates/main/u/util-linux/util-linux_2.38.1-5+deb12u4_i386.deb"
+  },
+  {
+    "Package": "util-linux-extra",
+    "Version": "2.38.1-5+deb12u4",
+    "Architecture": "i386",
+    "Size": 117436,
+    "SHA256": "2c3f3c9a08845ad40110a82ec5655b83512176cfca62e2e0ca5b58c1d917e47f",
+    "URL": "https://deb.debian.org/debian-security/pool/updates/main/u/util-linux/util-linux-extra_2.38.1-5+deb12u4_i386.deb"
+  },
+  {
+    "Package": "x11-common",
+    "Version": "1:7.7+23",
+    "Architecture": "all",
+    "Size": 252272,
+    "SHA256": "fc97c2f4495eb33a77501c7960928c0d2001e5c4b2aa438f1713e2082c23bacd",
+    "URL": "https://deb.debian.org/debian/pool/main/x/xorg/x11-common_7.7+23_all.deb"
+  },
+  {
+    "Package": "x11-xkb-utils",
+    "Version": "7.7+7",
+    "Architecture": "i386",
+    "Size": 170972,
+    "SHA256": "96e38c6e0cc9a29b0c67567310c424fad670017ae3aac5a6cb8589ba49036b92",
+    "URL": "https://deb.debian.org/debian/pool/main/x/x11-xkb-utils/x11-xkb-utils_7.7+7_i386.deb"
+  },
+  {
+    "Package": "xauth",
+    "Version": "1:1.1.2-1",
+    "Architecture": "i386",
+    "Size": 36652,
+    "SHA256": "a53f94d3d79b098137fcaffb52c16c522a9dfdb8756cb33ffb4bebfbbb46facc",
+    "URL": "https://deb.debian.org/debian/pool/main/x/xauth/xauth_1.1.2-1_i386.deb"
+  },
+  {
+    "Package": "xfonts-base",
+    "Version": "1:1.0.5+nmu1",
+    "Architecture": "all",
+    "Size": 5895292,
+    "SHA256": "24446137c63de94283dc808eef438918e243f518629844289a5af50a8e0aec23",
+    "URL": "https://deb.debian.org/debian/pool/main/x/xfonts-base/xfonts-base_1.0.5+nmu1_all.deb"
+  },
+  {
+    "Package": "xfonts-encodings",
+    "Version": "1:1.0.4-2.2",
+    "Architecture": "all",
+    "Size": 577104,
+    "SHA256": "56143f317d241b6dee0275aa1066df936a776810d3bb83fe58563965d9bbe3d3",
+    "URL": "https://deb.debian.org/debian/pool/main/x/xfonts-encodings/xfonts-encodings_1.0.4-2.2_all.deb"
+  },
+  {
+    "Package": "xfonts-utils",
+    "Version": "1:7.7+6",
+    "Architecture": "i386",
+    "Size": 95164,
+    "SHA256": "1b51beb5bcfb720d43090c35a4c6ab5aa1f02169df2744d11a923b109d45fa76",
+    "URL": "https://deb.debian.org/debian/pool/main/x/xfonts-utils/xfonts-utils_7.7+6_i386.deb"
+  },
+  {
+    "Package": "xkb-data",
+    "Version": "2.35.1-1",
+    "Architecture": "all",
+    "Size": 763516,
+    "SHA256": "28a79c61b785f403da93af58c39aed13c022032935e3e54362c6707169cfe982",
+    "URL": "https://deb.debian.org/debian/pool/main/x/xkeyboard-config/xkb-data_2.35.1-1_all.deb"
+  },
+  {
+    "Package": "xserver-common",
+    "Version": "2:21.1.7-3+deb12u13",
+    "Architecture": "all",
+    "Size": 2383996,
+    "SHA256": "90849288bd60f8dc013b16030323f509eab658f1861d9f61da8b9760dd790c8b",
+    "URL": "https://deb.debian.org/debian-security/pool/updates/main/x/xorg-server/xserver-common_21.1.7-3+deb12u13_all.deb"
+  },
+  {
+    "Package": "xvfb",
+    "Version": "2:21.1.7-3+deb12u13",
+    "Architecture": "i386",
+    "Size": 3206456,
+    "SHA256": "85af0ffe38609f7b51bd9d2f9366d1584b80f5b4fe44a82dc334993458b97ea6",
+    "URL": "https://deb.debian.org/debian-security/pool/updates/main/x/xorg-server/xvfb_21.1.7-3+deb12u13_i386.deb"
+  },
+  {
+    "Package": "zlib1g",
+    "Version": "1:1.2.13.dfsg-1+deb12u1",
+    "Architecture": "i386",
+    "Size": 82848,
+    "SHA256": "42b1ef8aedfab9540b6fa61c0e5a0dcc9534808ff250cea2179eaa10317af02c",
+    "URL": "https://deb.debian.org/debian-security/pool/updates/main/z/zlib/zlib1g_1.2.13.dfsg-1+deb12u1_i386.deb"
+  }
+]
