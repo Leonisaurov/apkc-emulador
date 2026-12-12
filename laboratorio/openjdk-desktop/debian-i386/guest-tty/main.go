@@ -1,0 +1,242 @@
+// The trusted, guest-only Linux PTY broker. It takes no command, paths or
+// environment from the browser. The JVM receives only the slave PTY.
+package main
+
+import (
+	"bufio"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"strconv"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+	"unsafe"
+)
+
+const (
+	maxRead       = 256
+	maxInput      = 192
+	maxOutput     = 256 * 1024
+	maxInputTotal = 64 * 1024
+)
+
+type size struct{ rows, cols, x, y uint16 }
+
+func ioctl(file *os.File, request uintptr, ptr unsafe.Pointer) error {
+	_, _, err := syscall.Syscall(syscall.SYS_IOCTL, file.Fd(), request, uintptr(ptr))
+	if err != 0 {
+		return err
+	}
+	return nil
+}
+
+func openPTY() (master, slave *os.File, err error) {
+	master, err = os.OpenFile("/dev/ptmx", os.O_RDWR|syscall.O_NOCTTY, 0)
+	if err != nil {
+		return
+	}
+	defer func() {
+		if err != nil {
+			master.Close()
+		}
+	}()
+	var unlock int32
+	if err = ioctl(master, syscall.TIOCSPTLCK, unsafe.Pointer(&unlock)); err != nil {
+		return
+	}
+	var n uint32
+	if err = ioctl(master, syscall.TIOCGPTN, unsafe.Pointer(&n)); err != nil {
+		return
+	}
+	slave, err = os.OpenFile("/dev/pts/"+strconv.FormatUint(uint64(n), 10), os.O_RDWR|syscall.O_NOCTTY, 0)
+	return
+}
+
+type framed struct {
+	mu    sync.Mutex
+	dest  io.Writer
+	ended bool
+}
+
+func (f *framed) line(format string, args ...any) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if !f.ended {
+		fmt.Fprintf(f.dest, format+"\n", args...)
+	}
+}
+func (f *framed) end(format string, args ...any) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if !f.ended {
+		fmt.Fprintf(f.dest, format+"\n", args...)
+		f.ended = true
+	}
+}
+func boundedSize(row, col string) (size, bool) {
+	r, e1 := strconv.Atoi(row)
+	c, e2 := strconv.Atoi(col)
+	return size{uint16(r), uint16(c), 0, 0}, e1 == nil && e2 == nil && r >= 8 && r <= 80 && c >= 16 && c <= 240
+}
+
+func processInput(control io.Reader, master *os.File) string {
+	input := bufio.NewScanner(control)
+	input.Buffer(make([]byte, 320), 320)
+	total, resizeCount := 0, 0
+	for input.Scan() {
+		parts := strings.Split(input.Text(), " ")
+		switch {
+		case len(parts) == 1 && parts[0] == "C":
+			return "closed"
+		case len(parts) == 2 && parts[0] == "I":
+			data, err := base64.StdEncoding.Strict().DecodeString(parts[1])
+			total += len(data)
+			if err != nil || len(data) == 0 || len(data) > maxInput || total > maxInputTotal {
+				return "input-limit"
+			}
+			if n, err := master.Write(data); err != nil || n != len(data) {
+				return "pty-input"
+			}
+		case len(parts) == 3 && parts[0] == "R":
+			resizeCount++
+			if resizeCount > 1024 {
+				return "resize-limit"
+			}
+			value, ok := boundedSize(parts[1], parts[2])
+			if !ok {
+				return "bad-resize"
+			}
+			if err := ioctl(master, syscall.TIOCSWINSZ, unsafe.Pointer(&value)); err != nil {
+				return "pty-resize"
+			}
+		default:
+			return "bad-command"
+		}
+	}
+	if input.Err() != nil {
+		return "input-limit"
+	}
+	return "closed"
+}
+
+func relayOutput(master *os.File, framed *framed) string {
+	chunk := make([]byte, maxRead)
+	total := 0
+	for {
+		n, err := master.Read(chunk)
+		if n > 0 {
+			total += n
+			if total > maxOutput {
+				return "output-limit"
+			}
+			framed.line("APKC_TTY_DATA %s", base64.StdEncoding.EncodeToString(chunk[:n]))
+		}
+		if err != nil {
+			if errors.Is(err, io.EOF) || errors.Is(err, syscall.EIO) || errors.Is(err, os.ErrClosed) {
+				return ""
+			}
+			return "pty-output"
+		}
+	}
+}
+
+func run(control io.Reader, dest io.Writer, cmd *exec.Cmd, deadline time.Duration) {
+	wire := &framed{dest: dest}
+	master, slave, err := openPTY()
+	if err != nil {
+		wire.end("APKC_TTY_ERROR open-pty")
+		return
+	}
+	defer master.Close()
+	defer slave.Close()
+	initial := size{24, 80, 0, 0}
+	if err = ioctl(master, syscall.TIOCSWINSZ, unsafe.Pointer(&initial)); err != nil {
+		wire.end("APKC_TTY_ERROR pty-resize")
+		return
+	}
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = slave, slave, slave
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Setctty: true, Ctty: 0}
+	if err = cmd.Start(); err != nil {
+		wire.end("APKC_TTY_ERROR launch")
+		return
+	}
+	_ = slave.Close()
+	wire.line("APKC_TTY_READY 24 80")
+	waiting := make(chan error, 1)
+	go func() { waiting <- cmd.Wait() }()
+	inputs := make(chan string, 1)
+	go func() { inputs <- processInput(control, master) }()
+	outputs := make(chan string, 1)
+	go func() { outputs <- relayOutput(master, wire) }()
+	timer := time.NewTimer(deadline)
+	defer timer.Stop()
+	var reason string
+	var exit error
+	select {
+	case reason = <-inputs:
+	case reason = <-outputs:
+		if reason == "" {
+			// Slave EOF can precede Wait by one scheduling turn.
+			select {
+			case exit = <-waiting:
+			case <-time.After(2 * time.Second):
+				reason = "pty-closed"
+			}
+		}
+	case exit = <-waiting:
+		// Never report exit before draining terminal output.
+		select {
+		case reason = <-outputs:
+		case <-time.After(2 * time.Second):
+			reason = "pty-drain-timeout"
+		}
+	case <-timer.C:
+		reason = "session-timeout"
+	}
+	if reason != "" {
+		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) // only this new guest foreground session
+		_ = master.Close()
+		if reason == "closed" {
+			wire.end("APKC_TTY_EXIT 130")
+		} else {
+			wire.end("APKC_TTY_ERROR %s", reason)
+		}
+		return
+	}
+	code := 0
+	var ee *exec.ExitError
+	if errors.As(exit, &ee) {
+		code = ee.ExitCode()
+		if code < 0 {
+			status, ok := ee.Sys().(syscall.WaitStatus)
+			if ok && status.Signaled() {
+				code = 128 + int(status.Signal())
+			} else {
+				code = 1
+			}
+		}
+	} else if exit != nil {
+		code = 1
+	}
+	wire.end("APKC_TTY_EXIT %d", code)
+}
+
+func javaArgs(jar string) []string {
+	return []string{"-Xint", "-XX:ActiveProcessorCount=1", "-Xmx96m", "-Djava.awt.headless=true",
+		"-Dfile.encoding=UTF-8", "-Dsun.stdout.encoding=UTF-8", "-Dsun.stderr.encoding=UTF-8", "-jar", jar}
+}
+
+func main() {
+	// No arbitrary executable or flags. env is preselected, and the only
+	// executable JAR path was admitted by the existing root bootstrap.
+	cmd := exec.Command("/usr/lib/jvm/java-17-openjdk-i386/bin/java", javaArgs("/mnt/apkc-input/app.jar")...)
+	cmd.Dir = "/tmp/apkc-user"
+	cmd.Env = []string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin", "HOME=/tmp/apkc-user", "TMPDIR=/tmp/apkc-user",
+		"TERM=xterm", "LANG=C.UTF-8", "LC_ALL=C.UTF-8"}
+	run(os.Stdin, os.Stdout, cmd, 10*time.Minute)
+}
