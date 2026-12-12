@@ -47,6 +47,14 @@ def main():
             assets['native-profile.sha256'] = pin
         else:
             (dest / 'native-profile.sha256').unlink(missing_ok=True)
+        terminal = args.artifacts / 'terminal-profile.sha256'
+        if terminal.is_file():
+            if (terminal.stat().st_size != 65 or
+                terminal.read_text(encoding='ascii') != digest(assets['guest-disk']) + '\n'):
+                raise ValueError('perfil de terminal no corresponde al disco')
+            assets['terminal-profile.sha256'] = terminal
+        # While replacing a combined disk, do not advertise a stale terminal profile.
+        (dest / 'terminal-profile.sha256').unlink(missing_ok=True)
         for name, source in assets.items():
             tmp = dest / ('.staging-' + name)
             try:

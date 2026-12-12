@@ -12,7 +12,8 @@ Solo usa JAR de confianza en esta vista experimental.</p>
 <form id="open-jar">
 <label for="executable-mode" id="executable-mode-label" hidden>Formato</label>
 <select id="executable-mode" hidden><option value="jar">Java (.jar)</option>
-<option value="elf">X11 i386 (prueba aprobada)</option></select>
+<option value="elf" hidden disabled>X11 i386 (prueba aprobada)</option>
+<option value="terminal" hidden disabled>Java en consola (.jar)</option></select>
 <label for="jar-file">JAR local</label>
 <input type="file" id="jar-file" accept=".jar,application/java-archive" required>
 <label for="jar-deps" id="jar-deps-label">Bibliotecas JAR (opcional)</label>
@@ -21,10 +22,44 @@ Solo usa JAR de confianza en esta vista experimental.</p>
 </form>
 <p id="status" role="status">Comprobando los recursos locales…</p>
 <noscript>Activa JavaScript para usar este modo local.</noscript>
+<div class="session-actions">
 <button id="stop-jar" type="button" hidden>Cerrar sesión</button>
 <button id="refresh-frame" type="button" hidden>Actualizar pantalla</button>
+</div>
 <div id="screen" hidden><div></div><canvas></canvas></div>
 <canvas id="openjdk" width="640" height="480" tabindex="0" aria-label="Pantalla de OpenJDK" hidden></canvas>
+<form id="guest-keys" class="guest-keys" hidden>
+<label for="guest-text">Escribir en la ventana</label>
+<div class="guest-key-row">
+<input type="text" id="guest-text" inputmode="text" maxlength="12" pattern="[a-zA-Z0-9]{1,12}" autocapitalize="off" autocomplete="off" spellcheck="false" aria-describedby="guest-key-hint" enterkeyhint="send" required>
+<button type="submit">Enviar</button>
+<button type="button" id="guest-enter">Enter</button>
+</div>
+<small id="guest-key-hint">Letras sin acento y números, hasta 12 por envío. Toca primero el campo dentro de la ventana.</small>
+</form>
+<section id="guest-terminal" aria-label="Consola de la aplicación" hidden>
+<div id="terminal-surface"></div>
+<form id="terminal-input" class="guest-keys" hidden>
+<label for="terminal-text">Escribir en la consola</label>
+<div class="guest-key-row">
+<input id="terminal-text" type="text" inputmode="text" maxlength="192" autocomplete="off"
+ autocapitalize="off" spellcheck="false" enterkeyhint="send">
+<button type="submit">Enviar texto</button>
+<button type="button" id="terminal-enter">Enter</button>
+</div>
+<div class="session-actions" aria-label="Teclas y tamaño de consola">
+<button type="button" id="terminal-up">↑</button>
+<button type="button" id="terminal-down">↓</button>
+<button type="button" id="terminal-interrupt">Ctrl+C</button>
+<label for="terminal-size">Tamaño</label>
+<select id="terminal-size">
+<option value="normal">80 × 24</option>
+<option value="compact">48 × 18</option>
+<option value="large">100 × 30</option>
+</select>
+</div>
+</form>
+</section>
 </main>
 <script type="module" src="./local-jar-view.js"></script>
 </html>

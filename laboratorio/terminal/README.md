@@ -1,8 +1,9 @@
 # Terminal Java de APKC: prototipo independiente
 
 Parser ANSI, rejilla, vista, teclado y adaptador de protocolo propios,
-sin xterm.js ni una terminal empaquetada. La demostración usa bytes
-sintéticos, no una JVM ni un dispositivo invitado.
+sin xterm.js ni una terminal empaquetada. En la demostración independiente
+se usan bytes sintéticos; el selector «Java en consola (.jar)» conecta la
+misma vista a una JVM en el invitado preparado con PTY.
 
 - `mountTerminal(target, {cols, rows, onInput, onResize})` monta la vista;
   `output(bytes)` consume trozos UTF‑8 (`Uint8Array`, máximo 64 KiB por
@@ -18,9 +19,24 @@ sintéticos, no una JVM ni un dispositivo invitado.
   enlaces, portapapeles ni scripts. No hay HTML interpretado.
 - No es un emulador VT completo: cada escalar Unicode ocupa una celda
   lógica; el ancho doble, los grafemas compuestos, la región de scroll,
-  el teclado emergente/IME, el ratón y el historial quedan pendientes.
+  la composición IME directa en la rejilla, el ratón y el historial quedan pendientes.
 
-## Cable para la futura sesión invitada
+## Ejecutar desde el selector
+
+Prepara una distribución de APKC y un disco de Java con
+`stage.py --offline --local-jar-loader --local-tty` según
+[las instrucciones del invitado](../openjdk-desktop/debian-i386/guest-tty/README.md).
+`preparar-java-desktop.py` instala los archivos locales y comprueba que
+`terminal-profile.sha256` corresponde al disco; sin ese perfil, el
+selector conserva los modos existentes sin ofrecer consola.
+En «Java en consola (.jar)» el mismo medio óptico de solo lectura monta
+tu JAR de confianza. No se activa la NIC ni se sube el archivo.
+La consola muestra texto, no la pantalla X11. Toca «Enviar texto» y,
+si el programa espera una línea, «Enter»; para una TUI están las flechas
+y tamaños predefinidos. El resultado final queda visible al salir la JVM,
+pero ya no acepta texto. «Cerrar sesión» descarta la vista.
+
+## Cable de la sesión invitada
 
 `createTerminalWire({sendLine, onReady, onData, onExit, onError})`
 recibe bytes uno a uno desde UART0 por `byte()`. Admite
@@ -37,6 +53,15 @@ node laboratorio/terminal/test-terminal.mjs
 CHROME=/ruta/a/chromium node laboratorio/terminal/test-terminal-browser.mjs
 ```
 
-La segunda prueba usa un servidor local de rutas fijas, muestra la
-misma vista que se integrará y verifica colores, teclado, cambio de
-tamaño, pantalla alterna y texto inerte, sin probar Java o el huésped.
+La segunda prueba usa un servidor local de rutas fijas; verifica colores,
+teclado, tamaño, pantalla alterna y texto inerte. La prueba
+`test-chooser.cjs` conserva el selector real y simula el UART. Para verificar
+la ruta completa con los JAR propios de fixtures, inicia `servir.py` y ejecuta:
+
+```sh
+CHROME=/ruta/a/chromium node laboratorio/terminal/probar-consola-real.cjs \
+    http://127.0.0.1:8765 /ruta/line.jar /ruta/tui.jar
+```
+
+No hace una prueba de un shell de anfitrión, pegado, ratón ni sesiones
+remotas. CLI y TUI se ejecutan en dos sesiones v86 consecutivas.

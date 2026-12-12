@@ -144,6 +144,9 @@ def main():
                        check=True)
         subprocess.run([args.mke2fs, "-q", "-t", "ext2", "-F", "-b", "4096", "-I", "256", "-m", "0",
                         "-d", str(root), str(args.output / "desktop.ext2"), "114688"], check=True)
+    if args.local_tty:
+        (args.output / "terminal-profile.sha256").write_text(
+            sha256(args.output / "desktop.ext2") + "\n", encoding="ascii")
     for name in ("boot.gz", "desktop.ext2"):
         path = args.output / name
         print("DEBIAN_I386_STAGED", len(archives), name, path.stat().st_size, sha256(path))

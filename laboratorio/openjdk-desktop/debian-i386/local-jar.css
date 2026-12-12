@@ -8,3 +8,16 @@ button { padding: .35em .75em; }
 #openjdk { max-width: 100%; height: auto; outline: 1px solid CanvasText; }
 #screen { max-height: 9rem; overflow: hidden; }
 #screen .guest-boot-display > div { white-space: pre; font-family: monospace; }
+[hidden] { display: none !important; }
+*, *::before, *::after { box-sizing: border-box; }
+main { margin-block: clamp(.75rem, 3vw, 2rem); }
+h1 { font-size: clamp(1.5rem, 5vw, 2.2rem); }
+select, button, input { min-height: 44px; max-width: 100%; font: inherit; }
+#jar-file, #jar-deps { flex: 1 1 17rem; min-width: 0; }
+.session-actions { display: flex; flex-wrap: wrap; gap: .5rem; margin-block: .5rem; }
+#openjdk { display: block; width: 640px; margin-block: .6rem; touch-action: none; }
+#openjdk:focus-visible { outline-width: 3px; }
+.guest-keys { display: grid; grid-template-columns: minmax(0, 1fr); max-width: 36rem; }
+.guest-key-row { display: flex; gap: .5rem; }
+#guest-text { min-width: 0; width: 100%; }
+#guest-key-hint { max-width: 58ch; }

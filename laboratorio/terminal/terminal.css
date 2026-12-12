@@ -21,3 +21,5 @@
 }
 .apkc-terminal-row { min-height: 1.25em; }
 .apkc-terminal:not(:focus) .apkc-terminal-cursor { opacity: .65; }
+#guest-terminal { width: 100%; min-width: 0; }
+#terminal-input { margin-block-start: .5rem; }

@@ -24,7 +24,7 @@ export function createTerminalWire({sendLine,onReady=()=>{},onData=()=>{},onExit
         return;
       }
     }
-    const error=/^APKC_TTY_ERROR ([A-Z0-9_]{1,48})$/.exec(text);
+    const error=/^APKC_TTY_ERROR ([A-Za-z0-9_-]{1,48})$/.exec(text);
     if(error){fail(error[1]);return;}
     if(state==="ready"){
       const out=/^APKC_TTY_DATA (.+)$/.exec(text);
