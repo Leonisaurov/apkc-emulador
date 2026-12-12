@@ -17,7 +17,8 @@ export class TerminalModel {
     this.decoder=new TextDecoder("utf-8");
     this.resetParser();
   }
-  newRow(){return Array(this.cols).fill(blank);}
+  newRow(cell=blank){return Array(this.cols).fill(cell);}
+  eraseCell(){return this.attr===normal?blank:{ch:" ",...this.attr};}
   newScreen(){return {grid:Array.from({length:this.rows},()=>this.newRow()),x:0,y:0,wrap:false,saved:null,top:0,bottom:this.rows-1,g0:false,g1:false,gl:0};}
   get screen(){return this.alt??this.main;}
   resetParser(){this.state="text";this.sequence="";this.osc=false;this.designation=null;}
@@ -77,12 +78,16 @@ export class TerminalModel {
   }
   shiftLines(top,bottom,count,down){
     const grid=this.screen.grid, n=Math.min(count,bottom-top+1);
+    // xterm advertises BCE: program-driven scrolling erases the vacated
+    // rows with the current rendition, just like an explicit line erase.
+    const cell=this.eraseCell();
+    const replacement=Array.from({length:n},()=>this.newRow(cell));
     if(down){
       grid.splice(bottom-n+1,n);
-      grid.splice(top,0,...Array.from({length:n},()=>this.newRow()));
+      grid.splice(top,0,...replacement);
     }else{
       grid.splice(top,n);
-      grid.splice(bottom-n+1,0,...Array.from({length:n},()=>this.newRow()));
+      grid.splice(bottom-n+1,0,...replacement);
     }
   }
   setMargins(params){
@@ -105,7 +110,7 @@ export class TerminalModel {
   }
   editCharacters(command,count){
     const b=this.screen, row=b.grid[b.y], remaining=this.cols-b.x;
-    const n=Math.min(count,remaining), cell={ch:" ",...this.attr};
+    const n=Math.min(count,remaining), cell=this.eraseCell();
     if(command==="@"){
       row.copyWithin(b.x+n,b.x,this.cols-n);
       row.fill(cell,b.x,b.x+n);
@@ -117,7 +122,7 @@ export class TerminalModel {
   }
   erase(mode,screen){
     const b=this.screen;
-    const cell={ch:" ",...this.attr};
+    const cell=this.eraseCell();
     if(!screen){
       const range=mode===0?[b.x,this.cols]:mode===1?[0,b.x+1]:mode===2?[0,this.cols]:null;
       if(range)b.grid[b.y].fill(cell,...range);

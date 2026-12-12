@@ -17,7 +17,8 @@ misma vista a una JVM en el invitado preparado con PTY.
   teclado en pantalla para las cuatro flechas. Mayúsculas + Escape libera el foco.
 - CSI básico: posición y desplazamiento del cursor, borrado de línea y
   pantalla, inserción/eliminación/borrado de caracteres en una fila,
-  región de desplazamiento vertical con inserción y eliminación de líneas,
+  región de desplazamiento vertical con inserción y eliminación de líneas
+  (las filas recién borradas conservan el color de fondo activo como xterm BCE),
   16 colores, texto brillante/inverso, cursor visible/oculto
   Dibujo DEC ACS para bordes de aplicaciones curses (G0/G1, SI/SO),
   y pantalla alterna. OSC, DCS, APC, PM y SOS se descartan; no activan

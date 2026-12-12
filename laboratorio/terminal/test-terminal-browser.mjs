@@ -82,6 +82,14 @@ try{
     const rows=document.querySelectorAll(".apkc-terminal-row");
     return [0,1,4].map((row,i)=>rows[row]===window.apkcRowsBeforeEdit[i]);
   }),[true,false,true]);
+  await page.evaluate(()=>window.apkcTerminalFixture.output(new TextEncoder().encode(
+    "\x1b[?25l\x1b[44m\x1b[4;1H\n\x1b[0m"
+  )));
+  await visibleRows.nth(1).getByText("GAMMA").waitFor();
+  const painted=await visibleRows.nth(3).locator("span").evaluateAll(
+    nodes=>nodes.map(n=>[n.textContent.length,getComputedStyle(n).backgroundColor]));
+  assert.deepEqual(painted,[[100,"rgb(106, 155, 224)"]],"the replacement row stays blue after SGR reset");
+  assert.equal(await visibleRows.nth(4).locator("span").first().evaluate(n=>getComputedStyle(n).backgroundColor),"rgb(16, 21, 29)");
   await page.evaluate(()=>{
     window.apkcTerminalFixture.resize(20,8);
     window.apkcTerminalFixture.output(new TextEncoder().encode("\x1b[?25l"));
