@@ -48,6 +48,7 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
   screen.append(display);
   target.append(screen);
   let destroyed=false,frame=null;
+  let painted=[];
 
   function style(a,cursor){
     let fg=a.fg<0?DEFAULT_FG:PALETTE[a.fg],bg=a.bg<0?DEFAULT_BG:PALETTE[a.bg];
@@ -59,14 +60,17 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
     frame=null;
     if(destroyed)return;
     const data=model.screen;
-    const frag=doc.createDocumentFragment();
     for(let y=0;y<model.rows;y++){
+      const cells=data.grid[y];
+      const cursor=model.cursorVisible&&y===data.y?data.x:-1;
+      const old=painted[y];
+      if(old?.cursor===cursor&&old.cells.length===cells.length&&
+          cells.every((cell,x)=>cell===old.cells[x]))continue;
       const line=doc.createElement("div");
       line.className="apkc-terminal-row";
       let span=null,previous="",text="";
       for(let x=0;x<model.cols;x++){
-        const c=data.grid[y][x];
-        const look=style(c,model.cursorVisible&&x===data.x&&y===data.y);
+        const look=style(cells[x],x===cursor);
         const id=[look.fg,look.bg,+look.bold,+look.cursor].join("/");
         if(id!==previous){
           if(span)span.textContent=text;
@@ -79,12 +83,14 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
           line.append(span);
           previous=id;
         }
-        text+=c.ch;
+        text+=cells[x].ch;
       }
       if(span)span.textContent=text;
-      frag.append(line);
+      if(old)old.line.replaceWith(line);
+      else display.append(line);
+      painted[y]={line,cells:cells.slice(),cursor};
     }
-    display.replaceChildren(frag);
+    while(painted.length>model.rows)painted.pop().line.remove();
   }
   function schedule(){if(!destroyed&&frame===null)frame=win.requestAnimationFrame(paint);}
   function input(event){
@@ -111,6 +117,7 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
       if(destroyed)return;
       destroyed=true;
       if(frame!==null)win.cancelAnimationFrame(frame);
+      painted=[];
       screen.removeEventListener("keydown",input);
       screen.remove();
     },

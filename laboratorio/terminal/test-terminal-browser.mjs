@@ -68,12 +68,27 @@ try{
   await visibleRows.nth(1).getByText("BETA").waitFor();
   assert.deepEqual((await visibleRows.allTextContents()).slice(0,5).map(r=>r.trim()),
     ["FIXED TOP","BETA","GAMMA","","FIXED BOTTOM"]);
+  await page.evaluate(()=>{
+    const rows=document.querySelectorAll(".apkc-terminal-row");
+    window.apkcRowsBeforeEdit=[rows[0],rows[1],rows[4]];
+  });
   await page.evaluate(()=>window.apkcTerminalFixture.output(new TextEncoder().encode(
     "\x1b[2;1Habcdefgh\x1b[2;3H\x1b[2@\x1b[1P\x1b[2;5H\x1b[2X"
   )));
   await page.waitForFunction(()=>document.querySelectorAll(".apkc-terminal-row")[1]?.textContent.trim()==="ab c  fgh");
   assert.deepEqual((await visibleRows.allTextContents()).slice(0,5).map(r=>r.trim()),
     ["FIXED TOP","ab c  fgh","GAMMA","","FIXED BOTTOM"]);
+  assert.deepEqual(await page.evaluate(()=>{
+    const rows=document.querySelectorAll(".apkc-terminal-row");
+    return [0,1,4].map((row,i)=>rows[row]===window.apkcRowsBeforeEdit[i]);
+  }),[true,false,true]);
+  await page.evaluate(()=>{
+    window.apkcTerminalFixture.resize(20,8);
+    window.apkcTerminalFixture.output(new TextEncoder().encode("\x1b[?25l"));
+  });
+  await page.waitForFunction(()=>document.querySelectorAll(".apkc-terminal-row").length===8&&
+    !document.querySelector(".apkc-terminal-cursor"));
+  assert.equal((await visibleRows.nth(0).textContent()).length,20);
   await page.evaluate(()=>window.apkcTerminalFixture.destroy());
   assert.equal(await surface.count(),0);
   assert.deepEqual(errors,[]);
