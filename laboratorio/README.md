@@ -2,6 +2,25 @@
 
 Marco y canvas de Studio, independientes del editor. Negro hasta cargar un APK. No representa un SO Android ni un launcher; no fabrica reloj, aplicaciones ni servicios. La pantalla es el modelo aproximado que `apkc preview` realmente genera. No promete compatibilidad universal.
 
+## Qué puedes probar
+
+Estas rutas son distintas. Para **X11**, empieza por XCalc: no hace falta
+construir APKC Web. Para **tus aplicaciones Java**, abre Java de escritorio
+con un JAR local de confianza. Ninguna de las dos rutas es un servicio
+alojado: primero se preparan los recursos en tu equipo.
+
+| Quiero abrir… | Ruta | Evidencia y límite |
+| --- | --- | --- |
+| **XCalc de Debian** | [Preparar y abrir XCalc](openjdk-desktop/debian-i386/LOCAL-JAR.md#preparar-y-abrir-xcalc-sin-construir-apkc-web) | Aplicación X11 nativa en Chromium. No admite cualquier ejecutable Linux. |
+| **Un JAR de Swing o AWT** | [Java de escritorio y selector de JAR](#java-de-escritorio-linux-y-openjdk-dentro-de-chromium) | OpenJDK 17 real. Probados Rune (pestañas y texto) e ImageJ (crear e invertir una imagen); no son pruebas completas de ambas aplicaciones. |
+| **Un JAR de consola o TUI** | [Terminal del laboratorio](terminal/README.md) | Terminal propia y PTY del invitado. Probados Rhino y 2048 con entrada real. |
+| **JavaFX o SWT** | [Demo JavaFX](openjdk-desktop/debian-i386/javafx-fixture/README.md) · [SWT con GTK3](openjdk-desktop/debian-i386/swt-fixture/gtk3-preflight/runtime/README.md) | Imágenes separadas; las demos verificadas no acreditan JAR arbitrarios de esos frameworks. |
+| **Una APK Android** | [Laboratorio Android](#construcción-y-uso) | Entorno distinto; no necesita el invitado Java de escritorio. |
+
+El modo de escritorio mantiene el invitado sin red y el archivo elegido no
+sale del navegador. Las pruebas táctiles se hicieron en Chromium con
+pantalla móvil emulada; no acreditan iOS ni Android físico.
+
 ## Construcción y uso
 Con Go 1.24, módulos disponibles y la composición Web `bcf6b20`, Studio `7333393`, emulador rama `chatgpt/dalvik-development` materializada, ejecutar:
 
@@ -103,7 +122,8 @@ normal de Swing usa HTML y sigue siendo el predeterminado.
 - [OpenJDK y X.Org del anfitrión](x11-host/README.md): visor opcional en loopback,
   con ventanas y eventos de aplicaciones de escritorio reales.
 - [Linux gráfico dentro de Chromium](linux-guest/README.md): prueba reproducible
-  de X11 en una máquina invitada. Todavía no carga los JAR de OpenJDK en ella.
+  de X11 en una máquina invitada. Para lanzar JAR con OpenJDK, usa el modo
+  de escritorio que se explica a continuación.
 
 ## Java de escritorio (Linux y OpenJDK dentro de Chromium)
 
