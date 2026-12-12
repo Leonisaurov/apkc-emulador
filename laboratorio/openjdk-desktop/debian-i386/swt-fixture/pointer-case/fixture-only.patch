@@ -1,0 +1,16 @@
+--- base/SwtProbe.java
++++ lab/SwtProbe.java
+@@ -19,6 +19,13 @@
+             shell.setLayout(new GridLayout(1, false));
+             final Text input = new Text(shell, SWT.BORDER);
+             input.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false));
++            display.addFilter(SWT.MouseDown, event -> {
++                if (!(event.widget instanceof org.eclipse.swt.widgets.Control)) return;
++                final org.eclipse.swt.widgets.Control control = (org.eclipse.swt.widgets.Control) event.widget;
++                final org.eclipse.swt.graphics.Point at = control.toDisplay(event.x, event.y);
++                System.out.println("APKC_SWT_DIAG POINTER_DOWN widget=" + control.getClass().getSimpleName()
++                        + " xy=" + at.x + "," + at.y);
++            });
+             input.addListener(SWT.FocusIn, event -> System.out.println("APKC_SWT_DIAG INPUT_FOCUS_IN"));
+             input.addListener(SWT.FocusOut, event -> System.out.println("APKC_SWT_DIAG INPUT_FOCUS_OUT"));
+             input.addListener(SWT.MouseDown, event -> System.out.println("APKC_SWT_DIAG INPUT_MOUSE_DOWN"));

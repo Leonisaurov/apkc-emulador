@@ -1,14 +1,14 @@
 --- base/guest-init-local-jar.sh
 +++ lab/guest-init-local-jar.sh
-@@ -189,8 +189,37 @@
+@@ -189,8 +189,42 @@
    if [ -n "$module" ]; then
     set -- --module-path /mnt/apkc-input/app.jar --module "$module"
    fi
-+  if [ "${digest%% *}" = "af43168e535b3e00410a998942613dfb77f55fa9ec996a2f50120bc199f1ace6" ]; then
++  if [ "${digest%% *}" = "9625a0c677ee300b07a495021ae6f7c679cceca974f27fe0eb7e79e62c449a28" ]; then
 +   export SWT_GTK3=0 SWT_LIB_VERSIONS=1 GDK_BACKEND=x11 NO_AT_BRIDGE=1
 +   echo APKC_SWT_PINNED_FIXTURE
 +   (
-+    mapped=0; opened=0
++    mapped=0; opened=0; reported=0
 +    for attempt in $($B seq 1 180); do
 +     if [ "$mapped" = 0 ]; then
 +      for process in /proc/[0-9]*; do
@@ -22,6 +22,11 @@
 +     if [ "$opened" = 0 ] && $B grep -q '^APKC_SWT_GTK_OPEN' /tmp/apkc-user/swt.log 2>/dev/null; then
 +      $B grep -m1 '^APKC_SWT_GTK_OPEN' /tmp/apkc-user/swt.log
 +      opened=1
++     fi
++     diagnostics=$($B grep -c '^APKC_SWT_DIAG ' /tmp/apkc-user/swt.log 2>/dev/null || true)
++     if [ -n "$diagnostics" ] && [ "$diagnostics" -gt "$reported" ]; then
++      $B grep '^APKC_SWT_DIAG ' /tmp/apkc-user/swt.log | $B tail -n "$((diagnostics-reported))"
++      reported=$diagnostics
 +     fi
 +     if $B grep -q '^APKC_SWT_GTK_INPUT_OK' /tmp/apkc-user/swt.log 2>/dev/null; then
 +      echo APKC_SWT_GTK_INPUT_OK; break

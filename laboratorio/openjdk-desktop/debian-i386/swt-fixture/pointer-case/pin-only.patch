@@ -1,0 +1,11 @@
+--- base/guest-init-local-jar.sh
++++ lab/guest-init-local-jar.sh
+@@ -189,7 +189,7 @@
+   if [ -n "$module" ]; then
+    set -- --module-path /mnt/apkc-input/app.jar --module "$module"
+   fi
+-  if [ "${digest%% *}" = "9625a0c677ee300b07a495021ae6f7c679cceca974f27fe0eb7e79e62c449a28" ]; then
++  if [ "${digest%% *}" = "4d90a1947b466c3ca4973b8a1d81ece5ebf3580ed1842aec4170dda4cb82ada8" ]; then
+    export SWT_GTK3=0 SWT_LIB_VERSIONS=1 GDK_BACKEND=x11 NO_AT_BRIDGE=1
+    echo APKC_SWT_PINNED_FIXTURE
+    (
