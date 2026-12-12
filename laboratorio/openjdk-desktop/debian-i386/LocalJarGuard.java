@@ -1,4 +1,6 @@
 import java.io.IOException;
+import java.lang.module.ModuleDescriptor;
+import java.lang.module.ModuleFinder;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.HashSet;
@@ -18,7 +20,10 @@ public final class LocalJarGuard {
     private static final long MAX_BUNDLE_BYTES = 32_000_000;
     private static final int MAX_BUNDLE_ENTRIES = 2_048;
 
-    record CheckedJar(Attributes attributes, long expandedBytes, int entries) {}
+    record CheckedJar(Attributes attributes, long expandedBytes, int entries, String module) {}
+    record Admission(int libraries, String module) {}
+    private static final String QUALIFIED = "[A-Za-z_$][A-Za-z0-9_$]*(\\.[A-Za-z_$][A-Za-z0-9_$]*)*";
+    private static final String MODULE = "[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)*";
 
     private static CheckedJar check(Path file, boolean mainJar) throws IOException {
         if (!Files.isRegularFile(file) || Files.isSymbolicLink(file) || !Files.isReadable(file)
@@ -37,22 +42,41 @@ public final class LocalJarGuard {
                         || (total += entry.getSize()) > 8_388_608) throw new IllegalArgumentException("archive");
             }
             var manifestEntry = jar.getEntry("META-INF/MANIFEST.MF");
-            if ((manifestEntry == null && mainJar) || (manifestEntry != null && manifestEntry.getSize() > 16_384))
+            if (manifestEntry != null && manifestEntry.getSize() > 16_384)
                 throw new IllegalArgumentException("manifest");
             var manifest = jar.getManifest();
             var attrs = manifest == null ? new Attributes() : manifest.getMainAttributes();
             String entry = attrs.getValue("Main-Class");
-            if (attrs.getValue("Launcher-Agent-Class") != null || (!mainJar && attrs.getValue("Class-Path") != null)
-                    || (mainJar && (entry == null
-                    || !entry.matches("[A-Za-z_$][A-Za-z0-9_$]*(\\.[A-Za-z_$][A-Za-z0-9_$]*)*")
-                    || jar.getJarEntry(entry.replace('.', '/') + ".class") == null))) {
+            if (attrs.getValue("Launcher-Agent-Class") != null || (!mainJar && attrs.getValue("Class-Path") != null))
                 throw new IllegalArgumentException("manifest");
+            String module = "";
+            if (mainJar) {
+                if (entry == null) {
+                    // Only named, self-contained explicit modules as a fallback. No
+                    // automatic module, module-main argument from browser, external
+                    // module path, or mixed classpath/module graph is admitted.
+                    var info = jar.getJarEntry("module-info.class");
+                    if (info == null || info.getSize() <= 0 || info.getSize() > 65_536 ||
+                            attrs.getValue("Class-Path") != null) throw new IllegalArgumentException("module");
+                    ModuleDescriptor descriptor;
+                    try (var stream = jar.getInputStream(info)) {
+                        descriptor = ModuleDescriptor.read(stream);
+                    }
+                    module = descriptor.name();
+                    if (descriptor.isAutomatic() || !module.matches(MODULE) || module.length() > 128 ||
+                            ModuleFinder.ofSystem().find(module).isPresent() ||
+                            descriptor.requires().stream().anyMatch(r -> ModuleFinder.ofSystem().find(r.name()).isEmpty()))
+                        throw new IllegalArgumentException("module");
+                    entry = descriptor.mainClass().orElseThrow(() -> new IllegalArgumentException("module"));
+                }
+                if (!entry.matches(QUALIFIED) || jar.getJarEntry(entry.replace('.', '/') + ".class") == null)
+                    throw new IllegalArgumentException("manifest");
             }
-            return new CheckedJar(attrs,total,jar.size());
+            return new CheckedJar(attrs,total,jar.size(),module);
         }
     }
 
-    static int checkBundle(Path media) throws IOException {
+    static Admission checkBundle(Path media) throws IOException {
         CheckedJar app = check(media.resolve(MAIN), true);
         String manifest = app.attributes().getValue("Class-Path");
         Set<String> libraries = new HashSet<>();
@@ -84,7 +108,7 @@ public final class LocalJarGuard {
             if (expanded > MAX_BUNDLE_BYTES || entries > MAX_BUNDLE_ENTRIES)
                 throw new IllegalArgumentException("bundle-size");
         }
-        return libraries.size();
+        return new Admission(libraries.size(),app.module());
     }
 
     public static void main(String[] args) {
@@ -99,8 +123,9 @@ public final class LocalJarGuard {
             }
             System.out.println("APKC_LOCAL_JAR_UID_CAPS_GUARD_OK");
             phase = "bundle";
-            int dependencies = checkBundle(MEDIA);
-            System.out.println("APKC_LOCAL_JAR_LOCAL_LIBRARIES " + dependencies);
+            Admission admission = checkBundle(MEDIA);
+            System.out.println("APKC_LOCAL_JAR_LOCAL_LIBRARIES " + admission.libraries());
+            if (!admission.module().isEmpty()) System.out.println("APKC_LOCAL_JAR_MODULE " + admission.module());
             System.out.println("APKC_LOCAL_JAR_VALIDATED");
         } catch (Exception e) {
             System.out.println("APKC_LOCAL_JAR_REJECTED " + phase);

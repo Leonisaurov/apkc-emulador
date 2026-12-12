@@ -48,6 +48,8 @@ fi
 echo APKC_LOCAL_JAR_CD_READ_ONLY
 source=/mnt/apkc-input/app.jar
 native=0
+module=
+reject_jar() { echo APKC_LOCAL_JAR_REJECTED bundle; exec $B sleep 3600; }
 $B chown 1000:1000 /tmp/apkc-user
 $B chmod 700 /tmp/apkc-user
 as_user() {
@@ -78,8 +80,17 @@ if [ -f /mnt/apkc-input/app.elf ]; then
 else
  digest=$($B sha256sum "$source") || { echo APKC_LOCAL_JAR_REJECTED; exec $B sleep 3600; }
  echo "APKC_LOCAL_JAR_SHA256 ${digest%% *}"
- if ! as_user "$JAVA" -Xint -XX:ActiveProcessorCount=1 -Xmx64m -cp /opt/swing-frame.jar LocalJarGuard; then
+ guard=/tmp/apkc-jar-admission
+ if ! as_user "$JAVA" -Xint -XX:ActiveProcessorCount=1 -Xmx64m -cp /opt/swing-frame.jar LocalJarGuard > "$guard"; then
+  $B cat "$guard"
   exec $B sleep 3600
+ fi
+ $B cat "$guard"
+ module=$($B sed -n 's/^APKC_LOCAL_JAR_MODULE //p' "$guard")
+ # Module names are checked again before they become a single JVM argument.
+ if [ -n "$module" ]; then
+  [ "${#module}" -le 128 ] &&
+   printf '%s\n' "$module" | $B grep -Exq '[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*' || reject_jar
  fi
 fi
 
@@ -97,7 +108,11 @@ case " $($B cat /proc/cmdline) " in
   fi
   $B stty -F /dev/ttyS1 raw -echo ispeed 115200 ospeed 115200
   echo APKC_LOCAL_JAR_STARTED_AS_UID_1000
-  as_user /opt/apkc-tty < /dev/ttyS1 || echo APKC_TTY_ERROR bridge
+  if [ -n "$module" ]; then
+   as_user /opt/apkc-tty "$module" < /dev/ttyS1 || echo APKC_TTY_ERROR bridge
+  else
+   as_user /opt/apkc-tty < /dev/ttyS1 || echo APKC_TTY_ERROR bridge
+  fi
   exec $B sleep 3600
   ;;
 esac
@@ -157,8 +172,12 @@ $B chmod 660 /tmp/.X11-unix/X81
     exec /tmp/apkc-exec/client </dev/null > /tmp/apkc-user/application.log 2>&1
   ' || result=$?
  else
+  set -- -jar /mnt/apkc-input/app.jar
+  if [ -n "$module" ]; then
+   set -- --module-path /mnt/apkc-input/app.jar --module "$module"
+  fi
   as_user "$JAVA" -Xint -XX:ActiveProcessorCount=1 -Xmx96m -Djava.awt.headless=false \
-   -jar /mnt/apkc-input/app.jar > /tmp/apkc-user/application.log 2>&1 || result=$?
+   "$@" > /tmp/apkc-user/application.log 2>&1 || result=$?
  fi
  echo "APKC_LOCAL_JAR_EXITED $result"
 ) &

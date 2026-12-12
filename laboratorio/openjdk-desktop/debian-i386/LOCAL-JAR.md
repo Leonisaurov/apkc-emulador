@@ -242,3 +242,34 @@ CHROME=/ruta/chromium node laboratorio/terminal/probar-consola-real.cjs \
 
 Usa los JAR de prueba compilados de las fuentes de este repositorio.
 No se deben publicar las imágenes ni los binarios del invitado.
+
+## JAR modular con clase principal del módulo
+
+El mismo selector admite un JAR con `module-info.class` explícito y
+`ModuleMainClass` (generado por `jar --main-class`), aunque el archivo no
+tenga un manifiesto JAR. Selecciona **Java (.jar)** para Swing o **Java en
+consola (.jar)** para línea de comandos. El huésped valida el descriptor
+y la clase principal, y ejecuta OpenJDK con el JAR como única ruta de
+módulos; no descompila ni empaqueta las clases. Para este caso no se
+seleccionan bibliotecas: el módulo puede requerir solo módulos que ya
+incluye el OpenJDK del huésped. No se admiten módulos automáticos,
+opciones anónimas de Java ni rutas de módulos suministradas por la vista.
+Si el JAR contiene `Main-Class`, conserva el arranque anterior
+mediante `java -jar` y su regla de bibliotecas explícitas.
+
+Usa `compile-bridge.py` para construir el puente del mismo commit. El
+arnés abre dos módulos con clases principales no exportadas y sin
+manifiesto; ambas confirman que se ejecutan en el módulo nombrado del
+Boot Layer, no en el classpath sin nombre:
+
+```sh
+sh "$tool/module-fixtures/build.sh" "$tmp/modules"
+CHROME=/path/to/chromium node "$tool/probar-modulos-chromium.cjs" "$DIST" \
+    "$tmp/modules" "$tmp/painter.jar"
+```
+
+La distribución de esta prueba debe incluir `--local-tty` para el
+fixture de consola. El arnés comprueba entrada/salida de ese módulo,
+un clic del módulo Swing, el rechazo de un descriptor sin clase
+principal y la regresión del JAR tradicional. No prueba grafos con
+varios módulos, nuevas versiones de Java ni servicios nativos.

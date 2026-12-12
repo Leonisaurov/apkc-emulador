@@ -151,3 +151,18 @@ func TestBoundedOutputDoesNotForgeProtocol(t *testing.T) {
 		t.Fatalf("data after terminal close: %q", extra)
 	}
 }
+
+func TestNamedModulePTY(t *testing.T) {
+	java, path := os.Getenv("APKC_TTY_TEST_JAVA"), os.Getenv("APKC_TTY_TEST_MODULE")
+	if java == "" || path == "" {
+		t.Skip("set the authored JPMS fixture paths")
+	}
+	p := startTestPeer(t, exec.Command(java, javaArgs(path, "example.commandline")...), 30*time.Second)
+	if marker := p.next(t); marker != "APKC_TTY_READY 24 80" {
+		t.Fatal(marker)
+	}
+	p.expect(t, "JPMS> ")
+	p.send("qué\n")
+	p.expect(t, "example.commandline  qué")
+	p.exit(t, "APKC_TTY_EXIT 0")
+}

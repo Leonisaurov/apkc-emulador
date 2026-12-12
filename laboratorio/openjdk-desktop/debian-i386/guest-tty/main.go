@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -226,15 +227,25 @@ func run(control io.Reader, dest io.Writer, cmd *exec.Cmd, deadline time.Duratio
 	wire.end("APKC_TTY_EXIT %d", code)
 }
 
-func javaArgs(jar string) []string {
-	return []string{"-Xint", "-XX:ActiveProcessorCount=1", "-Xmx96m", "-Djava.awt.headless=true",
-		"-Dfile.encoding=UTF-8", "-Dsun.stdout.encoding=UTF-8", "-Dsun.stderr.encoding=UTF-8", "-jar", jar}
+func javaArgs(jar string, module ...string) []string {
+	base := []string{"-Xint", "-XX:ActiveProcessorCount=1", "-Xmx96m", "-Djava.awt.headless=true",
+		"-Dfile.encoding=UTF-8", "-Dsun.stdout.encoding=UTF-8", "-Dsun.stderr.encoding=UTF-8"}
+	if len(module) == 1 {
+		return append(base, "--module-path", jar, "--module", module[0])
+	}
+	return append(base, "-jar", jar)
 }
 
 func main() {
 	// No arbitrary executable or flags. env is preselected, and the only
 	// executable JAR path was admitted by the existing root bootstrap.
-	cmd := exec.Command("/usr/lib/jvm/java-17-openjdk-i386/bin/java", javaArgs("/mnt/apkc-input/app.jar")...)
+	module := os.Args[1:]
+	if len(module) > 1 || (len(module) == 1 && (len(module[0]) > 128 ||
+		!regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*$`).MatchString(module[0]))) {
+		fmt.Println("APKC_TTY_ERROR module")
+		return
+	}
+	cmd := exec.Command("/usr/lib/jvm/java-17-openjdk-i386/bin/java", javaArgs("/mnt/apkc-input/app.jar", module...)...)
 	cmd.Dir = "/tmp/apkc-user"
 	cmd.Env = []string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin", "HOME=/tmp/apkc-user", "TMPDIR=/tmp/apkc-user",
 		"TERM=xterm", "LANG=C.UTF-8", "LC_ALL=C.UTF-8"}

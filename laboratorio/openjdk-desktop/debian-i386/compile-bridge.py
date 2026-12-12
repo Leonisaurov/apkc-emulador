@@ -12,7 +12,7 @@ BRIDGE = (
     'OpenJdkSwingDesktop',
     'SwingGuestSerialDisplay', 'SwingGuestSerialDisplay$1',
     'SwingGuestSerialDisplay$Pointer', 'SwingGuestSerialDisplay$PointerDevice',
-    'LocalJarGuard', 'LocalJarGuard$CheckedJar', 'X11VisibleWindow',
+    'LocalJarGuard', 'LocalJarGuard$Admission', 'LocalJarGuard$CheckedJar', 'X11VisibleWindow',
 )
 
 
