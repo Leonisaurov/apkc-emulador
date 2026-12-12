@@ -87,6 +87,10 @@ jobs:
           curl -fsSL --retry 2 --max-time 180 https://github.com/termux/termux-app/releases/download/v0.118.3/termux-app_v0.118.3%2Bgithub-debug_arm64-v8a.apk -o evidence/external/termux.apk
           echo "72fdb596045116bf5ba1b5bdf5b26fddb9acc0bd074ad9f2da9eb0ae85e83a4e  evidence/external/termux.apk" | sha256sum -c -
           (cd web/apkc && APKC_RECYCLERVIEW_APK="$GITHUB_WORKSPACE/evidence/external/termux.apk" go test -count=1 -run "TestD214" -v .) | tee evidence/d214-go.log
+          bash laboratorio/fixtures/rv/build.sh "$PWD/evidence/external/termux.apk" "$PWD/evidence/rv-probe.apk"
+          (cd web/apkc && APKC_RV_PROBE_APK="$GITHUB_WORKSPACE/evidence/rv-probe.apk" go test -count=1 -run TestD215RecyclerViewBrowserModel -v .) | tee evidence/rv-go.log
+          python3 laboratorio/fixtures/prueba-integrada.py dist evidence/rv-probe.apk evidence/rv rv --url http://127.0.0.1:8765/ | tee evidence/rv.log
+          rm evidence/rv-probe.apk
           rm evidence/external/termux.apk
           curl -fsSL --retry 2 --max-time 180 https://f-droid.org/repo/com.martinmimigames.simplefileexplorer_20.apk -o evidence/external/little-file-explorer.apk
           echo "fc6c9134fd714ef059305eef43ca093880bf0937eb8f3ed750c06899a7162fe0  evidence/external/little-file-explorer.apk" | sha256sum -c -

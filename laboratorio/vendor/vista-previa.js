@@ -1738,6 +1738,11 @@ export function rectsEscalados(modelo, ancho, alto, tema, desplazamiento = 0, de
       profundidad,
     };
     if (![escalado.x, escalado.y, escalado.ancho, escalado.alto].every(Number.isFinite)) continue;
+    if(nodo.clip){
+      const q=nodo.clip, cl={x:caja.x+q.x*caja.escala,y:caja.y+(q.y-corre)*escalaYRect,ancho:q.ancho*caja.escala,alto:q.alto*escalaYRect};
+      if(!Object.values(cl).every(Number.isFinite)||cl.ancho<=0||cl.alto<=0||escalado.x>=cl.x+cl.ancho||escalado.y>=cl.y+cl.alto||escalado.x+escalado.ancho<=cl.x||escalado.y+escalado.alto<=cl.y)continue;
+      escalado.clip=cl;
+    }
     rects.push(escalado);
   }
   return rects;
@@ -2495,6 +2500,7 @@ export function pintarModelo(canvas, modelo, medir) {
   const metricasTexto = { nodos: 0, medidos: 0, recortados: 0, partidos: 0,
     elipsizados: 0, minPx: null, maxPx: null };
   for (const r of rects) {
+    if(r.clip){ctx.save();ctx.beginPath();ctx.rect(r.clip.x,r.clip.y,r.clip.ancho,r.clip.alto);ctx.clip();}
     // La raíz puede ser un contenedor, un ImageView o un widget. Se aplica su fondo aquí y se deja
     // que el flujo común pinte también su contenido: saltárselo ocultaba una Bitmap en la raíz.
     if (r.profundidad === 0) {
@@ -2756,6 +2762,7 @@ export function pintarModelo(canvas, modelo, medir) {
     // El framebuffer del cell no pinta divisores entre las filas de esta lista. El color de borde
     // del tema no debe convertirse en una línea inventada bajo cada renglón.
     ctx.restore();
+    if(r.clip)ctx.restore();
   }
   // Los divisores van entre los renglones REAL medidos; no se sintetiza ninguna fila. Van después
   // de la tinta pero en el hueco de separación, así que no tapan las etiquetas.

@@ -10,6 +10,7 @@ export function oyenteEnPunto(modelo, ancho, alto, x, y, desplazamiento = 0, des
   for (const r of (rectsPintados || rectsEscalados(modelo, ancho, alto, null, desplazamiento, desplazamientoX))) {
     if (!r.oyente || !r.idRef) continue;
     if (x < r.x || y < r.y || x > r.x + r.ancho || y > r.y + r.alto) continue;
+    if(r.clip && (x<r.clip.x||y<r.clip.y||x>=r.clip.x+r.clip.ancho||y>=r.clip.y+r.clip.alto))continue;
     const ganaAlMenu = esItemDeMenu(r.id) && elegido && esFilaSintetica(elegido.idRef);
     const filaNoRoba = esFilaSintetica(r.idRef) && elegido && esItemDeMenu(elegido.id);
     // Un selector de unidades visible es una capa sobre la lista de archivos.
@@ -47,6 +48,7 @@ export function editableEnPunto(modelo, ancho, alto, x, y, desplazamiento = 0, d
   for (const r of (rectsPintados || rectsEscalados(modelo, ancho, alto, null, desplazamiento, desplazamientoX))) {
     if (!r.idRef || !esEditableTexto(r.tipo)) continue;
     if (x < r.x || y < r.y || x > r.x + r.ancho || y > r.y + r.alto) continue;
+    if(r.clip && (x<r.clip.x||y<r.clip.y||x>=r.clip.x+r.clip.ancho||y>=r.clip.y+r.clip.alto))continue;
     if (!elegido || r.profundidad >= elegido.profundidad) elegido = r;
   }
   return elegido;

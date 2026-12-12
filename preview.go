@@ -290,6 +290,7 @@ type nodoVista struct {
 	// es propia o cuyo `onDraw` no se pidió.
 	Dibujo *dibujoVista `json:"dibujo,omitempty"`
 	Rect   rectVista    `json:"rect"`
+	Clip   *rectVista   `json:"clip,omitempty"`
 	Hijos  []*nodoVista `json:"hijos,omitempty"`
 
 	orientacion string // "vertical", "horizontal" o "" (se apilan en el origen)
@@ -4069,6 +4070,38 @@ func publicaContenidoProgramatico(modelo *modeloVista, m *maquinaDalvik, v *obje
 	raiz.declAncho = medidaMatch
 	raiz.declAlto = medidaMatch
 	coloca(raiz, 0, 0, dpPantallaAncho, dpPantallaAlto)
+	// Explicit Android layout coordinates belong to the parent, not to the synthetic layout.
+	// Keep approximate layout only for views the application has not laid out.
+	var project func(*nodoVista, int, int, int, int, *rectVista)
+	project = func(n *nodoVista, px, py, dx, dy int, clip *rectVista) {
+		original := n.Rect
+		n.Rect.X += dx
+		n.Rect.Y += dy
+		obj := objetos[n]
+		explicit := obj.campos["vista.geometryD19.laidOut"] == true
+		if explicit {
+			get := func(k string) int { v, _ := aInt32(obj.campos["vista.geometryD19."+k]); return int(v) }
+			l, t, r, b := get("left"), get("top"), get("right"), get("bottom")
+			if r >= l && b >= t {
+				n.Rect = rectVista{X: px + l, Y: py + t, Ancho: r - l, Alto: b - t}
+			}
+		}
+		n.Clip = clip
+		childClip := clip
+		if explicit && len(n.Hijos) > 0 && obj.campos["vista.clipChildren"] != false {
+			c := n.Rect
+			if clip != nil {
+				x, y := max(c.X, clip.X), max(c.Y, clip.Y)
+				r, b := min(c.X+c.Ancho, clip.X+clip.Ancho), min(c.Y+c.Alto, clip.Y+clip.Alto)
+				c = rectVista{X: x, Y: y, Ancho: max(0, r-x), Alto: max(0, b-y)}
+			}
+			childClip = &c
+		}
+		for _, h := range n.Hijos {
+			project(h, n.Rect.X, n.Rect.Y, n.Rect.X-original.X, n.Rect.Y-original.Y, childClip)
+		}
+	}
+	project(raiz, 0, 0, 0, 0, nil)
 	var dibuja func(*nodoVista)
 	dibuja = func(n *nodoVista) {
 		if !n.Visible {

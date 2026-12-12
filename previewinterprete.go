@@ -26406,7 +26406,7 @@ func vectorGroupMatrixD21(px, py, sx, sy, rot, tx, ty float64) canvasMatrixD20 {
 	co, si := math.Cos(rad), math.Sin(rad)
 	return (canvasMatrixD20{a: 1, d: 1, x: tx + px, y: ty + py}).concat(canvasMatrixD20{a: co * sx, b: si * sx, c: -si * sy, d: co * sy}).concat(canvasMatrixD20{a: 1, d: 1, x: -px, y: -py})
 }
-func vectorStrokeD21(paths [][]vectorPointD18, x, y, r float64, cap, join string) bool {
+func vectorStrokeD21(paths [][]vectorPointD18, x, y, r float64, cap, join string, miterLimit float64) bool {
 	for _, p := range paths {
 		if len(p) < 2 {
 			continue
@@ -26477,7 +26477,7 @@ func vectorStrokeD21(paths [][]vectorPointD18, x, y, r float64, cap, join string
 			if join == "miter" {
 				t := ((z.x-q.x)*vy - (z.y-q.y)*vx) / cross
 				tip := vectorPointD18{q.x + t*ux, q.y + t*uy}
-				if math.Hypot(tip.x-v.x, tip.y-v.y) <= 4*r {
+				if math.Hypot(tip.x-v.x, tip.y-v.y) <= miterLimit*r {
 					poly = []vectorPointD18{v, q, tip, z}
 				}
 			}
@@ -26547,6 +26547,208 @@ func vectorTrimD21(paths [][]vectorPointD18, start, end, offset float64) [][]vec
 	}
 	return out
 }
+
+// D215 resolves gradient complex colors from the APK resource table. Values are in
+// viewport coordinates; sampling occurs after the inverse group transform.
+type vectorGradientStopD215 struct {
+	pos   float64
+	color uint32
+}
+type vectorGradientD215 struct {
+	kind, tile        int
+	x0, y0, x1, y1, r float64
+	stops             []vectorGradientStopD215
+}
+
+func (g *vectorGradientD215) sample(x, y float64) uint32 {
+	var t float64
+	switch g.kind {
+	case 1:
+		t = math.Hypot(x-g.x0, y-g.y0) / g.r
+	case 2:
+		t = math.Atan2(y-g.y0, x-g.x0) / (2 * math.Pi)
+		if t < 0 {
+			t++
+		}
+	default:
+		dx, dy := g.x1-g.x0, g.y1-g.y0
+		t = ((x-g.x0)*dx + (y-g.y0)*dy) / (dx*dx + dy*dy)
+	}
+	switch g.tile {
+	case 1:
+		t -= math.Floor(t)
+	case 2:
+		t = math.Mod(t, 2)
+		if t < 0 {
+			t += 2
+		}
+		if t > 1 {
+			t = 2 - t
+		}
+	default:
+		t = math.Max(0, math.Min(1, t))
+	}
+	if t < g.stops[0].pos {
+		return g.stops[0].color
+	}
+	for i := 1; i < len(g.stops); i++ {
+		a, b := g.stops[i-1], g.stops[i]
+		if t < b.pos {
+			f := (t - a.pos) / (b.pos - a.pos)
+			var c uint32
+			for _, shift := range []uint{0, 8, 16, 24} {
+				v := float64(a.color>>shift&255)*(1-f) + float64(b.color>>shift&255)*f
+				c |= uint32(math.Round(v)) << shift
+			}
+			return c
+		}
+	}
+	return g.stops[len(g.stops)-1].color
+}
+func (m *maquinaDalvik) vectorGradientD215(v valor, tema *objetoDalvik) (*vectorGradientD215, bool) {
+	// Resolve references and theme attributes without treating an invalid gradient as a solid color.
+	for i := 0; i < 32 && (v.tipo == tipoReferencia || v.tipo == tipoAtributo); i++ {
+		var ok bool
+		if v.tipo == tipoAtributo {
+			v, ok = colorAttrD16(tema, v.datos)
+		} else if m.tabla != nil {
+			v, ok = m.tabla.valorDeId(v.datos)
+		}
+		if !ok {
+			return nil, false
+		}
+	}
+	if v.tipo != tipoCadena || m.tabla == nil || m.apk == nil || int(v.datos) >= len(m.tabla.global.cadenas) {
+		return nil, false
+	}
+	route := m.tabla.global.cadenas[v.datos]
+	if !strings.HasSuffix(route, ".xml") {
+		return nil, false
+	}
+	data, e := entradaDeZip(m.apk, route)
+	if e != nil {
+		return nil, false
+	}
+	ax, e := leeAXML(data)
+	if e != nil {
+		return nil, false
+	}
+	ctx := &contextoVista{axml: ax, tabla: m.tabla}
+	root, e := ctx.arbol()
+	if e != nil || root.nombre != "gradient" {
+		return nil, false
+	}
+	number := func(el *elementoLeido, k string, def float64) (float64, bool) {
+		a, ok := el.atributo(uriDeRecursos, k)
+		if !ok {
+			return def, true
+		}
+		for i := 0; i < 32 && (a.tipo == tipoReferencia || a.tipo == tipoAtributo); i++ {
+			if a.tipo == tipoReferencia {
+				a, ok = m.tabla.valorDeId(a.datos)
+			} else {
+				a, ok = colorAttrD16(tema, a.datos)
+			}
+			if !ok {
+				return 0, false
+			}
+		}
+		var f float64
+		if a.tipo == tipoFlotante {
+			f = float64(math.Float32frombits(a.datos))
+		} else if a.tipo == 0x10 || a.tipo == 0x11 {
+			f = float64(int32(a.datos))
+		} else {
+			return 0, false
+		}
+		return f, !math.IsNaN(f) && !math.IsInf(f, 0)
+	}
+	colorAt := func(el *elementoLeido, k string) (uint32, bool) {
+		a, ok := el.atributo(uriDeRecursos, k)
+		if !ok {
+			return 0, false
+		}
+		cs, e := m.colorListD16(m.tabla, tema, a, 0)
+		if e != nil || len(cs) == 0 {
+			return 0, false
+		}
+		return uint32(cs.defaultColor()), true
+	}
+	g := &vectorGradientD215{}
+	if a, ok := root.atributo(uriDeRecursos, "type"); ok {
+		g.kind = int(a.datos)
+	}
+	if a, ok := root.atributo(uriDeRecursos, "tileMode"); ok {
+		g.tile = int(a.datos)
+	}
+	if g.kind < 0 || g.kind > 2 || g.tile < 0 || g.tile > 2 {
+		return nil, false
+	}
+	for _, p := range []struct {
+		k   string
+		dst *float64
+	}{{"startX", &g.x0}, {"startY", &g.y0}, {"endX", &g.x1}, {"endY", &g.y1}, {"gradientRadius", &g.r}} {
+		n, ok := number(root, p.k, 0)
+		if !ok {
+			return nil, false
+		}
+		*p.dst = n
+	}
+	if g.kind != 0 {
+		var ok bool
+		g.x0, ok = number(root, "centerX", 0)
+		if !ok {
+			return nil, false
+		}
+		g.y0, ok = number(root, "centerY", 0)
+		if !ok {
+			return nil, false
+		}
+	}
+	if g.kind == 1 && g.r <= 0 || g.kind == 0 && g.x0 == g.x1 && g.y0 == g.y1 {
+		return nil, false
+	}
+	if len(root.hijos) > 64 {
+		return nil, false
+	}
+	for _, el := range root.hijos {
+		if el.nombre != "item" {
+			return nil, false
+		}
+		if _, ok := el.atributo(uriDeRecursos, "offset"); !ok {
+			return nil, false
+		}
+		f, ok := number(el, "offset", 0)
+		if !ok || f < 0 || f > 1 {
+			return nil, false
+		}
+		col, ok := colorAt(el, "color")
+		if !ok || len(g.stops) > 0 && f < g.stops[len(g.stops)-1].pos {
+			return nil, false
+		}
+		g.stops = append(g.stops, vectorGradientStopD215{f, col})
+	}
+	if len(g.stops) == 0 {
+		a, ok := colorAt(root, "startColor")
+		if !ok {
+			return nil, false
+		}
+		b, ok := colorAt(root, "endColor")
+		if !ok {
+			return nil, false
+		}
+		g.stops = append(g.stops, vectorGradientStopD215{0, a})
+		if c, ok := colorAt(root, "centerColor"); ok {
+			g.stops = append(g.stops, vectorGradientStopD215{.5, c})
+		}
+		g.stops = append(g.stops, vectorGradientStopD215{1, b})
+	}
+	if len(g.stops) < 2 {
+		return nil, false
+	}
+	return g, true
+}
+
 func (m *maquinaDalvik) vectorRasterD21(c *contextoVista, root *elementoLeido, w, h int, vw, vh float64, fl func(*elementoLeido, string, float64) float64) (*image.NRGBA, bool) {
 	dst := image.NewNRGBA(image.Rect(0, 0, w, h))
 	theme := m.temaSintetico(m.actividad)
@@ -26620,16 +26822,18 @@ func (m *maquinaDalvik) vectorRasterD21(c *contextoVista, root *elementoLeido, w
 			paths = vectorTrimD21(paths, start, end, offset)
 			type layerSpec struct {
 				argb         uint32
+				gradient     *vectorGradientD215
 				alpha, width float64
 				stroke       bool
 			}
 			var layers []layerSpec
 			if v, ok := ch.atributo(uriDeRecursos, "fillColor"); ok {
 				col, good := argbOf(v)
-				if !good {
+				grad, hasGrad := m.vectorGradientD215(v, theme)
+				if !good && !hasGrad {
 					return false
 				}
-				layers = append(layers, layerSpec{argb: col, alpha: fl(ch, "fillAlpha", 1)})
+				layers = append(layers, layerSpec{argb: col, gradient: grad, alpha: fl(ch, "fillAlpha", 1)})
 			}
 			cap, join := "butt", "miter"
 			if v, ok := ch.atributo(uriDeRecursos, "strokeLineCap"); ok {
@@ -26656,25 +26860,24 @@ func (m *maquinaDalvik) vectorRasterD21(c *contextoVista, root *elementoLeido, w
 			}
 			if v, ok := ch.atributo(uriDeRecursos, "strokeColor"); ok {
 				col, good := argbOf(v)
-				if !good {
+				grad, hasGrad := m.vectorGradientD215(v, theme)
+				if !good && !hasGrad {
 					return false
 				}
 				sw := fl(ch, "strokeWidth", 0)
 				if sw > 0 {
-					if fl(ch, "strokeMiterLimit", 4) != 4 && join == "miter" {
-						return false
-					}
-					layers = append(layers, layerSpec{argb: col, alpha: fl(ch, "strokeAlpha", 1), width: sw, stroke: true})
+					layers = append(layers, layerSpec{argb: col, gradient: grad, alpha: fl(ch, "strokeAlpha", 1), width: sw, stroke: true})
 				}
 			}
 			for _, ls := range layers {
-				if ls.argb>>24 == 0 || ls.alpha <= 0 {
+				if (ls.gradient == nil && ls.argb>>24 == 0) || ls.alpha <= 0 {
 					continue
 				}
 				layer := image.NewNRGBA(dst.Bounds())
 				for y := 0; y < h; y++ {
 					for x := 0; x < w; x++ {
 						hits := 0
+						var aa, rr, gg, bb float64
 						for _, dy := range []float64{.25, .75} {
 							for _, dx := range []float64{.25, .75} {
 								vx, vy := (float64(x)+dx)*vw/float64(w), (float64(y)+dy)*vh/float64(h)
@@ -26690,12 +26893,25 @@ func (m *maquinaDalvik) vectorRasterD21(c *contextoVista, root *elementoLeido, w
 									continue
 								}
 								lx, ly := inv.mapXY(vx, vy)
-								if (!ls.stroke && vectorInsideD18(paths, lx, ly, even)) || (ls.stroke && vectorStrokeD21(paths, lx, ly, ls.width/2, cap, join)) {
+								if (!ls.stroke && vectorInsideD18(paths, lx, ly, even)) || (ls.stroke && vectorStrokeD21(paths, lx, ly, ls.width/2, cap, join, fl(ch, "strokeMiterLimit", 4))) {
 									hits++
+									if ls.gradient != nil {
+										col := ls.gradient.sample(lx, ly)
+										a := float64(col >> 24)
+										aa += a
+										rr += float64(col>>16&255) * a
+										gg += float64(col>>8&255) * a
+										bb += float64(col&255) * a
+									}
 								}
 							}
 						}
-						if hits > 0 {
+						if ls.gradient != nil {
+							if aa > 0 {
+								a := uint8(math.Round(math.Max(0, math.Min(1, ls.alpha)) * aa / 4))
+								layer.SetNRGBA(x, y, color.NRGBA{uint8(math.Round(rr / aa)), uint8(math.Round(gg / aa)), uint8(math.Round(bb / aa)), a})
+							}
+						} else if hits > 0 {
 							a := uint8(math.Round(math.Max(0, math.Min(1, ls.alpha)) * float64(ls.argb>>24) * float64(hits) / 4))
 							layer.SetNRGBA(x, y, color.NRGBA{uint8(ls.argb >> 16), uint8(ls.argb >> 8), uint8(ls.argb), a})
 						}
@@ -27341,6 +27557,13 @@ func (m *maquinaDalvik) viewMeasureD214(viewClass, groupClass, view bool, o *obj
 	}
 	get := func(k string) int32 { v, _ := aInt32(o.campos[k]); return v }
 	switch n + p {
+	case "setClipChildren(Z)V":
+		if len(a) == 1 {
+			o.campos["vista.clipChildren"] = boolDe(a[0])
+			return nil, true, nil
+		}
+	case "getClipChildren()Z":
+		return boolAInt(o.campos["vista.clipChildren"] != false), true, nil
 	case "getMeasuredState()I":
 		w, h := uint32(get("vista.geometryD19.measuredWidth")), uint32(get("vista.geometryD19.measuredHeight"))
 		return int32(w&measuredStateD214 | (h&measuredStateD214)>>16), true, nil

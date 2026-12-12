@@ -10,7 +10,7 @@ from playwright.sync_api import sync_playwright
 lab=Path(__file__).resolve().parents[1]
 parser=argparse.ArgumentParser(description=__doc__)
 parser.add_argument('dist',type=Path);parser.add_argument('apk',type=Path);parser.add_argument('out',type=Path)
-parser.add_argument('caso',nargs='?',choices=['contador','navegacion','semantica','cronometro','lienzo','explorador','input','d13','d14','d15','d16','d17','d18','d19','d21','solitaire','fdroid'],default='contador')
+parser.add_argument('caso',nargs='?',choices=['contador','navegacion','semantica','cronometro','lienzo','explorador','input','d13','d14','d15','d16','d17','d18','d19','d21','rv','solitaire','fdroid'],default='contador')
 parser.add_argument('--winning-round',action='store_true',help='Reproducir las 73 jugadas originales de Aces Up en worker volátil')
 parser.add_argument('--url',help='Origen local permitido; prueba producción sin sustituciones')
 args=parser.parse_args();dist,apk,out=map(Path.resolve,(args.dist,args.apk,args.out));out.mkdir(parents=True,exist_ok=True);caso=args.caso
@@ -118,7 +118,14 @@ with sync_playwright() as p:
             # Aces Up's original victory animation spreads red/black cards into the lower field.
             # Before the final move the region is empty of red card pixels; require the animation.
             score=page.evaluate("window.__textos.find(v=>/^Score: [0-9]+\\s*$/.test(v.text))?.text")
-            red=c.evaluate("""c=>{const y=Math.floor(c.height*350/640),h=Math.floor(c.height*490/640)-y,a=c.getContext('2d').getImageData(0,y,c.width,h).data;let n=0;for(let i=0;i<a.length;i+=4)if(a[i]>140&&a[i]>1.5*a[i+1]&&a[i]>1.5*a[i+2])n++;return n}""")
+            red=0
+            # The animation moves cards between frames: sample several guest-clock instants.
+            for sample in range(12):
+                current=c.evaluate("""c=>{const y=Math.floor(c.height*350/640),h=Math.floor(c.height*490/640)-y,a=c.getContext('2d').getImageData(0,y,c.width,h).data;let n=0;for(let i=0;i<a.length;i+=4)if(a[i]>140&&a[i]>1.5*a[i+1]&&a[i]>1.5*a[i+2])n++;return n}""")
+                red=max(red,current)
+                if red>1000:
+                    c.screenshot(path=str(out/'D214-win-canvas.png'));shot('D214-win');break
+                settle(200)
             assert len(actions)==73 and score and int(score.split(':')[1])>0 and red>1000,(score,red)
             print('PASS: original victory animation, red card pixels',red,'score',score,flush=True)
             print('FINAL LABELS',page.evaluate('window.__textos'),flush=True)
@@ -266,6 +273,12 @@ with sync_playwright() as p:
         click_text('RETIRAR LISTENER');assert txt('LAST=UNREGISTERED') and txt('COUNT=2'),page.evaluate('window.__textos');shot('D12-unregister')
         pos=page.evaluate('''()=>{let a=window.__textos.filter(v=>v.text==='CONSULTAR').at(-1),r=document.querySelector('canvas').getBoundingClientRect();return {x:r.left+a.x,y:r.top+a.y}}''');page.touchscreen.tap(pos['x'],pos['y']);idle();assert txt('LAST=UNREGISTERED') and txt('COUNT=3') and txt('APKC virtual touch') and txt('ADD=2 CHANGE=0 REMOVE=0'),page.evaluate('window.__textos');shot('D12-touch-after-unregister')
         print('PASS: fuentes observadas por ratón, teclado y toque de Chromium; unregister mantiene inventario sin callback',flush=True)
+    elif caso == 'rv':
+        def rows():return page.evaluate("window.__textos.filter(x=>/^Row [0-9]+$/.test(x.text)).map(x=>x.text)")
+        assert rows()==['Row '+str(i) for i in range(6)],rows();shot('D215-rv-initial');c.screenshot(path=str(out/'D215-rv-initial-canvas.png'))
+        click_text('SCROLL +120');assert rows()==['Row '+str(i) for i in range(3,9)],rows();shot('D215-rv-scroll');c.screenshot(path=str(out/'D215-rv-scroll-canvas.png'))
+        click_text('SCROLL -120');assert rows()==['Row '+str(i) for i in range(6)],rows();shot('D215-rv-back');c.screenshot(path=str(out/'D215-rv-back-canvas.png'))
+        print('PASS: actual AndroidX row creation, scroll and clipped viewport',flush=True)
     elif caso == 'd21':
         assert txt('VECTOR D21'),page.evaluate('window.__textos')
         def color_pixels(rgb):

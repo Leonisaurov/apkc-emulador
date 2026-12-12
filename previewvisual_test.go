@@ -2428,7 +2428,7 @@ func TestD21VectorAPK(t *testing.T) {
 		}
 	}
 	visit(model.Raiz)
-	if len(imgs) != 2 {
+	if len(imgs) != 3 {
 		t.Fatalf("images=%d", len(imgs))
 	}
 	at := func(im *imagenVista, x, y int) string {
@@ -2454,4 +2454,93 @@ func TestD21VectorAPK(t *testing.T) {
 		}
 	}
 	t.Log("actual compiled XML: nested transform, clip scope, trim stroke, SRC_IN tint and whole-vector alpha verified")
+	for _, sample := range []struct {
+		x, y int
+		want string
+	}{{0, 8, "#fd0002ff"}, {32, 8, "#7e0081ff"}, {63, 8, "#0200fdff"}, {32, 32, "#f3f3f3ff"}, {48, 32, "#000000ff"}, {50, 52, "#fb0400ff"}, {32, 60, "#0af500ff"}, {12, 52, "#0004fbff"}, {32, 43, "#fff500ff"}} {
+		if got := at(imgs[2], sample.x, sample.y); got != sample.want {
+			t.Fatalf("gradient at %d,%d: %s != %s", sample.x, sample.y, got, sample.want)
+		}
+	}
+	t.Log("nine deterministic gradient samples from compiled Android resources verified")
+
+}
+
+// The probe APK contains 29 unchanged DEX streams from the original Termux plus only
+// our adapter and Activity; the compile-time AndroidX signatures are not packaged.
+func TestD215RecyclerViewBrowserModel(t *testing.T) {
+	ruta := os.Getenv("APKC_RV_PROBE_APK")
+	if ruta == "" {
+		t.Skip("original AndroidX probe unavailable")
+	}
+	data, e := os.ReadFile(ruta)
+	if e != nil {
+		t.Fatal(e)
+	}
+	s, e := nuevaSesionPreview(data, "", "")
+	if e != nil {
+		t.Fatal(e)
+	}
+	if s.res.Error != "" {
+		t.Fatal(s.res.Error)
+	}
+	rv := s.m.vistaCodigoPorRuta("vista-codigo-0.0")
+	if rv == nil {
+		t.Fatal("RecyclerView instance missing")
+	}
+	visible := func(first int) map[string]*objetoDalvik {
+		model, e := s.modeloConResultado()
+		if e != nil {
+			t.Fatal(e)
+		}
+		if model.Ejecucion.Error != "" {
+			t.Fatal(model.Ejecucion.Error)
+		}
+		got := map[string]*objetoDalvik{}
+		for _, n := range model.Raiz.Hijos[0].Hijos {
+			if n.Clip == nil {
+				t.Fatal("child missing viewport clipping")
+			}
+			c := n.Clip
+			r := n.Rect
+			if r.Y >= c.Y+c.Alto || r.Y+r.Alto <= c.Y || r.X >= c.X+c.Ancho || r.X+r.Ancho <= c.X {
+				continue
+			}
+			if o := s.m.vistaCodigoPorRuta(n.IDRef); o != nil {
+				got[n.Texto] = o
+			}
+		}
+		if len(got) != 6 {
+			t.Fatalf("visible rows=%v", got)
+		}
+		for i := first; i < first+6; i++ {
+			if got[fmt.Sprintf("Row %d", i)] == nil {
+				t.Fatalf("missing row %d", i)
+			}
+		}
+		return got
+	}
+	before := visible(0)
+	if e = s.aplicaEvento(eventoUsuario{Tipo: "pulsar", Dato: "vista-codigo-0.1"}); e != nil {
+		t.Fatal(e)
+	}
+	s.actualizaRes()
+	mid := visible(3)
+	for i := 3; i < 6; i++ {
+		k := fmt.Sprintf("Row %d", i)
+		if before[k] != mid[k] {
+			t.Fatalf("identity changed %s", k)
+		}
+	}
+	if e = s.aplicaEvento(eventoUsuario{Tipo: "pulsar", Dato: "vista-codigo-0.2"}); e != nil {
+		t.Fatal(e)
+	}
+	s.actualizaRes()
+	back := visible(0)
+	for k, v := range before {
+		if back[k] != v {
+			t.Fatalf("identity not recovered %s", k)
+		}
+	}
+	t.Log("six original rows -> 3..8 -> six original rows, all visible identities and viewport clipping verified")
 }
