@@ -1,0 +1,110 @@
+import {TerminalModel} from "./model.mjs";
+
+const ANSI_KEYS={
+  ArrowUp:"\x1b[A",ArrowDown:"\x1b[B",ArrowRight:"\x1b[C",ArrowLeft:"\x1b[D",
+  Home:"\x1b[H",End:"\x1b[F",PageUp:"\x1b[5~",PageDown:"\x1b[6~",Insert:"\x1b[2~",Delete:"\x1b[3~",
+  Enter:"\r",Backspace:"\x7f",Escape:"\x1b",Tab:"\t",
+};
+const PALETTE=["#161b22","#e05b62","#7ccb7e","#d8b46a","#6a9be0","#c580da","#56c5c9","#cbd5df",
+  "#69778a","#ff8086","#a4e5a6","#f8d991","#9abaff","#e9aafa","#87efec","#fff"];
+const DEFAULT_FG="#e4e9f0",DEFAULT_BG="#10151d";
+const enc=new TextEncoder();
+const boundedSize=(n,min,max)=>Number.isFinite(n)?Math.min(max,Math.max(min,Math.trunc(n))):min;
+
+export function encodeKey(event){
+  if(event.isComposing||event.metaKey||event.altKey)return null;
+  const key=event.key;
+  if(event.ctrlKey){
+    const c=key.length===1?key.toUpperCase().charCodeAt(0):0;
+    const code=c>=65&&c<=90?c-64:{" ":"\0","@":"\0","[":"\x1b","\\":"\x1c","]":"\x1d","^":"\x1e","_":"\x1f","?":"\x7f"}[key];
+    return code===undefined?null:typeof code==="number"?Uint8Array.of(code):enc.encode(code);
+  }
+  if(key==="Tab"&&event.shiftKey)return enc.encode("\x1b[Z");
+  if(Object.hasOwn(ANSI_KEYS,key))return enc.encode(ANSI_KEYS[key]);
+  return [...key].length===1?enc.encode(key):null;
+}
+
+export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()=>{}}={}){
+  const doc=target.ownerDocument;
+  const win=doc.defaultView;
+  const bounded=(c,r)=>[boundedSize(c,16,240),boundedSize(r,8,80)];
+  const model=new TerminalModel(...bounded(cols,rows));
+  const screen=doc.createElement("div");
+  screen.className="apkc-terminal";
+  screen.tabIndex=0;
+  screen.setAttribute("role","region");
+  screen.setAttribute("aria-label","Terminal Java");
+  screen.setAttribute("aria-description","Con el foco, el teclado se envía a la terminal. Mayúsculas + Escape sale del foco.");
+  const display=doc.createElement("pre");
+  display.className="apkc-terminal-grid";
+  screen.append(display);
+  target.append(screen);
+  let destroyed=false,frame=null;
+
+  function style(a,cursor){
+    let fg=a.fg<0?DEFAULT_FG:PALETTE[a.fg],bg=a.bg<0?DEFAULT_BG:PALETTE[a.bg];
+    if(a.inverse)[fg,bg]=[bg,fg];
+    if(cursor)[fg,bg]=[DEFAULT_BG,DEFAULT_FG];
+    return {fg,bg,bold:a.bold,cursor};
+  }
+  function paint(){
+    frame=null;
+    if(destroyed)return;
+    const data=model.screen;
+    const frag=doc.createDocumentFragment();
+    for(let y=0;y<model.rows;y++){
+      const line=doc.createElement("div");
+      line.className="apkc-terminal-row";
+      let span=null,previous="",text="";
+      for(let x=0;x<model.cols;x++){
+        const c=data.grid[y][x];
+        const look=style(c,model.cursorVisible&&x===data.x&&y===data.y);
+        const id=[look.fg,look.bg,+look.bold,+look.cursor].join("/");
+        if(id!==previous){
+          if(span)span.textContent=text;
+          text="";
+          span=doc.createElement("span");
+          span.style.color=look.fg;
+          span.style.backgroundColor=look.bg;
+          if(look.bold)span.style.fontWeight="bold";
+          if(look.cursor)span.className="apkc-terminal-cursor";
+          line.append(span);
+          previous=id;
+        }
+        text+=c.ch;
+      }
+      if(span)span.textContent=text;
+      frag.append(line);
+    }
+    display.replaceChildren(frag);
+  }
+  function schedule(){if(!destroyed&&frame===null)frame=win.requestAnimationFrame(paint);}
+  function input(event){
+    if(destroyed||doc.activeElement!==screen)return;
+    const bytes=encodeKey(event);
+    if(!bytes)return;
+    // Tab continues the terminal's own interaction; Escape provides a focus exit via Shift+Escape.
+    if(event.key==="Escape"&&event.shiftKey){screen.blur();return;}
+    event.preventDefault();
+    onInput(bytes);
+  }
+  screen.addEventListener("keydown",input);
+  paint();
+  return {
+    element:screen,
+    output(bytes){if(!destroyed){model.write(bytes);schedule();}},
+    resize(newCols,newRows){
+      if(destroyed||!model.resize(...bounded(newCols,newRows)))return false;
+      onResize({cols:model.cols,rows:model.rows});schedule();return true;
+    },
+    finish(){if(!destroyed){model.finish();schedule();}},
+    focus(){if(!destroyed)screen.focus();},
+    destroy(){
+      if(destroyed)return;
+      destroyed=true;
+      if(frame!==null)win.cancelAnimationFrame(frame);
+      screen.removeEventListener("keydown",input);
+      screen.remove();
+    },
+  };
+}

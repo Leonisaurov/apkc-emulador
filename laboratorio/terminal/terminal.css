@@ -1,0 +1,25 @@
+.apkc-terminal {
+  max-width: 100%;
+  overflow: auto;
+  background: #10151d;
+  border: 1px solid #526579;
+  border-radius: .5rem;
+  padding: .5rem;
+  box-sizing: border-box;
+  color: #e4e9f0;
+}
+.apkc-terminal:focus-visible { outline: 2px solid #8dbbff; outline-offset: 2px; }
+.apkc-terminal-grid {
+  margin: 0;
+  width: max-content;
+  min-width: 100%;
+  font: 400 .875rem/1.25 ui-monospace, monospace;
+  font-variant-ligatures: none;
+  white-space: pre;
+  direction: ltr;
+  unicode-bidi: isolate;
+}
+.apkc-terminal-row { min-height: 1.25em; }
+.apkc-terminal:not(:focus) .apkc-terminal-cursor { opacity: .65; }
+#guest-terminal { width: 100%; min-width: 0; }
+#terminal-input { margin-block-start: .5rem; }

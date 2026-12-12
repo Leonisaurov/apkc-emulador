@@ -16,6 +16,14 @@ const screen = document.getElementById("screen");
 const guestKeys = document.getElementById("guest-keys");
 const guestText = document.getElementById("guest-text");
 const guestEnter = document.getElementById("guest-enter");
+const terminalArea = document.getElementById("guest-terminal");
+const terminalSurface = document.getElementById("terminal-surface");
+const terminalInput = document.getElementById("terminal-input");
+const terminalText = document.getElementById("terminal-text");
+const terminalSize = document.getElementById("terminal-size");
+const terminalEncoder = new TextEncoder();
+let terminalCSS;
+
 guestKeys.addEventListener("submit", event => {
   event.preventDefault();
   if (active?.panel?.typeText(guestText.value.toLowerCase())) guestText.value = "";
@@ -35,9 +43,13 @@ async function readiness() {
     const info = await response.json();
     if (![info.kernel, info.boot, info.disk].every(n => Number.isSafeInteger(n) && n > 0 && n <= max)) throw new Error();
     images = info;
-    if (typeof info.elfSha256 === "string" && /^[0-9a-f]{64}$/.test(info.elfSha256)) {
-      mode.hidden = document.getElementById("executable-mode-label").hidden = false;
+    const canElf = typeof info.elfSha256 === "string" && /^[0-9a-f]{64}$/.test(info.elfSha256);
+    const canTerminal = info.ttyVersion === 1;
+    for (const [value,available] of [["elf",canElf],["terminal",canTerminal]]) {
+      const option = mode.querySelector(`option[value="${value}"]`);
+      option.hidden = option.disabled = !available;
     }
+    mode.hidden = document.getElementById("executable-mode-label").hidden = !canElf && !canTerminal;
     button.disabled = false;
     status.textContent = "Selecciona un JAR de hasta 1 MiB.";
   } catch {
@@ -51,8 +63,9 @@ mode.addEventListener("change", () => {
   dependencies.hidden = document.getElementById("jar-deps-label").hidden = native;
   input.accept = native ? ".elf,application/x-elf,application/octet-stream" : ".jar,application/java-archive";
   label.textContent = native ? "ELF local" : "JAR local";
-  button.textContent = native ? "Abrir ELF" : "Abrir JAR";
-  status.textContent = native ? "Selecciona el ELF i386 aprobado para este laboratorio." : "Selecciona un JAR de hasta 1 MiB.";
+  button.textContent = native ? "Abrir ELF" : mode.value === "terminal" ? "Abrir consola" : "Abrir JAR";
+  status.textContent = native ? "Selecciona el ELF i386 aprobado para este laboratorio." : mode.value === "terminal"
+    ? "Selecciona un JAR de consola de hasta 1 MiB." : "Selecciona un JAR de hasta 1 MiB.";
 });
 function loadEngine() {
   if (typeof window.V86 === "function") return Promise.resolve();
@@ -64,14 +77,39 @@ function loadEngine() {
     document.head.append(script);
   });
 }
-async function end(run, reason) {
-  if (run !== active) return;
+function loadTerminal() {
+  if (!terminalCSS) terminalCSS = new Promise((resolve,reject)=>{
+    const link = document.createElement("link");
+    link.rel = "stylesheet";
+    link.href = asset("terminal/terminal.css");
+    link.onload = resolve;
+    link.onerror = () => { link.remove(); terminalCSS = null; reject(new Error("No se encontró la vista local de consola.")); };
+    document.head.append(link);
+  });
+  return Promise.all([import("./terminal/view.mjs"), import("./terminal/wire.mjs"), terminalCSS]);
+}
+let retainedTerminal;
+async function end(run, reason, keepTerminal = false) {
+  if (!run || run !== active) return;
   active = null;
   stopping = true;
   run.lifecycle.terminate();
   clearInterval(run.pulse);
   clearTimeout(run.timeout);
+  clearTimeout(run.closeTimeout);
   run.panel?.close();
+  if (run.terminalListener) run.vm.remove_listener("serial0-output-byte", run.terminalListener);
+  if (keepTerminal && run.terminalView) {
+    run.terminalView.finish();
+    run.terminalView.element.blur();
+    run.terminalView.element.tabIndex = -1;
+    retainedTerminal = run.terminalView;
+  } else {
+    run.terminalView?.destroy();
+    terminalArea.hidden = true;
+  }
+  terminalInput.hidden = true;
+  terminalText.value = "";
   stop.hidden = refresh.hidden = canvas.hidden = screen.hidden = guestKeys.hidden = true;
   guestText.value = "";
   status.textContent = reason;
@@ -90,12 +128,103 @@ async function end(run, reason) {
   }
 }
 refresh.addEventListener("click", () => active?.panel?.probe());
-stop.addEventListener("click", () => void end(active, "Sesión cerrada. Puedes volver a abrir el mismo JAR."));
+const CLOSED = "Sesión cerrada. Puedes volver a abrir el mismo JAR.";
+stop.addEventListener("click", () => {
+  const run = active;
+  if (!run || run.closing) return;
+  if (!run.terminalWire?.close()) { void end(run, CLOSED); return; }
+  run.closing = true;
+  terminalInput.hidden = true;
+  status.textContent = "Cerrando la consola…";
+  run.closeTimeout = setTimeout(() => void end(run, CLOSED), 3000);
+});
+function sendTerminal(bytes) { return active?.terminalWire?.input(bytes) === true; }
+terminalInput.addEventListener("submit", event => {
+  event.preventDefault();
+  if (!terminalText.value) return;
+  if (sendTerminal(terminalEncoder.encode(terminalText.value))) terminalText.value = "";
+  else status.textContent = "El texto debe tener entre 1 y 192 bytes UTF‑8 y la consola debe estar abierta.";
+});
+for (const [id,value] of [["terminal-enter","\r"],["terminal-up","\x1b[A"],["terminal-down","\x1b[B"],["terminal-interrupt","\x03"]]) {
+  document.getElementById(id).addEventListener("click", () => sendTerminal(terminalEncoder.encode(value)));
+}
+terminalSize.addEventListener("change", () => {
+  const size = {normal:[80,24], compact:[48,18], large:[100,30]}[terminalSize.value];
+  if (size) active?.terminalView?.resize(...size);
+});
+
+function observeBoot(run, line) {
+  if (active !== run) return false;
+  if (!line.startsWith("APKC_TTY_DATA ")) window.serial = (window.serial + line + "\n").slice(-16384);
+  if (line === "DEBIAN_I386_DISK_BOOTSTRAP" && run.media) {
+    const media = run.media;
+    run.media = null;
+    run.vm.set_cdrom({buffer:media});
+  }
+  const reason = run.lifecycle.marker(line);
+  if (reason) { void end(run, reason); return false; }
+  return true;
+}
+
+function attachTerminal(run, mountTerminal, createTerminalWire) {
+  let line="",overflow=false,unprivileged=false,nicFree=false,readOnly=false;
+  const wire=createTerminalWire({
+    sendLine:message=>{if(active===run)run.vm.serial_send_bytes(1,terminalEncoder.encode(message));},
+    onReady:({rows,cols})=>{
+      if(active!==run)return;
+      if(!unprivileged||!nicFree||!readOnly) {
+        void end(run, "No se pudo comprobar el aislamiento de la consola.");
+        return;
+      }
+      run.ready = true;
+      clearTimeout(run.timeout);
+      run.terminalView = mountTerminal(terminalSurface,{rows,cols,
+        onInput:bytes=>wire.input(bytes),onResize:geometry=>wire.resize(geometry)});
+      terminalSize.value = "normal";
+      terminalArea.hidden = terminalInput.hidden = false;
+      status.textContent = "Consola Java lista.";
+      run.terminalView.focus();
+    },
+    onData:bytes=>{if(active===run)run.terminalView?.output(bytes);},
+    onExit:code=>void end(run, run.closing ? CLOSED : `La consola Java terminó. Código: ${code}.`, !run.closing),
+    onError:()=>void end(run, "La consola Java no pudo continuar en el entorno aislado.", Boolean(run.ready)),
+  });
+  run.terminalWire=wire;
+  run.terminalListener=byte=>{
+    if(active!==run)return;
+    if(byte===10){
+      const observed=line;
+      line="";
+      const over=overflow;
+      overflow=false;
+      if(!over){
+        if(!observeBoot(run,observed))return;
+        if(observed==="APKC_LOCAL_JAR_NIC_FREE")nicFree=true;
+        if(observed==="APKC_LOCAL_JAR_CD_READ_ONLY")readOnly=true;
+        if(observed==="APKC_LOCAL_JAR_STARTED_AS_UID_1000"){
+          unprivileged=true;run.starting=true;
+          status.textContent = "Esperando la consola de la aplicación…";
+        }
+      }
+    } else if(byte!==13&&!overflow) {
+      if(line.length<400)line+=String.fromCharCode(byte);
+      else overflow=true;
+    }
+    wire.byte(byte);
+  };
+  run.vm.add_listener("serial0-output-byte",run.terminalListener);
+}
+
 form.addEventListener("submit", async event => {
   event.preventDefault();
   if (active || stopping || !images || input.files.length !== 1) return;
   const native = mode.value === "elf";
-  if (native && mode.hidden) return;
+  const terminal = mode.value === "terminal";
+  if ((native && mode.querySelector('option[value="elf"]').disabled)
+      || (terminal && images.ttyVersion !== 1)) return;
+  retainedTerminal?.destroy();
+  retainedTerminal = null;
+  terminalArea.hidden = true;
   const run = {lifecycle:desktopSession(), starting:false, ready:false, media:null};
   active = run;
   window.serial = "";
@@ -103,8 +232,9 @@ form.addEventListener("submit", async event => {
   button.disabled = input.disabled = mode.disabled = dependencies.disabled = true;
   stop.hidden = false;
   status.textContent = native ? "Validando el ELF local…" : "Preparando el JAR local…";
-  run.timeout = setTimeout(() => void end(run, run.starting ?
-    "La aplicación no mostró una ventana X11 a tiempo. Puedes volver a intentarlo." :
+  run.timeout = setTimeout(() => void end(run, run.starting ? (terminal ?
+    "La aplicación no abrió una consola a tiempo. Puedes volver a intentarlo." :
+    "La aplicación no mostró una ventana X11 a tiempo. Puedes volver a intentarlo.") :
     "La máquina de Java no arrancó a tiempo. Puedes volver a intentarlo."), STARTUP_BUDGET_MS);
   try {
     const file = input.files[0];
@@ -119,6 +249,7 @@ form.addEventListener("submit", async event => {
     run.media = native ? await localPinnedElfIso(bytes, images.elfSha256) : localJarIso(bytes, extra);
     if (active !== run) return;
     const info = images;
+    const terminalParts = terminal ? await loadTerminal() : null;
     await loadEngine();
     if (active !== run) return;
     status.textContent = "Arrancando la máquina aislada…";
@@ -126,7 +257,7 @@ form.addEventListener("submit", async event => {
     display.className = "guest-boot-display";
     display.append(document.createElement("div"), document.createElement("canvas"));
     screen.replaceChildren(display);
-    screen.hidden = false;
+    screen.hidden = terminal;
     run.vm = window.vm = new V86({
       wasm_path: asset("v86.wasm"), memory_size: 512 * 1024 * 1024, vga_memory_size: 8 * 1024 * 1024,
       uart1: true, disable_keyboard:true, disable_mouse:true, disable_speaker:true, net_device: {type: "none"}, screen_container: display,
@@ -134,7 +265,7 @@ form.addEventListener("submit", async event => {
       bzimage: {url:asset("guest-kernel"), size:info.kernel, async:false},
       initrd: {url:asset("guest-initrd"), size:info.boot, async:false},
       hda: {url:asset("guest-disk"), size:info.disk, async:true},
-      cmdline:"tsc=reliable random.trust_cpu=on console=tty0 console=ttyS0 rdinit=/init",
+      cmdline:"tsc=reliable random.trust_cpu=on console=tty0 console=ttyS0 rdinit=/init" + (terminal ? " apkc.terminal=1" : ""),
       autostart:false,
     });
     const vm = run.vm;
@@ -148,16 +279,12 @@ form.addEventListener("submit", async event => {
       run.loaded = true;
       void end(run, "No se pudieron leer las imágenes locales de Java.");
     });
+    if (terminalParts) {
+      attachTerminal(run, terminalParts[0].mountTerminal, terminalParts[1].createTerminalWire);
+      return;
+    }
     run.panel = desktopPanel(run.vm, canvas, run.lifecycle, line => {
-      if (active !== run) return;
-      window.serial = (window.serial + line + "\n").slice(-16384);
-      if (line === "DEBIAN_I386_DISK_BOOTSTRAP" && run.media) {
-        const media = run.media;
-        run.media = null;
-        run.vm.set_cdrom({buffer:media});
-      }
-      const reason = run.lifecycle.marker(line);
-      if (reason) { void end(run, reason); return; }
+      if (!observeBoot(run,line)) return;
       if (line === "APKC_LOCAL_JAR_STARTED_AS_UID_1000") {
         run.starting = true;
         screen.hidden = true;

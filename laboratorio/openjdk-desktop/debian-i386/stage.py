@@ -60,7 +60,11 @@ def main():
     parser.add_argument("--local-x11-fixture", action="store_true",
                         help="also approve only the authored libX11 executable for the local selector")
     parser.add_argument("--local-x11-twm", type=Path, help="official Debian i386 twm_1.0.10-1 archive")
+    parser.add_argument("--local-tty", action="store_true",
+                        help="build the original i386 PTY broker for local JARs")
     args = parser.parse_args()
+    if args.local_tty and not args.local_jar_loader:
+        parser.error("the terminal profile requires --local-jar-loader")
     if args.local_x11_twm and not args.local_x11_fixture:
         parser.error("twm requires the exact local X11 fixture profile")
     if args.local_x11_twm and (not args.local_x11_twm.is_file()
@@ -97,6 +101,11 @@ def main():
             shutil.copyfile(args.fixture, root / "opt/swing-frame.jar")
             launcher = "guest-init-local-jar.sh" if args.local_jar_loader else "guest-init-canvas.sh"
             shutil.copyfile(HERE / launcher, root / "init")
+            if args.local_tty:
+                env = dict(os.environ, CGO_ENABLED="0", GOOS="linux", GOARCH="386", GO386="softfloat")
+                subprocess.run(["go", "build", "-trimpath", "-ldflags=-s -w",
+                                "-o", str(root / "opt/apkc-tty"), str(HERE / "guest-tty/main.go")],
+                               env=env,check=True)
             if args.local_x11_fixture:
                 exe = args.output / "apkc-native-dialog.elf"
                 subprocess.run(["sh", str(HERE / "native-x11/twm/dialog/build-i386.sh"),
@@ -135,6 +144,9 @@ def main():
                        check=True)
         subprocess.run([args.mke2fs, "-q", "-t", "ext2", "-F", "-b", "4096", "-I", "256", "-m", "0",
                         "-d", str(root), str(args.output / "desktop.ext2"), "114688"], check=True)
+    if args.local_tty:
+        (args.output / "terminal-profile.sha256").write_text(
+            sha256(args.output / "desktop.ext2") + "\n", encoding="ascii")
     for name in ("boot.gz", "desktop.ext2"):
         path = args.output / name
         print("DEBIAN_I386_STAGED", len(archives), name, path.stat().st_size, sha256(path))

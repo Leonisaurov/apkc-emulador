@@ -83,6 +83,25 @@ else
  fi
 fi
 
+case " $($B cat /proc/cmdline) " in
+ *" apkc.terminal=1 "*)
+  if [ "$native" != 0 ] || [ ! -x /opt/apkc-tty ]; then
+   echo APKC_TTY_ERROR no-terminal-profile
+   exec $B sleep 3600
+  fi
+  $B chown 0:0 /opt /opt/apkc-tty
+  $B chmod 0755 /opt
+  $B chmod 0555 /opt/apkc-tty
+  if ! [ -c /dev/ptmx ]; then
+   $B mknod -m 0666 /dev/ptmx c 5 2
+  fi
+  $B stty -F /dev/ttyS1 raw -echo ispeed 115200 ospeed 115200
+  echo APKC_LOCAL_JAR_STARTED_AS_UID_1000
+  as_user /opt/apkc-tty < /dev/ttyS1 || echo APKC_TTY_ERROR bridge
+  exec $B sleep 3600
+  ;;
+esac
+
 /usr/bin/fc-cache -f || true
 /usr/bin/mkfontdir /usr/share/fonts/X11/misc || true
 : > "$XAUTHORITY"

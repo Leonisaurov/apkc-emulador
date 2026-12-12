@@ -28,6 +28,13 @@ class Handler(SimpleHTTPRequestHandler):
                         sizes['elfSha256'] = pin.strip()
             except (OSError, UnicodeError):
                 pass  # The optional profile must not disable ordinary JARs.
+            terminal = base / 'terminal-profile.sha256'
+            try:
+                if (terminal.is_file() and terminal.stat().st_size == 65
+                        and re.fullmatch(r'[0-9a-f]{64}\n', terminal.read_text(encoding='ascii'))):
+                    sizes['ttyVersion'] = 1
+            except (OSError, UnicodeError):
+                pass
             data = json.dumps(sizes).encode()
             self.send_response(200)
             self.send_header('Content-Type', 'application/json')
