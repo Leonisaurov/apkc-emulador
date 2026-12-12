@@ -1,8 +1,13 @@
-# APKC Emulador: inspección inicial de Java SE
+# APKC Emulador: Java SE experimental
 
-Primer paso aislado para el modo Java puro. No cambia el modo Android, el
-laboratorio, APKC Web ni Studio. Usa solo la biblioteca estándar de Go.
-Incluye un intérprete de consola experimental, sin UI Java.
+Esta modalidad ejecuta JARs Java 8 sin Android en la [vista de navegador
+del laboratorio](../laboratorio/README.md#consola-java-vista-previa) o
+en una [ventana X11 nativa](cmd/jar-x11/README.md). Ambas son opciones
+independientes. El modo Android, APKC Web y Studio no se modifican.
+
+`InspectJar` valida la entrada declarada; no ejecuta el programa.
+`RunConsole`, `RunPreview` y `StartSwing` ejecutan perfiles acotados,
+no todas las API de una JVM de escritorio. Usa la biblioteca estándar de Go.
 
 ```sh
 cd javase
@@ -48,8 +53,7 @@ pueden leer. No se verifica todo el classfile al estilo de una JVM completa.
 Los límites incluyen 8 KiB de código, 128 locales y operandos por separado,
 100 000 instrucciones y 64 KiB de texto. La salida queda retenida hasta el
 retorno correcto; una operación, referencia o forma no admitida no devuelve
-un resultado parcial. El binario Wasm se verificó bajo Node, no como
-interfaz integrada al navegador.
+un resultado parcial. El mismo motor funciona en un Worker del navegador, sin enviar el JAR al servidor.
 
 ### Experimental browser image
 
@@ -58,8 +62,8 @@ construction (1–128 pixels per side) and pixel `setRGB(int,int,int)` /
 `getRGB(int,int)`. Alpha is discarded on writes; reads and the RGBA result are
 opaque. The image starts black. Unsupported types, allocations, APIs and
 out-of-bounds pixels fail the whole run without publishing text or image.
-This is software rendering into the browser Canvas, not Swing/AWT windows,
-Graphics2D, or JNI.
+This image profile renders to Canvas in the browser or to a native X11
+window through `jar-x11`. It does not load JNI.
 
 The same image can open one `createGraphics()` context. The only operations
 are `setColor(new Color(int))`, `fillRect(int,int,int,int)` and `dispose()`.
@@ -104,6 +108,8 @@ node laboratorio/fixtures/prueba-java-swing-chrome.cjs \
 ```
 
 El oráculo OpenJDK imprime `Pulsa!`, `Pulsa!!` y `Pulsa!!!`, el mismo texto
-que el navegador muestra en los tres clics. El caso negativo prueba un
+que el navegador muestra en los tres clics. Para probar el mismo JAR en una
+ventana de X.Org con ratón y teclado, consulta [la prueba X11](cmd/jar-x11/README.md#swing-en-una-ventana-x11-real).
+El caso negativo prueba un
 callback que primero cambia el texto y después intenta leer una propiedad
 no soportada: la ventana se cierra sin mostrar el estado incompleto.
