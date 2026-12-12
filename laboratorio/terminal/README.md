@@ -143,3 +143,21 @@ La cabecera y el pie quedan quietos al desplazar el cuerpo. La pantalla
 alternativa conserva márgenes separados. Cambiar el número de filas
 restablece los márgenes; no se anuncia soporte completo de VT100.
 Referencias: [secuencias de control de xterm](https://invisible-island.net/xterm/ctlseqs/ctlseqs.html).
+
+### ACS en el selector real
+
+Con la distribución Java y el disco de terminal ya preparados, compila
+`TerminalAcs.java` con `javac --release 8 -d /ruta/proof`. Crea un JAR
+propio con `jar cfe /ruta/acs.jar TerminalAcs -C /ruta/proof TerminalAcs.class`.
+Contra el servidor local, ejecuta:
+
+```sh
+CHROME=/ruta/a/chromium node laboratorio/terminal/probar-acs-real.cjs \
+  http://127.0.0.1:8765 /ruta/acs.jar
+```
+
+El JAR escribe secuencias DEC ACS de prueba por el PTY del invitado
+(no ejecuta ncurses). Comprueba los bordes G0/G1 en el DOM, ASCII fuera
+del juego, bloqueo de OSC/DCS y cierre natural por entrada del usuario.
+La prueba separada `test-ncurses-acs.mjs` comprueba la salida de ncurses
+real en el host.
