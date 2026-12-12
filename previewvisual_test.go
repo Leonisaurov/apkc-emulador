@@ -2550,7 +2550,7 @@ func TestD215RecyclerViewBrowserModel(t *testing.T) {
 			t.Fatalf("visible rows=%v", got)
 		}
 		for i := first; i < first+6; i++ {
-			if got[fmt.Sprintf("Row %d", i)] == nil {
+			if got[fmt.Sprintf("Row %d", i)] == nil && !(i == 2 && got["Row 2 updated"] != nil) {
 				t.Fatalf("missing row %d", i)
 			}
 		}
@@ -2578,5 +2578,43 @@ func TestD215RecyclerViewBrowserModel(t *testing.T) {
 			t.Fatalf("identity not recovered %s", k)
 		}
 	}
+	// The original RecyclerView.onTouchEvent consumes a captured primary pointer.
+	if e = s.aplicaEvento(eventoUsuario{Tipo: "arrastrar", Dato: "vista-codigo-0.0:0:-128:0.5:0.8:3000"}); e != nil {
+		t.Fatal(e)
+	}
+	s.actualizaRes()
+	touch := visible(3)
+	for i := 3; i < 6; i++ {
+		k := fmt.Sprintf("Row %d", i)
+		if back[k] != touch[k] {
+			t.Fatalf("touch identity changed %s", k)
+		}
+	}
+	if e = s.aplicaEvento(eventoUsuario{Tipo: "arrastrar", Dato: "vista-codigo-0.0:0:128:0.5:0.2:3000"}); e != nil {
+		t.Fatal(e)
+	}
+	s.actualizaRes()
+	restored := visible(0)
+	for k, v := range before {
+		if restored[k] != v {
+			t.Fatalf("touch identity not recovered %s", k)
+		}
+	}
+	if e = s.aplicaEvento(eventoUsuario{Tipo: "pulsar", Dato: "vista-codigo-0.3"}); e != nil {
+		t.Fatal(e)
+	}
+	s.actualizaRes()
+	updated := visible(0)
+	if updated["Row 2 updated"] == nil {
+		t.Fatalf("adapter update missing: %v; warnings=%v", updated, s.res.Avisos)
+	}
+	for k, v := range before {
+		if k != "Row 2" && updated[k] != v {
+			t.Fatalf("unaffected identity changed %s", k)
+		}
+	}
+	t.Log("notifyItemChanged rebinds row 2; other visible row identities retained")
+	t.Log("original touch callbacks: six initial rows -> 3..8 -> six initial rows")
+
 	t.Log("six original rows -> 3..8 -> six original rows, all visible identities and viewport clipping verified")
 }

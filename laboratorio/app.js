@@ -216,14 +216,14 @@ $('entrada').addEventListener('submit', e => {
 $('cancelarTexto').onclick = cerrarCampo;
 canvas.addEventListener('pointerdown', e => {
   if (!modelo || ocupado || !e.isPrimary) return;
-  gesto = { id: e.pointerId, y: e.clientY, x: e.clientX, base: desplazamiento, movido: false };
+  gesto = { id: e.pointerId, y: e.clientY, x: e.clientX, base: desplazamiento, movido: false, start:e.timeStamp };
   if (pintado?.valida && !pintado.modelo?.dialogoVista) {
     const bounds=canvas.getBoundingClientRect();
     const px=(e.clientX-bounds.left)*pintado.ancho/bounds.width;
     const py=(e.clientY-bounds.top)*pintado.alto/bounds.height-(pintado.decor?.arriba||0);
     const r=oyenteEnPunto(pintado.modelo,pintado.ancho,pintado.alto,px,py,desplazamiento,0,pintado.rects);
     const n=r && nodosAplanados(pintado.modelo).map(v=>v.nodo).find(n=>n?.idRef===r.idRef);
-    if(n?.tactil && r.idRef.startsWith('vista-dinamica-')) {
+    if(n?.tactil && (r.idRef.startsWith('vista-dinamica-') || r.idRef.startsWith('vista-codigo-'))) {
       gesto.tactil={ref:r.idRef, fx:Math.max(0,Math.min(1,(px-r.x)/r.ancho)), fy:Math.max(0,Math.min(1,(py-r.y)/r.alto)), sx:pintado.ancho/bounds.width/pintado.escala,sy:pintado.alto/bounds.height/pintado.escala};
       detenerReloj();
     }
@@ -244,7 +244,7 @@ canvas.addEventListener('pointerup', e => {
   observarEntrada(e.pointerType,e);
   if (g.movido && g.tactil) {
     const t=g.tactil;
-    orden('--arrastrar',`${t.ref}:${(e.clientX-g.x)*t.sx}:${(e.clientY-g.y)*t.sy}:${t.fx}:${t.fy}`);
+    orden('--arrastrar',`${t.ref}:${(e.clientX-g.x)*t.sx}:${(e.clientY-g.y)*t.sy}:${t.fx}:${t.fy}:${Math.max(1,Math.min(10000,Math.round(e.timeStamp-g.start)))}`);
     return;
   }
   if (!g.movido) elegir(e);

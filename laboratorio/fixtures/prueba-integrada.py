@@ -35,7 +35,7 @@ lienzo=mod((lab/'vendor/lienzo.js').read_text());vista=mod((lab/'vendor/vista-pr
 observer=mod('export * from '+json.dumps(vista)+'; import {pintarModelo as paint} from '+json.dumps(vista)+'''; export function pintarModelo(c,m,o){
  const r=paint(c,m,o);window.__guestClock=m.ejecucion?.reloj||0;
  if(window.__victoryCapture){
-   const y=Math.floor(c.height*350/640),h=Math.floor(c.height*490/640)-y;
+   const y=Math.floor(c.height*350/640),h=Math.floor(c.height*580/640)-y;
    const a=c.getContext('2d').getImageData(0,y,c.width,h).data;let n=0;
    for(let i=0;i<a.length;i+=4)if(a[i]>140&&a[i]>1.5*a[i+1]&&a[i]>1.5*a[i+2])n++;
    if(n>(window.__victoryRedPeak||0)){window.__victoryRedPeak=n;
@@ -118,7 +118,7 @@ with sync_playwright() as p:
             for i,(x,y,tx,ty,w,h) in enumerate(actions):
                 old=full_cards();r=c.bounding_box();pt=lambda x,y:(r['x']+x/w*r['width'],r['y']+y/h*r['height'])
                 if i==len(actions)-1:
-                    baseline=c.evaluate("""c=>{const y=Math.floor(c.height*350/640),h=Math.floor(c.height*490/640)-y,a=c.getContext('2d').getImageData(0,y,c.width,h).data;let n=0;for(let i=0;i<a.length;i+=4)if(a[i]>140&&a[i]>1.5*a[i+1]&&a[i]>1.5*a[i+2])n++;return n}""")
+                    baseline=c.evaluate("""c=>{const y=Math.floor(c.height*350/640),h=Math.floor(c.height*580/640)-y,a=c.getContext('2d').getImageData(0,y,c.width,h).data;let n=0;for(let i=0;i<a.length;i+=4)if(a[i]>140&&a[i]>1.5*a[i+1]&&a[i]>1.5*a[i+2])n++;return n}""")
                     assert baseline<=1000,('unexpected red pixels before victory',baseline)
                     page.evaluate('()=>{window.__victoryCapture=true;window.__victoryRedPeak=0;window.__victoryPng=null}')
                 if (x,y)==(tx,ty):page.mouse.click(*pt(x,y))
@@ -293,6 +293,18 @@ with sync_playwright() as p:
         click_text('SCROLL +120');assert rows()==['Row '+str(i) for i in range(3,9)],rows();shot('D215-rv-scroll');c.screenshot(path=str(out/'D215-rv-scroll-canvas.png'))
         click_text('SCROLL -120');assert rows()==['Row '+str(i) for i in range(6)],rows();shot('D215-rv-back');c.screenshot(path=str(out/'D215-rv-back-canvas.png'))
         print('PASS: actual AndroidX row creation, scroll and clipped viewport',flush=True)
+        def swipe(row,delta):
+            pos=page.evaluate("""t=>{const a=window.__textos.find(v=>v.text===t),c=document.querySelector('canvas'),r=c.getBoundingClientRect();return {x:r.left+a.x,y:r.top+a.y,scale:r.width/360}}""",row)
+            x,y=round(pos['x']),round(pos['y']);dy=round(delta*pos['scale'])
+            page.mouse.move(x,y);page.mouse.down()
+            for i in range(1,9):
+                page.mouse.move(x,y+round(dy*i/8));page.wait_for_timeout(350)
+            page.mouse.up();idle()
+        swipe('Row 4',-128);assert rows()==['Row '+str(i) for i in range(3,9)],rows();shot('D217-rv-touch');c.screenshot(path=str(out/'D217-rv-touch-canvas.png'))
+        swipe('Row 4',128);assert rows()==['Row '+str(i) for i in range(6)],rows();shot('D217-rv-touch-back');c.screenshot(path=str(out/'D217-rv-touch-back-canvas.png'))
+        click_text('UPDATE ROW 2');assert page.evaluate("window.__textos.filter(x=>/^Row [0-9]+/.test(x.text)).map(x=>x.text)")==['Row 0','Row 1','Row 2 updated','Row 3','Row 4','Row 5'],page.evaluate('window.__textos');shot('D217-rv-adapter');c.screenshot(path=str(out/'D217-rv-adapter-canvas.png'))
+        print('PASS: original AndroidX onTouchEvent with browser pointer drag and reverse, notifyItemChanged with animations disabled',flush=True)
+
     elif caso == 'd21':
         assert txt('VECTOR D21'),page.evaluate('window.__textos')
         def color_pixels(rgb):

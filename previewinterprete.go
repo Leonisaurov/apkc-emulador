@@ -1414,6 +1414,7 @@ type maquinaDalvik struct {
 	charsetUTF8      *objetoDalvik
 	clasesPrimitivas map[string]*objetoDalvik
 	emptySetJava     *objetoDalvik
+	emptyListD217    *objetoDalvik
 
 	inputListeners   []*registroInputDalvik
 	recrearPendiente bool
@@ -6561,14 +6562,31 @@ func (m *maquinaDalvik) intentaInputDalvik(manager, device bool, nombre, proto s
 // modelo a medias se leería como si la orden hubiera funcionado.
 // arrastraVistaD212 dispatches one primary pointer to the original OnTouchListener.
 // It does not infer an app-specific drop action. Coordinates are logical view pixels.
-func (m *maquinaDalvik) arrastraVistaD212(v *objetoDalvik, dx, dy, fx, fy float32) error {
-	l, ok := v.campos["vista.touchD20"].(*objetoDalvik)
-	if !ok || l == nil {
-		return fmt.Errorf("vista sin OnTouchListener")
+// The captured single-pointer route is shared by authored listeners and actual custom View DEX.
+type velocitySampleD217 struct {
+	t    int64
+	x, y float32
+}
+
+func (m *maquinaDalvik) tactilD217(v *objetoDalvik) bool {
+	if v == nil {
+		return false
 	}
-	met := m.buscaMetodo(l.clase, "onTouch", "(Landroid/view/View;Landroid/view/MotionEvent;)Z")
-	if met == nil {
-		return fmt.Errorf("listener sin onTouch")
+	if l, ok := v.campos["vista.touchD20"].(*objetoDalvik); ok && l != nil {
+		return true
+	}
+	met := m.buscaMetodo(ownerOfD17(v), "onTouchEvent", "(Landroid/view/MotionEvent;)Z")
+	return met != nil && met.item != nil
+}
+func (m *maquinaDalvik) arrastraVistaD212(v *objetoDalvik, dx, dy, fx, fy float32, duration int64) error {
+	l, _ := v.campos["vista.touchD20"].(*objetoDalvik)
+	var met *metodoDalvik
+	if l != nil {
+		met = m.buscaMetodo(l.clase, "onTouch", "(Landroid/view/View;Landroid/view/MotionEvent;)Z")
+	}
+	fallback := m.buscaMetodo(ownerOfD17(v), "onTouchEvent", "(Landroid/view/MotionEvent;)Z")
+	if met == nil && (fallback == nil || fallback.item == nil) {
+		return fmt.Errorf("vista sin receptor táctil DEX")
 	}
 	if v.anchoVista <= 0 || v.altoVista <= 0 {
 		return fmt.Errorf("vista sin medir")
@@ -6583,25 +6601,32 @@ func (m *maquinaDalvik) arrastraVistaD212(v *objetoDalvik, dx, dy, fx, fy float3
 	m.pasosBase = m.pasos
 	defer func() { m.pasosBase = base }()
 	m.interaccion++
-	send := func(action int32, x, y float32) (bool, error) {
-		ev := &objetoDalvik{clase: "Landroid/view/MotionEvent;", campos: map[string]any{"motion.actionD20": action, "motion.xD20": x - pos("X"), "motion.yD20": y - pos("Y"), "motion.rawXD20": x, "motion.rawYD20": y}}
-		result, err := m.ejecutaCuerpo(l.clase, met, []any{l, v, ev}, []string{l.clase, "Landroid/view/View;", "Landroid/view/MotionEvent;"})
-		return boolDe(result), err
+	start := m.ahora()
+	send := func(action int32, x, y float32, t int64) (bool, error) {
+		ev := &objetoDalvik{clase: "Landroid/view/MotionEvent;", campos: map[string]any{"motion.actionD20": action, "motion.xD20": x - pos("X"), "motion.yD20": y - pos("Y"), "motion.rawXD20": x, "motion.rawYD20": y, "motion.timeD217": start + t, "motion.downD217": start}}
+		if met != nil {
+			r, e := m.ejecutaCuerpo(met.declarante, met, []any{l, v, ev}, []string{l.clase, "Landroid/view/View;", "Landroid/view/MotionEvent;"})
+			if e != nil || boolDe(r) {
+				return boolDe(r), e
+			}
+		}
+		if fallback == nil || fallback.item == nil {
+			return false, nil
+		}
+		r, e := m.ejecutaCuerpo(fallback.declarante, fallback, []any{v, ev}, []string{ownerOfD17(v), "Landroid/view/MotionEvent;"})
+		return boolDe(r), e
 	}
-	handled, err := send(0, sx, sy)
-	if err != nil {
+	handled, err := send(0, sx, sy, 0)
+	if err != nil || !handled {
 		return err
-	}
-	if !handled {
-		return nil
 	}
 	for i := 1; i <= 4; i++ {
 		f := float32(i) / 4
-		if _, err = send(2, sx+dx*f, sy+dy*f); err != nil {
+		if _, err = send(2, sx+dx*f, sy+dy*f, duration*int64(i)/5); err != nil {
 			return err
 		}
 	}
-	_, err = send(1, sx+dx, sy+dy)
+	_, err = send(1, sx+dx, sy+dy, duration)
 	return err
 }
 
@@ -6613,10 +6638,13 @@ func (m *maquinaDalvik) entregaEvento(tabla *tablaRecursos, e eventoUsuario, res
 		// A single captured pointer moves relative to its initial center. Convert each
 		// point to the target's current local coordinates, even if its listener moves it.
 		parts := strings.Split(e.Dato, ":")
-		if len(parts) != 3 && len(parts) != 5 {
-			return fmt.Errorf("arrastrar requiere id:dx:dy[:fracciónX:fracciónY]")
+		if len(parts) != 3 && len(parts) != 5 && len(parts) != 6 {
+			return fmt.Errorf("arrastrar requiere id:dx:dy[:fracciónX:fracciónY[:ms]]")
 		}
 		v := m.vistaTablaD20(parts[0])
+		if strings.HasPrefix(parts[0], "vista-codigo-") {
+			v = m.vistaCodigoPorRuta(parts[0])
+		}
 		if v == nil || !visibilidadMedidaDeVista(v, m) {
 			return fmt.Errorf("vista no encontrada: %s", parts[0])
 		}
@@ -6629,7 +6657,7 @@ func (m *maquinaDalvik) entregaEvento(tabla *tablaRecursos, e eventoUsuario, res
 			return fmt.Errorf("dy inválido")
 		}
 		fx, fy := 0.5, 0.5
-		if len(parts) == 5 {
+		if len(parts) >= 5 {
 			fx, err = strconv.ParseFloat(parts[3], 32)
 			if err != nil || math.IsNaN(fx) || fx < 0 || fx > 1 {
 				return fmt.Errorf("fracción X inválida")
@@ -6639,7 +6667,14 @@ func (m *maquinaDalvik) entregaEvento(tabla *tablaRecursos, e eventoUsuario, res
 				return fmt.Errorf("fracción Y inválida")
 			}
 		}
-		return m.arrastraVistaD212(v, float32(dx), float32(dy), float32(fx), float32(fy))
+		duration := int64(400)
+		if len(parts) == 6 {
+			duration, err = strconv.ParseInt(parts[5], 10, 64)
+			if err != nil || duration < 1 || duration > 10000 {
+				return fmt.Errorf("duración inválida")
+			}
+		}
+		return m.arrastraVistaD212(v, float32(dx), float32(dy), float32(fx), float32(fy), duration)
 	case "pulsar":
 		if strings.HasPrefix(e.Dato, "vista-dinamica-") {
 			v := m.vistaTablaD20(e.Dato)
@@ -9972,7 +10007,17 @@ func (m *maquinaDalvik) errorDeInicializador(err error) error {
 	return envoltorio
 }
 
+func (m *maquinaDalvik) emptyListJavaD217() *objetoDalvik {
+	if m.emptyListD217 == nil {
+		m.emptyListD217 = &objetoDalvik{clase: "Ljava/util/ArrayList;", campos: map[string]any{"lista.inmutable": true}, lista: []any{}}
+	}
+	return m.emptyListD217
+}
 func (m *maquinaDalvik) leeEstatico(f dexField) (any, error) {
+	if f.owner == "Ljava/util/Collections;" && f.name == "EMPTY_LIST" && f.typeOf == "Ljava/util/List;" {
+		return m.emptyListJavaD217(), nil
+	}
+
 	if f.owner == f.typeOf {
 		if v := m.graphicsEnumD19(f.owner, f.name); v != nil {
 			return v, nil
@@ -15244,6 +15289,155 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			return v, ok, e
 		}
 	}
+	if es("Landroid/view/MotionEvent;") && nombre == "obtain" && proto == "(Landroid/view/MotionEvent;)Landroid/view/MotionEvent;" && len(vals) == 1 {
+		from, _ := vals[0].(*objetoDalvik)
+		if from == nil {
+			return nil, true, nuevaExcepcion("Ljava/lang/NullPointerException;", "event")
+		}
+		fields := map[string]any{}
+		for k, v := range from.campos {
+			fields[k] = v
+		}
+		return &objetoDalvik{clase: from.clase, campos: fields}, true, nil
+	}
+	if obj != nil && es("Landroid/view/MotionEvent;") && obj.campos["motion.actionD20"] != nil {
+		switch nombre + proto {
+		case "getActionIndex()I":
+			return int32(0), true, nil
+		case "findPointerIndex(I)I":
+			id, e := aInt32(vals[0])
+			if e != nil {
+				return nil, true, e
+			}
+			if id == 0 {
+				return int32(0), true, nil
+			}
+			return int32(-1), true, nil
+		case "getX(I)F", "getY(I)F":
+			id, e := aInt32(vals[0])
+			if e != nil {
+				return nil, true, e
+			}
+			if id != 0 {
+				return nil, true, nuevaExcepcion("Ljava/lang/IllegalArgumentException;", "pointerIndex")
+			}
+			if nombre == "getX" {
+				return obj.campos["motion.xD20"], true, nil
+			}
+			return obj.campos["motion.yD20"], true, nil
+		case "offsetLocation(FF)V":
+			dx, e := aFloat32(vals[0])
+			if e != nil {
+				return nil, true, e
+			}
+			dy, e := aFloat32(vals[1])
+			if e != nil {
+				return nil, true, e
+			}
+			x, _ := aFloat32(obj.campos["motion.xD20"])
+			y, _ := aFloat32(obj.campos["motion.yD20"])
+			obj.campos["motion.xD20"] = x + dx
+			obj.campos["motion.yD20"] = y + dy
+			return nil, true, nil
+		case "getEventTime()J", "getDownTime()J":
+			key := "motion.timeD217"
+			if nombre == "getDownTime" {
+				key = "motion.downD217"
+			}
+			if t, ok := obj.campos[key].(int64); ok {
+				return t, true, nil
+			}
+			return m.ahora(), true, nil
+		case "getSource()I":
+			return int32(0x1002), true, nil
+		case "recycle()V":
+			return nil, true, nil
+		}
+	}
+	if es("Landroid/view/VelocityTracker;") {
+		if nombre == "obtain" && proto == "()Landroid/view/VelocityTracker;" {
+			return &objetoDalvik{clase: "Landroid/view/VelocityTracker;", campos: map[string]any{}}, true, nil
+		}
+		if obj != nil {
+			switch nombre + proto {
+			case "addMovement(Landroid/view/MotionEvent;)V":
+				ev, _ := vals[0].(*objetoDalvik)
+				if ev == nil {
+					return nil, true, nuevaExcepcion("Ljava/lang/NullPointerException;", "event")
+				}
+				t, _ := ev.campos["motion.timeD217"].(int64)
+				x, _ := aFloat32(ev.campos["motion.xD20"])
+				y, _ := aFloat32(ev.campos["motion.yD20"])
+				hist, _ := obj.campos["vt.samplesD217"].([]velocitySampleD217)
+				if ev.campos["motion.actionD20"] == int32(0) {
+					hist = nil
+				}
+				if len(hist) > 0 && t < hist[len(hist)-1].t {
+					hist = nil
+				}
+				hist = append(hist, velocitySampleD217{t, x, y})
+				if len(hist) > 20 {
+					hist = hist[len(hist)-20:]
+				}
+				obj.campos["vt.samplesD217"] = hist
+				return nil, true, nil
+			case "clear()V", "recycle()V":
+				delete(obj.campos, "vt.samplesD217")
+				delete(obj.campos, "vt.x")
+				delete(obj.campos, "vt.y")
+				return nil, true, nil
+			case "computeCurrentVelocity(IF)V", "computeCurrentVelocity(I)V":
+				units, e := aInt32(vals[0])
+				if e != nil {
+					return nil, true, e
+				}
+				limit := float32(math.MaxFloat32)
+				if len(vals) == 2 {
+					limit, e = aFloat32(vals[1])
+					if e != nil {
+						return nil, true, e
+					}
+				}
+				hist, _ := obj.campos["vt.samplesD217"].([]velocitySampleD217)
+				vx, vy := float32(0), float32(0)
+				if len(hist) > 1 {
+					a, b := hist[len(hist)-2], hist[len(hist)-1]
+					for j := len(hist) - 2; j >= 0 && b.t-hist[j].t <= 100; j-- {
+						a = hist[j]
+					}
+					if dt := b.t - a.t; dt > 0 && dt <= 100 {
+						vx = (b.x - a.x) * float32(units) / float32(dt)
+						vy = (b.y - a.y) * float32(units) / float32(dt)
+					}
+				}
+				obj.campos["vt.x"] = max(-limit, min(limit, vx))
+				obj.campos["vt.y"] = max(-limit, min(limit, vy))
+				return nil, true, nil
+			case "getXVelocity(I)F", "getYVelocity(I)F", "getXVelocity()F", "getYVelocity()F":
+				if len(vals) == 1 {
+					id, _ := aInt32(vals[0])
+					if id != 0 {
+						return float32(0), true, nil
+					}
+				}
+				key := "vt.x"
+				if nombre == "getYVelocity" {
+					key = "vt.y"
+				}
+				v, _ := obj.campos[key].(float32)
+				return v, true, nil
+			}
+		}
+	}
+	if obj != nil && esVista() && nombre == "requestDisallowInterceptTouchEvent" && proto == "(Z)V" && len(vals) == 1 {
+		seen := map[*objetoDalvik]bool{}
+		for p := obj; p != nil && !seen[p]; {
+			seen[p] = true
+			p.campos["vista.disallowInterceptD217"] = boolDe(vals[0])
+			p, _ = p.campos[clavePadreVista].(*objetoDalvik)
+		}
+		return nil, true, nil
+	}
 	if obj != nil && es("Landroid/view/MotionEvent;") && obj.campos["motion.actionD20"] != nil && nombre == "getPointerId" && proto == "(I)I" && len(vals) == 1 {
 		i, e := aInt32(vals[0])
 		if e != nil {
@@ -15609,6 +15803,37 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 	// genérica y el `check-cast` posterior la especializa, así que esa clase no está en esVista.
 	esPortadorDeParametros := func() bool {
 		return obj != nil && (esVista() || strings.HasSuffix(obj.clase, "ViewPager;"))
+	}
+	if es("Ljava/util/Collections;") && receptor == nil {
+		if nombre == "emptyList" && proto == "()Ljava/util/List;" {
+			return m.emptyListJavaD217(), true, nil
+		}
+		if nombre == "unmodifiableList" && proto == "(Ljava/util/List;)Ljava/util/List;" && len(vals) == 1 {
+			backing, _ := vals[0].(*objetoDalvik)
+			if backing == nil {
+				return nil, true, nuevaExcepcion("Ljava/lang/NullPointerException;", "list")
+			}
+			return &objetoDalvik{clase: "Ljava/util/Collections$UnmodifiableList;", campos: map[string]any{"list.backingD217": backing}}, true, nil
+		}
+	}
+	if obj != nil {
+		if backing, ok := obj.campos["list.backingD217"].(*objetoDalvik); ok {
+			switch nombre {
+			case "add", "addAll", "set", "remove", "removeAll", "retainAll", "clear", "replaceAll", "sort", "removeIf":
+				return nil, true, nuevaExcepcion("Ljava/lang/UnsupportedOperationException;", "")
+			case "size", "isEmpty", "get", "contains", "containsAll", "indexOf", "lastIndexOf", "toArray", "equals", "hashCode", "toString":
+				return m.intentaStub([]string{"Ljava/util/List;", ownerOfD17(backing)}, nombre, proto, vals, backing)
+			case "iterator", "listIterator":
+				r, ok, e := m.intentaStub([]string{"Ljava/util/List;", ownerOfD17(backing)}, nombre, proto, vals, backing)
+				if cursor, ok := r.(*objetoDalvik); ok && cursor != nil {
+					cursor.campos["iterator.readOnlyD217"] = true
+				}
+				return r, ok, e
+			}
+		}
+		if obj.campos["iterator.readOnlyD217"] == true && (nombre == "remove" || nombre == "add" || nombre == "set") {
+			return nil, true, nuevaExcepcion("Ljava/lang/UnsupportedOperationException;", "")
+		}
 	}
 	// esLista reconoce la instancia de `java.util.ArrayList` que creó `new ArrayList()`: el estado
 	// vive en el objeto, así que cada lista lleva sus elementos y `get` respeta su índice. Se mira
@@ -19346,6 +19571,51 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 		if len(vals) == 1 && obj != nil && (es("Landroid/view/View;") || esVista()) {
 			if id, err := aInt32(vals[0]); err == nil {
 				obj.id = uint32(id)
+			}
+			return nil, true, nil
+		}
+	case "detachViewFromParent":
+		if obj != nil && (esVista() || es("Landroid/view/ViewGroup;")) && proto == "(I)V" && len(vals) == 1 {
+			i, e := aInt32(vals[0])
+			if e != nil {
+				return nil, true, e
+			}
+			if i < 0 || int(i) >= len(obj.hijosCodigo) {
+				return nil, true, nuevaExcepcion("Ljava/lang/IndexOutOfBoundsException;", "detach index %d", i)
+			}
+			h := obj.hijosCodigo[i]
+			obj.hijosCodigo = slices.Delete(obj.hijosCodigo, int(i), int(i)+1)
+			h.campos["vista.detachedFromD217"] = obj
+			delete(h.campos, clavePadreVista)
+			if obj.vistas[h.id] == h {
+				delete(obj.vistas, h.id)
+			}
+			if obj.id != 0 {
+				m.contenedores[obj.id] = append([]*objetoDalvik(nil), obj.hijosCodigo...)
+			}
+			return nil, true, nil
+		}
+	case "attachViewToParent":
+		if obj != nil && (esVista() || es("Landroid/view/ViewGroup;")) && proto == "(Landroid/view/View;ILandroid/view/ViewGroup$LayoutParams;)V" && len(vals) == 3 {
+			h, _ := vals[0].(*objetoDalvik)
+			if h == nil || h.campos["vista.detachedFromD217"] != obj {
+				return nil, true, nuevaExcepcion("Ljava/lang/IllegalStateException;", "view not detached from this parent")
+			}
+			r, ok, e := m.intentaStub(candidatos, "addView", proto, vals, obj)
+			if e == nil && ok {
+				delete(h.campos, "vista.detachedFromD217")
+			}
+			return r, ok, e
+		}
+	case "removeDetachedView":
+		if obj != nil && (esVista() || es("Landroid/view/ViewGroup;")) && proto == "(Landroid/view/View;Z)V" && len(vals) == 2 {
+			h, _ := vals[0].(*objetoDalvik)
+			if h == nil {
+				return nil, true, nuevaExcepcion("Ljava/lang/NullPointerException;", "view")
+			}
+			if h.campos["vista.detachedFromD217"] == obj {
+				delete(h.campos, "vista.detachedFromD217")
+				marcaRetiradas(h)
 			}
 			return nil, true, nil
 		}

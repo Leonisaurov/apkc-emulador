@@ -4037,7 +4037,7 @@ func publicaContenidoProgramatico(modelo *modeloVista, m *maquinaDalvik, v *obje
 		}
 		tipo := claseCorta(desc)
 		tipo = strings.TrimPrefix(strings.TrimPrefix(tipo, "android.widget."), "android.view.")
-		n := &nodoVista{Tipo: tipo, IDRef: ruta, Visible: visibilidadMedidaDeVista(v, m), Oyente: v.oyente != nil, Texto: v.texto, Pista: v.pista, declAncho: medidaWrap, declAlto: medidaWrap, layoutGravity: -1}
+		n := &nodoVista{Tipo: tipo, IDRef: ruta, Visible: visibilidadMedidaDeVista(v, m), Oyente: v.oyente != nil || m.tactilD217(v), Tactil: m.tactilD217(v), Texto: v.texto, Pista: v.pista, declAncho: medidaWrap, declAlto: medidaWrap, layoutGravity: -1}
 		aplicaColoresVistaD17(n, v)
 		if bits, ok := bitsDeVisibilidad(v.campos["vista.visibilidad"]); ok {
 			n.visibilidad = bits

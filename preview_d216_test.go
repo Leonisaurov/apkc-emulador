@@ -141,3 +141,44 @@ func TestD217IdentityMapSet(t *testing.T) {
 	call(s, setC, "clear", "()V")
 	bad(nil, coll, "newSetFromMap", "(Ljava/util/Map;)Ljava/util/Set;", nil)
 }
+
+func TestD217ReadOnlyListAndDetachedChild(t *testing.T) {
+	m := maquinaConTiposDeForName()
+	call := func(r any, c, n, p string, args ...any) any {
+		t.Helper()
+		v, ok, e := m.intentaStub([]string{c}, n, p, args, r)
+		if !ok || e != nil {
+			t.Fatalf("%s: %v %v", n, ok, e)
+		}
+		return v
+	}
+	const coll = "Ljava/util/Collections;"
+	const list = "Ljava/util/List;"
+	const group = "Landroid/view/ViewGroup;"
+	l := &objetoDalvik{clase: "Ljava/util/ArrayList;", campos: map[string]any{}}
+	w := call(nil, coll, "unmodifiableList", "(Ljava/util/List;)Ljava/util/List;", l)
+	call(l, list, "add", "(Ljava/lang/Object;)Z", "payload")
+	if call(w, list, "size", "()I") != int32(1) || call(w, list, "get", "(I)Ljava/lang/Object;", int32(0)) != "payload" {
+		t.Fatal("wrapper lost backing")
+	}
+	if _, ok, e := m.intentaStub([]string{list}, "clear", "()V", nil, w); !ok || e == nil {
+		t.Fatal("wrapper accepted mutation")
+	}
+	a := call(nil, coll, "emptyList", "()Ljava/util/List;")
+	b, e := m.leeEstatico(dexField{owner: coll, name: "EMPTY_LIST", typeOf: list})
+	if e != nil || a != b || call(a, list, "isEmpty", "()Z") != int32(1) {
+		t.Fatal("empty singleton")
+	}
+	p := &objetoDalvik{clase: "Landroid/widget/FrameLayout;", campos: map[string]any{}}
+	child := &objetoDalvik{clase: "Landroid/view/View;", campos: map[string]any{}}
+	params := &objetoDalvik{clase: "Landroid/view/ViewGroup$LayoutParams;", campos: map[string]any{}}
+	call(p, group, "addView", "(Landroid/view/View;Landroid/view/ViewGroup$LayoutParams;)V", child, params)
+	call(p, group, "detachViewFromParent", "(I)V", int32(0))
+	if len(p.hijosCodigo) != 0 || child.campos[clavePadreVista] != nil {
+		t.Fatal("child still attached")
+	}
+	call(p, group, "attachViewToParent", "(Landroid/view/View;ILandroid/view/ViewGroup$LayoutParams;)V", child, int32(0), params)
+	if len(p.hijosCodigo) != 1 || p.hijosCodigo[0] != child || child.campos[clavePadreVista] != p {
+		t.Fatal("child identity lost")
+	}
+}
