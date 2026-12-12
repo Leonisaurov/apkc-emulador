@@ -1,0 +1,54 @@
+#!/usr/bin/env python3
+"""Agrega a una distribución los recursos de escritorio ya preparados, sin acceso de red."""
+import argparse
+import hashlib
+import os
+from pathlib import Path
+import shutil
+
+V86 = {
+    'libv86.js': '512855811e6888bc85dbd3d7a3b0b54f28232d9eb0ec7252bd9f01cc60691d04',
+    'v86.wasm': '89743e8a7cceb91f8a702b0bd84b975711e7feacff7803f577cde3cb4087502a',
+    'seabios.bin': '73e3f359102e3a9982c35fce98eb7cd08f18303ac7f1ba6ebfbe6cdc1c244d98',
+    'vgabios.bin': 'a4bc0d80cc3ca028c73dafa8fee396b8d054ce87ebd8abfbd31b06b437607880',
+}
+KERNEL = 'e44a37f8ba1dcd92faa809469d5fa1ffff7093684380af450c696f2333d37056'
+
+def digest(path):
+    with path.open('rb') as file:
+        return hashlib.file_digest(file, 'sha256').hexdigest()
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument('dist', type=Path)
+    p.add_argument('v86', type=Path)
+    p.add_argument('kernel', type=Path)
+    p.add_argument('artifacts', type=Path)
+    args = p.parse_args()
+    dest = args.dist.resolve() / 'java-desktop'
+    if not (dest / 'index.html').is_file() or dest.is_relative_to(Path(__file__).resolve().parent):
+        p.error('primero prepara una distribución fuera de laboratorio/')
+    assets = {name: args.v86 / name for name in V86}
+    assets.update({'guest-kernel': args.kernel, 'guest-initrd': args.artifacts / 'boot.gz',
+                   'guest-disk': args.artifacts / 'desktop.ext2'})
+    try:
+        for name, source in assets.items():
+            if not source.is_file() or not 0 < source.stat().st_size <= 512 * 1024 * 1024:
+                raise ValueError(f'recurso ausente o inválido: {source}')
+            if name in V86 and digest(source) != V86[name]:
+                raise ValueError(f'hash incorrecto: {name}')
+        if digest(args.kernel) != KERNEL:
+            raise ValueError('hash incorrecto: guest-kernel')
+        for name, source in assets.items():
+            tmp = dest / ('.staging-' + name)
+            try:
+                shutil.copyfile(source, tmp)
+                os.replace(tmp, dest / name)
+            finally:
+                tmp.unlink(missing_ok=True)
+    except (ValueError, OSError) as exc:
+        p.error(str(exc))
+    print(f'Recursos instalados en {dest}; inicia servir.py')
+
+if __name__ == '__main__':
+    main()

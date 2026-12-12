@@ -1,0 +1,10 @@
+:root { color-scheme: light dark; font: 1rem system-ui, sans-serif; }
+body { margin: 0; }
+main { margin: 2rem auto; padding: 0 1rem; max-width: 50rem; }
+p { max-width: 66ch; }
+form { display: flex; gap: .65rem; flex-wrap: wrap; align-items: center; }
+button, input { font: inherit; }
+button { padding: .35em .75em; }
+#openjdk { max-width: 100%; height: auto; outline: 1px solid CanvasText; }
+#screen { max-height: 9rem; overflow: hidden; }
+#screen > div { white-space: pre; font-family: monospace; }

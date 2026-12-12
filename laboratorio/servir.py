@@ -1,11 +1,61 @@
 #!/usr/bin/env python3
 """Sirve exclusivamente una distribución preparada, en loopback."""
 import argparse
+import json
+import re
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 class Handler(SimpleHTTPRequestHandler):
+    def send_head(self):
+        # The desktop hard disk is accessed in bounded, same-origin Range GETs.
+        if self.path == '/java-desktop/sizes':
+            base = Path(self.directory) / 'java-desktop'
+            try:
+                sizes = {key: (base / name).stat().st_size for key, name in
+                         [('kernel', 'guest-kernel'), ('boot', 'guest-initrd'), ('disk', 'guest-disk')]}
+                if not all((base / n).is_file() for n in ('libv86.js', 'v86.wasm', 'seabios.bin', 'vgabios.bin')):
+                    raise FileNotFoundError()
+            except OSError:
+                self.send_error(404, 'Java desktop assets not prepared')
+                return None
+            data = json.dumps(sizes).encode()
+            self.send_response(200)
+            self.send_header('Content-Type', 'application/json')
+            self.send_header('Content-Length', str(len(data)))
+            self.end_headers()
+            if self.command != 'HEAD':
+                self.wfile.write(data)
+            return None
+        if self.path.split('?', 1)[0] != '/java-desktop/guest-disk':
+            return super().send_head()
+        path = Path(self.directory) / 'java-desktop/guest-disk'
+        try:
+            size = path.stat().st_size
+        except OSError:
+            self.send_error(404)
+            return None
+        match = re.fullmatch(r'bytes=(\d{1,10})-(\d{1,10})', self.headers.get('Range', ''))
+        if not match:
+            self.send_error(416, 'Bounded Range required')
+            return None
+        start, end = map(int, match.groups())
+        if not 0 <= start <= end < size or end - start + 1 > 1024 * 1024:
+            self.send_error(416, 'Invalid Range')
+            return None
+        self.send_response(206)
+        self.send_header('Content-Type', 'application/octet-stream')
+        self.send_header('Accept-Ranges', 'bytes')
+        self.send_header('Content-Range', f'bytes {start}-{end}/{size}')
+        self.send_header('Content-Length', str(end - start + 1))
+        self.end_headers()
+        if self.command != 'HEAD':
+            with path.open('rb') as file:
+                file.seek(start)
+                self.wfile.write(file.read(end - start + 1))
+        return None
+
     def end_headers(self):
         self.send_header('Cross-Origin-Opener-Policy', 'same-origin')
         self.send_header('Cross-Origin-Embedder-Policy', 'require-corp')

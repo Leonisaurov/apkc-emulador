@@ -2,21 +2,23 @@
 <html lang="es"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'; worker-src blob:; img-src data:; style-src 'self'">
+<link rel="stylesheet" href="./local-jar.css">
 <title>Java de escritorio · APKC</title>
 <main>
+<nav aria-label="Modos"><a href="../">Laboratorio APKC</a></nav>
 <h1>Java de escritorio</h1>
 <p>El JAR se abre en un Linux aislado dentro de esta pestaña; no se sube a un servidor.
 Cada sesión acepta un archivo. Solo usa JAR de confianza en esta vista experimental.</p>
 <form id="open-jar">
 <label for="jar-file">JAR local</label>
 <input type="file" id="jar-file" accept=".jar,application/java-archive" required>
-<button id="boot-jar" type="submit">Abrir JAR</button>
+<button id="boot-jar" type="submit" disabled>Abrir JAR</button>
 </form>
-<p id="status" role="status">Selecciona un JAR de hasta 1 MiB.</p>
+<p id="status" role="status">Comprobando los recursos locales…</p>
+<noscript>Activa JavaScript para usar este modo local.</noscript>
 <button id="refresh-frame" type="button" hidden>Actualizar pantalla</button>
 <div id="screen"><div></div><canvas></canvas></div>
 <canvas id="openjdk" width="640" height="480" tabindex="0" aria-label="Pantalla de OpenJDK" hidden></canvas>
 </main>
-<script src="/libv86.js"></script>
-<script type="module" src="/local-jar-view.js"></script>
+<script type="module" src="./local-jar-view.js"></script>
 </html>

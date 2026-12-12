@@ -16,7 +16,7 @@ const files = new Map([
 const size=q=>fs.statSync(files.get(q)).size;
 const assets=__dirname;
 const readAsset=name=>path.join(assets,name);
-for(const name of ['visible-panel.js','local-jar-view.js','local-jar-iso.js']){
+for(const name of ['visible-panel.js','local-jar-view.js','local-jar-iso.js','local-jar.css']){
   files.set('/'+name,readAsset(name));
 }
 const [painter, gauge, invalid] = process.argv.slice(6);
@@ -39,7 +39,7 @@ if(q.url==='/guest-disk'){
  ranges++; diskBytes+=end-start+1;
  return fs.createReadStream(f,{start,end}).pipe(r);
 }
-r.writeHead(200,{'Content-Type':q.url.endsWith('wasm')?'application/wasm':q.url.endsWith('js')?'application/javascript':'application/octet-stream','Content-Length':size(q.url)});
+r.writeHead(200,{'Content-Type':q.url.endsWith('css')?'text/css':q.url.endsWith('wasm')?'application/wasm':q.url.endsWith('js')?'application/javascript':'application/octet-stream','Content-Length':size(q.url)});
 fs.createReadStream(f).pipe(r);});
 (async()=>{await new Promise(r=>srv.listen(0,'127.0.0.1',r));const url='http://127.0.0.1:'+srv.address().port;
 if(serveOnly){

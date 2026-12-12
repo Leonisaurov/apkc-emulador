@@ -59,3 +59,16 @@ Para abrir la página manualmente, ejecuta el mismo comando Node con
 imprime en el mismo computador. El servidor escucha solo en loopback,
 admite únicamente GET y sirve rutas fijas de código y disco. Los artefactos
 son temporales, no se incluyen en Git.
+
+## Abrir desde la distribución del laboratorio
+
+Usa `preparar-java-desktop.py` y `servir.py` como se describe en el
+[README principal del laboratorio](../../README.md#java-de-escritorio-linux-y-openjdk-dentro-de-chromium).
+El selector también se puede comprobar por su flujo integrado con una
+distribución sin imágenes, otra con las imágenes instaladas y el
+`painter.jar` de la receta:
+
+```sh
+CHROME=/path/to/chromium node "$tool/probar-modo-laboratorio.cjs" \
+    "$DIST_BARE" "$DIST_READY" "$tmp/painter.jar"
+```

@@ -1,4 +1,4 @@
-# Laboratorio APKC (solo vista de APK)
+# Laboratorio APKC
 
 Marco y canvas de Studio, independientes del editor. Negro hasta cargar un APK. No representa un SO Android ni un launcher; no fabrica reloj, aplicaciones ni servicios. La pantalla es el modelo aproximado que `apkc preview` realmente genera. No promete compatibilidad universal.
 
@@ -104,3 +104,32 @@ normal de Swing usa HTML y sigue siendo el predeterminado.
   con ventanas y eventos de aplicaciones de escritorio reales.
 - [Linux gráfico dentro de Chromium](linux-guest/README.md): prueba reproducible
   de X11 en una máquina invitada. Todavía no carga los JAR de OpenJDK en ella.
+
+## Java de escritorio (Linux y OpenJDK dentro de Chromium)
+
+En el laboratorio, abre **Java de escritorio**. Es un modo independiente de
+**Consola Java (vista previa)** y **Abrir APK**. Requiere preparar los recursos
+en el propio computador; no los descarga al abrir la página. Si faltan,
+explica cómo habilitarlo y deja desactivado el botón **Abrir JAR**.
+
+1. Prepara la distribución con `preparar.sh` como arriba.
+2. Sigue la [receta de OpenJDK i386](openjdk-desktop/debian-i386/README.md) y
+   [del JAR local](openjdk-desktop/debian-i386/LOCAL-JAR.md) para generar
+   `vmlinuz`, `boot.gz` y `desktop.ext2` en modo `--local-jar-loader`.
+   Usa los [recursos v86 fijados](linux-guest/README.md).
+3. Instálalos en la carpeta de distribución (sin red ni Java del anfitrión
+   al ejecutarlos en el navegador):
+
+   ```sh
+   python3 laboratorio/preparar-java-desktop.py /ruta/dist-apkc-lab \
+       "$PINNED" "$tmp/vmlinuz" "$tmp/artifacts"
+   python3 laboratorio/servir.py /ruta/dist-apkc-lab
+   ```
+
+El invitado utiliza Java 17 y X11 con Swing real, sin adaptador de red.
+Elige manualmente un JAR **de confianza** de hasta 1 MiB con clase
+principal; no se sube y no se guarda entre sesiones. Este modo usa 512
+MiB de RAM virtual y el arranque inicial puede tardar varios minutos;
+lee por rangos el disco local en lugar de transferirlo completo de golpe.
+La interfaz experimental admite clics y teclas alfanuméricas/Enter, no
+promete compatibilidad universal ni reemplaza la consola o el arnés X11.
