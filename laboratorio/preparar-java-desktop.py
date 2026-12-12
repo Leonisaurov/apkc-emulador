@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import os
+import re
 from pathlib import Path
 import shutil
 
@@ -39,6 +40,13 @@ def main():
                 raise ValueError(f'hash incorrecto: {name}')
         if digest(args.kernel) != KERNEL:
             raise ValueError('hash incorrecto: guest-kernel')
+        pin = args.artifacts / 'native-profile.sha256'
+        if pin.is_file():
+            if pin.stat().st_size != 65 or not re.fullmatch(r'[0-9a-f]{64}\n', pin.read_text(encoding='ascii')):
+                raise ValueError('perfil ELF inválido')
+            assets['native-profile.sha256'] = pin
+        else:
+            (dest / 'native-profile.sha256').unlink(missing_ok=True)
         for name, source in assets.items():
             tmp = dest / ('.staging-' + name)
             try:

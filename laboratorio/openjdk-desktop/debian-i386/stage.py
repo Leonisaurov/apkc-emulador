@@ -57,7 +57,11 @@ def main():
     parser.add_argument("--offline", action="store_true", help="reject missing packages; no download")
     parser.add_argument("--local-jar-loader", action="store_true",
                         help="run a preflight-bounded JAR loaded in the guest optical drive")
+    parser.add_argument("--local-x11-fixture", action="store_true",
+                        help="also approve only the authored libX11 executable for the local selector")
     args = parser.parse_args()
+    if args.local_x11_fixture and not args.local_jar_loader:
+        parser.error("the local X11 fixture requires --local-jar-loader")
     if args.local_jar_loader and args.visible_fixture:
         parser.error("choose the fixture-only or external-JAR mode")
     args.cache.mkdir(parents=True, exist_ok=True)
@@ -86,6 +90,13 @@ def main():
             shutil.copyfile(args.fixture, root / "opt/swing-frame.jar")
             launcher = "guest-init-local-jar.sh" if args.local_jar_loader else "guest-init-canvas.sh"
             shutil.copyfile(HERE / launcher, root / "init")
+            if args.local_x11_fixture:
+                exe = args.output / "apkc-native-dialog.elf"
+                subprocess.run(["sh", str(HERE / "native-x11/twm/dialog/build-i386.sh"),
+                                str(root), str(exe)], check=True)
+                pin = sha256(exe) + "\n"
+                (root / "opt/apkc-native.sha256").write_text(pin, encoding="ascii")
+                (args.output / "native-profile.sha256").write_text(pin, encoding="ascii")
             if args.local_jar_loader:
                 with (root / "etc/passwd").open("a") as f:
                     f.write("apkc:x:1000:1000:APKC guest app:/tmp/apkc-user:/bin/sh\n")

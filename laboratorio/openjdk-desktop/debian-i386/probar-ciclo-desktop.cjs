@@ -64,7 +64,7 @@ window.V86=class {
       current.line('APKC_LOCAL_JAR_STARTED_AS_UID_1000');
       current.line(current.picture);
     });
-    await status.getByText(/Esperando su primera ventana/).waitFor();
+    await status.getByText(/Esperando la primera ventana/).waitFor();
     assert.equal(await canvas.isVisible(),false);
     await page.evaluate(()=> {
       window.sessions[0].line('APKC_LOCAL_JAR_WINDOW_MAPPED');

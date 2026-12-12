@@ -10,6 +10,25 @@ export function localJarIso(bytes) {
       bytes[0] !== 80 || bytes[1] !== 75 || bytes[2] !== 3 || bytes[3] !== 4) {
     throw new Error("Selecciona un JAR ZIP de hasta 1 MiB.");
   }
+  return localDisc(bytes, "APP.JAR;1", "APKC_LOCAL_JAR");
+}
+
+// Gate the sole experimental native profile before any guest is created.
+export async function localPinnedElfIso(bytes, expected, cryptoApi = globalThis.crypto) {
+  if (!(bytes instanceof Uint8Array) || bytes.length < 52 || bytes.length > MAX_LOCAL_JAR ||
+      !/^[0-9a-f]{64}$/.test(expected)) throw new Error("Ejecutable i386 no válido.");
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  if (view.getUint32(0,false) !== 0x7f454c46 || bytes[4] !== 1 || bytes[5] !== 1 || bytes[6] !== 1 ||
+      view.getUint16(16,true) !== 2 || view.getUint16(18,true) !== 3 || view.getUint32(20,true) !== 1) {
+    throw new Error("Solo se admite el ejecutable ELF i386 de la prueba.");
+  }
+  const hash = Array.from(new Uint8Array(await cryptoApi.subtle.digest("SHA-256", bytes)),
+    x=>x.toString(16).padStart(2,"0")).join("");
+  if (hash !== expected) throw new Error("El ELF no coincide con el binario aprobado para este laboratorio.");
+  return localDisc(bytes, "APP.ELF;1", "APKC_LOCAL_ELF");
+}
+
+function localDisc(bytes, fixedName, discName) {
   const total = DATA + Math.ceil(bytes.length / BLOCK);
   const out = new Uint8Array(total * BLOCK);
   const v = new DataView(out.buffer);
@@ -37,7 +56,7 @@ export function localJarIso(bytes) {
   write(p + 1, "CD001");
   byte(p + 6, 1);
   write(p + 8, "APKC".padEnd(32, " "));
-  write(p + 40, "APKC_LOCAL_JAR".padEnd(32, " "));
+  write(p + 40, discName.padEnd(32, " "));
   n32(p + 80, total);
   n16(p + 120, 1);
   n16(p + 124, 1);
@@ -62,7 +81,7 @@ export function localJarIso(bytes) {
   let directory = 20 * BLOCK;
   directory += record(directory, [0], 20, BLOCK, true);
   directory += record(directory, [1], 20, BLOCK, true);
-  record(directory, txt.encode("APP.JAR;1"), DATA, bytes.length, false);
+  record(directory, txt.encode(fixedName), DATA, bytes.length, false);
   out.set(bytes, DATA * BLOCK);
   return out.buffer;
 }

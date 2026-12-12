@@ -46,15 +46,41 @@ if ! $B mount -t iso9660 -o ro,nodev,nosuid,noexec,mode=0444,dmode=0555 /dev/sr0
  echo APKC_LOCAL_JAR_DISK_REJECTED; exec $B sleep 3600
 fi
 echo APKC_LOCAL_JAR_CD_READ_ONLY
-digest=$($B sha256sum /mnt/apkc-input/app.jar) || { echo APKC_LOCAL_JAR_REJECTED; exec $B sleep 3600; }
-echo "APKC_LOCAL_JAR_SHA256 ${digest%% *}"
+source=/mnt/apkc-input/app.jar
+native=0
 $B chown 1000:1000 /tmp/apkc-user
 $B chmod 700 /tmp/apkc-user
 as_user() {
  /usr/bin/setpriv --reuid=1000 --regid=1000 --clear-groups --no-new-privs    --inh-caps=-all --ambient-caps=-all --bounding-set=-all "$@"
 }
-if ! as_user "$JAVA" -Xint -XX:ActiveProcessorCount=1 -Xmx64m -cp /opt/swing-frame.jar LocalJarGuard; then
- exec $B sleep 3600
+reject_native() { echo APKC_LOCAL_ELF_REJECTED; exec $B sleep 3600; }
+if [ -f /mnt/apkc-input/app.elf ]; then
+ native=1
+ source=/mnt/apkc-input/app.elf
+ [ ! -e /mnt/apkc-input/app.jar ] && [ -f /opt/apkc-native.sha256 ] || reject_native
+ len=$($B wc -c < "$source")
+ [ "$len" -ge 52 ] && [ "$len" -le 1048576 ] || reject_native
+ $B chown 0:0 /opt /opt/apkc-native.sha256
+ $B chmod 0755 /opt
+ $B chmod 0444 /opt/apkc-native.sha256
+ expected=$($B cat /opt/apkc-native.sha256)
+ digest=$($B sha256sum "$source") || reject_native
+ [ "${digest%% *}" = "$expected" ] || reject_native
+ echo "APKC_LOCAL_ELF_SHA256 ${digest%% *}"
+ # The optical disk remains noexec. Only a root-owned copy of the pinned
+ # bytes can execute; no user path/name is involved and UID 1000 cannot edit it.
+ $B mkdir -m 0700 /tmp/apkc-exec
+ $B cp "$source" /tmp/apkc-exec/client
+ copy_digest=$($B sha256sum /tmp/apkc-exec/client) || reject_native
+ [ "${copy_digest%% *}" = "$expected" ] || reject_native
+ $B chmod 0555 /tmp/apkc-exec/client /tmp/apkc-exec
+ echo APKC_LOCAL_ELF_ADMITTED_PINNED_COPY
+else
+ digest=$($B sha256sum "$source") || { echo APKC_LOCAL_JAR_REJECTED; exec $B sleep 3600; }
+ echo "APKC_LOCAL_JAR_SHA256 ${digest%% *}"
+ if ! as_user "$JAVA" -Xint -XX:ActiveProcessorCount=1 -Xmx64m -cp /opt/swing-frame.jar LocalJarGuard; then
+  exec $B sleep 3600
+ fi
 fi
 
 /usr/bin/fc-cache -f || true
@@ -83,8 +109,26 @@ $B chmod 660 /tmp/.X11-unix/X81
  unset XDG_RUNTIME_DIR
  cd /tmp/apkc-user
  result=0
- as_user "$JAVA" -Xint -XX:ActiveProcessorCount=1 -Xmx96m -Djava.awt.headless=false \
+ if [ "$native" = 1 ]; then
+  as_user "$B" sh -c '
+    B=/bin/busybox
+    uid=$($B awk "/^Uid:/ {print \$2,\$3,\$4,\$5}" /proc/self/status)
+    [ "$uid" = "1000 1000 1000 1000" ] || exit 126
+    for name in CapInh CapPrm CapEff CapBnd CapAmb; do
+     bits=$($B awk -v key="$name:" "\$1 == key {print \$2}" /proc/self/status)
+     [ "$bits" = "0000000000000000" ] || exit 126
+    done
+    nnp=$($B awk "/^NoNewPrivs:/ {print \$2}" /proc/self/status)
+    [ "$nnp" = "1" ] || exit 126
+    [ ! -w /tmp/apkc-exec/client ] && [ ! -w /tmp/apkc-exec ] &&
+      [ ! -w /opt/apkc-native.sha256 ] && [ ! -w /opt ] || exit 126
+    echo APKC_LOCAL_ELF_UID_CAPS_GUARD_OK
+    exec /tmp/apkc-exec/client </dev/null > /tmp/apkc-user/application.log 2>&1
+  ' || result=$?
+ else
+  as_user "$JAVA" -Xint -XX:ActiveProcessorCount=1 -Xmx96m -Djava.awt.headless=false \
    -jar /mnt/apkc-input/app.jar > /tmp/apkc-user/application.log 2>&1 || result=$?
+ fi
  echo "APKC_LOCAL_JAR_EXITED $result"
 ) &
 echo APKC_LOCAL_JAR_STARTED_AS_UID_1000

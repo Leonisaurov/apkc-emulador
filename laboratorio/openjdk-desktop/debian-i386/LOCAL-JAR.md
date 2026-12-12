@@ -85,3 +85,39 @@ CHROME=/path/to/chromium node "$tool/probar-modo-laboratorio.cjs" \
 `node "$tool/test-desktop-session.cjs"` comprueba fotogramas tempranos,
 una ventana demorada, errores explícitos y que un fotograma pendiente
 no sobreviva al cierre/reinicio.
+
+## Seleccionar el ejecutable de prueba X11 i386
+
+No es un cargador de ejecutables arbitrarios. Con el mismo JAR de puente
+de la receta anterior, añade `--local-x11-fixture` a la preparación:
+
+```sh
+python3 "$tool/stage.py" --offline --local-jar-loader --local-x11-fixture \
+    "$CACHE_DEB" "$tmp/bridge.jar" "$tmp/elf-artifacts"
+python3 laboratorio/preparar-java-desktop.py "$DIST" "$PINNED" \
+    "$tmp/vmlinuz" "$tmp/elf-artifacts"
+python3 laboratorio/servir.py "$DIST"
+```
+
+Esto compila el cliente Xlib de prueba a partir del código del repositorio
+y las bibliotecas i386 validadas. Guarda el ELF **fuera** de la distribución
+en `$tmp/elf-artifacts/apkc-native-dialog.elf`. En **Java de escritorio**
+elige **X11 i386 (prueba aprobada)** y selecciona ese archivo. El navegador
+comprueba ELF32 i386 y SHA-256 antes de arrancar; una comprobación
+independiente del huésped compara los bytes montados con su pin fijo.
+Los archivos se entregan por el CD virtual de solo lectura y sin permisos
+de ejecución. El huésped copia los bytes exactos a un directorio propio
+de root sin permiso de escritura para la aplicación. Los ejecuta como
+UID/GID 1000, sin capacidades y con `NoNewPrivs`, sin NIC. El navegador no
+sube los bytes, no ejecuta el ELF en el anfitrión y no habilita este modo si
+los artefactos normales no incluyen el perfil.
+
+```sh
+node "$tool/test-local-elf-iso.cjs"
+CHROME=/path/to/chromium node "$tool/probar-elf-local.cjs" "$DIST" \
+    "$tmp/elf-artifacts/apkc-native-dialog.elf"
+```
+
+Este perfil verifica que el cliente aprobado arranca y dibuja su ventana
+real. El enfoque de teclado de clientes nativos con `twm` se verifica en
+[un arnés separado](native-x11/twm/README.md), no en este selector Xvfb.

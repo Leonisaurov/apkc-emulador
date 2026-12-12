@@ -7,6 +7,7 @@ export function desktopSession() {
       if (line === "APKC_LOCAL_JAR_STARTED_AS_UID_1000") started = true;
       if (line === "APKC_LOCAL_JAR_WINDOW_MAPPED" && started) mapped = true;
       const errors = {
+        APKC_LOCAL_ELF_REJECTED: "El huésped rechazó el ejecutable ELF no aprobado.",
         APKC_LOCAL_JAR_REJECTED: "El entorno aislado rechazó el archivo.",
         APKC_LOCAL_JAR_DISK_REJECTED: "No se pudo montar el JAR en modo de solo lectura.",
         APKC_LOCAL_JAR_NETWORK_REJECTED: "No se pudo verificar que el invitado esté aislado de la red.",
@@ -14,7 +15,7 @@ export function desktopSession() {
       };
       const exit = /^APKC_LOCAL_JAR_EXITED (\d{1,3})$/.exec(line);
       const reason = (Object.hasOwn(errors, line) && errors[line]) || (exit && (decoded ? "La aplicación se cerró." :
-        "El JAR terminó sin presentar una ventana X11.") + " Código: " + exit[1] + ".");
+        "La aplicación terminó sin presentar una ventana X11.") + " Código: " + exit[1] + ".");
       if (reason) {
         ended = true;
         return reason;

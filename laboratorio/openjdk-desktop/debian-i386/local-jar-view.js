@@ -1,7 +1,9 @@
-import {localJarIso, MAX_LOCAL_JAR} from "./local-jar-iso.js";
+import {localJarIso, localPinnedElfIso, MAX_LOCAL_JAR} from "./local-jar-iso.js";
 import {desktopSession} from "./desktop-session.js";
 import {desktopPanel} from "./desktop-panel.js";
 
+const mode = document.getElementById("executable-mode");
+const label = document.querySelector('label[for="jar-file"]');
 const form = document.getElementById("open-jar");
 const input = document.getElementById("jar-file");
 const button = document.getElementById("boot-jar");
@@ -24,6 +26,9 @@ async function readiness() {
     const info = await response.json();
     if (![info.kernel, info.boot, info.disk].every(n => Number.isSafeInteger(n) && n > 0 && n <= max)) throw new Error();
     images = info;
+    if (typeof info.elfSha256 === "string" && /^[0-9a-f]{64}$/.test(info.elfSha256)) {
+      mode.hidden = document.getElementById("executable-mode-label").hidden = false;
+    }
     button.disabled = false;
     status.textContent = "Selecciona un JAR de hasta 1 MiB.";
   } catch {
@@ -31,6 +36,14 @@ async function readiness() {
   }
 }
 await readiness();
+mode.addEventListener("change", () => {
+  const native = mode.value === "elf";
+  input.value = "";
+  input.accept = native ? ".elf,application/x-elf,application/octet-stream" : ".jar,application/java-archive";
+  label.textContent = native ? "ELF local" : "JAR local";
+  button.textContent = native ? "Abrir ELF" : "Abrir JAR";
+  status.textContent = native ? "Selecciona el ELF i386 aprobado para este laboratorio." : "Selecciona un JAR de hasta 1 MiB.";
+});
 function loadEngine() {
   if (typeof window.V86 === "function") return Promise.resolve();
   return new Promise((resolve, reject) => {
@@ -61,7 +74,7 @@ async function end(run, reason) {
     window.vm = null;
     screen.replaceChildren();
     stopping = false;
-    input.disabled = false;
+    input.disabled = mode.disabled = false;
     button.disabled = !images;
   }
 }
@@ -70,26 +83,29 @@ stop.addEventListener("click", () => void end(active, "Sesión cerrada. Puedes v
 form.addEventListener("submit", async event => {
   event.preventDefault();
   if (active || stopping || !images || input.files.length !== 1) return;
+  const native = mode.value === "elf";
+  if (native && mode.hidden) return;
   const run = {lifecycle:desktopSession(), starting:false, ready:false, media:null};
   active = run;
   window.serial = "";
   window.frames = 0;
-  button.disabled = input.disabled = true;
+  button.disabled = input.disabled = mode.disabled = true;
   stop.hidden = false;
-  status.textContent = "Preparando el JAR local…";
+  status.textContent = native ? "Validando el ELF local…" : "Preparando el JAR local…";
   run.timeout = setTimeout(() => void end(run, run.starting ?
-    "El JAR no mostró una ventana X11 a tiempo. Puedes volver a intentarlo." :
+    "La aplicación no mostró una ventana X11 a tiempo. Puedes volver a intentarlo." :
     "La máquina de Java no arrancó a tiempo. Puedes volver a intentarlo."), STARTUP_BUDGET_MS);
   try {
     const file = input.files[0];
-    if (file.size < 4 || file.size > MAX_LOCAL_JAR) throw new Error("Selecciona un JAR de hasta 1 MiB.");
+    if (file.size < 4 || file.size > MAX_LOCAL_JAR) throw new Error("El archivo debe tener como máximo 1 MiB.");
     const bytes = new Uint8Array(await file.arrayBuffer());
     if (active !== run) return;
-    run.media = localJarIso(bytes);
+    run.media = native ? await localPinnedElfIso(bytes, images.elfSha256) : localJarIso(bytes);
+    if (active !== run) return;
     const info = images;
     await loadEngine();
     if (active !== run) return;
-    status.textContent = "Arrancando Java dentro de esta pestaña…";
+    status.textContent = "Arrancando la máquina aislada…";
     const display = document.createElement("div");
     display.className = "guest-boot-display";
     display.append(document.createElement("div"), document.createElement("canvas"));
@@ -129,7 +145,7 @@ form.addEventListener("submit", async event => {
       if (line === "APKC_LOCAL_JAR_STARTED_AS_UID_1000") {
         run.starting = true;
         screen.hidden = true;
-        status.textContent = "Java inició el JAR. Esperando su primera ventana X11…";
+        status.textContent = "Esperando la primera ventana X11 de la aplicación…";
         run.pulse = setInterval(() => run.panel.probe(), 2000);
       }
     }, () => {

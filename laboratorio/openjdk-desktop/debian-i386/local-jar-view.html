@@ -10,6 +10,9 @@
 <p>El JAR se abre en un Linux aislado dentro de esta pestaña; no se sube a un servidor.
 Cada sesión acepta un archivo. Solo usa JAR de confianza en esta vista experimental.</p>
 <form id="open-jar">
+<label for="executable-mode" id="executable-mode-label" hidden>Formato</label>
+<select id="executable-mode" hidden><option value="jar">Java (.jar)</option>
+<option value="elf">X11 i386 (prueba aprobada)</option></select>
 <label for="jar-file">JAR local</label>
 <input type="file" id="jar-file" accept=".jar,application/java-archive" required>
 <button id="boot-jar" type="submit" disabled>Abrir JAR</button>

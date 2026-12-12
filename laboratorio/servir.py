@@ -20,6 +20,14 @@ class Handler(SimpleHTTPRequestHandler):
             except OSError:
                 self.send_error(404, 'Java desktop assets not prepared')
                 return None
+            profile = base / 'native-profile.sha256'
+            try:
+                if profile.is_file() and profile.stat().st_size == 65:
+                    pin = profile.read_text(encoding='ascii')
+                    if re.fullmatch(r'[0-9a-f]{64}\n', pin):
+                        sizes['elfSha256'] = pin.strip()
+            except (OSError, UnicodeError):
+                pass  # The optional profile must not disable ordinary JARs.
             data = json.dumps(sizes).encode()
             self.send_response(200)
             self.send_header('Content-Type', 'application/json')
