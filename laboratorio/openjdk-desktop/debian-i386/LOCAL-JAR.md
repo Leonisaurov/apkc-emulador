@@ -282,3 +282,47 @@ fixture de consola. El arnés comprueba entrada/salida de ese módulo,
 un clic del módulo Swing, el rechazo de un descriptor sin clase
 principal y la regresión del JAR tradicional. No prueba grafos con
 varios módulos, nuevas versiones de Java ni servicios nativos.
+
+### Refresco sin pérdida con recibo de versión
+
+El puente anuncia `APKC_LOCAL_JAR_FRAME_REUSE_V1` después del mapa válido.
+El panel sólo envía `S2 <versión visible>` si recibió ese anuncio; antes,
+y con un disco antiguo, usa `S` como siempre. El puente compara los
+307200 píxeles RGB antes de repetir el PNG: si son iguales al cuadro que
+el navegador dice haber mostrado, responde `SWING_FRAME_SAME <versión>`.
+Si cambió algún píxel, el navegador solicita versión 0 o ya se olvidó
+esa versión, entrega `SWING_FRAME_PNG_V2 <versión> <PNG>` íntegro.
+El puente conserva sólo las dos últimas capturas negociadas en esa
+sesión, porque un PNG puede seguir en tránsito cuando llega la solicitud
+del cuadro anterior. Una comparación de hash no
+sustituye la igualdad de píxeles. No se modifica la compresión, el límite
+del PNG ni el formato de las respuestas a C, T, E y demás entradas.
+
+El panel sólo acepta el recibo si corresponde al cuadro realmente pintado
+en la sesión actual y no hay otro PNG aún en decodificación. Un cuadro
+de entrada con formato anterior invalida esa referencia. Un recibo válido
+indica progreso sin repintar; un recibo antiguo, inválido o previo a la
+decodificación no lo hace. El temporizador de recuperación normal permite
+pedir un PNG entero de nuevo.
+
+Pruebas locales: `node test-desktop-session.cjs` cubre los controles del
+protocolo, incluyendo disco antiguo, recibo inválido y sesión cerrada;
+`SwingGuestCaptureHarness` comprueba una ráfaga repetida, un píxel alterado,
+recuperación tras una versión obsoleta y una sesión nueva. Son pruebas
+unitarias con Node y OpenJDK anfitrión.
+
+Prueba real del transporte: `probar-rune-pestanas.cjs --verify-static-refresh`
+comprueba que el menú de Rune no cambie ni un píxel dentro de cada pasada
+y mide siete refrescos en Chromium/OpenJDK 17 i386, sin NIC. Con el mismo
+navegador, invitado y versión sin modificar de Rune, el caché de una
+entrada envió 7 PNG (51346 B); el de dos, un PNG que seguía en cola y
+7 recibos (7475 B en total). Son bytes de respuesta UART, no una medición
+de velocidad ni una garantía para pantallas cambiantes. En ambas pruebas
+se comprobó el cierre de sesión.
+
+Regresión adicional con los dos IDs y el mismo Rune original: se abrió
+una segunda pestaña, se ingresó `apkcproof` en un solo envío, la
+primera siguió vacía y al regresar a la segunda volvió a aparecer el
+texto. La sesión cerró con código cero. Durante la interacción se
+observaron 24 PNG negociados y sólo un recibo de repetición, así que
+no se extrapola el ahorro del menú estático a la edición activa.

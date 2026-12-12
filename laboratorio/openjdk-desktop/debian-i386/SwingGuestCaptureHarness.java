@@ -1,0 +1,36 @@
+import java.awt.image.BufferedImage;
+import java.io.ByteArrayInputStream;
+import java.util.Base64;
+import javax.imageio.ImageIO;
+
+/** Host-only positive and negative controls; no X11 and no external JAR execution. */
+public class SwingGuestCaptureHarness {
+    private static void check(boolean condition) {
+        if (!condition) throw new AssertionError("capture protocol mismatch");
+    }
+    private static void full(String line, int id, int color) throws Exception {
+        String prefix = "SWING_FRAME_PNG_V2 " + id + " ";
+        check(line.startsWith(prefix));
+        byte[] bytes = Base64.getDecoder().decode(line.substring(prefix.length()));
+        check(bytes.length <= 140_000);
+        BufferedImage restored = ImageIO.read(new ByteArrayInputStream(bytes));
+        check(restored.getWidth() == 640 && restored.getHeight() == 480);
+        check(restored.getRGB(19, 33) == color);
+    }
+    public static void main(String[] args) throws Exception {
+        BufferedImage shot = new BufferedImage(640, 480, BufferedImage.TYPE_INT_RGB);
+        var first = new SwingGuestSerialDisplay.ReusableCapture();
+        full(first.sample(shot, 0), 1, 0xff000000);
+        for (int i = 0; i < 100; i++) check("SWING_FRAME_SAME 1".equals(first.sample(shot, 1)));
+        full(first.sample(shot, 0), 2, 0xff000000);
+        check("SWING_FRAME_SAME 1".equals(first.sample(shot, 1)));
+        shot.setRGB(19, 33, 0xff1234ab);
+        full(first.sample(shot, 1), 3, 0xff1234ab);
+        check("SWING_FRAME_SAME 3".equals(first.sample(shot, 3)));
+        full(first.sample(shot, 1), 4, 0xff1234ab); // expired id
+        check("SWING_FRAME_SAME 3".equals(first.sample(shot, 3)));
+        var otherSession = new SwingGuestSerialDisplay.ReusableCapture();
+        full(otherSession.sample(shot, 4), 1, 0xff1234ab);
+        System.out.println("X11_CAPTURE_REUSE_EXACT_RGB_STALE_AND_RESTART_OK");
+    }
+}

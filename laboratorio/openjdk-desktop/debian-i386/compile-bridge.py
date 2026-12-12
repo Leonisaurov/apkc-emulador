@@ -11,6 +11,7 @@ HERE = Path(__file__).resolve().parent
 BRIDGE = (
     'OpenJdkSwingDesktop',
     'SwingGuestSerialDisplay', 'SwingGuestSerialDisplay$1',
+    'SwingGuestSerialDisplay$ReusableCapture',
     'SwingGuestSerialDisplay$Pointer', 'SwingGuestSerialDisplay$PointerDevice',
     'LocalJarGuard', 'LocalJarGuard$Admission', 'LocalJarGuard$CheckedJar', 'X11VisibleWindow',
 )

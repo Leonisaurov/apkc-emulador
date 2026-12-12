@@ -3,9 +3,11 @@ import java.awt.Rectangle;
 import java.awt.Robot;
 import java.awt.event.InputEvent;
 import java.awt.event.KeyEvent;
+import java.awt.image.BufferedImage;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.nio.file.Path;
+import java.util.Arrays;
 import java.util.Base64;
 import javax.imageio.ImageIO;
 
@@ -28,15 +30,45 @@ public final class SwingGuestSerialDisplay {
         }
     }
 
-    private static void frame(Robot robot) throws Exception {
+    private static BufferedImage capture(Robot robot) throws Exception {
         robot.waitForIdle();
         Thread.sleep(120);
+        return robot.createScreenCapture(new Rectangle(0, 0, WIDTH, HEIGHT));
+    }
+
+    private static String png(BufferedImage image) throws Exception {
         ByteArrayOutputStream png = new ByteArrayOutputStream();
-        if (!ImageIO.write(robot.createScreenCapture(new Rectangle(0, 0, WIDTH, HEIGHT)), "png", png)
-                || png.size() > 140_000) {
+        if (!ImageIO.write(image, "png", png) || png.size() > 140_000)
             throw new IllegalArgumentException("invalid screenshot");
+        return Base64.getEncoder().encodeToString(png.toByteArray());
+    }
+
+    private static void frame(Robot robot) throws Exception {
+        System.out.println("SWING_FRAME_PNG " + png(capture(robot)));
+    }
+
+    // Cache only screenshots produced by the explicit negotiated capture
+    // request. Input-driven frames retain the original wire protocol.
+    static final class ReusableCapture {
+        private int[] previous;
+        private int[] older;
+        private int version;
+        private final int[] current = new int[WIDTH * HEIGHT];
+        String sample(BufferedImage image, int displayed) throws Exception {
+            image.getRGB(0, 0, WIDTH, HEIGHT, current, 0, WIDTH);
+            if ((displayed == version && previous != null && Arrays.equals(previous, current))
+                    || (displayed == version - 1 && older != null && Arrays.equals(older, current)))
+                return "SWING_FRAME_SAME " + displayed;
+            final String data = png(image);
+            version = Math.incrementExact(version);
+            // The most recently sent frame can still be travelling over the
+            // virtual UART. Keep exactly one earlier version (not a hash).
+            int[] replace = older;
+            older = previous;
+            previous = replace == null ? new int[current.length] : replace;
+            System.arraycopy(current, 0, previous, 0, current.length);
+            return "SWING_FRAME_PNG_V2 " + version + " " + data;
         }
-        System.out.println("SWING_FRAME_PNG " + Base64.getEncoder().encodeToString(png.toByteArray()));
     }
 
     public static void main(String[] args) throws Exception {
@@ -129,6 +161,7 @@ public final class SwingGuestSerialDisplay {
 
     private static void frames(Robot robot, X11VisibleWindow x11, boolean pinnedNative) throws Exception {
         boolean mapped = false;
+        ReusableCapture cached = null;
         if (x11 == null) frame(robot);
         try (Pointer pointer = new Pointer(new PointerDevice() {
             public void move(int x, int y) { robot.mouseMove(x, y); }
@@ -142,6 +175,7 @@ public final class SwingGuestSerialDisplay {
                     mapped = true;
                     System.out.println("APKC_LOCAL_JAR_WINDOW_MAPPED");
                     System.out.println("APKC_LOCAL_JAR_POINTER_V1");
+                    System.out.println("APKC_LOCAL_JAR_FRAME_REUSE_V1");
                 }
                 switch (words[0]) {
                     case "C":
@@ -162,6 +196,13 @@ public final class SwingGuestSerialDisplay {
                         if (words.length != 1) throw new IllegalArgumentException("invalid enter");
                         key(robot, KeyEvent.VK_ENTER);
                         break;
+                    case "S2":
+                        if (x11 == null || words.length != 2 || !words[1].matches("0|[1-9][0-9]{0,9}"))
+                            throw new IllegalArgumentException("invalid negotiated refresh");
+                        int displayed = Integer.parseInt(words[1]);
+                        if (cached == null) cached = new ReusableCapture();
+                        System.out.println(cached.sample(capture(robot), displayed));
+                        continue;
                     case "S":
                         if (words.length != 1) throw new IllegalArgumentException("invalid refresh");
                         break;

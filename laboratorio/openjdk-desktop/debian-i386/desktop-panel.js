@@ -49,7 +49,19 @@ export function desktopPanel(vm, canvas, session, onMarker, onFrame) {
     refreshTimers = [650, 1900].map(ms => setTimeout(refresh.request, ms));
   }
   function send(msg) { if (!closed) vm.serial_send_bytes(1, encoder.encode(msg + "\n")); }
-  const refresh=desktopRefresh(()=>send("S"));
+  let canReuse=false, displayed=0;
+  const refresh=desktopRefresh(()=>send(canReuse ? "S2 " + (drawn===frame ? displayed : 0) : "S"));
+  function presented() {
+    dragProbe = false;
+    onFrame();
+    if (enter) { enter = false; send("E"); settle(); }
+    refresh.frame();
+  }
+  function version(raw) {
+    if (!/^[1-9][0-9]{0,9}$/.test(raw)) return 0;
+    const number=Number(raw);
+    return number<=0x7fffffff ? number : 0;
+  }
   function flush() {
     if (!pending) return;
     const text = pending;
@@ -69,12 +81,28 @@ export function desktopPanel(vm, canvas, session, onMarker, onFrame) {
     const complete = overflow ? "" : line;
     line = "";
     overflow = false;
-    if (!complete.startsWith("SWING_FRAME_PNG ")) {
+    if (complete.startsWith("SWING_FRAME_SAME ")) {
+      const confirmed=version(complete.slice(17));
+      if (canReuse && confirmed!==0 && confirmed===displayed &&
+          drawn===frame && session.acceptsFrame() && session.activeFrame()) presented();
+      return;
+    }
+    let data, pictureID=0;
+    if (complete.startsWith("SWING_FRAME_PNG ")) {
+      data = complete.slice(16);
+    } else if (complete.startsWith("SWING_FRAME_PNG_V2 ")) {
+      if (!canReuse) return;
+      const boundary=complete.indexOf(" ",19);
+      if (boundary<0) return;
+      pictureID=version(complete.slice(19,boundary));
+      if (pictureID===0) return;
+      data=complete.slice(boundary+1);
+    } else {
       if (complete === "APKC_LOCAL_JAR_POINTER_V1" && session.acceptsFrame()) dragSupported = true;
+      if (complete === "APKC_LOCAL_JAR_FRAME_REUSE_V1" && session.acceptsFrame()) canReuse = true;
       if (complete) onMarker(complete);
       return;
     }
-    const data = complete.slice(16);
     if (!session.acceptsFrame() || data.length > 188000 || !/^[A-Za-z0-9+/=]+$/.test(data)) return;
     const sequence = ++frame;
     const img = new Image();
@@ -83,11 +111,9 @@ export function desktopPanel(vm, canvas, session, onMarker, onFrame) {
           img.width !== canvas.width || img.height !== canvas.height) return;
       if (!session.activeFrame()) return;
       drawn = sequence;
-      dragProbe = false;
+      displayed=pictureID;
       context.drawImage(img, 0, 0);
-      onFrame();
-      if (enter) { enter = false; send("E"); settle(); }
-      refresh.frame();
+      presented();
     };
     img.src = "data:image/png;base64," + data;
   }

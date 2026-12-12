@@ -81,11 +81,38 @@ const load = name => import('data:text/javascript;base64,' +
   canvasEvents.get('pointerdown')(tap);canvasEvents.get('pointerup')(tap);
   assert(target.typeText('apkcproof'));
   assert.deepEqual(output.slice(inputStart),[[1,'C 42 61\n'],[1,'T apkcproof\n']]);
+  send("SWING_FRAME_SAME 1"); // no negotiated receiver yet
+  assert.equal(readyFrames,1);
+  send("APKC_LOCAL_JAR_FRAME_REUSE_V1");
+  send(picture); images[2].onload();
+  assert.deepEqual(output.at(-1),[1,'S2 0\n']);
+  send("SWING_FRAME_PNG_V2 1 AAAA");
+  send("SWING_FRAME_SAME 1"); // image isn't decoded
+  assert.equal(readyFrames,2);
+  images[3].onload();
+  assert.equal(readyFrames,3);
+  target.probe();
+  assert.deepEqual(output.at(-1),[1,'S2 1\n']);
+  target.probe();
+  send("SWING_FRAME_SAME 01"); send("SWING_FRAME_SAME 2");
+  send("SWING_FRAME_SAME 2147483648");
+  assert.equal(readyFrames,3);
+  send("SWING_FRAME_SAME 1");
+  assert.equal(readyFrames,4);
+  assert.deepEqual(frames,[images[1],images[2],images[3]]);
+  send("SWING_FRAME_PNG_V2 2 AAAA");
+  send("SWING_FRAME_SAME 1"); // older version while newer PNG is decoding
+  assert.equal(readyFrames,4);
   send(picture);
-  session.terminate(); target.close(); images[2].onload();
-  assert.equal(readyFrames,1); assert.equal(events.size,0); assert.equal(canvasEvents.size,0);
+  images[5].onload(); images[4].onload(); // normal input frame invalidates the reusable id
+  target.probe(); assert.deepEqual(output.at(-1),[1,'S2 0\n']);
+  send("SWING_FRAME_SAME 1");
+  assert.equal(readyFrames,5);
+  send("SWING_FRAME_PNG_V2 3 AAAA");
+  session.terminate(); target.close(); images[6].onload();
+  assert.equal(readyFrames,5); assert.equal(events.size,0); assert.equal(canvasEvents.size,0);
   assert.equal(pageEvents.size,0); assert.equal(windowEvents.size,0);
-  assert.deepEqual(frames,[images[1],'clear']);
+  assert.deepEqual(frames,[images[1],images[2],images[3],images[5],'clear']);
   const retry=desktopSession();
   assert.equal(retry.acceptsFrame(),false);
   retry.marker(start);

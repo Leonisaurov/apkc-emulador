@@ -26,6 +26,7 @@ jar cfe "$tmp/demo.jar" SwingGuestSerialDisplay \
     -C "$tmp/classes" SwingGuestSerialDisplay.class \
     -C "$tmp/classes" 'SwingGuestSerialDisplay$Pointer.class' \
     -C "$tmp/classes" 'SwingGuestSerialDisplay$PointerDevice.class' \
+    -C "$tmp/classes" 'SwingGuestSerialDisplay$ReusableCapture.class' \
     -C "$tmp/classes" 'SwingGuestSerialDisplay$1.class' \
     -C "$tmp/classes" X11VisibleWindow.class
 python "$tool/extract-tinycore-kernel.py" "$PINNED/TinyCore-11.0.iso" "$tmp/vmlinuz"

@@ -8,7 +8,7 @@ const {chromium} = require('playwright');
 const {performance} = require('node:perf_hooks');
 
 const [work, server, jar, diagnostic] = process.argv.slice(2);
-assert(diagnostic === undefined || diagnostic === '--verify-writing' || diagnostic === '--diagnose-tab-retention');
+assert(diagnostic === undefined || diagnostic === '--verify-writing' || diagnostic === '--diagnose-tab-retention' || diagnostic === '--verify-static-refresh');
 const digest = crypto.createHash('sha256').update(fs.readFileSync(jar)).digest('hex');
 assert.equal(digest, 'cb68e4d0e8cf8b3a8ab158720688788a994324319e46a708c91501236033c6f0');
 const serv = spawn('python3', [server, path.join(work, 'dist'), '--port', '0'],
@@ -30,6 +30,38 @@ const serv = spawn('python3', [server, path.join(work, 'dist'), '--port', '0'],
         && request.method() === 'GET' && request.postData() === null) return route.continue();
     denied.push(request.url());
     return route.abort();
+  });
+  const staticRefresh=diagnostic==='--verify-static-refresh';
+  const requireReuse=staticRefresh || process.env.APKC_TEST_REQUIRE_REUSE==='1';
+  if (requireReuse) await page.addInitScript(()=>{
+    const stats={legacy:0,full:0,same:0,request:0,frameBytes:0,receiptBytes:0,requestedVersions:[]};
+    window.reuseProbe=stats;
+    let running,watch;
+    Object.defineProperty(window,'vm',{configurable:true,get:()=>running,set(vm){
+      if (running && watch) running.remove_listener("serial0-output-byte",watch);
+      running=vm; watch=undefined;
+      if (!vm) return;
+      let prefix="",length=0;
+      watch=n=>{
+        length++;
+        if (n===10) {
+          if (prefix.startsWith("SWING_FRAME_PNG_V2 ")) { stats.full++; stats.frameBytes+=length; }
+          else if (prefix.startsWith("SWING_FRAME_PNG ")) stats.legacy++;
+          else if (prefix.startsWith("SWING_FRAME_SAME ")) { stats.same++; stats.receiptBytes+=length; }
+          prefix="";length=0;
+        } else if (prefix.length<32) prefix+=String.fromCharCode(n);
+      };
+      vm.add_listener("serial0-output-byte",watch);
+      const original=vm.serial_send_bytes.bind(vm);
+      vm.serial_send_bytes=(port,raw)=>{
+        if (port===1 && raw[0]===83 && raw[1]===50) {
+          stats.request++;
+          if(stats.requestedVersions.length<100)
+            stats.requestedVersions.push(Number(new TextDecoder().decode(raw).slice(3).trim()));
+        }
+        return original(port,raw);
+      };
+    }});
   });
   let report;
   try {
@@ -81,6 +113,35 @@ const serv = spawn('python3', [server, path.join(work, 'dist'), '--port', '0'],
     await scan('first',[0,20,230,24],7,t=>/Untitled\s*1/.test(t)&&!/Untitled\s*2/.test(t));
     await click(18,9);
     await scan('menu',[0,22,146,126],6,t=>/New\s+Tab/.test(t)&&/Close\s+Tab/.test(t));
+    if (staticRefresh) {
+      const digestPixels=()=>page.evaluate(async ()=>{
+        const data=document.getElementById("openjdk").getContext("2d").getImageData(0,0,640,480).data;
+        return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",data)));
+      });
+      const pixels=await digestPixels();
+      const start=await page.evaluate(()=>window.reuseProbe);
+      for(let i=0;i<7;i++) {
+        const old=await page.evaluate(()=>window.frames);
+        await page.getByRole('button',{name:'Actualizar pantalla'}).click();
+        await page.waitForFunction(old=>window.frames>old,old,{timeout:30_000});
+        const counts=await page.evaluate(()=>window.reuseProbe);
+        console.log('RUNE_STATIC_REUSE_PROGRESS',i,JSON.stringify(counts));
+        assert.deepEqual(await digestPixels(),pixels,"Static Rune menu pixels changed");
+      }
+      const observed=await page.evaluate(()=>window.reuseProbe);
+      const delta=Object.fromEntries(['legacy','full','same','request','frameBytes','receiptBytes']
+        .map(key=>[key,observed[key]-start[key]]));
+      console.log('RUNE_STATIC_REFRESH_SEVEN_FRAME_BYTES',JSON.stringify(delta));
+      const control=process.env.APKC_TEST_ALLOW_LEGACY_CAPTURE==='1';
+      if(!control)
+        assert(observed.legacy>0&&observed.full>0&&delta.same>0&&observed.request>0,JSON.stringify(observed));
+      assert.deepEqual([denied,errors,sockets],[[],[],[]]);
+      console.log(control ? 'APKC_RUNE_STATIC_CAPTURE_CONTROL_OK' : 'APKC_RUNE_NEGOTIATED_STATIC_FULL_AND_IDENTICAL_RECEIPT_OK',JSON.stringify(observed));
+      await page.getByRole('button',{name:'Cerrar sesión'}).click();
+      await page.waitForFunction(()=>window.vm===null&&!document.getElementById('boot-jar').disabled&&
+        document.getElementById('stop-jar').hidden, null, {timeout:30_000});
+      return;
+    }
     await click(59,33);
     await scan('new',[0,20,250,24],7,t=>/Untitled\s*1/.test(t)&&/Untitled\s*2/.test(t));
     assert.deepEqual([denied,errors,sockets],[[],[],[]]);
@@ -135,6 +196,11 @@ const serv = spawn('python3', [server, path.join(work, 'dist'), '--port', '0'],
     await scan('second-restored',[16,47,150,24],7,t=>/^apkcproof\|?$/.test(t),2);
     assert.deepEqual([denied,errors,sockets],[[],[],[]]);
     console.log('APKC_RUNE_REAL_NEW_TAB_EXACT_TYPING_ISOLATED_AND_RETAINED_OK',digest);
+    if (requireReuse) {
+      const observed=await page.evaluate(()=>window.reuseProbe);
+      assert(observed.legacy>0&&observed.full>0&&observed.request>0,JSON.stringify(observed));
+      console.log('APKC_RUNE_NEGOTIATED_FULL_REFRESH_DURING_INPUT_OK',JSON.stringify(observed));
+    }
     await page.getByRole('button',{name:'Cerrar sesión'}).click();
     await page.waitForFunction(()=>window.vm===null&&!document.getElementById('boot-jar').disabled&&document.getElementById('stop-jar').hidden, null, {timeout:30_000});
     assert.deepEqual([denied,errors,sockets],[[],[],[]]);
