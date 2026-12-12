@@ -40,6 +40,26 @@ wm=$!
 $B sleep 2
 $B kill -0 "$wm" || { $B cat /tmp/twm.log; exit 8; }
 echo GUEST_TWM_RUNNING
+if [ -x /opt/apkc-native-dialog ]; then
+ if ! [ -e /sys/class/net/lo ] || ! [ -r /proc/net/route ] ||
+    [ "$($B wc -l < /proc/net/route)" -gt 1 ]; then exit 10; fi
+ for iface in /sys/class/net/*; do
+  [ ! -e "$iface/device" ] || exit 10
+ done
+ echo X11_NATIVE_DIALOG_NIC_FREE
+ /opt/apkc-native-dialog &
+ fixture=$!
+ for n in 1 2 3 4 5 6 7 8 9 10; do
+  "$B" kill -0 "$fixture" || exit 11
+  if /usr/bin/xwininfo -name "APKC Native Main" | "$B" grep -q "IsViewable"; then break; fi
+  "$B" sleep 1
+ done
+ /usr/bin/xwininfo -name "APKC Native Main"
+ $B stty -F /dev/ttyS1 raw -echo ispeed 115200 ospeed 115200
+ "$JAVA" -Xint -XX:ActiveProcessorCount=1 -Xmx144m -Djava.awt.headless=false \
+  -jar /opt/native-x11-frame.jar --dialog < /dev/ttyS1
+ exec $B sleep 3600
+fi
 (
  set +e
  /usr/bin/xmessage -title "Guest Xmessage" -geometry 230x110+35+35 -buttons Close:17 -default Close 'Stock Debian xmessage client'

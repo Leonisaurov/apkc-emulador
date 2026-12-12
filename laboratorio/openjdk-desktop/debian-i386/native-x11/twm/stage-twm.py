@@ -18,6 +18,7 @@ def main():
     ap.add_argument("twm", type=Path)
     ap.add_argument("output", type=Path)
     ap.add_argument("--debugfs", default="debugfs")
+    ap.add_argument("--dialog", type=Path, help="authored build-i386.sh fixture")
     a = ap.parse_args()
     if (a.twm.stat().st_size != TWM_BYTES or
             hashlib.sha256(a.twm.read_bytes()).hexdigest() != TWM_HASH):
@@ -33,6 +34,15 @@ def main():
         config = d / "twmrc"
         shutil.copyfile(HERE / "twmrc", config)
         source = {"/init": init, "/usr/bin/twm": d / "usr/bin/twm", "/opt/apkc-test-twmrc": config}
+        if a.dialog:
+            fixture = d / "native-dialog"
+            shutil.copy2(a.dialog, fixture)
+            # Only the fixed i386 fixture path is mounted; browser chooses no binaries.
+            header = fixture.read_bytes()[:20]
+            if not header.startswith(b"\x7fELF\x01\x01") or header[18:20] != b"\x03\x00":
+                ap.error("expected an i386 ELF from the authored fixture recipe")
+            fixture.chmod(0o755)
+            source["/opt/apkc-native-dialog"] = fixture
         commands = d / "commands"
         commands.write_text("rm /init\n" + "".join(
             f"write {file} {target}\n" for target,file in source.items()))

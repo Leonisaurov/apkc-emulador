@@ -1,9 +1,10 @@
 const {chromium}=require('playwright');
 const fs=require('node:fs'),http=require('node:http'),path=require('node:path'),assert=require('node:assert/strict');
 // Local test server only. It serves fixed artifact paths and accepts only GET.
-const [pinned, kernel, initrd, disk] = process.argv.slice(2);
+const [pinned, kernel, initrd, disk, mode] = process.argv.slice(2);
 assert(pinned && kernel && initrd && disk,
-  "usage: probar-twm.cjs pinned-inputs tinycore-vmlinuz boot.gz desktop.ext2");
+  "usage: probar-twm.cjs pinned-inputs tinycore-vmlinuz boot.gz desktop.ext2 [dialog]");
+assert(mode===undefined||mode==="dialog");
 const marker='SWING_FRAME_PNG';
 const mem=512, wait=225000;
 const files = new Map([
@@ -39,7 +40,8 @@ fs.createReadStream(f).pipe(r);});
 const browser=await chromium.launch({executablePath:process.env.CHROME||undefined,args:['--disable-background-networking']});
 try {const page=await browser.newPage({viewport:{width:1250,height:900}});const errors=[],blocked=[],ws=[];
 page.on('pageerror',e=>errors.push(e.message));page.on('websocket',w=>ws.push(w.url()));
-await page.route('**/*',r=>r.request().url().startsWith(url+'/')?r.continue():(blocked.push(r.request().url()),r.abort()));
+await page.route('**/*',r=>r.request().url().startsWith(url+'/')&&r.request().method()==='GET'&&r.request().postData()===null?
+  r.continue():(blocked.push(r.request().url()),r.abort()));
 await page.goto(url);
 const report=setInterval(async()=>{
  try { console.log('PROGRESS',ranges,diskBytes,(await page.evaluate(()=>window.serial)).slice(-350).trim()); } catch {}
@@ -50,6 +52,78 @@ await page.waitForFunction(()=>window.frames>=1,undefined,{timeout:wait})
 const canvas=page.locator('#openjdk');
 const script = await page.evaluate(()=>window.serial);
 assert.match(script,/GUEST_TWM_RUNNING/);
+if (mode === 'dialog') {
+  assert.match(script,/X11_NATIVE_DIALOG_NIC_FREE/);
+  async function nextFrame(after) {
+    await page.waitForFunction(after=>window.frames>after,after,{timeout:45000});
+  }
+  async function refresh() {
+    const previous = await page.evaluate(()=>{
+      window.vm.serial_send_bytes(1,new TextEncoder().encode('S\n'));
+      return window.frames;
+    });
+    await nextFrame(previous);
+  }
+  const settled = async (at,rgb) => {
+    for(let i=0;i<4;i++){
+      const observed=await page.evaluate(at=>Array.from(
+        document.querySelector('#openjdk').getContext('2d').getImageData(...at,1,1).data),at);
+      if(observed.join() === [...rgb,255].join())return;
+      await refresh();
+    }
+    throw new Error('Unexpected X11 pixel at '+at+'; expected '+rgb);
+  };
+  const main=[140,112];
+  const key = async (at, name, receipt) => {
+    const oldFrames = await page.evaluate(()=>window.frames);
+    await canvas.click({position:{x:at[0],y:at[1]}});
+    await nextFrame(oldFrames);
+    const previous = await page.evaluate(m=>window.serial.split(m).length, receipt);
+    const previousKeyFrame = await page.evaluate(()=>window.frames);
+    await page.keyboard.press(name);
+    await page.waitForFunction(([m,n])=>window.serial.split(m).length>n,[receipt,previous],{timeout:45000});
+    await nextFrame(previousKeyFrame);
+  };
+  await settled(main,[36,78,196]);
+  await key(main,'a','X11_NATIVE_MAIN_KEY_A');
+  await settled(main,[131,46,199]);
+  await page.evaluate(()=>window.beforeDialog=document.querySelector('#openjdk').getContext('2d').getImageData(0,0,640,480).data);
+  await key(main,'Enter','X11_NATIVE_TRANSIENT_REAL_PARENT');
+  let dialog;
+  for(let i=0;;i++){
+    dialog=await page.evaluate(()=>{
+      const pixels=document.querySelector('#openjdk').getContext('2d').getImageData(0,0,640,480).data;
+      let minX=640,minY=480,maxX=-1,maxY=-1,count=0;
+      for(let p=0;p<pixels.length;p+=4) {
+        if(pixels[p]!==195||pixels[p+1]!==75||pixels[p+2]!==33)continue;
+        const index=p/4,x=index%640,y=Math.floor(index/640);
+        minX=Math.min(minX,x);maxX=Math.max(maxX,x);minY=Math.min(minY,y);maxY=Math.max(maxY,y);count++;
+      }
+      // Authored solid fill, not the desktop viewer's app detection.
+      return count>=210*130?[Math.floor((minX+maxX)/2),Math.floor((minY+maxY)/2)]:null;
+    });
+    if(dialog)break;
+    if(i>=3)throw new Error('Native dialog content did not paint');
+    await refresh();
+  }
+  const background=await page.evaluate(([x,y])=>Array.from(window.beforeDialog.slice(
+    (y*640+x)*4,(y*640+x)*4+3)),dialog);
+  console.log('TWM_NATIVE_DIALOG_CENTER',dialog);
+  await key(dialog,'b','X11_NATIVE_DIALOG_KEY_B');
+  await settled(dialog,[40,126,174]);
+  await key(main,'c','X11_NATIVE_MAIN_KEY_C');
+  await settled(main,[54,161,69]);
+  await settled(dialog,[40,126,174]); // switching back didn't change dialog
+  await key(dialog,'Enter','X11_NATIVE_DIALOG_CLOSED');
+  await settled(dialog,background);
+  await settled(main,[54,161,69]);
+  await key(main,'a','X11_NATIVE_MAIN_KEY_A');
+  await settled(main,[131,46,199]);
+  const trace = (await page.evaluate(()=>window.serial)).split('X11_NATIVE_MAIN_CREATED').at(-1);
+  const expected = ['X11_NATIVE_MAIN_KEY_A', 'X11_NATIVE_TRANSIENT_REAL_PARENT',
+    'X11_NATIVE_DIALOG_KEY_B', 'X11_NATIVE_MAIN_KEY_C', 'X11_NATIVE_DIALOG_CLOSED', 'X11_NATIVE_MAIN_KEY_A'];
+  assert.deepEqual(trace.match(/X11_NATIVE_[A-Z_]+/g), expected);
+} else {
 assert.match(script,/GUEST_STOCK_X11_CLIENTS_READY/);
 assert.match(script,/"Guest Xmessage"/);
 assert.match(script,/"Guest Xev"/);
@@ -99,9 +173,11 @@ await page.waitForFunction(()=>window.serial.includes('keysym 0x61, a')&&window.
 const trace=await page.evaluate(()=>window.serial);
 assert.match(trace,/WM_INPUT_DOWN 1[\s\S]*WM_INPUT_MOVE[\s\S]*WM_INPUT_UP 1/);
 assert.match(trace,/WM_INPUT_DOWN 3[\s\S]*WM_INPUT_MOVE[\s\S]*WM_INPUT_UP 3/);
+}
 } finally {clearInterval(report);}
 console.log('GUEST_TAIL:',(await page.evaluate(()=>window.serial)).slice(-3000));
 assert.deepEqual(errors,[]);assert.deepEqual(blocked,[]);assert.deepEqual(ws,[]);
-console.log('V86_GUEST_STOCK_TWM_TWO_WINDOWS_MOVE_RESIZE_AND_KEY_OK',marker,[...methods].join(';'),ranges,diskBytes);
+console.log(mode==='dialog'?'V86_GUEST_TWM_NATIVE_XLIB_DIALOG_FOCUS_ROUNDTRIP_OK':
+ 'V86_GUEST_STOCK_TWM_TWO_WINDOWS_MOVE_RESIZE_AND_KEY_OK',marker,[...methods].join(';'),ranges,diskBytes);
 } finally {await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;}).finally(()=>srv.close());

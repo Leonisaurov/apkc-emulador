@@ -50,3 +50,40 @@ cada captura. Después de dimensionar, xev recibió la pulsación y
 liberación reales de `a`. La prueba hizo 2007 peticiones Range locales
 (70 874 624 bytes de disco), en ocho rutas GET para los artefactos;
 no abrió WebSockets ni peticiones externas.
+
+## Un proceso nativo con dos ventanas
+
+Esta segunda prueba reutiliza Xvfb, twm, el Canvas y la entrada XTEST. Un
+pequeño ejecutable i386 escrito en C enlaza con la **libX11 real** que
+ya está en el invitado, sin ejecutar Java para la aplicación gráfica. El
+propio proceso abre una ventana principal y, al recibir Enter, crea un
+diálogo transitorio no modal. Consulta `WM_TRANSIENT_FOR` en el servidor
+X11 para verificar que apunta a la ventana principal.
+
+Prepara el nuevo `fixture.jar` y `native-staging.ext2` con la misma
+receta anterior. Para enlazar sin instalar paquetes de desarrollo,
+extrae al directorio vacío `I386_ROOT` las bibliotecas de la caché que
+ya validó `stage.py`. El compilador GNU con destino i386 (parámetro
+`-m32`) enlaza solo contra esas bibliotecas del invitado:
+
+```sh
+mkdir -p "$I386_ROOT"
+for lib in libc6 libx11-6 libxcb1 libxau6 libxdmcp6 libbsd0 libmd0; do
+    dpkg-deb -x "$CACHE_DEB/$lib.deb" "$I386_ROOT"
+done
+sh "$tool/twm/dialog/build-i386.sh" "$I386_ROOT" "$WORK/native-dialog"
+python3 "$tool/twm/stage-twm.py" "$WORK/native-staging.ext2" "$TWM_DEB" \
+    "$WORK/twm-dialog.ext2" --dialog "$WORK/native-dialog"
+CHROME=/path/to/chromium node "$tool/twm/probar-twm.cjs" "$PINNED" \
+    "$KERNEL" "$BASE/boot.gz" "$WORK/twm-dialog.ext2" dialog
+```
+
+El arnés verifica principal → diálogo → principal → diálogo mediante
+clics del navegador y teclas enviadas por XTEST. Las dos ventanas
+cambian colores independientemente, Enter cierra solo el diálogo y la
+principal sigue recibiendo el teclado. Comprueba las recepciones del
+proceso nativo, auténticos píxeles X11 y el cierre sin WebSocket ni
+peticiones externas. En el invitado comprueba que no hay una NIC
+enumerada por dispositivo ni una ruta IPv4. No habilita carga de
+ejecutables desde el navegador, no modifica el selector Java ni Android
+y no es una prueba de compatibilidad general X11.

@@ -70,7 +70,9 @@ public final class TwmSerialDisplay {
         if (GraphicsEnvironment.isHeadless()) throw new IllegalStateException("expected X11");
         Robot robot = new Robot();
         robot.setAutoDelay(20);
-        geometry();
+        boolean dialog = args.length == 1 && args[0].equals("--dialog");
+        if (args.length != 0 && !dialog) throw new IllegalArgumentException();
+        if (!dialog) geometry();
         frame(robot);
         int held = 0;
         for (String line; (line = command(System.in)) != null;) {
@@ -101,7 +103,7 @@ public final class TwmSerialDisplay {
                     held = 0;
                     robot.waitForIdle();
                     Thread.sleep(160);
-                    geometry();
+                    if (!dialog) geometry();
                     break;
                 case "T":
                     if (words.length != 2 || !words[1].matches("[a-z0-9]{1,12}")) {
@@ -112,6 +114,9 @@ public final class TwmSerialDisplay {
                 case "E":
                     if (words.length != 1) throw new IllegalArgumentException("invalid enter");
                     key(robot, KeyEvent.VK_ENTER);
+                    break;
+                case "S":
+                    if (!dialog || words.length != 1) throw new IllegalArgumentException("invalid refresh");
                     break;
                 default:
                     throw new IllegalArgumentException("unknown fixture event");
