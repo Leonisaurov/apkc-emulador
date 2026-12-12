@@ -97,3 +97,10 @@ misma sesión: el cliente envía solicitudes X11 y recibe eventos X11.
 Canvas es la salida del servidor, no una conexión a un escritorio
 externo. No necesita X.Org, un proxy WebSocket ni puertos. El modo
 normal de Swing usa HTML y sigue siendo el predeterminado.
+
+### Rutas hacia Java de escritorio y X11 general
+
+- [OpenJDK y X.Org del anfitrión](x11-host/README.md): visor opcional en loopback,
+  con ventanas y eventos de aplicaciones de escritorio reales.
+- [Linux gráfico dentro de Chromium](linux-guest/README.md): prueba reproducible
+  de X11 en una máquina invitada. Todavía no carga los JAR de OpenJDK en ella.
