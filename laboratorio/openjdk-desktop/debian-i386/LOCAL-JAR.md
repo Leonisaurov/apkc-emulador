@@ -19,6 +19,10 @@ UID/GID 1000, sin capacidades y con `NoNewPrivs`. Se comprueban esos
 indicadores en `/proc/self/status` desde Java y se rechazan archivos sin
 `Main-Class`, manifiestos con `Class-Path` fuera de los JAR locales seleccionados, metadatos de agentes,
 nombres de entradas no admitidos y expansiones declaradas mayores de 8 MiB por JAR.
+Se admiten hasta 512 entradas ZIP por JAR y 2,048 en total con sus bibliotecas.
+La prueba de estos límites no inicia la JVM invitada ni ejecuta el JAR elegido:
+`javac -d /tmp/apkc-intake-check LocalJarGuard.java intake-fixtures/CheckArchiveLimits.java`,
+luego `java -cp /tmp/apkc-intake-check CheckArchiveLimits` desde este directorio.
 El preflight **no** certifica que el código Java sea seguro. Solo usa
 JAR de confianza; el kernel invitado es un pin experimental. Cerrar la
 pestaña descarta la máquina; no hay persistencia prevista.

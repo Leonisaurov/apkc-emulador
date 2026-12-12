@@ -74,3 +74,26 @@ CHROME=/ruta/a/chromium node laboratorio/terminal/probar-consola-real.cjs \
 
 No hace una prueba de un shell de anfitrión, pegado, ratón ni sesiones
 remotas. CLI y TUI se ejecutan en dos sesiones v86 consecutivas.
+
+### Prueba manual con una publicación oficial
+
+Opcionalmente prueba el [Rhino 1.7R2 de Mozilla](https://rhino.github.io/releases/new_in_rhino_1.7r2.html).
+Usa sin cambios el JAR de Maven Central `rhino:js:1.7R2`:
+871260 bytes, SHA‑1 de Central `b95d5212ff4cea92cee1c3c6fa50aa82c9d4905b`,
+SHA‑256 fijado `27bd29f36b9b483b64bc7e113c7990f3561d117206e25eac17aa00fb8ceb3551`.
+No está incluido en este repositorio. Es una versión histórica de
+compatibilidad, no una recomendación para desplegar Rhino actualmente.
+El perfil con límite de 256 entradas rechaza el JAR antes de ejecutarlo:
+contiene 344 entradas. Si ese es el perfil que quieres comprobar, usa
+`APKC_EXPECT_RHINO_LIMIT=1` y el arnés exige el rechazo de la VM.
+La prueba positiva necesita un perfil que admita al menos 344 entradas.
+
+```sh
+CHROME=/ruta/a/chromium node laboratorio/terminal/probar-rhino-publicado.cjs \
+  http://127.0.0.1:8765 /ruta/js-1.7R2.jar
+```
+
+El arnés solo inicia el JAR dentro del OpenJDK invitado; comprueba su hash,
+el medio de solo lectura, la NIC ausente y el usuario sin privilegios.
+Usa la entrada visible para evaluar una expresión, enviar texto UTF‑8
+y salir. No sustituye la prueba de ANSI/TUI ni comprueba un teléfono físico.

@@ -18,6 +18,7 @@ public final class LocalJarGuard {
     private static final long MAX_ARCHIVE_BYTES = 1_048_576;
     private static final long MAX_ENTRY_BYTES = 4_194_304;
     private static final long MAX_BUNDLE_BYTES = 32_000_000;
+    private static final int MAX_JAR_ENTRIES = 512;
     private static final int MAX_BUNDLE_ENTRIES = 2_048;
 
     record CheckedJar(Attributes attributes, long expandedBytes, int entries, String module) {}
@@ -29,7 +30,7 @@ public final class LocalJarGuard {
         if (!Files.isRegularFile(file) || Files.isSymbolicLink(file) || !Files.isReadable(file)
                 || Files.size(file) > MAX_ARCHIVE_BYTES) throw new IllegalArgumentException("media-file");
         try (JarFile jar = new JarFile(file.toFile(), false, ZipFile.OPEN_READ, Runtime.version())) {
-            if (jar.size() > 256) throw new IllegalArgumentException("archive");
+            if (jar.size() > MAX_JAR_ENTRIES) throw new IllegalArgumentException("archive");
             long total = 0;
             var names = new HashSet<String>();
             for (var it = jar.entries(); it.hasMoreElements();) {

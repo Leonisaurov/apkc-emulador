@@ -1,0 +1,72 @@
+import java.io.*;
+import java.nio.file.*;
+import java.util.*;
+import java.util.jar.*;
+
+/** Tests the guest preflight without loading or executing any selected JAR. */
+final class CheckArchiveLimits {
+    static void jar(Path target, int count, String dependencies, String extra, boolean agent) throws IOException {
+        Manifest m = new Manifest();
+        var a=m.getMainAttributes();
+        a.putValue("Manifest-Version","1.0");a.putValue("Main-Class","CheckArchiveLimits");
+        if(dependencies!=null)a.putValue("Class-Path",dependencies);
+        if(agent)a.putValue("Launcher-Agent-Class","CheckArchiveLimits");
+        try (var jar=new JarOutputStream(Files.newOutputStream(target),m);
+             var cls=CheckArchiveLimits.class.getResourceAsStream("/CheckArchiveLimits.class")) {
+            jar.putNextEntry(new JarEntry("CheckArchiveLimits.class"));cls.transferTo(jar);jar.closeEntry();
+            for(int i=2;i<count-(extra==null?0:1);i++){
+                jar.putNextEntry(new JarEntry("resource-"+i+".txt"));
+                jar.write("Ordinary static resource.".getBytes(java.nio.charset.StandardCharsets.US_ASCII));jar.closeEntry();
+            }
+            if(extra!=null){jar.putNextEntry(new JarEntry(extra));jar.closeEntry();}
+        }
+    }
+    static void rejects(Path media,String reason)throws IOException{
+        try{LocalJarGuard.checkBundle(media);throw new AssertionError("Accepted "+reason);}
+        catch(IllegalArgumentException e){if(!reason.equals(e.getMessage()))throw new AssertionError(e);}
+    }
+    static void admits(Path media,int libraries)throws IOException{
+        var admitted=LocalJarGuard.checkBundle(media);
+        if(admitted.libraries()!=libraries||!admitted.module().isEmpty())throw new AssertionError(admitted);
+    }
+    public static void main(String[] args)throws Exception{
+        Path media=Files.createTempDirectory("apkc-archive-intake-"),app=media.resolve("app.jar");
+        try{
+            if(args.length==2&&args[0].equals("external")){
+                Files.copy(Path.of(args[1]),app);admits(media,0);
+                try (var contents=new JarFile(app.toFile(),false)) {
+                    System.out.printf("EXTERNAL_JAR_PREFLIGHT_ONLY %d entries, %d bytes, Main-Class %s%n",
+                        contents.size(),Files.size(app),contents.getManifest().getMainAttributes().getValue("Main-Class"));
+                }
+                return;
+            }
+            jar(app,256,null,null,false);admits(media,0);
+            if(args.length==1&&args[0].equals("baseline")){
+                jar(app,257,null,null,false);rejects(media,"archive");
+                System.out.println("BASELINE_256_ENTRIES_CONFIRMED");return;
+            }
+            jar(app,344,null,null,false);admits(media,0);
+            jar(app,512,null,null,false);admits(media,0);
+            jar(app,513,null,null,false);rejects(media,"archive");
+            jar(app,512,null,"RESOURCE-2.TXT",false);rejects(media,"archive");
+            jar(app,512,null,"a".repeat(241),false);rejects(media,"archive");
+            jar(app,512,null,null,true);rejects(media,"manifest");
+            jar(app,512,"a.jar b.jar c.jar",null,false);
+            for(var name:List.of("a.jar","b.jar","c.jar"))jar(media.resolve(name),512,null,null,false);
+            admits(media,3); // exactly 2048 total archive entries
+            jar(app,512,"a.jar b.jar c.jar d.jar",null,false);
+            jar(media.resolve("d.jar"),2,null,null,false);rejects(media,"bundle-size");
+            Files.delete(media.resolve("d.jar"));
+            jar(app,512,"a.jar b.jar c.jar",null,false);
+            jar(media.resolve("a.jar"),513,null,null,false);rejects(media,"archive");
+            jar(media.resolve("a.jar"),512,"undeclared.jar",null,false);rejects(media,"manifest");
+            jar(media.resolve("a.jar"),512,null,null,false);admits(media,3);
+            try(var file=new RandomAccessFile(app.toFile(),"rw")){file.setLength(1_048_577);}
+            rejects(media,"media-file");
+            System.out.println("JAVA_JAR_ARCHIVE_INTAKE_BOUNDS_OK");
+        } finally{
+            try(var paths=Files.list(media)){for(Path p:paths.toList())Files.delete(p);}
+            Files.delete(media);
+        }
+    }
+}
