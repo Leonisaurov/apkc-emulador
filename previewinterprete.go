@@ -11495,6 +11495,9 @@ func (m *maquinaDalvik) invoca(op byte, d *dexFile, idx uint32, palabras []int, 
 			candidatos = append(m.jerarquiaDelDex(obj.claseConcreta), candidatos...)
 		}
 		candidatos = append(m.jerarquiaDelDex(obj.clase), candidatos...)
+	} else if esEstatico && m.prog != nil {
+		// Inherited static methods may be referenced by a DEX subclass, without a receiver.
+		candidatos = append(candidatos, m.jerarquiaDelDex(ref.owner)...)
 	}
 	if v, ok, err := m.intentaStub(candidatos, nombre, proto, vals, receptor); ok || err != nil {
 		return v, err
@@ -14978,6 +14981,9 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 		case "getY":
 			return obj.campos["motion.yD20"], true, nil
 		}
+	}
+	if v, ok, err := m.viewMeasureD214(es("Landroid/view/View;"), es("Landroid/view/ViewGroup;"), esVista(), obj, nombre, proto, vals); ok || err != nil {
+		return v, ok, err
 	}
 	if v, ok, err := m.viewGeometryD19(es("Landroid/view/View$MeasureSpec;"), esVista(), obj, nombre, proto, vals); ok || err != nil {
 		return v, ok, err
@@ -18988,6 +18994,7 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 		// modelo los ignora porque mide desde el XML, pero la app puede volver a leerlos.
 		if len(vals) == 1 && esPortadorDeParametros() {
 			obj.campos["vista.layoutParams"] = vals[0]
+			requestLayoutD214(obj, true)
 			return nil, true, nil
 		}
 	case "getLayoutParams":
@@ -19245,6 +19252,7 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 	case "setPadding":
 		if len(vals) == 4 && obj != nil && (es("Landroid/view/View;") || esVista()) {
 			obj.campos["vista.padding"] = append([]any(nil), vals...)
+			requestLayoutD214(obj, true)
 			return nil, true, nil
 		}
 	case "setOrientation", "setGravity", "setForegroundGravity":
@@ -25985,10 +25993,25 @@ func imageRasterD18(b *image.NRGBA) *imagenVista {
 		out.MuestraAncho = sw
 		out.MuestraAlto = sh
 	}
+	// Keep the existing JSON and exact sample coordinates. One backing string and
+	// preallocated slice replace thousands of fmt.Sprintf calls/allocations per frame.
+	const digits = "0123456789abcdef"
+	packed := make([]byte, 9*sw*sh)
 	for y := 0; y < sh; y++ {
 		for x := 0; x < sw; x++ {
 			c := b.NRGBAAt((2*x+1)*w/(2*sw), (2*y+1)*h/(2*sh))
-			out.Pixeles = append(out.Pixeles, fmt.Sprintf("#%02x%02x%02x%02x", c.R, c.G, c.B, c.A))
+			i := 9 * (y*sw + x)
+			packed[i] = '#'
+			for j, v := range [4]byte{c.R, c.G, c.B, c.A} {
+				packed[i+1+j*2], packed[i+2+j*2] = digits[v>>4], digits[v&15]
+			}
+		}
+	}
+	if sw*sh > 0 {
+		text := string(packed)
+		out.Pixeles = make([]string, sw*sh)
+		for i := range out.Pixeles {
+			out.Pixeles[i] = text[i*9 : i*9+9]
 		}
 	}
 	return out
@@ -27187,6 +27210,230 @@ func (m *maquinaDalvik) setContentResourceD19(act *objetoDalvik, id uint32) erro
 	return nil
 }
 
+// Android measurement contracts (AOSP View and ViewGroup, API 26+ modern target
+// behavior). These methods do not replace a project's onMeasure or LayoutManager.
+const (
+	measureModeD214   uint32 = 0xc0000000
+	measureSizeD214   uint32 = 0x3fffffff
+	measureExactD214  uint32 = 0x40000000
+	measureAtMostD214 uint32 = 0x80000000
+	measuredStateD214 uint32 = 0xff000000
+)
+
+func childMeasureSpecD214(spec, padding, dimension int32) int32 {
+	mode := uint32(spec) & measureModeD214
+	size := max(int32(0), int32(uint32(spec)&measureSizeD214)-padding)
+	if dimension >= 0 {
+		return int32(uint32(dimension)&measureSizeD214 | measureExactD214)
+	}
+	var childMode uint32
+	switch mode {
+	case measureExactD214:
+		if dimension == -1 {
+			childMode = measureExactD214
+		} else if dimension == -2 {
+			childMode = measureAtMostD214
+		} else {
+			return 0
+		}
+	case measureAtMostD214:
+		if dimension != -1 && dimension != -2 {
+			return 0
+		}
+		childMode = measureAtMostD214
+	case 0:
+		if dimension != -1 && dimension != -2 {
+			return 0
+		}
+	default:
+		return 0
+	}
+	return int32(uint32(size)&measureSizeD214 | childMode)
+}
+func resolveMeasuredD214(size, spec, state int32) int32 {
+	r := uint32(size)
+	limit := int32(uint32(spec) & measureSizeD214)
+	switch uint32(spec) & measureModeD214 {
+	case measureAtMostD214:
+		if size > limit {
+			r = uint32(limit) | 0x01000000
+		}
+	case measureExactD214:
+		r = uint32(limit)
+	}
+	return int32(r | uint32(state)&measuredStateD214)
+}
+func defaultMeasuredD214(size, spec int32) int32 {
+	if uint32(spec)&measureModeD214 == measureExactD214 || uint32(spec)&measureModeD214 == measureAtMostD214 {
+		return int32(uint32(spec) & measureSizeD214)
+	}
+	return size
+}
+func requestLayoutD214(o *objetoDalvik, propagate bool) {
+	seen := map[*objetoDalvik]bool{}
+	for o != nil && !seen[o] {
+		seen[o] = true
+		if o.campos == nil {
+			o.campos = map[string]any{}
+		}
+		o.campos["vista.geometryD19.requested"] = true
+		if !propagate {
+			return
+		}
+		o, _ = o.campos[clavePadreVista].(*objetoDalvik)
+	}
+}
+func paddingD214(o *objetoDalvik, i int) int32 {
+	if a, ok := o.campos["vista.padding"].([]any); ok && len(a) == 4 {
+		v, _ := aInt32(a[i])
+		return v
+	}
+	return 0
+}
+func (m *maquinaDalvik) viewMeasureD214(viewClass, groupClass, view bool, o *objetoDalvik, n, p string, a []any) (any, bool, error) {
+	read := func() (v []int32, e error) {
+		for _, x := range a {
+			q, err := aInt32(x)
+			if err != nil {
+				return nil, err
+			}
+			v = append(v, q)
+		}
+		return
+	}
+	if o == nil {
+		if viewClass || groupClass {
+			switch n + p {
+			case "resolveSize(II)I", "getDefaultSize(II)I", "combineMeasuredStates(II)I", "resolveSizeAndState(III)I":
+				v, e := read()
+				if e != nil {
+					return nil, true, e
+				}
+				if (n == "resolveSizeAndState" && len(v) != 3) || (n != "resolveSizeAndState" && len(v) != 2) {
+					return nil, false, nil
+				}
+				switch n {
+				case "resolveSize":
+					return int32(uint32(resolveMeasuredD214(v[0], v[1], 0)) & 0x00ffffff), true, nil
+				case "getDefaultSize":
+					return defaultMeasuredD214(v[0], v[1]), true, nil
+				case "combineMeasuredStates":
+					return v[0] | v[1], true, nil
+				default:
+					return resolveMeasuredD214(v[0], v[1], v[2]), true, nil
+				}
+			}
+		}
+		if groupClass && n+p == "getChildMeasureSpec(III)I" && len(a) == 3 {
+			v, e := read()
+			if e != nil {
+				return nil, true, e
+			}
+			return childMeasureSpecD214(v[0], v[1], v[2]), true, nil
+		}
+		return nil, false, nil
+	}
+	if !view && !groupClass {
+		return nil, false, nil
+	}
+	if o.campos == nil {
+		o.campos = map[string]any{}
+	}
+	get := func(k string) int32 { v, _ := aInt32(o.campos[k]); return v }
+	switch n + p {
+	case "getMeasuredState()I":
+		w, h := uint32(get("vista.geometryD19.measuredWidth")), uint32(get("vista.geometryD19.measuredHeight"))
+		return int32(w&measuredStateD214 | (h&measuredStateD214)>>16), true, nil
+	case "getPaddingLeft()I":
+		return paddingD214(o, 0), true, nil
+	case "getPaddingTop()I":
+		return paddingD214(o, 1), true, nil
+	case "getPaddingRight()I":
+		return paddingD214(o, 2), true, nil
+	case "getPaddingBottom()I":
+		return paddingD214(o, 3), true, nil
+	case "getPaddingStart()I":
+		if layoutDirectionD18(o) == 1 {
+			return paddingD214(o, 2), true, nil
+		}
+		return paddingD214(o, 0), true, nil
+	case "getPaddingEnd()I":
+		if layoutDirectionD18(o) == 1 {
+			return paddingD214(o, 0), true, nil
+		}
+		return paddingD214(o, 2), true, nil
+	case "getMinimumWidth()I", "getSuggestedMinimumWidth()I":
+		return get("vista.setMinimumWidth"), true, nil
+	case "getMinimumHeight()I", "getSuggestedMinimumHeight()I":
+		return get("vista.setMinimumHeight"), true, nil
+	case "requestLayout()V", "forceLayout()V":
+		requestLayoutD214(o, n == "requestLayout")
+		return nil, true, nil
+	case "isLayoutRequested()Z":
+		return boolAInt(o.campos["vista.geometryD19.requested"] == true || o.campos["vista.geometryD19.laidOut"] != true), true, nil
+	case "isLaidOut()Z":
+		return boolAInt(o.campos["vista.geometryD19.laidOut"] == true), true, nil
+	case "onMeasure(II)V":
+		// super View.onMeasure; widget-specific content measurement is not emulated here.
+		if !viewClass || len(a) != 2 {
+			return nil, false, nil
+		}
+		v, e := read()
+		if e != nil {
+			return nil, true, e
+		}
+		return m.viewGeometryD19(false, true, o, "setMeasuredDimension", "(II)V", []any{defaultMeasuredD214(get("vista.setMinimumWidth"), v[0]), defaultMeasuredD214(get("vista.setMinimumHeight"), v[1])})
+	case "measureChild(Landroid/view/View;II)V", "measureChildWithMargins(Landroid/view/View;IIII)V":
+		if !groupClass || (len(a) != 3 && len(a) != 5) {
+			return nil, false, nil
+		}
+		child, _ := a[0].(*objetoDalvik)
+		if child == nil {
+			return nil, true, nuevaExcepcion("Ljava/lang/NullPointerException;", "child")
+		}
+		params, _ := child.campos["vista.layoutParams"].(*objetoDalvik)
+		if params == nil {
+			return nil, true, nuevaExcepcion("Ljava/lang/NullPointerException;", "LayoutParams")
+		}
+		param := func(k, alt string) int32 {
+			if x, ok := params.campos[k]; ok {
+				v, _ := aInt32(x)
+				return v
+			}
+			v, _ := aInt32(params.campos[alt])
+			return v
+		}
+		pw, e := aInt32(a[1])
+		if e != nil {
+			return nil, true, e
+		}
+		phIndex := 2
+		horizontal, vertical := paddingD214(o, 0)+paddingD214(o, 2), paddingD214(o, 1)+paddingD214(o, 3)
+		if len(a) == 5 {
+			phIndex = 3
+			wu, e := aInt32(a[2])
+			if e != nil {
+				return nil, true, e
+			}
+			hu, e := aInt32(a[4])
+			if e != nil {
+				return nil, true, e
+			}
+			margin := func(k string) int32 {
+				return param("Landroid/view/ViewGroup$MarginLayoutParams;."+k, "Landroid/view/ViewGroup$MarginLayoutParams;."+k)
+			}
+			horizontal += wu + margin("leftMargin") + margin("rightMargin")
+			vertical += hu + margin("topMargin") + margin("bottomMargin")
+		}
+		ph, e := aInt32(a[phIndex])
+		if e != nil {
+			return nil, true, e
+		}
+		return m.viewGeometryD19(false, true, child, "measure", "(II)V", []any{childMeasureSpecD214(pw, horizontal, param("Landroid/view/ViewGroup$LayoutParams;.width", campoLayoutParamsAncho)), childMeasureSpecD214(ph, vertical, param("Landroid/view/ViewGroup$LayoutParams;.height", campoLayoutParamsAlto))})
+	}
+	return nil, false, nil
+}
+
 // View's encoded measure specs and explicit geometry state. This is not a LayoutManager.
 func (m *maquinaDalvik) viewGeometryD19(spec, view bool, o *objetoDalvik, n, p string, a []any) (any, bool, error) {
 	const mask uint32 = 0xc0000000
@@ -27322,13 +27569,10 @@ func (m *maquinaDalvik) viewGeometryD19(spec, view bool, o *objetoDalvik, n, p s
 				return nil, true, nil
 			}
 			if owner == "Landroid/view/View;" {
-				for i, k := range []string{"measuredWidth", "measuredHeight"} {
-					size := int32(0)
-					if uint32(v[i])&mask != 0 {
-						size = int32(uint32(v[i]) & sizeMask)
-					}
-					set(k, size)
-				}
+				w, _ := aInt32(o.campos["vista.setMinimumWidth"])
+				h, _ := aInt32(o.campos["vista.setMinimumHeight"])
+				set("measuredWidth", defaultMeasuredD214(w, v[0]))
+				set("measuredHeight", defaultMeasuredD214(h, v[1]))
 				o.campos[key("measured")] = true
 				return nil, true, nil
 			}
@@ -27344,6 +27588,7 @@ func (m *maquinaDalvik) viewGeometryD19(spec, view bool, o *objetoDalvik, n, p s
 				set(k, v[i])
 			}
 			o.campos[key("laidOut")] = true
+			delete(o.campos, key("requested"))
 			o.anchoVista = v[2] - v[0]
 			o.altoVista = v[3] - v[1]
 			owner := ownerOfD17(o)

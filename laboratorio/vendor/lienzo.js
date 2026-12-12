@@ -61,22 +61,25 @@ export function imagenDePixeles(imagen) {
   if (!ctx || !ctx.createImageData || !ctx.putImageData) return null;
   const datos = ctx.createImageData(ancho, alto);
   for (let i = 0; i < imagen.pixeles.length; i++) {
-    const color = colorDePixel(imagen.pixeles[i]);
-    if (!color) continue;
-    const destino = i * 4;
-    if (color[0] === "#") {
-      datos.data[destino] = parseInt(color.slice(1, 3), 16);
-      datos.data[destino + 1] = parseInt(color.slice(3, 5), 16);
-      datos.data[destino + 2] = parseInt(color.slice(5, 7), 16);
-      datos.data[destino + 3] = 255;
-    } else {
-      const m = /^rgba\((\d+), (\d+), (\d+), ([\d.]+)\)$/.exec(color);
-      if (!m) continue;
-      datos.data[destino] = Number(m[1]);
-      datos.data[destino + 1] = Number(m[2]);
-      datos.data[destino + 2] = Number(m[3]);
-      datos.data[destino + 3] = Math.round(Number(m[4]) * 255);
+    const raw = imagen.pixeles[i];
+    if (typeof raw !== "string") continue;
+    const color = raw.trim();
+    if (color.length !== 7 && color.length !== 9 || color[0] !== "#") continue;
+    // Decode the same RGBA bytes directly; avoid a CSS string and a second regex per pixel.
+    let value = 0, valid = true;
+    for (let j = 1; j < color.length; j++) {
+      const c = color.charCodeAt(j);
+      const n = c >= 48 && c <= 57 ? c - 48 : c >= 65 && c <= 70 ? c - 55 : c >= 97 && c <= 102 ? c - 87 : -1;
+      if (n < 0) { valid = false; break; }
+      value = (value << 4) | n;
     }
+    if (!valid) continue;
+    if (color.length === 7) value = (value << 8) | 255;
+    const destino = i * 4;
+    datos.data[destino] = (value >>> 24) & 255;
+    datos.data[destino + 1] = (value >>> 16) & 255;
+    datos.data[destino + 2] = (value >>> 8) & 255;
+    datos.data[destino + 3] = value & 255;
   }
   ctx.putImageData(datos, 0, 0);
   return lienzo;

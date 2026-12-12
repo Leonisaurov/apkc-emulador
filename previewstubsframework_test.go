@@ -21,6 +21,8 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"image"
+	"image/color"
 	"io"
 	"io/fs"
 	"math"
@@ -8987,4 +8989,183 @@ func TestArrayListRemoveD212(t *testing.T) {
 	if !ok || !errors.As(e, &x) || x.tipo != "Ljava/lang/IndexOutOfBoundsException;" {
 		t.Fatalf("bounds: %v %v", ok, e)
 	}
+}
+
+// API 26+ modern View/ViewGroup measurement: fixed, MATCH_PARENT, WRAP_CONTENT,
+// all three parent modes, consumed padding and packed measured-state bits.
+func TestD214MeasureContracts(t *testing.T) {
+	m := maquinaDeStubs()
+	call := func(c, n, p string, o *objetoDalvik, a ...any) any {
+		t.Helper()
+		var recv any
+		if o != nil {
+			recv = o
+		}
+		v, ok, e := m.intentaStub([]string{c}, n, p, a, recv)
+		if e != nil || !ok {
+			t.Fatalf("%s%s: %v %v", n, p, ok, e)
+		}
+		return v
+	}
+	spec := func(mode uint32, n int32) int32 { return int32(mode | uint32(n)) }
+	const V = "Landroid/view/View;"
+	const G = "Landroid/view/ViewGroup;"
+	for _, p := range []struct {
+		mode        uint32
+		match, wrap uint32
+	}{{0, 0, 0}, {measureExactD214, measureExactD214, measureAtMostD214}, {measureAtMostD214, measureAtMostD214, measureAtMostD214}} {
+		for _, c := range []struct {
+			dim, size int32
+			mode      uint32
+		}{{25, 25, measureExactD214}, {-1, 80, p.match}, {-2, 80, p.wrap}} {
+			got := call(G, "getChildMeasureSpec", "(III)I", nil, spec(p.mode, 100), int32(20), c.dim)
+			if got != spec(c.mode, c.size) {
+				t.Fatalf("mode %x dim %d got %08x expected %08x", p.mode, c.dim, got, spec(c.mode, c.size))
+			}
+		}
+	}
+	if got := call(G, "getChildMeasureSpec", "(III)I", nil, spec(measureExactD214, 10), int32(20), int32(-2)); got != spec(measureAtMostD214, 0) {
+		t.Fatal(got)
+	}
+	for _, c := range []struct {
+		mode uint32
+		want int32
+	}{{0, 120}, {measureExactD214, 100}, {measureAtMostD214, 0x01000064}} {
+		got := call(V, "resolveSizeAndState", "(III)I", nil, int32(120), spec(c.mode, 100), int32(0x02000000))
+		if got != c.want|0x02000000 {
+			t.Fatalf("resolve %08x want %08x", got, c.want|0x02000000)
+		}
+	}
+	if got := call(V, "resolveSize", "(II)I", nil, int32(120), spec(measureAtMostD214, 100)); got != int32(100) {
+		t.Fatal(got)
+	}
+	parent := objDe(G)
+	child := objDe(V)
+	child.campos[clavePadreVista] = parent
+	params := objDe("Landroid/view/ViewGroup$MarginLayoutParams;")
+	params.campos[campoLayoutParamsAncho] = int32(-1)
+	params.campos[campoLayoutParamsAlto] = int32(-2)
+	for k, v := range map[string]int32{"leftMargin": 3, "rightMargin": 7, "topMargin": 4, "bottomMargin": 6} {
+		params.campos["Landroid/view/ViewGroup$MarginLayoutParams;."+k] = v
+	}
+	call(V, "setLayoutParams", "(Landroid/view/ViewGroup$LayoutParams;)V", child, params)
+	call(V, "setPadding", "(IIII)V", parent, int32(10), int32(5), int32(20), int32(15))
+	call(G, "measureChildWithMargins", "(Landroid/view/View;IIII)V", parent, child, spec(measureExactD214, 200), int32(10), spec(measureAtMostD214, 100), int32(5))
+	if w, h := call(V, "getMeasuredWidth", "()I", child), call(V, "getMeasuredHeight", "()I", child); w != int32(150) || h != int32(65) {
+		t.Fatalf("child %v x %v", w, h)
+	}
+	call(V, "setMeasuredDimension", "(II)V", child, int32(0x01000033), int32(0x02000044))
+	if got := call(V, "getMeasuredState", "()I", child); got != int32(0x01000200) {
+		t.Fatalf("state=%08x", got)
+	}
+	call(V, "layout", "(IIII)V", parent, int32(0), int32(0), int32(200), int32(100))
+	call(V, "layout", "(IIII)V", child, int32(0), int32(0), int32(51), int32(68))
+	if call(V, "isLayoutRequested", "()Z", child) != int32(0) || call(V, "isLaidOut", "()Z", child) != int32(1) {
+		t.Fatal("layout flags")
+	}
+	call(V, "forceLayout", "()V", child)
+	if call(V, "isLayoutRequested", "()Z", parent) != int32(0) {
+		t.Fatal("forceLayout propagated")
+	}
+	call(V, "requestLayout", "()V", child)
+	if call(V, "isLayoutRequested", "()Z", parent) != int32(1) {
+		t.Fatal("requestLayout not propagated")
+	}
+	call(V, "setMinimumWidth", "(I)V", child, int32(15))
+	call(V, "setMinimumHeight", "(I)V", child, int32(20))
+	call(V, "measure", "(II)V", child, int32(0), int32(0))
+	if call(V, "getMeasuredWidth", "()I", child) != int32(15) || call(V, "getMeasuredHeight", "()I", child) != int32(20) {
+		t.Fatal("minimum measurement")
+	}
+}
+
+func TestD214RasterExact(t *testing.T) {
+	for _, sz := range [][2]int{{3, 5}, {117, 181}, {1, 5000}} {
+		b := image.NewNRGBA(image.Rect(0, 0, sz[0], sz[1]))
+		for y := 0; y < sz[1]; y++ {
+			for x := 0; x < sz[0]; x++ {
+				b.SetNRGBA(x, y, color.NRGBA{uint8(x * 71), uint8(y * 39), uint8(x + y), uint8(x * y)})
+			}
+		}
+		v := imageRasterD18(b)
+		sw, sh := dimensionesMuestreoImagen(sz[0], sz[1])
+		if len(v.Pixeles) != sw*sh {
+			t.Fatal("sample dimensions")
+		}
+		for y := 0; y < sh; y++ {
+			for x := 0; x < sw; x++ {
+				c := b.NRGBAAt((2*x+1)*sz[0]/(2*sw), (2*y+1)*sz[1]/(2*sh))
+				want := fmt.Sprintf("#%02x%02x%02x%02x", c.R, c.G, c.B, c.A)
+				if v.Pixeles[y*sw+x] != want {
+					t.Fatal("RGBA changed")
+				}
+			}
+		}
+	}
+}
+func BenchmarkD214Raster(b *testing.B) {
+	img := image.NewNRGBA(image.Rect(0, 0, 117, 181))
+	b.ReportAllocs()
+	for i := 0; i < b.N; i++ {
+		_ = imageRasterD18(img)
+	}
+}
+
+// Execute the original AndroidX bytecode in the unmodified Termux APK, not a
+// replacement implementation of RecyclerView.LayoutManager in the host.
+func TestD214RecyclerViewOriginalMeasure(t *testing.T) {
+	apk := os.Getenv("APKC_RECYCLERVIEW_APK")
+	if apk == "" {
+		t.Skip("APKC_RECYCLERVIEW_APK not supplied")
+	}
+	z, err := zip.OpenReader(apk)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer z.Close()
+	d, err := entradaDeZip(&z.Reader, "classes.dex")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dx, err := readDex(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := cargaPrograma(dx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := nuevaMaquina(p, nil)
+	const owner = "Landroidx/recyclerview/widget/RecyclerView$LayoutManager;"
+	method := m.buscaMetodo(owner, "getChildMeasureSpec", "(IIIIZ)I")
+	if method == nil {
+		t.Fatal("original AndroidX method missing")
+	}
+	const exact int32 = 0x40000000
+	const atMost int32 = -0x80000000
+	count := 0
+	for _, mode := range []int32{0, exact, atMost} {
+		for _, dim := range []int32{37, -1, -2} {
+			for _, scroll := range []bool{false, true} {
+				var want int32
+				switch {
+				case dim >= 0:
+					want = dim | exact
+				case dim == -1 && (!scroll || mode != 0):
+					want = 80 | mode
+				case dim == -2 && !scroll && mode != 0:
+					want = 80 | atMost
+				case dim == -2 && !scroll:
+					want = 80
+				}
+				v, e := m.ejecutaCuerpo(owner, method, []any{int32(100), mode, int32(20), dim, boolAInt(scroll)}, []string{"I", "I", "I", "I", "Z"})
+				got, conv := aInt32(v)
+				if e != nil || conv != nil || got != want {
+					t.Fatalf("mode=%08x dim=%d scroll=%v got=%08x want=%08x execution=%v conversion=%v", mode, dim, scroll, got, want, e, conv)
+				}
+				count++
+			}
+		}
+	}
+	t.Logf("%d original AndroidX measurement combinations executed; %d DEX steps", count, m.pasos)
 }

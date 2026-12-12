@@ -11,8 +11,10 @@ lab=Path(__file__).resolve().parents[1]
 parser=argparse.ArgumentParser(description=__doc__)
 parser.add_argument('dist',type=Path);parser.add_argument('apk',type=Path);parser.add_argument('out',type=Path)
 parser.add_argument('caso',nargs='?',choices=['contador','navegacion','semantica','cronometro','lienzo','explorador','input','d13','d14','d15','d16','d17','d18','d19','d21','solitaire','fdroid'],default='contador')
+parser.add_argument('--winning-round',action='store_true',help='Reproducir las 73 jugadas originales de Aces Up en worker volátil')
 parser.add_argument('--url',help='Origen local permitido; prueba producción sin sustituciones')
 args=parser.parse_args();dist,apk,out=map(Path.resolve,(args.dist,args.apk,args.out));out.mkdir(parents=True,exist_ok=True);caso=args.caso
+if args.winning_round and (args.url or caso!='solitaire'):parser.error('--winning-round requiere solitaire y worker volátil')
 if args.url:
     url=urlsplit(args.url)
     if url.scheme not in ('http','https') or url.hostname not in ('127.0.0.1','localhost','::1') or url.username or url.password or url.path not in ('','/') or url.query or url.fragment:parser.error('--url debe ser el origen loopback exclusivo del laboratorio')
@@ -28,7 +30,10 @@ w=(lab/'vendor/hospedador.js').read_text();w=rep(w,'import { crearFs } from "./f
 worker='let modoVolatil=false; const TAMANO_WASM='+str(len(wasm))+';\n'+(lab/'fixtures/raiz-volatil.js').read_text()+'\n'+fs+'\n'+w
 host=(lab/'host.js').read_text();host=rep(host,"if (!crossOriginIsolated || !navigator.storage?.getDirectory) {\n        throw Error('Se requiere un origen local seguro con COOP/COEP y OPFS.');\n      }\n      const propio = new Worker(new URL('./vendor/hospedador.js', import.meta.url), { type: 'module' });","const propio = new Worker(globalThis.__workerVolatilURL);")
 host=rep(host,"const origen = await navigator.storage.getDirectory();\n      const raiz = await origen.getDirectoryHandle('apkc-laboratorio-v1', { create: true });\n      if (worker !== propio) throw Error('Arranque cancelado');\n      await pedir({ tipo: 'raiz', raiz });","if (worker !== propio) throw Error('Arranque cancelado');\n      await pedir({ tipo: 'raiz', modo: 'volatil', wasm: globalThis.__wasmVolatil });")
-lienzo=mod((lab/'vendor/lienzo.js').read_text());vista=mod((lab/'vendor/vista-previa.js').read_text().replace('"./lienzo.js"',json.dumps(lienzo)));inter=mod((lab/'interaccion.js').read_text().replace('"./vendor/vista-previa.js"',json.dumps(vista)));app=mod((lab/'app.js').read_text().replace("'./vendor/vista-previa.js'",json.dumps(vista)).replace("'./interaccion.js'",json.dumps(inter)).replace("'./host.js'",json.dumps(mod(host))))
+lienzo=mod((lab/'vendor/lienzo.js').read_text());vista=mod((lab/'vendor/vista-previa.js').read_text().replace('"./lienzo.js"',json.dumps(lienzo)));inter=mod((lab/'interaccion.js').read_text().replace('"./vendor/vista-previa.js"',json.dumps(vista)))
+# Passive observation of the exact model received by the original renderer. No model mutation.
+observer=mod('export * from '+json.dumps(vista)+'; import {pintarModelo as paint} from '+json.dumps(vista)+'; export function pintarModelo(c,m,o){const r=paint(c,m,o);window.__guestClock=m.ejecucion?.reloj||0;return r;}')
+app=mod((lab/'app.js').read_text().replace("'./vendor/vista-previa.js'",json.dumps(observer if args.winning_round else vista)).replace("'./interaccion.js'",json.dumps(inter)).replace("'./host.js'",json.dumps(mod(host))))
 html=(lab/'index.html').read_text().replace('<link rel="stylesheet" href="style.css">','<style>'+(lab/'style.css').read_text()+'</style>').replace('<script type="module" src="app.js"></script>','').replace('<footer id="estado"','<aside style="text-align:center;font:12px system-ui">Prueba en worker real · almacenamiento volátil (sin OPFS)</aside><footer id="estado"')
 with sync_playwright() as p:
     b=p.chromium.launch(executable_path='/usr/bin/chromium',args=['--no-sandbox','--disable-dev-shm-usage'],headless=True);page=b.new_page(viewport={'width':760,'height':1120},device_scale_factor=1,has_touch=caso=='input')
@@ -47,7 +52,7 @@ with sync_playwright() as p:
     def black():return c.evaluate('c=>Array.from(c.getContext("2d").getImageData(c.width/2,c.height/2,1,1).data)')==[0,0,0,255]
     def shot(n):marco.screenshot(path=str(out/(n+'.png')))
     def idle():
-        page.wait_for_function("document.querySelector('canvas').getAttribute('aria-busy')==='false'",timeout=50000)
+        page.wait_for_function("document.querySelector('canvas').getAttribute('aria-busy')==='false'",timeout=90000 if args.winning_round else 50000)
         assert not status.inner_text().startswith('Error:'),(status.inner_text(),page.locator('#registro').text_content())
     def open_apk():
         page.locator('#apk').set_input_files(str(apk));page.wait_for_function("document.querySelector('canvas').getAttribute('aria-busy')==='true'",timeout=5000);idle();assert c.get_attribute('data-instancias-sesion')=='1'
@@ -88,67 +93,90 @@ with sync_playwright() as p:
         assert 'GameManager' in status.inner_text(),status.inner_text()
         shot('D20-game-manager');c.screenshot(path=str(out/'D20-game-manager-canvas.png'))
         print('PASS: selector y navegación real a GameManager',flush=True)
-        # The original game starts with a stacked deck. Give its real message queue time to initialize.
-        # Compare the actual four tableau columns, not the timer or status text.
-        def card_region():
-            return c.evaluate("""c=>{let ctx=c.getContext('2d'),x=Math.floor(c.width*80/360),y=Math.floor(c.height*30/640),w=Math.floor(c.width*200/360),h=Math.floor(c.height*120/640);return Array.from(ctx.getImageData(x,y,w,h).data)}""")
-        page.wait_for_timeout(5000)
-        before=card_region();c.screenshot(path=str(out/'D21-before-deck.png'))
-        r=c.bounding_box();page.mouse.click(r['x']+326/360*r['width'],r['y']+65/640*r['height']);idle()
-        page.wait_for_timeout(5000)
-        after=card_region();changed=sum(1 for i in range(0,len(before),4) if before[i:i+4]!=after[i:i+4])
-        assert changed>1000,('No visible cards moved in the original tableau',changed)
-        c.screenshot(path=str(out/'D21-after-deck.png'))
-        print('PASS: original deck click changes tableau pixels',changed,status.inner_text(),flush=True)
-        def labels():
-            return page.evaluate("window.__textos.map(v=>v.text).filter(t=>t.startsWith('Time:')||t.startsWith('Score:'))")
-        initial=labels();print('Original labels',initial,flush=True)
-        assert any(t.startswith('Time:') for t in initial) and any(t.startswith('Score:') for t in initial),initial
-        page.wait_for_function("old=>window.__textos.some(v=>v.text.startsWith('Time:')&&!old.includes(v.text))",arg=initial,timeout=25000)
-        later=labels();print('Original labels after clock update',later,flush=True)
-        assert later!=initial and any(t.startswith('Time:') for t in later), (initial,later)
-        c.screenshot(path=str(out/'D211-clock-after.png'))
-        print('PASS: original timer updates in Chromium',flush=True)
-        # The deterministic original deck starts with 9♥, 4♣, 7♦, 8♦.
-        # Compare the complete card region (including the waste and deck) but not the timer.
-        def all_cards():
-            return c.evaluate("""c=>{let ctx=c.getContext('2d'),h=Math.floor(c.height*140/640);return Array.from(ctx.getImageData(0,0,c.width,h).data)}""")
-        click_text('Undo');page.wait_for_timeout(5000)
-        restored=card_region();assert restored==before,('Undo did not restore the actual four columns',sum(a!=b for a,b in zip(before,restored)))
-        c.screenshot(path=str(out/'D212-undo-deck.png'))
-        print('PASS: original Undo restores all tableau pixels',flush=True)
-        def drag(x,y,tx,ty):
-            r=c.bounding_box();point=lambda x,y:(r['x']+x/360*r['width'],r['y']+y/640*r['height'])
-            page.mouse.move(*point(x,y));page.mouse.down();page.mouse.move(*point(tx,ty),steps=12);page.mouse.up();idle();page.wait_for_timeout(5000)
-        initial_cards=all_cards()
-        # 9 hearts cannot be discarded with these exposed cards. 7 diamonds can, because 8 diamonds is exposed.
-        drag(104,67,33,67)
-        assert all_cards()==initial_cards,'illegal drag mutated cards'
-        c.screenshot(path=str(out/'D212-invalid-drag.png'))
-        print('PASS: invalid discard rejected by original DEX',flush=True)
-        drag(204,67,33,67)
-        discarded=all_cards();assert discarded!=initial_cards,'legal drag did not move a card'
-        c.screenshot(path=str(out/'D212-valid-drag.png'))
-        print('PASS: actual pointer drag changes card pixels',sum(1 for i in range(0,len(discarded),4) if discarded[i:i+4]!=initial_cards[i:i+4]),flush=True)
-        click_text('Undo');page.wait_for_timeout(5000)
-        assert all_cards()==initial_cards,'Undo did not restore discarded card'
-        c.screenshot(path=str(out/'D212-undo-drag.png'))
-        print('PASS: Undo restores dragged card, pixel-identical',flush=True)
-        # The menu is constructed by the APK's real support-library DialogFragment.
-        click_text('Menu');page.wait_for_function("window.__textos.some(v=>v.text==='Give cards again')",timeout=20000)
-        assert txt('Start new game') and txt('Return to main menu') and txt('Cancel')
-        c.screenshot(path=str(out/'D213-menu.png'));print('PASS: original DialogFragment menu',flush=True)
-        click_text('Cancel');page.wait_for_function("!window.__textos.some(v=>v.text==='Give cards again')",timeout=20000)
-        click_text('Menu');page.wait_for_function("window.__textos.some(v=>v.text==='Give cards again')",timeout=20000)
-        click_text('Give cards again');page.wait_for_function("window.__textos.some(v=>v.text==='Confirm')",timeout=20000)
-        c.screenshot(path=str(out/'D213-redeal-confirm.png'));click_text('Confirm');page.wait_for_timeout(5000)
-        assert all_cards()==initial_cards,'original redeal did not restore original cards'
-        c.screenshot(path=str(out/'D213-redeal.png'));print('PASS: original redeal confirmation and exact tableau',flush=True)
-        click_text('Menu');page.wait_for_function("window.__textos.some(v=>v.text==='Return to main menu')",timeout=20000)
-        click_text('Return to main menu');page.wait_for_function("document.querySelector('#estado').textContent.includes('GameSelector')",timeout=20000)
-        c.screenshot(path=str(out/'D213-return.png'));print('PASS: original return to selector',flush=True)
-
-
+        if args.winning_round:
+            # Use the guest's logical clock, not elapsed host time, to settle each animation.
+            def settle(ms=1100):
+                now=page.evaluate('window.__guestClock||0')
+                page.wait_for_function('t=>window.__guestClock>=t',arg=now+ms,timeout=120000)
+            settle(3500)
+            c.screenshot(path=str(out/'round-00.png'))
+            actions=[[204.5,67.5,32.5,67.5,360.0,640.0],[326.5,67.5,326.5,67.5,360.0,640.0],[254.5,89.5,32.5,67.5,360.0,640.0],[326.5,67.5,326.5,67.5,360.0,640.0],[254.5,89.5,32.5,67.5,360.0,640.0],[254.5,67.5,32.5,67.5,360.0,640.0],[326.5,67.5,326.5,67.5,360.0,640.0],[104.5,133.5,32.5,67.5,360.0,640.0],[254.5,67.5,32.5,67.5,360.0,640.0],[326.5,67.5,326.5,67.5,360.0,640.0],[154.5,155.5,32.5,67.5,360.0,640.0],[204.5,133.5,32.5,67.5,360.0,640.0],[204.5,111.5,32.5,67.5,360.0,640.0],[154.5,133.5,32.5,67.5,360.0,640.0],[254.5,67.5,32.5,67.5,360.0,640.0],[154.5,111.5,254.5,67.5,360.0,640.0],[154.5,89.5,32.5,67.5,360.0,640.0],[154.5,67.5,32.5,67.5,360.0,640.0],[204.5,89.5,154.5,67.5,360.0,640.0],[326.5,67.5,326.5,67.5,360.0,640.0],[326.5,67.5,326.5,67.5,360.0,640.0],[254.5,111.5,32.5,67.5,360.0,640.0],[326.5,67.5,326.5,67.5,360.0,640.0],[104.5,199.5,32.5,67.5,360.0,640.0],[104.5,177.5,32.5,67.5,360.0,640.0],[204.5,133.5,32.5,67.5,360.0,640.0],[104.5,155.5,32.5,67.5,360.0,640.0],[104.5,133.5,32.5,67.5,360.0,640.0],[254.5,111.5,32.5,67.5,360.0,640.0],[254.5,89.5,32.5,67.5,360.0,640.0],[326.5,67.5,326.5,67.5,360.0,640.0],[254.5,89.5,32.5,67.5,360.0,640.0],[254.5,67.5,32.5,67.5,360.0,640.0],[326.5,67.5,326.5,67.5,360.0,640.0],[204.5,155.5,32.5,67.5,360.0,640.0],[254.5,67.5,32.5,67.5,360.0,640.0],[104.5,155.5,254.5,67.5,360.0,640.0],[104.5,133.5,32.5,67.5,360.0,640.0],[254.5,67.5,32.5,67.5,360.0,640.0],[104.5,111.5,254.5,67.5,360.0,640.0],[104.5,89.5,32.5,67.5,360.0,640.0],[104.5,67.5,32.5,67.5,360.0,640.0],[254.5,67.5,104.5,67.5,360.0,640.0],[154.5,177.5,254.5,67.5,360.0,640.0],[154.5,155.5,32.5,67.5,360.0,640.0],[326.5,67.5,326.5,67.5,360.0,640.0],[154.5,155.5,32.5,67.5,360.0,640.0],[204.5,155.5,32.5,67.5,360.0,640.0],[204.5,133.5,32.5,67.5,360.0,640.0],[204.5,111.5,32.5,67.5,360.0,640.0],[204.5,89.5,32.5,67.5,360.0,640.0],[204.5,67.5,32.5,67.5,360.0,640.0],[104.5,89.5,204.5,67.5,360.0,640.0],[204.5,67.5,32.5,67.5,360.0,640.0],[104.5,67.5,204.5,67.5,360.0,640.0],[326.5,67.5,326.5,67.5,360.0,640.0],[104.5,67.5,32.5,67.5,360.0,640.0],[154.5,155.5,104.5,67.5,360.0,640.0],[104.5,67.5,32.5,67.5,360.0,640.0],[154.5,133.5,104.5,67.5,360.0,640.0],[154.5,111.5,32.5,67.5,360.0,640.0],[154.5,89.5,32.5,67.5,360.0,640.0],[104.5,67.5,32.5,67.5,360.0,640.0],[326.5,67.5,326.5,67.5,360.0,640.0],[254.5,133.5,32.5,67.5,360.0,640.0],[104.5,67.5,32.5,67.5,360.0,640.0],[204.5,111.5,104.5,67.5,360.0,640.0],[204.5,89.5,32.5,67.5,360.0,640.0],[204.5,67.5,32.5,67.5,360.0,640.0],[254.5,111.5,204.5,67.5,360.0,640.0],[204.5,67.5,32.5,67.5,360.0,640.0],[254.5,89.5,204.5,67.5,360.0,640.0],[154.5,89.5,32.5,67.5,360.0,640.0]] # coordinates from TestD21SolitaireDeck in original 360x640 game
+            def full_cards():
+                return c.evaluate("""c=>{const w=c.width,h=Math.floor(c.height*490/640);return c.getContext('2d').getImageData(0,0,w,h).data.reduce((n,v,i)=>Math.imul(n^v,16777619)|0,2166136261)}""")
+            import time
+            started=time.monotonic()
+            for i,(x,y,tx,ty,w,h) in enumerate(actions):
+                old=full_cards();r=c.bounding_box();pt=lambda x,y:(r['x']+x/w*r['width'],r['y']+y/h*r['height'])
+                if (x,y)==(tx,ty):page.mouse.click(*pt(x,y))
+                else:page.mouse.move(*pt(x,y));page.mouse.down();page.mouse.move(*pt(tx,ty),steps=4);page.mouse.up()
+                idle();settle()
+                new=full_cards();c.screenshot(path=str(out/f'round-{i+1:02d}.png'))
+                assert old!=new,('move did not change actual cards',i,(x,y,tx,ty),status.inner_text())
+                print('PASS: real UI move',i+1,'clock',page.evaluate('window.__guestClock'),'elapsed',round(time.monotonic()-started,2),flush=True)
+            c.screenshot(path=str(out/'D214-win-canvas.png'));shot('D214-win')
+            assert len(actions)==73 and txt('AUTOCOMPLETE') and txt('Score: 2780 '),page.evaluate('window.__textos')
+            print('FINAL LABELS',page.evaluate('window.__textos'),flush=True)
+            print('PASS: 73 actual UI actions changed settled card region',flush=True)
+        else:
+            # The original game starts with a stacked deck. Give its real message queue time to initialize.
+            # Compare the actual four tableau columns, not the timer or status text.
+            def card_region():
+                return c.evaluate("""c=>{let ctx=c.getContext('2d'),x=Math.floor(c.width*80/360),y=Math.floor(c.height*30/640),w=Math.floor(c.width*200/360),h=Math.floor(c.height*120/640);return Array.from(ctx.getImageData(x,y,w,h).data)}""")
+            page.wait_for_timeout(5000)
+            before=card_region();c.screenshot(path=str(out/'D21-before-deck.png'))
+            r=c.bounding_box();page.mouse.click(r['x']+326/360*r['width'],r['y']+65/640*r['height']);idle()
+            page.wait_for_timeout(5000)
+            after=card_region();changed=sum(1 for i in range(0,len(before),4) if before[i:i+4]!=after[i:i+4])
+            assert changed>1000,('No visible cards moved in the original tableau',changed)
+            c.screenshot(path=str(out/'D21-after-deck.png'))
+            print('PASS: original deck click changes tableau pixels',changed,status.inner_text(),flush=True)
+            def labels():
+                return page.evaluate("window.__textos.map(v=>v.text).filter(t=>t.startsWith('Time:')||t.startsWith('Score:'))")
+            initial=labels();print('Original labels',initial,flush=True)
+            assert any(t.startswith('Time:') for t in initial) and any(t.startswith('Score:') for t in initial),initial
+            page.wait_for_function("old=>window.__textos.some(v=>v.text.startsWith('Time:')&&!old.includes(v.text))",arg=initial,timeout=25000)
+            later=labels();print('Original labels after clock update',later,flush=True)
+            assert later!=initial and any(t.startswith('Time:') for t in later), (initial,later)
+            c.screenshot(path=str(out/'D211-clock-after.png'))
+            print('PASS: original timer updates in Chromium',flush=True)
+            # The deterministic original deck starts with 9♥, 4♣, 7♦, 8♦.
+            # Compare the complete card region (including the waste and deck) but not the timer.
+            def all_cards():
+                return c.evaluate("""c=>{let ctx=c.getContext('2d'),h=Math.floor(c.height*140/640);return Array.from(ctx.getImageData(0,0,c.width,h).data)}""")
+            click_text('Undo');page.wait_for_timeout(5000)
+            restored=card_region();assert restored==before,('Undo did not restore the actual four columns',sum(a!=b for a,b in zip(before,restored)))
+            c.screenshot(path=str(out/'D212-undo-deck.png'))
+            print('PASS: original Undo restores all tableau pixels',flush=True)
+            def drag(x,y,tx,ty):
+                r=c.bounding_box();point=lambda x,y:(r['x']+x/360*r['width'],r['y']+y/640*r['height'])
+                page.mouse.move(*point(x,y));page.mouse.down();page.mouse.move(*point(tx,ty),steps=12);page.mouse.up();idle();page.wait_for_timeout(5000)
+            initial_cards=all_cards()
+            # 9 hearts cannot be discarded with these exposed cards. 7 diamonds can, because 8 diamonds is exposed.
+            drag(104,67,33,67)
+            assert all_cards()==initial_cards,'illegal drag mutated cards'
+            c.screenshot(path=str(out/'D212-invalid-drag.png'))
+            print('PASS: invalid discard rejected by original DEX',flush=True)
+            drag(204,67,33,67)
+            discarded=all_cards();assert discarded!=initial_cards,'legal drag did not move a card'
+            c.screenshot(path=str(out/'D212-valid-drag.png'))
+            print('PASS: actual pointer drag changes card pixels',sum(1 for i in range(0,len(discarded),4) if discarded[i:i+4]!=initial_cards[i:i+4]),flush=True)
+            click_text('Undo');page.wait_for_timeout(5000)
+            assert all_cards()==initial_cards,'Undo did not restore discarded card'
+            c.screenshot(path=str(out/'D212-undo-drag.png'))
+            print('PASS: Undo restores dragged card, pixel-identical',flush=True)
+            # The menu is constructed by the APK's real support-library DialogFragment.
+            click_text('Menu');page.wait_for_function("window.__textos.some(v=>v.text==='Give cards again')",timeout=20000)
+            assert txt('Start new game') and txt('Return to main menu') and txt('Cancel')
+            c.screenshot(path=str(out/'D213-menu.png'));print('PASS: original DialogFragment menu',flush=True)
+            click_text('Cancel');page.wait_for_function("!window.__textos.some(v=>v.text==='Give cards again')",timeout=20000)
+            click_text('Menu');page.wait_for_function("window.__textos.some(v=>v.text==='Give cards again')",timeout=20000)
+            click_text('Give cards again');page.wait_for_function("window.__textos.some(v=>v.text==='Confirm')",timeout=20000)
+            c.screenshot(path=str(out/'D213-redeal-confirm.png'));click_text('Confirm');page.wait_for_timeout(5000)
+            assert all_cards()==initial_cards,'original redeal did not restore original cards'
+            c.screenshot(path=str(out/'D213-redeal.png'));print('PASS: original redeal confirmation and exact tableau',flush=True)
+            click_text('Menu');page.wait_for_function("window.__textos.some(v=>v.text==='Return to main menu')",timeout=20000)
+            click_text('Return to main menu');page.wait_for_function("document.querySelector('#estado').textContent.includes('GameSelector')",timeout=20000)
+            c.screenshot(path=str(out/'D213-return.png'));print('PASS: original return to selector',flush=True)
 
     elif caso == 'fdroid':
         assert 'MainActivity' in status.inner_text(),status.inner_text()
@@ -241,14 +269,14 @@ with sync_playwright() as p:
         shot('D21-vector');c.screenshot(path=str(out/'D21-vector-canvas.png'))
         print('PASS: vector compiled XML colors from actual Canvas',counts,flush=True)
     elif caso == 'd19':
-        groups=['INFLATE','COPY','PIXELS','CANVAS','MUTABILITY','GEOMETRY']
+        groups=['INFLATE','COPY','PIXELS','CANVAS','MUTABILITY','GEOMETRY','MEASURE_SPEC','MEASURE_GROUP','LAYOUT_REQUEST']
         assert all(txt(g+'=PASS') for g in groups),page.evaluate('window.__textos')
         def pixels(rgb):
             return c.evaluate('''(c,rgb)=>{const a=c.getContext('2d').getImageData(0,0,c.width,c.height).data;let n=0;for(let i=0;i<a.length;i+=4)if(a[i]===rgb[0]&&a[i+1]===rgb[1]&&a[i+2]===rgb[2]&&a[i+3]===255)n++;return n}''',rgb)
         assert txt('ARCO') and pixels([23,107,145])>100 and pixels([242,172,50])>100;shot('D19-arco')
         click_text('CAMBIAR IMAGEN');assert txt('CANVAS BITMAP') and pixels([214,70,78])>100 and pixels([242,172,50])>100;shot('D19-bitmap')
         click_text('CAMBIAR IMAGEN');assert txt('ARCO') and pixels([23,107,145])>100;shot('D19-arco-restaurado')
-        print('PASS: D19 seis grupos, Canvas sobre Bitmap y arco rasterizados',flush=True)
+        print('PASS: D19/D214 nueve grupos, medición ViewGroup DEX, Canvas sobre Bitmap y arco rasterizados',flush=True)
     elif caso == 'd18':
         groups=['IDENTITY','GRAVITY','CHILDREN','PREFS','BITMAP','CROP_BOUNDS']
         assert all(txt(g+'=PASS') for g in groups),page.evaluate('window.__textos')
