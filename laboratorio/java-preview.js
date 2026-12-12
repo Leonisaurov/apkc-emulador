@@ -4,7 +4,11 @@ const run = document.querySelector("#java-run");
 const status = document.querySelector("#java-status");
 const consoleOut = document.querySelector("#java-output");
 const canvas = document.querySelector("#java-frame");
-let worker;
+const swing = document.querySelector("#java-swing");
+const swingTitle = document.querySelector("#java-swing-title");
+const swingButton = document.querySelector("#java-swing-button");
+const swingClose = document.querySelector("#java-swing-close");
+let active;
 function draw(frame) {
   if (!frame) return;
   const {width, height, rgba} = frame;
@@ -16,10 +20,39 @@ function draw(frame) {
   canvas.getContext("2d").putImageData(new ImageData(rgba, width, height), 0, 0);
   canvas.hidden = false;
 }
-
+function stop(session, message, output) {
+  if (active !== session) return;
+  clearTimeout(session.timer);
+  session.worker.terminate();
+  active = undefined;
+  run.disabled = false;
+  swing.hidden = true;
+  swingTitle.textContent = swingButton.textContent = "";
+  swingButton.disabled = true;
+  if (message) status.textContent = message;
+  if (typeof output === "string") {
+    consoleOut.textContent = output;
+    consoleOut.hidden = false;
+  }
+}
+function wait(session) {
+  session.timer = setTimeout(() => stop(session, "La ejecución superó el tiempo de espera."), 12000);
+}
+swingClose.addEventListener("click", () => {
+  if (!active?.swing) return;
+  stop(active, "Ventana Java cerrada.");
+  run.focus();
+});
+swingButton.addEventListener("click", () => {
+  if (!active?.swing || swingButton.disabled) return;
+  swingButton.disabled = true;
+  wait(active);
+  active.worker.postMessage("click");
+});
 form.addEventListener("submit", event => {
   event.preventDefault();
-  if (worker || !input.files.length) return;
+  if ((active && !active.swing) || !input.files.length) return;
+  if (active) stop(active);
   const file = input.files[0];
   consoleOut.textContent = "";
   consoleOut.hidden = true;
@@ -29,40 +62,53 @@ form.addEventListener("submit", event => {
     status.textContent = "Selecciona un JAR de hasta 16 MiB.";
     return;
   }
+  let worker;
   try {
     worker = new Worker("./java-preview-worker.js");
   } catch {
     status.textContent = "No se pudo iniciar el motor Java del laboratorio.";
     return;
   }
+  const session = {worker, swing: false};
+  active = session;
   run.disabled = true;
   status.textContent = "Ejecutando localmente…";
-  const timer = setTimeout(() => finish("La ejecución superó el tiempo de espera."), 12000);
-  function finish(message, output) {
-    clearTimeout(timer);
-    worker.terminate();
-    worker = undefined;
-    run.disabled = false;
-    status.textContent = message;
-    if (typeof output === "string") {
-      consoleOut.textContent = output;
-      consoleOut.hidden = false;
-    }
-  }
+  wait(session);
   worker.onmessage = ({data}) => {
+    if (active !== session) return;
+    if (data.swing) {
+      const {title, button, interactive, width, height} = data.swing;
+      if (typeof title !== "string" || typeof button !== "string" || title.length > 160 || button.length > 160 ||
+          typeof interactive !== "boolean" || !Number.isInteger(width) || !Number.isInteger(height) ||
+          width < 0 || height < 0 || width > 1024 || height > 1024) {
+        stop(session, "Ventana Java inválida.");
+        return;
+      }
+      clearTimeout(session.timer);
+      session.swing = true;
+      swingTitle.textContent = title;
+      swingButton.textContent = button;
+      swing.hidden = false;
+      swingButton.disabled = !interactive;
+      swing.style.width = width ? width+"px" : "";
+      swing.style.minHeight = height ? height+"px" : "";
+      run.disabled = false;
+      status.textContent = "Ventana Java activa.";
+      return;
+    }
     if (typeof data.output === "string") {
       try {
         draw(data.frame);
       } catch {
-        finish("No se pudo mostrar la imagen Java.");
+        stop(session, "No se pudo mostrar la imagen Java.");
         return;
       }
-      finish(data.output.length || data.frame ? "Ejecución terminada." : "Ejecución terminada sin salida.",
+      stop(session, data.output.length || data.frame ? "Ejecución terminada." : "Ejecución terminada sin salida.",
         data.output || undefined);
     } else {
-      finish("No se pudo ejecutar: " + data.error);
+      stop(session, "No se pudo ejecutar: " + data.error);
     }
   };
-  worker.onerror = () => finish("No se pudo iniciar el motor Java del laboratorio.");
+  worker.onerror = () => stop(session, "No se pudo iniciar el motor Java del laboratorio.");
   worker.postMessage(file);
 });

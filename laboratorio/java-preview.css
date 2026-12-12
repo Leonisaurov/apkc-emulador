@@ -7,3 +7,16 @@ input, button { max-width: 100%; font: inherit; }
 button { padding: .45rem .85rem; }
 pre { border: 1px solid #526070; padding: 1rem; background: #15191d; max-height: 50vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 canvas { margin-top: 1rem; border: 1px solid #526070; width: min(100%, 20rem); height: auto; image-rendering: pixelated; }
+#java-swing {
+  box-sizing: border-box;
+  max-width: 100%;
+  border: 1px solid currentColor;
+  border-radius: .6rem;
+  padding: .8rem;
+  margin-block: 1rem;
+}
+#java-swing-title {
+  margin-block: 0 .7rem;
+  overflow-wrap: anywhere;
+}
+#java-swing-button { max-width: 100%; overflow-wrap: anywhere; }

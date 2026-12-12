@@ -69,3 +69,41 @@ Rectangles clip to the image; non-positive dimensions draw nothing.
 Arguments are limited to signed 16-bit values, with per-run limits on
 colors and total pixels painted. Transforms, strokes, compositing/alpha,
 text, windows and all other Graphics2D operations are outside the profile.
+
+### Vista previa Swing
+
+El laboratorio acepta un perfil pequeño de Java 8: un `JFrame` con título y
+un `JButton`, usando `add` y `pack` o un `setSize` acotado. El botón puede
+registrar un único `ActionListener` con una referencia a un método estático
+de la misma clase (`ActionEvent → void`) sin capturas. El navegador dibuja
+controles accesibles en HTML, y el intérprete ejecuta el bytecode invitado
+al recibir el clic. El texto puede leerse y cambiar desde el método. Si falla
+el callback, no se publica su estado parcial. Se conserva la instancia
+entre clics; cerrar o ejecutar otro JAR termina el Worker anterior.
+El único acceso del Worker es a los archivos de arranque del mismo origen;
+los JAR y sus resultados no salen del navegador.
+
+No es el Swing completo ni corre librerías Java de escritorio reales en
+Wasm: sin EDT invitado, otros widgets, diálogos, layouts, acceso a
+propiedades del sistema, JNI o X11. Los métodos y constantes no cubiertos
+se rechazan al ejecutarse. El aspecto visual es del navegador, no del
+Look & Feel instalado en otra máquina.
+
+Prueba de navegador real, desde la raíz del repositorio (JDK con `javac` y
+`jar`, Playwright instalado y ruta a Chrome/Chromium en `CHROME`):
+
+```sh
+lab=$(mktemp -d)
+javac --release 8 -d "$lab" laboratorio/fixtures/JavaPreviewSwing*.java
+(cd "$lab" && jar cfe swing.jar JavaPreviewSwing JavaPreviewSwing.class)
+(cd "$lab" && jar cfe reject.jar JavaPreviewSwingReject JavaPreviewSwingReject.class)
+java -Djava.awt.headless=true -cp "$lab" JavaPreviewSwingReference
+sh laboratorio/preparar-java.sh "$lab/dist"
+node laboratorio/fixtures/prueba-java-swing-chrome.cjs \
+  "$lab/dist" "$CHROME" "$lab/swing.jar" "$lab/reject.jar"
+```
+
+El oráculo OpenJDK imprime `Pulsa!`, `Pulsa!!` y `Pulsa!!!`, el mismo texto
+que el navegador muestra en los tres clics. El caso negativo prueba un
+callback que primero cambia el texto y después intenta leer una propiedad
+no soportada: la ventana se cierra sin mostrar el estado incompleto.

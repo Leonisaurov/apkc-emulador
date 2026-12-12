@@ -11,7 +11,7 @@
 <main>
 <a href="./index.html">← Emulador Android</a>
 <h1>Consola Java <small>Vista previa</small></h1>
-<p>Ejecuta un JAR Java 8 compatible. El archivo no sale de tu navegador. Admite una imagen simple; no admite ventanas Swing ni bibliotecas nativas.</p>
+<p>Ejecuta un JAR Java 8 compatible. El archivo no sale de tu navegador. Admite consola, una imagen simple y una ventana Swing experimental con un botón. No admite Swing completo, X11 ni bibliotecas nativas.</p>
 <form id="java-form">
 <label for="java-file">JAR local</label>
 <input id="java-file" type="file" accept=".jar,application/java-archive" required>
@@ -20,6 +20,11 @@
 <p id="java-status" role="status">Selecciona un JAR.</p>
 <pre id="java-output" tabindex="0" aria-label="Salida de consola" hidden></pre>
 <canvas id="java-frame" aria-label="Imagen Java" role="img" hidden></canvas>
+<section id="java-swing" aria-labelledby="java-swing-title" hidden>
+<h2 id="java-swing-title"></h2>
+<button id="java-swing-button" type="button"></button>
+<button id="java-swing-close" type="button">Cerrar ventana Java</button>
+</section>
 </main>
 <script type="module" src="./java-preview.js"></script>
 </body>

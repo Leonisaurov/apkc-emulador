@@ -13,7 +13,15 @@ self.onmessage = async ({data: file}) => {
     if (!response.ok) throw new Error("No se encontró el motor Java del laboratorio.");
     const {instance} = await WebAssembly.instantiate(await response.arrayBuffer(), go.importObject);
     const bytes = new Uint8Array(await file.arrayBuffer());
-    self.runJavaSEPreview = execute => self.postMessage(execute(bytes));
+    self.runJavaSEPreview = (execute, click) => {
+      const result = execute(bytes);
+      if (result.swing) {
+        self.onmessage = ({data}) => {
+          if (data === "click") self.postMessage(click());
+        };
+      }
+      self.postMessage(result);
+    };
     await go.run(instance);
   } catch (error) {
     self.postMessage({error: error.message});

@@ -215,6 +215,9 @@ type mainCode struct {
 	access             uint16
 	super              string
 	interfaces, fields uint16
+	owner              string
+	callbacks          map[string]*mainCode
+	bootstraps         [][]uint16
 }
 
 func classMain(data []byte, expected string) (int, error) {
@@ -256,7 +259,8 @@ func parseMain(data []byte, expected string) (*mainCode, error) {
 		case 7, 8, 16:
 			cp[i].index = p.u2()
 		case 15:
-			p.take(3)
+			cp[i].word = uint32(p.u1())
+			cp[i].index = p.u2()
 		default:
 			return nil, fail
 		}
@@ -282,7 +286,7 @@ func parseMain(data []byte, expected string) (*mainCode, error) {
 	if int(super) >= len(cp) || super != 0 && cp[super].tag != 7 {
 		return nil, fail
 	}
-	meta := &mainCode{pool: cp, super: utf(cp[super].index), interfaces: p.u2()}
+	meta := &mainCode{pool: cp, super: utf(cp[super].index), interfaces: p.u2(), owner: expected, callbacks: make(map[string]*mainCode)}
 	p.take(2 * int(meta.interfaces))
 	discardAttrs := func(p *cursor) {
 		n := p.u2()
@@ -319,6 +323,15 @@ func parseMain(data []byte, expected string) (*mainCode, error) {
 			mainSeen = true
 			meta.access = access
 		}
+		target := meta
+		callback := desc == "(Ljava/awt/event/ActionEvent;)V" && access&0x0008 != 0 && access&^0x100f == 0 && name != "<init>" && name != "<clinit>"
+		if callback {
+			if _, exists := meta.callbacks[name]; exists {
+				return nil, fail
+			}
+			target = &mainCode{pool: cp, owner: expected}
+			meta.callbacks[name] = target
+		}
 		attrs := p.u2()
 		for j := uint16(0); j < attrs && !p.bad; j++ {
 			attr := utf(p.u2())
@@ -326,32 +339,68 @@ func parseMain(data []byte, expected string) (*mainCode, error) {
 				return nil, fail
 			}
 			body := p.attr()
-			if main && attr == "Code" {
-				if codeBytes != 0 {
+			if (main || callback) && attr == "Code" {
+				if target.instructions != nil {
 					return nil, fail
 				}
 				q := cursor{b: body}
-				meta.stack = q.u2()
-				meta.locals = q.u2()
-				if meta.locals < 1 {
+				target.stack = q.u2()
+				target.locals = q.u2()
+				if target.locals < 1 {
 					return nil, fail
-				} // args slot must exist
+				}
 				code := q.u4()
 				if code < 1 || code > 65535 {
 					return nil, fail
 				}
-				meta.instructions = q.take(int(code))
-				meta.handlers = q.u2()
-				q.take(8 * int(meta.handlers))
+				target.instructions = q.take(int(code))
+				target.handlers = q.u2()
+				q.take(8 * int(target.handlers))
 				discardAttrs(&q)
 				if q.bad || len(q.b) > 0 {
 					return nil, fail
 				}
-				codeBytes = int(code)
+				if main {
+					codeBytes = int(code)
+				}
 			}
 		}
 	}
-	discardAttrs(&p)
+	attrs := p.u2()
+	for i := uint16(0); i < attrs && !p.bad; i++ {
+		attr := utf(p.u2())
+		if attr == "" {
+			return nil, fail
+		}
+		body := p.attr()
+		if attr == "BootstrapMethods" {
+			if meta.bootstraps != nil {
+				return nil, fail
+			}
+			q := cursor{b: body}
+			count := int(q.u2())
+			if count > 8192 || count > len(q.b)/4 {
+				return nil, fail
+			}
+			meta.bootstraps = make([][]uint16, count)
+			for row := range meta.bootstraps {
+				ref := q.u2()
+				n := int(q.u2())
+				if n > len(q.b)/2 {
+					return nil, fail
+				}
+				args := make([]uint16, n+1)
+				args[0] = ref
+				for j := 1; j < len(args); j++ {
+					args[j] = q.u2()
+				}
+				meta.bootstraps[row] = args
+			}
+			if q.bad || len(q.b) != 0 {
+				return nil, fail
+			}
+		}
+	}
 	if p.bad || len(p.b) != 0 {
 		return nil, fail
 	}

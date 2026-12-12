@@ -9,6 +9,8 @@ import (
 	"strings"
 )
 
+type symbol struct{ owner, name, descriptor string }
+
 const maxSteps = 100_000
 const maxText = 64 << 10
 
@@ -46,6 +48,10 @@ const (
 	graphicsValue
 	colorValue
 	imageReference // Operand category, never stored as a value.
+	swingWindow
+	swingButton
+	swingAction
+	swingListener
 )
 
 type builder struct {
@@ -55,15 +61,17 @@ type builder struct {
 
 func accepts(kind, have int) bool {
 	return have != invalid && (kind == invalid || kind == have ||
-		kind == imageReference && (have == imageValue || have == graphicsValue || have == colorValue))
+		kind == imageReference && (have == imageValue || have == graphicsValue || have == colorValue ||
+			have == swingWindow || have == swingButton || have == swingAction || have == swingListener))
 }
 
 type value struct {
-	kind    int
-	num     int32
-	text    string
-	builder *builder
-	color   *previewColor
+	kind     int
+	num      int32
+	text     string
+	builder  *builder
+	color    *previewColor
+	callback *mainCode
 }
 
 type operandStack struct {
@@ -102,12 +110,15 @@ func instructionSize(op byte) int {
 		return 3
 	}
 	switch op {
-	case 0x59, 0x60, 0x64, 0x68, 0xb1:
+	case 0x57, 0x59, 0x60, 0x64, 0x68, 0xb1:
 		return 1
 	case 0x10, 0x12, 0x15, 0x19, 0x36, 0x3a:
 		return 2
-	case 0x11, 0x13, 0x84, 0xa7, 0xb2, 0xb6, 0xb7, 0xbb:
+	case 0x11, 0x13, 0x84, 0xa7, 0xb2, 0xb6, 0xb7, 0xbb, 0xc0:
 		return 3
+	}
+	if op == 0xba {
+		return 5
 	}
 	return 0
 }
@@ -118,12 +129,16 @@ func execute(m *mainCode, budget int) (string, error) {
 }
 
 func executePreview(m *mainCode, budget int, frame *Frame) (string, error) {
+	return executeJava(m, budget, frame, nil, value{kind: arguments})
+}
+
+func executeJava(m *mainCode, budget int, frame *Frame, ui *swingState, first value) (string, error) {
 	code := m.instructions
 	word := func(at int) uint16 { return binary.BigEndian.Uint16(code[at : at+2]) }
 	valid := make([]bool, len(code))
 	for p := 0; p < len(code); {
 		n := instructionSize(code[p])
-		if n == 0 || p+n > len(code) {
+		if n == 0 || p+n > len(code) || ui == nil && (code[p] == 0x57 || code[p] == 0xba || code[p] == 0xc0) {
 			return "", fmt.Errorf("unsupported or truncated opcode 0x%02x at %d", code[p], p)
 		}
 		valid[p] = true
@@ -158,7 +173,6 @@ func executePreview(m *mainCode, budget int, frame *Frame) (string, error) {
 		}
 		return utf(c.index)
 	}
-	type symbol struct{ owner, name, descriptor string }
 	member := func(i uint16, tag byte) symbol {
 		c := constantAt(i)
 		if c.tag != tag {
@@ -171,7 +185,7 @@ func executePreview(m *mainCode, budget int, frame *Frame) (string, error) {
 		return symbol{name(c.index), utf(n.index), utf(n.second)}
 	}
 	locals := make([]value, m.locals)
-	locals[0] = value{kind: arguments}
+	locals[0] = first
 	stack := operandStack{limit: int(m.stack)}
 	pushInt := func(v int32) { stack.push(value{kind: integer, num: v}) }
 	index := func(n int) bool {
@@ -290,6 +304,25 @@ func executePreview(m *mainCode, budget int, frame *Frame) (string, error) {
 						locals[i].num += int32(int8(code[pc+2]))
 					}
 				}
+			case 0x57:
+				if ui == nil {
+					return "", errors.New("pop outside Swing profile")
+				}
+				stack.pop(invalid)
+			case 0xba:
+				if ui == nil || first.kind != arguments || code[pc+3] != 0 || code[pc+4] != 0 {
+					return "", errors.New("invokedynamic outside Swing listener profile")
+				}
+				callback := resolveListener(m, word(pc+1), constantAt, utf, member)
+				if callback == nil {
+					return "", errors.New("unsupported Swing listener bootstrap or handler")
+				}
+				stack.push(value{kind: swingListener, callback: callback})
+			case 0xc0:
+				if ui == nil || name(word(pc+1)) != jButton {
+					return "", errors.New("cast outside Swing profile")
+				}
+				stack.push(stack.pop(swingButton))
 			case 0x59:
 				v := stack.pop(invalid)
 				stack.push(v)
@@ -323,6 +356,15 @@ func executePreview(m *mainCode, budget int, frame *Frame) (string, error) {
 				switch name(word(pc + 1)) {
 				case "java/lang/StringBuilder":
 					stack.push(value{kind: stringBuilder, builder: &builder{}})
+				case jFrame, jButton:
+					if ui == nil || first.kind != arguments {
+						return "", errors.New("Swing allocation outside window setup")
+					}
+					kind, err := ui.allocate(name(word(pc + 1)))
+					if err != nil {
+						return "", err
+					}
+					stack.push(value{kind: kind})
 				case bufferedImage:
 					if frame == nil || allocated {
 						return "", errors.New("only one BufferedImage in graphics preview")
@@ -340,6 +382,15 @@ func executePreview(m *mainCode, budget int, frame *Frame) (string, error) {
 				}
 			case 0xb7:
 				ref := member(word(pc+1), 10)
+				if ref == (symbol{jFrame, "<init>", "(Ljava/lang/String;)V"}) || ref == (symbol{jButton, "<init>", "(Ljava/lang/String;)V"}) {
+					if ui == nil || first.kind != arguments {
+						return "", errors.New("Swing constructor outside preview")
+					}
+					if err := ui.initialize(ref.owner, &stack); err != nil {
+						return "", err
+					}
+					break
+				}
 				if ref == (symbol{awtColor, "<init>", "(I)V"}) {
 					rgb := uint32(stack.pop(integer).num)
 					c := stack.pop(colorValue).color
@@ -368,6 +419,15 @@ func executePreview(m *mainCode, budget int, frame *Frame) (string, error) {
 				v.builder.constructed = true
 			case 0xb6:
 				ref := member(word(pc+1), 10)
+				if ui != nil {
+					handled, err := ui.call(ref, &stack, first.kind == swingAction)
+					if err != nil {
+						return "", err
+					}
+					if handled {
+						break
+					}
+				}
 				switch ref {
 				case (symbol{bufferedImage, "createGraphics", "()Ljava/awt/Graphics2D;"}):
 					stack.pop(imageValue)
@@ -436,6 +496,9 @@ func executePreview(m *mainCode, budget int, frame *Frame) (string, error) {
 					}
 					stack.push(value{kind: stringValue, text: b.builder.text.String()})
 				case (symbol{"java/io/PrintStream", "println", "(Ljava/lang/String;)V"}), (symbol{"java/io/PrintStream", "println", "(I)V"}):
+					if ui != nil {
+						return "", errors.New("console output not available in Swing preview")
+					}
 					s := ""
 					if ref == (symbol{"java/io/PrintStream", "println", "(I)V"}) {
 						s = strconv.FormatInt(int64(stack.pop(integer).num), 10)
