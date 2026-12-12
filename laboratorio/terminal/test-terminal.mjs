@@ -1,0 +1,103 @@
+import assert from "node:assert/strict";
+import {TerminalModel,MAX_TERMINAL_CHUNK} from "./model.mjs";
+import {encodeKey} from "./view.mjs";
+const e=new TextEncoder(), m=new TerminalModel(8,4);
+const send=(value,terminal=m)=>terminal.write(e.encode(value));
+const row=(y=0,terminal=m)=>terminal.screen.grid[y].map(c=>c.ch).join("");
+
+send("red\x1b[31");
+send(";44;1m!\x1b[0m\r\nsecond");
+assert.deepEqual(m.screen.grid[0][3],{ch:"!",fg:1,bg:4,bold:true,inverse:false});
+assert.equal(row(1),"second  ");
+send("\x1b[2D?\x1b[K");
+assert.equal(row(1),"seco?   ");
+send("\x1b[1;2H\x1b[J");
+assert.equal(row(),"r       ");
+assert.equal(row(1),"        ");
+
+send("\x1b[2;3H\x1b[s\x1b[?1049h\x1b[?25lOTHER");
+assert.equal(row(),"OTHER   ");
+assert.equal(m.cursorVisible,false);
+send("\x1b[?1049l\x1b[?25h\x1b[uZ");
+assert.equal(row(),"r       ");
+assert.equal(row(1),"  Z     ");
+assert.equal(m.cursorVisible,true);
+
+m.reset();
+const token=e.encode("á🙂");
+for(const byte of token)m.write(Uint8Array.of(byte));
+assert.equal(row(),"á🙂      ");
+send("\x1b]8;;https://evil.invalid/a");
+send("\x1b\\L\x1bP\x1b[2J");
+send("do_not_render\x1b\\!");
+send("\x1b]52;c;secret\x07K");
+assert.equal(row(),"á🙂L!K   ");
+send("\x1b["+"9".repeat(180)+"J?");
+assert.equal(row(),"á🙂L!K?  ");
+m.write(Uint8Array.of(0xff));
+assert.equal(row(),"á🙂L!K?\ufffd ");
+m.resize(1000,1000);
+assert.equal(m.cols,240);
+assert.equal(m.rows,80);
+assert.equal(m.screen.grid.length,80);
+assert.equal(m.screen.grid[0].length,240);
+assert.throws(()=>m.write(new Uint8Array(MAX_TERMINAL_CHUNK+1)),TypeError);
+assert.throws(()=>m.write("string"),TypeError);
+
+const scroll=new TerminalModel(3,2);
+send("abcdefg",scroll);
+assert.equal(row(0,scroll),"def");
+assert.equal(row(1,scroll),"g  ");
+scroll.resize(1,1);
+assert.equal(row(0,scroll),"d");
+
+const keys=[
+  [{key:"ArrowLeft"},[27,91,68]],[{key:"a",ctrlKey:true},[1]],[{key:"c",ctrlKey:true},[3]],
+  [{key:"[",ctrlKey:true},[27]],[{key:"Tab",shiftKey:true},[27,91,90]],
+  [{key:"Escape"},[27]],[{key:"Backspace"},[127]],[{key:"é"},[195,169]],
+];
+for(const [input,want] of keys)assert.deepEqual([...encodeKey(input)],want);
+assert.equal(encodeKey({key:"c",metaKey:true}),null);
+assert.equal(encodeKey({key:"x",isComposing:true}),null);
+console.log("APKC_TERMINAL_BOUNDED_MODEL_AND_KEYS_OK");
+
+const {createTerminalWire}=await import("./wire.mjs");
+const wireEvents=[];
+const connect=()=>createTerminalWire({
+  sendLine:s=>wireEvents.push(["send",s]),
+  onReady:size=>wireEvents.push(["ready",size]),
+  onData:bytes=>wireEvents.push(["data",Array.from(bytes)]),
+  onExit:code=>wireEvents.push(["exit",code]),
+  onError:reason=>wireEvents.push(["error",reason]),
+});
+const serial=(wire,text)=>{for(const b of e.encode(text))wire.byte(b);};
+let wire=connect();
+assert.equal(wire.input(Uint8Array.of(1)),false);
+serial(wire,"boot "+"x".repeat(1000)+"\nAPKC_TTY_READY 24");
+serial(wire," 80\r\nAPKC_TTY_DATA w6k=\n");
+assert.deepEqual(wireEvents,[["ready",{rows:24,cols:80}],["data",[195,169]]]);
+assert.equal(wire.input(Uint8Array.of(3)),true);
+assert.equal(wire.input(new Uint8Array(193)),false);
+assert.equal(wire.resize({cols:240,rows:80}),true);
+assert.equal(wire.resize({cols:241,rows:80}),false);
+assert.equal(wire.close(),true);
+assert.equal(wire.close(),false);
+assert.equal(wire.input(Uint8Array.of(3)),false);
+serial(wire,"APKC_TTY_EXIT 130\nAPKC_TTY_DATA AQ==\n");
+assert.deepEqual(wireEvents.slice(2),[["send","I Aw==\n"],["send","R 80 240\n"],["send","C\n"],["exit",130]]);
+for(const [input,want] of [
+  ["APKC_TTY_DATA AQ==\n","PROTOCOL_ORDER"],
+  ["APKC_TTY_READY 7 80\n","PROTOCOL_ORDER"],
+  ["APKC_TTY_READY 24 80\nAPKC_TTY_READY 24 80\n","PROTOCOL_ORDER"],
+  ["APKC_TTY_READY 24 80\nAPKC_TTY_DATA AR==\n","PROTOCOL_DATA"],
+  ["APKC_TTY_READY 24 80\nAPKC_TTY_DATA "+btoa("a".repeat(257))+"\n","PROTOCOL_DATA"],
+  ["APKC_TTY_READY 24 80\nAPKC_TTY_DATA "+"A".repeat(401)+"\n","PROTOCOL_LIMIT"],
+  ["APKC_TTY_READY 24 80\nAPKC_TTY_EXIT 256\n","PROTOCOL_ORDER"],
+  ["APKC_TTY_ERROR PTY_UNAVAILABLE\n","PTY_UNAVAILABLE"],
+]){
+  wire=connect();serial(wire,input);
+  assert.deepEqual(wireEvents.at(-1),["error",want]);
+  serial(wire,"APKC_TTY_READY 24 80\n");
+  assert.deepEqual(wireEvents.at(-1),["error",want]);
+}
+console.log("APKC_TERMINAL_UART_BOUNDED_ORDER_AND_CLOSE_OK");

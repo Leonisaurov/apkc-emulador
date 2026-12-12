@@ -1,0 +1,67 @@
+import assert from "node:assert/strict";
+import http from "node:http";
+import {readFile} from "node:fs/promises";
+import {createRequire} from "node:module";
+const {chromium}=createRequire(import.meta.url)("playwright");
+const root=new URL("./",import.meta.url);
+const types={"/fixture.html":"text/html","/terminal.css":"text/css","/view.mjs":"text/javascript","/model.mjs":"text/javascript"};
+const server=http.createServer(async(req,res)=>{
+  if(req.method!=="GET"||!Object.hasOwn(types,req.url)){res.writeHead(404).end();return;}
+  const payload=await readFile(new URL(req.url.slice(1),root));
+  res.writeHead(200,{"Content-Type":types[req.url],"Cache-Control":"no-store","X-Content-Type-Options":"nosniff"});
+  res.end(payload);
+});
+await new Promise(resolve=>server.listen(0,"127.0.0.1",resolve));
+const url="http://127.0.0.1:"+server.address().port;
+let browser;
+try{
+  browser=await chromium.launch({executablePath:process.env.CHROME||undefined,args:["--disable-background-networking"]});
+  const page=await browser.newPage({viewport:{width:420,height:720},isMobile:true,hasTouch:true});
+  const errors=[], blocked=[];
+  page.on("pageerror",e=>errors.push(e.message));
+  page.on("websocket",w=>blocked.push(w.url()));
+  await page.route("**/*",route=>{
+    const q=route.request();
+    if(q.url().startsWith(url+"/")&&q.method()==="GET"&&!q.postData())return route.continue();
+    blocked.push(q.url());return route.abort();
+  });
+  await page.goto(url+"/fixture.html");
+  const surface=page.getByRole("region",{name:"Terminal Java"});
+  await surface.getByText("Vista de terminal ANSI").waitFor();
+  assert.equal(await surface.getByText("Vista de terminal ANSI").evaluate(n=>getComputedStyle(n).color),"rgb(124, 203, 126)");
+  assert.equal(await surface.locator(".apkc-terminal-cursor").count(),1);
+  await surface.focus();
+  await page.keyboard.press("ArrowLeft");
+  assert.equal(await page.locator("#receipt").innerText(),"bytes: 1b 5b 44");
+  await page.keyboard.press("Control+c");
+  assert.equal(await page.locator("#receipt").innerText(),"bytes: 03");
+  await page.keyboard.press("Shift+Escape");
+  assert.equal(await surface.evaluate(n=>n===document.activeElement),false);
+  await page.keyboard.press("ArrowRight");
+  assert.equal(await page.locator("#receipt").innerText(),"bytes: 03");
+
+  await page.locator("#resize").click();
+  assert.equal(await page.locator("#receipt").innerText(),"tamaño: 100×32");
+  await page.waitForFunction(()=>document.querySelectorAll(".apkc-terminal-row").length===32);
+
+  await page.evaluate(()=>{
+    const e=new TextEncoder(),term=window.apkcTerminalFixture;
+    term.output(e.encode("\x1b[?1049h\x1b[?25l"));
+    term.output(e.encode("\x1b]8;;https://outside.invalid/stolen\x1b\\<img src=x onerror=alert(1)>"));
+  });
+  await surface.getByText("<img src=x onerror=alert(1)>").waitFor();
+  assert.equal(await surface.locator("script,img,a").count(),0);
+  assert.equal(await surface.locator(".apkc-terminal-cursor").count(),0);
+  assert.equal(await surface.getByText("Vista de terminal ANSI").count(),0);
+  await page.evaluate(()=>window.apkcTerminalFixture.output(new TextEncoder().encode("\x1b[?1049l\x1b[?25h")));
+  await surface.getByText("Vista de terminal ANSI").waitFor();
+  assert.equal(await surface.getByText("<img src=x onerror=alert(1)>").count(),0);
+  await page.evaluate(()=>window.apkcTerminalFixture.destroy());
+  assert.equal(await surface.count(),0);
+  assert.deepEqual(errors,[]);
+  assert.deepEqual(blocked,[]);
+  console.log("APKC_TERMINAL_CHROMIUM_ACTUAL_VIEW_KEYS_RESIZE_SAFE_TEXT_OK");
+}finally{
+  if(browser)await browser.close();
+  server.close();
+}

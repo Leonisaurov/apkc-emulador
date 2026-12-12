@@ -1,0 +1,196 @@
+export const MAX_TERMINAL_CHUNK=65536;
+const MAX_COLUMNS=240, MAX_ROWS=80, MAX_CSI_CHARS=48, MAX_PARAMS=16;
+const blank=Object.freeze({ch:" ",fg:-1,bg:-1,bold:false,inverse:false});
+const normal=Object.freeze({fg:-1,bg:-1,bold:false,inverse:false});
+const clamp=(n,min,max)=>Math.min(max,Math.max(min,n));
+const dim=(n,max)=>Number.isFinite(n)?clamp(Math.trunc(n),1,max):1;
+
+export class TerminalModel {
+  constructor(cols=80,rows=24){
+    this.cols=dim(cols,MAX_COLUMNS);
+    this.rows=dim(rows,MAX_ROWS);
+    this.main=this.newScreen();
+    this.alt=null;
+    this.attr=normal;
+    this.cursorVisible=true;
+    this.decoder=new TextDecoder("utf-8");
+    this.resetParser();
+  }
+  newRow(){return Array(this.cols).fill(blank);}
+  newScreen(){return {grid:Array.from({length:this.rows},()=>this.newRow()),x:0,y:0,wrap:false,saved:null};}
+  get screen(){return this.alt??this.main;}
+  resetParser(){this.state="text";this.sequence="";this.osc=false;}
+  reset(){
+    this.main=this.newScreen();
+    this.alt=null;
+    this.attr=normal;
+    this.cursorVisible=true;
+    this.decoder=new TextDecoder("utf-8");
+    this.resetParser();
+  }
+  resize(cols,rows){
+    cols=dim(cols,MAX_COLUMNS);rows=dim(rows,MAX_ROWS);
+    if(cols===this.cols&&rows===this.rows)return false;
+    this.cols=cols;this.rows=rows;
+    for(const b of [this.main,this.alt]){
+      if(!b)continue;
+      b.grid=b.grid.slice(0,rows).map(row=>row.slice(0,cols).concat(Array(Math.max(0,cols-row.length)).fill(blank)));
+      while(b.grid.length<rows)b.grid.push(this.newRow());
+      b.x=clamp(b.x,0,cols-1);b.y=clamp(b.y,0,rows-1);b.wrap=false;
+      if(b.saved){b.saved.x=clamp(b.saved.x,0,cols-1);b.saved.y=clamp(b.saved.y,0,rows-1);}
+    }
+    return true;
+  }
+  write(bytes){
+    if(!(bytes instanceof Uint8Array)||bytes.byteLength>MAX_TERMINAL_CHUNK)
+      throw new TypeError("Expected a Uint8Array of at most 64 KiB.");
+    for(const ch of this.decoder.decode(bytes,{stream:true}))this.consume(ch);
+  }
+  finish(){
+    for(const ch of this.decoder.decode())this.consume(ch);
+    this.resetParser();
+  }
+  put(ch){
+    const b=this.screen;
+    if(b.wrap){b.x=0;this.linefeed();}
+    b.grid[b.y][b.x]={ch,...this.attr};
+    if(b.x<this.cols-1)b.x++;
+    else b.wrap=true;
+  }
+  linefeed(){
+    const b=this.screen;
+    b.wrap=false;
+    if(b.y<this.rows-1)b.y++;
+    else { b.grid.shift();b.grid.push(this.newRow()); }
+  }
+  cursor(x,y){
+    const b=this.screen;
+    b.x=clamp(x,0,this.cols-1);b.y=clamp(y,0,this.rows-1);b.wrap=false;
+  }
+  save(){
+    const b=this.screen;
+    b.saved={x:b.x,y:b.y,attr:this.attr};
+  }
+  restore(){
+    const v=this.screen.saved;
+    if(v){this.cursor(v.x,v.y);this.attr=v.attr;}
+  }
+  erase(mode,screen){
+    const b=this.screen;
+    const cell={ch:" ",...this.attr};
+    if(!screen){
+      const range=mode===0?[b.x,this.cols]:mode===1?[0,b.x+1]:mode===2?[0,this.cols]:null;
+      if(range)b.grid[b.y].fill(cell,...range);
+    }else if(mode===0||mode===1||mode===2){
+      for(let y=0;y<this.rows;y++){
+        if(mode===2||(mode===0&&y>b.y)||(mode===1&&y<b.y))b.grid[y].fill(cell);
+        else if(y===b.y)b.grid[y].fill(cell,mode===0?b.x:0,mode===1?b.x+1:this.cols);
+      }
+    }
+    b.wrap=false;
+  }
+  sgr(params){
+    let attr={...this.attr};
+    for(let i=0;i<params.length;i++){
+      const p=params[i];
+      if(p===0)attr={...normal};
+      else if(p===1)attr.bold=true;
+      else if(p===22)attr.bold=false;
+      else if(p===7)attr.inverse=true;
+      else if(p===27)attr.inverse=false;
+      else if(p===39)attr.fg=-1;
+      else if(p===49)attr.bg=-1;
+      else if(p>=30&&p<=37)attr.fg=p-30;
+      else if(p>=40&&p<=47)attr.bg=p-40;
+      else if(p>=90&&p<=97)attr.fg=p-82;
+      else if(p>=100&&p<=107)attr.bg=p-92;
+      else if(p===38||p===48){
+        // Consume unsupported extended-color operands; never treat them as separate SGR.
+        if(params[i+1]===5)i+=2;
+        else if(params[i+1]===2)i+=4;
+        else break;
+      }
+    }
+    this.attr=attr;
+  }
+  csi(final){
+    const seq=this.sequence;
+    if(!/^\??[0-9;]*$/.test(seq))return;
+    const priv=seq.startsWith("?");
+    const parts=(priv?seq.slice(1):seq).split(";");
+    if(parts.length>MAX_PARAMS)return;
+    const p=parts.map(x=>clamp(Number(x),0,9999));
+    if(priv){
+      if(!"hl".includes(final))return;
+      const enabled=final==="h";
+      for(const code of p){
+        if(code===25)this.cursorVisible=enabled;
+        else if(code===1049){
+          if(enabled&&!this.alt){this.mainAltAttr=this.attr;this.alt=this.newScreen();this.attr=normal;}
+          if(!enabled&&this.alt){this.alt=null;this.attr=this.mainAltAttr??normal;this.mainAltAttr=null;}
+        }
+      }
+      return;
+    }
+    const b=this.screen, n=p[0]||1, x=b.x, y=b.y;
+    switch(final){
+      case "A":this.cursor(x,y-n);break;
+      case "B":this.cursor(x,y+n);break;
+      case "C":this.cursor(x+n,y);break;
+      case "D":this.cursor(x-n,y);break;
+      case "E":this.cursor(0,y+n);break;
+      case "F":this.cursor(0,y-n);break;
+      case "G":this.cursor(n-1,y);break;
+      case "d":this.cursor(x,n-1);break;
+      case "H":case "f":this.cursor((p[1]||1)-1,n-1);break;
+      case "J":this.erase(p[0],true);break;
+      case "K":this.erase(p[0],false);break;
+      case "m":this.sgr(p);break;
+      case "s":this.save();break;
+      case "u":this.restore();break;
+    }
+  }
+  consume(ch){
+    const n=ch.codePointAt(0);
+    if(this.state==="string"||this.state==="stringEsc"){
+      if(n===0x9c||(this.osc&&n===7)||(this.state==="stringEsc"&&ch==="\\")){
+        this.resetParser();return;
+      }
+      this.state=n===27?"stringEsc":"string";
+      return;
+    }
+    if(n===27){this.state="esc";this.sequence="";return;}
+    if(this.state==="esc"||this.state==="escIntermediate"){
+      if(n>=32&&n<=47){this.state="escIntermediate";return;}
+      const direct=this.state==="esc";
+      this.resetParser();
+      if(!direct)return;
+      if(ch==="["){this.state="csi";return;}
+      if("]P_^X".includes(ch)){this.state="string";this.osc=ch==="]";return;}
+      if(ch==="7")this.save();
+      else if(ch==="8")this.restore();
+      else if(ch==="D")this.linefeed();
+      else if(ch==="E"){this.cursor(0,this.screen.y);this.linefeed();}
+      else if(ch==="c"){this.main=this.newScreen();this.alt=null;this.attr=normal;this.cursorVisible=true;}
+      return;
+    }
+    if(this.state==="csi"||this.state==="csiDiscard"){
+      if(n>=64&&n<=126){
+        if(this.state==="csi")this.csi(ch);
+        this.resetParser();
+      }else if(n===0x18||n===0x1a)this.resetParser();
+      else if(this.state==="csi"){
+        if(n<32||n>63||this.sequence.length>=MAX_CSI_CHARS)this.state="csiDiscard";
+        else this.sequence+=ch;
+      }
+      return;
+    }
+    if(n===0x9b){this.state="csi";return;}
+    if([0x90,0x98,0x9d,0x9e,0x9f].includes(n)){this.state="string";this.osc=n===0x9d;return;}
+    if(n===13)this.cursor(0,this.screen.y);
+    else if(n===10||n===11||n===12)this.linefeed();
+    else if(n===8)this.cursor(this.screen.x-1,this.screen.y);
+    else if(n===9)this.cursor((Math.floor(this.screen.x/8)+1)*8,this.screen.y);
+    else if(n>=32&&(n<127||n>=160))this.put(ch);
+  }
+}
