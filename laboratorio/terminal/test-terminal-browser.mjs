@@ -56,6 +56,18 @@ try{
   await page.evaluate(()=>window.apkcTerminalFixture.output(new TextEncoder().encode("\x1b[?1049l\x1b[?25h")));
   await surface.getByText("Vista de terminal ANSI").waitFor();
   assert.equal(await surface.getByText("<img src=x onerror=alert(1)>").count(),0);
+  // Real renderer on a touch viewport. The authored terminal stream scrolls
+  // only the data region; the fixed TUI header and footer remain visible.
+  await page.evaluate(()=>{
+    window.apkcTerminalFixture.output(new TextEncoder().encode(
+      "\x1b[2J\x1b[1;1HFIXED TOP\x1b[2;1HALPHA\x1b[3;1HBETA"+
+      "\x1b[4;1HGAMMA\x1b[5;1HFIXED BOTTOM\x1b[2;4r\x1b[4;1H\n"
+    ));
+  });
+  const visibleRows=surface.locator(".apkc-terminal-row");
+  await visibleRows.nth(1).getByText("BETA").waitFor();
+  assert.deepEqual((await visibleRows.allTextContents()).slice(0,5).map(r=>r.trim()),
+    ["FIXED TOP","BETA","GAMMA","","FIXED BOTTOM"]);
   await page.evaluate(()=>window.apkcTerminalFixture.destroy());
   assert.equal(await surface.count(),0);
   assert.deepEqual(errors,[]);

@@ -17,7 +17,7 @@ export class TerminalModel {
     this.resetParser();
   }
   newRow(){return Array(this.cols).fill(blank);}
-  newScreen(){return {grid:Array.from({length:this.rows},()=>this.newRow()),x:0,y:0,wrap:false,saved:null};}
+  newScreen(){return {grid:Array.from({length:this.rows},()=>this.newRow()),x:0,y:0,wrap:false,saved:null,top:0,bottom:this.rows-1};}
   get screen(){return this.alt??this.main;}
   resetParser(){this.state="text";this.sequence="";this.osc=false;}
   reset(){
@@ -31,12 +31,14 @@ export class TerminalModel {
   resize(cols,rows){
     cols=dim(cols,MAX_COLUMNS);rows=dim(rows,MAX_ROWS);
     if(cols===this.cols&&rows===this.rows)return false;
+    const heightChanged=rows!==this.rows;
     this.cols=cols;this.rows=rows;
     for(const b of [this.main,this.alt]){
       if(!b)continue;
       b.grid=b.grid.slice(0,rows).map(row=>row.slice(0,cols).concat(Array(Math.max(0,cols-row.length)).fill(blank)));
       while(b.grid.length<rows)b.grid.push(this.newRow());
       b.x=clamp(b.x,0,cols-1);b.y=clamp(b.y,0,rows-1);b.wrap=false;
+      if(heightChanged){b.top=0;b.bottom=rows-1;}
       if(b.saved){b.saved.x=clamp(b.saved.x,0,cols-1);b.saved.y=clamp(b.saved.y,0,rows-1);}
     }
     return true;
@@ -60,8 +62,30 @@ export class TerminalModel {
   linefeed(){
     const b=this.screen;
     b.wrap=false;
-    if(b.y<this.rows-1)b.y++;
-    else { b.grid.shift();b.grid.push(this.newRow()); }
+    if(b.y===b.bottom)this.shiftLines(b.top,b.bottom,1,false);
+    else if(b.y<this.rows-1)b.y++;
+  }
+  reverseIndex(){
+    const b=this.screen;
+    b.wrap=false;
+    if(b.y===b.top)this.shiftLines(b.top,b.bottom,1,true);
+    else if(b.y>0)b.y--;
+  }
+  shiftLines(top,bottom,count,down){
+    const grid=this.screen.grid, n=Math.min(count,bottom-top+1);
+    if(down){
+      grid.splice(bottom-n+1,n);
+      grid.splice(top,0,...Array.from({length:n},()=>this.newRow()));
+    }else{
+      grid.splice(top,n);
+      grid.splice(bottom-n+1,0,...Array.from({length:n},()=>this.newRow()));
+    }
+  }
+  setMargins(params){
+    const b=this.screen, top=(params[0]||1)-1,bottom=(params[1]||this.rows)-1;
+    if(params.length>2||top>=bottom||bottom>=this.rows)return;
+    b.top=top;b.bottom=bottom;
+    this.cursor(0,0);
   }
   cursor(x,y){
     const b=this.screen;
@@ -143,6 +167,10 @@ export class TerminalModel {
       case "G":this.cursor(n-1,y);break;
       case "d":this.cursor(x,n-1);break;
       case "H":case "f":this.cursor((p[1]||1)-1,n-1);break;
+      case "r":this.setMargins(p);break;
+      case "L":case "M":
+        if(y>=b.top&&y<=b.bottom){this.shiftLines(y,b.bottom,n,final==="L");b.wrap=false;}
+        break;
       case "J":this.erase(p[0],true);break;
       case "K":this.erase(p[0],false);break;
       case "m":this.sgr(p);break;
@@ -170,6 +198,7 @@ export class TerminalModel {
       if(ch==="7")this.save();
       else if(ch==="8")this.restore();
       else if(ch==="D")this.linefeed();
+      else if(ch==="M")this.reverseIndex();
       else if(ch==="E"){this.cursor(0,this.screen.y);this.linefeed();}
       else if(ch==="c"){this.main=this.newScreen();this.alt=null;this.attr=normal;this.cursorVisible=true;}
       return;

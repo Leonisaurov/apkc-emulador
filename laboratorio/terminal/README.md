@@ -131,3 +131,11 @@ invitado sin red y no permite solicitudes externas.
 CHROME=/ruta/a/chromium node laboratorio/terminal/probar-mike-publicado.cjs \
   http://127.0.0.1:8765 /ruta/MikesTextAdventure.jar
 ```
+
+
+El renderizador propio admite márgenes verticales `DECSTBM`, avance
+`IND`, retroceso `RI` e inserción/borrado de líneas dentro de la región.
+La cabecera y el pie quedan quietos al desplazar el cuerpo. La pantalla
+alternativa conserva márgenes separados. Cambiar el número de filas
+restablece los márgenes; no se anuncia soporte completo de VT100.
+Referencias: [secuencias de control de xterm](https://invisible-island.net/xterm/ctlseqs/ctlseqs.html).

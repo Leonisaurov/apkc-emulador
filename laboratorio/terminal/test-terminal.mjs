@@ -107,3 +107,40 @@ for(const [input,want] of [
   assert.deepEqual(wireEvents.at(-1),["error",want]);
 }
 console.log("APKC_TERMINAL_UART_BOUNDED_ORDER_AND_CLOSE_OK");
+
+const bands = new TerminalModel(5, 5);
+const B = str => send(str,bands);
+const lines = () => bands.screen.grid.map(rows => rows.map(c => c.ch).join("").trimEnd());
+const parts = () => lines().join("/");
+B("HEAD\r\n11\r\n22\r\n33\r\nFOOT");
+B("\x1b[2;4r\x1b[4;1H\n");
+assert.equal(parts(),"HEAD/22/33//FOOT");
+B("\x1b[2;1H\x1bM");
+assert.equal(parts(),"HEAD//22/33/FOOT");
+B("\x1b[3;1H\x1b[L");
+assert.equal(parts(),"HEAD///22/FOOT");
+B("\x1b[3;1H\x1b[M");
+assert.equal(parts(),"HEAD//22//FOOT");
+B("\x1b[5;1H\x1b[4L\n");
+assert.equal(parts(),"HEAD//22//FOOT");
+B("\x1b[4;2r\x1b[1;9000r\x1b[2;4;1r");
+assert.deepEqual([bands.screen.top,bands.screen.bottom,bands.screen.y],[1,3,4]);
+B("\x1b[?1049h");
+assert.deepEqual([bands.screen.top,bands.screen.bottom],[0,4]);
+B("\x1b[3;5r\x1b[?1049l");
+assert.deepEqual([bands.screen.top,bands.screen.bottom],[1,3]);
+bands.resize(6,5);
+assert.deepEqual([bands.screen.top,bands.screen.bottom],[1,3]);
+bands.resize(6,4);
+assert.deepEqual([bands.screen.top,bands.screen.bottom],[0,3]);
+B("\x1b[2;3r\x1b[r");
+assert.deepEqual([bands.screen.top,bands.screen.bottom,bands.screen.x,bands.screen.y],[0,3,0,0]);
+
+const bounded = new TerminalModel(1,4);
+send("ABCD",bounded);
+send("\x1b[2;3r\x1b[2;1H\x1b[9999L",bounded);
+assert.equal(linesFor(bounded),"A  D");
+send("\x1b[3;1Hxy",bounded);
+assert.equal(linesFor(bounded),"AxyD");
+function linesFor(term){return term.screen.grid.map(r=>r[0].ch).join("");}
+console.log("APKC_TERMINAL_BOUNDED_SCROLL_MARGINS_AND_LINE_EDIT_OK");
