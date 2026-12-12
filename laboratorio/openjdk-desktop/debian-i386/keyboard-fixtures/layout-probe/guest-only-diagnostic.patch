@@ -1,0 +1,56 @@
+--- a/X11VisibleWindow.java
++++ b/X11VisibleWindow.java
+@@ -107,0 +108,4 @@
++        return hasTitle(window, "APKC Native Main");
++    }
++
++    private boolean hasTitle(int window, String title) throws IOException {
+@@ -117 +121 @@
+-        byte[] expected = "APKC Native Main".getBytes(StandardCharsets.US_ASCII);
++        byte[] expected = title.getBytes(StandardCharsets.US_ASCII);
+@@ -121,0 +126,26 @@
++    }
++
++    // Scratch diagnostic only: at most one +1 width request to a uniquely named
++    // guest window. No remote display or names/coordinates from the browser.
++    boolean nudgeLateLayout() throws IOException {
++        request(15,root);
++        ByteBuffer tree=read(socket,32);
++        int count=Short.toUnsignedInt(tree.getShort(16));
++        if(tree.get(0)!=1 || count!=tree.getInt(4) || count>32) return false;
++        ByteBuffer children=read(socket,count*4);
++        int window=0, width=0;
++        while(children.hasRemaining()) {
++            int candidate=children.getInt();
++            if(!hasTitle(candidate,"APKC Late AWT")&&!hasTitle(candidate,"Shooter")) continue;
++            request(14,candidate);
++            ByteBuffer geometry=read(socket,32);
++            if(window!=0 || geometry.get(0)!=1 || geometry.getInt(4)!=0) return false;
++            width=Short.toUnsignedInt(geometry.getShort(16));
++            window=candidate;
++        }
++        if(window==0 || width<=1 || width>1024)return false;
++        write(socket,little(16).put((byte)12).put((byte)0).putShort((short)4)
++              .putInt(window).putShort((short)4).putShort((short)0).putInt(width+1).flip());
++        request(14,window);
++        ByteBuffer changed=read(socket,32);
++        return changed.get(0)==1 && Short.toUnsignedInt(changed.getShort(16))==width+1;
+--- a/SwingGuestSerialDisplay.java
++++ b/SwingGuestSerialDisplay.java
+@@ -41 +41,3 @@
+-        if (!ImageIO.write(image, "png", png) || png.size() > 140_000)
++        if (!ImageIO.write(image, "png", png)) throw new IllegalArgumentException("invalid screenshot");
++        if(png.size()>140_000) {
++            System.out.println("APKC_LAYOUT_DIAGNOSTIC_SCREENSHOT_CAP " + png.size());
+@@ -42,0 +45 @@
++        }
+@@ -164,0 +168 @@
++        boolean nudged=false;
+@@ -197,0 +202,7 @@
++                        break;
++                    case "N":
++                        pointer.requireIdle();
++                        if(nudged || x11==null || pinnedNative || words.length!=1)
++                            throw new IllegalArgumentException("not a one-shot diagnostic window");
++                        nudged=true;
++                        System.out.println(x11.nudgeLateLayout() ? "APKC_LAYOUT_CHANGED_BY_ONE_PIXEL" : "APKC_LAYOUT_NUDGE_NOT_APPLIED");
