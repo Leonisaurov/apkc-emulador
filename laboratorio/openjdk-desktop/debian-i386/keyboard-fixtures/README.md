@@ -35,3 +35,16 @@ CHROME=/ruta/al/chromium node probar-imagej.cjs /ruta/privada /ruta/servir.py /r
 En una pasada real, el JAR original abrió su ventana, descartó el aviso por falta de plugins y, en **File → New**, aceptó 64×64 y el relleno negro para una imagen de 8 bits. Pulsar **OK** abrió la ventana de la imagen y los 4096 píxeles medidos dentro del borde fueron RGB(0,0,0). El subtítulo del programa recorta el tipo al dibujar la ventana de 64 píxeles de ancho, así que se comprueba el tipo en el diálogo antes de crearla, no en el subtítulo truncado.
 
 `--invert` también verifica que el menú real de AWT muestre **Edit → Invert**, activa ese elemento con el puntero y confirma que los mismos 4096 píxeles cambien de negro puro a blanco puro. La ejecución de referencia completó el cierre de sesión (la VM quedó nula) y salió con código cero. El menú tardó aproximadamente 99 segundos en aparecer en esa ejecución; el resultado demuestra la operación, no buen rendimiento ni compatibilidad de todas las funciones de ImageJ.
+
+Con `--mobile-roi`, el mismo arnés usa Chromium con pantalla táctil
+emulada de 390×844. Toca el aviso, el menú y el diálogo AWT, crea
+el lienzo negro de 64×64 y arrastra sobre él para seleccionar una
+región. La pasada verificada registró ocho entradas con
+`pointerType=touch`, y para el arrastre salieron exactamente
+`P 1 20 123`, `M 38 142` y `R 1 55 160`. La ventana del invitado
+dibujó el contorno correspondiente, con 128 píxeles visibles de
+selección y el centro negro. No se ejecutó el JAR en el anfitrión.
+Se mantuvieron las comprobaciones de hash, UID no privilegiado,
+disco óptico de solo lectura, ausencia de NIC y cierre de sesión.
+Esto verifica una interacción táctil con AWT en Chromium emulado,
+no un teléfono físico, otros gestos o todas las aplicaciones AWT.

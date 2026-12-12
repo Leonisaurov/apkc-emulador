@@ -8,7 +8,8 @@ const {chromium} = require('playwright');
 const {performance} = require('node:perf_hooks');
 
 const [work, server, jar, operation] = process.argv.slice(2);
-assert(operation === undefined || operation === '--invert');
+assert(operation === undefined || operation === '--invert' || operation === '--mobile-roi');
+const mobile=operation==='--mobile-roi';
 const digest = crypto.createHash('sha256').update(fs.readFileSync(jar)).digest('hex');
 assert.equal(digest, '28dad2da5c0231beb7bcba050050f4458a9e0ea8b1d3981e8cc609f053233b26');
 const serv = spawn('python3', [server, path.join(work, 'dist'), '--port', '0'],
@@ -20,7 +21,7 @@ const serv = spawn('python3', [server, path.join(work, 'dist'), '--port', '0'],
   });
   const browser = await chromium.launch({executablePath:process.env.CHROME,
     args:['--disable-background-networking']});
-  const page = await browser.newPage({viewport:{width:1100,height:900}});
+  const page = await browser.newPage(mobile ? {viewport:{width:390,height:844},isMobile:true,hasTouch:true,deviceScaleFactor:1} : {viewport:{width:1100,height:900}});
   const errors=[], sockets=[], denied=[];
   page.on('pageerror', e => errors.push(e.message));
   page.on('websocket', socket => sockets.push(socket.url()));
@@ -44,7 +45,25 @@ const serv = spawn('python3', [server, path.join(work, 'dist'), '--port', '0'],
     for (const mark of ['NIC_FREE','CD_READ_ONLY','UID_CAPS_GUARD_OK','SHA256 '+digest])
       assert(serial.includes('APKC_LOCAL_JAR_'+mark),mark);
     const canvas = page.getByLabel('Pantalla de OpenJDK');
-    const click = (x,y) => canvas.click({position:{x,y}});
+    if (mobile) await page.evaluate(()=>{
+      const target=document.getElementById('openjdk');
+      window.imagejTouch=[];
+      window.imagejPointerWire=[];
+      target.addEventListener('pointerdown',e=>window.imagejTouch.push(e.pointerType));
+      const send=window.vm.serial_send_bytes.bind(window.vm);
+      window.vm.serial_send_bytes=(uart,bytes)=>{
+        const line=new TextDecoder().decode(bytes).trim();
+        if(uart===1&&/^[CPMRX](?: |$)/.test(line)) window.imagejPointerWire.push(line);
+        return send(uart,bytes);
+      };
+    });
+    const click=async (x,y)=>{
+      if (!mobile) return canvas.click({position:{x,y}});
+      await canvas.scrollIntoViewIfNeeded();
+      const box=await canvas.boundingBox();
+      assert(box && box.width<400 && box.width>300,JSON.stringify(box));
+      return page.touchscreen.tap(box.x+x*box.width/640,box.y+y*box.height/480);
+    };
     let capture = 0;
     async function scan(stage, bounds, psm, accept, expectedTab) {
       const started=performance.now(), deadline=started+130_000;
@@ -165,6 +184,54 @@ const serv = spawn('python3', [server, path.join(work, 'dist'), '--port', '0'],
       assert(conversion,'No 64×64 black-to-white conversion observed');
       await canvas.screenshot({path:path.join(work,'imagej-after-invert.png')});
       console.log('IMAGEJ_REAL_EDIT_INVERT_64x64_EXACT',JSON.stringify(conversion),digest);
+    }
+    if (mobile) {
+      // Real browser touch contacts on the original application's black canvas.
+      await canvas.scrollIntoViewIfNeeded();
+      const box=await canvas.boundingBox();
+      const cdp=await page.context().newCDPSession(page);
+      const touch=(type,...point)=>cdp.send("Input.dispatchTouchEvent",{type,touchPoints:point.length?
+        [{id:1,x:box.x+point[0]*box.width/640,y:box.y+point[1]*box.height/480}]:[]});
+      const start=(await page.evaluate(()=>window.imagejPointerWire)).length;
+      await touch("touchStart",20,124);
+      await touch("touchMove",39,143);
+      await page.waitForTimeout(110);
+      await touch("touchMove",55,160);
+      await touch("touchEnd");
+      const pointer=await page.evaluate(start=>window.imagejPointerWire.slice(start),start);
+      assert.match(pointer.join(';'),/^P 1 [\d ]+;(?:M [\d ]+;)+R 1 [\d ]+$/);
+      const types=await page.evaluate(()=>window.imagejTouch);
+      assert(types.length>=8&&types.every(type=>type==='touch'),JSON.stringify(types));
+      const deadline=performance.now()+120_000;
+      let bounds;
+      while(performance.now()<deadline) {
+        const old=await page.evaluate(()=>window.frames);
+        await page.getByRole('button',{name:'Actualizar pantalla'}).click({timeout:Math.max(1,deadline-performance.now())});
+        await page.waitForFunction(old=>window.frames>old,old,{timeout:Math.max(1,deadline-performance.now())});
+        bounds=await page.evaluate(()=>{
+          const c=document.getElementById('openjdk').getContext('2d');
+          const px=c.getImageData(10,116,64,64).data;
+          const points=[];
+          for(let y=0;y<64;y++)for(let x=0;x<64;x++){
+            const k=(y*64+x)*4;
+            if(px[k]+px[k+1]+px[k+2]>120)points.push([x+10,y+116]);
+          }
+          if(points.length<30||points.length>250) return null;
+          const x0=Math.min(...points.map(p=>p[0])), x1=Math.max(...points.map(p=>p[0]));
+          const y0=Math.min(...points.map(p=>p[1])), y1=Math.max(...points.map(p=>p[1]));
+          const inside=c.getImageData(36,143,1,1).data;
+          return {x0,y0,x1,y1,n:points.length,inside:[inside[0],inside[1],inside[2]]};
+        });
+        console.log('IMAGEJ_MOBILE_ROI_FRAME',JSON.stringify(bounds));
+        if(bounds && Math.abs(bounds.x0-20)<=3 && Math.abs(bounds.y0-124)<=3 &&
+            Math.abs(bounds.x1-55)<=3 && Math.abs(bounds.y1-160)<=3 &&
+            bounds.inside.every(channel=>channel===0))break;
+        bounds=null;
+      }
+      assert(bounds,'No matching ImageJ AWT selection drawn by touch drag');
+      const screenshot=await page.evaluate(()=>document.getElementById('openjdk').toDataURL('image/png').split(',')[1]);
+      fs.writeFileSync(path.join(work,'imagej-mobile-roi.png'),Buffer.from(screenshot,'base64'));
+      console.log('APKC_IMAGEJ_REAL_MOBILE_AWT_TAP_DRAG_ROI_OK',digest,JSON.stringify({bounds,pointer,touches:types.length}));
     }
     await page.getByRole('button',{name:'Cerrar sesión'}).click();
     await page.waitForFunction(()=>window.vm===null&&!document.getElementById('boot-jar').disabled, null, {timeout:30_000});
