@@ -114,7 +114,13 @@ with sync_playwright() as p:
                 assert old!=new,('move did not change actual cards',i,(x,y,tx,ty),status.inner_text())
                 print('PASS: real UI move',i+1,'clock',page.evaluate('window.__guestClock'),'elapsed',round(time.monotonic()-started,2),flush=True)
             c.screenshot(path=str(out/'D214-win-canvas.png'));shot('D214-win')
-            assert len(actions)==73 and txt('AUTOCOMPLETE') and txt('Score: 2780 '),page.evaluate('window.__textos')
+            # The time penalty is guest-clock dependent, so the score is not an exact oracle.
+            # Aces Up's original victory animation spreads red/black cards into the lower field.
+            # Before the final move the region is empty of red card pixels; require the animation.
+            score=page.evaluate("window.__textos.find(v=>/^Score: [0-9]+\\s*$/.test(v.text))?.text")
+            red=c.evaluate("""c=>{const y=Math.floor(c.height*350/640),h=Math.floor(c.height*490/640)-y,a=c.getContext('2d').getImageData(0,y,c.width,h).data;let n=0;for(let i=0;i<a.length;i+=4)if(a[i]>140&&a[i]>1.5*a[i+1]&&a[i]>1.5*a[i+2])n++;return n}""")
+            assert len(actions)==73 and score and int(score.split(':')[1])>0 and red>1000,(score,red)
+            print('PASS: original victory animation, red card pixels',red,'score',score,flush=True)
             print('FINAL LABELS',page.evaluate('window.__textos'),flush=True)
             print('PASS: 73 actual UI actions changed settled card region',flush=True)
         else:
