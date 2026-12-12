@@ -4,12 +4,12 @@ const fs=require("node:fs");
 const path=require("node:path");
 const crypto=require("node:crypto");
 const [origin,consoleJar,tuiJar,screens]=process.argv.slice(2);
-assert(/^http:\/\/127\.0\.0\.1:\d+$/.test(origin)&&consoleJar&&tuiJar,
- "usage: http://127.0.0.1:port line.jar tui.jar [local-screenshots-dir]");
+assert(/^http:\/\/127\.0\.0\.1:\d+$/.test(origin)&&consoleJar&&tuiJar&&tuiJar!=="-",
+ "usage: http://127.0.0.1:port line.jar|- tui.jar [local-screenshots-dir]");
 (async()=>{
  const browser=await chromium.launch({executablePath:process.env.CHROME||undefined,args:["--disable-background-networking"]});
  try{
-  for(const [jar,isTui] of [[consoleJar,false],[tuiJar,true]]){
+  for(const [jar,isTui] of [[consoleJar,false],[tuiJar,true]].filter(([file])=>file!=="-")){
    const page=await browser.newPage({viewport:{width:425,height:825},isMobile:true,hasTouch:true});
    const forbidden=[],errors=[];
    page.on("pageerror",e=>errors.push(e.message));

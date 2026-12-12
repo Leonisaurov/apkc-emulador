@@ -1,7 +1,9 @@
 const assert = require('node:assert/strict');
 const {chromium} = require('playwright');
 const [url, file] = process.argv.slice(2);
-assert(file && /^http:\/\/127\.0\.0\.1:\d+$/.test(url), 'usage: localhost-url drag-fixture.jar');
+assert(file && /^http:\/\/127\.0\.0\.1:\d+(?:\/java-desktop\/)?$/.test(url),
+  'usage: localhost-url[/java-desktop/] drag-fixture.jar');
+const source=url.endsWith("/")?url:url+"/";
 (async () => {
   const browser = await chromium.launch({executablePath:process.env.CHROME||undefined,args:['--disable-background-networking']});
   const mobile=process.env.APKC_MOBILE==="1";
@@ -14,7 +16,7 @@ assert(file && /^http:\/\/127\.0\.0\.1:\d+$/.test(url), 'usage: localhost-url dr
   page.on('websocket', w => sockets.push(w.url()));
   await page.route('**/*', r => {
     const q=r.request();
-    if(q.url().startsWith(url+'/') && q.method()==='GET' && q.postData()===null)return r.continue();
+    if(q.url().startsWith(source) && q.method()==='GET' && q.postData()===null)return r.continue();
     blocked.push(q.method()+' '+q.url());return r.abort();
   });
   try {

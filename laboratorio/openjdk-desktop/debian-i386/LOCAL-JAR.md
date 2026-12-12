@@ -62,14 +62,7 @@ javac --release 17 -encoding UTF-8 -d "$tmp/classes" \
     "$tool/SwingGuestSerialDisplay.java" "$tool/LocalJarGuard.java" "$tool/X11VisibleWindow.java" \
     "$tool/SwingGuestPointerHarness.java" "$tool"/local-fixtures/*.java
 java -cp "$tmp/classes" SwingGuestPointerHarness
-jar cfe "$tmp/bridge.jar" SwingGuestSerialDisplay \
-    -C "$tmp/classes" OpenJdkSwingDesktop.class \
-    -C "$tmp/classes" SwingGuestSerialDisplay.class \
-    -C "$tmp/classes" 'SwingGuestSerialDisplay$Pointer.class' \
-    -C "$tmp/classes" 'SwingGuestSerialDisplay$PointerDevice.class' \
-    -C "$tmp/classes" 'SwingGuestSerialDisplay$1.class' \
-    -C "$tmp/classes" LocalJarGuard.class \
-    -C "$tmp/classes" X11VisibleWindow.class -C "$tmp/classes" 'LocalJarGuard$CheckedJar.class'
+python "$tool/compile-bridge.py" "$tmp/bridge.jar" -C "$tmp/classes" 'LocalJarGuard$CheckedJar.class'
 jar cfe "$tmp/painter.jar" proof.painter.PaintToggle -C "$tmp/classes" proof/painter/PaintToggle.class
 jar cfe "$tmp/gauge.jar" proof.controls.GaugePad -C "$tmp/classes" proof/controls/GaugePad.class
 jar cf "$tmp/no-main.jar" -C "$tmp/classes" proof/painter/PaintToggle.class
@@ -217,3 +210,35 @@ Para verificar arrastre real, deja activo el servidor local anterior y usa
 La prueba toca la interfaz de Chromium, no invoca comandos de entrada del
 invitado directamente, y comprueba cuatro colores distintos de la ventana
 Swing (arrastre, cancelación, nuevo arrastre y liberación).
+
+## Un solo disco para escritorio y consola
+
+Compila el puente con `compile-bridge.py`; la lista del archivo incluye
+el inspector de JAR y su clase interna, el visor X11 y todas las clases
+del puntero. Con el mismo `bridge.jar` prepara el invitado combinado:
+
+```sh
+python "$tool/stage.py" --offline --local-jar-loader --local-tty \
+    "$CACHE_DEB" "$tmp/bridge.jar" "$tmp/combined"
+python laboratorio/preparar-java-desktop.py "$DIST" "$PINNED" \
+    "$tmp/vmlinuz" "$tmp/combined"
+```
+
+Opcionalmente, para incluir el perfil X11 nativo aprobado, agrega a
+`stage.py` los argumentos `--local-x11-fixture --local-x11-twm "$TWM_DEB"`
+con el paquete Debian fijado y ya presente. No se añade otro escritorio
+ni un proceso de shell del anfitrión. Al preparar la distribución se
+verifica la huella del disco contra `terminal-profile.sha256`.
+
+Con la distribución anterior servida localmente, ejecuta las sondas en
+orden y sin cambiar el disco entre una y otra:
+
+```sh
+APKC_MOBILE=1 CHROME=/ruta/chromium node "$tool/probar-arrastre-local.cjs" \
+    http://127.0.0.1:8765/java-desktop/ /ruta/drag.jar
+CHROME=/ruta/chromium node laboratorio/terminal/probar-consola-real.cjs \
+    http://127.0.0.1:8765 - /ruta/tui.jar
+```
+
+Usa los JAR de prueba compilados de las fuentes de este repositorio.
+No se deben publicar las imágenes ni los binarios del invitado.
