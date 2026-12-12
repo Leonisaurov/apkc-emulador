@@ -5,7 +5,7 @@ import java.util.jar.*;
 
 /** Tests the guest preflight without loading or executing any selected JAR. */
 final class CheckArchiveLimits {
-    static void jar(Path target, int count, String dependencies, String extra, boolean agent) throws IOException {
+    static void jar(Path target, int count, String dependencies, String extra, boolean agent, String... additional) throws IOException {
         Manifest m = new Manifest();
         var a=m.getMainAttributes();
         a.putValue("Manifest-Version","1.0");a.putValue("Main-Class","CheckArchiveLimits");
@@ -19,6 +19,7 @@ final class CheckArchiveLimits {
                 jar.write("Ordinary static resource.".getBytes(java.nio.charset.StandardCharsets.US_ASCII));jar.closeEntry();
             }
             if(extra!=null){jar.putNextEntry(new JarEntry(extra));jar.closeEntry();}
+            for (String name : additional) { jar.putNextEntry(new JarEntry(name));jar.closeEntry(); }
         }
     }
     static void rejects(Path media,String reason)throws IOException{
@@ -50,7 +51,28 @@ final class CheckArchiveLimits {
             jar(app,513,null,null,false);rejects(media,"archive");
             jar(app,512,null,"RESOURCE-2.TXT",false);rejects(media,"archive");
             jar(app,512,null,"a".repeat(241),false);rejects(media,"archive");
+            jar(app,4,null,"assets/canción.txt",false,"assets/日本語.txt","assets/icono-😀.png");
+            admits(media,0);
+            try (var installed = new JarFile(app.toFile())) {
+                if (installed.getJarEntry("assets/canción.txt") == null ||
+                    installed.getJarEntry("assets/日本語.txt") == null ||
+                    installed.getJarEntry("assets/icono-😀.png") == null)
+                    throw new AssertionError("Resource lookup changed the bytes");
+            }
+            jar(app,4,null,"assets/canción.txt",false,"assets/cancio\u0301n.txt");
+            rejects(media,"archive");
+            for (String name : List.of("/tmp/日本", "../日本", "assets/../日本", "assets/./日本",
+                    "a\\日本", "https:日本", "assets/hola\u202E.txt",
+                    "assets/hola\u007F.txt", "assets/hola\u2028.txt", "é".repeat(121))) {
+                jar(app,4,null,name,false);rejects(media,"archive");
+            }
+            jar(app,4,null,"é".repeat(120),false);admits(media,0);
             jar(app,512,null,null,true);rejects(media,"manifest");
+            jar(app,8,"",null,false);admits(media,0);
+            jar(app,8," \t ",null,false);admits(media,0);
+            for (String path : List.of(".", "../other.jar", "https://example.invalid/other.jar", "\u2003")) {
+                jar(app,8,path,null,false);rejects(media,"classpath");
+            }
             jar(app,512,"a.jar b.jar c.jar",null,false);
             for(var name:List.of("a.jar","b.jar","c.jar"))jar(media.resolve(name),512,null,null,false);
             admits(media,3); // exactly 2048 total archive entries

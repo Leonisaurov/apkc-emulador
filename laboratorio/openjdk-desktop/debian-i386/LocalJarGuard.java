@@ -3,6 +3,8 @@ import java.lang.module.ModuleDescriptor;
 import java.lang.module.ModuleFinder;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.charset.StandardCharsets;
+import java.text.Normalizer;
 import java.util.HashSet;
 import java.util.Locale;
 import java.util.Set;
@@ -26,6 +28,21 @@ public final class LocalJarGuard {
     private static final String QUALIFIED = "[A-Za-z_$][A-Za-z0-9_$]*(\\.[A-Za-z_$][A-Za-z0-9_$]*)*";
     private static final String MODULE = "[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)*";
 
+    private static boolean unsafeNameCodePoint(int cp) {
+        int type = Character.getType(cp);
+        return type == Character.CONTROL || type == Character.FORMAT ||
+                type == Character.SURROGATE || type == Character.UNASSIGNED ||
+                type == Character.LINE_SEPARATOR || type == Character.PARAGRAPH_SEPARATOR ||
+                cp == 0xfffd;
+    }
+
+    private static String manifestClassPath(Attributes attrs) {
+        String value = attrs.getValue("Class-Path");
+        // Some build tools emit an empty attribute for a standalone JAR.
+        // Only ASCII spaces and tabs are ignored; a real path still needs validation.
+        return value != null && !value.matches("[ \\t]*") ? value : null;
+    }
+
     private static CheckedJar check(Path file, boolean mainJar) throws IOException {
         if (!Files.isRegularFile(file) || Files.isSymbolicLink(file) || !Files.isReadable(file)
                 || Files.size(file) > MAX_ARCHIVE_BYTES) throw new IllegalArgumentException("media-file");
@@ -36,9 +53,15 @@ public final class LocalJarGuard {
             for (var it = jar.entries(); it.hasMoreElements();) {
                 var entry = it.nextElement();
                 String name = entry.getName();
-                if (!name.matches("[ -~]{1,240}") || name.startsWith("/") || name.contains("\\")
-                        || name.contains(":") || name.matches("(^|.*/)\\.\\.?(/.*|$)")
-                        || !names.add(name.toLowerCase(Locale.ROOT))) throw new IllegalArgumentException("archive");
+                String normalized = Normalizer.normalize(name, Normalizer.Form.NFC);
+                if (name.isEmpty() || name.length() > 240 ||
+                        name.getBytes(StandardCharsets.UTF_8).length > 240 ||
+                        name.startsWith("/") ||
+                        name.contains("\\") || name.contains(":") ||
+                        name.matches("(^|.*/)\\.\\.?(/.*|$)") ||
+                        name.codePoints().anyMatch(LocalJarGuard::unsafeNameCodePoint) ||
+                        !names.add(Normalizer.normalize(normalized.toLowerCase(Locale.ROOT), Normalizer.Form.NFC)))
+                    throw new IllegalArgumentException("archive");
                 if (entry.getSize() < 0 || entry.getSize() > MAX_ENTRY_BYTES
                         || (total += entry.getSize()) > 8_388_608) throw new IllegalArgumentException("archive");
             }
@@ -48,7 +71,7 @@ public final class LocalJarGuard {
             var manifest = jar.getManifest();
             var attrs = manifest == null ? new Attributes() : manifest.getMainAttributes();
             String entry = attrs.getValue("Main-Class");
-            if (attrs.getValue("Launcher-Agent-Class") != null || (!mainJar && attrs.getValue("Class-Path") != null))
+            if (attrs.getValue("Launcher-Agent-Class") != null || (!mainJar && manifestClassPath(attrs) != null))
                 throw new IllegalArgumentException("manifest");
             String module = "";
             if (mainJar) {
@@ -58,7 +81,7 @@ public final class LocalJarGuard {
                     // module path, or mixed classpath/module graph is admitted.
                     var info = jar.getJarEntry("module-info.class");
                     if (info == null || info.getSize() <= 0 || info.getSize() > 65_536 ||
-                            attrs.getValue("Class-Path") != null) throw new IllegalArgumentException("module");
+                            manifestClassPath(attrs) != null) throw new IllegalArgumentException("module");
                     ModuleDescriptor descriptor;
                     try (var stream = jar.getInputStream(info)) {
                         descriptor = ModuleDescriptor.read(stream);
@@ -79,7 +102,7 @@ public final class LocalJarGuard {
 
     static Admission checkBundle(Path media) throws IOException {
         CheckedJar app = check(media.resolve(MAIN), true);
-        String manifest = app.attributes().getValue("Class-Path");
+        String manifest = manifestClassPath(app.attributes());
         Set<String> libraries = new HashSet<>();
         if (manifest != null) {
             for (String file : manifest.trim().split("\\s+")) {
