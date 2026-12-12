@@ -344,10 +344,21 @@ python3 laboratorio/preparar-java-desktop.py "$DIST" "$PINNED" \
 python3 laboratorio/servir.py "$DIST"
 ```
 
-En **Java de escritorio**, elige **X11 i386 · XCalc (Debian)** y selecciona
-`$tmp/xcalc-artifacts/xcalc.elf`. No hay descarga ni subida automática.
-El archivo sigue fuera de la distribución y sólo se ejecuta dentro del
-huésped sin red tras verificar su identidad en el navegador y en Linux.
-Una imagen admite un perfil ELF a la vez; sigue abriendo JAR de escritorio
-y admite la consola si también fue preparada con `--local-tty`. Sin esa
-imagen y ese archivo local no aparece esta opción de XCalc.
+En **Java de escritorio**, pulsa **Abrir XCalc**. El navegador no necesita
+un archivo seleccionado: el constructor guardó únicamente ese binario
+aprobado dentro de la imagen (no ejecutable en ese lugar). La preparación
+comprueba el hash de la imagen contra el perfil generado y Linux verifica
+el SHA-256 fijo antes de ejecutar su copia sin privilegios. No hay subida,
+descarga externa ni ejecución en el anfitrión.
+
+Como alternativa, el selector **X11 i386 · XCalc (Debian)** todavía acepta
+el archivo local `$tmp/xcalc-artifacts/xcalc.elf` con sus verificaciones
+anteriores. Una imagen admite un perfil ELF a la vez; sigue abriendo JAR
+de escritorio y admite la consola si también fue preparada con
+`--local-tty`. Las imágenes antiguas no muestran el botón nuevo y no se
+publica la imagen ni el ejecutable con este código.
+
+Con la distribución servida, `probar-xcalc-preflight.cjs URL_LOCAL`
+prueba cuándo se muestra el botón y la configuración de arranque mediante
+un v86 simulado. La prueba real del botón usa `APKC_XCALC_BUILTIN=1` con
+el arnés `keyboard-fixtures/xcalc-reference/probar-xcalc.cjs`.

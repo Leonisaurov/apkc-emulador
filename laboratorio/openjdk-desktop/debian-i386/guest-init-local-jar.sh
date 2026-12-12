@@ -41,11 +41,20 @@ echo "APKC_LOCAL_JAR_SOFTWARE_INTERFACES $($B ls /sys/class/net | $B tr '\n' ' '
 echo APKC_LOCAL_JAR_NIC_FREE
 $B mkdir -p /mnt/apkc-input /tmp/apkc-user
 $B chmod 755 /mnt /mnt/apkc-input
-[ -b /dev/sr0 ] || $B mknod -m 600 /dev/sr0 b 11 0
-if ! $B mount -t iso9660 -o ro,nodev,nosuid,noexec,mode=0444,dmode=0555 /dev/sr0 /mnt/apkc-input; then
- echo APKC_LOCAL_JAR_DISK_REJECTED; exec $B sleep 3600
+cmdline=" $($B cat /proc/cmdline) "
+builtin_xcalc=0
+case "$cmdline" in *" apkc.xcalc=1 "*) builtin_xcalc=1 ;; esac
+if [ "$builtin_xcalc" = 0 ]; then
+ [ -b /dev/sr0 ] || $B mknod -m 600 /dev/sr0 b 11 0
+ if ! $B mount -t iso9660 -o ro,nodev,nosuid,noexec,mode=0444,dmode=0555 /dev/sr0 /mnt/apkc-input; then
+  echo APKC_LOCAL_JAR_DISK_REJECTED; exec $B sleep 3600
+ fi
+ echo APKC_LOCAL_JAR_CD_READ_ONLY
+else
+ case "$cmdline" in
+  *" apkc.javafx=1 "*|*" apkc.terminal=1 "*) echo APKC_LOCAL_ELF_REJECTED; exec $B sleep 3600 ;;
+ esac
 fi
-echo APKC_LOCAL_JAR_CD_READ_ONLY
 source=/mnt/apkc-input/app.jar
 native=0
 native_client=client
@@ -55,7 +64,6 @@ reject_jar() { echo APKC_LOCAL_JAR_REJECTED bundle; exec $B sleep 3600; }
 reject_javafx() { echo APKC_LOCAL_JAVAFX_REJECTED; exec $B sleep 3600; }
 fx_profile=/opt/apkc-fx
 javafx=0
-cmdline=" $($B cat /proc/cmdline) "
 case "$cmdline" in
  *" apkc.javafx=1 "*) javafx=1 ;;
 esac
@@ -77,10 +85,18 @@ as_user() {
  /usr/bin/setpriv --reuid=1000 --regid=1000 --clear-groups --no-new-privs    --inh-caps=-all --ambient-caps=-all --bounding-set=-all "$@"
 }
 reject_native() { echo APKC_LOCAL_ELF_REJECTED; exec $B sleep 3600; }
-if [ -f /mnt/apkc-input/app.elf ]; then
+if [ "$builtin_xcalc" = 1 ] || [ -f /mnt/apkc-input/app.elf ]; then
  native=1
  source=/mnt/apkc-input/app.elf
  [ ! -e /mnt/apkc-input/app.jar ] && [ -f /opt/apkc-native.sha256 ] || reject_native
+ if [ "$builtin_xcalc" = 1 ]; then
+  source=/opt/apkc-builtin-xcalc
+  [ ! -L "$source" ] && [ -f "$source" ] || reject_native
+  $B chown 0:0 /opt "$source"
+  $B chmod 0755 /opt
+  [ "$($B stat -c "%u:%g:%a" "$source")" = 0:0:444 ] &&
+   [ "$($B cat /opt/apkc-native.sha256)" = "da07d780ffa8bd651d7ccfb3b8523233f7fd636c7bd9f121c8646ce7ab325362" ] || reject_native
+ fi
  len=$($B wc -c < "$source")
  [ "$len" -ge 52 ] && [ "$len" -le 1048576 ] || reject_native
  $B chown 0:0 /opt /opt/apkc-native.sha256
@@ -102,6 +118,7 @@ if [ -f /mnt/apkc-input/app.elf ]; then
  [ "${copy_digest%% *}" = "$expected" ] || reject_native
  $B chmod 0555 /tmp/apkc-exec/$native_client /tmp/apkc-exec
  echo APKC_LOCAL_ELF_ADMITTED_PINNED_COPY
+ [ "$builtin_xcalc" != 1 ] || echo APKC_LOCAL_XCALC_BUILTIN_VERIFIED
 else
  digest=$($B sha256sum "$source") || { echo APKC_LOCAL_JAR_REJECTED; exec $B sleep 3600; }
  echo "APKC_LOCAL_JAR_SHA256 ${digest%% *}"
@@ -123,7 +140,7 @@ else
  fi
 fi
 
-case " $($B cat /proc/cmdline) " in
+case "$cmdline" in
  *" apkc.terminal=1 "*)
   if [ "$native" != 0 ] || [ ! -x /opt/apkc-tty ]; then
    echo APKC_TTY_ERROR no-terminal-profile

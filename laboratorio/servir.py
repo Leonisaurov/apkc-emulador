@@ -35,6 +35,17 @@ class Handler(SimpleHTTPRequestHandler):
                         sizes['elfSha256'] = pin.strip()
             except (OSError, UnicodeError):
                 pass  # The optional profile must not disable ordinary JARs.
+            xcalc = base / 'xcalc-profile.sha256'
+            try:
+                if (sizes.get('elfSha256') == 'da07d780ffa8bd651d7ccfb3b8523233f7fd636c7bd9f121c8646ce7ab325362'
+                        and xcalc.is_file() and xcalc.stat().st_size == 65):
+                    disk = base / 'guest-disk'
+                    stat = disk.stat()
+                    fingerprint = (stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)
+                    if xcalc.read_text(encoding='ascii') == disk_sha256(disk, fingerprint) + '\n':
+                        sizes['xcalcBuiltIn'] = 1
+            except (OSError, UnicodeError):
+                pass
             terminal = base / 'terminal-profile.sha256'
             try:
                 if (terminal.is_file() and terminal.stat().st_size == 65
@@ -54,6 +65,7 @@ class Handler(SimpleHTTPRequestHandler):
                         if disk_pin == disk_sha256(disk, fingerprint):
                             sizes['javafxSha256'] = demo_pin
                             sizes.pop('elfSha256', None)
+                            sizes.pop('xcalcBuiltIn', None)
                             sizes.pop('ttyVersion', None)
             except (OSError, UnicodeError):
                 pass

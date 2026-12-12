@@ -194,6 +194,9 @@ def main():
                 for name in ("XCalc", "XCalc-color"):
                     shutil.copyfile(xcalc / "etc/X11/app-defaults" / name, app_defaults / name)
                 shutil.copyfile(exe, args.output / "xcalc.elf")
+                embedded = root / "opt/apkc-builtin-xcalc"
+                shutil.copyfile(exe, embedded)
+                embedded.chmod(0o444)  # Only the independently checked copy can execute.
                 (root / "opt/apkc-native.sha256").write_text(pin + "\n", encoding="ascii")
                 (args.output / "native-profile.sha256").write_text(pin + "\n", encoding="ascii")
             if args.local_x11_fixture:
@@ -236,6 +239,9 @@ def main():
                        check=True)
         subprocess.run([args.mke2fs, "-q", "-t", "ext2", "-F", "-b", "4096", "-I", "256", "-m", "0",
                         "-d", str(root), str(args.output / "desktop.ext2"), "114688"], check=True)
+    if args.local_x11_xcalc:
+        (args.output / "xcalc-profile.sha256").write_text(
+            sha256(args.output / "desktop.ext2") + "\n", encoding="ascii")
     if args.local_tty:
         (args.output / "terminal-profile.sha256").write_text(
             sha256(args.output / "desktop.ext2") + "\n", encoding="ascii")

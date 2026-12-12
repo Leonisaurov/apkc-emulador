@@ -47,6 +47,15 @@ def main():
             assets['native-profile.sha256'] = pin
         else:
             (dest / 'native-profile.sha256').unlink(missing_ok=True)
+        xcalc = args.artifacts / 'xcalc-profile.sha256'
+        if xcalc.is_file():
+            if ('native-profile.sha256' not in assets
+                    or pin.read_text(encoding='ascii') != 'da07d780ffa8bd651d7ccfb3b8523233f7fd636c7bd9f121c8646ce7ab325362\n'
+                    or xcalc.stat().st_size != 65
+                    or xcalc.read_text(encoding='ascii') != digest(assets['guest-disk']) + '\n'):
+                raise ValueError('perfil incorporado de XCalc no corresponde al disco')
+            assets['xcalc-profile.sha256'] = xcalc
+        (dest / 'xcalc-profile.sha256').unlink(missing_ok=True)
         terminal = args.artifacts / 'terminal-profile.sha256'
         if terminal.is_file():
             if (terminal.stat().st_size != 65 or

@@ -8,6 +8,7 @@ const dependencies = document.getElementById("jar-deps");
 const form = document.getElementById("open-jar");
 const input = document.getElementById("jar-file");
 const button = document.getElementById("boot-jar");
+const xcalcButton = document.getElementById("boot-xcalc");
 const refresh = document.getElementById("refresh-frame");
 const status = document.getElementById("status");
 const stop = document.getElementById("stop-jar");
@@ -39,6 +40,7 @@ const asset = name => new URL(name, base).href;
 const options = {mode:"same-origin", redirect:"error"};
 let images;
 const validPin = value => typeof value === "string" && /^[0-9a-f]{64}$/.test(value);
+const canOpenXcalc = () => images?.xcalcBuiltIn === 1 && images.elfSha256 === XCALC_I386_SHA256 && !validPin(images.javafxSha256);
 async function readiness() {
   try {
     const response = await fetch(asset("sizes"), options);
@@ -58,6 +60,7 @@ async function readiness() {
     mode.value = canFx ? "javafx" : "jar";
     mode.hidden = document.getElementById("executable-mode-label").hidden = !canElf && !canTerminal && !canFx;
     button.disabled = false;
+    xcalcButton.hidden = xcalcButton.disabled = !canOpenXcalc();
     updateMode(canFx);
   } catch {
     status.textContent = "No está preparada la imagen local de Java. Instala los recursos siguiendo el README del laboratorio. No se descargó la imagen.";
@@ -137,6 +140,7 @@ async function end(run, reason, keepTerminal = false) {
     screen.replaceChildren();
     stopping = false;
     input.disabled = mode.disabled = dependencies.disabled = false;
+    xcalcButton.disabled = !canOpenXcalc();
     button.disabled = !images;
   }
 }
@@ -257,12 +261,17 @@ function attachTerminal(run, mountTerminal, createTerminalWire) {
   run.vm.add_listener("serial0-output-byte",run.terminalListener);
 }
 
-form.addEventListener("submit", async event => {
+form.addEventListener("submit", event => {
   event.preventDefault();
-  if (active || stopping || !images || input.files.length !== 1) return;
-  const native = mode.value === "elf";
-  const terminal = mode.value === "terminal";
-  const javafx = mode.value === "javafx";
+  void openDesktop(false);
+});
+xcalcButton.addEventListener("click", () => void openDesktop(true));
+
+async function openDesktop(builtin) {
+  if (active || stopping || !images || (builtin ? !canOpenXcalc() : input.files.length !== 1)) return;
+  const native = !builtin && mode.value === "elf";
+  const terminal = !builtin && mode.value === "terminal";
+  const javafx = !builtin && mode.value === "javafx";
   if (javafx !== validPin(images.javafxSha256) || (native && mode.querySelector('option[value="elf"]').disabled)
       || (terminal && images.ttyVersion !== 1)) return;
   retainedTerminal?.destroy();
@@ -272,32 +281,34 @@ form.addEventListener("submit", async event => {
   active = run;
   window.serial = "";
   window.frames = 0;
-  button.disabled = input.disabled = mode.disabled = dependencies.disabled = true;
+  button.disabled = input.disabled = mode.disabled = dependencies.disabled = xcalcButton.disabled = true;
   stop.hidden = false;
-  status.textContent = native ? "Validando el ELF local…" : "Preparando el JAR local…";
+  status.textContent = builtin ? "Preparando XCalc local…" : native ? "Validando el ELF local…" : "Preparando el JAR local…";
   run.timeout = setTimeout(() => void end(run, run.starting ? (terminal ?
     "La aplicación no abrió una consola a tiempo. Puedes volver a intentarlo." :
     "La aplicación no mostró una ventana X11 a tiempo. Puedes volver a intentarlo.") :
     "La máquina de Java no arrancó a tiempo. Puedes volver a intentarlo."), STARTUP_BUDGET_MS);
   try {
-    const file = input.files[0];
-    if (file.size < 4 || file.size > MAX_LOCAL_JAR) throw new Error("El archivo debe tener como máximo 1 MiB.");
-    const bytes = new Uint8Array(await file.arrayBuffer());
-    if (active !== run) return;
-    if (javafx) {
-      const pin = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)),
-        byte => byte.toString(16).padStart(2,"0")).join("");
-      if (pin !== images.javafxSha256 || dependencies.files.length)
-        throw new Error("Este disco solo abre el demo JavaFX exacto con que se preparó.");
+    if (!builtin) {
+      const file = input.files[0];
+      if (file.size < 4 || file.size > MAX_LOCAL_JAR) throw new Error("El archivo debe tener como máximo 1 MiB.");
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      if (active !== run) return;
+      if (javafx) {
+        const pin = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)),
+          byte => byte.toString(16).padStart(2,"0")).join("");
+        if (pin !== images.javafxSha256 || dependencies.files.length)
+          throw new Error("Este disco solo abre el demo JavaFX exacto con que se preparó.");
+      }
+      if (active !== run) return;
+      const libraries = native || javafx ? [] : Array.from(dependencies.files);
+      if (libraries.length > MAX_LOCAL_DEPENDENCIES || libraries.some(lib=>lib.size > MAX_LOCAL_JAR))
+        throw new Error("Elige hasta 12 bibliotecas JAR, de hasta 1 MiB cada una.");
+      const extra = await Promise.all(libraries.map(async lib=>({name:lib.name,bytes:new Uint8Array(await lib.arrayBuffer())})));
+      if (active !== run) return;
+      run.media = native ? await localPinnedElfIso(bytes, images.elfSha256) : localJarIso(bytes, extra);
+      if (active !== run) return;
     }
-    if (active !== run) return;
-    const libraries = native || javafx ? [] : Array.from(dependencies.files);
-    if (libraries.length > MAX_LOCAL_DEPENDENCIES || libraries.some(lib=>lib.size > MAX_LOCAL_JAR))
-      throw new Error("Elige hasta 12 bibliotecas JAR, de hasta 1 MiB cada una.");
-    const extra = await Promise.all(libraries.map(async lib=>({name:lib.name,bytes:new Uint8Array(await lib.arrayBuffer())})));
-    if (active !== run) return;
-    run.media = native ? await localPinnedElfIso(bytes, images.elfSha256) : localJarIso(bytes, extra);
-    if (active !== run) return;
     const info = images;
     const terminalParts = terminal ? await loadTerminal() : null;
     await loadEngine();
@@ -315,7 +326,7 @@ form.addEventListener("submit", async event => {
       bzimage: {url:asset("guest-kernel"), size:info.kernel, async:false},
       initrd: {url:asset("guest-initrd"), size:info.boot, async:false},
       hda: {url:asset("guest-disk"), size:info.disk, async:true},
-      cmdline:"tsc=reliable random.trust_cpu=on console=tty0 console=ttyS0 rdinit=/init" + (terminal ? " apkc.terminal=1" : javafx ? " apkc.javafx=1" : ""),
+      cmdline:"tsc=reliable random.trust_cpu=on console=tty0 console=ttyS0 rdinit=/init" + (terminal ? " apkc.terminal=1" : javafx ? " apkc.javafx=1" : builtin ? " apkc.xcalc=1" : ""),
       autostart:false,
     });
     const vm = run.vm;
@@ -356,4 +367,4 @@ form.addEventListener("submit", async event => {
   } catch (err) {
     await end(run, err instanceof Error ? err.message : "No se pudo abrir el archivo.");
   }
-});
+}

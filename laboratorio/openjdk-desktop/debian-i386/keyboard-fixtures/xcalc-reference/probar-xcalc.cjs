@@ -3,6 +3,7 @@ const assert=require('node:assert/strict'),crypto=require('node:crypto'),fs=requ
 const {spawn}=require('node:child_process');
 const {chromium}=require('playwright');
 const [work,server,bin]=process.argv.slice(2);
+const builtin=process.env.APKC_XCALC_BUILTIN==='1';
 const data=fs.readFileSync(bin);
 const sha=crypto.createHash('sha256').update(data).digest('hex');
 assert.equal(sha,'da07d780ffa8bd651d7ccfb3b8523233f7fd636c7bd9f121c8646ce7ab325362');
@@ -24,6 +25,10 @@ const svr=spawn('python3',[server,path.join(work,'dist'),'--port','0'],{stdio:['
     const option = document.querySelector('#executable-mode option[value="elf"]');
     return !option.hidden && !option.disabled && option.textContent === "X11 i386 · XCalc (Debian)";
   });
+  if (builtin) {
+   assert.equal(await page.locator('#jar-file').evaluate(input=>input.files.length),0);
+   await page.getByRole('button',{name:'Abrir XCalc',exact:true}).click();
+  } else {
   await page.getByLabel('Formato').selectOption('elf');
   const chooser=page.getByLabel('ELF local');
   const launch=page.getByRole('button',{name:'Abrir ELF'});
@@ -35,12 +40,15 @@ const svr=spawn('python3',[server,path.join(work,'dist'),'--port','0'],{stdio:['
   console.log('XCALC_CHANGED_BYTE_REJECTED_BEFORE_VM');
   await chooser.setInputFiles({name:'xcalc.elf',mimeType:'application/x-elf',buffer:data});
   await launch.click();
+  }
   t=setInterval(async()=>{try{console.log('XCALC_STATE',await page.evaluate(()=>[window.frames,document.querySelector('#status')?.textContent]));}catch{}},12000);
   await page.getByRole('status').getByText('Ventana X11 de la aplicación lista.').waitFor({timeout:210000});
   const serial=await page.evaluate(()=>window.serial);
-  for(const m of ['APKC_LOCAL_JAR_NIC_FREE','APKC_LOCAL_JAR_CD_READ_ONLY','APKC_LOCAL_ELF_SHA256 '+sha,
+  for(const m of ['APKC_LOCAL_JAR_NIC_FREE',
+   builtin ? 'APKC_LOCAL_XCALC_BUILTIN_VERIFIED' : 'APKC_LOCAL_JAR_CD_READ_ONLY', 'APKC_LOCAL_ELF_SHA256 '+sha,
    'APKC_LOCAL_ELF_ADMITTED_PINNED_COPY','APKC_LOCAL_ELF_UID_CAPS_GUARD_OK','APKC_LOCAL_JAR_WINDOW_MAPPED'])
     assert(serial.includes(m),m);
+  if (builtin) assert(!serial.includes('APKC_LOCAL_JAR_CD_READ_ONLY'));
   const canvas=page.getByLabel('Pantalla de OpenJDK');
   console.log('APKC_XCALC_ORIGINAL_X11_UID_READONLY_READY',sha);
   for(let i=0;i<35;i++){
