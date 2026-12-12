@@ -1,9 +1,10 @@
-import {localJarIso, localPinnedElfIso, MAX_LOCAL_JAR} from "./local-jar-iso.js";
+import {localJarIso, localPinnedElfIso, MAX_LOCAL_DEPENDENCIES, MAX_LOCAL_JAR} from "./local-jar-iso.js";
 import {desktopSession} from "./desktop-session.js";
 import {desktopPanel} from "./desktop-panel.js";
 
 const mode = document.getElementById("executable-mode");
 const label = document.querySelector('label[for="jar-file"]');
+const dependencies = document.getElementById("jar-deps");
 const form = document.getElementById("open-jar");
 const input = document.getElementById("jar-file");
 const button = document.getElementById("boot-jar");
@@ -38,7 +39,8 @@ async function readiness() {
 await readiness();
 mode.addEventListener("change", () => {
   const native = mode.value === "elf";
-  input.value = "";
+  input.value = dependencies.value = "";
+  dependencies.hidden = document.getElementById("jar-deps-label").hidden = native;
   input.accept = native ? ".elf,application/x-elf,application/octet-stream" : ".jar,application/java-archive";
   label.textContent = native ? "ELF local" : "JAR local";
   button.textContent = native ? "Abrir ELF" : "Abrir JAR";
@@ -74,7 +76,7 @@ async function end(run, reason) {
     window.vm = null;
     screen.replaceChildren();
     stopping = false;
-    input.disabled = mode.disabled = false;
+    input.disabled = mode.disabled = dependencies.disabled = false;
     button.disabled = !images;
   }
 }
@@ -89,7 +91,7 @@ form.addEventListener("submit", async event => {
   active = run;
   window.serial = "";
   window.frames = 0;
-  button.disabled = input.disabled = mode.disabled = true;
+  button.disabled = input.disabled = mode.disabled = dependencies.disabled = true;
   stop.hidden = false;
   status.textContent = native ? "Validando el ELF local…" : "Preparando el JAR local…";
   run.timeout = setTimeout(() => void end(run, run.starting ?
@@ -100,7 +102,12 @@ form.addEventListener("submit", async event => {
     if (file.size < 4 || file.size > MAX_LOCAL_JAR) throw new Error("El archivo debe tener como máximo 1 MiB.");
     const bytes = new Uint8Array(await file.arrayBuffer());
     if (active !== run) return;
-    run.media = native ? await localPinnedElfIso(bytes, images.elfSha256) : localJarIso(bytes);
+    const libraries = native ? [] : Array.from(dependencies.files);
+    if (libraries.length > MAX_LOCAL_DEPENDENCIES || libraries.some(lib=>lib.size > MAX_LOCAL_JAR))
+      throw new Error("Elige hasta 12 bibliotecas JAR, de hasta 1 MiB cada una.");
+    const extra = await Promise.all(libraries.map(async lib=>({name:lib.name,bytes:new Uint8Array(await lib.arrayBuffer())})));
+    if (active !== run) return;
+    run.media = native ? await localPinnedElfIso(bytes, images.elfSha256) : localJarIso(bytes, extra);
     if (active !== run) return;
     const info = images;
     await loadEngine();

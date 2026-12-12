@@ -79,7 +79,7 @@ for (const sample of [
     if (!sample.at) {
       assert(transcript.includes('APKC_LOCAL_JAR_REJECTED'));
       assert(!transcript.includes('STARTED_AS_UID'));
-      await page.getByText("El entorno aislado rechazó el archivo.").waitFor();
+      await page.getByText(/El entorno aislado rechazó el archivo/).waitFor();
       assert(!(await page.locator('#openjdk').isVisible()));
       console.log('APKC_BROWSER_USER_JAR_REJECTED_BEFORE_EXECUTION_OK');
     } else {

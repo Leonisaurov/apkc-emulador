@@ -13,8 +13,12 @@ export function desktopSession() {
         APKC_LOCAL_JAR_NETWORK_REJECTED: "No se pudo verificar que el invitado esté aislado de la red.",
         APKC_LOCAL_JAR_DISPLAY_FAILED: "No se pudo abrir la pantalla X11 del invitado.",
       };
+      const validation = /^APKC_LOCAL_JAR_REJECTED (isolation|bundle)$/.exec(line);
       const exit = /^APKC_LOCAL_JAR_EXITED (\d{1,3})$/.exec(line);
-      const reason = (Object.hasOwn(errors, line) && errors[line]) || (exit && (decoded ? "La aplicación se cerró." :
+      const reason = (Object.hasOwn(errors, line) && errors[line]) ||
+        (validation && (validation[1] === "bundle" ?
+          "El entorno aislado rechazó el archivo. Comprueba los JAR y sus bibliotecas declaradas." :
+          "No se pudo verificar el aislamiento del JAR.")) || (exit && (decoded ? "La aplicación se cerró." :
         "La aplicación terminó sin presentar una ventana X11.") + " Código: " + exit[1] + ".");
       if (reason) {
         ended = true;

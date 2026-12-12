@@ -17,8 +17,8 @@ recibe credenciales ni archivos del anfitrión.
 El preflight y `java -jar /mnt/apkc-input/app.jar` se ejecutan como
 UID/GID 1000, sin capacidades y con `NoNewPrivs`. Se comprueban esos
 indicadores en `/proc/self/status` desde Java y se rechazan archivos sin
-`Main-Class`, manifiestos con `Class-Path` externo, metadatos de agentes,
-nombres de entradas no admitidos y expansiones declaradas mayores de 8 MiB.
+`Main-Class`, manifiestos con `Class-Path` fuera de los JAR locales seleccionados, metadatos de agentes,
+nombres de entradas no admitidos y expansiones declaradas mayores de 8 MiB por JAR.
 El preflight **no** certifica que el código Java sea seguro. Solo usa
 JAR de confianza; el kernel invitado es un pin experimental. Cerrar la
 pestaña descarta la máquina; no hay persistencia prevista.
@@ -51,7 +51,7 @@ javac --release 17 -encoding UTF-8 -d "$tmp/classes" \
 jar cfe "$tmp/bridge.jar" SwingGuestSerialDisplay \
     -C "$tmp/classes" OpenJdkSwingDesktop.class \
     -C "$tmp/classes" SwingGuestSerialDisplay.class -C "$tmp/classes" LocalJarGuard.class \
-    -C "$tmp/classes" X11VisibleWindow.class
+    -C "$tmp/classes" X11VisibleWindow.class -C "$tmp/classes" 'LocalJarGuard$CheckedJar.class'
 jar cfe "$tmp/painter.jar" proof.painter.PaintToggle -C "$tmp/classes" proof/painter/PaintToggle.class
 jar cfe "$tmp/gauge.jar" proof.controls.GaugePad -C "$tmp/classes" proof/controls/GaugePad.class
 jar cf "$tmp/no-main.jar" -C "$tmp/classes" proof/painter/PaintToggle.class
@@ -130,3 +130,35 @@ habilita cuando aparece la ventana X11 visible del cliente, no una
 decoración de twm. Ejecuta `probar-elf-local.cjs` con `twm` como tercer
 argumento para comprobar la entrada y cerrar el diálogo. Sigue siendo
 solo el ejecutable aprobado, no un escritorio o cargador universal.
+
+## Un JAR principal y bibliotecas locales
+
+Si su manifiesto tiene, por ejemplo, `Class-Path: palette.jar tools.jar`,
+elige el JAR principal y esos dos archivos en **Bibliotecas JAR
+(opcional)**. El navegador conserva los nombres de las bibliotecas
+sencillas y las coloca junto al principal en el mismo CD virtual, sin
+enviar archivos al servidor. El huésped verifica que el conjunto
+coincide con el manifiesto antes de iniciar el Java real. La JVM sigue
+resolviendo el `Class-Path` y las variantes Multi-Release; el laboratorio
+no reescribe el manifiesto ni mezcla bytecode.
+
+Se admiten hasta 12 bibliotecas de 1 MiB cada una (también 1 MiB para
+el JAR principal). Los nombres deben estar en minúsculas, sin espacios
+ni directorios, con hasta 23 caracteres antes de `.jar`. No se
+buscan dependencias en Internet, no se aceptan rutas relativas con
+subdirectorios, enlaces, dependencias transitivas declaradas, ni
+archivos adjuntos que el manifiesto no pida. Dentro de la VM pueden
+seguir faltando JVM más recientes, bibliotecas nativas, servicios,
+memoria o APIs del sistema.
+
+```sh
+sh "$tool/classpath-fixtures/build.sh" "$tmp/classpath-fixtures"
+CHROME=/path/to/chromium node "$tool/probar-classpath-chromium.cjs" "$DIST" \
+    "$tmp/classpath-fixtures"
+```
+
+La prueba abre un JAR ejecutable sin la clase auxiliar, que viene en
+una biblioteca Multi-Release aparte. La implementación Java 17 pinta
+un color distinto al de la versión base; el clic comprueba que vuelve
+a usar esa biblioteca real. Los casos negativos usan archivos de
+prueba escritos para el arnés y no ejecutan su clase principal.

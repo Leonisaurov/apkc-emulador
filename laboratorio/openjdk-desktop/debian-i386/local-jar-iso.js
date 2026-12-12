@@ -1,16 +1,33 @@
 /* Browser-only ISO-9660 disc staging. The file's name never becomes a path.
- * Its sole byte range is copied into the virtual optical drive's own memory. */
+ * Every selected byte range is copied into the virtual optical drive's own memory. */
 const BLOCK = 2048;
 const DATA = 21;
 
 export const MAX_LOCAL_JAR = 1024 * 1024;
 
-export function localJarIso(bytes) {
-  if (!(bytes instanceof Uint8Array) || bytes.length < 4 || bytes.length > MAX_LOCAL_JAR ||
-      bytes[0] !== 80 || bytes[1] !== 75 || bytes[2] !== 3 || bytes[3] !== 4) {
-    throw new Error("Selecciona un JAR ZIP de hasta 1 MiB.");
+export const MAX_LOCAL_DEPENDENCIES = 12;
+const dependencyName = /^[a-z0-9][a-z0-9._-]{0,22}\.jar$/;
+export function localJarIso(bytes, dependencies = []) {
+  function validateZip(zip) {
+    if (!(zip instanceof Uint8Array) || zip.length < 4 || zip.length > MAX_LOCAL_JAR ||
+        zip[0] !== 80 || zip[1] !== 75 || zip[2] !== 3 || zip[3] !== 4) {
+      throw new Error("Elige archivos JAR ZIP de hasta 1 MiB cada uno.");
+    }
   }
-  return localDisc(bytes, "APP.JAR;1", "APKC_LOCAL_JAR");
+  validateZip(bytes);
+  if (!Array.isArray(dependencies) || dependencies.length > MAX_LOCAL_DEPENDENCIES)
+    throw new Error("Selecciona como máximo 12 bibliotecas JAR.");
+  const entries = [{bytes, id:"APP.JAR;1"}], known = new Set(["app.jar"]);
+  for (const dep of dependencies) {
+    if (!dep || typeof dep.name !== "string" || !dependencyName.test(dep.name) ||
+        dep.name.includes("..") || known.has(dep.name)) {
+      throw new Error("Usa nombres únicos de JAR en minúsculas, sin rutas ni espacios.");
+    }
+    validateZip(dep.bytes);
+    known.add(dep.name);
+    entries.push({bytes:dep.bytes, id:dep.name.toUpperCase()+";1"});
+  }
+  return localDisc(entries, "APKC_LOCAL_JAR");
 }
 
 // Gate the sole experimental native profile before any guest is created.
@@ -25,11 +42,11 @@ export async function localPinnedElfIso(bytes, expected, cryptoApi = globalThis.
   const hash = Array.from(new Uint8Array(await cryptoApi.subtle.digest("SHA-256", bytes)),
     x=>x.toString(16).padStart(2,"0")).join("");
   if (hash !== expected) throw new Error("El ELF no coincide con el binario aprobado para este laboratorio.");
-  return localDisc(bytes, "APP.ELF;1", "APKC_LOCAL_ELF");
+  return localDisc([{bytes, id:"APP.ELF;1"}], "APKC_LOCAL_ELF");
 }
 
-function localDisc(bytes, fixedName, discName) {
-  const total = DATA + Math.ceil(bytes.length / BLOCK);
+function localDisc(entries, discName) {
+  const total = entries.reduce((n,x)=>n+Math.ceil(x.bytes.length / BLOCK), DATA);
   const out = new Uint8Array(total * BLOCK);
   const v = new DataView(out.buffer);
   const txt = new TextEncoder();
@@ -81,7 +98,12 @@ function localDisc(bytes, fixedName, discName) {
   let directory = 20 * BLOCK;
   directory += record(directory, [0], 20, BLOCK, true);
   directory += record(directory, [1], 20, BLOCK, true);
-  record(directory, txt.encode(fixedName), DATA, bytes.length, false);
-  out.set(bytes, DATA * BLOCK);
+  let sector = DATA;
+  for (const {bytes,id} of entries) {
+    directory += record(directory, txt.encode(id), sector, bytes.length, false);
+    out.set(bytes, sector * BLOCK);
+    sector += Math.ceil(bytes.length / BLOCK);
+  }
+  if (directory > DATA * BLOCK) throw new Error("Demasiados archivos para el disco local.");
   return out.buffer;
 }
