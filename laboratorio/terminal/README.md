@@ -118,3 +118,16 @@ escape y no movían fichas.
 CHROME=/ruta/a/chromium node laboratorio/terminal/probar-2048-publicado.cjs \
   http://127.0.0.1:8765 /ruta/2048.jar
 ```
+
+### Aventura de texto con dependencias vacías
+
+El JAR original de [Mike’s Text Adventure](https://github.com/kaledev/MikesTextAdventure/tree/dcbc1b433b1576516d0362eedefbc1fc369a8f0b)
+declara un `Class-Path` vacío. La prueba selecciona el JAR sin modificar
+en Chromium con tacto emulado, abre una partida, ejecuta `EXAMINE ROOM`,
+comprueba la descripción y sale con código cero. Verifica el hash en el
+invitado sin red y no permite solicitudes externas.
+
+```sh
+CHROME=/ruta/a/chromium node laboratorio/terminal/probar-mike-publicado.cjs \
+  http://127.0.0.1:8765 /ruta/MikesTextAdventure.jar
+```
