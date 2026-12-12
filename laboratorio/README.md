@@ -73,3 +73,15 @@ python3 -m http.server 8765 --bind 127.0.0.1 --directory /tmp/dist-java
 Si no hay navegador disponible, `node laboratorio/fixtures/prueba-java-worker.cjs
 /tmp/dist-java Main.jar` prueba el Worker/Wasm con el JAR de muestra que escribe
 `APKC_JAVA_SE=21`, más cuatro entradas rechazadas. No prueba el HTML.
+
+La misma pantalla puede mostrar una imagen de 1–128 píxeles por lado. El
+[ejemplo de píxeles](fixtures/JavaPreviewImage.java) dibuja con
+`BufferedImage.TYPE_INT_RGB`, `setRGB` y `getRGB`; no abre ventanas Swing.
+Para crear el JAR y obtener la referencia por píxel en OpenJDK:
+
+```sh
+mkdir -p /tmp/java-preview-classes
+javac --release 8 -d /tmp/java-preview-classes laboratorio/fixtures/JavaPreviewImage.java
+jar cfe /tmp/JavaPreviewImage.jar JavaPreviewImage -C /tmp/java-preview-classes JavaPreviewImage.class
+java -Djava.awt.headless=true -jar /tmp/JavaPreviewImage.jar
+```

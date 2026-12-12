@@ -50,3 +50,13 @@ Los límites incluyen 8 KiB de código, 128 locales y operandos por separado,
 retorno correcto; una operación, referencia o forma no admitida no devuelve
 un resultado parcial. El binario Wasm se verificó bajo Node, no como
 interfaz integrada al navegador.
+
+### Experimental browser image
+
+`RunPreview` adds one exact `java.awt.image.BufferedImage(width, height, TYPE_INT_RGB)`
+construction (1–128 pixels per side) and pixel `setRGB(int,int,int)` /
+`getRGB(int,int)`. Alpha is discarded on writes; reads and the RGBA result are
+opaque. The image starts black. Unsupported types, allocations, APIs and
+out-of-bounds pixels fail the whole run without publishing text or image.
+This is software rendering into the browser Canvas, not Swing/AWT windows,
+Graphics2D, or JNI.

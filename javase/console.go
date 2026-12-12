@@ -16,15 +16,23 @@ const maxText = 64 << 10
 // exists but its opcodes are not admitted. Output is returned only on a
 // successful void return, with no access to the host from bytecode.
 func RunConsole(r io.ReaderAt, size int64) (string, error) {
-	_, m, err := loadJar(r, size)
+	m, err := loadRunnable(r, size)
 	if err != nil {
 		return "", err
 	}
+	return execute(m, maxSteps)
+}
+
+func loadRunnable(r io.ReaderAt, size int64) (*mainCode, error) {
+	_, m, err := loadJar(r, size)
+	if err != nil {
+		return nil, err
+	}
 	if m.super != "java/lang/Object" || m.interfaces != 0 || m.fields != 0 || m.hasClassInit || m.handlers != 0 || m.access&^0x0089 != 0 ||
 		m.locals > 128 || m.stack > 128 || len(m.instructions) > 8192 {
-		return "", errors.New("class initialization, fields, handlers, flags or declared code limits outside console profile")
+		return nil, errors.New("class initialization, fields, handlers, flags or declared code limits outside console profile")
 	}
-	return execute(m, maxSteps)
+	return m, nil
 }
 
 const (
@@ -34,6 +42,7 @@ const (
 	outputStream
 	stringBuilder
 	arguments
+	imageValue
 )
 
 type builder struct {
@@ -77,7 +86,7 @@ func (s *operandStack) pop(kind int) value {
 
 func instructionSize(op byte) int {
 	switch {
-	case op >= 0x02 && op <= 0x08, op >= 0x1a && op <= 0x1d, op >= 0x3b && op <= 0x3e:
+	case op >= 0x02 && op <= 0x08, op >= 0x1a && op <= 0x1d, op >= 0x3b && op <= 0x3e, op >= 0x2a && op <= 0x2d, op >= 0x4b && op <= 0x4e:
 		return 1
 	case op >= 0x99 && op <= 0xa4:
 		return 3
@@ -85,7 +94,7 @@ func instructionSize(op byte) int {
 	switch op {
 	case 0x59, 0x60, 0x64, 0x68, 0xb1:
 		return 1
-	case 0x10, 0x12, 0x15, 0x36:
+	case 0x10, 0x12, 0x15, 0x19, 0x36, 0x3a:
 		return 2
 	case 0x11, 0x13, 0x84, 0xa7, 0xb2, 0xb6, 0xb7, 0xbb:
 		return 3
@@ -95,6 +104,10 @@ func instructionSize(op byte) int {
 func branch(op byte) bool { return op >= 0x99 && op <= 0xa4 || op == 0xa7 }
 
 func execute(m *mainCode, budget int) (string, error) {
+	return executePreview(m, budget, nil)
+}
+
+func executePreview(m *mainCode, budget int, frame *Frame) (string, error) {
 	code := m.instructions
 	word := func(at int) uint16 { return binary.BigEndian.Uint16(code[at : at+2]) }
 	valid := make([]bool, len(code))
@@ -158,22 +171,23 @@ func execute(m *mainCode, budget int) (string, error) {
 		}
 		return true
 	}
-	load := func(n int) {
+	load := func(n, kind int) {
 		if index(n) {
-			if locals[n].kind != integer {
+			if locals[n].kind != kind {
 				stack.bad = true
 			} else {
 				stack.push(locals[n])
 			}
 		}
 	}
-	store := func(n int) {
-		v := stack.pop(integer)
+	store := func(n, kind int) {
+		v := stack.pop(kind)
 		if index(n) {
 			locals[n] = v
 		}
 	}
 	var out strings.Builder
+	var allocated bool
 	for pc, steps := 0, 0; steps < budget; steps++ {
 		if pc >= len(code) {
 			return "", errors.New("fell through method")
@@ -184,9 +198,13 @@ func execute(m *mainCode, budget int) (string, error) {
 		case op >= 0x02 && op <= 0x08:
 			pushInt(int32(op) - 3)
 		case op >= 0x1a && op <= 0x1d:
-			load(int(op - 0x1a))
+			load(int(op-0x1a), integer)
+		case op >= 0x2a && op <= 0x2d:
+			load(int(op-0x2a), imageValue)
 		case op >= 0x3b && op <= 0x3e:
-			store(int(op - 0x3b))
+			store(int(op-0x3b), integer)
+		case op >= 0x4b && op <= 0x4e:
+			store(int(op-0x4b), imageValue)
 		case op >= 0x99 && op <= 0xa4:
 			b := stack.pop(integer).num
 			a := int32(0)
@@ -245,9 +263,13 @@ func execute(m *mainCode, budget int) (string, error) {
 					return "", errors.New("constant kind outside console profile")
 				}
 			case 0x15:
-				load(int(code[pc+1]))
+				load(int(code[pc+1]), integer)
+			case 0x19:
+				load(int(code[pc+1]), imageValue)
 			case 0x36:
-				store(int(code[pc+1]))
+				store(int(code[pc+1]), integer)
+			case 0x3a:
+				store(int(code[pc+1]), imageValue)
 			case 0x84:
 				i := int(code[pc+1])
 				if index(i) {
@@ -274,7 +296,7 @@ func execute(m *mainCode, budget int) (string, error) {
 			case 0xa7:
 				next = pc + int(int16(word(pc+1)))
 			case 0xb1:
-				if stack.bad || len(stack.values) != 0 {
+				if stack.bad || len(stack.values) != 0 || allocated && frame.Width == 0 {
 					return "", errors.New("invalid void return")
 				}
 				return out.String(), nil
@@ -284,12 +306,30 @@ func execute(m *mainCode, budget int) (string, error) {
 				}
 				stack.push(value{kind: outputStream})
 			case 0xbb:
-				if name(word(pc+1)) != "java/lang/StringBuilder" {
+				switch name(word(pc + 1)) {
+				case "java/lang/StringBuilder":
+					stack.push(value{kind: stringBuilder, builder: &builder{}})
+				case bufferedImage:
+					if frame == nil || allocated {
+						return "", errors.New("only one BufferedImage in graphics preview")
+					}
+					allocated = true
+					stack.push(value{kind: imageValue})
+				default:
 					return "", errors.New("allocation outside console profile")
 				}
-				stack.push(value{kind: stringBuilder, builder: &builder{}})
 			case 0xb7:
-				if member(word(pc+1), 10) != (symbol{"java/lang/StringBuilder", "<init>", "()V"}) {
+				ref := member(word(pc+1), 10)
+				if ref == (symbol{bufferedImage, "<init>", "(III)V"}) {
+					mode, height, width := stack.pop(integer).num, stack.pop(integer).num, stack.pop(integer).num
+					stack.pop(imageValue)
+					if stack.bad || frame == nil || frame.Width != 0 || mode != 1 || width < 1 || height < 1 || width > maxFrameSide || height > maxFrameSide {
+						return "", errors.New("invalid BufferedImage: use one TYPE_INT_RGB image up to 128×128")
+					}
+					*frame = newFrame(int(width), int(height))
+					break
+				}
+				if ref != (symbol{"java/lang/StringBuilder", "<init>", "()V"}) {
 					return "", errors.New("constructor outside console profile")
 				}
 				v := stack.pop(stringBuilder)
@@ -300,6 +340,23 @@ func execute(m *mainCode, budget int) (string, error) {
 			case 0xb6:
 				ref := member(word(pc+1), 10)
 				switch ref {
+				case (symbol{bufferedImage, "setRGB", "(III)V"}), (symbol{bufferedImage, "getRGB", "(II)I"}):
+					write := ref.name == "setRGB"
+					var rgb uint32
+					if write {
+						rgb = uint32(stack.pop(integer).num)
+					}
+					y, x := stack.pop(integer).num, stack.pop(integer).num
+					stack.pop(imageValue)
+					if stack.bad || frame == nil || x < 0 || y < 0 || int(x) >= frame.Width || int(y) >= frame.Height {
+						return "", errors.New("invalid BufferedImage access or pixel coordinates")
+					}
+					i := (int(y)*frame.Width + int(x)) * 4
+					if write {
+						frame.RGBA[i], frame.RGBA[i+1], frame.RGBA[i+2] = byte(rgb>>16), byte(rgb>>8), byte(rgb)
+					} else {
+						pushInt(int32(0xff000000 | uint32(frame.RGBA[i])<<16 | uint32(frame.RGBA[i+1])<<8 | uint32(frame.RGBA[i+2])))
+					}
 				case (symbol{"java/lang/StringBuilder", "append", "(I)Ljava/lang/StringBuilder;"}),
 					(symbol{"java/lang/StringBuilder", "append", "(Ljava/lang/String;)Ljava/lang/StringBuilder;"}):
 					var suffix string
