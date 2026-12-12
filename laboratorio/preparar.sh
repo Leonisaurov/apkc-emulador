@@ -10,7 +10,7 @@ sh "$WEB/tools/materializar-emulador.sh" "$WEB" "$(dirname "$LAB")"
 (cd "$WEB/apkc" && GOOS=js GOARCH=wasm CGO_ENABLED=0 go build -trimpath -o "$DIST/apkc.wasm" .)
 cp "$LAB/index.html" "$LAB/style.css" "$LAB/app.js" "$LAB/host.js" "$LAB/interaccion.js" "$DIST/"
 mkdir -p "$DIST/vendor"; cp "$LAB/vendor/"* "$DIST/vendor/"
-cp "$(go env GOROOT)/lib/wasm/wasm_exec.js" "$DIST/"
+sh "$LAB/preparar-java.sh" "$DIST"
 python3 - "$DIST" <<'PY'
 import pathlib,sys,hashlib,json
 p=pathlib.Path(sys.argv[1]); b=(p/'apkc.wasm').read_bytes()

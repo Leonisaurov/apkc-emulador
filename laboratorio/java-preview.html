@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; worker-src 'self'; style-src 'self'">
+<title>Consola Java · APKC Emulador</title>
+<link rel="stylesheet" href="./java-preview.css">
+</head>
+<body>
+<main>
+<a href="./index.html">← Emulador Android</a>
+<h1>Consola Java <small>Vista previa</small></h1>
+<p>Ejecuta un JAR de consola Java 8 compatible. El archivo no sale de tu navegador. No admite interfaces gráficas ni bibliotecas nativas.</p>
+<form id="java-form">
+<label for="java-file">JAR local</label>
+<input id="java-file" type="file" accept=".jar,application/java-archive" required>
+<button id="java-run" type="submit">Ejecutar</button>
+</form>
+<p id="java-status" role="status">Selecciona un JAR.</p>
+<pre id="java-output" tabindex="0" aria-label="Salida de consola" hidden></pre>
+</main>
+<script type="module" src="./java-preview.js"></script>
+</body>
+</html>

@@ -51,3 +51,25 @@ apkc preview --input-device set:7:mouse --input-device set:7:mouse --pulsar id/s
 ```
 
 El fixture real de Java/D8 imprime identidad, inventario y contadores de callbacks. El primer comando CLI debe dejar ADD=1 CHANGE=1 REMOVE=1 y COUNT=0; el segundo ADD=1 CHANGE=0 REMOVE=0 y COUNT=0. Chromium prueba ratón, teclado y toque por el canal de la UI, sin inyectar modelos de pantalla. `--url` prueba el worker de módulos y OPFS en CI.
+
+### Consola Java (vista previa)
+
+La distribución normal incluye un enlace **Consola Java**. Es una pantalla
+independiente con su propio Worker/Wasm; no usa el SDK de Android, archivos
+DEX, permisos de Android ni sus componentes de ejecución. Elige un JAR local
+Java 8 (hasta 16 MiB, con `Main-Class`) y pulsa **Ejecutar**. Solo se muestran
+resultados al finalizar sin errores. Las instrucciones/API no admitidas
+detienen la ejecución: consulta el [perfil actual](../javase/README.md).
+No hay compatibilidad gráfica, JNI de escritorio ni subida del JAR a un servidor.
+
+Para preparar solo la consola (sin reconstruir Android):
+
+```sh
+sh laboratorio/preparar-java.sh /tmp/dist-java
+python3 -m http.server 8765 --bind 127.0.0.1 --directory /tmp/dist-java
+# Abre http://127.0.0.1:8765/java-preview.html (el enlace Android requiere la distribución completa)
+```
+
+Si no hay navegador disponible, `node laboratorio/fixtures/prueba-java-worker.cjs
+/tmp/dist-java Main.jar` prueba el Worker/Wasm con el JAR de muestra que escribe
+`APKC_JAVA_SE=21`, más cuatro entradas rechazadas. No prueba el HTML.

@@ -12,8 +12,11 @@ import (
 	"strings"
 )
 
+// MaxJarBytes is the maximum compressed JAR size accepted by this preview.
+const MaxJarBytes = 16 << 20
+
 const (
-	maxArchive  = 16 << 20
+	maxArchive  = MaxJarBytes
 	maxEntries  = 512
 	maxManifest = 32 << 10
 	maxClass    = 1 << 20

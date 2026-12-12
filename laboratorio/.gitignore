@@ -1,4 +1,5 @@
 /apkc.wasm
+/java-preview.wasm
 /apkc.wasm.gz
 /wasm_exec.js
 /wasm-manifest.json

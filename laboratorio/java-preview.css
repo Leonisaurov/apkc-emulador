@@ -1,0 +1,8 @@
+:root { color-scheme: dark; font-family: system-ui, sans-serif; background: #1e1e1e; color: #e6edf3; }
+main { max-width: 44rem; margin: 3rem auto; padding: 0 1rem; }
+a { color: #90ceff; }
+h1 small { font-size: .45em; color: #b8c3cf; padding: .25em .5em; border: 1px solid; border-radius: .4rem; vertical-align: middle; }
+form { display: flex; flex-wrap: wrap; gap: .75rem; align-items: center; }
+input, button { max-width: 100%; font: inherit; }
+button { padding: .45rem .85rem; }
+pre { border: 1px solid #526070; padding: 1rem; background: #15191d; max-height: 50vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
