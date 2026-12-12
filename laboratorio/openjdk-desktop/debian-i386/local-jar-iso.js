@@ -30,13 +30,14 @@ export function localJarIso(bytes, dependencies = []) {
   return localDisc(entries, "APKC_LOCAL_JAR");
 }
 
-// Gate the sole experimental native profile before any guest is created.
+export const XCALC_I386_SHA256 = "da07d780ffa8bd651d7ccfb3b8523233f7fd636c7bd9f121c8646ce7ab325362";
+// Only the approved XCalc bytes may use the PIE (ET_DYN) format.
 export async function localPinnedElfIso(bytes, expected, cryptoApi = globalThis.crypto) {
   if (!(bytes instanceof Uint8Array) || bytes.length < 52 || bytes.length > MAX_LOCAL_JAR ||
       !/^[0-9a-f]{64}$/.test(expected)) throw new Error("Ejecutable i386 no válido.");
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   if (view.getUint32(0,false) !== 0x7f454c46 || bytes[4] !== 1 || bytes[5] !== 1 || bytes[6] !== 1 ||
-      view.getUint16(16,true) !== 2 || view.getUint16(18,true) !== 3 || view.getUint32(20,true) !== 1) {
+      view.getUint16(16,true) !== (expected === XCALC_I386_SHA256 ? 3 : 2) || view.getUint16(18,true) !== 3 || view.getUint32(20,true) !== 1) {
     throw new Error("Solo se admite el ejecutable ELF i386 de la prueba.");
   }
   const hash = Array.from(new Uint8Array(await cryptoApi.subtle.digest("SHA-256", bytes)),

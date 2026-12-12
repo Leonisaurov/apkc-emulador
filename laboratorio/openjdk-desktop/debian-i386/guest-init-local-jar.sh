@@ -48,6 +48,8 @@ fi
 echo APKC_LOCAL_JAR_CD_READ_ONLY
 source=/mnt/apkc-input/app.jar
 native=0
+native_client=client
+native_bridge=--external-native
 module=
 reject_jar() { echo APKC_LOCAL_JAR_REJECTED bundle; exec $B sleep 3600; }
 $B chown 1000:1000 /tmp/apkc-user
@@ -66,16 +68,20 @@ if [ -f /mnt/apkc-input/app.elf ]; then
  $B chmod 0755 /opt
  $B chmod 0444 /opt/apkc-native.sha256
  expected=$($B cat /opt/apkc-native.sha256)
+ if [ "$expected" = "da07d780ffa8bd651d7ccfb3b8523233f7fd636c7bd9f121c8646ce7ab325362" ]; then
+  native_client=xcalc
+  native_bridge=--external-xcalc
+ fi
  digest=$($B sha256sum "$source") || reject_native
  [ "${digest%% *}" = "$expected" ] || reject_native
  echo "APKC_LOCAL_ELF_SHA256 ${digest%% *}"
  # The optical disk remains noexec. Only a root-owned copy of the pinned
  # bytes can execute; no user path/name is involved and UID 1000 cannot edit it.
  $B mkdir -m 0700 /tmp/apkc-exec
- $B cp "$source" /tmp/apkc-exec/client
- copy_digest=$($B sha256sum /tmp/apkc-exec/client) || reject_native
+ $B cp "$source" /tmp/apkc-exec/$native_client
+ copy_digest=$($B sha256sum /tmp/apkc-exec/$native_client) || reject_native
  [ "${copy_digest%% *}" = "$expected" ] || reject_native
- $B chmod 0555 /tmp/apkc-exec/client /tmp/apkc-exec
+ $B chmod 0555 /tmp/apkc-exec/$native_client /tmp/apkc-exec
  echo APKC_LOCAL_ELF_ADMITTED_PINNED_COPY
 else
  digest=$($B sha256sum "$source") || { echo APKC_LOCAL_JAR_REJECTED; exec $B sleep 3600; }
@@ -154,7 +160,7 @@ if [ "$native" = 1 ] && [ -x /usr/bin/twm ] && [ -f /opt/apkc-test-twmrc ]; then
  echo APKC_LOCAL_ELF_TWM_STARTED
 fi
 bridge=--external
-[ "$native" = 0 ] || bridge=--external-native
+[ "$native" = 0 ] || bridge=$native_bridge
 # The same per-session cookie in two private authority files. Never use xhost or TCP.
 user_authority=/tmp/apkc-user/.Xauthority
 $B cp "$XAUTHORITY" "$user_authority"
@@ -171,6 +177,8 @@ $B chmod 660 /tmp/.X11-unix/X81
  if [ "$native" = 1 ]; then
   as_user "$B" sh -c '
     B=/bin/busybox
+    native_client=$1
+    case "$native_client" in client|xcalc) ;; *) exit 126 ;; esac
     uid=$($B awk "/^Uid:/ {print \$2,\$3,\$4,\$5}" /proc/self/status)
     [ "$uid" = "1000 1000 1000 1000" ] || exit 126
     for name in CapInh CapPrm CapEff CapBnd CapAmb; do
@@ -179,11 +187,11 @@ $B chmod 660 /tmp/.X11-unix/X81
     done
     nnp=$($B awk "/^NoNewPrivs:/ {print \$2}" /proc/self/status)
     [ "$nnp" = "1" ] || exit 126
-    [ ! -w /tmp/apkc-exec/client ] && [ ! -w /tmp/apkc-exec ] &&
+    [ ! -w /tmp/apkc-exec/$native_client ] && [ ! -w /tmp/apkc-exec ] &&
       [ ! -w /opt/apkc-native.sha256 ] && [ ! -w /opt ] || exit 126
     echo APKC_LOCAL_ELF_UID_CAPS_GUARD_OK
-    exec /tmp/apkc-exec/client </dev/null > /tmp/apkc-user/application.log 2>&1
-  ' || result=$?
+    exec /tmp/apkc-exec/$native_client </dev/null > /tmp/apkc-user/application.log 2>&1
+  ' sh "$native_client" || result=$?
  else
   set -- -jar /mnt/apkc-input/app.jar
   if [ -n "$module" ]; then

@@ -326,3 +326,28 @@ primera siguió vacía y al regresar a la segunda volvió a aparecer el
 texto. La sesión cerró con código cero. Durante la interacción se
 observaron 24 PNG negociados y sólo un recibo de repetición, así que
 no se extrapola el ahorro del menú estático a la edición activa.
+
+### Abrir XCalc de Debian en X11
+
+Como alternativa al cliente de prueba, prepara una imagen que sólo
+admita el XCalc i386 original de Debian Bookworm. Consigue
+[`x11-apps_7.7+9_i386.deb`](https://deb.debian.org/debian/pool/main/x/x11-apps/x11-apps_7.7+9_i386.deb)
+y comprueba su origen contra el índice firmado de Debian. El constructor
+verifica el paquete y el ejecutable contra hashes fijos antes de copiar
+los recursos; no instala ni ejecuta nada en el anfitrión.
+
+```sh
+python3 "$tool/stage.py" --offline --local-jar-loader \
+    --local-x11-xcalc "$XCALC_DEB" "$CACHE_DEB" "$tmp/bridge.jar" "$tmp/xcalc-artifacts"
+python3 laboratorio/preparar-java-desktop.py "$DIST" "$PINNED" \
+    "$tmp/vmlinuz" "$tmp/xcalc-artifacts"
+python3 laboratorio/servir.py "$DIST"
+```
+
+En **Java de escritorio**, elige **X11 i386 · XCalc (Debian)** y selecciona
+`$tmp/xcalc-artifacts/xcalc.elf`. No hay descarga ni subida automática.
+El archivo sigue fuera de la distribución y sólo se ejecuta dentro del
+huésped sin red tras verificar su identidad en el navegador y en Linux.
+Una imagen admite un perfil ELF a la vez; sigue abriendo JAR de escritorio
+y admite la consola si también fue preparada con `--local-tty`. Sin esa
+imagen y ese archivo local no aparece esta opción de XCalc.

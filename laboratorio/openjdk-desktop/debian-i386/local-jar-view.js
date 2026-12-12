@@ -1,4 +1,4 @@
-import {localJarIso, localPinnedElfIso, MAX_LOCAL_DEPENDENCIES, MAX_LOCAL_JAR} from "./local-jar-iso.js";
+import {localJarIso, localPinnedElfIso, MAX_LOCAL_DEPENDENCIES, MAX_LOCAL_JAR, XCALC_I386_SHA256} from "./local-jar-iso.js";
 import {desktopSession} from "./desktop-session.js";
 import {desktopPanel} from "./desktop-panel.js";
 
@@ -46,6 +46,8 @@ async function readiness() {
     if (![info.kernel, info.boot, info.disk].every(n => Number.isSafeInteger(n) && n > 0 && n <= max)) throw new Error();
     images = info;
     const canElf = typeof info.elfSha256 === "string" && /^[0-9a-f]{64}$/.test(info.elfSha256);
+    if (info.elfSha256 === XCALC_I386_SHA256)
+      mode.querySelector('option[value="elf"]').textContent = "X11 i386 · XCalc (Debian)";
     const canTerminal = info.ttyVersion === 1;
     for (const [value,available] of [["elf",canElf],["terminal",canTerminal]]) {
       const option = mode.querySelector(`option[value="${value}"]`);
@@ -66,7 +68,9 @@ mode.addEventListener("change", () => {
   input.accept = native ? ".elf,application/x-elf,application/octet-stream" : ".jar,application/java-archive";
   label.textContent = native ? "ELF local" : "JAR local";
   button.textContent = native ? "Abrir ELF" : mode.value === "terminal" ? "Abrir consola" : "Abrir JAR";
-  status.textContent = native ? "Selecciona el ELF i386 aprobado para este laboratorio." : mode.value === "terminal"
+  status.textContent = native ? (images.elfSha256 === XCALC_I386_SHA256
+    ? "Selecciona el ejecutable XCalc i386 original de Debian."
+    : "Selecciona el ELF i386 aprobado para este laboratorio.") : mode.value === "terminal"
     ? "Selecciona un JAR de consola de hasta 1 MiB." : "Selecciona un JAR de hasta 1 MiB.";
 });
 function loadEngine() {

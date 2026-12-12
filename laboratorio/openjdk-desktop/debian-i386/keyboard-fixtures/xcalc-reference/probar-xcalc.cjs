@@ -20,6 +20,10 @@ const svr=spawn('python3',[server,path.join(work,'dist'),'--port','0'],{stdio:['
  let t;
  try{
   await page.goto(new URL('java-desktop/',base).href);
+  await page.waitForFunction(() => {
+    const option = document.querySelector('#executable-mode option[value="elf"]');
+    return !option.hidden && !option.disabled && option.textContent === "X11 i386 · XCalc (Debian)";
+  });
   await page.getByLabel('Formato').selectOption('elf');
   const chooser=page.getByLabel('ELF local');
   const launch=page.getByRole('button',{name:'Abrir ELF'});

@@ -63,11 +63,11 @@ final class X11VisibleWindow implements AutoCloseable {
         return value;
     }
 
-    boolean hasMappedWindow(boolean pinnedNative) throws IOException {
-        return hasMappedWindow(root, pinnedNative, pinnedNative ? 3 : 0, new int[]{pinnedNative ? 72 : 512}, 0, 0);
+    boolean hasMappedWindow(String pinnedTitle) throws IOException {
+        return hasMappedWindow(root, pinnedTitle, pinnedTitle != null ? 3 : 0, new int[]{pinnedTitle != null ? 72 : 512}, 0, 0);
     }
 
-    private boolean hasMappedWindow(int window, boolean pinnedNative, int depth, int[] budget,
+    private boolean hasMappedWindow(int window, String pinnedTitle, int depth, int[] budget,
                                     int parentX, int parentY) throws IOException {
         request(15, window); // QueryTree
         ByteBuffer tree = read(socket, 32);
@@ -97,14 +97,14 @@ final class X11VisibleWindow implements AutoCloseable {
             // fully off-screen mapped window for actual presentation.
             if (width <= 1 || height <= 1 || x >= 640 || y >= 480 || x + width <= 0 || y + height <= 0)
                 continue;
-            if (!pinnedNative || isPinnedMain(child)) return true;
-            if (depth > 0 && budget[0] > 0 && hasMappedWindow(child, true, depth - 1, budget,
+            if (pinnedTitle == null || isPinnedMain(child, pinnedTitle)) return true;
+            if (depth > 0 && budget[0] > 0 && hasMappedWindow(child, pinnedTitle, depth - 1, budget,
                     x + border, y + border)) return true;
         }
         return false;
     }
 
-    private boolean isPinnedMain(int window) throws IOException {
+    private boolean isPinnedMain(int window, String title) throws IOException {
         // Core X11 GetProperty(WM_NAME=39, STRING=31). A twm decoration
         // isn't the client's window even if it is visible already.
         write(socket, little(24).put((byte) 20).put((byte) 0).putShort((short) 6)
@@ -114,7 +114,7 @@ final class X11VisibleWindow implements AutoCloseable {
         int words = reply.getInt(4);
         if (reply.get(0) != 1 || words < 0 || words > 16) throw new IOException("bad window name");
         ByteBuffer raw = read(socket, words * 4);
-        byte[] expected = "APKC Native Main".getBytes(StandardCharsets.US_ASCII);
+        byte[] expected = title.getBytes(StandardCharsets.US_ASCII);
         if (reply.get(1) != 8 || reply.getInt(8) != 31 || reply.getInt(12) != 0
                 || reply.getInt(16) != expected.length || raw.remaining() < expected.length) return false;
         for (byte value : expected) if (raw.get() != value) return false;

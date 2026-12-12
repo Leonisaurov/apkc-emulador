@@ -73,16 +73,20 @@ public final class SwingGuestSerialDisplay {
 
     public static void main(String[] args) throws Exception {
         if (args.length == 0) OpenJdkSwingDesktop.main(new String[0]);
-        else if (args.length != 1 || !(args[0].equals("--external") || args[0].equals("--external-native")))
+        else if (args.length != 1 || !(args[0].equals("--external") || args[0].equals("--external-native") || args[0].equals("--external-xcalc")))
             throw new IllegalArgumentException();
         if (GraphicsEnvironment.isHeadless()) throw new IllegalStateException("expected X11");
         Robot robot = new Robot();
         robot.setAutoDelay(20);
         if (args.length == 0) {
-            frames(robot, null, false);
+            frames(robot, null, null);
         } else {
             try (X11VisibleWindow x11 = X11VisibleWindow.open(Path.of("/tmp/xauth"), Path.of("/tmp/.X11-unix/X81"))) {
-                frames(robot, x11, args[0].equals("--external-native"));
+                frames(robot, x11, switch (args[0]) {
+                    case "--external-native" -> "APKC Native Main";
+                    case "--external-xcalc" -> "Calculator";
+                    default -> null;
+                });
             } catch (Exception error) {
                 System.out.println("APKC_LOCAL_JAR_DISPLAY_FAILED");
                 throw error;
@@ -159,7 +163,7 @@ public final class SwingGuestSerialDisplay {
         }
     }
 
-    private static void frames(Robot robot, X11VisibleWindow x11, boolean pinnedNative) throws Exception {
+    private static void frames(Robot robot, X11VisibleWindow x11, String pinnedTitle) throws Exception {
         boolean mapped = false;
         ReusableCapture cached = null;
         if (x11 == null) frame(robot);
@@ -171,7 +175,7 @@ public final class SwingGuestSerialDisplay {
             for (String line; (line = command(System.in)) != null;) {
                 String[] words = line.split(" ");
                 if (x11 != null && !mapped) {
-                    if (!line.equals("S") || !x11.hasMappedWindow(pinnedNative)) continue;
+                    if (!line.equals("S") || !x11.hasMappedWindow(pinnedTitle)) continue;
                     mapped = true;
                     System.out.println("APKC_LOCAL_JAR_WINDOW_MAPPED");
                     System.out.println("APKC_LOCAL_JAR_POINTER_V1");

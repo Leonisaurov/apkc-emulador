@@ -1,6 +1,6 @@
 # Prueba aislada: XCalc de Debian bajo Chromium/v86
 
-No es un cambio de producto. El selector normal rechaza este PIE (ET_DYN).
+Receta histórica de 93042df; para el perfil incorporado, consulta [LOCAL-JAR.md](../../LOCAL-JAR.md). El selector normal rechaza este PIE (ET_DYN).
 Este ensayo habilita únicamente los bytes exactos de XCalc en una copia
 desechable del laboratorio. No sustituye el selector normal ni prueba JARs.
 

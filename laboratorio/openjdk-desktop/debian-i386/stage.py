@@ -57,7 +57,10 @@ def main():
     parser.add_argument("--offline", action="store_true", help="reject missing packages; no download")
     parser.add_argument("--local-jar-loader", action="store_true",
                         help="run a preflight-bounded JAR loaded in the guest optical drive")
-    parser.add_argument("--local-x11-fixture", action="store_true",
+    x11 = parser.add_mutually_exclusive_group()
+    x11.add_argument("--local-x11-xcalc", type=Path,
+                     help="official Debian x11-apps_7.7+9_i386.deb; enable only XCalc")
+    x11.add_argument("--local-x11-fixture", action="store_true",
                         help="also approve only the authored libX11 executable for the local selector")
     parser.add_argument("--local-x11-twm", type=Path, help="official Debian i386 twm_1.0.10-1 archive")
     parser.add_argument("--local-tty", action="store_true",
@@ -71,7 +74,11 @@ def main():
             or args.local_x11_twm.stat().st_size != 123_412
             or sha256(args.local_x11_twm) != "baa13f9e011315585b942b4f087c08c3d07c7ab8ea1f608fdeccc52ba6b9954e"):
         parser.error("twm does not match the Debian i386 package pin")
-    if args.local_x11_fixture and not args.local_jar_loader:
+    if args.local_x11_xcalc and (not args.local_x11_xcalc.is_file()
+            or args.local_x11_xcalc.stat().st_size != 680_492
+            or sha256(args.local_x11_xcalc) != "f80dd35d29fb196e67dca247dfc6d4675510cddc3b2a8b0fff62be1b192671ce"):
+        parser.error("XCalc does not match the Debian i386 package pin")
+    if (args.local_x11_fixture or args.local_x11_xcalc) and not args.local_jar_loader:
         parser.error("the local X11 fixture requires --local-jar-loader")
     if args.local_jar_loader and args.visible_fixture:
         parser.error("choose the fixture-only or external-JAR mode")
@@ -112,6 +119,20 @@ def main():
                 subprocess.run(["go", "build", "-trimpath", "-ldflags=-s -w",
                                 "-o", str(root / "opt/apkc-tty"), str(HERE / "guest-tty/main.go")],
                                env=env,check=True)
+            if args.local_x11_xcalc:
+                xcalc = Path(working, "xcalc")
+                subprocess.run(["dpkg-deb", "-x", str(args.local_x11_xcalc), str(xcalc)], check=True)
+                exe = xcalc / "usr/bin/xcalc"
+                pin = sha256(exe)
+                if pin != "da07d780ffa8bd651d7ccfb3b8523233f7fd636c7bd9f121c8646ce7ab325362":
+                    raise ValueError("unexpected XCalc executable hash")
+                app_defaults = root / "etc/X11/app-defaults"
+                app_defaults.mkdir(parents=True, exist_ok=True)
+                for name in ("XCalc", "XCalc-color"):
+                    shutil.copyfile(xcalc / "etc/X11/app-defaults" / name, app_defaults / name)
+                shutil.copyfile(exe, args.output / "xcalc.elf")
+                (root / "opt/apkc-native.sha256").write_text(pin + "\n", encoding="ascii")
+                (args.output / "native-profile.sha256").write_text(pin + "\n", encoding="ascii")
             if args.local_x11_fixture:
                 exe = args.output / "apkc-native-dialog.elf"
                 subprocess.run(["sh", str(HERE / "native-x11/twm/dialog/build-i386.sh"),
