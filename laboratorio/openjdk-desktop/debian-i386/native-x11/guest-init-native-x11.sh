@@ -37,11 +37,15 @@ done
 echo DEBIAN_I386_XVFB_SOCKET_READY
 (
  set +e
- /usr/bin/xmessage -title "Guest Xmessage" -geometry 230x110+35+35 -buttons Close:17 'Stock Debian xmessage client'
+ /usr/bin/xmessage -title "Guest Xmessage" -geometry 230x110+35+35 -buttons Close:17 -default Close 'Stock Debian xmessage client'
  rc=$?
  echo "GUEST_XMESSAGE_EXIT $rc"
+ if [ "$rc" -eq 17 ]; then
+  echo GUEST_XEV_REMAINING_BOUNDS
+  /usr/bin/xwininfo -name "Guest Xev"
+ fi
 ) &
-/usr/bin/xev -name "Guest Xev" -geometry 190x130+340+180 -event button > /dev/ttyS0 2>&1 &
+/usr/bin/xev -name "Guest Xev" -geometry 190x130+340+180 -event button -event keyboard -event focus > /dev/ttyS0 2>&1 &
 n=0
 while ! /usr/bin/xwininfo -root -tree | $B grep -q 'Guest Xmessage'; do
  n=$((n+1))

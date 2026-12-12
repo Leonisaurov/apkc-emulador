@@ -50,15 +50,34 @@ await page.waitForFunction(()=>window.frames>=1,undefined,{timeout:wait})
 const canvas=page.locator('#openjdk');
 assert.match(await page.evaluate(()=>window.serial),/GUEST_STOCK_X11_CLIENTS_READY/);
 assert.match(await page.evaluate(()=>window.serial),/"Guest Xmessage"/);
-assert.match(await page.evaluate(()=>window.serial),/"Guest Xev"/);
+assert.match(await page.evaluate(()=>window.serial),/"Guest Xev"[^\n]*190x130\+340\+180/);
 const px=(x,y)=>canvas.evaluate((el,[x,y])=>[...el.getContext('2d').getImageData(x,y,1,1).data],[x,y]);
 const beforeA = await px(180,85), beforeB=await px(500,250);
 assert.notDeepEqual(beforeA,[0,0,0,255]);assert.notDeepEqual(beforeB,[0,0,0,255]);
 const first = await canvas.screenshot({path:path.join(path.dirname(disk),'x11-native-before.png')});
 await canvas.click({position:{x:410,y:225}});
 await page.waitForFunction(()=>/ButtonPress event/.test(window.serial)&&/ButtonRelease event/.test(window.serial)&&window.frames>=2,undefined,{timeout:45000});
-await canvas.click({position:{x:68,y:128}});
-await page.waitForFunction(()=>window.serial.includes('GUEST_XMESSAGE_EXIT 17')&&window.frames>=3,undefined,{timeout:45000});
+// Press a key over the xev window. Then move the X pointer into xmessage's
+// text area (not its Close button), press another key and Return.
+await canvas.focus();
+await page.keyboard.press('a');
+await page.waitForFunction(()=>/KeyPress event[\s\S]*keysym 0x61, a[\s\S]*KeyRelease event/.test(window.serial)&&window.frames>=3,undefined,{timeout:45000});
+await canvas.click({position:{x:180,y:85}});
+await page.waitForFunction(()=>window.frames>=4,undefined,{timeout:45000});
+assert(!((await page.evaluate(()=>window.serial)).includes('GUEST_XMESSAGE_EXIT')));
+await page.keyboard.press('b');
+await page.waitForFunction(()=>window.frames>=5,undefined,{timeout:45000});
+assert(!((await page.evaluate(()=>window.serial)).includes('keysym 0x62, b')));
+await page.keyboard.press('Enter');
+await page.waitForFunction(()=>window.serial.includes('GUEST_XMESSAGE_EXIT 17')&&window.frames>=6&&/GUEST_XEV_REMAINING_BOUNDS[\s\S]*Map State: IsViewable/.test(window.serial),undefined,{timeout:45000});
+const finalSerial = await page.evaluate(()=>window.serial);
+const remaining = finalSerial.split('GUEST_XEV_REMAINING_BOUNDS').at(-1);
+assert.match(remaining,/Absolute upper-left X:\s+340/);
+assert.match(remaining,/Absolute upper-left Y:\s+180/);
+assert.match(remaining,/Width: 190/);
+assert.match(remaining,/Height: 130/);
+assert.match(remaining,/Map State: IsViewable/);
+assert.doesNotMatch(finalSerial,/keysym 0x62, b|keysym 0xff0d, Return/);
 assert.deepEqual(await px(180,85),[0,0,0,255]);
 assert.deepEqual(await px(500,250),beforeB);
 const after=await canvas.screenshot({path:path.join(path.dirname(disk),'x11-native-after.png')});
@@ -66,6 +85,6 @@ assert.notDeepEqual(after,first);
 } finally {clearInterval(report);}
 console.log('GUEST_TAIL:',(await page.evaluate(()=>window.serial)).slice(-3000));
 assert.deepEqual(errors,[]);assert.deepEqual(blocked,[]);assert.deepEqual(ws,[]);
-console.log('V86_GUEST_STOCK_X11_TWO_CLIENTS_CANVAS_AND_POINTER_OK',marker,[...methods].join(';'),ranges,diskBytes);
+console.log('V86_GUEST_X11_KEY_TARGET_SWITCH_AND_WINDOW_BOUNDS_OK',marker,[...methods].join(';'),ranges,diskBytes);
 } finally {await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;}).finally(()=>srv.close());

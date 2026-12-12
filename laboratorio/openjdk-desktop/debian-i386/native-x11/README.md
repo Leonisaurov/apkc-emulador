@@ -33,7 +33,7 @@ CHROME=/path/to/chromium node "$tool/probar-native-x11.cjs" "$PINNED" \
 
 La sonda exige ver las dos ventanas reales en el árbol X11 y sus píxeles
 en Canvas. Un clic en la segunda debe llegar a `xev` como presión y
-liberación. Otro clic activa el botón de `xmessage`, devuelve el código
+liberación. El botón predeterminado de `xmessage` devuelve el código
 exacto 17 y borra sus píxeles sin alterar los de `xev`. No se aceptan
 WebSockets ni peticiones fuera de los artefactos de arranque. Esto
 no prueba ventanas GLX, otras aplicaciones Linux, un escritorio completo
@@ -46,3 +46,22 @@ El servidor registró un ButtonPress y ButtonRelease no sintéticos
 raíz (410,225). Se leyeron 70 219 264 bytes del disco con 1960 peticiones
 Range locales. El registro completo de ventanas de xwininfo y las dos
 capturas se conservaron fuera del repositorio.
+
+
+## Enfoque de teclado por puntero
+
+La sonda ampliada también escribe `a` con el puntero en `xev` y exige que
+esa ventana reciba sus eventos X11 de tecla presionada y liberada. Luego
+pulsa en el **texto** de `xmessage`, no en el botón. Comprueba que `b` no
+llega a `xev` y que Enter activa el botón predeterminado de `xmessage`:
+el programa devuelve 17. Las dimensiones, posición, visibilidad y los
+píxeles de la ventana de `xev` se comprueban antes y después. El entorno
+no usa un gestor de ventanas; no prueba arrastre, redimensionamiento,
+teclas globales ni políticas de enfoque del escritorio.
+
+
+Chromium dio `V86_GUEST_X11_KEY_TARGET_SWITCH_AND_WINDOW_BOUNDS_OK`.
+El `a` llegó a la ventana X11 de xev como KeyPress/KeyRelease reales.
+Tras cambiar el puntero no se registraron `b` ni Return en xev; la
+ventana quedó visible en (340,180) con 190×130 píxeles. La transición
+consumió únicamente los artefactos locales de arranque.
