@@ -1,0 +1,347 @@
+package javase
+
+import (
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"io"
+	"strconv"
+	"strings"
+)
+
+const maxSteps = 100_000
+const maxText = 64 << 10
+
+// RunConsole interprets the initial Java 8 console profile. The argument array
+// exists but its opcodes are not admitted. Output is returned only on a
+// successful void return, with no access to the host from bytecode.
+func RunConsole(r io.ReaderAt, size int64) (string, error) {
+	_, m, err := loadJar(r, size)
+	if err != nil {
+		return "", err
+	}
+	if m.super != "java/lang/Object" || m.interfaces != 0 || m.fields != 0 || m.hasClassInit || m.handlers != 0 || m.access&^0x0089 != 0 ||
+		m.locals > 128 || m.stack > 128 || len(m.instructions) > 8192 {
+		return "", errors.New("class initialization, fields, handlers, flags or declared code limits outside console profile")
+	}
+	return execute(m, maxSteps)
+}
+
+const (
+	invalid = iota
+	integer
+	stringValue
+	outputStream
+	stringBuilder
+	arguments
+)
+
+type builder struct {
+	constructed bool
+	text        strings.Builder
+}
+type value struct {
+	kind    int
+	num     int32
+	text    string
+	builder *builder
+}
+
+type operandStack struct {
+	values []value
+	limit  int
+	bad    bool
+}
+
+func (s *operandStack) push(v value) {
+	if len(s.values) >= s.limit {
+		s.bad = true
+		return
+	}
+	s.values = append(s.values, v)
+}
+func (s *operandStack) pop(kind int) value {
+	n := len(s.values)
+	if n == 0 {
+		s.bad = true
+		return value{}
+	}
+	v := s.values[n-1]
+	s.values = s.values[:n-1]
+	if v.kind == invalid || kind != invalid && v.kind != kind {
+		s.bad = true
+		return value{}
+	}
+	return v
+}
+
+func instructionSize(op byte) int {
+	switch {
+	case op >= 0x02 && op <= 0x08, op >= 0x1a && op <= 0x1d, op >= 0x3b && op <= 0x3e:
+		return 1
+	case op >= 0x99 && op <= 0xa4:
+		return 3
+	}
+	switch op {
+	case 0x59, 0x60, 0x64, 0x68, 0xb1:
+		return 1
+	case 0x10, 0x12, 0x15, 0x36:
+		return 2
+	case 0x11, 0x13, 0x84, 0xa7, 0xb2, 0xb6, 0xb7, 0xbb:
+		return 3
+	}
+	return 0
+}
+func branch(op byte) bool { return op >= 0x99 && op <= 0xa4 || op == 0xa7 }
+
+func execute(m *mainCode, budget int) (string, error) {
+	code := m.instructions
+	word := func(at int) uint16 { return binary.BigEndian.Uint16(code[at : at+2]) }
+	valid := make([]bool, len(code))
+	for p := 0; p < len(code); {
+		n := instructionSize(code[p])
+		if n == 0 || p+n > len(code) {
+			return "", fmt.Errorf("unsupported or truncated opcode 0x%02x at %d", code[p], p)
+		}
+		valid[p] = true
+		p += n
+	}
+	for p := 0; p < len(code); p += instructionSize(code[p]) {
+		if branch(code[p]) {
+			dest := p + int(int16(word(p+1)))
+			if dest < 0 || dest >= len(code) || !valid[dest] {
+				return "", fmt.Errorf("invalid branch destination at %d", p)
+			}
+		}
+	}
+
+	constantAt := func(i uint16) constant {
+		if int(i) >= len(m.pool) {
+			return constant{}
+		}
+		return m.pool[i]
+	}
+	utf := func(i uint16) string {
+		c := constantAt(i)
+		if c.tag != 1 {
+			return ""
+		}
+		return c.text
+	}
+	name := func(i uint16) string {
+		c := constantAt(i)
+		if c.tag != 7 {
+			return ""
+		}
+		return utf(c.index)
+	}
+	type symbol struct{ owner, name, descriptor string }
+	member := func(i uint16, tag byte) symbol {
+		c := constantAt(i)
+		if c.tag != tag {
+			return symbol{}
+		}
+		n := constantAt(c.second)
+		if n.tag != 12 {
+			return symbol{}
+		}
+		return symbol{name(c.index), utf(n.index), utf(n.second)}
+	}
+	locals := make([]value, m.locals)
+	locals[0] = value{kind: arguments}
+	stack := operandStack{limit: int(m.stack)}
+	pushInt := func(v int32) { stack.push(value{kind: integer, num: v}) }
+	index := func(n int) bool {
+		if n < 0 || n >= len(locals) {
+			stack.bad = true
+			return false
+		}
+		return true
+	}
+	load := func(n int) {
+		if index(n) {
+			if locals[n].kind != integer {
+				stack.bad = true
+			} else {
+				stack.push(locals[n])
+			}
+		}
+	}
+	store := func(n int) {
+		v := stack.pop(integer)
+		if index(n) {
+			locals[n] = v
+		}
+	}
+	var out strings.Builder
+	for pc, steps := 0, 0; steps < budget; steps++ {
+		if pc >= len(code) {
+			return "", errors.New("fell through method")
+		}
+		op := code[pc]
+		next := pc + instructionSize(op)
+		switch {
+		case op >= 0x02 && op <= 0x08:
+			pushInt(int32(op) - 3)
+		case op >= 0x1a && op <= 0x1d:
+			load(int(op - 0x1a))
+		case op >= 0x3b && op <= 0x3e:
+			store(int(op - 0x3b))
+		case op >= 0x99 && op <= 0xa4:
+			b := stack.pop(integer).num
+			a := int32(0)
+			rel := op - 0x99
+			if op >= 0x9f {
+				a = stack.pop(integer).num
+				rel -= 6
+			} else {
+				a, b = b, 0
+			}
+			take := false
+			switch rel {
+			case 0:
+				take = a == b
+			case 1:
+				take = a != b
+			case 2:
+				take = a < b
+			case 3:
+				take = a >= b
+			case 4:
+				take = a > b
+			case 5:
+				take = a <= b
+			}
+			if take {
+				next = pc + int(int16(word(pc+1)))
+			}
+		default:
+			switch op {
+			case 0x10:
+				pushInt(int32(int8(code[pc+1])))
+			case 0x11:
+				pushInt(int32(int16(word(pc + 1))))
+			case 0x12, 0x13:
+				i := uint16(code[pc+1])
+				if op == 0x13 {
+					i = word(pc + 1)
+				}
+				c := constantAt(i)
+				switch c.tag {
+				case 3:
+					pushInt(int32(c.word))
+				case 8:
+					str := constantAt(c.index)
+					if str.tag != 1 {
+						return "", errors.New("bad string constant reference")
+					}
+					for _, b := range []byte(str.text) {
+						if b == 0 || b >= 128 {
+							return "", errors.New("only ASCII string literals in console profile")
+						}
+					}
+					stack.push(value{kind: stringValue, text: str.text})
+				default:
+					return "", errors.New("constant kind outside console profile")
+				}
+			case 0x15:
+				load(int(code[pc+1]))
+			case 0x36:
+				store(int(code[pc+1]))
+			case 0x84:
+				i := int(code[pc+1])
+				if index(i) {
+					if locals[i].kind != integer {
+						stack.bad = true
+					} else {
+						locals[i].num += int32(int8(code[pc+2]))
+					}
+				}
+			case 0x59:
+				v := stack.pop(invalid)
+				stack.push(v)
+				stack.push(v)
+			case 0x60, 0x64, 0x68:
+				b, a := stack.pop(integer).num, stack.pop(integer).num
+				switch op {
+				case 0x60:
+					pushInt(a + b)
+				case 0x64:
+					pushInt(a - b)
+				case 0x68:
+					pushInt(a * b)
+				}
+			case 0xa7:
+				next = pc + int(int16(word(pc+1)))
+			case 0xb1:
+				if stack.bad || len(stack.values) != 0 {
+					return "", errors.New("invalid void return")
+				}
+				return out.String(), nil
+			case 0xb2:
+				if member(word(pc+1), 9) != (symbol{"java/lang/System", "out", "Ljava/io/PrintStream;"}) {
+					return "", errors.New("field access outside console profile")
+				}
+				stack.push(value{kind: outputStream})
+			case 0xbb:
+				if name(word(pc+1)) != "java/lang/StringBuilder" {
+					return "", errors.New("allocation outside console profile")
+				}
+				stack.push(value{kind: stringBuilder, builder: &builder{}})
+			case 0xb7:
+				if member(word(pc+1), 10) != (symbol{"java/lang/StringBuilder", "<init>", "()V"}) {
+					return "", errors.New("constructor outside console profile")
+				}
+				v := stack.pop(stringBuilder)
+				if v.builder == nil || v.builder.constructed {
+					return "", errors.New("invalid StringBuilder initialization")
+				}
+				v.builder.constructed = true
+			case 0xb6:
+				ref := member(word(pc+1), 10)
+				switch ref {
+				case (symbol{"java/lang/StringBuilder", "append", "(I)Ljava/lang/StringBuilder;"}),
+					(symbol{"java/lang/StringBuilder", "append", "(Ljava/lang/String;)Ljava/lang/StringBuilder;"}):
+					var suffix string
+					if ref == (symbol{"java/lang/StringBuilder", "append", "(I)Ljava/lang/StringBuilder;"}) {
+						suffix = strconv.FormatInt(int64(stack.pop(integer).num), 10)
+					} else {
+						suffix = stack.pop(stringValue).text
+					}
+					b := stack.pop(stringBuilder)
+					if b.builder == nil || !b.builder.constructed || b.builder.text.Len()+len(suffix) > maxText {
+						return "", errors.New("invalid or oversized StringBuilder")
+					}
+					b.builder.text.WriteString(suffix)
+					stack.push(b)
+				case (symbol{"java/lang/StringBuilder", "toString", "()Ljava/lang/String;"}):
+					b := stack.pop(stringBuilder)
+					if b.builder == nil || !b.builder.constructed {
+						return "", errors.New("StringBuilder not initialized")
+					}
+					stack.push(value{kind: stringValue, text: b.builder.text.String()})
+				case (symbol{"java/io/PrintStream", "println", "(Ljava/lang/String;)V"}), (symbol{"java/io/PrintStream", "println", "(I)V"}):
+					s := ""
+					if ref == (symbol{"java/io/PrintStream", "println", "(I)V"}) {
+						s = strconv.FormatInt(int64(stack.pop(integer).num), 10)
+					} else {
+						s = stack.pop(stringValue).text
+					}
+					stack.pop(outputStream)
+					if len(s)+1+out.Len() > maxText {
+						return "", errors.New("console output limit exceeded")
+					}
+					out.WriteString(s)
+					out.WriteByte('\n')
+				default:
+					return "", errors.New("method outside console profile")
+				}
+			}
+		}
+		if stack.bad {
+			return "", fmt.Errorf("operand stack or local type/bounds mismatch at %d", pc)
+		}
+		pc = next
+	}
+	return "", errors.New("console instruction budget exhausted")
+}

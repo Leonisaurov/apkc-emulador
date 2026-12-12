@@ -2,7 +2,7 @@
 
 Primer paso aislado para el modo Java puro. No cambia el modo Android, el
 laboratorio, APKC Web ni Studio. Usa solo la biblioteca estándar de Go.
-Todavía no hay intérprete ni UI Java.
+Incluye un intérprete de consola experimental, sin UI Java.
 
 ```sh
 cd javase
@@ -25,5 +25,28 @@ limitados del manifiesto y de la clase seleccionada.
 
 No verifica firmas digitales, tipos, instrucciones, dependencias, flujo
 del programa ni todas las referencias de la clase. Aceptar un JAR
-**no** equivale a afirmar que se puede ejecutar. El siguiente paso es un
-ejecutor aislado, no un puente que convierta el JAR en una APK.
+**no** equivale a afirmar que se puede ejecutar.
+
+
+## Ejecutar el subconjunto de consola
+
+```sh
+go run -buildvcs=false ./cmd/jar-run ejemplo.jar
+```
+
+`RunConsole` interpreta directamente las instrucciones de la clase; no hay
+APK, DEX, invocaciones Java externas ni acceso del invitado a archivos, red o
+JNI. El comando solo abre el JAR solicitado. El perfil ejecuta un `main` sin
+inicialización ni campos de usuario, herencia distinta de Object, interfaces
+ni manejadores de excepciones. Admite enteros JVM de 32 bits (constantes,
+locales, suma, resta, multiplicación e incremento), saltos y comparaciones,
+constantes de texto ASCII, y un conjunto explícito de métodos simulados:
+`StringBuilder` vacío, `append(int|String)`, `toString()` y
+`System.out.println(int|String)`. Los argumentos existen pero todavía no se
+pueden leer. No se verifica todo el classfile al estilo de una JVM completa.
+
+Los límites incluyen 8 KiB de código, 128 locales y operandos por separado,
+100 000 instrucciones y 64 KiB de texto. La salida queda retenida hasta el
+retorno correcto; una operación, referencia o forma no admitida no devuelve
+un resultado parcial. El binario Wasm se verificó bajo Node, no como
+interfaz integrada al navegador.

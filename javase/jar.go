@@ -28,15 +28,20 @@ type Plan struct {
 // InspectJar checks the manifest and selected class only. It does not verify
 // JVM bytecode, resolve dependencies, initialize classes, or execute anything.
 func InspectJar(r io.ReaderAt, size int64) (Plan, error) {
+	plan, _, err := loadJar(r, size)
+	return plan, err
+}
+
+func loadJar(r io.ReaderAt, size int64) (Plan, *mainCode, error) {
 	if r == nil || size <= 0 || size > maxArchive {
-		return Plan{}, errors.New("JAR size outside profile")
+		return Plan{}, nil, errors.New("JAR size outside profile")
 	}
 	z, err := zip.NewReader(r, size)
 	if err != nil {
-		return Plan{}, err
+		return Plan{}, nil, err
 	}
 	if len(z.File) > maxEntries {
-		return Plan{}, errors.New("too many JAR entries")
+		return Plan{}, nil, errors.New("too many JAR entries")
 	}
 	entries := make(map[string]*zip.File, len(z.File))
 	aliases := make(map[string]bool, len(z.File))
@@ -45,13 +50,13 @@ func InspectJar(r io.ReaderAt, size int64) (Plan, error) {
 		name := strings.TrimSuffix(f.Name, "/")
 		folded := strings.ToLower(name)
 		if len(name) > 512 || name == "" || name == "." || name == ".." || strings.HasPrefix(name, "../") || path.IsAbs(name) || path.Clean(name) != name || strings.ContainsAny(name, "\\:\x00\r\n") || aliases[folded] || (!f.Mode().IsRegular() && !f.Mode().IsDir()) || f.Mode().IsDir() != strings.HasSuffix(f.Name, "/") {
-			return Plan{}, fmt.Errorf("unsafe or ambiguous JAR path %q", f.Name)
+			return Plan{}, nil, fmt.Errorf("unsafe or ambiguous JAR path %q", f.Name)
 		}
 		if folded == "module-info.class" || folded == "meta-inf/versions" || strings.HasPrefix(folded, "meta-inf/versions/") {
-			return Plan{}, errors.New("module or multi-release JAR outside profile")
+			return Plan{}, nil, errors.New("module or multi-release JAR outside profile")
 		}
 		if f.UncompressedSize64 > maxArchive-total {
-			return Plan{}, errors.New("JAR expansion outside profile")
+			return Plan{}, nil, errors.New("JAR expansion outside profile")
 		}
 		total += f.UncompressedSize64
 		entries[f.Name] = f
@@ -59,22 +64,22 @@ func InspectJar(r io.ReaderAt, size int64) (Plan, error) {
 	}
 	manifest, err := readEntry(entries["META-INF/MANIFEST.MF"], maxManifest)
 	if err != nil {
-		return Plan{}, fmt.Errorf("manifest: %w", err)
+		return Plan{}, nil, fmt.Errorf("manifest: %w", err)
 	}
 	main, err := entrypoint(manifest)
 	if err != nil {
-		return Plan{}, err
+		return Plan{}, nil, err
 	}
 	internal := strings.ReplaceAll(main, ".", "/")
 	data, err := readEntry(entries[internal+".class"], maxClass)
 	if err != nil {
-		return Plan{}, fmt.Errorf("entry class: %w", err)
+		return Plan{}, nil, fmt.Errorf("entry class: %w", err)
 	}
-	code, err := classMain(data, internal)
+	code, err := parseMain(data, internal)
 	if err != nil {
-		return Plan{}, err
+		return Plan{}, nil, err
 	}
-	return Plan{MainClass: main, Major: 52, CodeBytes: code}, nil
+	return Plan{MainClass: main, Major: 52, CodeBytes: len(code.instructions)}, code, nil
 }
 
 func readEntry(f *zip.File, max int64) ([]byte, error) {
@@ -191,20 +196,41 @@ func (p *cursor) attr() []byte {
 }
 
 type constant struct {
-	tag   byte
-	text  string
-	index uint16
+	tag    byte
+	text   string
+	index  uint16
+	second uint16
+	word   uint32
+}
+
+type mainCode struct {
+	instructions       []byte
+	pool               []constant
+	stack, locals      uint16
+	handlers           uint16
+	hasClassInit       bool
+	access             uint16
+	super              string
+	interfaces, fields uint16
 }
 
 func classMain(data []byte, expected string) (int, error) {
+	m, err := parseMain(data, expected)
+	if err != nil {
+		return 0, err
+	}
+	return len(m.instructions), nil
+}
+
+func parseMain(data []byte, expected string) (*mainCode, error) {
 	p := cursor{b: data}
 	fail := errors.New("malformed or unsupported Java 8 entry class")
 	if p.u4() != 0xcafebabe || p.u2() != 0 || p.u2() != 52 {
-		return 0, errors.New("expected a Java 8 class, version 52.0")
+		return nil, errors.New("expected a Java 8 class, version 52.0")
 	}
 	count := int(p.u2())
 	if count < 2 || count > 8192 {
-		return 0, fail
+		return nil, fail
 	}
 	cp := make([]constant, count)
 	for i := 1; i < count; i++ {
@@ -213,23 +239,26 @@ func classMain(data []byte, expected string) (int, error) {
 		switch tag {
 		case 1:
 			cp[i].text = string(p.take(int(p.u2())))
-		case 3, 4, 9, 10, 11, 12, 18:
-			p.take(4)
+		case 3, 4:
+			cp[i].word = p.u4()
+		case 9, 10, 11, 12, 18:
+			cp[i].index = p.u2()
+			cp[i].second = p.u2()
 		case 5, 6:
 			p.take(8)
 			i++
 			if i >= count {
-				return 0, fail
+				return nil, fail
 			}
 		case 7, 8, 16:
 			cp[i].index = p.u2()
 		case 15:
 			p.take(3)
 		default:
-			return 0, fail
+			return nil, fail
 		}
 		if p.bad {
-			return 0, fail
+			return nil, fail
 		}
 	}
 	utf := func(i uint16) string {
@@ -240,14 +269,18 @@ func classMain(data []byte, expected string) (int, error) {
 	}
 	flags := p.u2()
 	this := p.u2()
-	p.u2() // super_class
+	super := p.u2()
 	if int(this) >= len(cp) || cp[this].tag != 7 || utf(cp[this].index) != expected {
-		return 0, errors.New("manifest/class internal name mismatch")
+		return nil, errors.New("manifest/class internal name mismatch")
 	}
 	if flags&0x0200 != 0 {
-		return 0, errors.New("interface launch outside profile")
+		return nil, errors.New("interface launch outside profile")
 	}
-	p.take(2 * int(p.u2()))
+	if int(super) >= len(cp) || super != 0 && cp[super].tag != 7 {
+		return nil, fail
+	}
+	meta := &mainCode{pool: cp, super: utf(cp[super].index), interfaces: p.u2()}
+	p.take(2 * int(meta.interfaces))
 	discardAttrs := func(p *cursor) {
 		n := p.u2()
 		for i := uint16(0); i < n && !p.bad; i++ {
@@ -258,6 +291,7 @@ func classMain(data []byte, expected string) (int, error) {
 		}
 	}
 	fields := p.u2()
+	meta.fields = fields
 	for i := uint16(0); i < fields && !p.bad; i++ {
 		p.take(6)
 		discardAttrs(&p)
@@ -269,40 +303,46 @@ func classMain(data []byte, expected string) (int, error) {
 		access := p.u2()
 		name, desc := utf(p.u2()), utf(p.u2())
 		if name == "" || desc == "" {
-			return 0, fail
+			return nil, fail
+		}
+		if name == "<clinit>" {
+			meta.hasClassInit = true
 		}
 		main := name == "main" && desc == "([Ljava/lang/String;)V"
 		if main {
 			if mainSeen || access&0x0009 != 0x0009 || access&0x0500 != 0 {
-				return 0, errors.New("expected unique concrete public static void main(String[])")
+				return nil, errors.New("expected unique concrete public static void main(String[])")
 			}
 			mainSeen = true
+			meta.access = access
 		}
 		attrs := p.u2()
 		for j := uint16(0); j < attrs && !p.bad; j++ {
 			attr := utf(p.u2())
 			if attr == "" {
-				return 0, fail
+				return nil, fail
 			}
 			body := p.attr()
 			if main && attr == "Code" {
 				if codeBytes != 0 {
-					return 0, fail
+					return nil, fail
 				}
 				q := cursor{b: body}
-				q.u2()
-				if q.u2() < 1 {
-					return 0, fail
+				meta.stack = q.u2()
+				meta.locals = q.u2()
+				if meta.locals < 1 {
+					return nil, fail
 				} // args slot must exist
 				code := q.u4()
 				if code < 1 || code > 65535 {
-					return 0, fail
+					return nil, fail
 				}
-				q.take(int(code))
-				q.take(8 * int(q.u2()))
+				meta.instructions = q.take(int(code))
+				meta.handlers = q.u2()
+				q.take(8 * int(meta.handlers))
 				discardAttrs(&q)
 				if q.bad || len(q.b) > 0 {
-					return 0, fail
+					return nil, fail
 				}
 				codeBytes = int(code)
 			}
@@ -310,10 +350,10 @@ func classMain(data []byte, expected string) (int, error) {
 	}
 	discardAttrs(&p)
 	if p.bad || len(p.b) != 0 {
-		return 0, fail
+		return nil, fail
 	}
 	if codeBytes == 0 {
-		return 0, errors.New("concrete public static void main(String[]) with Code not found")
+		return nil, errors.New("concrete public static void main(String[]) with Code not found")
 	}
-	return codeBytes, nil
+	return meta, nil
 }
