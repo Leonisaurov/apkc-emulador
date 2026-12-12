@@ -1,0 +1,2388 @@
+{
+  "eclipse": {
+    "jar_bytes": 2151711,
+    "jar_sha256": "f1bc65241dbb0291d2e5da108943963e88d1e0765703573a5db5e7e368e1dfae",
+    "sha512": "dac3b7199e15e1ee49df39fd0744ccffddfa13bf23cc0e6d0058481fb106b07e493b9d97b4158dcaeb8fffa2691cdb7c8f3a9a72683600724c9a28f847ab12f6",
+    "url": "https://archive.eclipse.org/eclipse/downloads/drops4/R-4.9-201809060745/swt-4.9-gtk-linux-x86.zip",
+    "zip_bytes": 3944854
+  },
+  "elf": {
+    "ld-linux.so.2": {
+      "needed": [],
+      "package": "libc6",
+      "path": "lib/i386-linux-gnu/ld-linux.so.2",
+      "sha256": "29cf32af142bbd5aeb4bf0ab0af814f65cecccde4b1fe3e0078ae8c69f58e817",
+      "versions": {}
+    },
+    "libX11.so.6": {
+      "needed": [
+        "libxcb.so.1",
+        "libc.so.6"
+      ],
+      "package": "libx11-6",
+      "path": "usr/lib/i386-linux-gnu/libX11.so.6.4.0",
+      "sha256": "e2ddb141270345b48ea7dac7bf517f549914e9bd39b89ed27ed7acd056f4a457",
+      "versions": {
+        "libc.so.6": [
+          "GLIBC_2.0",
+          "GLIBC_2.1",
+          "GLIBC_2.1.2",
+          "GLIBC_2.1.3",
+          "GLIBC_2.15",
+          "GLIBC_2.2",
+          "GLIBC_2.26",
+          "GLIBC_2.28",
+          "GLIBC_2.3",
+          "GLIBC_2.3.2",
+          "GLIBC_2.3.4",
+          "GLIBC_2.33",
+          "GLIBC_2.34",
+          "GLIBC_2.4",
+          "GLIBC_2.7"
+        ]
+      }
+    },
+    "libXau.so.6": {
+      "needed": [
+        "libc.so.6"
+      ],
+      "package": "libxau6",
+      "path": "usr/lib/i386-linux-gnu/libXau.so.6.0.0",
+      "sha256": "13f39b01dd7601dd00443920ac4509936838dd6dd24ef7a7582a166aef4a176b",
+      "versions": {
+        "libc.so.6": [
+          "GLIBC_2.0",
+          "GLIBC_2.1",
+          "GLIBC_2.1.3",
+          "GLIBC_2.3.4",
+          "GLIBC_2.4"
+        ]
+      }
+    },
+    "libXcomposite.so.1": {
+      "needed": [
+        "libX11.so.6",
+        "libc.so.6"
+      ],
+      "package": "libxcomposite1",
+      "path": "usr/lib/i386-linux-gnu/libXcomposite.so.1.0.0",
+      "sha256": "3eb1eb4b58c96929678882a51a01b68127ccc052153f0ef060b2dfd525efc7a0",
+      "versions": {
+        "libc.so.6": [
+          "GLIBC_2.0",
+          "GLIBC_2.1.3",
+          "GLIBC_2.4"
+        ]
+      }
+    },
+    "libXcursor.so.1": {
+      "needed": [
+        "libXrender.so.1",
+        "libXfixes.so.3",
+        "libX11.so.6",
+        "libc.so.6"
+      ],
+      "package": "libxcursor1",
+      "path": "usr/lib/i386-linux-gnu/libXcursor.so.1.0.2",
+      "sha256": "c789456a346cd74c23e5ad96f14d48259ece02052e1d0ff81dded545314333a7",
+      "versions": {
+        "libc.so.6": [
+          "GLIBC_2.0",
+          "GLIBC_2.1",
+          "GLIBC_2.1.3",
+          "GLIBC_2.3",
+          "GLIBC_2.3.4",
+          "GLIBC_2.4"
+        ]
+      }
+    },
+    "libXdamage.so.1": {
+      "needed": [
+        "libX11.so.6",
+        "libc.so.6"
+      ],
+      "package": "libxdamage1",
+      "path": "usr/lib/i386-linux-gnu/libXdamage.so.1.1.0",
+      "sha256": "5cc003129b01a24411a55482c269f296edb83de0908512b37afd6d0f051f0475",
+      "versions": {
+        "libc.so.6": [
+          "GLIBC_2.0",
+          "GLIBC_2.1.3",
+          "GLIBC_2.4"
+        ]
+      }
+    },
+    "libXdmcp.so.6": {
+      "needed": [
+        "libbsd.so.0",
+        "libc.so.6"
+      ],
+      "package": "libxdmcp6",
+      "path": "usr/lib/i386-linux-gnu/libXdmcp.so.6.0.0",
+      "sha256": "37ed4f9f62563425a69e3d8aab558b165e7f3c594d207e4c11bbf0f41ecb0436",
+      "versions": {
+        "libbsd.so.0": [
+          "LIBBSD_0.2"
+        ],
+        "libc.so.6": [
+          "GLIBC_2.0",
+          "GLIBC_2.1.3",
+          "GLIBC_2.4"
+        ]
+      }
+    },
+    "libXext.so.6": {
+      "needed": [
+        "libX11.so.6",
+        "libc.so.6"
+      ],
+      "package": "libxext6",
+      "path": "usr/lib/i386-linux-gnu/libXext.so.6.4.0",
+      "sha256": "a812692ad92c9c5d2bec6544b17b8aceb61a3cda05864b7f9c52775c0a59c650",
+      "versions": {
+        "libc.so.6": [
+          "GLIBC_2.0",
+          "GLIBC_2.1.3",
+          "GLIBC_2.3.4",
+          "GLIBC_2.4"
+        ]
+      }
+    },
+    "libXfixes.so.3": {
+      "needed": [
+        "libX11.so.6",
+        "libc.so.6"
+      ],
+      "package": "libxfixes3",
+      "path": "usr/lib/i386-linux-gnu/libXfixes.so.3.1.0",
+      "sha256": "0e654a19ef153cdcccb6c35e3be2fafc4a3b78fa2e6d1d15a7d7ed114512d456",
+      "versions": {
+        "libc.so.6": [
+          "GLIBC_2.0",
+          "GLIBC_2.1.3",
+          "GLIBC_2.4"
+        ]
+      }
+    },
+    "libXi.so.6": {
+      "needed": [
+        "libX11.so.6",
+        "libXext.so.6",
+        "libc.so.6"
+      ],
+      "package": "libxi6",
+      "path": "usr/lib/i386-linux-gnu/libXi.so.6.1.0",
+      "sha256": "5af2c053ae60f9c2c52b61bcc4abca69d2c5b912c1e622e862b7a08d89a6674a",
+      "versions": {
+        "libc.so.6": [
+          "GLIBC_2.0",
+          "GLIBC_2.1.3",
+          "GLIBC_2.3.4",
+          "GLIBC_2.4"
+        ]
+      }
+    },
+    "libXinerama.so.1": {
+      "needed": [
+        "libX11.so.6",
+        "libXext.so.6",
+        "libc.so.6"
+      ],
+      "package": "libxinerama1",
+      "path": "usr/lib/i386-linux-gnu/libXinerama.so.1.0.0",
+      "sha256": "aa610c0d9a9255ae1b260ba9baf6696bc27624b958b8aa5893d33ba54ca82b55",
+      "versions": {
+        "libc.so.6": [
+          "GLIBC_2.0",
+          "GLIBC_2.1.3",
+          "GLIBC_2.4"
+        ]
+      }
+    },
+    "libXrandr.so.2": {
+      "needed": [
+        "libXext.so.6",
+        "libXrender.so.1",
+        "libX11.so.6",
+        "libc.so.6"
+      ],
+      "package": "libxrandr2",
+      "path": "usr/lib/i386-linux-gnu/libXrandr.so.2.2.0",
+      "sha256": "de905669b46f3bf23f00c233cc68bea717f4e9246115896ac90a912cd19b663c",
+      "versions": {
+        "libc.so.6": [
+          "GLIBC_2.0",
+          "GLIBC_2.1.3",
+          "GLIBC_2.4"
+        ]
+      }
+    },
+    "libXrender.so.1": {
+      "needed": [
+        "libX11.so.6",
+        "libc.so.6"
+      ],
+      "package": "libxrender1",
+      "path": "usr/lib/i386-linux-gnu/libXrender.so.1.3.0",
+      "sha256": "55458d0e5b9ce606e5942e143b048bf9bbfeb0e1a3741f6255142e1cdacb85ce",
+      "versions": {
+        "libc.so.6": [
+          "GLIBC_2.0",
+          "GLIBC_2.1.3",
+          "GLIBC_2.4"
+        ]
+      }
+    },
+    "libatk-1.0.so.0": {
+      "needed": [
+        "libglib-2.0.so.0",
+        "libgobject-2.0.so.0",
+        "libc.so.6"
+      ],
+      "package": "libatk1.0-0",
+      "path": "usr/lib/i386-linux-gnu/libatk-1.0.so.0.24609.1",
+      "sha256": "e0e14cf4bf61e8a1a010e609f0c56e1f4cbd111f6abe6528edf0b2532a44a8e0",
+      "versions": {
+        "libc.so.6": [
+          "GLIBC_2.0",
+          "GLIBC_2.1.3",
+          "GLIBC_2.4"
+        ]
+      }
+    },
+    "libatk-bridge-2.0.so.0": {
+      "needed": [
+        "libatspi.so.0",
+        "libatk-1.0.so.0",
+        "libdbus-1.so.3",
+        "libgobject-2.0.so.0",
+        "libglib-2.0.so.0",
+        "libc.so.6"
+      ],
+      "package": "libatk-bridge2.0-0",
+      "path": "usr/lib/i386-linux-gnu/libatk-bridge-2.0.so.0.0.0",
+      "sha256": "2deb1311c6eff7e90be246d56fc3f165189becfa24e9f512f2536f63d84d0294",
+      "versions": {
+        "libc.so.6": [
+          "GLIBC_2.0",
+          "GLIBC_2.1",
+          "GLIBC_2.1.3",
+          "GLIBC_2.3",
+          "GLIBC_2.3.4",
+          "GLIBC_2.4",
+          "GLIBC_2.7"
+        ],
+        "libdbus-1.so.3": [
+          "LIBDBUS_1_3"
+        ]
+      }
+    },
+    "libatspi.so.0": {
+      "needed": [
+        "libdbus-1.so.3",
+        "libgobject-2.0.so.0",
+        "libglib-2.0.so.0",
+        "libX11.so.6",
+        "libXi.so.6",
+        "libc.so.6"
+      ],
+      "package": "libatspi2.0-0",
+      "path": "usr/lib/i386-linux-gnu/libatspi.so.0.0.1",
+      "sha256": "e7d97f5d9bd1aac730fdba9037d1b512562608cf2f8c594d06b31a79515503b9",
+      "versions": {
+        "libc.so.6": [
+          "GLIBC_2.0",
+          "GLIBC_2.1.3",
+          "GLIBC_2.3",
+          "GLIBC_2.3.4",
+          "GLIBC_2.4",
+          "GLIBC_2.7"
+        ],
+        "libdbus-1.so.3": [
+          "LIBDBUS_1_3"
+        ]
+      }
+    },
+    "libblkid.so.1": {
+      "needed": [
+        "libc.so.6",
+        "ld-linux.so.2"
+      ],
+      "package": "libblkid1",
+      "path": "usr/lib/i386-linux-gnu/libblkid.so.1.1.0",
+      "sha256": "2fd086d771c12497a695805871fa7945c9e60c66ce961758b84741307cf7519c",
+      "versions": {
+        "ld-linux.so.2": [
+          "GLIBC_2.3"
+        ],
+        "libc.so.6": [
+          "GLIBC_2.0",
+          "GLIBC_2.1",
+          "GLIBC_2.1.2",
+          "GLIBC_2.1.3",
+          "GLIBC_2.17",
+          "GLIBC_2.2",
+          "GLIBC_2.25",
+          "GLIBC_2.28",
+          "GLIBC_2.3",
+          "GLIBC_2.3.3",
+          "GLIBC_2.3.4",
+          "GLIBC_2.33",
+          "GLIBC_2.4",
+          "GLIBC_2.7",
+          "GLIBC_2.8"
+        ]
+      }
+    },
+    "libbrotlicommon.so.1": {
+      "needed": [
+        "libc.so.6"
+      ],
+      "package": "libbrotli1",
+      "path": "usr/lib/i386-linux-gnu/libbrotlicommon.so.1.0.9",
+      "sha256": "66a296a5f49212e1afb285a68e929854b2e5eae010e9520ec296c40f5ba09a08",
+      "versions": {
+        "libc.so.6": [
+          "GLIBC_2.0",
+          "GLIBC_2.1.3"
+        ]
+      }
+    },
+    "libbrotlidec.so.1": {
+      "needed": [
+        "libbrotlicommon.so.1",
+        "libc.so.6"
+      ],
+      "package": "libbrotli1",
+      "path": "usr/lib/i386-linux-gnu/libbrotlidec.so.1.0.9",
+      "sha256": "c1938ef6d99fa53d17b4858538d951d0d20e5286abf910f6c9f35035f754dc18",
+      "versions": {
+        "libc.so.6": [
+          "GLIBC_2.0",
+          "GLIBC_2.1.3",
+          "GLIBC_2.4"
+        ]
+      }
+    },
+    "libbsd.so.0": {
+      "needed": [
+        "libmd.so.0",
+        "libc.so.6"
+      ],
+      "package": "libbsd0",
+      "path": "usr/lib/i386-linux-gnu/libbsd.so.0.11.7",
+      "sha256": "faf7ee03365a6a54001633ccbef8dd13e5a719a451cb3c32b96a38522fe9700e",
+      "versions": {
+        "libc.so.6": [
+          "GLIBC_2.0",
+          "GLIBC_2.1",
+          "GLIBC_2.1.2",
+          "GLIBC_2.1.3",
+          "GLIBC_2.16",
+          "GLIBC_2.17",
+          "GLIBC_2.2",
+          "GLIBC_2.2.4",
+          "GLIBC_2.25",
+          "GLIBC_2.3",
+          "GLIBC_2.3.2",
+          "GLIBC_2.3.4",
+          "GLIBC_2.33",
+          "GLIBC_2.4",
+          "GLIBC_2.8"
+        ],
+        "libmd.so.0": [
+          "LIBMD_0.0"
+        ]
+      }
+    },
+    "libc.so.6": {
+      "needed": [
+        "ld-linux.so.2"
+      ],
+      "package": "libc6",
+      "path": "lib/i386-linux-gnu/libc.so.6",
+      "sha256": "f44370c77908f3314e5b8ab35874fa3f8b93f8e2d194baef00510786810fb79e",
+      "versions": {
+        "ld-linux.so.2": [
+          "GLIBC_2.1",
+          "GLIBC_2.3",
+          "GLIBC_2.35",
+          "GLIBC_PRIVATE"
+        ]
+      }
+    },
+    "libcairo-gobject.so.2": {
+      "needed": [
+        "libcairo.so.2",
+        "libgobject-2.0.so.0",
+        "libglib-2.0.so.0"
+      ],
+      "package": "libcairo-gobject2",
+      "path": "usr/lib/i386-linux-gnu/libcairo-gobject.so.2.11600.0",
+      "sha256": "b4674a2e566b5bff31bba6506b7b3b411d7cdc406162328f2c6d05f11fa7e742",
+      "versions": {}
+    },
+    "libcairo.so.2": {
+      "needed": [
+        "libpixman-1.so.0",
+        "libfontconfig.so.1",
+        "libfreetype.so.6",
+        "libpng16.so.16",
+        "libxcb-shm.so.0",
+        "libxcb.so.1",
+        "libxcb-render.so.0",
+        "libXrender.so.1",
+        "libX11.so.6",
+        "libXext.so.6",
+        "libz.so.1",
+        "libm.so.6",
+        "libc.so.6"
+      ],
+      "package": "libcairo2",
+      "path": "usr/lib/i386-linux-gnu/libcairo.so.2.11600.0",
+      "sha256": "888add26e2d5fd15126c9ed56e01108c3e89b0c4bd17b74a48871b387550da03",
+      "versions": {
+        "libc.so.6": [
+          "GLIBC_2.0",
+          "GLIBC_2.1",
+          "GLIBC_2.1.3",
+          "GLIBC_2.11",
+          "GLIBC_2.17",
+          "GLIBC_2.2",
+          "GLIBC_2.3",
+          "GLIBC_2.3.4",
+          "GLIBC_2.34",
+          "GLIBC_2.4",
+          "GLIBC_2.7"
+        ],
+        "libm.so.6": [
+          "GLIBC_2.0",
+          "GLIBC_2.1",
+          "GLIBC_2.29",
+          "GLIBC_2.35"
+        ],
+        "libpng16.so.16": [
+          "PNG16_0"
+        ]
+      }
+    },
+    "libcap.so.2": {
+      "needed": [
+        "libc.so.6"
+      ],
+      "package": "libcap2",
+      "path": "lib/i386-linux-gnu/libcap.so.2.66",
+      "sha256": "72968a5df81651efc928a955ded23d8aa325b71078dae0ef3a08182305c16d5e",
+      "versions": {
+        "libc.so.6": [
+          "GLIBC_2.0",
+          "GLIBC_2.1",
+          "GLIBC_2.1.3",
+          "GLIBC_2.3",
+          "GLIBC_2.3.4",
+          "GLIBC_2.33",
+          "GLIBC_2.4",
+          "GLIBC_2.8",
+          "GLIBC_2.9"
+        ]
+      }
+    },
+    "libdatrie.so.1": {
+      "needed": [
+        "libc.so.6"
+      ],
+      "package": "libdatrie1",
+      "path": "usr/lib/i386-linux-gnu/libdatrie.so.1.4.0",
+      "sha256": "f046155b8078035c42996d8aab0f89c11b1abebfc7671f1f3a7451d6318282bd",
+      "versions": {
+        "libc.so.6": [
+          "GLIBC_2.0",
+          "GLIBC_2.1",
+          "GLIBC_2.1.3",
+          "GLIBC_2.4"
+        ]
+      }
+    },
+    "libdbus-1.so.3": {
+      "needed": [
+        "libsystemd.so.0",
+        "libc.so.6"
+      ],
+      "package": "libdbus-1-3",
+      "path": "lib/i386-linux-gnu/libdbus-1.so.3.32.4",
+      "sha256": "df88c533cbf8038bfb99d269820d16019699f41b5d73b3c0ac96fc8f1cf88a8b",
+      "versions": {
+        "libc.so.6": [
+          "GLIBC_2.0",
+          "GLIBC_2.1",
+          "GLIBC_2.1.2",
+          "GLIBC_2.1.3",
+          "GLIBC_2.10",
+          "GLIBC_2.17",
+          "GLIBC_2.2",
+          "GLIBC_2.2.4",
+          "GLIBC_2.25",
+          "GLIBC_2.28",
+          "GLIBC_2.3.2",
+          "GLIBC_2.3.4",
+          "GLIBC_2.33",
+          "GLIBC_2.34",
+          "GLIBC_2.4"
+        ],
+        "libsystemd.so.0": [
+          "LIBSYSTEMD_209"
+        ]
+      }
+    },
+    "libdl.so.2": {
+      "needed": [
+        "libc.so.6"
+      ],
+      "package": "libc6",
+      "path": "lib/i386-linux-gnu/libdl.so.2",
+      "sha256": "3a86c2cca559881fc964f4bac0808c168e89760e17e298737dd2c0a626324937",
+      "versions": {
+        "libc.so.6": [
+          "GLIBC_2.1.3",
+          "GLIBC_ABI_DT_RELR"
+        ]
+      }
+    },
+    "libepoxy.so.0": {
+      "needed": [
+        "libdl.so.2",
+        "libc.so.6"
+      ],
+      "package": "libepoxy0",
+      "path": "usr/lib/i386-linux-gnu/libepoxy.so.0.0.0",
+      "sha256": "fd6ac2687dee7fbb5f609a9f378134bfbccf35a11ebba24e88d1b1e798a28644",
+      "versions": {
+        "libc.so.6": [
+          "GLIBC_2.0",
+          "GLIBC_2.1.3",
+          "GLIBC_2.3",
+          "GLIBC_2.3.4",
+          "GLIBC_2.4",
+          "GLIBC_2.7"
+        ],
+        "libdl.so.2": [
+          "GLIBC_2.0",
+          "GLIBC_2.1"
+        ]
+      }
+    },
+    "libexpat.so.1": {
+      "needed": [
+        "libc.so.6"
+      ],
+      "package": "libexpat1",
+      "path": "lib/i386-linux-gnu/libexpat.so.1.8.10",
+      "sha256": "8b7114d70d03b712b44a0d77aa39bd653de57dc0e3e51cd39b545552e88768dd",
+      "versions": {
+        "libc.so.6": [
+          "GLIBC_2.0",
+          "GLIBC_2.1.3",
+          "GLIBC_2.3.4",
+          "GLIBC_2.36",
+          "GLIBC_2.4"
+        ]
+      }
+    },
+    "libffi.so.8": {
+      "needed": [
+        "libc.so.6"
+      ],
+      "package": "libffi8",
+      "path": "usr/lib/i386-linux-gnu/libffi.so.8.1.2",
+      "sha256": "88d4079e95e46f8fffc9717c4295b364a9a5cd33fe5f5c3468d7bfac9cf93b94",
+      "versions": {
+        "libc.so.6": [
+          "GLIBC_2.0",
+          "GLIBC_2.1",
+          "GLIBC_2.1.3",
+          "GLIBC_2.27",
+          "GLIBC_2.4",
+          "GLIBC_2.7"
+        ]
+      }
+    },
+    "libfontconfig.so.1": {
+      "needed": [
+        "libfreetype.so.6",
+        "libexpat.so.1",
+        "libc.so.6"
+      ],
+      "package": "libfontconfig1",
+      "path": "usr/lib/i386-linux-gnu/libfontconfig.so.1.12.0",
+      "sha256": "8c7032a9b946d2d8a510d4ecb425bd6e3164587ca3ebf4aa78259c7df024dfb4",
+      "versions": {
+        "libc.so.6": [
+          "GLIBC_2.0",
+          "GLIBC_2.1",
+          "GLIBC_2.1.3",
+          "GLIBC_2.2",
+          "GLIBC_2.28",
+          "GLIBC_2.3",
+          "GLIBC_2.3.3",
+          "GLIBC_2.3.4",
+          "GLIBC_2.33",
+          "GLIBC_2.4",
+          "GLIBC_2.7"
+        ]
+      }
+    },
+    "libfreetype.so.6": {
+      "needed": [
+        "libz.so.1",
+        "libpng16.so.16",
+        "libbrotlidec.so.1",
+        "libc.so.6"
+      ],
+      "package": "libfreetype6",
+      "path": "usr/lib/i386-linux-gnu/libfreetype.so.6.18.3",
+      "sha256": "d3428fbc6f5966305bb2f994a5ce95293092396d18e2cdfd145839fab0c7fc40",
+      "versions": {
+        "libc.so.6": [
+          "GLIBC_2.0",
+          "GLIBC_2.1.3",
+          "GLIBC_2.11",
+          "GLIBC_2.28",
+          "GLIBC_2.3.4",
+          "GLIBC_2.33",
+          "GLIBC_2.4"
+        ],
+        "libpng16.so.16": [
+          "PNG16_0"
+        ]
+      }
+    },
+    "libfribidi.so.0": {
+      "needed": [
+        "libc.so.6"
+      ],
+      "package": "libfribidi0",
+      "path": "usr/lib/i386-linux-gnu/libfribidi.so.0.4.0",
+      "sha256": "4a1fddc2c5d5aad919f9a2e49210a3887c7c45565e4e36e4f06ddb529be0a8d7",
+      "versions": {
+        "libc.so.6": [
+          "GLIBC_2.0",
+          "GLIBC_2.1.3",
+          "GLIBC_2.3.4"
+        ]
+      }
+    },
+    "libgcrypt.so.20": {
+      "needed": [
+        "libgpg-error.so.0",
+        "libc.so.6"
+      ],
+      "package": "libgcrypt20",
+      "path": "usr/lib/i386-linux-gnu/libgcrypt.so.20.4.1",
+      "sha256": "730c2ea02034049b349a2fe658b26648663b5aad00210d204250d2ba11368f32",
+      "versions": {
+        "libc.so.6": [
+          "GLIBC_2.0",
+          "GLIBC_2.1",
+          "GLIBC_2.1.3",
+          "GLIBC_2.25",
+          "GLIBC_2.28",
+          "GLIBC_2.3",
+          "GLIBC_2.3.4",
+          "GLIBC_2.33",
+          "GLIBC_2.4"
+        ],
+        "libgpg-error.so.0": [
+          "GPG_ERROR_1.0"
+        ]
+      }
+    },
+    "libgdk-3.so.0": {
+      "needed": [
+        "libm.so.6",
+        "libgdk_pixbuf-2.0.so.0",
+        "libgobject-2.0.so.0",
+        "libglib-2.0.so.0",
+        "libcairo.so.2",
+        "libpango-1.0.so.0",
+        "libfribidi.so.0",
+        "libcairo-gobject.so.2",
+        "libepoxy.so.0",
+        "libfontconfig.so.1",
+        "libgio-2.0.so.0",
+        "libpangocairo-1.0.so.0",
+        "libxkbcommon.so.0",
+        "libwayland-client.so.0",
+        "libwayland-cursor.so.0",
+        "libwayland-egl.so.1",
+        "libX11.so.6",
+        "libXi.so.6",
+        "libXext.so.6",
+        "libXcursor.so.1",
+        "libXdamage.so.1",
+        "libXfixes.so.3",
+        "libXcomposite.so.1",
+        "libXrandr.so.2",
+        "libXinerama.so.1",
+        "libc.so.6"
+      ],
+      "package": "libgtk-3-0",
+      "path": "usr/lib/i386-linux-gnu/libgdk-3.so.0.2406.32",
+      "sha256": "d6a2c02ba35892f40673f4f5e9fce57c444ac47091e9cddf302b3635e925fd81",
+      "versions": {
+        "libc.so.6": [
+          "GLIBC_2.0",
+          "GLIBC_2.1",
+          "GLIBC_2.1.3",
+          "GLIBC_2.3.3",
+          "GLIBC_2.3.4",
+          "GLIBC_2.34",
+          "GLIBC_2.4"
+        ],
+        "libm.so.6": [
+          "GLIBC_2.0",
+          "GLIBC_2.1"
+        ],
+        "libxkbcommon.so.0": [
+          "V_0.5.0"
+        ]
+      }
+    },
+    "libgdk_pixbuf-2.0.so.0": {
+      "needed": [
+        "libm.so.6",
+        "libglib-2.0.so.0",
+        "libgobject-2.0.so.0",
+        "libgmodule-2.0.so.0",
+        "libgio-2.0.so.0",
+        "libpng16.so.16",
+        "libjpeg.so.62",
+        "libc.so.6"
+      ],
+      "package": "libgdk-pixbuf-2.0-0",
+      "path": "usr/lib/i386-linux-gnu/libgdk_pixbuf-2.0.so.0.4200.10",
+      "sha256": "6e7c9570c7188fdf73f87e5070192452722629edb69da8f7ae5a15410c418118",
+      "versions": {
+        "libc.so.6": [
+          "GLIBC_2.0",
+          "GLIBC_2.1",
+          "GLIBC_2.1.3",
+          "GLIBC_2.11",
+          "GLIBC_2.2",
+          "GLIBC_2.4"
+        ],
+        "libjpeg.so.62": [
+          "LIBJPEG_6.2"
+        ],
+        "libm.so.6": [
+          "GLIBC_2.0",
+          "GLIBC_2.1"
+        ],
+        "libpng16.so.16": [
+          "PNG16_0"
+        ]
+      }
+    },
+    "libgio-2.0.so.0": {
+      "needed": [
+        "libglib-2.0.so.0",
+        "libgobject-2.0.so.0",
+        "libgmodule-2.0.so.0",
+        "libz.so.1",
+        "libmount.so.1",
+        "libselinux.so.1",
+        "libc.so.6"
+      ],
+      "package": "libglib2.0-0",
+      "path": "usr/lib/i386-linux-gnu/libgio-2.0.so.0.7400.6",
+      "sha256": "e045188100ca605b0e54c8da806b2cf72bf252b04394caed89758cb9d84b8b60",
+      "versions": {
+        "libc.so.6": [
+          "GLIBC_2.0",
+          "GLIBC_2.1",
+          "GLIBC_2.1.2",
+          "GLIBC_2.1.3",
+          "GLIBC_2.12",
+          "GLIBC_2.14",
+          "GLIBC_2.2",
+          "GLIBC_2.2.3",
+          "GLIBC_2.28",
+          "GLIBC_2.3",
+          "GLIBC_2.3.2",
+          "GLIBC_2.3.4",
+          "GLIBC_2.33",
+          "GLIBC_2.34",
+          "GLIBC_2.4",
+          "GLIBC_2.5",
+          "GLIBC_2.6",
+          "GLIBC_2.7",
+          "GLIBC_2.9"
+        ],
+        "libmount.so.1": [
+          "MOUNT_2.19",
+          "MOUNT_2.20"
+        ],
+        "libselinux.so.1": [
+          "LIBSELINUX_1.0"
+        ],
+        "libz.so.1": [
+          "ZLIB_1.2.2"
+        ]
+      }
+    },
+    "libglib-2.0.so.0": {
+      "needed": [
+        "libpcre2-8.so.0",
+        "libm.so.6",
+        "libc.so.6"
+      ],
+      "package": "libglib2.0-0",
+      "path": "usr/lib/i386-linux-gnu/libglib-2.0.so.0.7400.6",
+      "sha256": "3fc27d7c3663c954678eb1f28ca874ecdd9e15c02c8f70cf3ed55cef4c37cfcb",
+      "versions": {
+        "libc.so.6": [
+          "GLIBC_2.0",
+          "GLIBC_2.1",
+          "GLIBC_2.1.2",
+          "GLIBC_2.1.3",
+          "GLIBC_2.11",
+          "GLIBC_2.15",
+          "GLIBC_2.16",
+          "GLIBC_2.17",
+          "GLIBC_2.2",
+          "GLIBC_2.28",
+          "GLIBC_2.3",
+          "GLIBC_2.3.4",
+          "GLIBC_2.32",
+          "GLIBC_2.33",
+          "GLIBC_2.34",
+          "GLIBC_2.4",
+          "GLIBC_2.7",
+          "GLIBC_2.8",
+          "GLIBC_2.9"
+        ]
+      }
+    },
+    "libgmodule-2.0.so.0": {
+      "needed": [
+        "libglib-2.0.so.0",
+        "libc.so.6"
+      ],
+      "package": "libglib2.0-0",
+      "path": "usr/lib/i386-linux-gnu/libgmodule-2.0.so.0.7400.6",
+      "sha256": "b9c3c908ac889b0debb20dcddabf752e89fca350b4e53efc4b63c0c57f56ad64",
+      "versions": {
+        "libc.so.6": [
+          "GLIBC_2.0",
+          "GLIBC_2.1",
+          "GLIBC_2.1.3",
+          "GLIBC_2.34",
+          "GLIBC_2.4"
+        ]
+      }
+    },
+    "libgobject-2.0.so.0": {
+      "needed": [
+        "libglib-2.0.so.0",
+        "libffi.so.8",
+        "libc.so.6"
+      ],
+      "package": "libglib2.0-0",
+      "path": "usr/lib/i386-linux-gnu/libgobject-2.0.so.0.7400.6",
+      "sha256": "198bb0f0cce08ce215d40b106a7387ac202b839702b2b4923955bbfda96e6658",
+      "versions": {
+        "libc.so.6": [
+          "GLIBC_2.0",
+          "GLIBC_2.1.3",
+          "GLIBC_2.3.4",
+          "GLIBC_2.4"
+        ],
+        "libffi.so.8": [
+          "LIBFFI_BASE_8.0"
+        ]
+      }
+    },
+    "libgpg-error.so.0": {
+      "needed": [
+        "libc.so.6"
+      ],
+      "package": "libgpg-error0",
+      "path": "lib/i386-linux-gnu/libgpg-error.so.0.33.1",
+      "sha256": "4ca91a9507522a0a57d2cabc8235fd09e491092f647f664086ae0c39c4c2b1fa",
+      "versions": {
+        "libc.so.6": [
+          "GLIBC_2.0",
+          "GLIBC_2.1",
+          "GLIBC_2.1.3",
+          "GLIBC_2.2",
+          "GLIBC_2.28",
+          "GLIBC_2.3",
+          "GLIBC_2.3.4",
+          "GLIBC_2.32",
+          "GLIBC_2.34",
+          "GLIBC_2.4",
+          "GLIBC_2.7"
+        ]
+      }
+    },
+    "libgraphite2.so.3": {
+      "needed": [
+        "libc.so.6"
+      ],
+      "package": "libgraphite2-3",
+      "path": "usr/lib/i386-linux-gnu/libgraphite2.so.3.2.1",
+      "sha256": "a2b063f0728406324d3e69f4b17629a9a0fe296dce0243ea43bafc352ed6193b",
+      "versions": {
+        "libc.so.6": [
+          "GLIBC_2.0",
+          "GLIBC_2.1",
+          "GLIBC_2.1.3",
+          "GLIBC_2.4"
+        ]
+      }
+    },
+    "libgthread-2.0.so.0": {
+      "needed": [
+        "libglib-2.0.so.0",
+        "libc.so.6"
+      ],
+      "package": "libglib2.0-0",
+      "path": "usr/lib/i386-linux-gnu/libgthread-2.0.so.0.7400.6",
+      "sha256": "4f8fa92fed4a969e3bc816fe52c8cbd84fc58635f2a7f3421b3725ff3c5bf451",
+      "versions": {
+        "libc.so.6": [
+          "GLIBC_2.1.3"
+        ]
+      }
+    },
+    "libgtk-3.so.0": {
+      "needed": [
+        "libgdk-3.so.0",
+        "libgmodule-2.0.so.0",
+        "libglib-2.0.so.0",
+        "libgobject-2.0.so.0",
+        "libgio-2.0.so.0",
+        "libpangocairo-1.0.so.0",
+        "libpango-1.0.so.0",
+        "libharfbuzz.so.0",
+        "libcairo.so.2",
+        "libpangoft2-1.0.so.0",
+        "libfontconfig.so.1",
+        "libfribidi.so.0",
+        "libcairo-gobject.so.2",
+        "libgdk_pixbuf-2.0.so.0",
+        "libatk-1.0.so.0",
+        "libepoxy.so.0",
+        "libm.so.6",
+        "libXi.so.6",
+        "libX11.so.6",
+        "libatk-bridge-2.0.so.0",
+        "libXfixes.so.3",
+        "libc.so.6"
+      ],
+      "package": "libgtk-3-0",
+      "path": "usr/lib/i386-linux-gnu/libgtk-3.so.0.2406.32",
+      "sha256": "a11a25bb1bba813b428ca2c8551a70cc4fccc4689b67ceb072b6f6c6d872f180",
+      "versions": {
+        "libc.so.6": [
+          "GLIBC_2.0",
+          "GLIBC_2.1",
+          "GLIBC_2.1.3",
+          "GLIBC_2.2",
+          "GLIBC_2.3",
+          "GLIBC_2.3.4",
+          "GLIBC_2.33",
+          "GLIBC_2.4"
+        ],
+        "libm.so.6": [
+          "GLIBC_2.0",
+          "GLIBC_2.1",
+          "GLIBC_2.29"
+        ]
+      }
+    },
+    "libharfbuzz.so.0": {
+      "needed": [
+        "libm.so.6",
+        "libfreetype.so.6",
+        "libgraphite2.so.3",
+        "libglib-2.0.so.0",
+        "libc.so.6"
+      ],
+      "package": "libharfbuzz0b",
+      "path": "usr/lib/i386-linux-gnu/libharfbuzz.so.0.60000.0",
+      "sha256": "44560b53c4163f553144d9f87fe249ed4bc78ad33806b800a140bc9b03a500d4",
+      "versions": {
+        "libc.so.6": [
+          "GLIBC_2.0",
+          "GLIBC_2.1",
+          "GLIBC_2.1.3",
+          "GLIBC_2.3",
+          "GLIBC_2.3.4",
+          "GLIBC_2.33",
+          "GLIBC_2.4"
+        ],
+        "libm.so.6": [
+          "GLIBC_2.0"
+        ]
+      }
+    },
+    "libjpeg.so.62": {
+      "needed": [
+        "libc.so.6",
+        "ld-linux.so.2"
+      ],
+      "package": "libjpeg62-turbo",
+      "path": "usr/lib/i386-linux-gnu/libjpeg.so.62.3.0",
+      "sha256": "11418b24e73c84fe6cfdc3e9b4cae2064dd612393741be9f9b8a8cb2ed10eef3",
+      "versions": {
+        "ld-linux.so.2": [
+          "GLIBC_2.3"
+        ],
+        "libc.so.6": [
+          "GLIBC_2.0",
+          "GLIBC_2.1.3",
+          "GLIBC_2.3.4",
+          "GLIBC_2.4",
+          "GLIBC_2.7"
+        ]
+      }
+    },
+    "liblz4.so.1": {
+      "needed": [
+        "libc.so.6"
+      ],
+      "package": "liblz4-1",
+      "path": "usr/lib/i386-linux-gnu/liblz4.so.1.9.4",
+      "sha256": "2f4c9b131e9b817562546a7deb281fd0c81b7a541f1d7b22f0511155e24449cc",
+      "versions": {
+        "libc.so.6": [
+          "GLIBC_2.0",
+          "GLIBC_2.1.3",
+          "GLIBC_2.4"
+        ]
+      }
+    },
+    "liblzma.so.5": {
+      "needed": [
+        "libc.so.6"
+      ],
+      "package": "liblzma5",
+      "path": "lib/i386-linux-gnu/liblzma.so.5.4.1",
+      "sha256": "2d71f9e20f7732999e6877c69d190af5111bd39a3b88ae0373a269a9067e94d0",
+      "versions": {
+        "libc.so.6": [
+          "GLIBC_2.0",
+          "GLIBC_2.1.3",
+          "GLIBC_2.17",
+          "GLIBC_2.3.2",
+          "GLIBC_2.3.4",
+          "GLIBC_2.32",
+          "GLIBC_2.34",
+          "GLIBC_2.4",
+          "GLIBC_2.6"
+        ]
+      }
+    },
+    "libm.so.6": {
+      "needed": [
+        "libc.so.6",
+        "ld-linux.so.2"
+      ],
+      "package": "libc6",
+      "path": "lib/i386-linux-gnu/libm.so.6",
+      "sha256": "d2792ef9413118b53434e9d04d02ab29a684f3993f05b0788ccee298cf01571a",
+      "versions": {
+        "ld-linux.so.2": [
+          "GLIBC_PRIVATE"
+        ],
+        "libc.so.6": [
+          "GLIBC_2.0",
+          "GLIBC_2.1.3",
+          "GLIBC_2.4",
+          "GLIBC_ABI_DT_RELR",
+          "GLIBC_PRIVATE"
+        ]
+      }
+    },
+    "libmd.so.0": {
+      "needed": [
+        "libc.so.6"
+      ],
+      "package": "libmd0",
+      "path": "usr/lib/i386-linux-gnu/libmd.so.0.0.5",
+      "sha256": "3c51e520fcc0e557ad327fe607ad7642d6d9d88e795f88db803e77daf8a47dc3",
+      "versions": {
+        "libc.so.6": [
+          "GLIBC_2.0",
+          "GLIBC_2.1",
+          "GLIBC_2.1.3",
+          "GLIBC_2.33",
+          "GLIBC_2.4"
+        ]
+      }
+    },
+    "libmount.so.1": {
+      "needed": [
+        "libblkid.so.1",
+        "libselinux.so.1",
+        "libc.so.6",
+        "ld-linux.so.2"
+      ],
+      "package": "libmount1",
+      "path": "usr/lib/i386-linux-gnu/libmount.so.1.1.0",
+      "sha256": "ed778c4661adc378250dd5841f421744bb5008b9969623a96e2e5021978ab0b3",
+      "versions": {
+        "ld-linux.so.2": [
+          "GLIBC_2.3"
+        ],
+        "libblkid.so.1": [
+          "BLKID_1.0",
+          "BLKID_2.15",
+          "BLKID_2.17"
+        ],
+        "libc.so.6": [
+          "GLIBC_2.0",
+          "GLIBC_2.1",
+          "GLIBC_2.1.2",
+          "GLIBC_2.1.3",
+          "GLIBC_2.14",
+          "GLIBC_2.15",
+          "GLIBC_2.17",
+          "GLIBC_2.2",
+          "GLIBC_2.25",
+          "GLIBC_2.28",
+          "GLIBC_2.3",
+          "GLIBC_2.3.2",
+          "GLIBC_2.3.4",
+          "GLIBC_2.33",
+          "GLIBC_2.34",
+          "GLIBC_2.4",
+          "GLIBC_2.6",
+          "GLIBC_2.7",
+          "GLIBC_2.8",
+          "GLIBC_2.9"
+        ],
+        "libselinux.so.1": [
+          "LIBSELINUX_1.0"
+        ]
+      }
+    },
+    "libpango-1.0.so.0": {
+      "needed": [
+        "libm.so.6",
+        "libglib-2.0.so.0",
+        "libgobject-2.0.so.0",
+        "libgio-2.0.so.0",
+        "libfribidi.so.0",
+        "libthai.so.0",
+        "libharfbuzz.so.0",
+        "libc.so.6"
+      ],
+      "package": "libpango-1.0-0",
+      "path": "usr/lib/i386-linux-gnu/libpango-1.0.so.0.5000.12",
+      "sha256": "4196f8c9ad5f9ab6c417e3e1d9a669ae8ecfef244300390a0893711dcd565d3e",
+      "versions": {
+        "libc.so.6": [
+          "GLIBC_2.0",
+          "GLIBC_2.1.3",
+          "GLIBC_2.2",
+          "GLIBC_2.4"
+        ],
+        "libm.so.6": [
+          "GLIBC_2.0",
+          "GLIBC_2.1"
+        ],
+        "libthai.so.0": [
+          "LIBTHAI_0.1",
+          "LIBTHAI_0.1.25"
+        ]
+      }
+    },
+    "libpangocairo-1.0.so.0": {
+      "needed": [
+        "libpango-1.0.so.0",
+        "libpangoft2-1.0.so.0",
+        "libm.so.6",
+        "libglib-2.0.so.0",
+        "libgobject-2.0.so.0",
+        "libharfbuzz.so.0",
+        "libfontconfig.so.1",
+        "libcairo.so.2",
+        "libc.so.6"
+      ],
+      "package": "libpangocairo-1.0-0",
+      "path": "usr/lib/i386-linux-gnu/libpangocairo-1.0.so.0.5000.12",
+      "sha256": "ed86549adbb51e87544f235341ef9e45c4c862af257853973216c2b43f43e923",
+      "versions": {
+        "libc.so.6": [
+          "GLIBC_2.0",
+          "GLIBC_2.1.3",
+          "GLIBC_2.4"
+        ],
+        "libm.so.6": [
+          "GLIBC_2.0"
+        ]
+      }
+    },
+    "libpangoft2-1.0.so.0": {
+      "needed": [
+        "libpango-1.0.so.0",
+        "libm.so.6",
+        "libglib-2.0.so.0",
+        "libgobject-2.0.so.0",
+        "libgio-2.0.so.0",
+        "libharfbuzz.so.0",
+        "libfontconfig.so.1",
+        "libfreetype.so.6",
+        "libc.so.6"
+      ],
+      "package": "libpangoft2-1.0-0",
+      "path": "usr/lib/i386-linux-gnu/libpangoft2-1.0.so.0.5000.12",
+      "sha256": "97574ea6e0a13b9dd1c6071da948a45b6cb7c32d3ab0b0b558cf0ff2def36ff4",
+      "versions": {
+        "libc.so.6": [
+          "GLIBC_2.0",
+          "GLIBC_2.1.3",
+          "GLIBC_2.4"
+        ],
+        "libm.so.6": [
+          "GLIBC_2.0"
+        ]
+      }
+    },
+    "libpcre2-8.so.0": {
+      "needed": [
+        "libc.so.6"
+      ],
+      "package": "libpcre2-8-0",
+      "path": "usr/lib/i386-linux-gnu/libpcre2-8.so.0.11.2",
+      "sha256": "eb74bedcae20b95aabe9fe73a6c9e9d8c568e5299bd49cd3f3fd32c2a675df13",
+      "versions": {
+        "libc.so.6": [
+          "GLIBC_2.0",
+          "GLIBC_2.1",
+          "GLIBC_2.1.3",
+          "GLIBC_2.2",
+          "GLIBC_2.3",
+          "GLIBC_2.3.4",
+          "GLIBC_2.4"
+        ]
+      }
+    },
+    "libpixman-1.so.0": {
+      "needed": [
+        "libm.so.6",
+        "libc.so.6",
+        "ld-linux.so.2"
+      ],
+      "package": "libpixman-1-0",
+      "path": "usr/lib/i386-linux-gnu/libpixman-1.so.0.42.2",
+      "sha256": "f6efc447d6d00538d3f81d14ba601760b8a464a22b860def59ea1823fd790a00",
+      "versions": {
+        "ld-linux.so.2": [
+          "GLIBC_2.3"
+        ],
+        "libc.so.6": [
+          "GLIBC_2.0",
+          "GLIBC_2.1.3",
+          "GLIBC_2.3.4",
+          "GLIBC_2.4"
+        ],
+        "libm.so.6": [
+          "GLIBC_2.0",
+          "GLIBC_2.29"
+        ]
+      }
+    },
+    "libpng16.so.16": {
+      "needed": [
+        "libz.so.1",
+        "libm.so.6",
+        "libc.so.6"
+      ],
+      "package": "libpng16-16",
+      "path": "usr/lib/i386-linux-gnu/libpng16.so.16.39.0",
+      "sha256": "d9fe6b427dfdee03e8947a14f2fe9224cc485b2df315b6b062874b9b34ecc3a1",
+      "versions": {
+        "libc.so.6": [
+          "GLIBC_2.0",
+          "GLIBC_2.1",
+          "GLIBC_2.1.3",
+          "GLIBC_2.11",
+          "GLIBC_2.3.4",
+          "GLIBC_2.4"
+        ],
+        "libm.so.6": [
+          "GLIBC_2.0",
+          "GLIBC_2.29"
+        ],
+        "libz.so.1": [
+          "ZLIB_1.2.3.4",
+          "ZLIB_1.2.9"
+        ]
+      }
+    },
+    "libpthread.so.0": {
+      "needed": [
+        "libc.so.6"
+      ],
+      "package": "libc6",
+      "path": "lib/i386-linux-gnu/libpthread.so.0",
+      "sha256": "570640e002945e27068d4d7c5210e00d4c47796830bc7abbf0289294dd81d694",
+      "versions": {
+        "libc.so.6": [
+          "GLIBC_2.1.3",
+          "GLIBC_ABI_DT_RELR"
+        ]
+      }
+    },
+    "libselinux.so.1": {
+      "needed": [
+        "libpcre2-8.so.0",
+        "libc.so.6",
+        "ld-linux.so.2"
+      ],
+      "package": "libselinux1",
+      "path": "lib/i386-linux-gnu/libselinux.so.1",
+      "sha256": "1a51d68e2e6ae56b29e8acb72c60e15ad0289e17e03c659f02009f33d15c2b8a",
+      "versions": {
+        "ld-linux.so.2": [
+          "GLIBC_2.3"
+        ],
+        "libc.so.6": [
+          "GLIBC_2.0",
+          "GLIBC_2.1",
+          "GLIBC_2.1.2",
+          "GLIBC_2.1.3",
+          "GLIBC_2.2",
+          "GLIBC_2.2.3",
+          "GLIBC_2.2.4",
+          "GLIBC_2.28",
+          "GLIBC_2.3",
+          "GLIBC_2.3.2",
+          "GLIBC_2.3.4",
+          "GLIBC_2.30",
+          "GLIBC_2.33",
+          "GLIBC_2.34",
+          "GLIBC_2.4",
+          "GLIBC_2.7",
+          "GLIBC_2.8"
+        ]
+      }
+    },
+    "libswt-atk-gtk-4919.so": {
+      "needed": [
+        "libatk-1.0.so.0",
+        "libc.so.6"
+      ],
+      "package": "Eclipse SWT",
+      "path": "swt/libswt-atk-gtk-4919.so",
+      "sha256": "9108ca1bd72c7134eefbcf50b2911d820fe2f773530834e56b4c29fa9781a1bb",
+      "versions": {
+        "libc.so.6": [
+          "GLIBC_2.0",
+          "GLIBC_2.1.3"
+        ]
+      }
+    },
+    "libswt-cairo-gtk-4919.so": {
+      "needed": [
+        "libcairo.so.2",
+        "libc.so.6"
+      ],
+      "package": "Eclipse SWT",
+      "path": "swt/libswt-cairo-gtk-4919.so",
+      "sha256": "2f8754ffa54faf3a6a7f4a6bcaf1faefb845676b812be8249f53328bfcef3d0b",
+      "versions": {
+        "libc.so.6": [
+          "GLIBC_2.0",
+          "GLIBC_2.1.3"
+        ]
+      }
+    },
+    "libswt-gtk-4919.so": {
+      "needed": [
+        "libc.so.6"
+      ],
+      "package": "Eclipse SWT",
+      "path": "swt/libswt-gtk-4919.so",
+      "sha256": "30061ac79641d829b891ddcc67b51a3d43bd59d97ea1d6eca8e8b464849e511b",
+      "versions": {
+        "libc.so.6": [
+          "GLIBC_2.0",
+          "GLIBC_2.1.3"
+        ]
+      }
+    },
+    "libswt-pi3-gtk-4919.so": {
+      "needed": [
+        "libgtk-3.so.0",
+        "libgdk-3.so.0",
+        "libcairo.so.2",
+        "libgthread-2.0.so.0",
+        "libc.so.6"
+      ],
+      "package": "Eclipse SWT",
+      "path": "swt/libswt-pi3-gtk-4919.so",
+      "sha256": "0f8671f54d7a4ef3bfd2a74909523475c5d2a4d1951a21d82eff0cef8614856d",
+      "versions": {
+        "libc.so.6": [
+          "GLIBC_2.0",
+          "GLIBC_2.1.3",
+          "GLIBC_2.2",
+          "GLIBC_2.3"
+        ]
+      }
+    },
+    "libsystemd.so.0": {
+      "needed": [
+        "libcap.so.2",
+        "libgcrypt.so.20",
+        "liblzma.so.5",
+        "libzstd.so.1",
+        "liblz4.so.1",
+        "libc.so.6",
+        "ld-linux.so.2"
+      ],
+      "package": "libsystemd0",
+      "path": "usr/lib/i386-linux-gnu/libsystemd.so.0.35.0",
+      "sha256": "23fb42e3174bab3e3c1adf5327b3aaf78fe7c3c348f47db279216117a87aacf5",
+      "versions": {
+        "ld-linux.so.2": [
+          "GLIBC_2.3"
+        ],
+        "libc.so.6": [
+          "GLIBC_2.0",
+          "GLIBC_2.1",
+          "GLIBC_2.1.1",
+          "GLIBC_2.1.2",
+          "GLIBC_2.1.3",
+          "GLIBC_2.14",
+          "GLIBC_2.16",
+          "GLIBC_2.17",
+          "GLIBC_2.2",
+          "GLIBC_2.2.3",
+          "GLIBC_2.25",
+          "GLIBC_2.26",
+          "GLIBC_2.27",
+          "GLIBC_2.28",
+          "GLIBC_2.3",
+          "GLIBC_2.3.2",
+          "GLIBC_2.3.3",
+          "GLIBC_2.3.4",
+          "GLIBC_2.30",
+          "GLIBC_2.32",
+          "GLIBC_2.33",
+          "GLIBC_2.34",
+          "GLIBC_2.4",
+          "GLIBC_2.7",
+          "GLIBC_2.8",
+          "GLIBC_2.9"
+        ],
+        "libgcrypt.so.20": [
+          "GCRYPT_1.6"
+        ],
+        "liblzma.so.5": [
+          "XZ_5.0"
+        ]
+      }
+    },
+    "libthai.so.0": {
+      "needed": [
+        "libdatrie.so.1",
+        "libc.so.6"
+      ],
+      "package": "libthai0",
+      "path": "usr/lib/i386-linux-gnu/libthai.so.0.3.1",
+      "sha256": "7c674f7b26d2eaa67265079e90259a60ab9f9319758f8f5057fb91be02bbc962",
+      "versions": {
+        "libc.so.6": [
+          "GLIBC_2.0",
+          "GLIBC_2.1.3",
+          "GLIBC_2.3.4",
+          "GLIBC_2.4"
+        ],
+        "libdatrie.so.1": [
+          "DATRIE_0.2"
+        ]
+      }
+    },
+    "libwayland-client.so.0": {
+      "needed": [
+        "libffi.so.8",
+        "libpthread.so.0",
+        "libc.so.6"
+      ],
+      "package": "libwayland-client0",
+      "path": "usr/lib/i386-linux-gnu/libwayland-client.so.0.21.0",
+      "sha256": "9129c9c62dde3432801f9261938edb17e43fa5e9d8719ae159d76708890971ac",
+      "versions": {
+        "libc.so.6": [
+          "GLIBC_2.0",
+          "GLIBC_2.1",
+          "GLIBC_2.1.3",
+          "GLIBC_2.10",
+          "GLIBC_2.17",
+          "GLIBC_2.28",
+          "GLIBC_2.3.2",
+          "GLIBC_2.3.4",
+          "GLIBC_2.4",
+          "GLIBC_2.9"
+        ],
+        "libffi.so.8": [
+          "LIBFFI_BASE_8.0"
+        ],
+        "libpthread.so.0": [
+          "GLIBC_2.0",
+          "GLIBC_2.3.2"
+        ]
+      }
+    },
+    "libwayland-cursor.so.0": {
+      "needed": [
+        "libwayland-client.so.0",
+        "libc.so.6"
+      ],
+      "package": "libwayland-cursor0",
+      "path": "usr/lib/i386-linux-gnu/libwayland-cursor.so.0.21.0",
+      "sha256": "b5d5c5be9668605c5db18d80f3e29f2c8277b298328fd92d7bae392038da4b4e",
+      "versions": {
+        "libc.so.6": [
+          "GLIBC_2.0",
+          "GLIBC_2.1",
+          "GLIBC_2.1.3",
+          "GLIBC_2.2",
+          "GLIBC_2.27",
+          "GLIBC_2.28",
+          "GLIBC_2.3.3",
+          "GLIBC_2.3.4",
+          "GLIBC_2.4",
+          "GLIBC_2.7"
+        ]
+      }
+    },
+    "libwayland-egl.so.1": {
+      "needed": [
+        "libc.so.6"
+      ],
+      "package": "libwayland-egl1",
+      "path": "usr/lib/i386-linux-gnu/libwayland-egl.so.1.21.0",
+      "sha256": "ac1e7a4e7693a6a1c7c1b0b74716a163c5b595f9f55ff87cb4a28f8b92de2852",
+      "versions": {
+        "libc.so.6": [
+          "GLIBC_2.0",
+          "GLIBC_2.1.3"
+        ]
+      }
+    },
+    "libxcb-render.so.0": {
+      "needed": [
+        "libxcb.so.1",
+        "libc.so.6"
+      ],
+      "package": "libxcb-render0",
+      "path": "usr/lib/i386-linux-gnu/libxcb-render.so.0.0.0",
+      "sha256": "01e59ff21d917404f04cbc122fd7b205426dec3eafc77c90fb16c14bd21677d4",
+      "versions": {
+        "libc.so.6": [
+          "GLIBC_2.0",
+          "GLIBC_2.1.3",
+          "GLIBC_2.4"
+        ]
+      }
+    },
+    "libxcb-shm.so.0": {
+      "needed": [
+        "libxcb.so.1",
+        "libc.so.6"
+      ],
+      "package": "libxcb-shm0",
+      "path": "usr/lib/i386-linux-gnu/libxcb-shm.so.0.0.0",
+      "sha256": "69c3ca336fb924f9fbb92b3bc2a722e3e66ecab8488797ddbe6cdfb240a9e96b",
+      "versions": {
+        "libc.so.6": [
+          "GLIBC_2.1.3",
+          "GLIBC_2.4"
+        ]
+      }
+    },
+    "libxcb.so.1": {
+      "needed": [
+        "libXau.so.6",
+        "libXdmcp.so.6",
+        "libc.so.6"
+      ],
+      "package": "libxcb1",
+      "path": "usr/lib/i386-linux-gnu/libxcb.so.1.1.0",
+      "sha256": "0c97783eb2e7cd8efd147f6699158e09c1b9149e2f2fd3a371b4de091907fc7b",
+      "versions": {
+        "libc.so.6": [
+          "GLIBC_2.0",
+          "GLIBC_2.1.3",
+          "GLIBC_2.28",
+          "GLIBC_2.3.2",
+          "GLIBC_2.3.4",
+          "GLIBC_2.4"
+        ]
+      }
+    },
+    "libxkbcommon.so.0": {
+      "needed": [
+        "libc.so.6"
+      ],
+      "package": "libxkbcommon0",
+      "path": "usr/lib/i386-linux-gnu/libxkbcommon.so.0.0.0",
+      "sha256": "a70b3393a66a203ce1da660e28c82b0a2a533aa445c7f821aedc596d14e8f7bf",
+      "versions": {
+        "libc.so.6": [
+          "GLIBC_2.0",
+          "GLIBC_2.1",
+          "GLIBC_2.1.3",
+          "GLIBC_2.17",
+          "GLIBC_2.3.4",
+          "GLIBC_2.33",
+          "GLIBC_2.4",
+          "GLIBC_2.8"
+        ]
+      }
+    },
+    "libz.so.1": {
+      "needed": [
+        "libc.so.6"
+      ],
+      "package": "zlib1g",
+      "path": "lib/i386-linux-gnu/libz.so.1.2.13",
+      "sha256": "82452fc88676f4d8c4d1679bfd508370633eebc3b3dce72046b3c6021b927680",
+      "versions": {
+        "libc.so.6": [
+          "GLIBC_2.0",
+          "GLIBC_2.1",
+          "GLIBC_2.1.3",
+          "GLIBC_2.3.4",
+          "GLIBC_2.4"
+        ]
+      }
+    },
+    "libzstd.so.1": {
+      "needed": [
+        "libc.so.6"
+      ],
+      "package": "libzstd1",
+      "path": "usr/lib/i386-linux-gnu/libzstd.so.1.5.4",
+      "sha256": "1c4e5f7dcd056940fb22784ff40057e3f0e44cbe34155280535d75543fa364df",
+      "versions": {
+        "libc.so.6": [
+          "GLIBC_2.0",
+          "GLIBC_2.1.3",
+          "GLIBC_2.3.2",
+          "GLIBC_2.3.4",
+          "GLIBC_2.34",
+          "GLIBC_2.4"
+        ]
+      }
+    }
+  },
+  "glibc_merged_imports_resolved_in_libc": 16,
+  "index_pins": [
+    {
+      "id": "bookworm",
+      "index_sha256": "900739f3ad35b689d23f4a97ee2dc7943bebb3763c7c41f9a03072d639444e4d",
+      "release_date": "Sat, 11 Jul 2026 10:16:37 UTC",
+      "release_sha256": "77737fa4b34f2693e982cc9ee35736816c35a7778fc2d326cc1bbf5b301fe1aa",
+      "signer_primary_fingerprint": "B8B80B5B623EAB6AD8775C45B7C5D7D6350947F8"
+    },
+    {
+      "id": "security-current",
+      "index_sha256": "c6d15a615bfa6e05b4411c872880fadb3a0fa7fa802b2e6db6a840afeb61b6ec",
+      "release_date": "Sat, 12 Dec 2026 15:52:39 UTC",
+      "release_sha256": "7acce5f80911e8928cf3cd4d085993af59fbd58435b8ce5ab004ade2fb559bdb",
+      "signer_primary_fingerprint": "AC530D520F2F3269F5E98313A48449044AAD5C5D"
+    }
+  ],
+  "packages": [
+    {
+      "architecture": "i386",
+      "filename": "pool/main/a/at-spi2-core/libatk-bridge2.0-0_2.46.0-5_i386.deb",
+      "origin": "bookworm",
+      "package": "libatk-bridge2.0-0",
+      "role": "addon",
+      "sha256": "621a317a32e214ebba4619e88fc10060173561930a65a28adc7dde349e1bcbef",
+      "size": "69792",
+      "url": "https://deb.debian.org/debian/pool/main/a/at-spi2-core/libatk-bridge2.0-0_2.46.0-5_i386.deb",
+      "version": "2.46.0-5"
+    },
+    {
+      "architecture": "i386",
+      "filename": "pool/main/a/at-spi2-core/libatk1.0-0_2.46.0-5_i386.deb",
+      "origin": "bookworm",
+      "package": "libatk1.0-0",
+      "role": "cached-base",
+      "sha256": "a78c838dbcb9abf0d8bfb50140a4907ae370b0cb6b13b9fe0fc7883481c3beef",
+      "size": "49360",
+      "url": "https://deb.debian.org/debian/pool/main/a/at-spi2-core/libatk1.0-0_2.46.0-5_i386.deb",
+      "version": "2.46.0-5"
+    },
+    {
+      "architecture": "i386",
+      "filename": "pool/main/a/at-spi2-core/libatspi2.0-0_2.46.0-5_i386.deb",
+      "origin": "bookworm",
+      "package": "libatspi2.0-0",
+      "role": "addon",
+      "sha256": "c62f6640d74f78a9b2703b8a426389e52aceb582544dfe348fe0838b18e2d92d",
+      "size": "79140",
+      "url": "https://deb.debian.org/debian/pool/main/a/at-spi2-core/libatspi2.0-0_2.46.0-5_i386.deb",
+      "version": "2.46.0-5"
+    },
+    {
+      "architecture": "i386",
+      "filename": "pool/updates/main/u/util-linux/libblkid1_2.38.1-5+deb12u4_i386.deb",
+      "origin": "security-current",
+      "package": "libblkid1",
+      "role": "cached-base",
+      "sha256": "487c08ee4821df99783d84d3ca834d3c078cbace7979261fb6b7b1baec0021a2",
+      "size": "162172",
+      "url": "https://deb.debian.org/debian-security/pool/updates/main/u/util-linux/libblkid1_2.38.1-5+deb12u4_i386.deb",
+      "version": "2.38.1-5+deb12u4"
+    },
+    {
+      "architecture": "i386",
+      "filename": "pool/updates/main/b/brotli/libbrotli1_1.0.9-2+deb12u1_i386.deb",
+      "origin": "security-current",
+      "package": "libbrotli1",
+      "role": "cached-base",
+      "sha256": "c776b4551da12a8f0f11fe73c443ea6dcbe6818fbe3e25c951161d31c33a11ad",
+      "size": "274008",
+      "url": "https://deb.debian.org/debian-security/pool/updates/main/b/brotli/libbrotli1_1.0.9-2+deb12u1_i386.deb",
+      "version": "1.0.9-2+deb12u1"
+    },
+    {
+      "architecture": "i386",
+      "filename": "pool/main/libb/libbsd/libbsd0_0.11.7-2_i386.deb",
+      "origin": "bookworm",
+      "package": "libbsd0",
+      "role": "cached-base",
+      "sha256": "527d1696a70421227c3de01a82a3eceaeb9f78a927eac0d8a1b41924199bf48b",
+      "size": "120856",
+      "url": "https://deb.debian.org/debian/pool/main/libb/libbsd/libbsd0_0.11.7-2_i386.deb",
+      "version": "0.11.7-2"
+    },
+    {
+      "architecture": "i386",
+      "filename": "pool/updates/main/g/glibc/libc6_2.36-9+deb12u15_i386.deb",
+      "origin": "security-current",
+      "package": "libc6",
+      "role": "cached-base",
+      "sha256": "8387195ed5d0458950c8f2d5b0695368b1cdd963343a1b291a29e8c3ac6ba81c",
+      "size": "2627088",
+      "url": "https://deb.debian.org/debian-security/pool/updates/main/g/glibc/libc6_2.36-9+deb12u15_i386.deb",
+      "version": "2.36-9+deb12u15"
+    },
+    {
+      "architecture": "i386",
+      "filename": "pool/main/c/cairo/libcairo-gobject2_1.16.0-7_i386.deb",
+      "origin": "bookworm",
+      "package": "libcairo-gobject2",
+      "role": "addon",
+      "sha256": "bfc9c1614bbe318ecb4dde8185b25c5b3b887c9eb7d105145ac2bd41d85a1d5f",
+      "size": "111180",
+      "url": "https://deb.debian.org/debian/pool/main/c/cairo/libcairo-gobject2_1.16.0-7_i386.deb",
+      "version": "1.16.0-7"
+    },
+    {
+      "architecture": "i386",
+      "filename": "pool/main/c/cairo/libcairo2_1.16.0-7_i386.deb",
+      "origin": "bookworm",
+      "package": "libcairo2",
+      "role": "cached-base",
+      "sha256": "f20f81f188864a3e21b496a12008d56c91802414d36cefb74dd0e20895c97c8c",
+      "size": "626672",
+      "url": "https://deb.debian.org/debian/pool/main/c/cairo/libcairo2_1.16.0-7_i386.deb",
+      "version": "1.16.0-7"
+    },
+    {
+      "architecture": "i386",
+      "filename": "pool/main/libc/libcap2/libcap2_2.66-4+deb12u3+b1_i386.deb",
+      "origin": "bookworm",
+      "package": "libcap2",
+      "role": "cached-base",
+      "sha256": "ec2df8503ee282fa5ca129cb0272bb2b0c05b9969aa8568bca567ab62bca15ad",
+      "size": "29056",
+      "url": "https://deb.debian.org/debian/pool/main/libc/libcap2/libcap2_2.66-4+deb12u3+b1_i386.deb",
+      "version": "1:2.66-4+deb12u3+b1"
+    },
+    {
+      "architecture": "i386",
+      "filename": "pool/main/c/colord/libcolord2_1.4.6-2.2_i386.deb",
+      "origin": "bookworm",
+      "package": "libcolord2",
+      "role": "addon",
+      "sha256": "bae80d535ec6035316722c79b86f48610dc354e527b5b3c4186dc7e54495cf35",
+      "size": "143712",
+      "url": "https://deb.debian.org/debian/pool/main/c/colord/libcolord2_1.4.6-2.2_i386.deb",
+      "version": "1.4.6-2.2"
+    },
+    {
+      "architecture": "i386",
+      "filename": "pool/main/libd/libdatrie/libdatrie1_0.2.13-2+b1_i386.deb",
+      "origin": "bookworm",
+      "package": "libdatrie1",
+      "role": "cached-base",
+      "sha256": "f3333ceab99d9eaf3d9e8289637c19ab59d77c7cdecdf33c0f33889015acd7e3",
+      "size": "45036",
+      "url": "https://deb.debian.org/debian/pool/main/libd/libdatrie/libdatrie1_0.2.13-2+b1_i386.deb",
+      "version": "0.2.13-2+b1"
+    },
+    {
+      "architecture": "i386",
+      "filename": "pool/updates/main/d/dbus/libdbus-1-3_1.14.10-1~deb12u2_i386.deb",
+      "origin": "security-current",
+      "package": "libdbus-1-3",
+      "role": "cached-base",
+      "sha256": "2d303d1c0b53ac7fde96840d604586a9f1d0de07cb3beef90e5674d61ff3566a",
+      "size": "215380",
+      "url": "https://deb.debian.org/debian-security/pool/updates/main/d/dbus/libdbus-1-3_1.14.10-1~deb12u2_i386.deb",
+      "version": "1.14.10-1~deb12u2"
+    },
+    {
+      "architecture": "i386",
+      "filename": "pool/main/libe/libepoxy/libepoxy0_1.5.10-1_i386.deb",
+      "origin": "bookworm",
+      "package": "libepoxy0",
+      "role": "addon",
+      "sha256": "4b221c1801ecfc629da7b22a36dbd553aae9d1b689221477514f094d5d911aa0",
+      "size": "198424",
+      "url": "https://deb.debian.org/debian/pool/main/libe/libepoxy/libepoxy0_1.5.10-1_i386.deb",
+      "version": "1.5.10-1"
+    },
+    {
+      "architecture": "i386",
+      "filename": "pool/updates/main/e/expat/libexpat1_2.5.0-1+deb12u5_i386.deb",
+      "origin": "security-current",
+      "package": "libexpat1",
+      "role": "cached-base",
+      "sha256": "4d9bc59aadad4a94846a84043a9511ea8e56626f93efd4a9c1d07f707652d1d8",
+      "size": "108724",
+      "url": "https://deb.debian.org/debian-security/pool/updates/main/e/expat/libexpat1_2.5.0-1+deb12u5_i386.deb",
+      "version": "2.5.0-1+deb12u5"
+    },
+    {
+      "architecture": "i386",
+      "filename": "pool/main/libf/libffi/libffi8_3.4.4-1_i386.deb",
+      "origin": "bookworm",
+      "package": "libffi8",
+      "role": "cached-base",
+      "sha256": "21b4d7de1cea73aa8d594106e473c1c6b6f33fd11cb66af5db35f9317f5f9a60",
+      "size": "21084",
+      "url": "https://deb.debian.org/debian/pool/main/libf/libffi/libffi8_3.4.4-1_i386.deb",
+      "version": "3.4.4-1"
+    },
+    {
+      "architecture": "i386",
+      "filename": "pool/main/f/fontconfig/libfontconfig1_2.14.1-4_i386.deb",
+      "origin": "bookworm",
+      "package": "libfontconfig1",
+      "role": "cached-base",
+      "sha256": "f581ad1f64c1efadd4df10bb09d7e1a036c7df0db3fde325c941a149a829216f",
+      "size": "398068",
+      "url": "https://deb.debian.org/debian/pool/main/f/fontconfig/libfontconfig1_2.14.1-4_i386.deb",
+      "version": "2.14.1-4"
+    },
+    {
+      "architecture": "i386",
+      "filename": "pool/updates/main/f/freetype/libfreetype6_2.12.1+dfsg-5+deb12u4_i386.deb",
+      "origin": "security-current",
+      "package": "libfreetype6",
+      "role": "cached-base",
+      "sha256": "5945f490940c8c7dd5054aa58a0fdeac5b362ce0ef648e9cce1d7b68a0914fc7",
+      "size": "409064",
+      "url": "https://deb.debian.org/debian-security/pool/updates/main/f/freetype/libfreetype6_2.12.1+dfsg-5+deb12u4_i386.deb",
+      "version": "2.12.1+dfsg-5+deb12u4"
+    },
+    {
+      "architecture": "i386",
+      "filename": "pool/main/f/fribidi/libfribidi0_1.0.8-2.1_i386.deb",
+      "origin": "bookworm",
+      "package": "libfribidi0",
+      "role": "cached-base",
+      "sha256": "26edb54d5fb29820c328ca63ce597b1b6bc10439716785ab0e02412c1e9bf1b3",
+      "size": "65568",
+      "url": "https://deb.debian.org/debian/pool/main/f/fribidi/libfribidi0_1.0.8-2.1_i386.deb",
+      "version": "1.0.8-2.1"
+    },
+    {
+      "architecture": "i386",
+      "filename": "pool/updates/main/libg/libgcrypt20/libgcrypt20_1.10.1-3+deb12u1_i386.deb",
+      "origin": "security-current",
+      "package": "libgcrypt20",
+      "role": "cached-base",
+      "sha256": "737d4f16368232608bfa2320fc6a12420062ca43d0b7fce0158d8f49ccd3bc46",
+      "size": "679268",
+      "url": "https://deb.debian.org/debian-security/pool/updates/main/libg/libgcrypt20/libgcrypt20_1.10.1-3+deb12u1_i386.deb",
+      "version": "1.10.1-3+deb12u1"
+    },
+    {
+      "architecture": "i386",
+      "filename": "pool/updates/main/g/gdk-pixbuf/libgdk-pixbuf-2.0-0_2.42.10+dfsg-1+deb12u4_i386.deb",
+      "origin": "security-current",
+      "package": "libgdk-pixbuf-2.0-0",
+      "role": "cached-base",
+      "sha256": "5bc4a2835fb9ee225d061d05e646e78cadf0f8d4849d9fa362b2a38a4b209dca",
+      "size": "147856",
+      "url": "https://deb.debian.org/debian-security/pool/updates/main/g/gdk-pixbuf/libgdk-pixbuf-2.0-0_2.42.10+dfsg-1+deb12u4_i386.deb",
+      "version": "2.42.10+dfsg-1+deb12u4"
+    },
+    {
+      "architecture": "i386",
+      "filename": "pool/main/g/glib2.0/libglib2.0-0_2.74.6-2+deb12u9_i386.deb",
+      "origin": "bookworm",
+      "package": "libglib2.0-0",
+      "role": "cached-base",
+      "sha256": "b29fac9486146be26bc1bc9bacd2d0ba86874856594fa2bba84a3e395f880d68",
+      "size": "1473636",
+      "url": "https://deb.debian.org/debian/pool/main/g/glib2.0/libglib2.0-0_2.74.6-2+deb12u9_i386.deb",
+      "version": "2.74.6-2+deb12u9"
+    },
+    {
+      "architecture": "i386",
+      "filename": "pool/main/libg/libgpg-error/libgpg-error0_1.46-1_i386.deb",
+      "origin": "bookworm",
+      "package": "libgpg-error0",
+      "role": "cached-base",
+      "sha256": "9e4109555b4971a2466bdda6fdc3ca90d47a1d0c4b8d7f11ad5720d0e0028392",
+      "size": "81736",
+      "url": "https://deb.debian.org/debian/pool/main/libg/libgpg-error/libgpg-error0_1.46-1_i386.deb",
+      "version": "1.46-1"
+    },
+    {
+      "architecture": "i386",
+      "filename": "pool/main/g/graphite2/libgraphite2-3_1.3.14-1+deb12u1_i386.deb",
+      "origin": "bookworm",
+      "package": "libgraphite2-3",
+      "role": "cached-base",
+      "sha256": "601da445354ab8c02199ce304a829d29af5157d072f37b435e33788101b92a6c",
+      "size": "77844",
+      "url": "https://deb.debian.org/debian/pool/main/g/graphite2/libgraphite2-3_1.3.14-1+deb12u1_i386.deb",
+      "version": "1.3.14-1+deb12u1"
+    },
+    {
+      "architecture": "i386",
+      "filename": "pool/main/g/gtk+3.0/libgtk-3-0_3.24.38-2~deb12u3_i386.deb",
+      "origin": "bookworm",
+      "package": "libgtk-3-0",
+      "role": "addon",
+      "sha256": "b5bf4ced398aa3b9cdb7620b038a18be32763db799657935034d9af40da7ab99",
+      "size": "3047216",
+      "url": "https://deb.debian.org/debian/pool/main/g/gtk+3.0/libgtk-3-0_3.24.38-2~deb12u3_i386.deb",
+      "version": "3.24.38-2~deb12u3"
+    },
+    {
+      "architecture": "all",
+      "filename": "pool/main/g/gtk+3.0/libgtk-3-common_3.24.38-2~deb12u3_all.deb",
+      "origin": "bookworm",
+      "package": "libgtk-3-common",
+      "role": "addon",
+      "sha256": "f2642d127d85440acbfc2ed404d3932d8b2fbe8a576ead7f93f35ac1fa999c92",
+      "size": "3895056",
+      "url": "https://deb.debian.org/debian/pool/main/g/gtk+3.0/libgtk-3-common_3.24.38-2~deb12u3_all.deb",
+      "version": "3.24.38-2~deb12u3"
+    },
+    {
+      "architecture": "i386",
+      "filename": "pool/main/h/harfbuzz/libharfbuzz0b_6.0.0+dfsg-3_i386.deb",
+      "origin": "bookworm",
+      "package": "libharfbuzz0b",
+      "role": "cached-base",
+      "sha256": "5a997711a272459b6c174fb5a6a0b6d2ded8022ae070fad9f1b8bb226f16017e",
+      "size": "1965524",
+      "url": "https://deb.debian.org/debian/pool/main/h/harfbuzz/libharfbuzz0b_6.0.0+dfsg-3_i386.deb",
+      "version": "6.0.0+dfsg-3"
+    },
+    {
+      "architecture": "i386",
+      "filename": "pool/main/libj/libjpeg-turbo/libjpeg62-turbo_2.1.5-2_i386.deb",
+      "origin": "bookworm",
+      "package": "libjpeg62-turbo",
+      "role": "cached-base",
+      "sha256": "3c42ca19e27311d692eb97df6b42f1cedc5543896ad428562c4c226932726c00",
+      "size": "169380",
+      "url": "https://deb.debian.org/debian/pool/main/libj/libjpeg-turbo/libjpeg62-turbo_2.1.5-2_i386.deb",
+      "version": "1:2.1.5-2"
+    },
+    {
+      "architecture": "i386",
+      "filename": "pool/main/l/lz4/liblz4-1_1.9.4-1_i386.deb",
+      "origin": "bookworm",
+      "package": "liblz4-1",
+      "role": "cached-base",
+      "sha256": "6ca34fa9139be02a118dd22b969f34018fc4628b02acd1d21c4621d16057ac6a",
+      "size": "65220",
+      "url": "https://deb.debian.org/debian/pool/main/l/lz4/liblz4-1_1.9.4-1_i386.deb",
+      "version": "1.9.4-1"
+    },
+    {
+      "architecture": "i386",
+      "filename": "pool/updates/main/x/xz-utils/liblzma5_5.4.1-1+deb12u2_i386.deb",
+      "origin": "security-current",
+      "package": "liblzma5",
+      "role": "cached-base",
+      "sha256": "833ccfd933fa965977c8d1a1b9a92660a231bab5c691628e4aba3c551f640730",
+      "size": "215168",
+      "url": "https://deb.debian.org/debian-security/pool/updates/main/x/xz-utils/liblzma5_5.4.1-1+deb12u2_i386.deb",
+      "version": "5.4.1-1+deb12u2"
+    },
+    {
+      "architecture": "i386",
+      "filename": "pool/main/libm/libmd/libmd0_1.0.4-2_i386.deb",
+      "origin": "bookworm",
+      "package": "libmd0",
+      "role": "cached-base",
+      "sha256": "5416c6fcbfb73c21d1e7bf1aeeb3d7efc1d6cf7274c2332ec9d5648d04e5d0ca",
+      "size": "30488",
+      "url": "https://deb.debian.org/debian/pool/main/libm/libmd/libmd0_1.0.4-2_i386.deb",
+      "version": "1.0.4-2"
+    },
+    {
+      "architecture": "i386",
+      "filename": "pool/updates/main/u/util-linux/libmount1_2.38.1-5+deb12u4_i386.deb",
+      "origin": "security-current",
+      "package": "libmount1",
+      "role": "cached-base",
+      "sha256": "585fc4c7feb9c7b0461372f7c8e9db7991ee3ffd0f434bbce1d9032a971e3f18",
+      "size": "178024",
+      "url": "https://deb.debian.org/debian-security/pool/updates/main/u/util-linux/libmount1_2.38.1-5+deb12u4_i386.deb",
+      "version": "2.38.1-5+deb12u4"
+    },
+    {
+      "architecture": "i386",
+      "filename": "pool/main/p/pango1.0/libpango-1.0-0_1.50.12+ds-1_i386.deb",
+      "origin": "bookworm",
+      "package": "libpango-1.0-0",
+      "role": "cached-base",
+      "sha256": "786aa29d90d330fd5cd7f10e145d77b3bdf75175ed895afe1efbc8fb7836bd8e",
+      "size": "219520",
+      "url": "https://deb.debian.org/debian/pool/main/p/pango1.0/libpango-1.0-0_1.50.12+ds-1_i386.deb",
+      "version": "1.50.12+ds-1"
+    },
+    {
+      "architecture": "i386",
+      "filename": "pool/main/p/pango1.0/libpangocairo-1.0-0_1.50.12+ds-1_i386.deb",
+      "origin": "bookworm",
+      "package": "libpangocairo-1.0-0",
+      "role": "cached-base",
+      "sha256": "7462f08820dc4d81ea873eea4cc9c5a5cb6a344ed85255a4c697fb676c38237d",
+      "size": "35360",
+      "url": "https://deb.debian.org/debian/pool/main/p/pango1.0/libpangocairo-1.0-0_1.50.12+ds-1_i386.deb",
+      "version": "1.50.12+ds-1"
+    },
+    {
+      "architecture": "i386",
+      "filename": "pool/main/p/pango1.0/libpangoft2-1.0-0_1.50.12+ds-1_i386.deb",
+      "origin": "bookworm",
+      "package": "libpangoft2-1.0-0",
+      "role": "cached-base",
+      "sha256": "afdd5026de7976dc86043117c4b515e15566da2a45ee3093231be7e5c4e048ac",
+      "size": "50524",
+      "url": "https://deb.debian.org/debian/pool/main/p/pango1.0/libpangoft2-1.0-0_1.50.12+ds-1_i386.deb",
+      "version": "1.50.12+ds-1"
+    },
+    {
+      "architecture": "i386",
+      "filename": "pool/updates/main/p/pcre2/libpcre2-8-0_10.42-1+deb12u2_i386.deb",
+      "origin": "security-current",
+      "package": "libpcre2-8-0",
+      "role": "cached-base",
+      "sha256": "ced5373613eb41c47d0a2a2eacf353db329e99c4755a07a2df73b59f2c08cacd",
+      "size": "259212",
+      "url": "https://deb.debian.org/debian-security/pool/updates/main/p/pcre2/libpcre2-8-0_10.42-1+deb12u2_i386.deb",
+      "version": "10.42-1+deb12u2"
+    },
+    {
+      "architecture": "i386",
+      "filename": "pool/main/p/pixman/libpixman-1-0_0.42.2-1_i386.deb",
+      "origin": "bookworm",
+      "package": "libpixman-1-0",
+      "role": "cached-base",
+      "sha256": "bc4bf4f18077e520d676c7fd18b4ae61a39617ca0aba6af4fd2aba735c1f13d0",
+      "size": "547516",
+      "url": "https://deb.debian.org/debian/pool/main/p/pixman/libpixman-1-0_0.42.2-1_i386.deb",
+      "version": "0.42.2-1"
+    },
+    {
+      "architecture": "i386",
+      "filename": "pool/updates/main/libp/libpng1.6/libpng16-16_1.6.39-2+deb12u6_i386.deb",
+      "origin": "security-current",
+      "package": "libpng16-16",
+      "role": "cached-base",
+      "sha256": "2e9b486b343f59c06b492807776b0c1ebc8be86fa6063d77cd701f393efe0b04",
+      "size": "284920",
+      "url": "https://deb.debian.org/debian-security/pool/updates/main/libp/libpng1.6/libpng16-16_1.6.39-2+deb12u6_i386.deb",
+      "version": "1.6.39-2+deb12u6"
+    },
+    {
+      "architecture": "i386",
+      "filename": "pool/main/libs/libselinux/libselinux1_3.4-1+b6_i386.deb",
+      "origin": "bookworm",
+      "package": "libselinux1",
+      "role": "cached-base",
+      "sha256": "1af838cdb8342802e3fdbf334f75c42d3027246bcec72f2c2ca26a996014f143",
+      "size": "77600",
+      "url": "https://deb.debian.org/debian/pool/main/libs/libselinux/libselinux1_3.4-1+b6_i386.deb",
+      "version": "3.4-1+b6"
+    },
+    {
+      "architecture": "i386",
+      "filename": "pool/main/s/systemd/libsystemd0_252.39-1~deb12u2_i386.deb",
+      "origin": "bookworm",
+      "package": "libsystemd0",
+      "role": "cached-base",
+      "sha256": "0b28141a9c39a6be717b1e561d61cf8301a740182f480a246d4664e3aec52a41",
+      "size": "353668",
+      "url": "https://deb.debian.org/debian/pool/main/s/systemd/libsystemd0_252.39-1~deb12u2_i386.deb",
+      "version": "252.39-1~deb12u2"
+    },
+    {
+      "architecture": "i386",
+      "filename": "pool/main/libt/libthai/libthai0_0.1.29-1_i386.deb",
+      "origin": "bookworm",
+      "package": "libthai0",
+      "role": "cached-base",
+      "sha256": "b553e6c69425c0325c7193e3f41241f449c86b865bd0c0e75bee76bae81485e2",
+      "size": "58600",
+      "url": "https://deb.debian.org/debian/pool/main/libt/libthai/libthai0_0.1.29-1_i386.deb",
+      "version": "0.1.29-1"
+    },
+    {
+      "architecture": "i386",
+      "filename": "pool/main/w/wayland/libwayland-client0_1.21.0-1_i386.deb",
+      "origin": "bookworm",
+      "package": "libwayland-client0",
+      "role": "addon",
+      "sha256": "1454b74db0b175bd4ef2b14ca6e66269e5d05e1bafa4fdaa6efa15424872061a",
+      "size": "29004",
+      "url": "https://deb.debian.org/debian/pool/main/w/wayland/libwayland-client0_1.21.0-1_i386.deb",
+      "version": "1.21.0-1"
+    },
+    {
+      "architecture": "i386",
+      "filename": "pool/main/w/wayland/libwayland-cursor0_1.21.0-1_i386.deb",
+      "origin": "bookworm",
+      "package": "libwayland-cursor0",
+      "role": "addon",
+      "sha256": "5ea0a94c004d546fc41e426a47269b4251af8a0e691db57a011d72f43c62d3b7",
+      "size": "15008",
+      "url": "https://deb.debian.org/debian/pool/main/w/wayland/libwayland-cursor0_1.21.0-1_i386.deb",
+      "version": "1.21.0-1"
+    },
+    {
+      "architecture": "i386",
+      "filename": "pool/main/w/wayland/libwayland-egl1_1.21.0-1_i386.deb",
+      "origin": "bookworm",
+      "package": "libwayland-egl1",
+      "role": "addon",
+      "sha256": "0b73ffd5ddd6b3c6fbbd74dc0b5d8259614515e89e791fafe3472168f6b0149c",
+      "size": "8740",
+      "url": "https://deb.debian.org/debian/pool/main/w/wayland/libwayland-egl1_1.21.0-1_i386.deb",
+      "version": "1.21.0-1"
+    },
+    {
+      "architecture": "i386",
+      "filename": "pool/updates/main/libx/libx11/libx11-6_1.8.4-2+deb12u2_i386.deb",
+      "origin": "security-current",
+      "package": "libx11-6",
+      "role": "cached-base",
+      "sha256": "df42dab90a6f0d064ba0aa9f0857056021b1d0c37c82ac495b83a953a5e52799",
+      "size": "782456",
+      "url": "https://deb.debian.org/debian-security/pool/updates/main/libx/libx11/libx11-6_1.8.4-2+deb12u2_i386.deb",
+      "version": "2:1.8.4-2+deb12u2"
+    },
+    {
+      "architecture": "i386",
+      "filename": "pool/main/libx/libxau/libxau6_1.0.9-1_i386.deb",
+      "origin": "bookworm",
+      "package": "libxau6",
+      "role": "cached-base",
+      "sha256": "3003e98e7ecef061ec2f1df1fc106f55b9c051469bc2ab4be743b85851ea7d25",
+      "size": "20004",
+      "url": "https://deb.debian.org/debian/pool/main/libx/libxau/libxau6_1.0.9-1_i386.deb",
+      "version": "1:1.0.9-1"
+    },
+    {
+      "architecture": "i386",
+      "filename": "pool/main/libx/libxcb/libxcb-render0_1.15-1_i386.deb",
+      "origin": "bookworm",
+      "package": "libxcb-render0",
+      "role": "cached-base",
+      "sha256": "11addf305dc9ac23c78694517b272f6b4dee6d2e9d89497f1da6221fd93e92c6",
+      "size": "115916",
+      "url": "https://deb.debian.org/debian/pool/main/libx/libxcb/libxcb-render0_1.15-1_i386.deb",
+      "version": "1.15-1"
+    },
+    {
+      "architecture": "i386",
+      "filename": "pool/main/libx/libxcb/libxcb-shm0_1.15-1_i386.deb",
+      "origin": "bookworm",
+      "package": "libxcb-shm0",
+      "role": "cached-base",
+      "sha256": "c9071375b6e4b672cef68cef9dc6b4fe35fcca1424d1a544a027589aa9dc37b4",
+      "size": "105592",
+      "url": "https://deb.debian.org/debian/pool/main/libx/libxcb/libxcb-shm0_1.15-1_i386.deb",
+      "version": "1.15-1"
+    },
+    {
+      "architecture": "i386",
+      "filename": "pool/main/libx/libxcb/libxcb1_1.15-1_i386.deb",
+      "origin": "bookworm",
+      "package": "libxcb1",
+      "role": "cached-base",
+      "sha256": "58eac13b8d4614a9804b8fbfd8090a4da725ee70ebda435cb807144348d8a216",
+      "size": "148040",
+      "url": "https://deb.debian.org/debian/pool/main/libx/libxcb/libxcb1_1.15-1_i386.deb",
+      "version": "1.15-1"
+    },
+    {
+      "architecture": "i386",
+      "filename": "pool/main/libx/libxcomposite/libxcomposite1_0.4.5-1_i386.deb",
+      "origin": "bookworm",
+      "package": "libxcomposite1",
+      "role": "cached-base",
+      "sha256": "0ee1b09337cd00581f2923170be8d0334f60614edfd2b0754b9aef7e0d087178",
+      "size": "16884",
+      "url": "https://deb.debian.org/debian/pool/main/libx/libxcomposite/libxcomposite1_0.4.5-1_i386.deb",
+      "version": "1:0.4.5-1"
+    },
+    {
+      "architecture": "i386",
+      "filename": "pool/main/libx/libxcursor/libxcursor1_1.2.1-1_i386.deb",
+      "origin": "bookworm",
+      "package": "libxcursor1",
+      "role": "cached-base",
+      "sha256": "6a9b8a2db0884bc2e8335a845433ee7bebace56621d3c65f7134578c455d587c",
+      "size": "42360",
+      "url": "https://deb.debian.org/debian/pool/main/libx/libxcursor/libxcursor1_1.2.1-1_i386.deb",
+      "version": "1:1.2.1-1"
+    },
+    {
+      "architecture": "i386",
+      "filename": "pool/main/libx/libxdamage/libxdamage1_1.1.6-1_i386.deb",
+      "origin": "bookworm",
+      "package": "libxdamage1",
+      "role": "cached-base",
+      "sha256": "a070323379f77a7712a4070cc0bba7756ca8012d11519b463a9f5c7a8e182c35",
+      "size": "15336",
+      "url": "https://deb.debian.org/debian/pool/main/libx/libxdamage/libxdamage1_1.1.6-1_i386.deb",
+      "version": "1:1.1.6-1"
+    },
+    {
+      "architecture": "i386",
+      "filename": "pool/main/libx/libxdmcp/libxdmcp6_1.1.2-3_i386.deb",
+      "origin": "bookworm",
+      "package": "libxdmcp6",
+      "role": "cached-base",
+      "sha256": "186935868181faae5f7956ab250a7a135b28d139d163a575050ad31bbfd56e33",
+      "size": "26684",
+      "url": "https://deb.debian.org/debian/pool/main/libx/libxdmcp/libxdmcp6_1.1.2-3_i386.deb",
+      "version": "1:1.1.2-3"
+    },
+    {
+      "architecture": "i386",
+      "filename": "pool/main/libx/libxext/libxext6_1.3.4-1+b1_i386.deb",
+      "origin": "bookworm",
+      "package": "libxext6",
+      "role": "cached-base",
+      "sha256": "ebb222c1d9c1fbb98d1663e8f18f7b9fd4747133494cec8c566a86037c5f26cf",
+      "size": "55260",
+      "url": "https://deb.debian.org/debian/pool/main/libx/libxext/libxext6_1.3.4-1+b1_i386.deb",
+      "version": "2:1.3.4-1+b1"
+    },
+    {
+      "architecture": "i386",
+      "filename": "pool/main/libx/libxfixes/libxfixes3_6.0.0-2_i386.deb",
+      "origin": "bookworm",
+      "package": "libxfixes3",
+      "role": "cached-base",
+      "sha256": "35539777d881fbff6f93a71571fb065932efa1bf2392cc3a19b33df996352249",
+      "size": "23044",
+      "url": "https://deb.debian.org/debian/pool/main/libx/libxfixes/libxfixes3_6.0.0-2_i386.deb",
+      "version": "1:6.0.0-2"
+    },
+    {
+      "architecture": "i386",
+      "filename": "pool/main/libx/libxi/libxi6_1.8-1+b1_i386.deb",
+      "origin": "bookworm",
+      "package": "libxi6",
+      "role": "cached-base",
+      "sha256": "bd083eb583445cc13138520ce8b0753bed467bf9582eb75a286615a2833c4aa9",
+      "size": "86184",
+      "url": "https://deb.debian.org/debian/pool/main/libx/libxi/libxi6_1.8-1+b1_i386.deb",
+      "version": "2:1.8-1+b1"
+    },
+    {
+      "architecture": "i386",
+      "filename": "pool/main/libx/libxinerama/libxinerama1_1.1.4-3_i386.deb",
+      "origin": "bookworm",
+      "package": "libxinerama1",
+      "role": "cached-base",
+      "sha256": "8640bf38f7c6f948eb88a94ac6192c6b726506fa6e2316b0b061fde3e00d0154",
+      "size": "18056",
+      "url": "https://deb.debian.org/debian/pool/main/libx/libxinerama/libxinerama1_1.1.4-3_i386.deb",
+      "version": "2:1.1.4-3"
+    },
+    {
+      "architecture": "i386",
+      "filename": "pool/main/libx/libxkbcommon/libxkbcommon0_1.5.0-1_i386.deb",
+      "origin": "bookworm",
+      "package": "libxkbcommon0",
+      "role": "addon",
+      "sha256": "9fa31632c7e6fdb3e1389d54648f09bacd209ce319f61449c20c6680a2db7b59",
+      "size": "111976",
+      "url": "https://deb.debian.org/debian/pool/main/libx/libxkbcommon/libxkbcommon0_1.5.0-1_i386.deb",
+      "version": "1.5.0-1"
+    },
+    {
+      "architecture": "i386",
+      "filename": "pool/main/libx/libxrandr/libxrandr2_1.5.2-2+b1_i386.deb",
+      "origin": "bookworm",
+      "package": "libxrandr2",
+      "role": "cached-base",
+      "sha256": "1f619d4db7107c0c6344183e5e0254c6ee8d4da74d7ee46f52cdef327354fd4b",
+      "size": "40820",
+      "url": "https://deb.debian.org/debian/pool/main/libx/libxrandr/libxrandr2_1.5.2-2+b1_i386.deb",
+      "version": "2:1.5.2-2+b1"
+    },
+    {
+      "architecture": "i386",
+      "filename": "pool/main/libx/libxrender/libxrender1_0.9.10-1.1_i386.deb",
+      "origin": "bookworm",
+      "package": "libxrender1",
+      "role": "cached-base",
+      "sha256": "5368cbe5f3a78f6518e156536676c3acd7d596d45612c23c1c4bd04f1886e6c7",
+      "size": "34116",
+      "url": "https://deb.debian.org/debian/pool/main/libx/libxrender/libxrender1_0.9.10-1.1_i386.deb",
+      "version": "1:0.9.10-1.1"
+    },
+    {
+      "architecture": "i386",
+      "filename": "pool/updates/main/libz/libzstd/libzstd1_1.5.4+dfsg2-5+deb12u1_i386.deb",
+      "origin": "security-current",
+      "package": "libzstd1",
+      "role": "cached-base",
+      "sha256": "0192d5f2f894393e115ad351786f54f4e8173d3e06d3f74dada6bceeba6af85f",
+      "size": "274476",
+      "url": "https://deb.debian.org/debian-security/pool/updates/main/libz/libzstd/libzstd1_1.5.4+dfsg2-5+deb12u1_i386.deb",
+      "version": "1.5.4+dfsg2-5+deb12u1"
+    },
+    {
+      "architecture": "i386",
+      "filename": "pool/updates/main/z/zlib/zlib1g_1.2.13.dfsg-1+deb12u1_i386.deb",
+      "origin": "security-current",
+      "package": "zlib1g",
+      "role": "cached-base",
+      "sha256": "42b1ef8aedfab9540b6fa61c0e5a0dcc9534808ff250cea2179eaa10317af02c",
+      "size": "82848",
+      "url": "https://deb.debian.org/debian-security/pool/updates/main/z/zlib/zlib1g_1.2.13.dfsg-1+deb12u1_i386.deb",
+      "version": "1:1.2.13.dfsg-1+deb12u1"
+    }
+  ],
+  "required_tagged_dynamic_imports_checked": 3197,
+  "scope": "ELF DT_NEEDED and version requirements only, no GTK/JNI execution"
+}
