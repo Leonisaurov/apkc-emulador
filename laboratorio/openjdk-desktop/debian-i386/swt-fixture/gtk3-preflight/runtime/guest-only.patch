@@ -1,0 +1,35 @@
+--- base/guest-init-local-jar.sh
++++ gtk3/guest-init-local-jar.sh
+@@ -189,18 +189,19 @@
+   if [ -n "$module" ]; then
+    set -- --module-path /mnt/apkc-input/app.jar --module "$module"
+   fi
+-  if [ "${digest%% *}" = "4d90a1947b466c3ca4973b8a1d81ece5ebf3580ed1842aec4170dda4cb82ada8" ]; then
+-   export SWT_GTK3=0 SWT_LIB_VERSIONS=1 GDK_BACKEND=x11 NO_AT_BRIDGE=1
++  if [ "${digest%% *}" = "86fa055ed65cfeafde187a84a73d244a8e4aad01de6c4b8f28335d9196e489e7" ]; then
++   export SWT_GTK3=1 SWT_LIB_VERSIONS=1 GDK_BACKEND=x11 NO_AT_BRIDGE=1 GSETTINGS_BACKEND=memory GSETTINGS_SCHEMA_DIR=/opt/apkc-gtk3-schemas
+    echo APKC_SWT_PINNED_FIXTURE
+    (
+     mapped=0; opened=0; reported=0
+     for attempt in $($B seq 1 180); do
+-     if [ "$mapped" = 0 ]; then
++     if [ "$mapped" = 0 ] && $B grep -q '^APKC_SWT_GTK_OPEN' /tmp/apkc-user/swt.log 2>/dev/null; then
+       for process in /proc/[0-9]*; do
+        [ -r "$process/cmdline" ] && [ -r "$process/maps" ] || continue
+        if $B tr '\000' '\n' < "$process/cmdline" 2>/dev/null | $B grep -Fxq SwtProbe; then
+-        gtk=$($B awk '$NF ~ /\/libgtk-x11-2[.]0[.]so|\/libgtk-3[.]so/ {print $NF; exit}' "$process/maps" 2>/dev/null)
+-        if [ -n "$gtk" ]; then echo "APKC_SWT_MAPPED_GTK $gtk"; mapped=1; break; fi
++        libs=$($B awk '$NF ~ /\/libgtk-x11-2[.]0[.]so|\/libgtk-3[.]so|\/libgdk-3[.]so|\/libswt-pi3-gtk-4919[.]so/ {print $NF}' "$process/maps" 2>/dev/null | $B sort -u)
++        for lib in $libs; do echo "APKC_SWT_MAPPED_GTK $lib"; done
++        if [ -n "$libs" ]; then mapped=1; break; fi
+        fi
+       done
+      fi
+@@ -221,6 +222,7 @@
+    ) &
+    as_user "$JAVA" -Xint -XX:ActiveProcessorCount=1 -Xmx96m -Djava.awt.headless=false \
+     -cp /opt/apkc-swt-runtime.jar:/mnt/apkc-input/app.jar SwtProbe </dev/null >/tmp/apkc-user/swt.log 2>&1 || result=$?
++   if [ "$result" != 0 ]; then $B head -c 4000 /tmp/apkc-user/swt.log; fi
+   else
+   as_user "$JAVA" -Xint -XX:ActiveProcessorCount=1 -Xmx96m -Djava.awt.headless=false \
+    "$@" > /tmp/apkc-user/application.log 2>&1 || result=$?
