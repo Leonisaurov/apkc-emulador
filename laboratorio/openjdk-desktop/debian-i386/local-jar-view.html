@@ -42,15 +42,23 @@ Solo usa JAR de confianza en esta vista experimental.</p>
 <form id="terminal-input" class="guest-keys" hidden>
 <label for="terminal-text">Escribir en la consola</label>
 <div class="guest-key-row">
-<input id="terminal-text" type="text" inputmode="text" maxlength="192" autocomplete="off"
- autocapitalize="off" spellcheck="false" enterkeyhint="send">
-<button type="submit">Enviar texto</button>
+<input id="terminal-text" type="text" inputmode="text" autocomplete="off"
+ autocapitalize="off" spellcheck="false" enterkeyhint="done" aria-describedby="terminal-text-hint terminal-text-error">
+<button type="button" id="terminal-send">Enviar texto</button>
 <button type="button" id="terminal-enter">Enter</button>
 </div>
-<div class="session-actions" aria-label="Teclas y tamaño de consola">
-<button type="button" id="terminal-up">↑</button>
-<button type="button" id="terminal-down">↓</button>
+<small id="terminal-text-hint">Hasta 192 bytes UTF‑8 por envío. El teclado puede componer antes de enviar.</small>
+<p id="terminal-text-error" role="status" hidden></p>
+<div class="terminal-key-grid" role="group" aria-label="Teclas de consola">
+<button type="button" id="terminal-escape" aria-label="Escape">Esc</button>
+<button type="button" id="terminal-tab">Tab</button>
+<button type="button" id="terminal-left" aria-label="Flecha izquierda">←</button>
+<button type="button" id="terminal-up" aria-label="Flecha arriba">↑</button>
+<button type="button" id="terminal-down" aria-label="Flecha abajo">↓</button>
+<button type="button" id="terminal-right" aria-label="Flecha derecha">→</button>
 <button type="button" id="terminal-interrupt">Ctrl+C</button>
+</div>
+<div class="terminal-size">
 <label for="terminal-size">Tamaño</label>
 <select id="terminal-size">
 <option value="normal">80 × 24</option>

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import {TerminalModel,MAX_TERMINAL_CHUNK} from "./model.mjs";
-import {encodeKey} from "./view.mjs";
+import {encodeKey,encodeTerminalText} from "./view.mjs";
 const e=new TextEncoder(), m=new TerminalModel(8,4);
 const send=(value,terminal=m)=>terminal.write(e.encode(value));
 const row=(y=0,terminal=m)=>terminal.screen.grid[y].map(c=>c.ch).join("");
@@ -59,7 +59,13 @@ const keys=[
 for(const [input,want] of keys)assert.deepEqual([...encodeKey(input)],want);
 assert.equal(encodeKey({key:"c",metaKey:true}),null);
 assert.equal(encodeKey({key:"x",isComposing:true}),null);
-console.log("APKC_TERMINAL_BOUNDED_MODEL_AND_KEYS_OK");
+assert.equal(encodeKey({key:"a",keyCode:229}),null);
+assert.equal(encodeKey({key:"ß",ctrlKey:true}),null);
+assert.deepEqual(encodeTerminalText("Cafe\u0301 日本🙂"), e.encode("Cafe\u0301 日本🙂"));
+assert.equal(encodeTerminalText("🙂".repeat(48)).length,192);
+for(const text of ["","🙂".repeat(49),"á".repeat(97),"a".repeat(193),"texto\u001b","a\t","a\u0085","\ud800"])
+  assert.equal(encodeTerminalText(text),null,JSON.stringify(text));
+console.log("APKC_TERMINAL_BOUNDED_MODEL_KEYS_AND_UTF8_TEXT_OK");
 
 const {createTerminalWire}=await import("./wire.mjs");
 const wireEvents=[];

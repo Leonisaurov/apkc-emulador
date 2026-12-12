@@ -1,6 +1,7 @@
 const PREFIX="APKC_TTY_";
 const MAX_LINE=400;
-const OUTPUT_MAX=256, INPUT_MAX=192;
+const OUTPUT_MAX=256;
+export const MAX_TERMINAL_INPUT=192;
 const sizes=(rows,cols)=>Number.isInteger(rows)&&rows>=8&&rows<=80&&Number.isInteger(cols)&&cols>=16&&cols<=240;
 const encode=bytes=>btoa(String.fromCharCode(...bytes));
 function decode(encoded){
@@ -55,7 +56,7 @@ export function createTerminalWire({sendLine,onReady=()=>{},onData=()=>{},onExit
       }
     },
     input(bytes){
-      if(state!=="ready"||closing||!(bytes instanceof Uint8Array)||bytes.byteLength<1||bytes.byteLength>INPUT_MAX)return false;
+      if(state!=="ready"||closing||!(bytes instanceof Uint8Array)||bytes.byteLength<1||bytes.byteLength>MAX_TERMINAL_INPUT)return false;
       sendLine("I "+encode(bytes)+"\n");return true;
     },
     resize({cols,rows}){

@@ -1,4 +1,5 @@
 import {TerminalModel} from "./model.mjs";
+import {MAX_TERMINAL_INPUT} from "./wire.mjs";
 
 const ANSI_KEYS={
   ArrowUp:"\x1b[A",ArrowDown:"\x1b[B",ArrowRight:"\x1b[C",ArrowLeft:"\x1b[D",
@@ -11,11 +12,18 @@ const DEFAULT_FG="#e4e9f0",DEFAULT_BG="#10151d";
 const enc=new TextEncoder();
 const boundedSize=(n,min,max)=>Number.isFinite(n)?Math.min(max,Math.max(min,Math.trunc(n))):min;
 
+export function encodeTerminalText(text){
+  if (typeof text !== "string" || !text.length || text.length > MAX_TERMINAL_INPUT ||
+      /[\u0000-\u001f\u007f-\u009f\ud800-\udfff]/u.test(text)) return null;
+  const bytes=enc.encode(text);
+  return bytes.length <= MAX_TERMINAL_INPUT ? bytes : null;
+}
+
 export function encodeKey(event){
-  if(event.isComposing||event.metaKey||event.altKey)return null;
+  if(event.isComposing||event.keyCode===229||event.metaKey||event.altKey)return null;
   const key=event.key;
   if(event.ctrlKey){
-    const c=key.length===1?key.toUpperCase().charCodeAt(0):0;
+    const c=/^[A-Za-z]$/.test(key)?key.toUpperCase().charCodeAt(0):0;
     const code=c>=65&&c<=90?c-64:{" ":"\0","@":"\0","[":"\x1b","\\":"\x1c","]":"\x1d","^":"\x1e","_":"\x1f","?":"\x7f"}[key];
     return code===undefined?null:typeof code==="number"?Uint8Array.of(code):enc.encode(code);
   }

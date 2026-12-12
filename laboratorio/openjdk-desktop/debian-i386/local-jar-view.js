@@ -20,6 +20,8 @@ const terminalArea = document.getElementById("guest-terminal");
 const terminalSurface = document.getElementById("terminal-surface");
 const terminalInput = document.getElementById("terminal-input");
 const terminalText = document.getElementById("terminal-text");
+const terminalTextError = document.getElementById("terminal-text-error");
+let terminalTextComposing = false;
 const terminalSize = document.getElementById("terminal-size");
 const terminalEncoder = new TextEncoder();
 let terminalCSS;
@@ -110,6 +112,9 @@ async function end(run, reason, keepTerminal = false) {
   }
   terminalInput.hidden = true;
   terminalText.value = "";
+  terminalTextComposing = false;
+  terminalTextError.textContent = "";
+  terminalTextError.hidden = true;
   stop.hidden = refresh.hidden = canvas.hidden = screen.hidden = guestKeys.hidden = true;
   guestText.value = "";
   status.textContent = reason;
@@ -139,13 +144,42 @@ stop.addEventListener("click", () => {
   run.closeTimeout = setTimeout(() => void end(run, CLOSED), 3000);
 });
 function sendTerminal(bytes) { return active?.terminalWire?.input(bytes) === true; }
-terminalInput.addEventListener("submit", event => {
+// Native implicit submit may follow Enter that confirms an IME candidate.
+terminalInput.addEventListener("submit", event => event.preventDefault());
+function terminalTextMessage(message) {
+  terminalTextError.textContent = message;
+  terminalTextError.hidden = !message;
+}
+terminalText.addEventListener("compositionstart", () => { terminalTextComposing = true; });
+terminalText.addEventListener("compositionend", () => { terminalTextComposing = false; });
+terminalText.addEventListener("input", () => terminalTextMessage(""));
+terminalText.addEventListener("blur", () => { terminalTextComposing = false; });
+function sendTerminalText() {
+  if (terminalTextComposing || !terminalText.value) return;
+  const bytes = active?.encodeTerminalText?.(terminalText.value);
+  if (!bytes) {
+    terminalTextMessage("Usa hasta 192 bytes UTF‑8 de texto sin teclas de control.");
+    return;
+  }
+  if (!sendTerminal(bytes)) {
+    terminalTextMessage("La consola no está lista.");
+    return;
+  }
+  terminalText.value = "";
+  terminalTextMessage("");
+}
+document.getElementById("terminal-send").addEventListener("click", sendTerminalText);
+terminalText.addEventListener("keydown", event => {
+  if (event.key !== "Enter" || event.isComposing || terminalTextComposing ||
+      event.keyCode === 229 || event.ctrlKey || event.metaKey || event.altKey) return;
   event.preventDefault();
-  if (!terminalText.value) return;
-  if (sendTerminal(terminalEncoder.encode(terminalText.value))) terminalText.value = "";
-  else status.textContent = "El texto debe tener entre 1 y 192 bytes UTF‑8 y la consola debe estar abierta.";
+  if (!event.repeat) sendTerminalText();
 });
-for (const [id,value] of [["terminal-enter","\r"],["terminal-up","\x1b[A"],["terminal-down","\x1b[B"],["terminal-interrupt","\x03"]]) {
+for (const [id,value] of [
+  ["terminal-enter","\r"],["terminal-escape","\x1b"],["terminal-tab","\t"],
+  ["terminal-left","\x1b[D"],["terminal-up","\x1b[A"],["terminal-down","\x1b[B"],["terminal-right","\x1b[C"],
+  ["terminal-interrupt","\x03"],
+]) {
   document.getElementById(id).addEventListener("click", () => sendTerminal(terminalEncoder.encode(value)));
 }
 terminalSize.addEventListener("change", () => {
@@ -280,6 +314,7 @@ form.addEventListener("submit", async event => {
       void end(run, "No se pudieron leer las imágenes locales de Java.");
     });
     if (terminalParts) {
+      run.encodeTerminalText = terminalParts[0].encodeTerminalText;
       attachTerminal(run, terminalParts[0].mountTerminal, terminalParts[1].createTerminalWire);
       return;
     }

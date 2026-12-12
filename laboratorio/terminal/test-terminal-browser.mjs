@@ -4,7 +4,7 @@ import {readFile} from "node:fs/promises";
 import {createRequire} from "node:module";
 const {chromium}=createRequire(import.meta.url)("playwright");
 const root=new URL("./",import.meta.url);
-const types={"/fixture.html":"text/html","/terminal.css":"text/css","/view.mjs":"text/javascript","/model.mjs":"text/javascript"};
+const types={"/fixture.html":"text/html","/terminal.css":"text/css","/view.mjs":"text/javascript","/model.mjs":"text/javascript","/wire.mjs":"text/javascript"};
 const server=http.createServer(async(req,res)=>{
   if(req.method!=="GET"||!Object.hasOwn(types,req.url)){res.writeHead(404).end();return;}
   const payload=await readFile(new URL(req.url.slice(1),root));

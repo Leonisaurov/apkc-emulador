@@ -23,3 +23,8 @@
 .apkc-terminal:not(:focus) .apkc-terminal-cursor { opacity: .65; }
 #guest-terminal { width: 100%; min-width: 0; }
 #terminal-input { margin-block-start: .5rem; }
+#terminal-text { min-width: 0; width: 100%; }
+#terminal-text-error { margin: 0; }
+.terminal-key-grid { display: flex; flex-wrap: wrap; gap: .35rem; }
+.terminal-key-grid button { min-width: 44px; }
+.terminal-size { display: flex; align-items: center; gap: .5rem; }

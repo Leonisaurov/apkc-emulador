@@ -31,9 +31,15 @@ Prepara una distribución de APKC y un disco de Java con
 selector conserva los modos existentes sin ofrecer consola.
 En «Java en consola (.jar)» el mismo medio óptico de solo lectura monta
 tu JAR de confianza. No se activa la NIC ni se sube el archivo.
-La consola muestra texto, no la pantalla X11. Toca «Enviar texto» y,
-si el programa espera una línea, «Enter»; para una TUI están las flechas
-y tamaños predefinidos. El resultado final queda visible al salir la JVM,
+La consola muestra texto, no la pantalla X11. Escribe o usa el teclado
+con IME en el campo; confirmar una sugerencia no la envía. Toca
+«Enviar texto» (o presiona una tecla Enter fuera de composición) para
+pasar el texto a la consola. Si el programa espera una línea, toca el
+botón «Enter» para enviar un retorno separado. El límite es de 192
+bytes UTF‑8 por envío, no de 192 letras; si te pasas, se conserva lo
+escrito para editarlo. Esc, Tab, flechas y Ctrl+C tienen botones con
+nombre accesible; el teclado físico y los tamaños siguen disponibles.
+El resultado final queda visible al salir la JVM,
 pero ya no acepta texto. «Cerrar sesión» descarta la vista.
 
 ## Cable de la sesión invitada
@@ -55,7 +61,10 @@ CHROME=/ruta/a/chromium node laboratorio/terminal/test-terminal-browser.mjs
 
 La segunda prueba usa un servidor local de rutas fijas; verifica colores,
 teclado, tamaño, pantalla alterna y texto inerte. La prueba
-`test-chooser.cjs` conserva el selector real y simula el UART. Para verificar
+`test-chooser.cjs` conserva el selector real y simula el UART; comprueba
+composición CDP en Chromium móvil emulado, bytes UTF‑8 exactos, controles
+táctiles, teclado físico simulado y la ausencia de envío antes de confirmar
+el campo. No instala un teclado de Android ni prueba un teléfono. Para verificar
 la ruta completa con los JAR propios de fixtures, inicia `servir.py` y ejecuta:
 
 ```sh

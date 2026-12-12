@@ -101,6 +101,74 @@ const server=http.createServer((q,r)=>{
   assert.equal(await page.evaluate(()=>fakeRuns[3].options.cmdline.includes("apkc.terminal=1")),false);
   assert.equal(await term.count(),0);
   assert.deepEqual(failures,[]);
+  const mobile=await browser.newPage({viewport:{width:360,height:600},hasTouch:true,isMobile:true,deviceScaleFactor:2});
+  mobile.on("pageerror",e=>failures.push(String(e)));
+  await mobile.goto(url);
+  await mobile.locator("#executable-mode").selectOption("terminal");
+  await mobile.getByLabel("JAR local").setInputFiles(jar);
+  await mobile.getByRole("button",{name:"Abrir consola"}).tap();
+  await mobile.getByRole("region",{name:"Terminal Java"}).getByText("PRUEBA-PTY").waitFor();
+  const calls=()=>mobile.evaluate(()=>fakeRuns[0].calls.slice(1));
+  const txt=mobile.getByLabel("Escribir en la consola");
+  await txt.tap();
+  await txt.evaluate(el=>{
+    window.imeEvents=[];
+    for(const event of ["compositionstart","compositionend","input","keydown"])
+      el.addEventListener(event,e=>window.imeEvents.push([e.type,e.isTrusted,e.isComposing??null,e.key??null]));
+  });
+  const cdp=await mobile.context().newCDPSession(mobile);
+  await cdp.send("Input.imeSetComposition",{text:"にほん",selectionStart:3,selectionEnd:3});
+  // Trusted DevTools IME key while candidate confirmation is still pending.
+  await cdp.send("Input.dispatchKeyEvent",{type:"rawKeyDown",key:"Enter",code:"Enter",windowsVirtualKeyCode:229});
+  await cdp.send("Input.dispatchKeyEvent",{type:"keyUp",key:"Enter",code:"Enter",windowsVirtualKeyCode:229});
+  assert.deepEqual(await calls(),[],"IME confirmation must not send unfinished text");
+  assert.equal(await txt.inputValue(),"にほん");
+  const composed="日本🙂é";
+  await cdp.send("Input.insertText",{text:composed});
+  assert.equal(await txt.inputValue(),composed,"browser commits exact UTF-8 source text");
+  assert.deepEqual(await calls(),[],"committing IME is not itself sending to PTY");
+  await mobile.getByRole("button",{name:"Enviar texto"}).tap();
+  const uart=bytes=>[1,"I "+Buffer.from(bytes).toString("base64")+"\n"];
+  assert.deepEqual(await calls(),[uart(composed)]);
+  assert.equal(await txt.inputValue(),"");
+  const ime=await mobile.evaluate(()=>imeEvents);
+  assert(ime.some(([t,trusted])=>t==="compositionstart"&&trusted));
+  // Chromium CDP closes composition when focus moves; that end event need not be trusted.
+  assert(ime.some(([t])=>t==="compositionend"));
+  assert(ime.some(([t,trusted,composing,key])=>t==="keydown"&&trusted&&(composing||key==="Enter")));
+
+  await txt.fill("🙂".repeat(49));
+  await mobile.getByRole("button",{name:"Enviar texto"}).tap();
+  await mobile.getByText("Usa hasta 192 bytes UTF‑8 de texto sin teclas de control.").waitFor();
+  assert.equal(await txt.inputValue(),"🙂".repeat(49),"over-budget paste isn't silently truncated");
+  await txt.fill("test\u001b");
+  await mobile.getByRole("button",{name:"Enviar texto"}).tap();
+  assert.deepEqual(await calls(),[uart(composed)],"no oversize or embedded control text reaches PTY");
+  await txt.fill("🙂".repeat(48));
+  await txt.press("Enter");
+  assert.deepEqual(await calls(),[uart(composed),uart("🙂".repeat(48))]);
+  for(const label of ["Escape","Tab","Flecha izquierda","Flecha arriba","Flecha abajo","Flecha derecha","Ctrl+C"]){
+    const key=mobile.getByRole("button",{name:label,exact:true});
+    assert((await key.boundingBox()).height>=44);
+    await key.tap();
+  }
+  const termMobile=mobile.getByRole("region",{name:"Terminal Java"});
+  await termMobile.focus();
+  await termMobile.press("Control+c");
+  await termMobile.press("ArrowLeft");
+  await mobile.getByLabel("Tamaño",{exact:true}).selectOption("compact");
+  assert.deepEqual(await calls(),[uart(composed),uart("🙂".repeat(48)),uart("\x1b"),uart("\t"),
+    uart("\x1b[D"),uart("\x1b[A"),uart("\x1b[B"),uart("\x1b[C"),uart("\x03"),
+    uart("\x03"),uart("\x1b[D"),[1,"R 18 48\n"]]);
+  assert(await mobile.evaluate(()=>document.documentElement.scrollWidth===window.innerWidth));
+  await mobile.setViewportSize({width:680,height:360});
+  assert(await mobile.evaluate(()=>document.documentElement.scrollWidth===window.innerWidth));
+  await mobile.getByRole("button",{name:"Cerrar sesión"}).tap();
+  await mobile.getByText("Sesión cerrada. Puedes volver a abrir el mismo JAR.").waitFor();
+  assert.equal(await txt.inputValue(),"","closed session leaves no draft");
+  assert.deepEqual(failures,[]);
+  await mobile.close();
+  console.log("APKC_TERMINAL_MOBILE_TRUSTED_IME_UTF8_AND_KEYPAD_OK");
   version=0;
   await page.reload();
   await page.getByText("Selecciona un JAR de hasta 1 MiB.").waitFor();
