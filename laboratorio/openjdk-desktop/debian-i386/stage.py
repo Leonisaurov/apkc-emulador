@@ -55,7 +55,11 @@ def main():
     parser.add_argument("--visible-fixture", action="store_true",
                         help="the supplied trusted JAR is SwingGuestSerialDisplay")
     parser.add_argument("--offline", action="store_true", help="reject missing packages; no download")
+    parser.add_argument("--local-jar-loader", action="store_true",
+                        help="run a preflight-bounded JAR loaded in the guest optical drive")
     args = parser.parse_args()
+    if args.local_jar_loader and args.visible_fixture:
+        parser.error("choose the fixture-only or external-JAR mode")
     args.cache.mkdir(parents=True, exist_ok=True)
     if not args.fixture.is_file() or args.output.exists():
         parser.error("trusted source fixture must exist; output directory must not exist")
@@ -78,9 +82,15 @@ def main():
         (root / "etc/nsswitch.conf").write_text("passwd: files\ngroup: files\nhosts: files\n")
         if not os.path.lexists(root / "bin/sh"):
             (root / "bin/sh").symlink_to("/bin/busybox")
-        if args.visible_fixture:
+        if args.visible_fixture or args.local_jar_loader:
             shutil.copyfile(args.fixture, root / "opt/swing-frame.jar")
-            shutil.copyfile(HERE / "guest-init-canvas.sh", root / "init")
+            launcher = "guest-init-local-jar.sh" if args.local_jar_loader else "guest-init-canvas.sh"
+            shutil.copyfile(HERE / launcher, root / "init")
+            if args.local_jar_loader:
+                with (root / "etc/passwd").open("a") as f:
+                    f.write("apkc:x:1000:1000:APKC guest app:/tmp/apkc-user:/bin/sh\n")
+                with (root / "etc/group").open("a") as f:
+                    f.write("apkc:x:1000:\n")
         else:
             shutil.copyfile(args.fixture, root / "opt/openjdk-swing-desktop.jar")
             shutil.copyfile(HERE / "guest-init.sh", root / "init")

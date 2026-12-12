@@ -1,0 +1,93 @@
+#!/bin/busybox sh
+set -e
+B=/bin/busybox
+umask 077
+echo DEBIAN_I386_INIT_START
+$B mount -t proc proc /proc || true
+$B mount -t sysfs sysfs /sys || true
+$B mount -t devtmpfs devtmpfs /dev || true
+for spec in null:1:3 zero:1:5 random:1:8 urandom:1:9 tty:5:0 console:5:1 ttyS1:4:65; do
+ name=${spec%%:*}; pair=${spec#*:}
+ [ -c "/dev/$name" ] || $B mknod "/dev/$name" c "${pair%:*}" "${pair#*:}"
+done
+$B chmod 666 /dev/null /dev/zero /dev/random /dev/urandom
+$B mkdir -p /dev/pts /dev/shm /tmp/.X11-unix /tmp/runtime /tmp/cache /var/cache/fontconfig /run
+$B mount -t devpts devpts /dev/pts || true
+$B mount -t tmpfs tmpfs /dev/shm || true
+$B chmod 1777 /tmp /tmp/.X11-unix
+$B chmod 700 /tmp/runtime
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export HOME=/tmp XDG_RUNTIME_DIR=/tmp/runtime XDG_CACHE_HOME=/tmp/cache DISPLAY=:81 XAUTHORITY=/tmp/xauth
+export LANG=C.UTF-8 LC_ALL=C.UTF-8
+export FONTCONFIG_FILE=/etc/fonts/fonts.conf FONTCONFIG_PATH=/etc/fonts
+JAVA=/usr/lib/jvm/java-17-openjdk-i386/bin/java
+$B uname -m
+"$JAVA" -Xint -XX:ActiveProcessorCount=1 -Xmx144m -version
+echo DEBIAN_I386_OPENJDK17_VM_READY
+# No v86 NIC, relay or 9p. Linux may still create software tunnel interfaces.
+# Fail closed on an attached NIC, an IPv4 route, or missing sysfs evidence.
+if ! [ -e /sys/class/net/lo ]; then
+ echo APKC_LOCAL_JAR_NETWORK_REJECTED; exec $B sleep 3600
+fi
+for iface in /sys/class/net/*; do
+ if [ -e "$iface/device" ]; then
+  echo APKC_LOCAL_JAR_NETWORK_REJECTED; exec $B sleep 3600
+ fi
+done
+if ! [ -r /proc/net/route ] || [ "$($B wc -l < /proc/net/route)" -gt 1 ]; then
+ echo APKC_LOCAL_JAR_NETWORK_REJECTED; exec $B sleep 3600
+fi
+echo "APKC_LOCAL_JAR_SOFTWARE_INTERFACES $($B ls /sys/class/net | $B tr '\n' ' ')"
+echo APKC_LOCAL_JAR_NIC_FREE
+$B mkdir -p /mnt/apkc-input /tmp/apkc-user
+$B chmod 755 /mnt /mnt/apkc-input
+[ -b /dev/sr0 ] || $B mknod -m 600 /dev/sr0 b 11 0
+if ! $B mount -t iso9660 -o ro,nodev,nosuid,noexec,mode=0444,dmode=0555 /dev/sr0 /mnt/apkc-input; then
+ echo APKC_LOCAL_JAR_DISK_REJECTED; exec $B sleep 3600
+fi
+echo APKC_LOCAL_JAR_CD_READ_ONLY
+digest=$($B sha256sum /mnt/apkc-input/app.jar) || { echo APKC_LOCAL_JAR_REJECTED; exec $B sleep 3600; }
+echo "APKC_LOCAL_JAR_SHA256 ${digest%% *}"
+$B chown 1000:1000 /tmp/apkc-user
+$B chmod 700 /tmp/apkc-user
+as_user() {
+ /usr/bin/setpriv --reuid=1000 --regid=1000 --clear-groups --no-new-privs    --inh-caps=-all --ambient-caps=-all --bounding-set=-all "$@"
+}
+if ! as_user "$JAVA" -Xint -XX:ActiveProcessorCount=1 -Xmx64m -cp /opt/swing-frame.jar LocalJarGuard; then
+ exec $B sleep 3600
+fi
+
+/usr/bin/fc-cache -f || true
+/usr/bin/mkfontdir /usr/share/fonts/X11/misc || true
+: > "$XAUTHORITY"
+/usr/bin/xauth -f "$XAUTHORITY" add "$DISPLAY" MIT-MAGIC-COOKIE-1 "$($B hexdump -v -n 16 -e '1/1 "%02x"' /dev/urandom)"
+/usr/bin/Xvfb "$DISPLAY" -auth "$XAUTHORITY" -noreset -nolisten tcp -extension GLX -screen 0 640x480x24 > /tmp/xserver.log 2>&1 &
+xvfb=$!
+i=0
+until [ -S /tmp/.X11-unix/X81 ]; do
+ i=$((i+1))
+ if [ "$i" -gt 50 ] || ! $B kill -0 "$xvfb"; then $B cat /tmp/xserver.log; exit 6; fi
+ $B sleep 1
+done
+echo DEBIAN_I386_XVFB_SOCKET_READY
+# The same per-session cookie in two private authority files. Never use xhost or TCP.
+user_authority=/tmp/apkc-user/.Xauthority
+$B cp "$XAUTHORITY" "$user_authority"
+$B chmod 600 "$XAUTHORITY" "$user_authority"
+$B chown 1000:1000 "$user_authority"
+$B chgrp 1000 /tmp/.X11-unix/X81
+$B chmod 660 /tmp/.X11-unix/X81
+(
+ export HOME=/tmp/apkc-user TMPDIR=/tmp/apkc-user XDG_CACHE_HOME=/tmp/apkc-user
+ export XAUTHORITY="$user_authority"
+ unset XDG_RUNTIME_DIR
+ cd /tmp/apkc-user
+ result=0
+ as_user "$JAVA" -Xint -XX:ActiveProcessorCount=1 -Xmx96m -Djava.awt.headless=false \
+   -jar /mnt/apkc-input/app.jar > /tmp/apkc-user/application.log 2>&1 || result=$?
+ echo "APKC_LOCAL_JAR_EXITED $result"
+) &
+echo APKC_LOCAL_JAR_STARTED_AS_UID_1000
+$B stty -F /dev/ttyS1 raw -echo ispeed 115200 ospeed 115200
+"$JAVA" -Xint -XX:ActiveProcessorCount=1 -Xmx96m -Djava.awt.headless=false  -jar /opt/swing-frame.jar --external < /dev/ttyS1
+exec $B sleep 3600

@@ -1,0 +1,26 @@
+const fs = require("node:fs");
+const path = require("node:path");
+const assert = require("node:assert/strict");
+
+(async () => {
+  const js = fs.readFileSync(path.join(__dirname, "local-jar-iso.js"));
+  const {localJarIso, MAX_LOCAL_JAR} = await import("data:text/javascript;base64," + js.toString("base64"));
+  for (const bytes of [new Uint8Array(0), Uint8Array.of(0,0,0,0), new Uint8Array(MAX_LOCAL_JAR+1)]) {
+    assert.throws(() => localJarIso(bytes));
+  }
+  const input = Uint8Array.of(80,75,3,4,240,1,78,111,0,255);
+  const image = Buffer.from(localJarIso(input));
+  const block = 2048;
+  assert.equal(image.length,22*block);
+  assert.equal(image.toString("ascii",16*block+1,16*block+6),"CD001");
+  assert.equal(image.readUInt32LE(16*block+80),22);
+  assert.equal(image.readUInt32BE(16*block+84),22);
+  assert.equal(image[17*block],255);
+  const entry = 20*block+68;
+  assert.equal(image.readUInt32LE(entry+2),21);
+  assert.equal(image.readUInt32LE(entry+10),input.length);
+  assert.equal(image.toString("ascii",entry+33,entry+33+image[entry+32]),"APP.JAR;1");
+  assert.deepEqual(image.subarray(21*block,21*block+input.length),Buffer.from(input));
+  assert(image.subarray(21*block+input.length).every(n=>n===0));
+  console.log("LOCAL_JAR_RAM_ISO_BOUNDED_FIXED_NAME_EXACT_OK");
+})().catch(error=>{console.error(error);process.exitCode=1;});

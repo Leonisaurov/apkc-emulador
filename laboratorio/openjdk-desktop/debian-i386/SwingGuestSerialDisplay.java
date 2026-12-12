@@ -39,7 +39,8 @@ public final class SwingGuestSerialDisplay {
     }
 
     public static void main(String[] args) throws Exception {
-        OpenJdkSwingDesktop.main(new String[0]);
+        if (args.length == 0) OpenJdkSwingDesktop.main(new String[0]);
+        else if (args.length != 1 || !args[0].equals("--external")) throw new IllegalArgumentException();
         if (GraphicsEnvironment.isHeadless()) throw new IllegalStateException("expected X11");
         Robot robot = new Robot();
         robot.setAutoDelay(20);
@@ -65,6 +66,9 @@ public final class SwingGuestSerialDisplay {
                 case "E":
                     if (words.length != 1) throw new IllegalArgumentException("invalid enter");
                     key(robot, KeyEvent.VK_ENTER);
+                    break;
+                case "S":
+                    if (words.length != 1) throw new IllegalArgumentException("invalid refresh");
                     break;
                 default:
                     throw new IllegalArgumentException("unknown fixture event");
