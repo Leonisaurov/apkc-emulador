@@ -23,3 +23,15 @@ CHROME=/ruta/al/chromium node probar-rune-pestanas.cjs /ruta/privada /ruta/servi
 El caso normal comprueba el puntero y las dos pestañas con capturas reales. Con `--verify-writing`, el arnés espera además que el campo de la segunda pestaña dibuje el cursor de texto después del clic, no solo que aparezca su título. Luego envía exactamente un `T` y comprueba visualmente el texto. En la ejecución de referencia el cursor se vio después de 9 s y el texto exacto en el 15.º cuadro de comprobación; el antiguo límite de 12 cuadros no era suficiente para ese caso. La prueba no demuestra que esperar al cursor sea necesario ni explica toda la latencia.
 
 Con `--diagnose-tab-retention` se verifica que la primera pestaña quede activa y vacía y que, tras volver a la segunda, siga visible el mismo texto, sin reenviarlo. La selección se verifica por los píxeles del tab activo, no por el mero número de cuadros. En una pasada real el texto se vio a los 48.5 s, el primer cambio a los 52.5 s y el regreso a la segunda pestaña a los 62.9 s; cada comprobación queda acotada por 90 s. El caso termina pulsando «Cerrar sesión». Son mediciones de esta sesión, no una garantía de rendimiento; no se prueba guardado en disco ni persistencia tras reiniciar.
+
+### Segunda aplicación gráfica pública: ImageJ 1.36b
+
+Obtén `ij136b.jar` del [archivo oficial de ImageJ](https://imagej.net/ij/download/jars/) y consérvalo fuera del repositorio. El arnés verifica el SHA-256 `28dad2da5c0231beb7bcba050050f4458a9e0ea8b1d3981e8cc609f053233b26`. ImageJ usa AWT para esta ventana. No lo ejecutes en el anfitrión para esta prueba.
+
+```sh
+CHROME=/ruta/al/chromium node probar-imagej.cjs /ruta/privada /ruta/servir.py /ruta/privada/ij136b.jar
+```
+
+En una pasada real, el JAR original abrió su ventana, descartó el aviso por falta de plugins y, en **File → New**, aceptó 64×64 y el relleno negro para una imagen de 8 bits. Pulsar **OK** abrió la ventana de la imagen y los 4096 píxeles medidos dentro del borde fueron RGB(0,0,0). El subtítulo del programa recorta el tipo al dibujar la ventana de 64 píxeles de ancho, así que se comprueba el tipo en el diálogo antes de crearla, no en el subtítulo truncado.
+
+`--invert` también verifica que el menú real de AWT muestre **Edit → Invert**, activa ese elemento con el puntero y confirma que los mismos 4096 píxeles cambien de negro puro a blanco puro. La ejecución de referencia completó el cierre de sesión (la VM quedó nula) y salió con código cero. El menú tardó aproximadamente 99 segundos en aparecer en esa ejecución; el resultado demuestra la operación, no buen rendimiento ni compatibilidad de todas las funciones de ImageJ.

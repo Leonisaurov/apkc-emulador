@@ -1,0 +1,174 @@
+'use strict';
+const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
+const fs = require('node:fs');
+const path = require('node:path');
+const {spawn, execFileSync} = require('node:child_process');
+const {chromium} = require('playwright');
+const {performance} = require('node:perf_hooks');
+
+const [work, server, jar, operation] = process.argv.slice(2);
+assert(operation === undefined || operation === '--invert');
+const digest = crypto.createHash('sha256').update(fs.readFileSync(jar)).digest('hex');
+assert.equal(digest, '28dad2da5c0231beb7bcba050050f4458a9e0ea8b1d3981e8cc609f053233b26');
+const serv = spawn('python3', [server, path.join(work, 'dist'), '--port', '0'],
+  {stdio:['ignore','pipe','inherit']});
+(async () => {
+  const base = await new Promise((resolve,reject) => {
+    serv.stdout.once('data', b => resolve(b.toString().trim()));
+    serv.once('error',reject);
+  });
+  const browser = await chromium.launch({executablePath:process.env.CHROME,
+    args:['--disable-background-networking']});
+  const page = await browser.newPage({viewport:{width:1100,height:900}});
+  const errors=[], sockets=[], denied=[];
+  page.on('pageerror', e => errors.push(e.message));
+  page.on('websocket', socket => sockets.push(socket.url()));
+  await page.route('**/*', route => {
+    const request = route.request();
+    if (new URL(request.url()).origin === new URL(base).origin
+        && request.method() === 'GET' && request.postData() === null) return route.continue();
+    denied.push(request.url());
+    return route.abort();
+  });
+  let report;
+  try {
+    await page.goto(new URL('java-desktop/',base).href);
+    await page.getByLabel('JAR local',{exact:true}).setInputFiles(jar);
+    await page.getByRole('button',{name:'Abrir JAR',exact:true}).click();
+    report = setInterval(async()=>{try{
+      console.log('IMAGEJ_STATE', ...(await page.evaluate(()=>[window.frames,document.querySelector('#status')?.textContent])));
+    }catch{}}, 12000);
+    await page.getByRole('status').getByText('Ventana X11 de la aplicación lista.').waitFor({timeout:210000});
+    const serial = await page.evaluate(() => window.serial);
+    for (const mark of ['NIC_FREE','CD_READ_ONLY','UID_CAPS_GUARD_OK','SHA256 '+digest])
+      assert(serial.includes('APKC_LOCAL_JAR_'+mark),mark);
+    const canvas = page.getByLabel('Pantalla de OpenJDK');
+    const click = (x,y) => canvas.click({position:{x,y}});
+    let capture = 0;
+    async function scan(stage, bounds, psm, accept, expectedTab) {
+      const started=performance.now(), deadline=started+130_000;
+      while (performance.now()<deadline) {
+        const old = await page.evaluate(()=>window.frames);
+        await page.getByRole('button',{name:'Actualizar pantalla'}).click({timeout: Math.max(1,deadline-performance.now())});
+        await page.waitForFunction(old=>window.frames>old,old,{timeout:Math.ceil(Math.max(1,deadline-performance.now()))});
+        const picture = await page.evaluate(([x,y,w,h])=>{
+          const canvas=document.querySelector('#openjdk');
+          const buf=document.createElement('canvas');
+          buf.width=w*6; buf.height=h*6;
+          const ctx=buf.getContext('2d');
+          ctx.drawImage(canvas,x,y,w,h,0,0,buf.width,buf.height);
+          return buf.toDataURL('image/png').split(',')[1];
+        }, bounds);
+        const id=++capture;
+        const file=path.join(work,'imagej-'+stage+'-'+id+'.png');
+        fs.writeFileSync(file,Buffer.from(picture,'base64'));
+        const text=execFileSync('tesseract',[file,'stdout','--psm',String(psm)],
+          {timeout:15000,stdio:['ignore','pipe','ignore']}).toString().trim();
+        const tab=expectedTab === undefined ? undefined : await page.evaluate(()=>{
+          const context=document.querySelector('#openjdk').getContext('2d');
+          const isBlue=x=>{
+            const p=context.getImageData(x,38,1,1).data;
+            return p[0]===200 && p[1]===221 && p[2]===242;
+          };
+          return isBlue(83) && !isBlue(175) ? 1 : isBlue(175) && !isBlue(83) ? 2 : 0;
+        });
+        console.log('IMAGEJ_SCREEN',stage,id,Math.round(performance.now()-started),tab,JSON.stringify(text));
+        if (accept(text) && tab===expectedTab) { await canvas.screenshot({path:path.join(work,'imagej-'+stage+'.png')}); return; }
+      }
+      assert.fail('No se observó '+stage);
+    }
+    console.log('IMAGEJ_PRIVATE_NIC_FREE_GUEST_READY',digest);
+    console.log('IMAGEJ_PRIVATE_NIC_FREE_GUEST_READY',digest);
+    await scan('startup-tip',[141,96,357,92],6,t=>/Plugins folder not found/i.test(t));
+    await click(320,170);
+    await scan('toolbar',[150,77,462,23],7,t=>/1\.36b/.test(t));
+    await click(171,44);
+    await scan('file-menu',[151,57,203,275],6,t=>/New/.test(t)&&/Open/.test(t)&&/Quit/.test(t));
+    await click(178,63);
+    await scan('new-dialog',[228,66,185,251],6,t=>/8-bit/.test(t)&&/400/.test(t)&&/Height/i.test(t));
+    const type=async text=>{
+      await page.getByLabel('Escribir en la ventana',{exact:true}).fill(text);
+      await page.getByRole('button',{name:'Enviar',exact:true}).click();
+    };
+    await type('64');
+    await scan('width',[299,170,45,28],7,t=>/64/.test(t));
+    await click(313,216);
+    await type('64');
+    await scan('height',[299,204,45,28],7,t=>/64/.test(t));
+    await click(371,147);
+    await scan('fill-options',[292,130,115,130],6,t=>/Black/.test(t)&&/White/.test(t));
+    await click(316,186);
+    await scan('selected-black',[294,134,88,24],8,t=>/Black/.test(t));
+    console.log('IMAGEJ_ORIGINAL_NEW_DIALOG_64x64_8BIT_BLACK_SELECTED_OK',digest);
+    // ImageJ clips its subtitle in this small window; the dialog above
+    // establishes its 8-bit type, and the rendered window establishes size.
+    await click(310,296);
+    await scan('black-image',[0,90,100,110],11,t=>/64\s*[xX×]\s*64/.test(t));
+    const blackPixelCount=await page.evaluate(()=>{
+      const c=document.getElementById('openjdk').getContext('2d');
+      const pixels=c.getImageData(10,116,64,64).data;
+      let count=0;
+      for(let i=0;i<pixels.length;i+=4) {
+        if(pixels[i]===0&&pixels[i+1]===0&&pixels[i+2]===0&&pixels[i+3]===255)count++;
+      }
+      // Require the real ImageJ white bezel around the black picture,
+      // rather than sampling the black desktop by itself.
+      const left=c.getImageData(6,146,1,1).data, right=c.getImageData(76,146,1,1).data;
+      return left[0]===255&&right[0]===255 ? count : 0;
+    });
+    assert.equal(blackPixelCount,4096);
+    console.log('IMAGEJ_REAL_CREATED_64x64_BLACK_8BIT',digest,blackPixelCount);
+    const blackSnapshot=path.join(work,'imagej-black-image.png');
+    if (operation === '--invert') {
+      await click(215,44);
+      await scan('edit-menu',[190,55,330,400],6,t=>/Invert/i.test(t)&&/Copy/i.test(t));
+      const editImageID=path.join(work,'imagej-edit-menu-'+capture+'.png');
+      const option=execFileSync('tesseract',[editImageID,'stdout','--psm','6','tsv'],{stdio:['ignore','pipe','ignore']})
+        .toString().split('\n').map(row=>row.split('\t')).find(row=>/^Invert$/i.test(row[11]?.trim()));
+      assert(option,'Could not locate Invert in the observed Edit menu');
+      await click(190+Math.floor((Number(option[6])+Number(option[8])/2)/6),
+                  55+Math.floor((Number(option[7])+Number(option[9])/2)/6));
+      const before=await page.evaluate(async data=>{
+        const image=new Image();
+        image.src='data:image/png;base64,'+data;
+        await image.decode();
+        const buf=document.createElement('canvas'); buf.width=640; buf.height=480;
+        const context=buf.getContext('2d'); context.drawImage(image,0,0);
+        return Array.from(context.getImageData(0,0,640,480).data);
+      },fs.readFileSync(blackSnapshot).toString('base64'));
+      const until=performance.now()+130_000;
+      let conversion;
+      while(performance.now()<until) {
+        const old=await page.evaluate(()=>window.frames);
+        await page.getByRole('button',{name:'Actualizar pantalla'}).click({timeout:Math.max(1,until-performance.now())});
+        await page.waitForFunction(old=>window.frames>old,old,{timeout:Math.ceil(Math.max(1,until-performance.now()))});
+        conversion=await page.evaluate(before=>{
+          const ctx=document.querySelector('#openjdk').getContext('2d');
+          const after=ctx.getImageData(0,0,640,480).data;
+          // Find the actual 64x64 uniform canvas conversion below the toolbar;
+          // reject a black desktop recolor or mere modal text/popup pixels.
+          const grid=new Uint16Array(641*481);
+          for(let y=100;y<480;y++)for(let x=0;x<640;x++){
+            const o=(y*640+x)*4;
+            if(before[o]===0&&before[o+1]===0&&before[o+2]===0&&
+               after[o]===255&&after[o+1]===255&&after[o+2]===255){
+               const index=(y+1)*641+x+1;
+               grid[index]=1+Math.min(grid[index-1],grid[index-641],grid[index-642]);
+               if(grid[index]>=64)return {x:x-31,y:y-31,before:[0,0,0],after:[255,255,255],square:64};
+            }
+          }
+          return null;
+        },before);
+        if(conversion)break;
+      }
+      assert(conversion,'No 64×64 black-to-white conversion observed');
+      await canvas.screenshot({path:path.join(work,'imagej-after-invert.png')});
+      console.log('IMAGEJ_REAL_EDIT_INVERT_64x64_EXACT',JSON.stringify(conversion),digest);
+    }
+    await page.getByRole('button',{name:'Cerrar sesión'}).click();
+    await page.waitForFunction(()=>window.vm===null&&!document.getElementById('boot-jar').disabled, null, {timeout:30_000});
+    assert.deepEqual([denied,errors,sockets],[[],[],[]]);
+  }catch(e){console.error(await page.evaluate(()=>[window.frames,window.serial?.slice(-6000)]));throw e;}
+  finally{clearInterval(report);await page.close();await browser.close();}
+})().catch(e=>{console.error(e);process.exitCode=1;}).finally(()=>serv.kill());
