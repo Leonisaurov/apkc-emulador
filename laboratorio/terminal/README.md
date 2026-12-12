@@ -12,7 +12,9 @@ misma vista a una JVM en el invitado preparado con PTY.
 - `onInput(bytes)` entrega pulsaciones; `resize(cols, rows)` ajusta ambas
   pantallas y emite `onResize({cols, rows})` dentro de 16–240 columnas y
   8–80 filas. Teclas de flecha, desplazamiento, Enter, Tab, Backspace,
-  Ctrl+A–Z y un carácter sencillo. Mayúsculas + Escape libera el foco.
+  Ctrl+A–Z y un carácter sencillo. Flechas, Inicio y Fin respetan el
+  modo de cursor que activa la aplicación (DEC DECCKM), también en el
+  teclado en pantalla para las cuatro flechas. Mayúsculas + Escape libera el foco.
 - CSI básico: posición y desplazamiento del cursor, borrado de línea y
   pantalla, inserción/eliminación/borrado de caracteres en una fila,
   región de desplazamiento vertical con inserción y eliminación de líneas,

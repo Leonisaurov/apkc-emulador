@@ -175,12 +175,12 @@ terminalText.addEventListener("keydown", event => {
   event.preventDefault();
   if (!event.repeat) sendTerminalText();
 });
-for (const [id,value] of [
-  ["terminal-enter","\r"],["terminal-escape","\x1b"],["terminal-tab","\t"],
-  ["terminal-left","\x1b[D"],["terminal-up","\x1b[A"],["terminal-down","\x1b[B"],["terminal-right","\x1b[C"],
-  ["terminal-interrupt","\x03"],
+for (const [id,key,ctrlKey=false] of [
+  ["terminal-enter","Enter"],["terminal-escape","Escape"],["terminal-tab","Tab"],
+  ["terminal-left","ArrowLeft"],["terminal-up","ArrowUp"],["terminal-down","ArrowDown"],["terminal-right","ArrowRight"],
+  ["terminal-interrupt","c",true],
 ]) {
-  document.getElementById(id).addEventListener("click", () => sendTerminal(terminalEncoder.encode(value)));
+  document.getElementById(id).addEventListener("click", () => active?.terminalView?.pressKey(key,ctrlKey));
 }
 terminalSize.addEventListener("change", () => {
   const size = {normal:[80,24], compact:[48,18], large:[100,30]}[terminalSize.value];

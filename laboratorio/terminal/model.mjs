@@ -13,7 +13,7 @@ export class TerminalModel {
     this.main=this.newScreen();
     this.alt=null;
     this.attr=normal;
-    this.cursorVisible=true;
+    this.cursorVisible=true;this.applicationCursor=false;
     this.decoder=new TextDecoder("utf-8");
     this.resetParser();
   }
@@ -25,7 +25,7 @@ export class TerminalModel {
     this.main=this.newScreen();
     this.alt=null;
     this.attr=normal;
-    this.cursorVisible=true;
+    this.cursorVisible=true;this.applicationCursor=false;
     this.decoder=new TextDecoder("utf-8");
     this.resetParser();
   }
@@ -164,7 +164,8 @@ export class TerminalModel {
       if(!"hl".includes(final))return;
       const enabled=final==="h";
       for(const code of p){
-        if(code===25)this.cursorVisible=enabled;
+        if(code===1)this.applicationCursor=enabled;
+        else if(code===25)this.cursorVisible=enabled;
         else if(code===1049){
           if(enabled&&!this.alt){this.mainAltAttr=this.attr;this.alt=this.newScreen();this.attr=normal;}
           if(!enabled&&this.alt){this.alt=null;this.attr=this.mainAltAttr??normal;this.mainAltAttr=null;}
@@ -223,7 +224,7 @@ export class TerminalModel {
       else if(ch==="D")this.linefeed();
       else if(ch==="M")this.reverseIndex();
       else if(ch==="E"){this.cursor(0,this.screen.y);this.linefeed();}
-      else if(ch==="c"){this.main=this.newScreen();this.alt=null;this.attr=normal;this.cursorVisible=true;}
+      else if(ch==="c"){this.main=this.newScreen();this.alt=null;this.attr=normal;this.cursorVisible=true;this.applicationCursor=false;}
       return;
     }
     if(this.state==="csi"||this.state==="csiDiscard"){

@@ -6,6 +6,7 @@ const ANSI_KEYS={
   Home:"\x1b[H",End:"\x1b[F",PageUp:"\x1b[5~",PageDown:"\x1b[6~",Insert:"\x1b[2~",Delete:"\x1b[3~",
   Enter:"\r",Backspace:"\x7f",Escape:"\x1b",Tab:"\t",
 };
+const APPLICATION_CURSOR={ArrowUp:"A",ArrowDown:"B",ArrowRight:"C",ArrowLeft:"D",Home:"H",End:"F"};
 const PALETTE=["#161b22","#e05b62","#7ccb7e","#d8b46a","#6a9be0","#c580da","#56c5c9","#cbd5df",
   "#69778a","#ff8086","#a4e5a6","#f8d991","#9abaff","#e9aafa","#87efec","#fff"];
 const DEFAULT_FG="#e4e9f0",DEFAULT_BG="#10151d";
@@ -19,7 +20,7 @@ export function encodeTerminalText(text){
   return bytes.length <= MAX_TERMINAL_INPUT ? bytes : null;
 }
 
-export function encodeKey(event){
+export function encodeKey(event,applicationCursor=false){
   if(event.isComposing||event.keyCode===229||event.metaKey||event.altKey)return null;
   const key=event.key;
   if(event.ctrlKey){
@@ -28,6 +29,7 @@ export function encodeKey(event){
     return code===undefined?null:typeof code==="number"?Uint8Array.of(code):enc.encode(code);
   }
   if(key==="Tab"&&event.shiftKey)return enc.encode("\x1b[Z");
+  if(applicationCursor&&Object.hasOwn(APPLICATION_CURSOR,key))return enc.encode("\x1bO"+APPLICATION_CURSOR[key]);
   if(Object.hasOwn(ANSI_KEYS,key))return enc.encode(ANSI_KEYS[key]);
   return [...key].length===1?enc.encode(key):null;
 }
@@ -95,7 +97,7 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
   function schedule(){if(!destroyed&&frame===null)frame=win.requestAnimationFrame(paint);}
   function input(event){
     if(destroyed||doc.activeElement!==screen)return;
-    const bytes=encodeKey(event);
+    const bytes=encodeKey(event,model.applicationCursor);
     if(!bytes)return;
     // Tab continues the terminal's own interaction; Escape provides a focus exit via Shift+Escape.
     if(event.key==="Escape"&&event.shiftKey){screen.blur();return;}
@@ -106,6 +108,11 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
   paint();
   return {
     element:screen,
+    pressKey(key,ctrlKey=false){
+      if(destroyed)return;
+      const bytes=encodeKey({key,ctrlKey},model.applicationCursor);
+      if(bytes)onInput(bytes);
+    },
     output(bytes){if(!destroyed){model.write(bytes);schedule();}},
     resize(newCols,newRows){
       if(destroyed||!model.resize(...bounded(newCols,newRows)))return false;

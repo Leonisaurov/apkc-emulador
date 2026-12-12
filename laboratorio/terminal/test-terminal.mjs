@@ -188,3 +188,23 @@ assert.equal(row(4,acs),"qqqq    ");
 ac("\x1b(0\x1bcq");
 assert.equal(row(0,acs),"q       ");
 console.log("APKC_TERMINAL_DEC_SPECIAL_GRAPHICS_CURSES_BOX_OK");
+
+const cursorKeys=new TerminalModel(8,4);
+const key=(name)=>[...encodeKey({key:name},cursorKeys.applicationCursor)];
+assert.deepEqual(key("ArrowUp"),[27,91,65]);
+send("\x1b[?1;25h",cursorKeys);
+for(const [name,final] of [["ArrowUp",65],["ArrowDown",66],["ArrowRight",67],
+    ["ArrowLeft",68],["Home",72],["End",70]])
+  assert.deepEqual(key(name),[27,79,final],name);
+assert.deepEqual(key("PageDown"),[27,91,54,126]);
+send("\x1b[?1049h\x1b[?1049l",cursorKeys);
+cursorKeys.resize(6,3);
+assert.deepEqual(key("End"),[27,79,70]);
+send("\x1b[1l\x1b[?1 l",cursorKeys);
+assert.equal(cursorKeys.applicationCursor,true);
+send("\x1b[?1;25l",cursorKeys);
+assert.deepEqual(key("Home"),[27,91,72]);
+send("\x1b[?1h",cursorKeys);
+cursorKeys.reset();
+assert.deepEqual(key("ArrowUp"),[27,91,65]);
+console.log("APKC_TERMINAL_APPLICATION_CURSOR_KEYS_OK");

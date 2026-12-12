@@ -160,6 +160,24 @@ const server=http.createServer((q,r)=>{
   assert.deepEqual(await calls(),[uart(composed),uart("🙂".repeat(48)),uart("\x1b"),uart("\t"),
     uart("\x1b[D"),uart("\x1b[A"),uart("\x1b[B"),uart("\x1b[C"),uart("\x03"),
     uart("\x03"),uart("\x1b[D"),[1,"R 18 48\n"]]);
+  // Feed guest output through the real UART adapter; tap actual chooser keypad.
+  const guestOutput=data=>mobile.evaluate(data=>fakeRuns[0].line("APKC_TTY_DATA "+btoa(data)),data);
+  const beforeCursorMode=(await calls()).length;
+  await guestOutput("\x1b[?");
+  await guestOutput("1h");
+  await mobile.getByRole("button",{name:"Flecha arriba",exact:true}).tap();
+  await termMobile.focus();
+  await termMobile.press("ArrowLeft");
+  await termMobile.press("Home");
+  await guestOutput("\x1b]0;\x1b[?1l\x07\x1bP\x1b[?1l\x1b\\");
+  await mobile.getByRole("button",{name:"Flecha abajo",exact:true}).tap();
+  await guestOutput("\x1b[?1l");
+  await mobile.getByRole("button",{name:"Flecha derecha",exact:true}).tap();
+  await guestOutput("\x1b[?1h\x1bc");
+  await termMobile.focus();
+  await termMobile.press("ArrowLeft");
+  assert.deepEqual((await calls()).slice(beforeCursorMode),
+    [uart("\x1bOA"),uart("\x1bOD"),uart("\x1bOH"),uart("\x1bOB"),uart("\x1b[C"),uart("\x1b[D")]);
   assert(await mobile.evaluate(()=>document.documentElement.scrollWidth===window.innerWidth));
   await mobile.setViewportSize({width:680,height:360});
   assert(await mobile.evaluate(()=>document.documentElement.scrollWidth===window.innerWidth));
