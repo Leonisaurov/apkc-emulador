@@ -52,6 +52,8 @@ def main():
     parser.add_argument("fixture", type=Path, help="locally compiled trusted OpenJDK Swing fixture JAR")
     parser.add_argument("output", type=Path, help="destination directory for desktop.ext2 and boot.gz")
     parser.add_argument("--mke2fs", default="mke2fs")
+    parser.add_argument("--visible-fixture", action="store_true",
+                        help="the supplied trusted JAR is SwingGuestSerialDisplay")
     parser.add_argument("--offline", action="store_true", help="reject missing packages; no download")
     args = parser.parse_args()
     args.cache.mkdir(parents=True, exist_ok=True)
@@ -76,8 +78,12 @@ def main():
         (root / "etc/nsswitch.conf").write_text("passwd: files\ngroup: files\nhosts: files\n")
         if not os.path.lexists(root / "bin/sh"):
             (root / "bin/sh").symlink_to("/bin/busybox")
-        shutil.copyfile(args.fixture, root / "opt/openjdk-swing-desktop.jar")
-        shutil.copyfile(HERE / "guest-init.sh", root / "init")
+        if args.visible_fixture:
+            shutil.copyfile(args.fixture, root / "opt/swing-frame.jar")
+            shutil.copyfile(HERE / "guest-init-canvas.sh", root / "init")
+        else:
+            shutil.copyfile(args.fixture, root / "opt/openjdk-swing-desktop.jar")
+            shutil.copyfile(HERE / "guest-init.sh", root / "init")
         (root / "init").chmod(0o755)
         # No GLX in this Xvfb-only proof: do not stage unused Mesa DRI/LLVM.
         for directory in ("usr/share/doc", "usr/share/man", "usr/share/locale", "usr/lib/i386-linux-gnu/dri"):
