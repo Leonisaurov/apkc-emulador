@@ -16,10 +16,11 @@ import (
 func run() error {
 	display := flag.Int("display", -1, "local IPv4 TCP X11 display number (required)")
 	auth := flag.String("xauthority", "", "explicit Xauthority file for the display (required)")
+	swing := flag.Bool("swing", false, "run a bounded Swing window and its Java button listener")
 	duration := flag.Duration("duration", 15*time.Second, "time to keep the window open (1s–1m)")
 	flag.Parse()
 	if *display < 0 || *display > 59535 || *auth == "" || *duration < time.Second || *duration > time.Minute || flag.NArg() != 1 {
-		return errors.New("usage: jar-x11 -display N -xauthority FILE [-duration 15s] FILE.jar")
+		return errors.New("usage: jar-x11 -display N -xauthority FILE [-swing] [-duration 15s] FILE.jar")
 	}
 	f, err := os.Open(flag.Arg(0))
 	if err != nil {
@@ -29,6 +30,17 @@ func run() error {
 	st, err := f.Stat()
 	if err != nil {
 		return err
+	}
+	if *swing {
+		session, view, err := javase.StartSwing(f, st.Size())
+		if err != nil {
+			return err
+		}
+		cookie, err := readCookie(*auth, *display)
+		if err != nil {
+			return err
+		}
+		return serveSwing(*display, cookie, session, view, *duration)
 	}
 	out, frame, err := javase.RunPreview(f, st.Size())
 	if err != nil {

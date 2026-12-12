@@ -12,6 +12,10 @@ const (
 	maxSwingText     = 160
 )
 
+// ErrNotSwing allows the browser to preserve the ordinary preview's diagnostic
+// when a JAR does not declare the minimal Swing window type at all.
+var ErrNotSwing = errors.New("no Swing JFrame in the entry class")
+
 type SwingView struct {
 	Title       string `json:"title"`
 	Button      string `json:"button"`
@@ -35,6 +39,16 @@ func StartSwing(r io.ReaderAt, size int64) (*SwingSession, SwingView, error) {
 	m, err := loadRunnable(r, size)
 	if err != nil {
 		return nil, SwingView{}, err
+	}
+	foundWindow := false
+	for _, c := range m.pool {
+		if c.tag == 7 && int(c.index) < len(m.pool) && m.pool[c.index].tag == 1 && m.pool[c.index].text == jFrame {
+			foundWindow = true
+			break
+		}
+	}
+	if !foundWindow {
+		return nil, SwingView{}, ErrNotSwing
 	}
 	s := &SwingSession{}
 	if _, err := executeJava(m, maxSteps, nil, &s.state, value{kind: arguments}); err != nil {

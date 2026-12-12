@@ -71,6 +71,7 @@ func readCookie(path string, display int) ([]byte, error) {
 type setup struct {
 	base, mask, root uint32
 	maxWords         uint16
+	minKey, maxKey   byte
 }
 
 func padded(n int) int { return (n + 3) &^ 3 }
@@ -113,7 +114,7 @@ func setupScreen(p []byte) (setup, error) {
 			v := q[j*24:]
 			if depth == 24 && le.Uint32(v) == id && v[4] == 4 && le.Uint32(v[8:]) == 0xff0000 &&
 				le.Uint32(v[12:]) == 0x00ff00 && le.Uint32(v[16:]) == 0x0000ff {
-				return setup{le.Uint32(p[4:]), le.Uint32(p[8:]), le.Uint32(r), le.Uint16(p[18:])}, nil
+				return setup{le.Uint32(p[4:]), le.Uint32(p[8:]), le.Uint32(r), le.Uint16(p[18:]), p[26], p[27]}, nil
 			}
 		}
 		q = q[n*24:]

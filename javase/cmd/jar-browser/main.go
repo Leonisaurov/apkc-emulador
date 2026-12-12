@@ -4,6 +4,7 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"syscall/js"
 
 	"github.com/Leonisaurov/apkc-emulador/javase"
@@ -29,8 +30,13 @@ func main() {
 		if err != nil {
 			s, initial, swingErr := javase.StartSwing(bytes.NewReader(b), int64(size))
 			if swingErr == nil {
-				session = s
+				if initial.Interactive {
+					session = s
+				}
 				return map[string]any{"swing": view(initial)}
+			}
+			if errors.Is(swingErr, javase.ErrNotSwing) {
+				return map[string]any{"error": err.Error()}
 			}
 			return map[string]any{"error": swingErr.Error()}
 		}

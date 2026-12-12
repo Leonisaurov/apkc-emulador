@@ -15,7 +15,7 @@ self.onmessage = async ({data: file}) => {
     const bytes = new Uint8Array(await file.arrayBuffer());
     self.runJavaSEPreview = (execute, click) => {
       const result = execute(bytes);
-      if (result.swing) {
+      if (result.swing?.interactive) {
         self.onmessage = ({data}) => {
           if (data === "click") self.postMessage(click());
         };
