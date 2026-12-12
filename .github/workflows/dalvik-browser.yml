@@ -42,6 +42,12 @@ jobs:
           chmod +x "$ANDROID_HOME/build-tools/34.0.0/"{aapt2,d8,apksigner}
           echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
           mkdir -p evidence
+          (cd web/apkc && go test -list '^TestD216' .) | tee evidence/d216-inventory.log
+          grep -qx TestD216AppendChar evidence/d216-inventory.log
+          grep -qx TestD216ForNameLoader evidence/d216-inventory.log
+          (cd web/apkc && go test -count=1 -run '^TestD216' -v .) | tee evidence/d216-go.log
+          grep -q '^--- PASS: TestD216AppendChar ' evidence/d216-go.log
+          grep -q '^--- PASS: TestD216ForNameLoader ' evidence/d216-go.log
           bash laboratorio/fixtures/contador/build.sh "$PWD/evidence/contador.apk"
           bash laboratorio/fixtures/input/build.sh "$PWD/evidence/input.apk"
           bash laboratorio/fixtures/d13/build.sh "$PWD/evidence/d13.apk"

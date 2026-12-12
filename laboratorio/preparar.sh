@@ -6,7 +6,7 @@ WEB=$(CDPATH= cd -- "${1:?ruta de apkc-web}" && pwd)
 mkdir -p "${2:?directorio de salida}"
 DIST=$(CDPATH= cd -- "$2" && pwd)
 case "$DIST/" in "$LAB/"*) echo 'La salida debe estar fuera de laboratorio/' >&2; exit 2;; esac
-sh "$WEB/tools/materializar-emulador.sh" "$WEB" "$(dirname "$LAB")"
+sh "$LAB/materializar-preview.sh" "$(dirname "$LAB")" "$WEB"
 (cd "$WEB/apkc" && GOOS=js GOARCH=wasm CGO_ENABLED=0 go build -trimpath -o "$DIST/apkc.wasm" .)
 cp "$LAB/index.html" "$LAB/style.css" "$LAB/app.js" "$LAB/host.js" "$LAB/interaccion.js" "$DIST/"
 mkdir -p "$DIST/vendor"; cp "$LAB/vendor/"* "$DIST/vendor/"
