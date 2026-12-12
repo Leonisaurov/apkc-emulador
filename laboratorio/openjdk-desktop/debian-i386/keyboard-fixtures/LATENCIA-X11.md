@@ -53,3 +53,42 @@ aviso tomó 10.428 s, abrir File 15.423 s y abrir New 27.041 s. Chromium y el
 huésped cerraron correctamente. Se conservan las condiciones de admisión
 local e invitado sin NIC. Estos tiempos siguen siendo altos y no son una
 garantía de rendimiento ni un nuevo ensayo de inversión completa.
+
+## Regresión Rune con el frontend nuevo
+
+En Chromium, OpenJDK 17 del invitado, Rune 1.0.5 original, mismo disco y sin
+cambiar el arnés, la sesión llegó a una segunda pestaña, envió un único
+`T apkcproof`, comprobó la primera pestaña vacía y volvió a encontrar el
+mismo texto en la segunda, sin reenvío. Cerró limpiamente.
+
+| Acción de Rune | Control histórico | Con capturas agrupadas |
+| --- | ---: | ---: |
+| Escribir en la segunda pestaña | 48.520 s | 20.323 s |
+| Volver a la primera, vacía | 52.478 s | 19.533 s |
+| Volver a la segunda con el texto | 62.902 s | 23.032 s |
+
+La segunda pestaña se abrió en 13.686 s. Los PNG de la segunda pestaña tras
+escribir y tras regresar fueron idénticos byte por byte. Esto no demuestra
+que ambos intervalos de ejecución sean estadísticamente repetibles.
+
+## Siguiente experimento de captura: compresión PNG sin pérdida
+
+`MeasureLosslessCapture.java` sólo lee capturas que ya existen. No ejecuta
+aplicaciones externas, no utiliza una VM y no modifica el puente. En
+OpenJDK 21 anfitrión, con cuatro muestras de Rune/ImageJ y siete
+codificaciones por combinación, todos los píxeles decodificados coincidieron
+exactamente. El parámetro 0.75 tomó entre 3.86 y 4.47 ms de CPU mediana, frente
+a 5.27–7.06 ms de la configuración sin parámetro, pero transmitió entre 1.69
+y 1.87 veces más bytes que el PNG anterior. El parámetro 1 generó 922614 bytes,
+fuera del límite de 140000. No se recomienda cambiar el nivel con esos
+resultados: falta medir el equilibrio de CPU y tránsito en el invitado i386
+interpretado, y más bytes pueden aumentar la demora.
+
+```sh
+java -Djava.awt.headless=true MeasureLosslessCapture.java /ruta/a/capturas/*.png
+```
+
+Un siguiente candidato es reconocer cuadros con los mismos píxeles antes de
+comprimir y enviar un comprobante breve, conservando el PNG íntegro para
+cualquier cambio. Requeriría un contrato explícito para distinguir ese
+comprobante de un cuadro perdido y medición real de repetición.
