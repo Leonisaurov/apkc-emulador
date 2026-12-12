@@ -1,0 +1,29 @@
+--- a/laboratorio/openjdk-desktop/debian-i386/X11VisibleWindow.java
++++ b/laboratorio/openjdk-desktop/debian-i386/X11VisibleWindow.java
+@@ -117 +117 @@
+-        byte[] expected = "APKC Native Main".getBytes(StandardCharsets.US_ASCII);
++        byte[] expected = "Calculator".getBytes(StandardCharsets.US_ASCII);
+--- a/laboratorio/openjdk-desktop/debian-i386/guest-init-local-jar.sh
++++ b/laboratorio/openjdk-desktop/debian-i386/guest-init-local-jar.sh
+@@ -75,2 +75,2 @@
+- $B cp "$source" /tmp/apkc-exec/client
+- copy_digest=$($B sha256sum /tmp/apkc-exec/client) || reject_native
++ $B cp "$source" /tmp/apkc-exec/xcalc
++ copy_digest=$($B sha256sum /tmp/apkc-exec/xcalc) || reject_native
+@@ -78 +78 @@
+- $B chmod 0555 /tmp/apkc-exec/client /tmp/apkc-exec
++ $B chmod 0555 /tmp/apkc-exec/xcalc /tmp/apkc-exec
+@@ -182 +182 @@
+-    [ ! -w /tmp/apkc-exec/client ] && [ ! -w /tmp/apkc-exec ] &&
++    [ ! -w /tmp/apkc-exec/xcalc ] && [ ! -w /tmp/apkc-exec ] &&
+@@ -185 +185 @@
+-    exec /tmp/apkc-exec/client </dev/null > /tmp/apkc-user/application.log 2>&1
++    exec /tmp/apkc-exec/xcalc </dev/null > /tmp/apkc-user/application.log 2>&1
+--- a/laboratorio/openjdk-desktop/debian-i386/local-jar-iso.js
++++ b/laboratorio/openjdk-desktop/debian-i386/local-jar-iso.js
+@@ -37,0 +38,2 @@
++  // Standalone reproduction only; allow a PIE only for the signed-package XCalc pin.
++  const diagnosticType = expected === "da07d780ffa8bd651d7ccfb3b8523233f7fd636c7bd9f121c8646ce7ab325362" ? 3 : 2;
+@@ -39 +41 @@
+-      view.getUint16(16,true) !== 2 || view.getUint16(18,true) !== 3 || view.getUint32(20,true) !== 1) {
++      view.getUint16(16,true) !== diagnosticType || view.getUint16(18,true) !== 3 || view.getUint32(20,true) !== 1) {
