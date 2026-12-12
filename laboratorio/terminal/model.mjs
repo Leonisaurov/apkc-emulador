@@ -2,6 +2,7 @@ export const MAX_TERMINAL_CHUNK=65536;
 const MAX_COLUMNS=240, MAX_ROWS=80, MAX_CSI_CHARS=48, MAX_PARAMS=16;
 const blank=Object.freeze({ch:" ",fg:-1,bg:-1,bold:false,inverse:false});
 const normal=Object.freeze({fg:-1,bg:-1,bold:false,inverse:false});
+const specialGraphics=Array.from("◆▒␉␌␍␊°±␤␋┘┐┌└┼⎺⎻─⎼⎽├┤┴┬│≤≥π≠£·");
 const clamp=(n,min,max)=>Math.min(max,Math.max(min,n));
 const dim=(n,max)=>Number.isFinite(n)?clamp(Math.trunc(n),1,max):1;
 
@@ -17,9 +18,9 @@ export class TerminalModel {
     this.resetParser();
   }
   newRow(){return Array(this.cols).fill(blank);}
-  newScreen(){return {grid:Array.from({length:this.rows},()=>this.newRow()),x:0,y:0,wrap:false,saved:null,top:0,bottom:this.rows-1};}
+  newScreen(){return {grid:Array.from({length:this.rows},()=>this.newRow()),x:0,y:0,wrap:false,saved:null,top:0,bottom:this.rows-1,g0:false,g1:false,gl:0};}
   get screen(){return this.alt??this.main;}
-  resetParser(){this.state="text";this.sequence="";this.osc=false;}
+  resetParser(){this.state="text";this.sequence="";this.osc=false;this.designation=null;}
   reset(){
     this.main=this.newScreen();
     this.alt=null;
@@ -55,6 +56,9 @@ export class TerminalModel {
   put(ch){
     const b=this.screen;
     if(b.wrap){b.x=0;this.linefeed();}
+    const code=ch.codePointAt(0);
+    if((b.gl===0?b.g0:b.g1)&&code>=0x5f&&code<=0x7e)
+      ch=code===0x5f?" ":specialGraphics[code-0x60];
     b.grid[b.y][b.x]={ch,...this.attr};
     if(b.x<this.cols-1)b.x++;
     else b.wrap=true;
@@ -93,11 +97,11 @@ export class TerminalModel {
   }
   save(){
     const b=this.screen;
-    b.saved={x:b.x,y:b.y,attr:this.attr};
+    b.saved={x:b.x,y:b.y,attr:this.attr,g0:b.g0,g1:b.g1,gl:b.gl};
   }
   restore(){
-    const v=this.screen.saved;
-    if(v){this.cursor(v.x,v.y);this.attr=v.attr;}
+    const b=this.screen,v=b.saved;
+    if(v){this.cursor(v.x,v.y);this.attr=v.attr;b.g0=v.g0;b.g1=v.g1;b.gl=v.gl;}
   }
   editCharacters(command,count){
     const b=this.screen, row=b.grid[b.y], remaining=this.cols-b.x;
@@ -202,11 +206,15 @@ export class TerminalModel {
       this.state=n===27?"stringEsc":"string";
       return;
     }
-    if(n===27){this.state="esc";this.sequence="";return;}
+    if(n===27){this.state="esc";this.sequence="";this.designation=null;return;}
     if(this.state==="esc"||this.state==="escIntermediate"){
-      if(n>=32&&n<=47){this.state="escIntermediate";return;}
-      const direct=this.state==="esc";
+      if(n>=32&&n<=47){
+        this.designation=this.state==="esc"&&(ch==="("||ch===")")?ch:null;
+        this.state="escIntermediate";return;
+      }
+      const direct=this.state==="esc", designation=this.designation;
       this.resetParser();
+      if(designation&&(ch==="0"||ch==="B"))this.screen[designation==="("?"g0":"g1"]=ch==="0";
       if(!direct)return;
       if(ch==="["){this.state="csi";return;}
       if("]P_^X".includes(ch)){this.state="string";this.osc=ch==="]";return;}
@@ -231,7 +239,8 @@ export class TerminalModel {
     }
     if(n===0x9b){this.state="csi";return;}
     if([0x90,0x98,0x9d,0x9e,0x9f].includes(n)){this.state="string";this.osc=n===0x9d;return;}
-    if(n===13)this.cursor(0,this.screen.y);
+    if(n===14||n===15)this.screen.gl=n===14?1:0;
+    else if(n===13)this.cursor(0,this.screen.y);
     else if(n===10||n===11||n===12)this.linefeed();
     else if(n===8)this.cursor(this.screen.x-1,this.screen.y);
     else if(n===9)this.cursor((Math.floor(this.screen.x/8)+1)*8,this.screen.y);

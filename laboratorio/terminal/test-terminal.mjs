@@ -168,3 +168,23 @@ assert.equal(row(0,edit),"ad    Z ");
 send("\x1b[9999X",edit);
 assert.equal(row(0,edit),"a       ");
 console.log("APKC_TERMINAL_BOUNDED_CHARACTER_EDITS_OK");
+
+const acs=new TerminalModel(8,5);
+const ac=(bytes)=>send(bytes,acs);
+// Typical curses ACS G1 designation; designation and shifts can span chunks.
+ac("\x1b)");
+ac("0\x0elqqqk\x0f\r\n\x0ex\x0fabc\x0ex\r\n\x0emqqqj\x0f");
+assert.equal(row(0,acs),"┌───┐   ");
+assert.equal(row(1,acs),"│abc│   ");
+assert.equal(row(2,acs),"└───┘   ");
+ac("\x1b[4;1H\x1b(0\x1b7\x1b(Bq\x1b8q");
+assert.equal(row(3,acs),"─       ");
+ac("\x1b[?1049hq\x1b[?1049lq");
+assert.equal(row(3,acs),"──      ");
+ac("\x1b[5;1H\x1b(B\x1b(%0q\x1b(λq");
+assert.equal(row(4,acs),"qq      ");
+ac("\x1b]0;\x1b(0\x0e\x1b\\q\x1bP\x1b(0\x0e\x1b\\q");
+assert.equal(row(4,acs),"qqqq    ");
+ac("\x1b(0\x1bcq");
+assert.equal(row(0,acs),"q       ");
+console.log("APKC_TERMINAL_DEC_SPECIAL_GRAPHICS_CURSES_BOX_OK");

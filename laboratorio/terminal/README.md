@@ -17,6 +17,7 @@ misma vista a una JVM en el invitado preparado con PTY.
   pantalla, inserción/eliminación/borrado de caracteres en una fila,
   región de desplazamiento vertical con inserción y eliminación de líneas,
   16 colores, texto brillante/inverso, cursor visible/oculto
+  Dibujo DEC ACS para bordes de aplicaciones curses (G0/G1, SI/SO),
   y pantalla alterna. OSC, DCS, APC, PM y SOS se descartan; no activan
   enlaces, portapapeles ni scripts. No hay HTML interpretado.
 - No es un emulador VT completo: cada escalar Unicode ocupa una celda
@@ -58,6 +59,7 @@ por UART1 sin duplicarlas. No conecta a ningún shell por sí mismo.
 
 ```sh
 node laboratorio/terminal/test-terminal.mjs
+node laboratorio/terminal/test-ncurses-acs.mjs # Python 3 curses y terminfo xterm
 CHROME=/ruta/a/chromium node laboratorio/terminal/test-terminal-browser.mjs
 ```
 
