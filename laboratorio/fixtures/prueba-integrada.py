@@ -301,6 +301,13 @@ with sync_playwright() as p:
         assert min(counts)>100,counts
         shot('D21-vector');c.screenshot(path=str(out/'D21-vector-canvas.png'))
         print('PASS: vector compiled XML colors from actual Canvas',counts,flush=True)
+        previous='VECTOR D21'
+        for stage,colors in [('STATE DEFAULT',[[51,102,153],[34,34,34],[34,85,136]]),('STATE SELECTED',[[51,170,85],[170,34,221],[136,68,221]]),('STATE BOTH',[[238,119,34],[255,221,0],[255,170,0]]),('STATE DISABLED',[[122,34,51],[204,204,204],[136,85,34]]),('STATE RESTORED',[[51,102,153],[34,34,34],[34,85,136]])]:
+            click_text(previous);assert txt(stage),page.evaluate('window.__textos')
+            n=[color_pixels(rgb) for rgb in colors];assert min(n)>100,(stage,n)
+            shot('D217-'+stage.lower().replace(' ','-'));c.screenshot(path=str(out/('D217-'+stage.lower().replace(' ','-')+'-canvas.png')))
+            print('PASS: vector selector',stage,n,flush=True);previous=stage
+
     elif caso == 'd19':
         groups=['INFLATE','COPY','PIXELS','CANVAS','MUTABILITY','GEOMETRY','MEASURE_SPEC','MEASURE_GROUP','LAYOUT_REQUEST']
         assert all(txt(g+'=PASS') for g in groups),page.evaluate('window.__textos')

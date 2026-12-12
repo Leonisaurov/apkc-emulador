@@ -935,6 +935,7 @@ type claseDalvik struct {
 
 // programaDalvik es el dex cargado como programa: clases con sus métodos y sus estáticos.
 type programaDalvik struct {
+	booleanBoxesD217  [2]*objetoDalvik
 	inputDevices      map[int32]*objetoDalvik
 	inputManager      *objetoDalvik
 	configurarMaquina func(*maquinaDalvik)
@@ -2315,6 +2316,9 @@ func elementosDeColeccionFramework(v any) ([]any, bool) {
 		return append([]any(nil), arr.datos...), true
 	}
 	if obj, ok := v.(*objetoDalvik); ok && obj != nil {
+		if view, ok := obj.campos["identityView.D217"].(*identityViewD217); ok {
+			return view.data.keys(), true
+		}
 		if obj.conjunto != nil {
 			return append([]any(nil), obj.conjunto...), true
 		}
@@ -3319,7 +3323,7 @@ func (m *maquinaDalvik) recursosDeVista() []recursoVista {
 	}
 	pares := make([]par, 0, len(m.recursos)+len(m.bitmaps))
 	for v, d := range m.recursos {
-		pares = append(pares, par{vista: v, drawable: d, imagen: m.vectorImageD18(d),
+		pares = append(pares, par{vista: v, drawable: d, imagen: m.vectorImageForStatesD217(d, drawableStateD17(v)),
 			clave: fmt.Sprintf("recurso/%08x", d)})
 	}
 	for v, bitmap := range m.bitmaps {
@@ -8457,6 +8461,8 @@ var padresDeExcepcion = map[string]string{
 	"Ljava/util/UnknownFormatConversionException;":      "Ljava/util/IllegalFormatException;",
 	"Ljava/lang/NumberFormatException;":                 "Ljava/lang/IllegalArgumentException;",
 	"Ljava/lang/IllegalArgumentException;":              "Ljava/lang/RuntimeException;",
+	"Ljava/util/ConcurrentModificationException;":       "Ljava/lang/RuntimeException;",
+	"Ljava/util/NoSuchElementException;":                "Ljava/lang/RuntimeException;",
 	"Ljava/lang/IllegalStateException;":                 "Ljava/lang/RuntimeException;",
 	"Ljava/lang/NullPointerException;":                  "Ljava/lang/RuntimeException;",
 	"Ljava/lang/ArithmeticException;":                   "Ljava/lang/RuntimeException;",
@@ -10016,9 +10022,7 @@ func (m *maquinaDalvik) leeEstatico(f dexField) (any, error) {
 	// cortaba la ejecución en el guardián de receptor nulo. Se entrega el mismo objeto que el stub
 	// `Boolean.valueOf` construye, con el bit que dice el nombre del campo.
 	if f.owner == "Ljava/lang/Boolean;" && (f.name == "FALSE" || f.name == "TRUE") {
-		return &objetoDalvik{clase: "Ljava/lang/Boolean;", campos: map[string]any{
-			"Ljava/lang/Boolean;.value": boolAInt(f.name == "TRUE"),
-		}}, nil
+		return m.booleanD217(f.name == "TRUE"), nil
 	}
 	// Build pertenece al framework del Android invitado, no al DEX de la app. Sus valores forman
 	// un perfil coherente con el ABI que ejecuta el guest ARM64 y no se leen del host.
@@ -14802,7 +14806,297 @@ func (m *maquinaDalvik) enqueueMessageD16(h, msg *objetoDalvik, delay int64) (an
 	return int32(1), true, nil
 }
 
+// IdentityHashMap uses Java reference identity, never the text-based map key
+// used by the approximate general collections. The same backing state powers
+// keySet, SetFromMap, and their iterators.
+type identityEntryD217 struct{ key, value any }
+type identityMapD217 struct {
+	entries []identityEntryD217
+	version uint64
+}
+type identityViewD217 struct {
+	data       *identityMapD217
+	setFromMap bool
+}
+type identityCursorD217 struct {
+	data       *identityMapD217
+	version    uint64
+	next, last int
+}
+
+func identityEqualD217(a, b any) bool {
+	if esNuloDalvikRef(a) || esNuloDalvikRef(b) {
+		return esNuloDalvikRef(a) && esNuloDalvikRef(b)
+	}
+	// Raw strings are interned literals in the current interpreter; allocated
+	// String objects, arrays, and other references retain their own identities.
+	return igualesDalvik(a, b)
+}
+func (d *identityMapD217) index(key any) int {
+	for i, e := range d.entries {
+		if identityEqualD217(e.key, key) {
+			return i
+		}
+	}
+	return -1
+}
+func (d *identityMapD217) put(key, value any) any {
+	if i := d.index(key); i >= 0 {
+		old := d.entries[i].value
+		d.entries[i].value = value
+		return old
+	}
+	d.entries = append(d.entries, identityEntryD217{key, value})
+	d.version++
+	return nil
+}
+func (d *identityMapD217) remove(i int) any {
+	if i < 0 {
+		return nil
+	}
+	old := d.entries[i].value
+	d.entries = slices.Delete(d.entries, i, i+1)
+	d.version++
+	return old
+}
+func (d *identityMapD217) keys() []any {
+	out := make([]any, 0, len(d.entries))
+	for _, e := range d.entries {
+		out = append(out, e.key)
+	}
+	return out
+}
+func identityMapObjectD217(o *objetoDalvik) *identityMapD217 {
+	if o == nil {
+		return nil
+	}
+	if d, ok := o.campos["identityMap.D217"].(*identityMapD217); ok {
+		return d
+	}
+	if o.clase != "Ljava/util/IdentityHashMap;" && o.claseConcreta != "Ljava/util/IdentityHashMap;" {
+		return nil
+	}
+	if o.campos == nil {
+		o.campos = map[string]any{}
+	}
+	d := &identityMapD217{}
+	o.campos["identityMap.D217"] = d
+	return d
+}
+func identityViewObjectD217(d *identityMapD217, set bool, class string) *objetoDalvik {
+	return &objetoDalvik{clase: class, campos: map[string]any{"identityView.D217": &identityViewD217{d, set}}}
+}
+func (m *maquinaDalvik) identityCollectionsD217(candidates []string, name, proto string, args []any, receiver any) (any, bool, error) {
+	o, _ := receiver.(*objetoDalvik)
+	collections := slices.Contains(candidates, "Ljava/util/Collections;")
+	if collections && o == nil && len(args) == 1 && name == "newSetFromMap" && proto == "(Ljava/util/Map;)Ljava/util/Set;" {
+		if esNuloDalvikRef(args[0]) {
+			return nil, true, nuevaExcepcion("Ljava/lang/NullPointerException;", "map")
+		}
+		mapObj, _ := args[0].(*objetoDalvik)
+		d := identityMapObjectD217(mapObj)
+		if d == nil {
+			return nil, false, nil
+		} // Other Map implementations are not claimed here.
+		if len(d.entries) != 0 {
+			return nil, true, nuevaExcepcion("Ljava/lang/IllegalArgumentException;", "Map is non-empty")
+		}
+		return identityViewObjectD217(d, true, "Ljava/util/Collections$SetFromMap;"), true, nil
+	}
+	if collections && o == nil && len(args) == 1 && name == "synchronizedSet" && proto == "(Ljava/util/Set;)Ljava/util/Set;" {
+		if esNuloDalvikRef(args[0]) {
+			return nil, true, nuevaExcepcion("Ljava/lang/NullPointerException;", "set")
+		}
+		if s, ok := args[0].(*objetoDalvik); ok && s != nil {
+			if v, ok := s.campos["identityView.D217"].(*identityViewD217); ok {
+				return identityViewObjectD217(v.data, v.setFromMap, "Ljava/util/Collections$SynchronizedSet;"), true, nil
+			}
+		}
+	}
+	if o == nil {
+		return nil, false, nil
+	}
+	if it, ok := o.campos["identityCursor.D217"].(*identityCursorD217); ok {
+		switch name + proto {
+		case "hasNext()Z":
+			return boolAInt(it.next < len(it.data.entries)), true, nil
+		case "next()Ljava/lang/Object;":
+			if it.version != it.data.version {
+				return nil, true, nuevaExcepcion("Ljava/util/ConcurrentModificationException;", "")
+			}
+			if it.next >= len(it.data.entries) {
+				return nil, true, nuevaExcepcion("Ljava/util/NoSuchElementException;", "")
+			}
+			it.last = it.next
+			it.next++
+			return it.data.entries[it.last].key, true, nil
+		case "remove()V":
+			if it.last < 0 {
+				return nil, true, nuevaExcepcion("Ljava/lang/IllegalStateException;", "")
+			}
+			if it.version != it.data.version {
+				return nil, true, nuevaExcepcion("Ljava/util/ConcurrentModificationException;", "")
+			}
+			it.data.remove(it.last)
+			it.next = it.last
+			it.last = -1
+			it.version = it.data.version
+			return nil, true, nil
+		}
+	}
+	if view, ok := o.campos["identityView.D217"].(*identityViewD217); ok {
+		d := view.data
+		switch name + proto {
+		case "size()I":
+			return int32(len(d.entries)), true, nil
+		case "isEmpty()Z":
+			return boolAInt(len(d.entries) == 0), true, nil
+		case "contains(Ljava/lang/Object;)Z":
+			return boolAInt(d.index(args[0]) >= 0), true, nil
+		case "add(Ljava/lang/Object;)Z":
+			if !view.setFromMap {
+				return nil, true, nuevaExcepcion("Ljava/lang/UnsupportedOperationException;", "")
+			}
+			return boolAInt(esNuloDalvikRef(d.put(args[0], m.booleanBoxD217()))), true, nil
+		case "remove(Ljava/lang/Object;)Z":
+			i := d.index(args[0])
+			if i < 0 {
+				return int32(0), true, nil
+			}
+			old := d.remove(i)
+			return boolAInt(!view.setFromMap || !esNuloDalvikRef(old)), true, nil
+		case "clear()V":
+			if len(d.entries) > 0 {
+				d.entries = nil
+				d.version++
+			}
+			return nil, true, nil
+		case "iterator()Ljava/util/Iterator;":
+			return &objetoDalvik{clase: "Ljava/util/Iterator;", campos: map[string]any{"identityCursor.D217": &identityCursorD217{data: d, version: d.version, last: -1}}}, true, nil
+		case "toArray()[Ljava/lang/Object;":
+			return &arregloDalvik{tipo: "[Ljava/lang/Object;", datos: d.keys()}, true, nil
+		case "containsAll(Ljava/util/Collection;)Z", "addAll(Ljava/util/Collection;)Z", "removeAll(Ljava/util/Collection;)Z", "retainAll(Ljava/util/Collection;)Z":
+			if esNuloDalvikRef(args[0]) {
+				return nil, true, nuevaExcepcion("Ljava/lang/NullPointerException;", "collection")
+			}
+			elements, ok := elementosDeColeccionFramework(args[0])
+			if !ok {
+				return nil, true, fmt.Errorf("identity set: unmodeled collection")
+			}
+			changed := false
+			switch name {
+			case "containsAll":
+				for _, v := range elements {
+					if d.index(v) < 0 {
+						return int32(0), true, nil
+					}
+				}
+				return int32(1), true, nil
+			case "addAll":
+				if !view.setFromMap {
+					return nil, true, nuevaExcepcion("Ljava/lang/UnsupportedOperationException;", "")
+				}
+				for _, v := range elements {
+					if esNuloDalvikRef(d.put(v, m.booleanBoxD217())) {
+						changed = true
+					}
+				}
+			case "removeAll":
+				for _, v := range elements {
+					if i := d.index(v); i >= 0 {
+						d.remove(i)
+						changed = true
+					}
+				}
+			case "retainAll":
+				for i := len(d.entries) - 1; i >= 0; i-- {
+					found := false
+					for _, v := range elements {
+						if identityEqualD217(v, d.entries[i].key) {
+							found = true
+							break
+						}
+					}
+					if !found {
+						d.remove(i)
+						changed = true
+					}
+				}
+			}
+			return boolAInt(changed), true, nil
+		}
+	}
+	if d := identityMapObjectD217(o); d != nil {
+		switch name + proto {
+		case "<init>()V":
+			return nil, true, nil
+		case "<init>(I)V":
+			n, e := aInt32(args[0])
+			if e != nil {
+				return nil, true, e
+			}
+			if n < 0 {
+				return nil, true, nuevaExcepcion("Ljava/lang/IllegalArgumentException;", "negative capacity")
+			}
+			return nil, true, nil
+		case "size()I":
+			return int32(len(d.entries)), true, nil
+		case "isEmpty()Z":
+			return boolAInt(len(d.entries) == 0), true, nil
+		case "get(Ljava/lang/Object;)Ljava/lang/Object;":
+			if i := d.index(args[0]); i >= 0 {
+				return d.entries[i].value, true, nil
+			}
+			return nil, true, nil
+		case "put(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;":
+			return d.put(args[0], args[1]), true, nil
+		case "containsKey(Ljava/lang/Object;)Z":
+			return boolAInt(d.index(args[0]) >= 0), true, nil
+		case "containsValue(Ljava/lang/Object;)Z":
+			for _, e := range d.entries {
+				if identityEqualD217(e.value, args[0]) {
+					return int32(1), true, nil
+				}
+			}
+			return int32(0), true, nil
+		case "remove(Ljava/lang/Object;)Ljava/lang/Object;":
+			return d.remove(d.index(args[0])), true, nil
+		case "clear()V":
+			if len(d.entries) > 0 {
+				d.entries = nil
+				d.version++
+			}
+			return nil, true, nil
+		case "keySet()Ljava/util/Set;":
+			if v, ok := o.campos["identityKeySet.D217"].(*objetoDalvik); ok {
+				return v, true, nil
+			}
+			v := identityViewObjectD217(d, false, "Ljava/util/IdentityHashMap$KeySet;")
+			o.campos["identityKeySet.D217"] = v
+			return v, true, nil
+		}
+	}
+	return nil, false, nil
+}
+func (m *maquinaDalvik) booleanBoxD217() any { return m.booleanD217(true) }
+func (m *maquinaDalvik) booleanD217(value bool) *objetoDalvik {
+	idx := 0
+	if value {
+		idx = 1
+	}
+	if m.prog == nil {
+		return &objetoDalvik{clase: "Ljava/lang/Boolean;", campos: map[string]any{"Ljava/lang/Boolean;.value": boolAInt(value)}}
+	}
+	if m.prog.booleanBoxesD217[idx] == nil {
+		m.prog.booleanBoxesD217[idx] = &objetoDalvik{clase: "Ljava/lang/Boolean;", campos: map[string]any{"Ljava/lang/Boolean;.value": boolAInt(value)}}
+	}
+	return m.prog.booleanBoxesD217[idx]
+}
+
 func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, vals []any, receptor any) (any, bool, error) {
+	if v, ok, err := m.identityCollectionsD217(candidatos, nombre, proto, vals, receptor); ok || err != nil {
+		return v, ok, err
+	}
 	if !stubsFrameworkActivos {
 		switch nombre {
 		case "getMainLooper", "getPackageManager", "getApplicationContext",
@@ -23547,9 +23841,7 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 		// `CollectionsKt___CollectionsKt.toBooleanArray`. El valor se guarda como int32 de Dalvik,
 		// igual que hace `Integer.valueOf`, y el bit sale del propio argumento del dex.
 		if len(vals) == 1 && es("Ljava/lang/Boolean;") {
-			return &objetoDalvik{clase: "Ljava/lang/Boolean;", campos: map[string]any{
-				"Ljava/lang/Boolean;.value": boolAInt(boolDe(vals[0])),
-			}}, true, nil
+			return m.booleanD217(boolDe(vals[0])), true, nil
 		}
 		// `Float.valueOf(F)` boxea el float que las animaciones pasan como Object. Sin el objeto
 		// el `check-cast` a Number dejaba nulo y el `floatValue` siguiente cortaba la ejecucion.
@@ -26362,6 +26654,11 @@ func vectorInsideD18(paths [][]vectorPointD18, x, y float64, even bool) bool {
 	return w != 0
 }
 func (m *maquinaDalvik) vectorImageD18(id uint32) *imagenVista {
+	return m.vectorImageForStatesD217(id, nil)
+}
+
+// Resolve colors on each render using the state of the particular ImageView.
+func (m *maquinaDalvik) vectorImageForStatesD217(id uint32, states []int32) *imagenVista {
 	v, _, e := resolveResourceD17(m.tabla, id, true)
 	if e != nil || v.tipo != tipoCadena || m.apk == nil || m.tabla == nil || int(v.datos) >= len(m.tabla.global.cadenas) {
 		return nil
@@ -26413,7 +26710,7 @@ func (m *maquinaDalvik) vectorImageD18(id uint32) *imagenVista {
 	if w <= 0 || h <= 0 || vw <= 0 || vh <= 0 || w > 256 || h > 256 || len(root.hijos) > 32 {
 		return nil
 	}
-	dst, ok := m.vectorRasterD21(c, root, w, h, vw, vh, fl)
+	dst, ok := m.vectorRasterD21(c, root, w, h, vw, vh, fl, states)
 	if !ok {
 		return nil
 	}
@@ -26776,7 +27073,7 @@ func (m *maquinaDalvik) vectorGradientD215(v valor, tema *objetoDalvik) (*vector
 	return g, true
 }
 
-func (m *maquinaDalvik) vectorRasterD21(c *contextoVista, root *elementoLeido, w, h int, vw, vh float64, fl func(*elementoLeido, string, float64) float64) (*image.NRGBA, bool) {
+func (m *maquinaDalvik) vectorRasterD21(c *contextoVista, root *elementoLeido, w, h int, vw, vh float64, fl func(*elementoLeido, string, float64) float64, states []int32) (*image.NRGBA, bool) {
 	dst := image.NewNRGBA(image.Rect(0, 0, w, h))
 	theme := m.temaSintetico(m.actividad)
 	budget := int64(0)
@@ -26786,7 +27083,7 @@ func (m *maquinaDalvik) vectorRasterD21(c *contextoVista, root *elementoLeido, w
 		if e != nil || len(list) == 0 {
 			return 0, false
 		}
-		return uint32(list[0].color), true
+		return uint32(list.colorFor(states, list.defaultColor())), true
 	}
 	fillRule := func(el *elementoLeido) bool {
 		if v, ok := el.atributo(uriDeRecursos, "fillType"); ok {

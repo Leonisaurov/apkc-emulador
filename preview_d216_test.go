@@ -52,3 +52,92 @@ func TestD216ForNameLoader(t *testing.T) {
 		t.Fatalf("bootstrap: %v %v", v, e)
 	}
 }
+
+func TestD217IdentityMapSet(t *testing.T) {
+	m := maquinaConTiposDeForName()
+	call := func(r any, c, n, p string, args ...any) any {
+		t.Helper()
+		v, ok, e := m.intentaStub([]string{c}, n, p, args, r)
+		if !ok || e != nil {
+			t.Fatalf("%s%s: handled=%v err=%v", n, p, ok, e)
+		}
+		return v
+	}
+	bad := func(r any, c, n, p string, args ...any) {
+		t.Helper()
+		_, ok, e := m.intentaStub([]string{c}, n, p, args, r)
+		if !ok || e == nil {
+			t.Fatalf("%s%s accepted", n, p)
+		}
+	}
+	const mapC = "Ljava/util/Map;"
+	const idC = "Ljava/util/IdentityHashMap;"
+	const setC = "Ljava/util/Set;"
+	const coll = "Ljava/util/Collections;"
+	const iter = "Ljava/util/Iterator;"
+	mapObj := &objetoDalvik{clase: idC, campos: map[string]any{}}
+	call(mapObj, idC, "<init>", "()V")
+	mk := func() any { return call(nil, coll, "newSetFromMap", "(Ljava/util/Map;)Ljava/util/Set;", mapObj) }
+	s := mk()
+	a, b := cadenaObjeto("same"), cadenaObjeto("same")
+	if a == b {
+		t.Fatal("test references alias")
+	}
+	add := func(v any) any { return call(s, setC, "add", "(Ljava/lang/Object;)Z", v) }
+	if add(a) != int32(1) || add(a) != int32(0) || add(b) != int32(1) || add(nil) != int32(1) || add(int32(0)) != int32(0) {
+		t.Fatal("set identity or null")
+	}
+	if call(mapObj, mapC, "size", "()I") != int32(3) || call(s, setC, "size", "()I") != int32(3) {
+		t.Fatal("backing map not live")
+	}
+	if call(s, setC, "contains", "(Ljava/lang/Object;)Z", cadenaObjeto("same")) != int32(0) {
+		t.Fatal("compared string contents")
+	}
+	bad(nil, coll, "newSetFromMap", "(Ljava/util/Map;)Ljava/util/Set;", mapObj)
+	v := call(mapObj, mapC, "get", "(Ljava/lang/Object;)Ljava/lang/Object;", a)
+	if v == nil {
+		t.Fatal("missing Boolean.TRUE")
+	}
+	if o, ok := v.(*objetoDalvik); !ok || o.clase != "Ljava/lang/Boolean;" {
+		t.Fatalf("unexpected value %T %v", v, v)
+	}
+	wrapper := call(nil, coll, "synchronizedSet", "(Ljava/util/Set;)Ljava/util/Set;", s)
+	if wrapper == s {
+		t.Fatal("synchronized wrapper aliases set")
+	}
+	if call(wrapper, setC, "remove", "(Ljava/lang/Object;)Z", b) != int32(1) || call(s, setC, "size", "()I") != int32(2) {
+		t.Fatal("wrapper detached")
+	}
+	keys := call(mapObj, mapC, "keySet", "()Ljava/util/Set;")
+	it := call(keys, setC, "iterator", "()Ljava/util/Iterator;")
+	bad(it, iter, "remove", "()V")
+	first := call(it, iter, "next", "()Ljava/lang/Object;")
+	call(it, iter, "remove", "()V")
+	bad(it, iter, "remove", "()V")
+	if call(mapObj, mapC, "containsKey", "(Ljava/lang/Object;)Z", first) != int32(0) {
+		t.Fatal("iterator removal not reflected")
+	}
+	last := call(it, iter, "next", "()Ljava/lang/Object;")
+	if identityEqualD217(first, last) {
+		t.Fatal("iterator repeated removed key")
+	}
+	if call(it, iter, "hasNext", "()Z") != int32(0) {
+		t.Fatal("unexpected next")
+	}
+	bad(it, iter, "next", "()Ljava/lang/Object;")
+	it = call(s, setC, "iterator", "()Ljava/util/Iterator;")
+	add(b)
+	bad(it, iter, "next", "()Ljava/lang/Object;")
+	call(keys, setC, "clear", "()V")
+	if call(s, setC, "isEmpty", "()Z") != int32(1) {
+		t.Fatal("clear not reflected")
+	}
+	// The backing map can also be inspected and mutated directly.
+	call(mapObj, mapC, "put", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;", a, v)
+	if call(s, setC, "contains", "(Ljava/lang/Object;)Z", a) != int32(1) {
+		t.Fatal("view not live")
+	}
+	bad(keys, setC, "add", "(Ljava/lang/Object;)Z", b)
+	call(s, setC, "clear", "()V")
+	bad(nil, coll, "newSetFromMap", "(Ljava/util/Map;)Ljava/util/Set;", nil)
+}

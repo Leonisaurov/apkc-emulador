@@ -2463,6 +2463,42 @@ func TestD21VectorAPK(t *testing.T) {
 		}
 	}
 	t.Log("nine deterministic gradient samples from compiled Android resources verified")
+	// Original Activity click changes actual ImageView state. Each of the two
+	// independent drawables must resolve the ordered selectors, not the first item.
+	for _, stage := range []struct{ label, fill, stroke, tint string }{
+		{"STATE DEFAULT", "#336699ff", "#222222ff", "#225588ff"},
+		{"STATE SELECTED", "#33aa55ff", "#aa22ddff", "#8844ddff"},
+		{"STATE BOTH", "#ee7722ff", "#ffdd00ff", "#ffaa00ff"},
+		{"STATE DISABLED", "#7a2233ff", "#ccccccff", "#885522ff"},
+		{"STATE RESTORED", "#336699ff", "#222222ff", "#225588ff"},
+	} {
+		if e = s.aplicaEvento(eventoUsuario{Tipo: "pulsar", Dato: "id/stateButton"}); e != nil {
+			t.Fatal(e)
+		}
+		s.actualizaRes()
+		model, e = s.modeloConResultado()
+		if e != nil || model.Ejecucion.Error != "" {
+			t.Fatalf("state %s: %v %v", stage.label, e, model.Ejecucion.Error)
+		}
+		imgs = nil
+		visit(model.Raiz)
+		if len(imgs) != 3 {
+			t.Fatalf("state images %d", len(imgs))
+		}
+		if got := at(imgs[0], 16, 16); got != stage.fill {
+			t.Fatalf("%s fill: %s != %s", stage.label, got, stage.fill)
+		}
+		if got := at(imgs[0], 32, 32); got != stage.stroke {
+			t.Fatalf("%s stroke: %s != %s", stage.label, got, stage.stroke)
+		}
+		if got := at(imgs[1], 32, 32); got != stage.tint {
+			t.Fatalf("%s tint: %s != %s", stage.label, got, stage.tint)
+		}
+		if got := at(imgs[2], 32, 8); got != "#7e0081ff" {
+			t.Fatalf("gradient changed: %s", got)
+		}
+		t.Log(stage.label, stage.fill, stage.stroke, stage.tint)
+	}
 
 }
 

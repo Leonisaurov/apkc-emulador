@@ -6539,7 +6539,7 @@ func nodoTablaD20(m *maquinaDalvik, v *objetoDalvik, ruta string, vistos map[*ob
 	if n.Imagen == nil && m.apk != nil && m.tabla != nil && m.recursos[v] != 0 {
 		n.Imagen, n.imagenAncho, n.imagenAlto = imagenDeRecurso(m.apk, m.tabla, m.recursos[v])
 		if n.Imagen == nil {
-			n.Imagen = m.vectorImageD18(m.recursos[v])
+			n.Imagen = m.vectorImageForStatesD217(m.recursos[v], drawableStateD17(v))
 			if n.Imagen != nil {
 				n.imagenAncho = n.Imagen.Ancho
 				n.imagenAlto = n.Imagen.Alto
