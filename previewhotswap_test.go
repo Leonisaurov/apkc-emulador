@@ -16,8 +16,11 @@ package main
 import (
 	"bytes"
 	"crypto/sha1"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
+	"fmt"
 	"hash/adler32"
 	"os"
 	"path/filepath"
@@ -617,5 +620,376 @@ func TestElClinitCorreTrasSembrarUnEstatico(t *testing.T) {
 	}
 	if len(m.avisos) != 0 {
 		t.Errorf("el <clinit> dejó avisos: %v", m.avisos)
+	}
+}
+
+// El fixture de D8 conserva el índice y las instrucciones cuando cambia el literal.
+func TestDeltaLiteralMismoIndiceReal(t *testing.T) {
+	original := fixtureDex(t)
+	editado := append([]byte(nil), original...)
+	if bytes.Count(editado, []byte("Clicked!")) != 1 {
+		t.Fatal("fixture no discrimina")
+	}
+	copy(editado[bytes.Index(editado, []byte("Clicked!")):], []byte("Clacked!"))
+	sello := sha1.Sum(editado[32:])
+	copy(editado[12:32], sello[:])
+	binary.LittleEndian.PutUint32(editado[8:12], adler32.Checksum(editado[12:]))
+	a, err := readDex(original)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := readDex(editado)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Integrity(); err != nil {
+		t.Fatal(err)
+	}
+	if a.strings[2] != "Clicked!" || b.strings[2] != "Clacked!" {
+		t.Fatal("índice no conservado")
+	}
+	cambios, err := deltaDeDexes(a, b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cambios) != 1 || cambios[0].Nombre != "onMenuItemClick" || cambios[0].Tipo != "cambio" {
+		t.Fatalf("delta literal: %+v", cambios)
+	}
+	t.Logf("literal %q -> %q: %+v", a.strings[2], b.strings[2], cambios)
+}
+
+// Clases reales generadas con javac 21, --release 8 -g:lines,source. El emisor DEX se
+// ejecuta en cada prueba (también en wasm). No depende de android.jar ni del proceso javac.
+// Etiqueta: int cuenta; String texto() { return "viejo"/"nuevo"; }
+// int sube() { cuenta = cuenta + 1; return cuenta; } int llama() { return sube(); }
+// Object otro() { return new Etiqueta(); }
+// Antes: int a; int aaa() { return a; } String al() { return "alfa"; }
+const deltaEtiquetaVieja = "yv66vgAAADQAHQoAAgADBwAEDAAFAAYBABBqYXZhL2xhbmcvT2JqZWN0AQAGPGluaXQ+AQADKClWCAAIAQAFdmllam8JAAoA" +
+	"CwcADAwADQAOAQARY29tL2hvbGEvRXRpcXVldGEBAAZjdWVudGEBAAFJCgAKABAMABEAEgEABHN1YmUBAAMoKUkKAAoAAwEA" +
+	"BENvZGUBAA9MaW5lTnVtYmVyVGFibGUBAAV0ZXh0bwEAFCgpTGphdmEvbGFuZy9TdHJpbmc7AQAFbGxhbWEBAARvdHJvAQAU" +
+	"KClMamF2YS9sYW5nL09iamVjdDsBAApTb3VyY2VGaWxlAQANRXRpcXVldGEuamF2YQAhAAoAAgAAAAEAAAANAA4AAAAFAAEA" +
+	"BQAGAAEAFAAAAB0AAQABAAAABSq3AAGxAAAAAQAVAAAABgABAAAAAgABABYAFwABABQAAAAbAAEAAQAAAAMSB7AAAAABABUA" +
+	"AAAGAAEAAAAEAAEAEQASAAEAFAAAACcAAwABAAAADyoqtAAJBGC1AAkqtAAJrAAAAAEAFQAAAAYAAQAAAAUAAQAYABIAAQAU" +
+	"AAAAHQABAAEAAAAFKrYAD6wAAAABABUAAAAGAAEAAAAGAAEAGQAaAAEAFAAAACAAAgABAAAACLsAClm3ABOwAAAAAQAVAAAA" +
+	"BgABAAAABwABABsAAAACABw="
+
+const deltaEtiquetaNueva = "yv66vgAAADQAHQoAAgADBwAEDAAFAAYBABBqYXZhL2xhbmcvT2JqZWN0AQAGPGluaXQ+AQADKClWCAAIAQAFbnVldm8JAAoA" +
+	"CwcADAwADQAOAQARY29tL2hvbGEvRXRpcXVldGEBAAZjdWVudGEBAAFJCgAKABAMABEAEgEABHN1YmUBAAMoKUkKAAoAAwEA" +
+	"BENvZGUBAA9MaW5lTnVtYmVyVGFibGUBAAV0ZXh0bwEAFCgpTGphdmEvbGFuZy9TdHJpbmc7AQAFbGxhbWEBAARvdHJvAQAU" +
+	"KClMamF2YS9sYW5nL09iamVjdDsBAApTb3VyY2VGaWxlAQANRXRpcXVldGEuamF2YQAhAAoAAgAAAAEAAAANAA4AAAAFAAEA" +
+	"BQAGAAEAFAAAAB0AAQABAAAABSq3AAGxAAAAAQAVAAAABgABAAAAAgABABYAFwABABQAAAAbAAEAAQAAAAMSB7AAAAABABUA" +
+	"AAAGAAEAAAAEAAEAEQASAAEAFAAAACcAAwABAAAADyoqtAAJBGC1AAkqtAAJrAAAAAEAFQAAAAYAAQAAAAUAAQAYABIAAQAU" +
+	"AAAAHQABAAEAAAAFKrYAD6wAAAABABUAAAAGAAEAAAAGAAEAGQAaAAEAFAAAACAAAgABAAAACLsAClm3ABOwAAAAAQAVAAAA" +
+	"BgABAAAABwABABsAAAACABw="
+
+const deltaAntes = "yv66vgAAADQAFwoAAgADBwAEDAAFAAYBABBqYXZhL2xhbmcvT2JqZWN0AQAGPGluaXQ+AQADKClWCQAIAAkHAAoMAAsADAEA" +
+	"DmNvbS9ob2xhL0FudGVzAQABYQEAAUkIAA4BAARhbGZhAQAEQ29kZQEAD0xpbmVOdW1iZXJUYWJsZQEAA2FhYQEAAygpSQEA" +
+	"AmFsAQAUKClMamF2YS9sYW5nL1N0cmluZzsBAApTb3VyY2VGaWxlAQAKQW50ZXMuamF2YQAhAAgAAgAAAAEAAAALAAwAAAAD" +
+	"AAEABQAGAAEADwAAAB0AAQABAAAABSq3AAGxAAAAAQAQAAAABgABAAAAAgABABEAEgABAA8AAAAdAAEAAQAAAAUqtAAHrAAA" +
+	"AAEAEAAAAAYAAQAAAAQAAQATABQAAQAPAAAAGwABAAEAAAADEg2wAAAAAQAQAAAABgABAAAABQABABUAAAACABY="
+
+func dexDeSondaDelta(t *testing.T, fixtures ...string) *dexFile {
+	t.Helper()
+	clases := make([]classFull, 0, len(fixtures))
+	for _, fixture := range fixtures {
+		b, err := base64.StdEncoding.DecodeString(fixture)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c, err := readClassFull(b)
+		if err != nil {
+			t.Fatal(err)
+		}
+		clases = append(clases, c)
+	}
+	b, err := dexDeClases(clases)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err := readDex(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Integrity(); err != nil {
+		t.Fatal(err)
+	}
+	return d
+}
+
+func TestDeltaReindexaYConservaSesionReal(t *testing.T) {
+	const clase = "Lcom/hola/Etiqueta;"
+	const proto = "()Ljava/lang/String;"
+	a := dexDeSondaDelta(t, deltaEtiquetaVieja)
+	b := dexDeSondaDelta(t, deltaEtiquetaVieja, deltaAntes)
+	ia := indiceDeConstString(t, a, clase, "texto", proto)
+	ib := indiceDeConstString(t, b, clase, "texto", proto)
+	if ia == ib || a.strings[ia] != b.strings[ib] {
+		t.Fatal("la sonda no cambió el índice del literal conservado")
+	}
+	cambios, err := deltaDeDexes(a, b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cambios) != 3 {
+		t.Fatalf("se esperaban tres métodos nuevos, delta: %+v", cambios)
+	}
+	for _, c := range cambios {
+		if c.Clase == clase || c.Tipo != "alta" {
+			t.Fatalf("reindexado alteró método existente: %+v", c)
+		}
+	}
+	p, err := cargaPrograma(a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := nuevaMaquina(p, nil)
+	o := &objetoDalvik{clase: clase, campos: map[string]any{}}
+	met := m.buscaMetodo(clase, "texto", proto)
+	if got := llamaProyecto(t, m, clase, "llama", "()I", o); got != int32(1) {
+		t.Fatal(got)
+	}
+	if got := llamaProyecto(t, m, clase, "texto", proto, o); got != "viejo" {
+		t.Fatal(got)
+	}
+	if _, err := m.aplicaDelta(cambios, b); err != nil {
+		t.Fatal(err)
+	}
+	if m.buscaMetodo(clase, "texto", proto) != met {
+		t.Fatal("se reemplazó un método sin cambios")
+	}
+	c := dexDeSondaDelta(t, deltaEtiquetaNueva, deltaAntes)
+	cambios, err = deltaDeDexes(b, c)
+	if err != nil || len(cambios) != 1 || cambios[0].Nombre != "texto" || cambios[0].Tipo != "cambio" {
+		t.Fatalf("delta real: %+v %v", cambios, err)
+	}
+	if _, err := m.aplicaDelta(cambios, c); err != nil {
+		t.Fatal(err)
+	}
+	if got := llamaProyecto(t, m, clase, "texto", proto, o); got != "nuevo" {
+		t.Fatalf("resultado %v, estado %v", got, o.campos)
+	}
+	if got := llamaProyecto(t, m, clase, "llama", "()I", o); got != int32(2) {
+		t.Fatalf("se perdió estado de instancia: %v", got)
+	}
+	t.Logf("literal conservado string@%d -> string@%d; ejecución viejo -> nuevo, contador 1 -> 2", ia, ib)
+}
+
+// Javac 21 --release 8 -g:lines,source: static int divide(int n) {
+// try { return 100 / n; } catch (NullPointerException/ArithmeticException ex) { return 7; } }
+const deltaCapturaVieja = "yv66vgAAADQAEgoAAgADBwAEDAAFAAYBABBqYXZhL2xhbmcvT2JqZWN0AQAGPGluaXQ+AQADKClWBwAIAQAeamF2YS9sYW5n" +
+	"L051bGxQb2ludGVyRXhjZXB0aW9uBwAKAQAQY29tL2hvbGEvQ2FwdHVyYQEABENvZGUBAA9MaW5lTnVtYmVyVGFibGUBAAZk" +
+	"aXZpZGUBAAQoSSlJAQANU3RhY2tNYXBUYWJsZQEAClNvdXJjZUZpbGUBAAxDYXB0dXJhLmphdmEAIQAJAAIAAAAAAAIAAQAF" +
+	"AAYAAQALAAAAHQABAAEAAAAFKrcAAbEAAAABAAwAAAAGAAEAAAACAAkADQAOAAEACwAAADkAAgACAAAACRBkGmysTBAHrAAB" +
+	"AAAABAAFAAcAAgAMAAAACgACAAAABAAFAAUADwAAAAYAAUUHAAcAAQAQAAAAAgAR"
+
+const deltaCapturaNueva = "yv66vgAAADQAEgoAAgADBwAEDAAFAAYBABBqYXZhL2xhbmcvT2JqZWN0AQAGPGluaXQ+AQADKClWBwAIAQAdamF2YS9sYW5n" +
+	"L0FyaXRobWV0aWNFeGNlcHRpb24HAAoBABBjb20vaG9sYS9DYXB0dXJhAQAEQ29kZQEAD0xpbmVOdW1iZXJUYWJsZQEABmRp" +
+	"dmlkZQEABChJKUkBAA1TdGFja01hcFRhYmxlAQAKU291cmNlRmlsZQEADENhcHR1cmEuamF2YQAhAAkAAgAAAAAAAgABAAUA" +
+	"BgABAAsAAAAdAAEAAQAAAAUqtwABsQAAAAEADAAAAAYAAQAAAAIACQANAA4AAQALAAAAOQACAAIAAAAJEGQabKxMEAesAAEA" +
+	"AAAEAAUABwACAAwAAAAKAAIAAAAEAAUABQAPAAAABgABRQcABwABABAAAAACABE="
+
+func TestDeltaCapturaCambiaSinCambiarInstruccionesReal(t *testing.T) {
+	const clase = "Lcom/hola/Captura;"
+	a := dexDeSondaDelta(t, deltaCapturaVieja)
+	b := dexDeSondaDelta(t, deltaCapturaNueva)
+	antes, err := metodoDeDex(a, clase, "divide", "(I)I")
+	if err != nil {
+		t.Fatal(err)
+	}
+	despues, err := metodoDeDex(b, clase, "divide", "(I)I")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !igualesPalabrasDelta(antes.item.insns, despues.item.insns) || len(antes.item.tries) == 0 {
+		t.Fatal("la sonda debe cambiar solo la semántica de la tabla de excepciones")
+	}
+	cambios, err := deltaDeDexes(a, b)
+	if err != nil || len(cambios) != 1 || cambios[0].Nombre != "divide" || cambios[0].Tipo != "cambio" {
+		t.Fatalf("delta catch: %+v %v", cambios, err)
+	}
+	p, err := cargaPrograma(a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := nuevaMaquina(p, nil)
+	ejecuta := func(n int32) (any, error) {
+		return m.ejecutaCuerpo(clase, m.buscaMetodo(clase, "divide", "(I)I"), []any{n}, []string{"I"})
+	}
+	if _, err := ejecuta(0); err == nil {
+		t.Fatal("el catch anterior no debía atrapar ArithmeticException")
+	}
+	if _, err := m.aplicaDelta(cambios, b); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := ejecuta(0); err != nil || got != int32(7) {
+		t.Fatalf("catch nuevo: %v %v", got, err)
+	}
+	if got, err := ejecuta(2); err != nil || got != int32(50) {
+		t.Fatalf("división normal: %v %v", got, err)
+	}
+	t.Log("división por cero: excepción antes, retorno 7 después; división normal = 50")
+}
+
+func igualesPalabrasDelta(a, b []uint16) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func TestFirmaDeltaOperandosPayloadYLimites(t *testing.T) {
+	a := &dexFile{strings: []string{"texto"}, types: []string{"LA;", "LB;"}}
+	b := &dexFile{strings: []string{"relleno", "texto"}, types: []string{"LB;", "LA;"}}
+	firma := func(d *dexFile, item codeItem) (uint64, error) {
+		return firmaCuerpo(d, item, func() [32]byte { return [32]byte{} })
+	}
+	// El 0x001a dentro del payload es un dato, no const-string. Jumbo conserva 32 bits.
+	ia := codeItem{registersSize: 2, insns: []uint16{0x001b, 0, 0, 0x0011, 0x0300, 2, 1, 0, 0x001a}}
+	ib := ia
+	ib.insns = append([]uint16(nil), ia.insns...)
+	ib.insns[1] = 1
+	ha, err := firma(a, ia)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hb, err := firma(b, ib)
+	if err != nil || ha != hb {
+		t.Fatalf("reindexado jumbo: %x %x %v", ha, hb, err)
+	}
+	ib.insns[8] = 0x001b
+	hb, err = firma(b, ib)
+	if err != nil || ha == hb {
+		t.Fatalf("payload distinto: %x %x %v", ha, hb, err)
+	}
+	ib = ia
+	ib.registersSize++
+	hb, err = firma(a, ib)
+	if err != nil || ha == hb {
+		t.Fatalf("marco distinto: %x %x %v", ha, hb, err)
+	}
+	for _, caso := range []struct {
+		nombre string
+		item   codeItem
+	}{
+		{"jumbo truncado", codeItem{insns: []uint16{0x001b, 0}}},
+		{"jumbo fuera de rango", codeItem{insns: []uint16{0x001b, 0, 0x8000}}},
+		{"payload enorme", codeItem{insns: []uint16{0x0300, 8, 0xffff, 0xffff}}},
+		{"switch truncado", codeItem{insns: []uint16{0x0100, 1, 0, 0}}},
+		{"opcode reservado", codeItem{insns: []uint16{0x003e}}},
+		{"handler inválido", codeItem{insns: []uint16{0x000e}, tries: []tryItem{{start: 0, count: 1, handlerOff: 1}}, handlers: []byte{1, 1, 3, 0}}},
+	} {
+		t.Run(caso.nombre, func(t *testing.T) {
+			if _, err := firma(a, caso.item); err == nil {
+				t.Fatal("se aceptó código inválido")
+			}
+		})
+	}
+}
+
+func TestFirmaDeltaReferenciasModernas(t *testing.T) {
+	p := dexProto{returnType: "V", params: []string{"I"}}
+	q := dexProto{returnType: "I"}
+	m := dexMethod{owner: "LA;", name: "m", proto: p}
+	otro := dexMethod{owner: "LB;", name: "n", proto: q}
+	a := &dexFile{protos: []dexProto{p, q}, methods: []dexMethod{m, otro}, maps: []dexMapEntry{{kind: 0x0007, size: 1}, {kind: 0x0008, size: 1}}}
+	b := &dexFile{protos: []dexProto{q, p}, methods: []dexMethod{otro, m}, maps: a.maps}
+	firma := func(d *dexFile, ins []uint16, sello byte) uint64 {
+		t.Helper()
+		h, err := firmaCuerpo(d, codeItem{insns: ins}, func() [32]byte { return [32]byte{sello} })
+		if err != nil {
+			t.Fatal(err)
+		}
+		return h
+	}
+	for _, op := range []uint16{0x10fa, 0x01fb} {
+		ha := firma(a, []uint16{op, 0, 1, 0, 0x000e}, 0)
+		hb := firma(b, []uint16{op, 1, 1, 1, 0x000e}, 0)
+		if ha != hb {
+			t.Fatalf("reindexado polimórfico %04x: %x != %x", op, ha, hb)
+		}
+		if ha == firma(b, []uint16{op, 1, 1, 0, 0x000e}, 0) {
+			t.Fatal("no detectó proto distinto")
+		}
+	}
+	for _, ins := range [][]uint16{{0x00fc, 0, 0}, {0x00fd, 0, 0}, {0x00fe, 0}} {
+		if firma(a, ins, 1) == firma(a, ins, 2) {
+			t.Fatal("la referencia opaca ignoró el cambio del dex")
+		}
+	}
+	if firma(a, []uint16{0x00ff, 0}, 0) != firma(b, []uint16{0x00ff, 1}, 0) {
+		t.Fatal("const-method-type no normalizó el proto")
+	}
+}
+
+func BenchmarkFirmasDeltaD8(b *testing.B) {
+	data, err := base64.StdEncoding.DecodeString(d8DexFixture)
+	if err != nil {
+		b.Fatal(err)
+	}
+	d, err := readDex(data)
+	if err != nil {
+		b.Fatal(err)
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if _, err := firmasDeDex(d); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+// Un DEX grande independiente, generado por D8; no se incorpora un SDK ni un jar al repo.
+func BenchmarkFirmasDEXGrande(b *testing.B) {
+	ruta := os.Getenv("APKC_BENCH_DEX")
+	if ruta == "" {
+		b.Skip("APKC_BENCH_DEX no proporcionado")
+	}
+	data, err := os.ReadFile(ruta)
+	if err != nil {
+		b.Fatal(err)
+	}
+	d, err := readDex(data)
+	if err != nil {
+		b.Fatal(err)
+	}
+	firmas, err := firmasDeDex(d)
+	if err != nil {
+		b.Fatal(err)
+	}
+	b.Logf("DEX: %d bytes, %d métodos", len(data), len(firmas))
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if _, err := firmasDeDex(d); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+func TestFirmasDEXConservanGoldenD1(t *testing.T) {
+	data, err := base64.StdEncoding.DecodeString(d8DexFixture)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err := readDex(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := firmasDeDex(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	j, err := json.Marshal(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := fmt.Sprintf("%x", sha256.Sum256(j)); got != "8872ad2e23745ad30ed619b5bf5d409852c78c0cb7053c0ed294c85d6bd66d7a" {
+		t.Fatalf("firmas incompatibles con D1: %s", got)
 	}
 }

@@ -1,0 +1,5 @@
+/apkc.wasm
+/apkc.wasm.gz
+/wasm_exec.js
+/wasm-manifest.json
+/__pycache__/

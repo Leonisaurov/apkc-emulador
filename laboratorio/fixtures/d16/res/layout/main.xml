@@ -1,0 +1,5 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:orientation="vertical" android:layout_width="match_parent" android:layout_height="match_parent" android:padding="20dp" android:background="#FFFFFF">
+ <TextView android:id="@+id/result" android:layout_width="match_parent" android:layout_height="340dp" android:textColor="#202020" android:textSize="21sp"/>
+ <TextView android:id="@+id/events" android:layout_width="match_parent" android:layout_height="120dp" android:textColor="#202020" android:textSize="21sp"/>
+ <Button android:id="@+id/check" android:layout_width="match_parent" android:layout_height="56dp" android:text="COMPROBAR COLA"/>
+</LinearLayout>

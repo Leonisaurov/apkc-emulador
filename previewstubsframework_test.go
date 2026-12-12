@@ -21,6 +21,8 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"image"
+	"image/color"
 	"io"
 	"io/fs"
 	"math"
@@ -1781,9 +1783,11 @@ func maquinaConTiposDeForName() *maquinaDalvik {
 		"Lcom/godot/game/GodotApp;",
 		"Landroidx/lifecycle/GeneratedAdapter;",
 		"Ljava/lang/String;",
+		"Lcom/example/ReferencedButAbsent;",
 	}}
 	return nuevaMaquina(&programaDalvik{dex: d, clases: map[string]*claseDalvik{
-		"Lcom/godot/game/GodotApp;": {nombre: "Lcom/godot/game/GodotApp;"},
+		"Lcom/godot/game/GodotApp;":             {nombre: "Lcom/godot/game/GodotApp;"},
+		"Landroidx/lifecycle/GeneratedAdapter;": {nombre: "Landroidx/lifecycle/GeneratedAdapter;"},
 	}}, nil)
 }
 
@@ -1823,6 +1827,7 @@ func TestForNameConNombreAusenteLanzaClassNotFoundException(t *testing.T) {
 		"com.godot.game.GodotApp_LifecycleAdapter",
 		"androidx.lifecycle.GeneratedAdapter_LifecycleAdapter",
 		"no.esta.EnElDex",
+		"com.example.ReferencedButAbsent",
 		"",
 	}
 	for _, nombre := range ausentes {
@@ -2381,7 +2386,7 @@ func TestInertesRetornoArregloEsVacio(t *testing.T) {
 	met = unMetodoDePrueba("lee", &codeItem{registersSize: 3, insSize: 2, insnsSize: 3,
 		insns: []uint16{0x0044, 0x0201, 0x000e}})
 	_, err = m.ejecutaCuerpo("Lcom/prueba/A;", met, []any{o, int32(0)}, []string{"[I", "I"})
-	if err == nil || !strings.Contains(err.Error(), "fuera del arreglo de 0") {
+	if ex := excepcionDe(err); ex == nil || ex.tipo != "Ljava/lang/ArrayIndexOutOfBoundsException;" {
 		t.Errorf("aget sobre el arreglo vacío dio %v y se esperaba el error de rango", err)
 	}
 }
@@ -2607,9 +2612,7 @@ func TestCadenasIntegerValueOfYIntValue(t *testing.T) {
 	}
 }
 
-// TestStackTraceGetStackTraceYGetters: respeta la traza ya sembrada; sin ella, entrega una casilla
-// no nula con clase, método y línea para que `getClassName` no devuelva un nombre vacío que reviente
-// el `HashMap.get` o el `equals` siguientes (medido en Libre Memory Game).
+// TestStackTraceGetStackTraceYGetters: conserva elementos de la traza, copia el arreglo y no inventa marcos.
 func TestStackTraceGetStackTraceYGetters(t *testing.T) {
 	m := maquinaDeStubs()
 	m.prog = &programaDalvik{clases: map[string]*claseDalvik{}}
@@ -2630,7 +2633,7 @@ func TestStackTraceGetStackTraceYGetters(t *testing.T) {
 		t.Fatalf("getStackTrace con traza sembrada: v=%v ok=%v err=%v", v, ok, err)
 	}
 	arreglo, esArreglo := v.(*arregloDalvik)
-	if !esArreglo || arreglo != sembrada {
+	if !esArreglo || arreglo == sembrada || len(arreglo.datos) != 1 || arreglo.datos[0] != elemento {
 		t.Fatalf("getStackTrace devolvió %T y se esperaba la traza sembrada", v)
 	}
 
@@ -2656,7 +2659,7 @@ func TestStackTraceGetStackTraceYGetters(t *testing.T) {
 		}
 	}
 
-	// sin traza sembrada: una casilla sintética, con aviso explícito de aproximación
+	// sin traza capturada ni sembrada: arreglo vacío
 	otra := objDe("Ljava/lang/RuntimeException;")
 	m.actividad = objDe("Lcom/ejemplo/GameActivity;")
 	m.metodoActual = "com.ejemplo.GameActivity.onCreate()V"
@@ -2665,25 +2668,10 @@ func TestStackTraceGetStackTraceYGetters(t *testing.T) {
 		t.Fatalf("getStackTrace sin traza: v=%v ok=%v err=%v", v, ok, err)
 	}
 	sintetica, esArreglo := v.(*arregloDalvik)
-	if !esArreglo || sintetica == nil || sintetica.tipo != protoReturn(proto) || len(sintetica.datos) != 1 {
-		t.Fatalf("la traza sintética no es un arreglo de una casilla: %T %v", v, v)
+	if !esArreglo || sintetica == nil || sintetica.tipo != protoReturn(proto) || len(sintetica.datos) != 0 {
+		t.Fatalf("sin marco real no debe inventarse una traza: %v", v)
 	}
-	if !strings.Contains(strings.Join(m.avisos, "\n"), "aproximación") {
-		t.Errorf("la traza sintética no registró que es una aproximación: %v", m.avisos)
-	}
-	if len(m.diagnosticos) != 1 ||
-		m.diagnosticos[0].Categoria != "api-aproximada" ||
-		m.diagnosticos[0].Codigo != "pila-sintetica" ||
-		m.diagnosticos[0].Origen != "java.lang.Throwable.getStackTrace"+proto ||
-		m.diagnosticos[0].Actividad != "com.ejemplo.GameActivity" ||
-		m.diagnosticos[0].Metodo != m.metodoActual ||
-		m.diagnosticos[0].Mensaje != m.avisos[len(m.avisos)-1] {
-		t.Errorf("la traza sintética no publicó un diagnóstico API con caller: avisos=%v diagnósticos=%+v",
-			m.avisos, m.diagnosticos)
-	}
-	if _, ok := sintetica.datos[0].(*objetoDalvik); !ok {
-		t.Errorf("la casilla sintética es %T y se esperaba un StackTraceElement", sintetica.datos[0])
-	}
+
 }
 
 // protoReturn es el descriptor del arreglo que devuelve getStackTrace, sin depender de un dex.
@@ -2691,9 +2679,8 @@ func protoReturn(proto string) string {
 	return strings.TrimPrefix(proto, "()")
 }
 
-// TestStackTraceGettersConCamposVacios falsifica la casilla que sembró el frente de lifecycle: un
-// StackTraceElement sin campos debe leerse como cadena vacía y línea cero, nunca como un objeto
-// nulo que reviente el siguiente `equals`, y sin dejar un aviso nuevo.
+// Un StackTraceElement sin ubicación conserva línea desconocida (-1) y nombre de archivo nulo.
+// Las clases y métodos sin metadatos son el caso residual del modelo antiguo, no una traza real.
 func TestStackTraceGettersConCamposVacios(t *testing.T) {
 	m := maquinaDeStubs()
 	elemento := objDe("Ljava/lang/StackTraceElement;")
@@ -2705,7 +2692,8 @@ func TestStackTraceGettersConCamposVacios(t *testing.T) {
 	}{
 		{"getClassName", "()Ljava/lang/String;", ""},
 		{"getMethodName", "()Ljava/lang/String;", ""},
-		{"getLineNumber", "()I", int32(0)},
+		{"getLineNumber", "()I", int32(-1)},
+		{"isNativeMethod", "()Z", int32(0)},
 	}
 	for _, c := range casos {
 		v, ok, err := m.intentaStub(candidatos, c.nombre, c.proto, nil, elemento)
@@ -2721,6 +2709,9 @@ func TestStackTraceGettersConCamposVacios(t *testing.T) {
 		} else if v != c.esperado {
 			t.Errorf("%s con campos vacíos devolvió %v y se esperaba %v", c.nombre, v, c.esperado)
 		}
+	}
+	if v, ok, err := m.intentaStub(candidatos, "getFileName", "()Ljava/lang/String;", nil, elemento); v != nil || !ok || err != nil {
+		t.Fatalf("archivo desconocido: %v %v %v", v, ok, err)
 	}
 	if avisos := strings.Join(m.avisos, "\n"); avisos != "" {
 		t.Errorf("los getters con campos vacíos registraron avisos: %s", avisos)
@@ -3985,7 +3976,7 @@ func TestStringCompareToComparaUnidadesUTF16(t *testing.T) {
 }
 
 // TestStackTraceSetStackTraceGuardaLaTraza comprueba el camino de ida y vuelta: lo que la app pone
-// con setStackTrace es exactamente lo que devuelve getStackTrace, sin una casilla inventada.
+// con setStackTrace se conserva en copias defensivas, sin casillas inventadas.
 func TestStackTraceSetStackTraceGuardaLaTraza(t *testing.T) {
 	m := maquinaDeStubs()
 	m.prog = &programaDalvik{clases: map[string]*claseDalvik{}}
@@ -4001,7 +3992,7 @@ func TestStackTraceSetStackTraceGuardaLaTraza(t *testing.T) {
 	if err != nil || !ok || v != nil {
 		t.Fatalf("setStackTrace: v=%v ok=%v err=%v", v, ok, err)
 	}
-	if guardada, ok := ex.campos["throwable.stackTrace"].(*arregloDalvik); !ok || guardada != traza {
+	if guardada, ok := ex.campos["throwable.stackTrace"].(*arregloDalvik); !ok || guardada == traza || len(guardada.datos) != 1 || guardada.datos[0] != elemento {
 		t.Fatalf("la traza guardada es %T y se esperaba la misma instancia", ex.campos["throwable.stackTrace"])
 	}
 	v, ok, err = m.intentaStub(candidatos, "getStackTrace",
@@ -4009,8 +4000,8 @@ func TestStackTraceSetStackTraceGuardaLaTraza(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("getStackTrace: v=%v ok=%v err=%v", v, ok, err)
 	}
-	if v != traza {
-		t.Errorf("getStackTrace devolvió %T y se esperaba la traza guardada", v)
+	if a, ok := v.(*arregloDalvik); !ok || a == traza || len(a.datos) != 1 || a.datos[0] != elemento {
+		t.Errorf("getStackTrace no copió la traza guardada: %v", v)
 	}
 	if avisos := strings.Join(m.avisos, "\n"); avisos != "" {
 		t.Errorf("el camino set/get registró avisos: %s", avisos)
@@ -4406,8 +4397,10 @@ func TestRecursosSinteticosNoInventanRecursos(t *testing.T) {
 	}
 	color, ok, err := m.intentaStub([]string{"Landroid/content/res/Resources;"}, "getColor",
 		"(I)I", []any{ausente}, recursos)
-	if err != nil || !ok || color != int32(0) {
-		t.Errorf("getColor de un id ausente: v=%v ok=%v err=%v", color, ok, err)
+	// D16: Android throws Resources.NotFoundException for missing colors, rather than returning black.
+	ex := excepcionDe(err)
+	if !ok || color != nil || ex == nil || ex.objeto.clase != "Landroid/content/res/Resources$NotFoundException;" {
+		t.Errorf("getColor de un id ausente debe lanzar NotFoundException: v=%v ok=%v err=%v", color, ok, err)
 	}
 	dimen, ok, err := m.intentaStub([]string{"Landroid/content/res/Resources;"}, "getDimension",
 		"(I)F", []any{ausente}, recursos)
@@ -6455,16 +6448,13 @@ func TestViewTreeObserverNoNuloLigadoALaVista(t *testing.T) {
 	if _, hayAncho := observer.campos[campoLayoutParamsAncho]; hayAncho {
 		t.Error("el observador inventó una medida de ancho")
 	}
-	if avisos := strings.Join(m.avisos, "\n"); !strings.Contains(avisos,
-		"no hay ciclo de layout ni medidas reales (aproximación)") {
-		t.Errorf("getViewTreeObserver no avisó de la aproximación: %s", avisos)
+	if len(observer.lista) != 0 {
+		t.Error("el observador nuevo no debe tener listeners")
 	}
 }
 
-// TestViewTreeObserverListenerInerteConAviso comprueba que registrar o quitar un
-// `OnGlobalLayoutListener` no ejecuta ningún callback ni inventa medidas: solo deja el aviso de
-// aproximación, que es lo que impide confundir el observador inerte con un layout real.
-func TestViewTreeObserverListenerInerteConAviso(t *testing.T) {
+// D20 registra listeners sin ejecutarlos hasta que el layout haya medido la vista.
+func TestViewTreeObserverRegistroYRetirada(t *testing.T) {
 	m := maquinaDeStubs()
 	observer := objDe("Landroid/view/ViewTreeObserver;")
 	listener := objDe("Lcom/termux/app/terminal/TermuxActivityRootView;")
@@ -6473,18 +6463,21 @@ func TestViewTreeObserverListenerInerteConAviso(t *testing.T) {
 		v, ok, err := m.intentaStub([]string{"Landroid/view/ViewTreeObserver;"}, nombre, proto,
 			[]any{listener}, observer)
 		if err != nil || !ok || v != nil {
-			t.Errorf("%s: v=%v ok=%v err=%v", nombre, v, ok, err)
+			t.Fatalf("%s: v=%v ok=%v err=%v", nombre, v, ok, err)
+		}
+		if nombre == "addOnGlobalLayoutListener" {
+			if len(observer.lista) != 1 || observer.lista[0] != listener {
+				t.Fatal("no se registró la instancia del listener")
+			}
+		} else if len(observer.lista) != 0 {
+			t.Fatal("no se retiró el listener")
 		}
 	}
 	if len(listener.campos) != 0 {
-		t.Error("el listener recibió estado: el modelo no debe ejecutar callbacks de layout")
+		t.Error("el registro o retirada ejecutó prematuramente el listener")
 	}
-	avisos := strings.Join(m.avisos, "\n")
-	if !strings.Contains(avisos, "listener inerte, sin callbacks de layout (aproximación)") {
-		t.Errorf("no se avisó de que el listener es inerte: %s", avisos)
-	}
-	if strings.Contains(avisos, "no está en el dex ni en los stubs") {
-		t.Errorf("alguna llamada cayó en el aviso de stub ausente: %s", avisos)
+	if strings.Contains(strings.Join(m.avisos, "\n"), "no está en el dex ni en los stubs") {
+		t.Errorf("alguna llamada cayó en el aviso de stub ausente: %v", m.avisos)
 	}
 }
 
@@ -8359,4 +8352,820 @@ func TestThreadStartEncolaRunDelDexEnElRelojVirtual(t *testing.T) {
 	if !atendido || fallo == nil || fallo.tipo != "Ljava/lang/IllegalThreadStateException;" {
 		t.Fatalf("segundo Thread.start = atendido:%v error:%v; se esperaba IllegalThreadStateException", atendido, err)
 	}
+}
+
+func TestIntentExtrasTiposValoresYCopia(t *testing.T) {
+	m := maquinaDeStubs()
+	i := objDe("Landroid/content/Intent;")
+	stub := func(n, p string, v ...any) any {
+		t.Helper()
+		x, ok, err := m.intentaStub([]string{"Landroid/content/Intent;"}, n, p, v, i)
+		if !ok || err != nil {
+			t.Fatalf("%s %s: %v %v %v", n, p, x, ok, err)
+		}
+		return x
+	}
+	key := cadenaObjeto("dato")
+	const put = "(Ljava/lang/String;"
+	const ret = ")Landroid/content/Intent;"
+	if x := stub("getExtras", "()Landroid/os/Bundle;"); x != nil {
+		t.Fatal("extras vacíos", x)
+	}
+	if x := stub("putExtra", put+"Ljava/lang/String;"+ret, key, cadenaObjeto("ñ")); x != i {
+		t.Fatal("identidad fluent")
+	}
+	esperaCadenaDeStub(t, stub("getStringExtra", put+")Ljava/lang/String;", key), "ñ")
+	if x := stub("getIntExtra", put+"I)I", key, int32(42)); x != int32(42) {
+		t.Fatal("tipo incorrecto no usa default", x)
+	}
+	stub("putExtra", put+"I"+ret, key, int32(-7))
+	if x := stub("getIntExtra", put+"I)I", key, int32(42)); x != int32(-7) {
+		t.Fatal(x)
+	}
+	if x := stub("getLongExtra", put+"J)J", key, int64(9)); x != int64(9) {
+		t.Fatal(x)
+	}
+	stub("putExtra", put+"J"+ret, key, int64(1<<40))
+	if x := stub("getLongExtra", put+"J)J", key, int64(0)); x != int64(1<<40) {
+		t.Fatal(x)
+	}
+	stub("putExtra", put+"Z"+ret, key, int32(0))
+	if x := stub("getBooleanExtra", put+"Z)Z", key, int32(1)); x != int32(0) {
+		t.Fatal(x)
+	}
+	stub("putExtra", put+"Ljava/lang/String;"+ret, key, nil)
+	if x := stub("hasExtra", put+")Z", key); x != int32(1) {
+		t.Fatal(x)
+	}
+	if x := stub("getStringExtra", put+")Ljava/lang/String;", key); x != nil {
+		t.Fatal(x)
+	}
+	copia := stub("getExtras", "()Landroid/os/Bundle;").(*objetoDalvik)
+	copia.bundle["dato"] = "copia"
+	if x := stub("getStringExtra", put+")Ljava/lang/String;", key); x != nil {
+		t.Fatal("alias", x)
+	}
+	if x := stub("putExtras", "(Landroid/os/Bundle;)Landroid/content/Intent;", copia); x != i {
+		t.Fatal(x)
+	}
+	esperaCadenaDeStub(t, stub("getStringExtra", put+")Ljava/lang/String;", key), "copia")
+	stub("removeExtra", put+")V", key)
+	if x := stub("hasExtra", put+")Z", key); x != int32(0) {
+		t.Fatal(x)
+	}
+	if x := stub("getExtras", "()Landroid/os/Bundle;"); x != nil {
+		t.Fatal(x)
+	}
+}
+func TestIntentLanzadorConservaIdentidad(t *testing.T) {
+	m := maquinaDeStubs()
+	m.actividad = objDe("Lcom/apkc/MainActivity;")
+	r, ok, err := m.intentaStub([]string{"Landroid/app/Activity;"}, "getIntent", "()Landroid/content/Intent;", nil, m.actividad)
+	if !ok || err != nil || r == nil {
+		t.Fatal(r, ok, err)
+	}
+	s, ok, err := m.intentaStub([]string{"Landroid/app/Activity;"}, "getIntent", "()Landroid/content/Intent;", nil, m.actividad)
+	if !ok || err != nil || r != s {
+		t.Fatal("Intent cambió", r, s, err)
+	}
+}
+
+func TestD4ViewRecursosSinCompose(t *testing.T) {
+	m := maquinaDeStubs()
+	m.tabla = tablaDeSondaParaRecursos(t)
+	v, ok, err := m.intentaStub([]string{"Landroid/view/View;"}, "getResources", "()Landroid/content/res/Resources;", nil, objDe("Landroid/view/View;"))
+	o, _ := v.(*objetoDalvik)
+	if !ok || err != nil || tablaDeRecursosSinteticos(o) != m.tabla {
+		t.Fatalf("View.getResources: %v %v %v", v, ok, err)
+	}
+}
+
+func TestD4IndexOfCodigoUTF16(t *testing.T) {
+	m := maquinaDeStubs()
+	for _, c := range []struct{ codigo, inicio, esperado int32 }{{46, 5, 6}, {46, 7, -1}, {0x1f600, 0, 2}, {0x1f600, 3, -1}, {-1, 0, -1}, {46, -1, 1}} {
+		v, ok, err := m.intentaStub([]string{"Ljava/lang/String;"}, "indexOf", "(II)I", []any{c.codigo, c.inicio}, "a.😀bc.d")
+		if err != nil || !ok || v != c.esperado {
+			t.Fatalf("indexOf %+v: %v %v %v", c, v, ok, err)
+		}
+	}
+}
+func TestD4InsetsMascaraEIdentidad(t *testing.T) {
+	m := maquinaDeStubs()
+	w := objDe("Landroid/view/Window;")
+	c, ok, err := m.intentaStub([]string{w.clase}, "getInsetsController", "()Landroid/view/WindowInsetsController;", nil, w)
+	if err != nil || !ok || c == nil {
+		t.Fatal(c, ok, err)
+	}
+	c2, _, _ := m.intentaStub([]string{w.clase}, "getInsetsController", "()Landroid/view/WindowInsetsController;", nil, w)
+	if c2 != c {
+		t.Fatal("controlador no estable")
+	}
+	cand := []string{"Landroid/view/WindowInsetsController;"}
+	for _, args := range [][]any{{int32(24), int32(24)}, {int32(0), int32(8)}} {
+		if _, ok, err := m.intentaStub(cand, "setSystemBarsAppearance", "(II)V", args, c); !ok || err != nil {
+			t.Fatal(ok, err)
+		}
+	}
+	v, ok, err := m.intentaStub(cand, "getSystemBarsAppearance", "()I", nil, c)
+	if v != int32(16) || !ok || err != nil {
+		t.Fatal(v, ok, err)
+	}
+}
+
+func TestD5NormalizacionROMConPermisos(t *testing.T) {
+	const leer = "android.permission.READ_EXTERNAL_STORAGE"
+	const escribir = "android.permission.WRITE_EXTERNAL_STORAGE"
+	r, err := cargaRom("", []string{leer}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.canonica("/storage/emulated/0/") != "/storage/emulated/0" {
+		t.Fatal("barra final")
+	}
+	if r.canonica("/sdcard/Download/../Documents") != "/storage/emulated/0/Documents" {
+		t.Fatal("alias")
+	}
+	if !r.accesoPermitido("/storage/emulated/0/", leer) || r.accesoPermitido("/storage/emulated/0/", escribir) {
+		t.Fatal("permiso lectura/escritura")
+	}
+	if r.accesoPermitido("/sdcard/../../etc", leer) || r.accesoPermitido("/storage/emulated/0/\x00", leer) {
+		t.Fatal("ruta fuera de ROM")
+	}
+}
+
+// El AssetManager solo lee entradas assets/ del ZIP invitado, nunca rutas del host.
+func TestD6AssetManagerLeeBytesOriginales(t *testing.T) {
+	var b bytes.Buffer
+	z := zip.NewWriter(&b)
+	f, e := z.Create("assets/proyecto.bin")
+	if e != nil {
+		t.Fatal(e)
+	}
+	if _, e = f.Write([]byte{0, 255, 42}); e != nil {
+		t.Fatal(e)
+	}
+	if e = z.Close(); e != nil {
+		t.Fatal(e)
+	}
+	m := maquinaDeStubs()
+	m.apk, e = zip.NewReader(bytes.NewReader(b.Bytes()), int64(b.Len()))
+	if e != nil {
+		t.Fatal(e)
+	}
+	c := &objetoDalvik{clase: "Landroid/content/Context;", campos: map[string]any{}}
+	a, ok, e := m.intentaStub([]string{c.clase}, "getAssets", "()Landroid/content/res/AssetManager;", nil, c)
+	if !ok || e != nil {
+		t.Fatalf("manager %v %v", ok, e)
+	}
+	for _, n := range []string{"proyecto.bin", "../classes.dex", "missing"} {
+		v, ok, e := m.intentaStub([]string{"Landroid/content/res/AssetManager;"}, "open", "(Ljava/lang/String;)Ljava/io/InputStream;", []any{cadenaObjeto(n)}, a)
+		if n != "proyecto.bin" {
+			if !ok || e == nil {
+				t.Fatalf("aceptó %s", n)
+			}
+			continue
+		}
+		if !ok || e != nil {
+			t.Fatalf("open %v %v", ok, e)
+		}
+		if got := bytesDeStreamVirtual(v.(*objetoDalvik)); !bytes.Equal(got, []byte{0, 255, 42}) {
+			t.Fatalf("bytes: %v", got)
+		}
+	}
+}
+func TestD8ConversionFlotanteSaturada(t *testing.T) {
+	for _, c := range []struct {
+		v float64
+		i int32
+		l int64
+	}{
+		{math.NaN(), 0, 0}, {math.Inf(1), math.MaxInt32, math.MaxInt64}, {math.Inf(-1), math.MinInt32, math.MinInt64},
+		{0x1p31, math.MaxInt32, 2147483648}, {-0x1p31, math.MinInt32, -2147483648}, {0x1p63, math.MaxInt32, math.MaxInt64}, {-0x1p63, math.MinInt32, math.MinInt64},
+		{-1.99, -1, -1}, {1.99, 1, 1}, {math.SmallestNonzeroFloat64, 0, 0}, {math.Copysign(0, -1), 0, 0},
+	} {
+		for _, raw := range []any{c.v, int64(math.Float64bits(c.v))} {
+			a, w, e := unaria(0x8a, raw)
+			if e != nil || w != 1 || a != c.i {
+				t.Errorf("d2i %v: %v %d %v want %v", raw, a, w, e, c.i)
+			}
+			a, w, e = unaria(0x8b, raw)
+			if e != nil || w != 2 || a != c.l {
+				t.Errorf("d2l %v: %v %d %v want %v", raw, a, w, e, c.l)
+			}
+		}
+		for _, raw := range []any{float32(c.v), int32(math.Float32bits(float32(c.v)))} {
+			a, w, e := unaria(0x87, raw)
+			if e != nil || w != 1 || a != c.i {
+				t.Errorf("f2i %v: %v %d %v want %v", raw, a, w, e, c.i)
+			}
+			a, w, e = unaria(0x88, raw)
+			if e != nil || w != 2 || a != c.l {
+				t.Errorf("f2l %v: %v %d %v want %v", raw, a, w, e, c.l)
+			}
+		}
+	}
+}
+func TestD8MathBitsYLimites(t *testing.T) {
+	m := maquinaDeStubs()
+	mathClass := []string{"Ljava/lang/Math;"}
+	for _, c := range []struct {
+		n, p string
+		args []any
+		want any
+	}{
+		{"sqrt", "(D)D", []any{int64(math.Float64bits(9))}, float64(3)},
+		{"abs", "(F)F", []any{int32(math.Float32bits(-12.5))}, float32(12.5)},
+		{"pow", "(DD)D", []any{int64(math.Float64bits(2)), float64(4)}, float64(16)},
+		{"scalb", "(DI)D", []any{int64(math.Float64bits(1.5)), int32(3)}, float64(12)},
+		{"round", "(F)I", []any{math.Nextafter32(.5, 0)}, int32(0)},
+		{"round", "(F)I", []any{float32(8388609)}, int32(8388609)},
+		{"round", "(D)J", []any{math.Nextafter(.5, 0)}, int64(0)},
+		{"round", "(D)J", []any{float64(4503599627370497)}, int64(4503599627370497)},
+		{"round", "(D)J", []any{math.Nextafter(-.5, math.Inf(-1))}, int64(-1)},
+		{"round", "(D)J", []any{float64(-.5)}, int64(0)},
+	} {
+		a, ok, e := m.intentaMatematica(mathClass, c.n, c.p, c.args)
+		if !ok || e != nil || a != c.want {
+			t.Errorf("%s %s %v: %v %v %v; want %v", c.n, c.p, c.args, a, ok, e, c.want)
+		}
+	}
+	for _, n := range []string{"min", "max"} {
+		for _, inf := range []float64{math.Inf(1), math.Inf(-1)} {
+			for _, a := range [][]any{{math.NaN(), inf}, {inf, math.NaN()}} {
+				v, ok, e := m.intentaMatematica(mathClass, n, "(DD)D", a)
+				if !ok || e != nil || !math.IsNaN(v.(float64)) {
+					t.Errorf("%s %v: %v %v", n, a, v, e)
+				}
+			}
+		}
+	}
+	for _, n := range []string{"floorDiv", "floorMod"} {
+		_, ok, e := m.intentaMatematica(mathClass, n, "(II)I", []any{int32(1), int32(0)})
+		if !ok || e == nil {
+			t.Errorf("%s: no exception", n)
+		}
+	}
+}
+
+func TestD17ElevationAnimationLogicalClock(t *testing.T) {
+	clock := int64(0)
+	m := &maquinaDalvik{reloj: &clock}
+	v := &objetoDalvik{clase: "Landroid/view/View;", campos: map[string]any{}}
+	a := &floatAnimatorD17{target: v, property: "elevation", values: []float32{0, 10}, duration: 100}
+	if err := a.start(m); err != nil {
+		t.Fatal(err)
+	}
+	if !a.running || len(m.cola) != 1 || elevationD17(v, 0) != 0 {
+		t.Fatal("invalid start")
+	}
+	clock = 50
+	if math.Abs(float64(elevationD17(v, clock)-5)) > 1e-5 {
+		t.Fatal("midpoint differs from accelerate-decelerate interpolation")
+	}
+	a.finish(m, false)
+	clock = 100
+	if a.running || elevationD17(v, clock) != 5 {
+		t.Fatal("cancel failed to retain sampled value")
+	}
+	b := &floatAnimatorD17{target: v, property: "elevation", values: []float32{20}, duration: 0}
+	if e := b.start(m); e != nil || b.running || elevationD17(v, clock) != 20 {
+		t.Fatalf("zero duration: %v", e)
+	}
+}
+
+func TestD17StateMatch(t *testing.T) {
+	for _, c := range []struct {
+		spec, actual []int32
+		want         bool
+	}{
+		{[]int32{1, -2}, []int32{1, 3}, true},
+		{[]int32{1, -2}, []int32{1, 2}, false},
+		{[]int32{1}, nil, false},
+		{[]int32{-2}, nil, true},
+		{[]int32{0, 3}, nil, true},
+	} {
+		if got := stateMatchesD17(c.spec, c.actual); got != c.want {
+			t.Errorf("spec %v actual %v: %v != %v", c.spec, c.actual, got, c.want)
+		}
+	}
+}
+
+func TestD18AbsoluteGravity(t *testing.T) {
+	for _, c := range []struct{ g, d, w int32 }{{0x800003, 0, 3}, {0x800003, 1, 5}, {0x800005 | 80, 0, 5 | 80}, {0x800005 | 80, 1, 3 | 80}, {3 | 48, 1, 3 | 48}} {
+		if g := absoluteGravityD18(c.g, c.d); g != c.w {
+			t.Fatalf("%x %d = %x, want %x", c.g, c.d, g, c.w)
+		}
+	}
+}
+func TestD18KClassKey(t *testing.T) {
+	c := &objetoDalvik{clase: "Ljava/lang/Class;", campos: map[string]any{"Ljava/lang/Class;.$tipo": "Ldemo/Route;"}}
+	mk := func() *objetoDalvik {
+		return &objetoDalvik{clase: "Lkotlin/reflect/jvm/internal/KClassImpl;", campos: map[string]any{"Lkotlin/reflect/jvm/internal/KClassImpl;.jClass": c}}
+	}
+	a, b := mk(), mk()
+	if a == b || claveDeMapa(a) != claveDeMapa(b) || claveDeMapa(a) != "Ldemo/Route;" {
+		t.Fatal("KClass equality key differs")
+	}
+}
+func TestD18VectorPaths(t *testing.T) {
+	p, ok := vectorContoursD18("M0,0 H10 V10 H0 Z M2,2 L8,2 8,8 2,8 Z")
+	if !ok || !vectorInsideD18(p, 1, 1, true) || vectorInsideD18(p, 5, 5, true) || !vectorInsideD18(p, 5, 5, false) || vectorInsideD18(p, 11, 5, false) {
+		t.Fatal("winding or evenOdd mismatch")
+	}
+	p, ok = vectorContoursD18("M0 5 Q5 -5 10 5 T20 5 L20 10 H0 Z")
+	if !ok || !vectorInsideD18(p, 5, 5, false) {
+		t.Fatal("quadratic path")
+	}
+	p, ok = vectorContoursD18("M0 5 A5 5 0 1 1 10 5 A5 5 0 1 1 0 5 Z")
+	if !ok || !vectorInsideD18(p, 5, 5, false) || vectorInsideD18(p, 11, 5, false) || vectorInsideD18(p, 0, 0, false) {
+		t.Fatal("arc circle geometry")
+	}
+	if _, ok = vectorContoursD18("M0 0 A5 5 0 2 1 10 10 Z"); ok {
+		t.Fatal("invalid arc flag accepted")
+	}
+}
+
+func TestD19ManagedBitmap(t *testing.T) {
+	m := &maquinaDalvik{}
+	cfg := m.graphicsEnumD19("Landroid/graphics/Bitmap$Config;", "ARGB_8888")
+	if cfg != m.graphicsEnumD19(cfg.clase, "ARGB_8888") {
+		t.Fatal("enum identity")
+	}
+	call := func(b, c, paint bool, o *objetoDalvik, n, p string, a ...any) any {
+		t.Helper()
+		v, ok, e := m.graphicsD19(b, c, paint, o, n, p, a)
+		if e != nil || !ok {
+			t.Fatalf("%s: %v %v", n, ok, e)
+		}
+		return v
+	}
+	orig := call(true, false, false, nil, "createBitmap", "(IILandroid/graphics/Bitmap$Config;)Landroid/graphics/Bitmap;", int32(8), int32(8), cfg).(*objetoDalvik)
+	call(true, false, false, orig, "eraseColor", "(I)V", int32(-16776961))
+	cp := call(true, false, false, orig, "copy", "(Landroid/graphics/Bitmap$Config;Z)Landroid/graphics/Bitmap;", cfg, int32(1)).(*objetoDalvik)
+	call(true, false, false, cp, "setPixel", "(III)V", int32(0), int32(0), int32(-65536))
+	if bitmapRasterD18(orig).NRGBAAt(0, 0).B != 255 || bitmapRasterD18(cp).NRGBAAt(0, 0).R != 255 {
+		t.Fatal("copy aliases original")
+	}
+	pen := &objetoDalvik{campos: map[string]any{}, paintColor: 0x80ff0000, paintPuesto: true}
+	cv := &objetoDalvik{campos: map[string]any{}}
+	call(false, true, false, cv, "<init>", "(Landroid/graphics/Bitmap;)V", cp)
+	call(false, true, false, cv, "drawRect", "(FFFFLandroid/graphics/Paint;)V", float32(2), float32(2), float32(5), float32(5), pen)
+	got := bitmapRasterD18(cp).NRGBAAt(3, 3)
+	if got.R < 127 || got.R > 129 || got.B < 126 || got.B > 128 || got.A != 255 {
+		t.Fatalf("alpha: %v", got)
+	}
+	if bitmapRasterD18(cp).NRGBAAt(7, 7).B != 255 {
+		t.Fatal("outside rect changed")
+	}
+	immutable := call(true, false, false, cp, "copy", "(Landroid/graphics/Bitmap$Config;Z)Landroid/graphics/Bitmap;", cfg, int32(0)).(*objetoDalvik)
+	if _, _, e := m.graphicsD19(true, false, false, immutable, "setPixel", "(III)V", []any{int32(0), int32(0), int32(0)}); e == nil {
+		t.Fatal("immutable mutation")
+	}
+	call(true, false, false, cp, "recycle", "()V")
+	if _, _, e := m.graphicsD19(true, false, false, cp, "getPixel", "(II)I", []any{int32(0), int32(0)}); e == nil {
+		t.Fatal("recycled access")
+	}
+}
+
+func TestD21ReflectArray(t *testing.T) {
+	c := objDe("Ljava/lang/Class;")
+	c.campos["Ljava/lang/Class;.$tipo"] = "J"
+	dims := &arregloDalvik{tipo: "[I", datos: []any{int32(2), int32(3)}}
+	v, ok, e := newReflectArrayD21(c, dims, "(Ljava/lang/Class;[I)Ljava/lang/Object;")
+	if !ok || e != nil {
+		t.Fatalf("%v %v", ok, e)
+	}
+	a := v.(*arregloDalvik)
+	x := a.datos[0].(*arregloDalvik)
+	y := a.datos[1].(*arregloDalvik)
+	if a.tipo != "[[J" || x.tipo != "[J" || len(x.datos) != 3 || x == y {
+		t.Fatal("incorrect rectangular array")
+	}
+	x.datos[0] = int64(9)
+	if y.datos[0] != int64(0) {
+		t.Fatal("rows share storage or wrong primitive default")
+	}
+	for _, d := range [][]any{{int32(-1)}, {}, {int32(1 << 20), int32(0)}} {
+		_, _, e := newReflectArrayD21(c, &arregloDalvik{tipo: "[I", datos: d}, "(Ljava/lang/Class;[I)Ljava/lang/Object;")
+		if e == nil {
+			t.Fatalf("invalid dimensions accepted %v", d)
+		}
+	}
+}
+func TestD21EmptyHandlerMessages(t *testing.T) {
+	m := maquinaDeStubs()
+	h := objDe("Landroid/os/Handler;")
+	v, ok, e := m.intentaStub([]string{h.clase}, "sendEmptyMessageDelayed", "(IJ)Z", []any{int32(42), int64(200)}, h)
+	if e != nil || !ok || v != int32(1) || len(m.cola) != 1 {
+		t.Fatalf("%v %v %v", v, ok, e)
+	}
+	q := m.cola[0]
+	if q.instante != 200 || q.handler != h || q.message.campos["Landroid/os/Message;.what"] != int32(42) {
+		t.Fatal("incorrect message payload or time")
+	}
+	if m.vence(199) {
+		t.Fatal("delivered too soon")
+	}
+	if !m.vence(200) {
+		t.Fatal("message not delivered")
+	}
+}
+func TestD21MarginAndPointF(t *testing.T) {
+	m := maquinaDeStubs()
+	p := objDe("Landroid/widget/RelativeLayout$LayoutParams;")
+	_, ok, e := m.intentaStub([]string{p.clase}, "setMargins", "(IIII)V", []any{int32(1), int32(2), int32(3), int32(4)}, p)
+	if e != nil || !ok || p.campos["Landroid/view/ViewGroup$MarginLayoutParams;.topMargin"] != int32(2) {
+		t.Fatalf("margin %v %v", ok, e)
+	}
+	q := objDe("Landroid/graphics/PointF;")
+	_, ok, e = m.intentaStub([]string{q.clase}, "<init>", "(FF)V", []any{float32(2.5), float32(-3)}, q)
+	if e != nil || !ok || q.campos[q.clase+".x"] != float32(2.5) || q.campos[q.clase+".y"] != float32(-3) {
+		t.Fatalf("point %v %v", ok, e)
+	}
+}
+
+func TestD21FloatParsing(t *testing.T) {
+	m := maquinaDeStubs()
+	for _, tc := range []struct {
+		s    string
+		want float32
+	}{{"1.5", 1.5}, {" 0x1.8p1f ", 3}, {"-2.5e-1", -.25}} {
+		v, ok, e := m.intentaStub([]string{"Ljava/lang/Float;"}, "parseFloat", "(Ljava/lang/String;)F", []any{cadenaObjeto(tc.s)}, nil)
+		if e != nil || !ok || v != tc.want {
+			t.Fatalf("%q -> %v %v %v", tc.s, v, ok, e)
+		}
+	}
+	for _, s := range []string{"abc", "1_0", "Inf"} {
+		_, _, e := m.intentaStub([]string{"Ljava/lang/Float;"}, "parseFloat", "(Ljava/lang/String;)F", []any{cadenaObjeto(s)}, nil)
+		if e == nil {
+			t.Fatalf("invalid %q accepted", s)
+		}
+	}
+}
+func TestD21TranslationClock(t *testing.T) {
+	m := maquinaDeStubs()
+	a := objDe("Landroid/view/animation/TranslateAnimation;")
+	v := objDe("Landroid/view/View;")
+	for _, c := range []struct {
+		n, p string
+		args []any
+	}{{"<init>", "(FFFF)V", []any{float32(0), float32(20), float32(0), float32(10)}}, {"setDuration", "(J)V", []any{int64(200)}}} {
+		_, ok, e := m.intentaStub([]string{a.clase}, c.n, c.p, c.args, a)
+		if e != nil || !ok {
+			t.Fatalf("%s: %v %v", c.n, ok, e)
+		}
+	}
+	_, ok, e := m.intentaStub([]string{v.clase}, "startAnimation", "(Landroid/view/animation/Animation;)V", []any{a}, v)
+	if e != nil || !ok || len(m.cola) != 2 {
+		t.Fatalf("start %v %v", ok, e)
+	}
+	x, y := translateOffsetD21(v, 100)
+	if x != 10 || y != 5 {
+		t.Fatalf("midpoint %v %v", x, y)
+	}
+	for m.vence(200) {
+	}
+	x, y = translateOffsetD21(v, 200)
+	if x != 0 || y != 0 {
+		t.Fatal("animation was not removed")
+	}
+}
+
+func TestD211JavaFormatter(t *testing.T) {
+	m := maquinaDeStubs()
+	intBox := func(n int32) any {
+		return &objetoDalvik{clase: "Ljava/lang/Integer;", campos: map[string]any{"Ljava/lang/Integer;.value": n}}
+	}
+	longBox := func(n int64) any {
+		return &objetoDalvik{clase: "Ljava/lang/Long;", campos: map[string]any{"Ljava/lang/Long;.value": n}}
+	}
+	cases := []struct {
+		pattern string
+		args    []any
+		want    string
+	}{
+		{"%d", []any{intBox(0)}, "0"},
+		{"%s: %02d:%02d:%02d", []any{cadenaObjeto("Time"), longBox(0), longBox(1), longBox(9)}, "Time: 00:01:09"},
+		{"%s: %s %s", []any{"Score", longBox(42), "pts"}, "Score: 42 pts"},
+		{"%s %%", []any{intBox(78)}, "78 %"},
+		{"%04d", []any{intBox(-7)}, "-007"},
+		{"%d", []any{longBox(-9223372036854775808)}, "-9223372036854775808"},
+		{"%2$s %1$03d %<d %s", []any{intBox(7), "x"}, "x 007 7 7"},
+		{"%5s|%-4s|%n", []any{"á😀", "X"}, "  á😀|X   |\n"},
+		{"%06d|%s", []any{nil, nil}, "  null|null"},
+		{"%%", nil, "%"},
+	}
+	for _, c := range cases {
+		t.Run(c.pattern, func(t *testing.T) {
+			for _, locale := range []bool{false, true} {
+				proto := "(Ljava/lang/String;[Ljava/lang/Object;)Ljava/lang/String;"
+				a := []any{cadenaObjeto(c.pattern), &arregloDalvik{tipo: "[Ljava/lang/Object;", datos: c.args}}
+				if locale {
+					proto = "(Ljava/util/Locale;Ljava/lang/String;[Ljava/lang/Object;)Ljava/lang/String;"
+					a = append([]any{nil}, a...)
+				}
+				v, ok, e := m.intentaStub([]string{"Ljava/lang/String;"}, "format", proto, a, nil)
+				if e != nil || !ok || textoDe(v) != c.want {
+					t.Fatalf("locale=%v result=%v want=%q ok=%v err=%v", locale, v, c.want, ok, e)
+				}
+			}
+		})
+	}
+	for _, c := range []struct {
+		p    string
+		args []any
+		typ  string
+	}{
+		{"%d", []any{"text"}, "Ljava/util/IllegalFormatConversionException;"},
+		{"%d", nil, "Ljava/util/MissingFormatArgumentException;"},
+		{"%", nil, "Ljava/util/UnknownFormatConversionException;"},
+	} {
+		_, ok, e := formatoJavaD211(c.p, c.args, false)
+		if !ok || excepcionDe(e) == nil || excepcionDe(e).tipo != c.typ {
+			t.Fatalf("%q got %v", c.p, e)
+		}
+	}
+	v, ok, e := formatoJavaD211("%s %d", nil, true)
+	if !ok || e != nil || v != "null null" {
+		t.Fatalf("null array: %q %v %v", v, ok, e)
+	}
+	for _, p := range []string{"%f", "%10000000d", "%+d"} {
+		_, ok, e := formatoJavaD211(p, []any{intBox(1)}, false)
+		if ok || e != nil {
+			t.Fatalf("unsupported %q: %v %v", p, ok, e)
+		}
+	}
+}
+
+func TestD211VirtualWallClock(t *testing.T) {
+	m := maquinaDeStubs()
+	var clock int64 = 1200
+	m.reloj = &clock
+	for _, want := range []int64{1200, 4200} {
+		v, ok, err := m.intentaStub([]string{"Ljava/lang/System;"}, "currentTimeMillis", "()J", nil, nil)
+		if err != nil || !ok || v != int64(1577836800000)+want {
+			t.Fatalf("wall clock=%v ok=%v err=%v", v, ok, err)
+		}
+		v, ok, err = m.intentaStub([]string{"Landroid/os/SystemClock;"}, "elapsedRealtime", "()J", nil, nil)
+		if err != nil || !ok || v != want {
+			t.Fatalf("monotonic clock=%v ok=%v err=%v", v, ok, err)
+		}
+		if err := m.avanza(3000); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestArrayListAddAllPreservesReferencesD212(t *testing.T) {
+	m := maquinaDeStubs()
+	c := []string{"Ljava/util/ArrayList;"}
+	a, b, cobj := objDe("Ljava/lang/Object;"), objDe("Ljava/lang/Object;"), objDe("Ljava/lang/Object;")
+	dst := objDe(c[0])
+	dst.lista = []any{a}
+	src := objDe(c[0])
+	src.lista = []any{b, cobj}
+	invoke := func(p string, v []any, w int32) {
+		t.Helper()
+		got, ok, e := m.intentaStub(c, "addAll", p, v, dst)
+		if e != nil || !ok || got != w {
+			t.Fatalf("addAll %v %v %v", got, ok, e)
+		}
+	}
+	invoke("(Ljava/util/Collection;)Z", []any{src}, 1)
+	if len(dst.lista) != 3 || dst.lista[0] != a || dst.lista[1] != b || dst.lista[2] != cobj {
+		t.Fatal("append did not preserve identity/order")
+	}
+	src.lista[0] = a
+	if dst.lista[1] != b {
+		t.Fatal("source alias")
+	}
+	invoke("(ILjava/util/Collection;)Z", []any{int32(1), dst}, 1)
+	want := []any{a, a, b, cobj, b, cobj}
+	for i, v := range want {
+		if dst.lista[i] != v {
+			t.Fatalf("self insertion index %d", i)
+		}
+	}
+	src.lista = []any{}
+	invoke("(Ljava/util/Collection;)Z", []any{src}, 0)
+	for _, tc := range []struct {
+		p    string
+		args []any
+		ex   string
+	}{{"(Ljava/util/Collection;)Z", []any{nil}, "Ljava/lang/NullPointerException;"}, {"(ILjava/util/Collection;)Z", []any{int32(99), src}, "Ljava/lang/IndexOutOfBoundsException;"}} {
+		_, ok, e := m.intentaStub(c, "addAll", tc.p, tc.args, dst)
+		var x *excepcionDalvik
+		if !ok || !errors.As(e, &x) || x.tipo != tc.ex {
+			t.Fatalf("%v: %v %v", tc, ok, e)
+		}
+	}
+}
+
+func TestArrayListRemoveD212(t *testing.T) {
+	m := maquinaDeStubs()
+	c := []string{"Ljava/util/ArrayList;"}
+	a, b := objDe("Ljava/lang/Object;"), objDe("Ljava/lang/Object;")
+	dst := objDe(c[0])
+	dst.lista = []any{a, b, a, nil}
+	call := func(p string, arg, want any) {
+		t.Helper()
+		v, ok, e := m.intentaStub(c, "remove", p, []any{arg}, dst)
+		if e != nil || !ok || v != want {
+			t.Fatalf("remove %s: %v %v %v", p, v, ok, e)
+		}
+	}
+	call("(Ljava/lang/Object;)Z", a, int32(1))
+	if len(dst.lista) != 3 || dst.lista[0] != b || dst.lista[1] != a {
+		t.Fatal("first equal element not removed")
+	}
+	call("(I)Ljava/lang/Object;", int32(1), a)
+	call("(Ljava/lang/Object;)Z", a, int32(0))
+	call("(Ljava/lang/Object;)Z", nil, int32(1))
+	if len(dst.lista) != 1 || dst.lista[0] != b {
+		t.Fatal("remaining list corrupt")
+	}
+	_, ok, e := m.intentaStub(c, "remove", "(I)Ljava/lang/Object;", []any{int32(-1)}, dst)
+	var x *excepcionDalvik
+	if !ok || !errors.As(e, &x) || x.tipo != "Ljava/lang/IndexOutOfBoundsException;" {
+		t.Fatalf("bounds: %v %v", ok, e)
+	}
+}
+
+// API 26+ modern View/ViewGroup measurement: fixed, MATCH_PARENT, WRAP_CONTENT,
+// all three parent modes, consumed padding and packed measured-state bits.
+func TestD214MeasureContracts(t *testing.T) {
+	m := maquinaDeStubs()
+	call := func(c, n, p string, o *objetoDalvik, a ...any) any {
+		t.Helper()
+		var recv any
+		if o != nil {
+			recv = o
+		}
+		v, ok, e := m.intentaStub([]string{c}, n, p, a, recv)
+		if e != nil || !ok {
+			t.Fatalf("%s%s: %v %v", n, p, ok, e)
+		}
+		return v
+	}
+	spec := func(mode uint32, n int32) int32 { return int32(mode | uint32(n)) }
+	const V = "Landroid/view/View;"
+	const G = "Landroid/view/ViewGroup;"
+	for _, p := range []struct {
+		mode        uint32
+		match, wrap uint32
+	}{{0, 0, 0}, {measureExactD214, measureExactD214, measureAtMostD214}, {measureAtMostD214, measureAtMostD214, measureAtMostD214}} {
+		for _, c := range []struct {
+			dim, size int32
+			mode      uint32
+		}{{25, 25, measureExactD214}, {-1, 80, p.match}, {-2, 80, p.wrap}} {
+			got := call(G, "getChildMeasureSpec", "(III)I", nil, spec(p.mode, 100), int32(20), c.dim)
+			if got != spec(c.mode, c.size) {
+				t.Fatalf("mode %x dim %d got %08x expected %08x", p.mode, c.dim, got, spec(c.mode, c.size))
+			}
+		}
+	}
+	if got := call(G, "getChildMeasureSpec", "(III)I", nil, spec(measureExactD214, 10), int32(20), int32(-2)); got != spec(measureAtMostD214, 0) {
+		t.Fatal(got)
+	}
+	for _, c := range []struct {
+		mode uint32
+		want int32
+	}{{0, 120}, {measureExactD214, 100}, {measureAtMostD214, 0x01000064}} {
+		got := call(V, "resolveSizeAndState", "(III)I", nil, int32(120), spec(c.mode, 100), int32(0x02000000))
+		if got != c.want|0x02000000 {
+			t.Fatalf("resolve %08x want %08x", got, c.want|0x02000000)
+		}
+	}
+	if got := call(V, "resolveSize", "(II)I", nil, int32(120), spec(measureAtMostD214, 100)); got != int32(100) {
+		t.Fatal(got)
+	}
+	parent := objDe(G)
+	child := objDe(V)
+	child.campos[clavePadreVista] = parent
+	params := objDe("Landroid/view/ViewGroup$MarginLayoutParams;")
+	params.campos[campoLayoutParamsAncho] = int32(-1)
+	params.campos[campoLayoutParamsAlto] = int32(-2)
+	for k, v := range map[string]int32{"leftMargin": 3, "rightMargin": 7, "topMargin": 4, "bottomMargin": 6} {
+		params.campos["Landroid/view/ViewGroup$MarginLayoutParams;."+k] = v
+	}
+	call(V, "setLayoutParams", "(Landroid/view/ViewGroup$LayoutParams;)V", child, params)
+	call(V, "setPadding", "(IIII)V", parent, int32(10), int32(5), int32(20), int32(15))
+	call(G, "measureChildWithMargins", "(Landroid/view/View;IIII)V", parent, child, spec(measureExactD214, 200), int32(10), spec(measureAtMostD214, 100), int32(5))
+	if w, h := call(V, "getMeasuredWidth", "()I", child), call(V, "getMeasuredHeight", "()I", child); w != int32(150) || h != int32(65) {
+		t.Fatalf("child %v x %v", w, h)
+	}
+	call(V, "setMeasuredDimension", "(II)V", child, int32(0x01000033), int32(0x02000044))
+	if got := call(V, "getMeasuredState", "()I", child); got != int32(0x01000200) {
+		t.Fatalf("state=%08x", got)
+	}
+	call(V, "layout", "(IIII)V", parent, int32(0), int32(0), int32(200), int32(100))
+	call(V, "layout", "(IIII)V", child, int32(0), int32(0), int32(51), int32(68))
+	if call(V, "isLayoutRequested", "()Z", child) != int32(0) || call(V, "isLaidOut", "()Z", child) != int32(1) {
+		t.Fatal("layout flags")
+	}
+	call(V, "forceLayout", "()V", child)
+	if call(V, "isLayoutRequested", "()Z", parent) != int32(0) {
+		t.Fatal("forceLayout propagated")
+	}
+	call(V, "requestLayout", "()V", child)
+	if call(V, "isLayoutRequested", "()Z", parent) != int32(1) {
+		t.Fatal("requestLayout not propagated")
+	}
+	call(V, "setMinimumWidth", "(I)V", child, int32(15))
+	call(V, "setMinimumHeight", "(I)V", child, int32(20))
+	call(V, "measure", "(II)V", child, int32(0), int32(0))
+	if call(V, "getMeasuredWidth", "()I", child) != int32(15) || call(V, "getMeasuredHeight", "()I", child) != int32(20) {
+		t.Fatal("minimum measurement")
+	}
+}
+
+func TestD214RasterExact(t *testing.T) {
+	for _, sz := range [][2]int{{3, 5}, {117, 181}, {1, 5000}} {
+		b := image.NewNRGBA(image.Rect(0, 0, sz[0], sz[1]))
+		for y := 0; y < sz[1]; y++ {
+			for x := 0; x < sz[0]; x++ {
+				b.SetNRGBA(x, y, color.NRGBA{uint8(x * 71), uint8(y * 39), uint8(x + y), uint8(x * y)})
+			}
+		}
+		v := imageRasterD18(b)
+		sw, sh := dimensionesMuestreoImagen(sz[0], sz[1])
+		if len(v.Pixeles) != sw*sh {
+			t.Fatal("sample dimensions")
+		}
+		for y := 0; y < sh; y++ {
+			for x := 0; x < sw; x++ {
+				c := b.NRGBAAt((2*x+1)*sz[0]/(2*sw), (2*y+1)*sz[1]/(2*sh))
+				want := fmt.Sprintf("#%02x%02x%02x%02x", c.R, c.G, c.B, c.A)
+				if v.Pixeles[y*sw+x] != want {
+					t.Fatal("RGBA changed")
+				}
+			}
+		}
+	}
+}
+func BenchmarkD214Raster(b *testing.B) {
+	img := image.NewNRGBA(image.Rect(0, 0, 117, 181))
+	b.ReportAllocs()
+	for i := 0; i < b.N; i++ {
+		_ = imageRasterD18(img)
+	}
+}
+
+// Execute the original AndroidX bytecode in the unmodified Termux APK, not a
+// replacement implementation of RecyclerView.LayoutManager in the host.
+func TestD214RecyclerViewOriginalMeasure(t *testing.T) {
+	apk := os.Getenv("APKC_RECYCLERVIEW_APK")
+	if apk == "" {
+		t.Skip("APKC_RECYCLERVIEW_APK not supplied")
+	}
+	z, err := zip.OpenReader(apk)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer z.Close()
+	d, err := entradaDeZip(&z.Reader, "classes.dex")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dx, err := readDex(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := cargaPrograma(dx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := nuevaMaquina(p, nil)
+	const owner = "Landroidx/recyclerview/widget/RecyclerView$LayoutManager;"
+	method := m.buscaMetodo(owner, "getChildMeasureSpec", "(IIIIZ)I")
+	if method == nil {
+		t.Fatal("original AndroidX method missing")
+	}
+	const exact int32 = 0x40000000
+	const atMost int32 = -0x80000000
+	count := 0
+	for _, mode := range []int32{0, exact, atMost} {
+		for _, dim := range []int32{37, -1, -2} {
+			for _, scroll := range []bool{false, true} {
+				var want int32
+				switch {
+				case dim >= 0:
+					want = dim | exact
+				case dim == -1 && (!scroll || mode != 0):
+					want = 80 | mode
+				case dim == -2 && !scroll && mode != 0:
+					want = 80 | atMost
+				case dim == -2 && !scroll:
+					want = 80
+				}
+				v, e := m.ejecutaCuerpo(owner, method, []any{int32(100), mode, int32(20), dim, boolAInt(scroll)}, []string{"I", "I", "I", "I", "Z"})
+				got, conv := aInt32(v)
+				if e != nil || conv != nil || got != want {
+					t.Fatalf("mode=%08x dim=%d scroll=%v got=%08x want=%08x execution=%v conversion=%v", mode, dim, scroll, got, want, e, conv)
+				}
+				count++
+			}
+		}
+	}
+	t.Logf("%d original AndroidX measurement combinations executed; %d DEX steps", count, m.pasos)
 }

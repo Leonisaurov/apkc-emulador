@@ -2902,3 +2902,866 @@ func BenchmarkBuscaMetodo(b *testing.B) {
 		}
 	}
 }
+
+// DEX real: laboratorio/fixtures/semantica/src/com/apkc/semantic/Casos.java, javac17 --release 8 y D8 34.0.0.
+// SHA256 8de5cddb0c7c18660e552ca72ccdb3ca205edb568cf3446ccd8f0a0d0d9081a8. Los resultados coinciden con Referencia.java en JVM17.
+const dexExcepcionesOpcode = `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`
+
+func TestExcepcionesOpcodeJava(t *testing.T) {
+	datos, err := base64.StdEncoding.DecodeString(dexExcepcionesOpcode)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err := readDex(datos)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := cargaPrograma(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	clase := "Lcom/apkc/semantic/Casos;"
+	nombres := []string{"longitudNula", "lecturaNula", "escrituraNula", "lecturaLimite", "escrituraLimite", "longitudNegativa", "monitorNulo", "lanzarNulo", "leerCampoNulo", "escribirCampoNulo", "valido"}
+	for i, n := range nombres {
+		t.Run(n, func(t *testing.T) {
+			m := nuevaMaquina(p, nil)
+			met := p.clases[clase].metodos[n+"()I"]
+			if met == nil {
+				t.Fatal("método ausente")
+			}
+			got, err := m.ejecutaCuerpo(clase, met, nil, nil)
+			if err != nil || got != int32(i+1) {
+				t.Fatalf("%s: got %v err=%v; want %d", n, got, err, i+1)
+			}
+		})
+	}
+}
+
+func TestD4PrivilegedActionYBits(t *testing.T) {
+	fuente := `package p.q;
+ import java.security.AccessController;
+ import java.security.PrivilegedAction;
+ public class Sonda { public static void main(String[] args){
+  Object valor=AccessController.doPrivileged(new PrivilegedAction<Object>(){public Object run(){return "callback-real";}});
+  System.out.println(valor);
+  System.out.println(Long.numberOfTrailingZeros(0L));
+  System.out.println(Long.numberOfTrailingZeros(1L << 63));
+  System.out.println(Integer.numberOfLeadingZeros(1));
+ }}`
+	d, err := readDex(dexDeFuentes(t, fuenteJava{nombre: "Sonda.java", contenido: fuente}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, _ := ejecutaOnCreate(d, nil, "Lp/q/Sonda;")
+	if res.Error != "" {
+		t.Fatal(res.Error)
+	}
+	var textos []string
+	for _, c := range res.Capturas {
+		textos = append(textos, c.Texto)
+	}
+	if strings.Join(textos, "|") != "callback-real|64|63|31" {
+		t.Fatalf("capturas: %v", textos)
+	}
+}
+
+func TestD4ValorStringDelDexPropietario(t *testing.T) {
+	a := &dexFile{strings: []string{"uno", "principal"}}
+	b := &dexFile{strings: []string{"otro", "secundario"}}
+	if valorCodificadoDeDex(a, valueString, 1, 1) != "principal" || valorCodificadoDeDex(b, valueString, 1, 1) != "secundario" {
+		t.Fatal("string_id no resuelto en su DEX")
+	}
+	if valorCodificadoDeDex(b, valueString, 99, 1) != nil {
+		t.Fatal("índice inválido aceptado")
+	}
+}
+
+func TestStatFsBloquesRomD7(t *testing.T) {
+	r := &romDalvik{arbol: map[string]*romNodo{}}
+	inicial := r.bloquesLibresStatFs()
+	if inicial != bloquesTotalesRom {
+		t.Fatal(inicial)
+	}
+	r.pone("/data", true, "")
+	r.pone("/data/texto", false, "á")
+	r.poneBinario("/data/bin", make([]byte, 4097))
+	if got := r.bloquesLibresStatFs(); got != inicial-4 {
+		t.Fatal(got)
+	}
+	r.poneBinario("/data/bin", make([]byte, 8192))
+	if got := r.bloquesLibresStatFs(); got != inicial-4 {
+		t.Fatal(got)
+	}
+	r.poneBinario("/data/bin", make([]byte, 8193))
+	if got := r.bloquesLibresStatFs(); got != inicial-5 {
+		t.Fatal(got)
+	}
+	r.borra("/data/bin")
+	if got := r.bloquesLibresStatFs(); got != inicial-2 {
+		t.Fatal(got)
+	}
+	r.borra("/data/texto")
+	r.borra("/data")
+	if got := r.bloquesLibresStatFs(); got != inicial {
+		t.Fatal(got)
+	}
+}
+
+func TestStatFsRestatYCuotaD7(t *testing.T) {
+	m := maquinaDelContador(t)
+	r, err := cargaRom("", []string{"android.permission.READ_EXTERNAL_STORAGE", "android.permission.WRITE_EXTERNAL_STORAGE"}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.rom = r
+	r.bloques = bloquesTotalesRom - r.bloquesLibresStatFs() + 2
+	root := "/storage/emulated/0/Download"
+	s := &objetoDalvik{clase: "Landroid/os/StatFs;", campos: map[string]any{}}
+	call := func(o *objetoDalvik, name, proto string, args ...any) (any, error) {
+		t.Helper()
+		v, ok, err := m.intentaStub([]string{o.clase}, name, proto, args, o)
+		if !ok {
+			t.Fatalf("stub %s missing", name)
+		}
+		return v, err
+	}
+	must := func(o *objetoDalvik, name, proto string, args ...any) any {
+		t.Helper()
+		v, err := call(o, name, proto, args...)
+		if err != nil {
+			t.Fatal(name, err)
+		}
+		return v
+	}
+	must(s, "<init>", "(Ljava/lang/String;)V", cadenaObjeto(root))
+	if got := must(s, "getAvailableBlocksLong", "()J"); got != int64(2) {
+		t.Fatal(got)
+	}
+	f := &objetoDalvik{clase: "Ljava/io/FileOutputStream;", campos: map[string]any{}}
+	must(f, "<init>", "(Ljava/lang/String;)V", cadenaObjeto(root+"/quota.bin"))
+	must(f, "write", "([B)V", &arregloDalvik{tipo: "[B", bytes: make([]byte, 8192)})
+	if got := r.bloquesLibresStatFs(); got != 0 {
+		t.Fatal(got)
+	}
+	if got := must(s, "getAvailableBlocksLong", "()J"); got != int64(2) {
+		t.Fatal("StatFs snapshot", got)
+	}
+	must(s, "restat", "(Ljava/lang/String;)V", cadenaObjeto("/sdcard/Download"))
+	if got := must(s, "getAvailableBytes", "()J"); got != int64(0) {
+		t.Fatal(got)
+	}
+	if _, err := call(f, "write", "(I)V", int32(1)); err == nil {
+		t.Fatal("write exceeded quota")
+	}
+	if got := len(r.arbol[root+"/quota.bin"].bytes); got != 8192 {
+		t.Fatal(got)
+	}
+	must(f, "close", "()V")
+	r.borra(root + "/quota.bin")
+	must(s, "restat", "(Ljava/lang/String;)V", cadenaObjeto(root))
+	if got := must(s, "getFreeBytes", "()J"); got != int64(8192) {
+		t.Fatal(got)
+	}
+}
+
+func TestD9ResolucionDeclaracionCampos(t *testing.T) {
+	parent := dexField{owner: "LParent;", name: "x", typeOf: "I"}
+	childRef := dexField{owner: "LChild;", name: "x", typeOf: "I"}
+	hidden := dexField{owner: "LHidden;", name: "x", typeOf: "I"}
+	iface := dexField{owner: "LIface;", name: "s", typeOf: "I"}
+	staticRef := dexField{owner: "LChild;", name: "s", typeOf: "I"}
+	d := &dexFile{fields: []dexField{parent, childRef, hidden, iface, staticRef}}
+	p := &programaDalvik{dex: d, clases: map[string]*claseDalvik{
+		parent.owner:   {nombre: parent.owner, camposDeclarados: map[string]dexField{"x": parent}},
+		childRef.owner: {nombre: childRef.owner, super: parent.owner, interfaces: []string{iface.owner}},
+		hidden.owner:   {nombre: hidden.owner, super: childRef.owner, camposDeclarados: map[string]dexField{"x": hidden}},
+		iface.owner:    {nombre: iface.owner, acceso: 0x0200, camposDeclarados: map[string]dexField{"s": iface}, camposEstaticos: map[string]bool{"s": true}, estaticos: map[string]any{claveCampo(iface): int32(17)}},
+	}}
+	m := nuevaMaquina(p, nil)
+	o := &objetoDalvik{clase: hidden.owner, campos: map[string]any{}}
+	if err := m.escribeCampo(d, 0, o, int32(42), false); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.escribeCampo(d, 2, o, int32(7), false); err != nil {
+		t.Fatal(err)
+	}
+	if v, err := m.leeCampo(d, 1, o, false); err != nil || v != int32(42) {
+		t.Fatalf("inherited = %v %v", v, err)
+	}
+	if v, err := m.leeCampo(d, 2, o, false); err != nil || v != int32(7) {
+		t.Fatalf("hidden = %v %v", v, err)
+	}
+	if err := m.escribeCampo(d, 1, o, int32(99), false); err != nil {
+		t.Fatal(err)
+	}
+	if v, err := m.leeCampo(d, 0, o, false); err != nil || v != int32(99) {
+		t.Fatalf("alias write = %v %v", v, err)
+	}
+	if v, err := m.leeCampo(d, 4, nil, true); err != nil || v != int32(17) {
+		t.Fatalf("interface static = %v %v", v, err)
+	}
+	if _, err := m.leeCampo(d, 4, o, false); err == nil {
+		t.Fatal("instance access to static field accepted")
+	}
+}
+
+func TestD9JavaSimpleEntriesConservanReferencias(t *testing.T) {
+	m := nuevaMaquina(&programaDalvik{clases: map[string]*claseDalvik{}}, nil)
+	key := &objetoDalvik{clase: "Ljava/lang/Object;", campos: map[string]any{}}
+	val := &objetoDalvik{clase: "Ljava/lang/Object;", campos: map[string]any{}}
+	for _, cl := range []string{"Ljava/util/AbstractMap$SimpleEntry;", "Ljava/util/AbstractMap$SimpleImmutableEntry;"} {
+		t.Run(cl, func(t *testing.T) {
+			entry := &objetoDalvik{clase: cl, campos: map[string]any{}}
+			if _, ok, err := m.intentaStub([]string{cl}, "<init>", "(Ljava/lang/Object;Ljava/lang/Object;)V", []any{key, val}, entry); !ok || err != nil {
+				t.Fatalf("constructor: %v %v", ok, err)
+			}
+			for name, want := range map[string]any{"getKey": key, "getValue": val} {
+				v, ok, err := m.intentaStub([]string{"Ljava/util/Map$Entry;"}, name, "()Ljava/lang/Object;", nil, entry)
+				if !ok || err != nil || v != want {
+					t.Fatalf("%s: %v %v %v", name, v, ok, err)
+				}
+			}
+			v, ok, err := m.intentaStub([]string{cl}, "setValue", "(Ljava/lang/Object;)Ljava/lang/Object;", []any{nil}, entry)
+			if cl == "Ljava/util/AbstractMap$SimpleImmutableEntry;" {
+				if !ok || err == nil {
+					t.Fatalf("immutable setValue: %v %v", ok, err)
+				}
+			} else if !ok || err != nil || v != val || entry.campos["entrada.valor"] != nil {
+				t.Fatalf("mutable setValue: %v %v %v", v, ok, err)
+			}
+		})
+	}
+}
+
+func TestD9ClassModifiersDEX(t *testing.T) {
+	p := &programaDalvik{clases: map[string]*claseDalvik{"LExample;": {acceso: 0x11}, "LPackage;": {acceso: 0x20}}}
+	m := nuevaMaquina(p, nil)
+	for desc, want := range map[string]int32{"LExample;": 0x11, "LPackage;": 0} {
+		c := &objetoDalvik{clase: "Ljava/lang/Class;", campos: map[string]any{"Ljava/lang/Class;.$tipo": desc}}
+		v, ok, err := m.intentaStub([]string{"Ljava/lang/Class;"}, "getModifiers", "()I", nil, c)
+		if !ok || err != nil || v != want {
+			t.Fatalf("%s: %v %v %v", desc, v, ok, err)
+		}
+	}
+}
+
+func TestD10ModifierJavaMasks(t *testing.T) {
+	m := nuevaMaquina(&programaDalvik{}, nil)
+	for i, name := range strings.Fields("Public Private Protected Static Final Synchronized Volatile Transient Native Interface Abstract Strict") {
+		for _, flags := range []int32{0, 1 << i, 0xfff &^ (1 << i), 0xfff, -1} {
+			v, ok, err := m.intentaStub([]string{"Ljava/lang/reflect/Modifier;"}, "is"+name, "(I)Z", []any{flags}, nil)
+			if !ok || err != nil || v != boolAInt(flags&(1<<i) != 0) {
+				t.Fatalf("%s flags=%x: %v %v %v", name, flags, v, ok, err)
+			}
+		}
+	}
+	if _, ok, _ := m.intentaStub([]string{"Lother/Modifier;"}, "isPublic", "(I)Z", []any{int32(1)}, nil); ok {
+		t.Fatal("matched unrelated class")
+	}
+}
+
+func TestD10ReflectionMultidex(t *testing.T) {
+	const outer = "Lfixture/Outer;"
+	const nested = "Lfixture/Outer$Nested;"
+	const inner = "Lfixture/Outer$Inner;"
+	const dollar = "Lfixture/Top$Dollar;"
+	const local = "Lfixture/Outer$1Local;"
+	const anon = "Lfixture/Outer$1;"
+	a, err := dexDeClases([]classFull{{Name: outer, Super: "Ljava/lang/Object;", Access: 1, Inners: []classInner{{inner: nested, outer: outer, name: "Nested", access: 9}, {inner: inner, outer: outer, name: "Inner", access: 18}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := dexDeClases([]classFull{
+		{Name: nested, Super: "Ljava/lang/Object;", Access: 1, Inners: []classInner{{inner: nested, outer: outer, name: "Nested", access: 9}}},
+		{Name: inner, Super: "Ljava/lang/Object;", Access: 16, Inners: []classInner{{inner: inner, outer: outer, name: "Inner", access: 18}}},
+		{Name: dollar, Super: "Ljava/lang/Object;", Access: 1},
+		{Name: local, Super: "Ljava/lang/Object;", Inners: []classInner{{inner: local, outer: outer, name: "Local"}}},
+		{Name: anon, Super: "Ljava/lang/Object;", Inners: []classInner{{inner: anon}}, Anotaciones: []anotacion{{tipo: anotacionEnclosingClass, visibilidad: visibilidadSistema, elementos: []par{{elementoValue, valorTipo(outer)}}}}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	d1, err := readDex(a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d2, err := readDex(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := cargaPrograma(d1, d2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := nuevaMaquina(p, nil)
+	for _, c := range []struct {
+		desc                       string
+		flags, member, local, anon int32
+		enclosing                  string
+	}{{outer, 1, 0, 0, 0, ""}, {nested, 9, 1, 0, 0, outer}, {inner, 18, 1, 0, 0, outer}, {dollar, 1, 0, 0, 0, ""}, {local, 0, 0, 1, 0, outer}, {anon, 0, 0, 0, 1, outer}} {
+		obj := &objetoDalvik{clase: "Ljava/lang/Class;", campos: map[string]any{"Ljava/lang/Class;.$tipo": c.desc}}
+		for _, probe := range []struct {
+			name, proto string
+			want        int32
+		}{{"getModifiers", "()I", c.flags}, {"isMemberClass", "()Z", c.member}, {"isAnonymousClass", "()Z", c.anon}, {"isLocalClass", "()Z", c.local}} {
+			got, ok, e := m.intentaStub([]string{"Ljava/lang/Class;"}, probe.name, probe.proto, nil, obj)
+			if !ok || e != nil || got != probe.want {
+				t.Fatalf("%s %s: %v %v %v", c.desc, probe.name, got, ok, e)
+			}
+		}
+		for _, name := range []string{"getDeclaringClass", "getEnclosingClass"} {
+			got, ok, e := m.intentaStub([]string{"Ljava/lang/Class;"}, name, "()Ljava/lang/Class;", nil, obj)
+			want := c.enclosing
+			if name == "getDeclaringClass" && c.member == 0 {
+				want = ""
+			}
+			if !ok || e != nil || claseDeLiteral(got) != want {
+				t.Fatalf("%s %s: %v %v %v", c.desc, name, got, ok, e)
+			}
+		}
+	}
+}
+
+func TestD10ClassReferenceIdentity(t *testing.T) {
+	mk := func(desc string) *objetoDalvik {
+		return &objetoDalvik{clase: "Ljava/lang/Class;", campos: map[string]any{"Ljava/lang/Class;.$tipo": desc}}
+	}
+	a, b, c := mk("LA;"), mk("LA;"), mk("LB;")
+	if !igualesDalvik(a, b) || igualesDalvik(a, c) || igualesDalvik(mk(""), mk("")) {
+		t.Fatal("incorrect Class reference comparison")
+	}
+	b.clase, b.claseConcreta = "Ljava/lang/Object;", "Ljava/lang/Class;"
+	if !igualesDalvik(a, b) {
+		t.Fatal("cast lost class identity")
+	}
+	if igualesDalvik(&objetoDalvik{clase: "LA;"}, &objetoDalvik{clase: "LA;"}) {
+		t.Fatal("ordinary object identity changed")
+	}
+}
+
+// D11: API Android sobre el único volumen de la ROM, sin acceso al anfitrión.
+func TestD11EnvironmentStorageVolume(t *testing.T) {
+	m := maquinaDeStubs()
+	m.prog = &programaDalvik{clases: map[string]*claseDalvik{}}
+	r, err := cargaRom("", nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.rom = r
+	// Un perfil distinto demuestra que no se fija el path de una app ni del host.
+	r.almacen = "/guest/volume"
+	r.alias = append(r.alias, romAlias{alias: "/virtualsd", canonico: r.almacen})
+	r.pone(r.almacen, true, "")
+	call := func(owner string, obj any, name, proto string, args ...any) any {
+		t.Helper()
+		v, ok, err := m.intentaStub([]string{owner}, name, proto, args, obj)
+		if !ok || err != nil {
+			t.Fatalf("%s.%s: %v %v", owner, name, ok, err)
+		}
+		return v
+	}
+	const env = "Landroid/os/Environment;"
+	const file = "Ljava/io/File;"
+	const manager = "Landroid/os/storage/StorageManager;"
+	const volume = "Landroid/os/storage/StorageVolume;"
+	root := call(env, nil, "getExternalStorageDirectory", "()Ljava/io/File;").(*objetoDalvik)
+	if m.rutaDeFichero(root) != r.almacen {
+		t.Fatal(root)
+	}
+	if got := textoDe(call("Ljava/lang/System;", nil, "getenv", "(Ljava/lang/String;)Ljava/lang/String;", cadenaObjeto("EXTERNAL_STORAGE"))); got != r.almacen {
+		t.Fatal(got)
+	}
+	field, err := m.leeEstatico(dexField{owner: env, name: "DIRECTORY_DOWNLOADS", typeOf: "Ljava/lang/String;"})
+	if err != nil || textoDe(field) != "Download" {
+		t.Fatal(field, err)
+	}
+	before := len(r.arbol)
+	d := call(env, nil, "getExternalStoragePublicDirectory", "(Ljava/lang/String;)Ljava/io/File;", field).(*objetoDalvik)
+	if m.rutaDeFichero(d) != r.almacen+"/Download" || len(r.arbol) != before {
+		t.Fatal(d, len(r.arbol), before)
+	}
+	if got := call(file, d, "mkdir", "()Z"); got != int32(0) {
+		t.Fatal("getter granted access", got)
+	}
+	if got := textoDe(call(env, nil, "getExternalStorageState", "(Ljava/io/File;)Ljava/lang/String;", objetoDeRuta("/virtualsd/Download"))); got != "mounted" {
+		t.Fatal(got)
+	}
+	if got := textoDe(call(env, nil, "getExternalStorageState", "(Ljava/io/File;)Ljava/lang/String;", objetoDeRuta("/guest/volume2"))); got != "unknown" {
+		t.Fatal(got)
+	}
+	ctx := objDe("Landroid/content/Context;")
+	sm := call(ctx.clase, ctx, "getSystemService", "(Ljava/lang/String;)Ljava/lang/Object;", cadenaObjeto("storage"))
+	list := call(manager, sm, "getStorageVolumes", "()Ljava/util/List;").(*objetoDalvik)
+	if len(list.lista) != 1 {
+		t.Fatal(list.lista)
+	}
+	vol := list.lista[0]
+	if got := m.rutaDeFichero(call(volume, vol, "getDirectory", "()Ljava/io/File;").(*objetoDalvik)); got != r.almacen {
+		t.Fatal(got)
+	}
+	if got := call(volume, vol, "isPrimary", "()Z"); got != int32(1) {
+		t.Fatal(got)
+	}
+	if got := call(volume, vol, "isRemovable", "()Z"); got != int32(0) {
+		t.Fatal(got)
+	}
+	r.borra(r.almacen)
+	if got := textoDe(call(env, nil, "getExternalStorageState", "()Ljava/lang/String;")); got != "removed" {
+		t.Fatal(got)
+	}
+	if got := call(volume, vol, "getDirectory", "()Ljava/io/File;"); got != nil {
+		t.Fatal(got)
+	}
+}
+
+func TestD11CanonicalGuestPaths(t *testing.T) {
+	m := maquinaDeStubs()
+	m.prog = &programaDalvik{clases: map[string]*claseDalvik{}}
+	r, err := cargaRom("", []string{"android.permission.READ_EXTERNAL_STORAGE", "android.permission.WRITE_EXTERNAL_STORAGE"}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.rom = r
+	m.apkPackage = "com.apkc.d11"
+	root := r.almacen
+	r.pone(root+"/Download/link", false, "")
+	r.arbol[root+"/Download/link"].enlace = "../Documents"
+	r.pone(root+"/Download/loop", false, "")
+	r.arbol[root+"/Download/loop"].enlace = "loop"
+	r.pone("/data/data/other.app/secret", false, "")
+	r.arbol["/data/data/other.app/secret"].enlace = "/never/reveal"
+	for input, want := range map[string]string{"/sdcard/Download/../Documents/./missing": root + "/Documents/missing", "/sdcard/Download/link/../Music": root + "/Music", "relative/../missing": "/missing", "/data/data/other.app/secret": "/data/data/other.app/secret"} {
+		got, err := m.rutaCanonicaFile(input)
+		if err != nil || got != want {
+			t.Errorf("%q: %q %v; want %q", input, got, err, want)
+		}
+	}
+	for _, input := range []string{"/sdcard/Download/loop", "/sdcard/\x00"} {
+		if _, err := m.rutaCanonicaFile(input); err == nil {
+			t.Error("accepted invalid path", input)
+		}
+	}
+	const f = "Ljava/io/File;"
+	call := func(o *objetoDalvik, name, proto string, args ...any) any {
+		t.Helper()
+		v, ok, err := m.intentaStub([]string{o.clase}, name, proto, args, o)
+		if !ok || err != nil {
+			t.Fatalf("%s %v %v", name, ok, err)
+		}
+		return v
+	}
+	rel := objetoDeRuta("a/../b")
+	if got := textoDe(call(rel, "getAbsolutePath", "()Ljava/lang/String;")); got != "/a/../b" {
+		t.Fatal(got)
+	}
+	if got := m.rutaDeFichero(call(rel, "getAbsoluteFile", "()Ljava/io/File;").(*objetoDalvik)); got != "/a/../b" {
+		t.Fatal(got)
+	}
+	if got := call(rel, "isAbsolute", "()Z"); got != int32(0) {
+		t.Fatal(got)
+	}
+	target := call(objetoDeRuta("/sdcard/Download/./d11.bin"), "getCanonicalFile", "()Ljava/io/File;").(*objetoDalvik)
+	before := r.bloquesLibresStatFs()
+	out := objDe("Ljava/io/FileOutputStream;")
+	call(out, "<init>", "(Ljava/io/File;)V", target)
+	call(out, "write", "([B)V", &arregloDalvik{tipo: "[B", bytes: []byte{65, 66, 67}})
+	call(out, "close", "()V")
+	if r.bloquesLibresStatFs() != before-1 {
+		t.Fatal("incorrect allocation")
+	}
+	in := objDe("Ljava/io/FileInputStream;")
+	call(in, "<init>", "(Ljava/io/File;)V", target)
+	if got := call(in, "read", "()I"); got != int32(65) {
+		t.Fatal(got)
+	}
+	call(in, "close", "()V")
+	if got := call(target, "delete", "()Z"); got != int32(1) || r.bloquesLibresStatFs() != before {
+		t.Fatal(got, "allocation not restored")
+	}
+	forbidden := objetoDeRuta("/etc/passwd")
+	if got := call(forbidden, "exists", "()Z"); got != int32(0) {
+		t.Fatal("host exposed", got)
+	}
+	_ = f
+}
+
+// D12: inventario virtual real del guion y registros de listeners, aislados por programa.
+func TestD12InputManagerInventory(t *testing.T) {
+	m := maquinaDeStubs()
+	m.prog = &programaDalvik{clases: map[string]*claseDalvik{}}
+	call := func(owner string, obj any, name, proto string, args ...any) any {
+		t.Helper()
+		v, ok, err := m.intentaStub([]string{owner}, name, proto, args, obj)
+		if !ok || err != nil {
+			t.Fatalf("%s.%s: %v %v", owner, name, ok, err)
+		}
+		return v
+	}
+	ctx := objDe("Landroid/content/Context;")
+	manager := call(ctx.clase, ctx, "getSystemService", "(Ljava/lang/String;)Ljava/lang/Object;", cadenaObjeto("input"))
+	if manager != m.gestorInputDalvik() {
+		t.Fatal("identidad")
+	}
+	ids := func() *arregloDalvik {
+		return call(inputManagerDalvik, manager, "getInputDeviceIds", "()[I").(*arregloDalvik)
+	}
+	if len(ids().datos) != 0 {
+		t.Fatal("inventario no anunciado")
+	}
+	add := func(s string) {
+		t.Helper()
+		if err := m.cambiaInputDalvik(s); err != nil {
+			t.Fatal(err)
+		}
+	}
+	add("set:7:mouse")
+	add("set:2:touch")
+	if got := ids().datos; len(got) != 2 || got[0] != int32(2) || got[1] != int32(7) {
+		t.Fatal(got)
+	}
+	d := call(inputManagerDalvik, manager, "getInputDevice", "(I)Landroid/view/InputDevice;", int32(7))
+	if d != call(inputDeviceDalvik, nil, "getDevice", "(I)Landroid/view/InputDevice;", int32(7)) {
+		t.Fatal("static lookup")
+	}
+	if call(inputDeviceDalvik, d, "supportsSource", "(I)Z", int32(0x2002)) != int32(1) || call(inputDeviceDalvik, d, "supportsSource", "(I)Z", int32(0x401)) != int32(0) {
+		t.Fatal("source bits")
+	}
+	add("set:7:mouse")
+	if d != m.prog.inputDevices[7] {
+		t.Fatal("duplicated observation")
+	}
+	add("set:7:keyboard")
+	if m.prog.inputDevices[7] == d || m.prog.inputDevices[7].campos["input.generation"] != int32(2) {
+		t.Fatal("generation")
+	}
+	add("remove:7")
+	if call(inputManagerDalvik, manager, "getInputDevice", "(I)Landroid/view/InputDevice;", int32(7)) != nil {
+		t.Fatal("removed device")
+	}
+	other := nuevaMaquina(m.prog, nil)
+	if other.gestorInputDalvik() != manager || len(other.prog.inputDevices) != 1 {
+		t.Fatal("process inventory")
+	}
+	isolated := nuevaMaquina(&programaDalvik{}, nil)
+	if isolated.gestorInputDalvik() == manager || len(isolated.prog.inputDevices) != 0 {
+		t.Fatal("isolation")
+	}
+	for _, s := range []string{"set:0:mouse", "set:1:gamepad", "remove:2:mouse", "set:2147483648:touch", "abc"} {
+		if _, _, err := parseInputDalvik(s); err == nil {
+			t.Fatal(s)
+		}
+	}
+}
+func TestD12InputManagerListenerQueue(t *testing.T) {
+	m := maquinaDeStubs()
+	m.prog = &programaDalvik{clases: map[string]*claseDalvik{}}
+	manager := m.gestorInputDalvik()
+	listener := objDe("Ltest/Listener;")
+	h := objDe("Landroid/os/Handler;")
+	reg := func(l any) error {
+		_, ok, err := m.intentaStub([]string{inputManagerDalvik}, "registerInputDeviceListener", "(Landroid/hardware/input/InputManager$InputDeviceListener;Landroid/os/Handler;)V", []any{l, h}, manager)
+		if !ok {
+			t.Fatal("register")
+		}
+		return err
+	}
+	if err := reg(nil); err == nil {
+		t.Fatal("null listener")
+	}
+	if err := reg(listener); err != nil {
+		t.Fatal(err)
+	}
+	if err := reg(listener); err != nil {
+		t.Fatal(err)
+	}
+	if len(m.inputListeners) != 1 || m.inputListeners[0].handler != h {
+		t.Fatal("duplicate or handler")
+	}
+	for _, s := range []string{"set:1:mouse", "set:1:mouse", "set:1:touch", "remove:1", "remove:1"} {
+		if err := m.cambiaInputDalvik(s); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(m.cola) != 3 || m.cola[0].origen != "InputManager.onInputDeviceAdded" || m.cola[1].origen != "InputManager.onInputDeviceChanged" || m.cola[2].origen != "InputManager.onInputDeviceRemoved" {
+		t.Fatal("queue order")
+	}
+	_, ok, err := m.intentaStub([]string{inputManagerDalvik}, "unregisterInputDeviceListener", "(Landroid/hardware/input/InputManager$InputDeviceListener;)V", []any{listener}, manager)
+	if !ok || err != nil || len(m.inputListeners) != 0 {
+		t.Fatal(ok, err)
+	}
+	for _, task := range m.cola {
+		if err := task.ejecuta(); err != nil {
+			t.Fatal("cancelled callback executed", err)
+		}
+	}
+	if err := m.cambiaInputDalvik("set:2:pen"); err != nil || len(m.cola) != 3 {
+		t.Fatal("callback after unregister", err)
+	}
+}
+
+func TestD13DebugInfoPositions(t *testing.T) {
+	// line_start=10, no params, position at pc0,line10; advance pc2, advance line3, emit;
+	// special opcode 0x1e advances pc1 and line+1; end sequence.
+	d := &dexFile{raw: []byte{0, 10, 0, 14, 1, 2, 2, 3, 14, 30, 0}}
+	it := &codeItem{debugInfoOff: 1}
+	for _, c := range []struct {
+		pc   int
+		line int32
+	}{{0, 10}, {1, 10}, {2, 13}, {3, 14}, {4, 14}} {
+		if got := lineaTrazaDalvik(d, it, c.pc); got != c.line {
+			t.Fatalf("pc %d: got %d want %d", c.pc, got, c.line)
+		}
+	}
+	for _, off := range []uint32{0, 100, 9} {
+		if got := lineaTrazaDalvik(d, &codeItem{debugInfoOff: off}, 0); got != -1 {
+			t.Fatalf("invalid %d: %d", off, got)
+		}
+	}
+}
+
+func TestD13ManagedStackAndEmptySet(t *testing.T) {
+	m := maquinaDeStubs()
+	m.prog = &programaDalvik{clases: map[string]*claseDalvik{}}
+	m.marcosTraza = []marcoTrazaDalvik{{clase: "Lfoo/Outer;", metodo: "outer"}, {clase: "Lfoo/Inner;", metodo: "inner"}}
+	call := func(owner string, obj any, name, proto string, args ...any) any {
+		t.Helper()
+		v, ok, err := m.intentaStub([]string{owner}, name, proto, args, obj)
+		if !ok || err != nil {
+			t.Fatalf("%s %v %v", name, ok, err)
+		}
+		return v
+	}
+	const thread = "Ljava/lang/Thread;"
+	const throwable = "Ljava/lang/Throwable;"
+	const trace = "()[Ljava/lang/StackTraceElement;"
+	th := call(thread, nil, "currentThread", "()Ljava/lang/Thread;")
+	a := call(thread, th, "getStackTrace", trace).(*arregloDalvik)
+	if len(a.datos) != 3 || a.datos[1].(*objetoDalvik).campos["StackTraceElement.metodo"] != "inner" || a.datos[2].(*objetoDalvik).campos["StackTraceElement.clase"] != "foo.Outer" {
+		t.Fatal(a.datos)
+	}
+	if len(call(thread, objDe(thread), "getStackTrace", trace).(*arregloDalvik).datos) != 0 {
+		t.Fatal("other thread got current stack")
+	}
+	ex := objDe("Ljava/lang/IllegalStateException;")
+	m.guardaTrazaDalvik(ex)
+	m.marcosTraza = nil
+	snap := call(throwable, ex, "getStackTrace", trace).(*arregloDalvik)
+	if len(snap.datos) != 2 {
+		t.Fatal(snap)
+	}
+	snap.datos[0] = nil
+	if call(throwable, ex, "getStackTrace", trace).(*arregloDalvik).datos[0] == nil {
+		t.Fatal("mutable stack copy")
+	}
+	set := call("Ljava/util/Collections;", nil, "emptySet", "()Ljava/util/Set;")
+	if set != call("Ljava/util/Collections;", nil, "emptySet", "()Ljava/util/Set;") {
+		t.Fatal("identity")
+	}
+	if call("Ljava/util/Set;", set, "size", "()I") != int32(0) {
+		t.Fatal("not empty")
+	}
+	_, ok, err := m.intentaStub([]string{"Ljava/util/Set;"}, "add", "(Ljava/lang/Object;)Z", []any{cadenaObjeto("x")}, set)
+	if !ok || excepcionDe(err) == nil || excepcionDe(err).tipo != "Ljava/lang/UnsupportedOperationException;" {
+		t.Fatal(err)
+	}
+	if call("Ljava/util/Set;", set, "isEmpty", "()Z") != int32(1) {
+		t.Fatal("mutated")
+	}
+	f := dexField{owner: "Ljava/nio/charset/StandardCharsets;", name: "UTF_8", typeOf: "Ljava/nio/charset/Charset;"}
+	c, e := m.leeEstatico(f)
+	c2, e2 := m.leeEstatico(f)
+	if e != nil || e2 != nil || c == nil || c != c2 {
+		t.Fatal(c, e, e2)
+	}
+	if textoDe(call(f.typeOf, c, "name", "()Ljava/lang/String;")) != "UTF-8" {
+		t.Fatal("charset")
+	}
+}
+
+func TestD14FuenteDeTrazaYReplaceChar(t *testing.T) {
+	raw := make([]byte, 64)
+	// class_def.source_file_idx=1; DBG_SET_FILE overrides it only for positions emitted later.
+	dexLittleEndian.PutUint32(raw[16:20], 1)
+	copy(raw[32:], []byte{10, 0, 14, 1, 2, 9, 3, 14, 0})
+	d := &dexFile{raw: raw, classes: []dexClass{{name: "Lpkg/Clase;"}}, strings: []string{"unrelated", "Original.kt", "Otro.java"}, tableOff: map[string][2]uint32{"class_defs": {1, 0}}}
+	file, ok := archivoFuenteDex(d, "Lpkg/Clase;")
+	if !ok || file != "Original.kt" {
+		t.Fatal(file, ok)
+	}
+	it := &codeItem{debugInfoOff: 32}
+	for _, tc := range []struct {
+		pc   int
+		file string
+	}{{0, "Original.kt"}, {1, "Original.kt"}, {2, "Otro.java"}} {
+		line, got, ok := posicionTrazaDalvik(d, it, tc.pc, file, true)
+		if line != 10 || !ok || got != tc.file {
+			t.Fatal(tc, line, got, ok)
+		}
+	}
+	dexLittleEndian.PutUint32(raw[16:20], 0xffffffff)
+	if _, ok := archivoFuenteDex(d, "Lpkg/Clase;"); ok {
+		t.Fatal("NO_INDEX returned a file")
+	}
+	m := maquinaDeStubs()
+	original := cadenaObjeto("a.b.ñ😀")
+	call := func(a, b int32) any {
+		v, ok, err := m.intentaStub([]string{"Ljava/lang/String;"}, "replace", "(CC)Ljava/lang/String;", []any{a, b}, original)
+		if !ok || err != nil {
+			t.Fatal(ok, err)
+		}
+		return v
+	}
+	if v := call('.', '/'); textoDe(v) != "a/b/ñ😀" {
+		t.Fatal(v)
+	}
+	if v := call('ñ', 'é'); textoDe(v) != "a.b.é😀" {
+		t.Fatal(v)
+	}
+	if v := call('x', 'q'); v != original {
+		t.Fatal("no match lost identity")
+	}
+	if v := call('a', 'a'); v != original {
+		t.Fatal("same char lost identity")
+	}
+}
+
+// D15: the wrapper TYPE fields are primitive Class objects, not the wrapper class.
+func TestD15PrimitiveClassFields(t *testing.T) {
+	m := maquinaDeStubs()
+	call := func(obj any, name, proto string) any {
+		t.Helper()
+		v, ok, err := m.intentaStub([]string{"Ljava/lang/Class;"}, name, proto, nil, obj)
+		if !ok || err != nil {
+			t.Fatalf("%s: %v %v", name, ok, err)
+		}
+		return v
+	}
+	for _, tc := range []struct{ wrapper, desc, name string }{
+		{"Boolean", "Z", "boolean"}, {"Byte", "B", "byte"}, {"Character", "C", "char"}, {"Short", "S", "short"}, {"Integer", "I", "int"}, {"Long", "J", "long"}, {"Float", "F", "float"}, {"Double", "D", "double"}, {"Void", "V", "void"},
+	} {
+		f := dexField{owner: "Ljava/lang/" + tc.wrapper + ";", name: "TYPE", typeOf: "Ljava/lang/Class;"}
+		v, err := m.leeEstatico(f)
+		again, e := m.leeEstatico(f)
+		if err != nil || e != nil || v == nil || v != again || claseDeLiteral(v) != tc.desc {
+			t.Fatalf("%s: %v %v %v", tc.wrapper, v, err, e)
+		}
+		if call(v, "isPrimitive", "()Z") != int32(1) || call(v, "isArray", "()Z") != int32(0) || call(v, "getComponentType", "()Ljava/lang/Class;") != nil {
+			t.Fatal(tc)
+		}
+		for _, name := range []string{"getName", "getCanonicalName", "getSimpleName"} {
+			if textoDe(call(v, name, "()Ljava/lang/String;")) != tc.name {
+				t.Fatal(tc, name)
+			}
+		}
+	}
+	f := dexField{owner: "Ljava/lang/String;", name: "TYPE", typeOf: "Ljava/lang/Class;"}
+	m.prog = &programaDalvik{clases: map[string]*claseDalvik{}}
+	if v, e := m.leeEstatico(f); e != nil || v != nil {
+		t.Fatal("invented String.TYPE", v, e)
+	}
+	array := &objetoDalvik{clase: "Ljava/lang/Class;", campos: map[string]any{"Ljava/lang/Class;.$tipo": "[[I"}}
+	if call(array, "isArray", "()Z") != int32(1) || call(array, "isPrimitive", "()Z") != int32(0) || textoDe(call(array, "getName", "()Ljava/lang/String;")) != "[[I" || textoDe(call(array, "getCanonicalName", "()Ljava/lang/String;")) != "int[][]" {
+		t.Fatal("array class")
+	}
+	comp := call(array, "getComponentType", "()Ljava/lang/Class;")
+	if claseDeLiteral(comp) != "[I" || call(comp, "getComponentType", "()Ljava/lang/Class;") != m.clasePrimitiva("I") {
+		t.Fatal("component type")
+	}
+}
+
+func TestD15WindowAttachedInflate(t *testing.T) {
+	m := maquinaDeStubs()
+	m.prog = &programaDalvik{clases: map[string]*claseDalvik{}}
+	call := func(owner string, obj any, name, proto string, args ...any) any {
+		t.Helper()
+		v, ok, e := m.intentaStub([]string{owner}, name, proto, args, obj)
+		if !ok || e != nil {
+			t.Fatalf("%s %s: %v %v", owner, name, ok, e)
+		}
+		return v
+	}
+	const group = "Landroid/view/ViewGroup;"
+	const view = "Landroid/view/View;"
+	const window = "Landroid/view/Window;"
+	const inflater = "Landroid/view/LayoutInflater;"
+	w := &objetoDalvik{clase: window, campos: map[string]any{}}
+	root := &objetoDalvik{clase: group, campos: map[string]any{}, id: 0x01020002}
+	i := &objetoDalvik{clase: inflater, campos: map[string]any{}}
+	call(window, w, "setContentView", "(Landroid/view/View;)V", root)
+	if v := call(inflater, i, "inflate", "(ILandroid/view/ViewGroup;)Landroid/view/View;", int32(42), root); v != root || len(root.hijosCodigo) != 1 || m.layoutID != 42 {
+		t.Fatal("attach return, tree or layout", v)
+	}
+	a := root.hijosCodigo[0]
+	a.id = 11
+	if a.campos[clavePadreVista] != root || call(window, w, "findViewById", "(I)Landroid/view/View;", int32(11)) != a {
+		t.Fatal("window lookup did not reach attached child")
+	}
+	b := call(inflater, i, "inflate", "(ILandroid/view/ViewGroup;Z)Landroid/view/View;", int32(43), root, int32(0)).(*objetoDalvik)
+	if b == root || b == a || len(root.hijosCodigo) != 1 || b.campos[clavePadreVista] != nil || m.layoutID != 42 {
+		t.Fatal("detached inflation mutated root")
+	}
+	call(group, root, "removeAllViews", "()V")
+	if len(root.hijosCodigo) != 0 || a.campos[clavePadreVista] != nil {
+		t.Fatal("old children remain attached")
+	}
+	if v := call(inflater, i, "inflate", "(ILandroid/view/ViewGroup;Z)Landroid/view/View;", int32(44), root, int32(1)); v != root || len(root.hijosCodigo) != 1 || root.hijosCodigo[0] == a || m.layoutID != 44 {
+		t.Fatal("second attach")
+	}
+	callback := &objetoDalvik{clase: "Landroid/view/Window$Callback;", campos: map[string]any{}}
+	call(window, w, "setCallback", "(Landroid/view/Window$Callback;)V", callback)
+	if call(window, w, "getCallback", "()Landroid/view/Window$Callback;") != callback {
+		t.Fatal("callback not retained")
+	}
+}
+
+func TestD16ColorStateOrder(t *testing.T) {
+	c := colorListD16{{[]int32{-1}, 10}, {[]int32{1, 2}, 20}, {[]int32{1}, 30}, {nil, 40}}
+	for _, tc := range []struct {
+		states []int32
+		want   int32
+	}{{nil, 10}, {[]int32{2}, 10}, {[]int32{1, 2}, 20}, {[]int32{1}, 30}} {
+		if got := c.colorFor(tc.states, 99); got != tc.want {
+			t.Errorf("states %v: got %d want %d", tc.states, got, tc.want)
+		}
+	}
+	if c.defaultColor() != 40 {
+		t.Fatal("default wildcard")
+	}
+	if (colorListD16{{[]int32{1}, 20}}).colorFor(nil, 99) != 99 {
+		t.Fatal("fallback")
+	}
+}
+
+func TestD16HandlerQueueIdentity(t *testing.T) {
+	m := maquinaDeStubs()
+	loop := m.looperPrincipalSintetico()
+	h, ok, e := m.asyncHandlerD16("("+looperD16+")"+handlerD16, []any{loop})
+	if e != nil || !ok {
+		t.Fatal(h, ok, e)
+	}
+	async := h.(*objetoDalvik)
+	sync := &objetoDalvik{clase: handlerD16}
+	if e = m.initHandlerD16(sync, "("+looperD16+")V", []any{loop}, false); e != nil {
+		t.Fatal(e)
+	}
+	a := &objetoDalvik{clase: "Landroid/os/Message;"}
+	b := &objetoDalvik{clase: a.clase}
+	if _, _, e = m.enqueueMessageD16(async, a, 15); e != nil {
+		t.Fatal(e)
+	}
+	if _, _, e = m.enqueueMessageD16(sync, b, 0); e != nil {
+		t.Fatal(e)
+	}
+	if a.campos["message.async"] != true || b.campos["message.async"] == true || a.campos["message.target"] != async || async.campos["handler.looper"] != loop {
+		t.Fatal("message/looper identity")
+	}
+	if len(m.cola) != 2 || m.cola[0].handler != async || m.cola[1].message != b {
+		t.Fatal("queue identity")
+	}
+	if _, _, e = m.enqueueMessageD16(async, a, 0); e == nil {
+		t.Fatal("duplicate message accepted")
+	}
+	if _, _, e = m.asyncHandlerD16("("+looperD16+")"+handlerD16, []any{nil}); e == nil {
+		t.Fatal("null looper accepted")
+	}
+}

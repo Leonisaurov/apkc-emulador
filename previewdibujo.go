@@ -143,6 +143,10 @@ func pintaVistasPropias(n *nodoVista, res *resultadoEjecucion, paquete string) {
 // no hay nada que decir y el nodo se queda como estaba. El Canvas es un objeto del modelo, no un
 // lienzo real: no hay fuentes, ni sombras, ni mapas de bits.
 func (m *maquinaDalvik) dibujaVista(nombre string, rect rectVista) *dibujoVista {
+	return m.dibujaVistaConInstancia(nombre, rect, nil)
+}
+
+func (m *maquinaDalvik) dibujaVistaConInstancia(nombre string, rect rectVista, obj *objetoDalvik) *dibujoVista {
 	if m == nil || m.prog == nil {
 		return nil
 	}
@@ -164,13 +168,17 @@ func (m *maquinaDalvik) dibujaVista(nombre string, rect rectVista) *dibujoVista 
 	m.pasosBase = m.pasos
 	defer func() { m.pasosBase = base }()
 
-	obj := &objetoDalvik{clase: desc, campos: map[string]any{},
-		anchoVista: int32(rect.Ancho), altoVista: int32(rect.Alto)}
-	if err := m.construyeVistaPropia(desc, obj); err != nil {
-		dib.Frontera = "no se pudo construir la vista " + nombre + ": " + err.Error()
-		return dib
+	if obj == nil {
+		obj = &objetoDalvik{clase: desc, campos: map[string]any{}, anchoVista: int32(rect.Ancho), altoVista: int32(rect.Alto)}
+		if err := m.construyeVistaPropia(desc, obj); err != nil {
+			dib.Frontera = "no se pudo construir la vista " + nombre + ": " + err.Error()
+			return dib
+		}
+		m.heredaEstadoDeVista(desc, obj)
+	} else {
+		obj.anchoVista = int32(rect.Ancho)
+		obj.altoVista = int32(rect.Alto)
 	}
-	m.heredaEstadoDeVista(desc, obj)
 	canvas := &objetoDalvik{clase: "Landroid/graphics/Canvas;", campos: map[string]any{}}
 	if _, err := m.ejecutaCuerpo(desc, met, []any{obj, canvas},
 		[]string{desc, "Landroid/graphics/Canvas;"}); err != nil {

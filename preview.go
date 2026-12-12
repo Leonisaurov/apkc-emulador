@@ -216,10 +216,12 @@ func (l ladosVista) vertical() int   { return l.Arr + l.Aba }
 // píxeles como `#rrggbbaa`. Se decodifica en Go con image/png y image/jpeg (biblioteca estándar, sin
 // dependencias) para que la pestaña no tenga que entender el formato ni pedir nada fuera del origen.
 type imagenVista struct {
-	Ancho     int      `json:"ancho"`
-	Alto      int      `json:"alto"`
-	Pixeles   []string `json:"pixeles,omitempty"`
-	Recortada bool     `json:"recortada,omitempty"`
+	Ancho        int      `json:"ancho"`
+	Alto         int      `json:"alto"`
+	Pixeles      []string `json:"pixeles,omitempty"`
+	MuestraAncho int      `json:"muestraAncho,omitempty"`
+	MuestraAlto  int      `json:"muestraAlto,omitempty"`
+	Recortada    bool     `json:"recortada,omitempty"`
 	// Nombre es `drawable/x` o `mipmap/x` leído del resources.arsc del APK. Viaja para que el
 	// consumidor sepa qué recurso real se decodificó, sin adivinarlo por la ruta del zip.
 	Nombre string `json:"nombre,omitempty"`
@@ -256,6 +258,7 @@ type nodoVista struct {
 	// Oyente marca la vista que registró un OnClickListener: es la que responde a un clic en el
 	// render y la única a la que se le puede pedir `--pulsar`.
 	Oyente  bool        `json:"oyente,omitempty"`
+	Tactil  bool        `json:"tactil,omitempty"`
 	Estilo  string      `json:"estilo,omitempty"`
 	Ancho   string      `json:"ancho,omitempty"`
 	Alto    string      `json:"alto,omitempty"`
@@ -275,6 +278,8 @@ type nodoVista struct {
 	EstiloTexto string       `json:"estiloTexto,omitempty"`
 	Fondo       string       `json:"fondo,omitempty"`
 	Imagen      *imagenVista `json:"imagen,omitempty"`
+	ScaleX      *float32     `json:"scaleX,omitempty"`
+	ScaleY      *float32     `json:"scaleY,omitempty"`
 	// Recurso es el id del drawable que la vista puso con setImageResource, leído del resources.arsc
 	// del APK y publicado en hexadecimal. El pintor de la pestaña ya consume este campo. No se
 	// escribe a mano: si la tabla no trae la clave, el campo queda vacío.
@@ -285,6 +290,7 @@ type nodoVista struct {
 	// es propia o cuyo `onDraw` no se pidió.
 	Dibujo *dibujoVista `json:"dibujo,omitempty"`
 	Rect   rectVista    `json:"rect"`
+	Clip   *rectVista   `json:"clip,omitempty"`
 	Hijos  []*nodoVista `json:"hijos,omitempty"`
 
 	orientacion string // "vertical", "horizontal" o "" (se apilan en el origen)
@@ -306,10 +312,11 @@ type nodoVista struct {
 	// incluyeID guarda el `layout="@layout/x"` de un `<include>` para plegar el AXML citado una vez
 	// que el modelo tiene el zip y la tabla a mano. No se resuelve aquí: el pool de cadenas del
 	// layout incluido es distinto del del layout que lo llama.
-	incluyeID   uint32
-	imagenAncho int // el tamaño intrínseco del bitmap ya en dp
-	imagenAlto  int
-	fondoRef    uint32 // el id de `android:background` si es una referencia, o 0
+	incluyeID       uint32
+	ajustaImagenD20 bool
+	imagenAncho     int // el tamaño intrínseco del bitmap ya en dp
+	imagenAlto      int
+	fondoRef        uint32 // el id de `android:background` si es una referencia, o 0
 	// regDerecha, regIzquierda, regAbajo y regArriba son las cuatro reglas que atan esta vista a un
 	// hermano; regPadreDer, regPadreAbajo y regCentroPadre las que la atan al padre. Se guardan sin
 	// exponer en el JSON: son la entrada de la colocación, no un dato nuevo del modelo. Cada destino
@@ -985,8 +992,9 @@ type romJSON struct {
 	Version        int    `json:"version"`
 	Usuario        string `json:"usuario"`
 	Almacenamiento struct {
-		Ruta  string   `json:"ruta"`
-		Alias []string `json:"alias"`
+		Ruta    string   `json:"ruta"`
+		Alias   []string `json:"alias"`
+		Bloques int64    `json:"bloques,omitempty"`
 	} `json:"almacenamiento"`
 	Reglas []romRegla   `json:"reglas"`
 	Arbol  []romEntrada `json:"arbol"`
@@ -1014,6 +1022,7 @@ type romNodo struct {
 type romDalvik struct {
 	usuario     string
 	almacen     string
+	bloques     int64
 	alias       []romAlias
 	reglas      map[string][]romRegla
 	reglasOrden []romRegla
@@ -1029,6 +1038,60 @@ type romDalvik struct {
 	targetSdk     int
 	guardar       string
 	modificada    bool
+}
+
+// StatFs models one shared guest volume, not the host or browser quota.
+// Allocation is derived from the current canonical ROM tree. Directory and
+// symbolic-link metadata cost one block; regular files use rounded-up payload.
+const bloquesTotalesRom int64 = 1 << 20
+const bytesBloqueRom int64 = 4096
+
+func (r *romDalvik) bloquesTotalesStatFs() int64 {
+	if r != nil && r.bloques > 0 {
+		return r.bloques
+	}
+	return bloquesTotalesRom
+}
+
+func bloquesDeNodoRom(n *romNodo) int64 {
+	if n == nil {
+		return 0
+	}
+	if n.directorio || n.enlace != "" {
+		return 1
+	}
+	tamano := int64(len(n.contenido))
+	if n.binario {
+		tamano = int64(len(n.bytes))
+	}
+	return tamano/bytesBloqueRom + int64(boolAIntRom(tamano%bytesBloqueRom != 0))
+}
+
+func boolAIntRom(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+func (r *romDalvik) bloquesLibresStatFs() int64 {
+	libres := r.bloquesTotalesStatFs()
+	if r == nil {
+		return libres
+	}
+	for _, n := range r.arbol {
+		bloques := bloquesDeNodoRom(n)
+		if bloques >= libres {
+			return 0
+		}
+		libres -= bloques
+	}
+	return libres
+}
+
+// Comprueba la asignación de un reemplazo sin contar dos veces su nodo anterior.
+func (r *romDalvik) cabeEnRom(ruta string, bloques int64) bool {
+	return bloques <= r.bloquesLibresStatFs()+bloquesDeNodoRom(r.arbol[r.canonica(ruta)])
 }
 
 type romAlias struct {
@@ -1119,7 +1182,10 @@ func cargaRom(ruta string, permisos []string, guardar string) (*romDalvik, error
 	if j.Almacenamiento.Ruta == "" {
 		return nil, fmt.Errorf("la ROM %q no declara almacenamiento", ruta)
 	}
-	r := &romDalvik{usuario: j.Usuario, almacen: j.Almacenamiento.Ruta,
+	if j.Almacenamiento.Bloques < 0 || j.Almacenamiento.Bloques > 2147483647 {
+		return nil, fmt.Errorf("capacidad ROM inválida")
+	}
+	r := &romDalvik{usuario: j.Usuario, almacen: j.Almacenamiento.Ruta, bloques: j.Almacenamiento.Bloques,
 		reglas: map[string][]romRegla{}, arbol: map[string]*romNodo{},
 		concedidos: map[string]bool{}, declarados: map[string]bool{}, guardar: guardar}
 	for _, a := range j.Almacenamiento.Alias {
@@ -1174,6 +1240,12 @@ func (r *romDalvik) canonica(ruta string) string {
 	if r == nil || ruta == "" {
 		return ruta
 	}
+	// Las comprobaciones de permisos y la búsqueda deben usar la misma ruta.
+	// No se resuelve ningún directorio del host.
+	if strings.IndexByte(ruta, 0) >= 0 {
+		return ""
+	}
+	ruta = path.Clean(ruta)
 	for _, a := range r.alias {
 		if ruta == a.alias {
 			return a.canonico
@@ -1390,6 +1462,7 @@ func (r *romDalvik) volcado() []byte {
 	}
 	j := romJSON{Version: 1, Usuario: r.usuario}
 	j.Almacenamiento.Ruta = r.almacen
+	j.Almacenamiento.Bloques = r.bloques
 	for _, a := range r.alias {
 		j.Almacenamiento.Alias = append(j.Almacenamiento.Alias, a.alias)
 	}
@@ -1508,6 +1581,8 @@ func registrarBanderasPreview(set *flag.FlagSet, o *opcionesPreview) {
 	set.StringVar(&o.locale, "locale", "", "idioma cuyos valores se leen (p. ej. es o es-MX; por defecto los valores base)")
 	set.StringVar(&o.perfilSistema, "perfil-sistema", "", "paquete ZIP de bibliotecas Android del sistema (API/ABI), separado de la ROM de la app")
 	set.BoolVar(&o.sinEjecutar, "sin-ejecutar", false, "no interpreta classes.dex: solo el modelo del layout")
+	set.Var(guionDeEntrada{tipo: "arrastrar", eventos: &o.guion}, "arrastrar", "gesto de un puntero: id:dx:dy (píxeles lógicos)")
+	set.Var(guionDeEntrada{tipo: "input-device", eventos: &o.guion}, "input-device", "fuente virtual: set:id:keyboard|mouse|touch|pen o remove:id")
 	set.Var(guionDeEntrada{tipo: "pulsar", eventos: &o.guion}, "pulsar",
 		"id de la vista (o dialogo/positivo|negativo|neutro, o id/lista:fila) cuyo oyente se ejecuta (repetible, en orden)")
 	set.Var(guionDeEntrada{tipo: "escribir", eventos: &o.guion}, "escribir",
@@ -1637,6 +1712,8 @@ process is started and nothing is written, so it runs inside the tab.
 	// `--pulsar a --escribir b/hola --recrear --pulsar c` se entrega como se escribió, y la lista de
 	// clics, textos, marcas, recreaciones y avances del reloj no pierde su sitio
 	guion := []eventoUsuario{}
+	set.Var(guionDeEntrada{tipo: "arrastrar", eventos: &guion}, "arrastrar", "gesto de un puntero: id:dx:dy (píxeles lógicos)")
+	set.Var(guionDeEntrada{tipo: "input-device", eventos: &guion}, "input-device", "fuente virtual: set:id:keyboard|mouse|touch|pen o remove:id")
 	set.Var(guionDeEntrada{tipo: "pulsar", eventos: &guion}, "pulsar",
 		"id de la vista (o dialogo/positivo|negativo|neutro, o id/lista:fila) cuyo oyente se ejecuta "+
 			"(repetible, en orden)")
@@ -1739,6 +1816,11 @@ func (g guionDeEntrada) Set(v string) error {
 		if id, _, ok := strings.Cut(dato, "/"); !ok || strings.TrimSpace(id) == "" {
 			return fmt.Errorf("--escribir necesita id/texto: el id de la vista y el texto, " +
 				"separados por «/»")
+		}
+	}
+	if g.tipo == "input-device" {
+		if _, _, err := parseInputDalvik(dato); err != nil {
+			return err
 		}
 	}
 	if g.tipo == ordenAvanzarTipo {
@@ -2115,6 +2197,16 @@ func modeloVistaDeAPKConOpciones(datos []byte, o opcionesPreview) (*modeloVista,
 					preparaVistasDelLayout(m, zr, tabla, o.layout, nombreActividad)
 				},
 				declaradas, rom, modelo.Paquete, func(prog *programaDalvik) {
+					prog.configurarMaquina = func(m *maquinaDalvik) {
+						m.apk = zr
+						m.apkPackage = modelo.Paquete
+						m.apkVersion = modelo.Version
+						m.apkVersionCode = versionCode
+						m.apkTargetSDK = targetSDK
+						m.apkApplicationFlags = applicationFlags
+						m.apkCertificate = certificado
+						m.manifest = ctxManifiesto
+					}
 					prog.androidSystemProfile = perfilSistema
 					prog.serviciosDeclarados = servicios
 					prog.caracteristicasSistema = make(map[string]bool, len(o.caracteristicas))
@@ -2138,6 +2230,11 @@ func modeloVistaDeAPKConOpciones(datos []byte, o opcionesPreview) (*modeloVista,
 			}
 			// el diálogo propio que quedó abierto se publica como capa; el último de la pila es
 			// el que está delante
+			if modelo.Ejecucion != nil && modelo.Ejecucion.maquina != nil && modelo.Ejecucion.maquina.actividad != nil {
+				if id, err := aInt32(modelo.Ejecucion.maquina.actividad.campos["tema.id"]); err == nil && id != 0 {
+					coloresTema = ctxManifiesto.coloresDelTema(uint32(id))
+				}
+			}
 			if modelo.Ejecucion != nil && len(modelo.Ejecucion.Dialogos) > 0 {
 				capa := modelo.Ejecucion.Dialogos[len(modelo.Ejecucion.Dialogos)-1]
 				modelo.Dialogo = &capa
@@ -2229,6 +2326,9 @@ func modeloVistaDeAPKConOpciones(datos []byte, o opcionesPreview) (*modeloVista,
 	// layout declarado ya no es la de la pantalla que el modelo describe
 	coloca(raiz, 0, 0, dpPantallaAncho, dpPantallaAlto)
 	despachaCambiosDeTamano(raiz, modelo.Ejecucion)
+	if modelo.Ejecucion != nil {
+		medidasTablaD20(raiz, modelo.Ejecucion.maquina)
+	}
 	modelo.Layout = rutaLayout
 	modelo.Raiz = raiz
 	modelo.Nodos = contarNodos(raiz)
@@ -2259,7 +2359,7 @@ func descriptorDeActividad(paquete, nombre string) string {
 // patrón de los contadores de tutorial— se ejecutaba con `oyentes` vacío y el emulador no tenía a
 // quién pulsar, aunque la app funcionara en el aparato.
 func preparaVistasDelLayout(m *maquinaDalvik, zr *zip.Reader, tabla *tablaRecursos, layout, actividad string) {
-	if m == nil {
+	if m == nil || m.contenidoProgramatico() != nil {
 		return
 	}
 	ruta, err := rutaDelLayoutDeLaActividad(tabla, zr, layout, m.layoutID, actividad)
@@ -2547,6 +2647,7 @@ func anotaVisibilidadConIndice(n *nodoVista, porID map[uint32]*objetoDalvik) {
 	if n.IDRef != "" {
 		if id, err := strconv.ParseUint(strings.TrimPrefix(strings.ToLower(n.IDRef), "0x"), 16, 32); err == nil {
 			if vista := porID[uint32(id)]; vista != nil {
+				aplicaColoresVistaD17(n, vista)
 				if bits, ok := bitsDeVisibilidad(vista.campos["vista.visibilidad"]); ok {
 					n.visibilidad = bits
 					n.Visibilidad = nombreDeVisibilidad(bits)
@@ -2709,6 +2810,34 @@ func expandeListas(raiz *nodoVista, ejecucion *resultadoEjecucion, tabla *tablaR
 		}
 	}
 	recorre(raiz)
+	// Project real programmatically constructed table children by object identity.
+	m := ejecucion.maquina
+	for id, hijos := range m.contenedores {
+		n := porID[fmt.Sprintf("%#08x", id)]
+		if n == nil || (n.Tipo != "TableLayout" && n.Tipo != "RelativeLayout" && n.Tipo != "FrameLayout") {
+			continue
+		}
+		if n.Tipo == "TableLayout" {
+			n.Hijos = nil
+			n.orientacion = "vertical"
+		}
+		vistos := map[*objetoDalvik]bool{}
+		for i, h := range hijos {
+			if h == nil {
+				continue
+			}
+			if n.Tipo != "TableLayout" && h.id != 0 && porID[fmt.Sprintf("%#08x", h.id)] != nil {
+				continue
+			}
+			// A programmatic child must have actual content/geometry, not an inferred placeholder.
+			if n.Tipo != "TableLayout" && h.campos["vista.positionD20.X"] == nil && h.campos["vista.positionD20.Y"] == nil {
+				continue
+			}
+			if v := nodoTablaD20(m, h, fmt.Sprintf("vista-dinamica-%08x.%d", id, i), vistos); v != nil {
+				n.Hijos = append(n.Hijos, v)
+			}
+		}
+	}
 	for _, lista := range listas {
 		n := porID[fmt.Sprintf("%#08x", lista.ID)]
 		if n == nil {
@@ -2733,12 +2862,23 @@ func expandeListas(raiz *nodoVista, ejecucion *resultadoEjecucion, tabla *tablaR
 			n.orientacion = "vertical"
 		}
 	}
-	// La otra forma de poblar una lista es `addView` en código, sin adaptador. El gestor limpia con
-	// `removeAllViews` el contenedor id/drive_list (0x7f030001) y añade un Button por cada ruta
-	// legible de la ROM; el modelo expone esas filas en id/list, que es el nodo de lista que se
-	// enseña. Solo se publica el contenedor refrescado: los `addView` de los diálogos no son filas.
-	if id := ejecucion.maquina.listaRefrescada; id != 0 {
-		if n := porID["id/list"]; n != nil {
+	// Publica cada contenedor real por su id: el selector de almacenamiento no
+	// reemplaza la lista de archivos. No se proyectan controles de diálogos aquí.
+	if tabla != nil {
+		for _, clave := range []string{"list", "drive_list"} {
+			id, ok := tabla.idDeNombre("id", clave)
+			if !ok {
+				continue
+			}
+			n := porID["id/"+clave]
+			if n == nil {
+				continue
+			}
+			_, existe := ejecucion.maquina.contenedores[id]
+			if !existe && ejecucion.maquina.listaRefrescada != id {
+				continue
+			}
+
 			filas := make([]*nodoVista, 0)
 			for _, hijo := range ejecucion.maquina.contenedores[id] {
 				// una vista que la app retiró (removeView/removeAllViews) o puso
@@ -2751,7 +2891,39 @@ func expandeListas(raiz *nodoVista, ejecucion *resultadoEjecucion, tabla *tablaR
 				// el drawable lo puso la app con `setImageResource` dentro de esta fila: se busca
 				// por identidad, como en las filas del adaptador, para no deducirlo del texto.
 				fila.RecursoID = drawableDeVista(ejecucion.maquina, hijo)
-				filas = append(filas, nodoDeFila(fila, tabla, zr))
+				var filaNodo *nodoVista
+				// En una vista real creada por código solo se muestra un drawable que la APK
+				// asignó. No inferir iconos por la extensión de un TextView informativo.
+				if fila.RecursoID == 0 {
+					tipo := strings.TrimPrefix(fila.Tipo, "android.widget.")
+					filaNodo = &nodoVista{Tipo: tipo, Texto: fila.Texto, Visible: true,
+						declAncho: medidaMatch, declAlto: medidaWrap, layoutGravity: -1}
+				} else {
+					filaNodo = nodoDeFila(fila, tabla, zr)
+				}
+				if tam, ok := hijo.campos["vista.tamTextoDp"].(float64); ok && tam > 0 {
+					filaNodo.TamTexto = strconv.FormatFloat(tam, 'f', -1, 64) + "dp"
+					filaNodo.tamTextoDp = int(math.Round(tam))
+				}
+				// La fila compacta usa los límites de ImageView fijados por el código del APK.
+				// Solo se aplica cuando el mismo objeto que aportó el drawable declara tamaño fijo.
+				if w, h := medidaDrawableDeFila(ejecucion.maquina, hijo, fila.RecursoID); w > 0 && h > 0 {
+					filaNodo.imagenAncho, filaNodo.imagenAlto = w, h
+				}
+
+				filaNodo.IDRef = fmt.Sprintf("%#08x:%d", id, len(filas))
+				if tabla != nil {
+					if tipo, clave, ok := tabla.nombreDeId(id); ok {
+						filaNodo.IDRef = fmt.Sprintf("%s/%s:%d", tipo, clave, len(filas))
+					}
+				}
+				for _, reg := range ejecucion.maquina.oyentes {
+					if reg.vista == hijo {
+						filaNodo.Oyente = true
+						break
+					}
+				}
+				filas = append(filas, filaNodo)
 			}
 			n.Hijos = filas
 			if n.orientacion == "" {
@@ -2766,6 +2938,36 @@ func expandeListas(raiz *nodoVista, ejecucion *resultadoEjecucion, tabla *tablaR
 // cuando una lista se quedó sin filas: ese texto pasa a ser el contenido visible de la lista vacía.
 // No se inventa ninguna fila de paquete ni ningún texto: solo se publica lo que la app escribió de
 // verdad, con su id resuelto, y la lista mide el alto del mensaje en vez del cero que medía vacía.
+func medidaDrawableDeFila(m *maquinaDalvik, v *objetoDalvik, id uint32) (int, int) {
+	if m == nil || v == nil || id == 0 {
+		return 0, 0
+	}
+	vistos := map[*objetoDalvik]bool{}
+	var busca func(*objetoDalvik) (int, int)
+	busca = func(o *objetoDalvik) (int, int) {
+		if o == nil || vistos[o] {
+			return 0, 0
+		}
+		vistos[o] = true
+		if m.recursos[o] == id {
+			w, _ := aInt32(o.campos["vista.setMaxWidth"])
+			h, _ := aInt32(o.campos["vista.setMaxHeight"])
+			mw, _ := aInt32(o.campos["vista.setMinimumWidth"])
+			mh, _ := aInt32(o.campos["vista.setMinimumHeight"])
+			if w > 0 && h > 0 && w == mw && h == mh {
+				return int(w), int(h)
+			}
+		}
+		for _, c := range o.hijosCodigo {
+			if w, h := busca(c); w > 0 && h > 0 {
+				return w, h
+			}
+		}
+		return 0, 0
+	}
+	return busca(v)
+}
+
 func publicaTextoDeListaVacia(n *nodoVista, capturas []capturaTexto, porID map[string]*nodoVista) {
 	if n == nil {
 		return
@@ -2804,8 +3006,8 @@ func capturaTieneNodo(c capturaTexto, porID map[string]*nodoVista) bool {
 
 // visibilidadMedidaDeVista lee lo que la ejecución dejó sobre una vista añadida a un contenedor.
 // `vista.visibilidad` lo escribe `setVisibility` (previewinterprete.go, `case "setVisibility"`);
-// `vista.retirada` lo pone removeAllViews/removeView, y `vistasRetiradas` conserva el id sintético
-// entre refreshes. Sin ninguna de las tres marcas la vista sigue visible, que es el estado del
+// `vista.retirada` lo pone removeAllViews/removeView sobre la instancia, no el ID.
+// Sin ninguna de las marcas la vista sigue visible, que es el estado del
 // framework y el del layout. No se mira el texto: filtrar cadenas borraría también ficheros
 // legítimos que se llamen igual que un rótulo transitorio.
 func visibilidadMedidaDeVista(v *objetoDalvik, m *maquinaDalvik) bool {
@@ -2813,9 +3015,6 @@ func visibilidadMedidaDeVista(v *objetoDalvik, m *maquinaDalvik) bool {
 		return false
 	}
 	if retirada, ok := v.campos["vista.retirada"].(bool); ok && retirada {
-		return false
-	}
-	if m != nil && v.id >= 0x7ffffffe && m.vistasRetiradas[v.id] {
 		return false
 	}
 	if bits, ok := bitsDeVisibilidad(v.campos["vista.visibilidad"]); ok {
@@ -3806,11 +4005,124 @@ func portadaDelApk(modelo *modeloVista, manifiesto *elementoLeido, ctx *contexto
 		return false
 	}
 	comp := res.maquina.composicionDe()
-	if comp == nil || !comp.activa || len(comp.emitidos) == 0 {
-		return false
+	if comp != nil && comp.activa && len(comp.emitidos) > 0 {
+		publicaCompose(modelo, actividad, comp)
+		return true
 	}
-	publicaCompose(modelo, actividad, comp)
-	return true
+	if v := res.maquina.contenidoProgramatico(); v != nil {
+		publicaContenidoProgramatico(modelo, res.maquina, v)
+		if len(res.Dialogos) > 0 {
+			capa := res.Dialogos[len(res.Dialogos)-1]
+			modelo.Dialogo = &capa
+		}
+		return true
+	}
+	return false
+}
+
+// publicaContenidoProgramatico dibuja las instancias entregadas por la APK, sin inflar XML
+// inexistente ni reconstruir objetos cuyo constructor ya se ejecutó.
+func publicaContenidoProgramatico(modelo *modeloVista, m *maquinaDalvik, v *objetoDalvik) {
+	vistos := map[*objetoDalvik]bool{}
+	objetos := map[*nodoVista]*objetoDalvik{}
+	var arbol func(*objetoDalvik, string) *nodoVista
+	arbol = func(v *objetoDalvik, ruta string) *nodoVista {
+		if v == nil || vistos[v] {
+			return nil
+		}
+		vistos[v] = true
+		desc := v.clase
+		if v.claseConcreta != "" {
+			desc = v.claseConcreta
+		}
+		tipo := claseCorta(desc)
+		tipo = strings.TrimPrefix(strings.TrimPrefix(tipo, "android.widget."), "android.view.")
+		n := &nodoVista{Tipo: tipo, IDRef: ruta, Visible: visibilidadMedidaDeVista(v, m), Oyente: v.oyente != nil || m.tactilD217(v), Tactil: m.tactilD217(v), Texto: v.texto, Pista: v.pista, declAncho: medidaWrap, declAlto: medidaWrap, layoutGravity: -1}
+		aplicaColoresVistaD17(n, v)
+		if bits, ok := bitsDeVisibilidad(v.campos["vista.visibilidad"]); ok {
+			n.visibilidad = bits
+		}
+		if v.marcadoPuesto {
+			b := v.marcado
+			n.Marcado = &b
+		}
+		if p, ok := v.campos["vista.layoutParams"].(*objetoDalvik); ok && p != nil {
+			if a, err := aInt32(p.campos[campoLayoutParamsAncho]); err == nil && a >= -2 {
+				n.declAncho = int(a)
+			}
+			if a, err := aInt32(p.campos[campoLayoutParamsAlto]); err == nil && a >= -2 {
+				n.declAlto = int(a)
+			}
+		}
+		n.contenedor, n.orientacion = claseBaseContenedor(tipo, modelo.Paquete, m)
+		if o := orientacionDeVista(v); o != "" {
+			n.orientacion = o
+		}
+		objetos[n] = v
+		for i, h := range v.hijosCodigo {
+			if hijo := arbol(h, ruta+"."+strconv.Itoa(i)); hijo != nil {
+				n.Hijos = append(n.Hijos, hijo)
+			}
+		}
+		return n
+	}
+	raiz := arbol(v, "vista-codigo-0")
+	raiz.declAncho = medidaMatch
+	raiz.declAlto = medidaMatch
+	coloca(raiz, 0, 0, dpPantallaAncho, dpPantallaAlto)
+	// Explicit Android layout coordinates belong to the parent, not to the synthetic layout.
+	// Keep approximate layout only for views the application has not laid out.
+	var project func(*nodoVista, int, int, int, int, *rectVista)
+	project = func(n *nodoVista, px, py, dx, dy int, clip *rectVista) {
+		original := n.Rect
+		n.Rect.X += dx
+		n.Rect.Y += dy
+		obj := objetos[n]
+		explicit := obj.campos["vista.geometryD19.laidOut"] == true
+		if explicit {
+			get := func(k string) int { v, _ := aInt32(obj.campos["vista.geometryD19."+k]); return int(v) }
+			l, t, r, b := get("left"), get("top"), get("right"), get("bottom")
+			if r >= l && b >= t {
+				n.Rect = rectVista{X: px + l, Y: py + t, Ancho: r - l, Alto: b - t}
+			}
+		}
+		n.Clip = clip
+		childClip := clip
+		if explicit && len(n.Hijos) > 0 && obj.campos["vista.clipChildren"] != false {
+			c := n.Rect
+			if clip != nil {
+				x, y := max(c.X, clip.X), max(c.Y, clip.Y)
+				r, b := min(c.X+c.Ancho, clip.X+clip.Ancho), min(c.Y+c.Alto, clip.Y+clip.Alto)
+				c = rectVista{X: x, Y: y, Ancho: max(0, r-x), Alto: max(0, b-y)}
+			}
+			childClip = &c
+		}
+		for _, h := range n.Hijos {
+			project(h, n.Rect.X, n.Rect.Y, n.Rect.X-original.X, n.Rect.Y-original.Y, childClip)
+		}
+	}
+	project(raiz, 0, 0, 0, 0, nil)
+	var dibuja func(*nodoVista)
+	dibuja = func(n *nodoVista) {
+		if !n.Visible {
+			return
+		}
+		obj := objetos[n]
+		desc := obj.clase
+		if obj.claseConcreta != "" {
+			desc = obj.claseConcreta
+		}
+		if m.prog.clases[desc] != nil {
+			n.Dibujo = m.dibujaVistaConInstancia(claseCorta(desc), n.Rect, obj)
+		}
+		for _, h := range n.Hijos {
+			dibuja(h)
+		}
+	}
+	dibuja(raiz)
+	modelo.Raiz = raiz
+	modelo.Nodos = contarNodos(raiz)
+	modelo.Layout = ""
 }
 
 // avisoSinLayoutDevuelve los avisos con el centinela de esta familia, sin repetirlo.
@@ -4246,9 +4558,9 @@ func (c *contextoVista) nodoDe(e *elementoLeido) *nodoVista {
 	if n.orientacion == "" {
 		// el defecto del framework: LinearLayout horizontal salvo RadioGroup y los dos ScrollView
 		switch n.Tipo {
-		case "LinearLayout":
+		case "LinearLayout", "TableRow":
 			n.orientacion = "horizontal"
-		case "RadioGroup", "ScrollView":
+		case "RadioGroup", "ScrollView", "TableLayout":
 			n.orientacion = "vertical"
 		case "HorizontalScrollView":
 			n.orientacion = "horizontal"
@@ -4868,6 +5180,10 @@ func imagenDeRecurso(zr *zip.Reader, tabla *tablaRecursos, id uint32) (*imagenVi
 	// del cociente y se ajusta hacia abajo hasta que el producto no exceda el límite. Es muestreo,
 	// no recorte: cada píxel de salida toma el centro de su celda en el bitmap original.
 	anchoSalida, altoSalida := dimensionesMuestreoImagen(ancho, alto)
+	if anchoSalida != ancho || altoSalida != alto {
+		img.MuestraAncho = anchoSalida
+		img.MuestraAlto = altoSalida
+	}
 	for y := 0; y < altoSalida; y++ {
 		for x := 0; x < anchoSalida; x++ {
 			pixX := limites.Min.X + int(math.Round((float64(x)+0.5)*float64(ancho)/float64(anchoSalida)-0.5))
@@ -5049,12 +5365,20 @@ func entradaDeIdPorDensidad(tabla *tablaRecursos, id uint32, dpi int) (bloqueTip
 	if tabla == nil || id>>24 != tabla.idPaquete&0xff {
 		return bloqueTipo{}, entradaRecurso{}, false
 	}
-	bl := bloquePorDensidad(tabla, byte((id>>16)&0xff), dpi)
-	if bl == nil {
-		return bloqueTipo{}, entradaRecurso{}, false
-	}
 	indice := int(id & 0xffff)
-	if indice < 0 || indice >= len(bl.entradas) {
+	tipo := byte((id >> 16) & 0xff)
+	// Select only configurations that actually contain this entry. A sparse mdpi
+	// block cannot shadow a nodpi drawable in the same resource type.
+	var candidates []bloqueTipo
+	for _, bl := range tabla.bloques {
+		if bl.id == tipo && indice < len(bl.entradas) && !bl.entradas[indice].ausente {
+			candidates = append(candidates, bl)
+		}
+	}
+	copyTable := *tabla
+	copyTable.bloques = candidates
+	bl := bloquePorDensidad(&copyTable, tipo, dpi)
+	if bl == nil {
 		return bloqueTipo{}, entradaRecurso{}, false
 	}
 	return *bl, bl.entradas[indice], true
@@ -5407,7 +5731,12 @@ func contenidoHoja(n *nodoVista) (int, int) {
 	if relleno == 0 {
 		relleno = dpRellenoTexto
 	}
-	ancho := len([]rune(visible))*porCaracter + relleno
+	lineas := strings.Split(strings.TrimRight(visible, "\n"), "\n")
+	ancho := 0
+	for _, linea := range lineas {
+		ancho = max(ancho, len([]rune(linea))*porCaracter+relleno)
+	}
+	alto *= len(lineas)
 	if ancho < 2*dpRellenoTexto {
 		ancho = 2 * dpRellenoTexto
 	}
@@ -5420,7 +5749,7 @@ func contenidoHoja(n *nodoVista) (int, int) {
 // tocar `LinearLayout`, `FrameLayout` ni el sufijo `Layout` de la tabla de regresión de XML.
 func tipoDeContenedor(tipo string) string {
 	switch tipo {
-	case "LinearLayout", "RadioGroup", "ScrollView", "HorizontalScrollView", "Column", "Row":
+	case "LinearLayout", "RadioGroup", "ScrollView", "HorizontalScrollView", "Column", "Row", "TableLayout", "TableRow":
 		return "lineal"
 	case "FrameLayout":
 		return "frame"
@@ -5457,8 +5786,10 @@ func claseBaseContenedor(tipo, paquete string, m *maquinaDalvik) (contenedor, or
 	for paso := 0; paso < 32 && actual != "" && !vistos[actual]; paso++ {
 		vistos[actual] = true
 		switch actual {
-		case "Landroid/widget/LinearLayout;":
+		case "Landroid/widget/LinearLayout;", "Landroid/widget/TableRow;":
 			return "lineal", "horizontal"
+		case "Landroid/widget/TableLayout;":
+			return "lineal", "vertical"
 		case "Landroid/widget/RadioGroup;", "Landroid/widget/ScrollView;":
 			return "lineal", "vertical"
 		case "Landroid/widget/HorizontalScrollView;":
@@ -5606,6 +5937,9 @@ func (n *nodoVista) medir(espAncho, espAlto espec) {
 	if tipoContenedor == "" && len(n.Hijos) == 0 {
 		contenidoAncho, contenidoAlto := contenidoHoja(n)
 		n.medAncho = medidaConPiso(n.declAncho, n.minAncho, espAncho, contenidoAncho)
+		if n.ajustaImagenD20 && n.imagenAncho > 0 && n.imagenAlto > 0 && !espAlto.exacto {
+			contenidoAlto = int(math.Round(float64(max(0, n.medAncho-n.pad.horizontal()))*float64(n.imagenAlto)/float64(n.imagenAncho))) + n.pad.vertical()
+		}
 		n.medAlto = medidaConPiso(n.declAlto, n.minAlto, espAlto, contenidoAlto)
 		return
 	}
@@ -5643,7 +5977,7 @@ func (n *nodoVista) medirLineal(vertical bool, espAncho, espAlto espec) {
 		// LayoutParams declara match_parent: la fila toma el alto de su contenido y se apila.
 		// Medirla con el EXACTLY de la lista la convertía en otra pantalla entera y sacaba
 		// el texto de las filas fuera de la pantalla (distorsión visible en ApkShare).
-		if esAdapterView(n) && h.declAlto == medidaMatch {
+		if (esAdapterView(n) || n.Tipo == "TableRow") && h.declAlto == medidaMatch {
 			espHijoAlto = espec{limita: false}
 		}
 		h.medir(espHijoAncho, espHijoAlto)
@@ -5955,7 +6289,14 @@ func (n *nodoVista) resolverReglasRelativas(porID map[string]*nodoVista, padre r
 		if !anclaArriba.resueltoRel {
 			pendiente = true
 		} else {
-			y = anclaArriba.Rect.Y - n.Rect.Alto - margen.Aba
+			if n.declAlto == medidaMatch {
+				// Above an anchored sibling, match_parent fills the available interval.
+				y = padre.Y + margen.Arr + n.margen.Arr
+				alto := max(0, anclaArriba.Rect.Y-margen.Aba-n.margen.Aba-y)
+				n.medir(espec{tam: n.medAncho, limita: true, exacto: true}, espec{tam: alto, limita: true, exacto: true})
+			} else {
+				y = anclaArriba.Rect.Y - n.Rect.Alto - margen.Aba
+			}
 		}
 	case n.regPadreAbajo:
 		y = padre.Y + padre.Alto - margen.Aba - n.margen.Aba - n.Rect.Alto
@@ -6122,4 +6463,194 @@ func esConfiguracionBase(config []byte) bool {
 		}
 	}
 	return true
+}
+
+// Apply the color currently resolved by the actual View state, not a static screenshot.
+func aplicaColoresVistaD17(n *nodoVista, v *objetoDalvik) {
+	if c, ok := currentColorD17(v, "vista.textColorsD17"); ok {
+		n.Color = formatoColor(uint32(c))
+	}
+	if c, ok := currentColorD17(v, "vista.backgroundColorD17"); ok {
+		n.Fondo = formatoColor(uint32(c))
+	}
+	// A tint is applied to a color background only. General drawable tint modes
+	// require the drawable compositor and are intentionally not approximated here.
+	if n.Fondo != "" {
+		if c, ok := currentColorD17(v, "vista.backgroundTintD17"); ok {
+			n.Fondo = formatoColor(uint32(c))
+		}
+	}
+}
+
+func nodoTablaD20(m *maquinaDalvik, v *objetoDalvik, ruta string, vistos map[*objetoDalvik]bool) *nodoVista {
+	if v == nil || vistos[v] || !visibilidadMedidaDeVista(v, m) {
+		return nil
+	}
+	vistos[v] = true
+	tipo := tipoDeVista(v.clase)
+	for _, cl := range m.jerarquiaDelDex(v.clase) {
+		if cl == "Landroid/widget/ImageView;" {
+			tipo = "ImageView"
+			break
+		}
+	}
+	n := &nodoVista{Tipo: tipo, IDRef: ruta, Visible: true, Oyente: v.oyente != nil || v.campos["vista.touchD20"] != nil, Tactil: v.campos["vista.touchD20"] != nil, Texto: v.texto, declAncho: medidaWrap, declAlto: medidaWrap, layoutGravity: -1}
+	if tipo == "TableRow" {
+		n.declAncho = medidaMatch
+		n.orientacion = "horizontal"
+	}
+	if tipo == "TableLayout" {
+		n.orientacion = "vertical"
+	}
+	if p, ok := v.campos["vista.layoutParams"].(*objetoDalvik); ok && p != nil {
+		if a, e := aInt32(p.campos[campoLayoutParamsAncho]); e == nil && a >= -2 {
+			n.declAncho = int(a)
+		}
+		if a, e := aInt32(p.campos[campoLayoutParamsAlto]); e == nil && a >= -2 {
+			n.declAlto = int(a)
+		}
+		margins := []*int{&n.margen.Izq, &n.margen.Arr, &n.margen.Der, &n.margen.Aba}
+		for i, k := range []string{"left", "top", "right", "bottom"} {
+			if v, e := aInt32(p.campos["Landroid/view/ViewGroup$MarginLayoutParams;."+k+"Margin"]); e == nil {
+				*margins[i] = int(v)
+			}
+		}
+
+		for _, key := range []string{"Landroid/widget/TableRow$LayoutParams;.weight", "Landroid/widget/LinearLayout$LayoutParams;.weight", "layout.weightD20"} {
+			if w, ok := p.campos[key]; ok {
+				n.Peso = flotanteDeDibujo(w)
+				break
+			}
+		}
+	}
+	if vals, ok := v.campos["vista.padding"].([]any); ok && len(vals) == 4 {
+		a, _ := aInt32(vals[0])
+		b, _ := aInt32(vals[1])
+		c, _ := aInt32(vals[2])
+		d, _ := aInt32(vals[3])
+		n.pad = ladosVista{Izq: int(a), Arr: int(b), Der: int(c), Aba: int(d)}
+		n.Padding = &n.pad
+	}
+	if b := bitmapRasterD18(v.campos["vista.bitmapD18"]); b != nil {
+		n.Imagen = imageRasterD18(b)
+		n.imagenAncho = b.Bounds().Dx()
+		n.imagenAlto = b.Bounds().Dy()
+	}
+	if n.Imagen == nil && m.apk != nil && m.tabla != nil && m.recursos[v] != 0 {
+		n.Imagen, n.imagenAncho, n.imagenAlto = imagenDeRecurso(m.apk, m.tabla, m.recursos[v])
+		if n.Imagen == nil {
+			n.Imagen = m.vectorImageForStatesD217(m.recursos[v], drawableStateD17(v))
+			if n.Imagen != nil {
+				n.imagenAncho = n.Imagen.Ancho
+				n.imagenAlto = n.Imagen.Alto
+			}
+		}
+	}
+	if f, ok := v.campos["vista.positionD20.X"].(float32); ok {
+		n.margen.Izq = int(math.Round(float64(f)))
+	}
+	if f, ok := v.campos["vista.positionD20.Y"].(float32); ok {
+		n.margen.Arr = int(math.Round(float64(f)))
+	}
+	dx, dy := translateOffsetD21(v, m.ahora())
+	n.margen.Izq += int(math.Round(float64(dx)))
+	n.margen.Arr += int(math.Round(float64(dy)))
+	if n.margen.Izq != 0 || n.margen.Arr != 0 || n.margen.Der != 0 || n.margen.Aba != 0 {
+		n.Margen = &n.margen
+	}
+	sx, sy := scaleViewD21(v, "scaleX", m.ahora()), scaleViewD21(v, "scaleY", m.ahora())
+	if sx != 1 {
+		n.ScaleX = &sx
+	}
+	if sy != 1 {
+		n.ScaleY = &sy
+	}
+	n.ajustaImagenD20 = v.campos["vista.adjustD20"] == true
+	aplicaColoresVistaD17(n, v)
+	for i, h := range v.hijosCodigo {
+		if c := nodoTablaD20(m, h, ruta+"."+strconv.Itoa(i), vistos); c != nil {
+			n.Hijos = append(n.Hijos, c)
+		}
+	}
+	return n
+}
+func medidasTablaD20(n *nodoVista, m *maquinaDalvik) {
+	if n == nil || m == nil {
+		return
+	}
+	if v := m.vistaTablaD20(n.IDRef); v != nil {
+		v.anchoVista = int32(n.Rect.Ancho)
+		v.altoVista = int32(n.Rect.Alto)
+	}
+	for _, h := range n.Hijos {
+		medidasTablaD20(h, m)
+	}
+}
+
+// Dispatch only after the real preview layout has assigned nonzero geometry.
+// A bounded single pass per geometry avoids recursive re-layout; this is not a full Android traversal scheduler.
+func observaLayoutD20(n *nodoVista, m *maquinaDalvik) (bool, error) {
+	if n == nil || m == nil {
+		return false, nil
+	}
+	type event struct {
+		obs  *objetoDalvik
+		size string
+	}
+	var pending []event
+	var walk func(*nodoVista)
+	walk = func(n *nodoVista) {
+		if n == nil {
+			return
+		}
+		var v *objetoDalvik
+		if id, err := strconv.ParseUint(strings.TrimPrefix(n.IDRef, "0x"), 16, 32); err == nil {
+			v = vistaDeEjecucionPorID(m, uint32(id))
+			// The actual parent of programmatic children may belong to a Window
+			// inflation tree rather than the activity's flat view cache.
+			for _, child := range m.contenedores[uint32(id)] {
+				if child == nil {
+					continue
+				}
+				if parent, _ := child.campos[clavePadreVista].(*objetoDalvik); parent != nil && parent.id == uint32(id) {
+					v = parent
+					break
+				}
+			}
+		}
+		if v == nil {
+			v = m.vistaTablaD20(n.IDRef)
+		}
+		if v != nil && n.Rect.Ancho > 0 && n.Rect.Alto > 0 {
+			v.anchoVista = int32(n.Rect.Ancho)
+			v.altoVista = int32(n.Rect.Alto)
+			if obs, _ := v.campos["vista.viewTreeObserver"].(*objetoDalvik); obs != nil && len(obs.lista) > 0 {
+				size := fmt.Sprintf("%v", n.Rect)
+				if obs.campos["layout.dispatchedD20"] != size {
+					obs.campos["layout.dispatchedD20"] = size
+					pending = append(pending, event{obs, size})
+				}
+			}
+		}
+		for _, h := range n.Hijos {
+			walk(h)
+		}
+	}
+	walk(n)
+	for _, e := range pending {
+		for _, v := range append([]any(nil), e.obs.lista...) {
+			o, ok := v.(*objetoDalvik)
+			if !ok || o == nil {
+				continue
+			}
+			met := m.buscaMetodo(o.clase, "onGlobalLayout", "()V")
+			if met == nil {
+				return true, fmt.Errorf("onGlobalLayout without DEX body: %s", o.clase)
+			}
+			if _, err := m.ejecutaCuerpo(o.clase, met, []any{o}, []string{o.clase}); err != nil {
+				return true, fmt.Errorf("onGlobalLayout: %w", err)
+			}
+		}
+	}
+	return len(pending) > 0, nil
 }

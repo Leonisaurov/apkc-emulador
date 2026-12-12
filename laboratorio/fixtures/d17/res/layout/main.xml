@@ -1,0 +1,6 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:orientation="vertical" android:layout_width="match_parent" android:layout_height="match_parent" android:padding="20dp" android:background="#FFFFFF">
+ <TextView android:id="@+id/report" android:layout_width="match_parent" android:layout_height="300dp" android:textColor="#202020" android:textSize="17sp"/>
+ <TextView android:id="@+id/paint" android:layout_width="match_parent" android:layout_height="85dp" android:text="COLOR DE ESTADO" android:textColor="@color/states" android:textSize="25sp"/>
+ <TextView android:id="@+id/result" android:layout_width="match_parent" android:layout_height="70dp" android:textColor="#202020" android:textSize="17sp"/>
+ <Button android:id="@+id/toggle" android:layout_width="match_parent" android:layout_height="56dp" android:text="CAMBIAR ESTADO"/>
+</LinearLayout>

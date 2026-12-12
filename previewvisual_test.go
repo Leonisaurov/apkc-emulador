@@ -588,10 +588,10 @@ func TestFidelidadIconosGestor(t *testing.T) {
 	guion := []eventoUsuario{
 		{Tipo: ordenPulsarTipo, Dato: "id/menu_quick_switch"},
 		{Tipo: ordenPulsarTipo, Dato: "id/drive_list:0"},
-		{Tipo: ordenPulsarTipo, Dato: "id/list:0"},
+		{Tipo: ordenPulsarTipo, Dato: "id/list:3"},
 	}
 	m, err := modeloVistaDeAPKConOpciones(apk, opcionesPreview{
-		permisos: []string{"android.permission.READ_EXTERNAL_STORAGE"}, guion: guion})
+		permisos: []string{"android.permission.READ_EXTERNAL_STORAGE", "android.permission.WRITE_EXTERNAL_STORAGE"}, guion: guion})
 	if err != nil {
 		t.Fatalf("el preview del gestor falló: %v", err)
 	}
@@ -614,7 +614,14 @@ func TestFidelidadIconosGestor(t *testing.T) {
 			return
 		}
 		if n.ID == "id/list" {
-			filas = n.Hijos
+			for _, h := range n.Hijos {
+				if h.Oyente {
+					filas = append(filas, h)
+				}
+				if strings.HasPrefix(h.Texto, "Available size:") && (h.Imagen != nil || h.Recurso != "" || h.Tipo != "TextView") {
+					t.Fatal("pie informativo convertido en icono")
+				}
+			}
 		}
 		for _, h := range n.Hijos {
 			recorre(h)
@@ -1716,4 +1723,898 @@ func TestPreviewPublicaShapePredeterminadoDeSelectorXML(t *testing.T) {
 			t.Errorf("el fondo del shape raíz es %q y se esperaba #123456", fondo)
 		}
 	})
+}
+
+// D20 actual corpus validation: intentionally opt-in because the original APK is not redistributed.
+func TestD20SolitaireOriginal(t *testing.T) {
+	ruta := os.Getenv("APKC_SOLITAIRE_APK")
+	if ruta == "" {
+		t.Skip("set APKC_SOLITAIRE_APK to the original APK")
+	}
+	data, e := os.ReadFile(ruta)
+	if e != nil {
+		t.Fatal(e)
+	}
+	s, e := nuevaSesionPreview(data, "", "")
+	if e != nil {
+		t.Fatal(e)
+	}
+	model, e := s.modeloConResultado()
+	if e != nil {
+		t.Fatal(e)
+	}
+	if model.Ejecucion.Error != "" {
+		t.Fatal(model.Ejecucion.Error)
+	}
+	var nodes []*nodoVista
+	var visit func(*nodoVista)
+	visit = func(n *nodoVista) {
+		if n == nil {
+			return
+		}
+		if n.Tipo == "ImageView" && strings.HasPrefix(n.IDRef, "vista-dinamica-") && n.Imagen != nil && n.Oyente {
+			nodes = append(nodes, n)
+		}
+		for _, h := range n.Hijos {
+			visit(h)
+		}
+	}
+	visit(model.Raiz)
+	if len(nodes) != 17 {
+		t.Fatalf("expected 17 actual game tiles, got %d", len(nodes))
+	}
+	unique := map[string]bool{}
+	for _, n := range nodes {
+		unique[strings.Join(n.Imagen.Pixeles, ",")] = true
+	}
+	if len(unique) != 17 {
+		t.Fatalf("expected 17 distinct bitmap contents; got %d", len(unique))
+	}
+	t.Logf("17 tiles; %d DEX steps; first %+v", model.Ejecucion.Pasos, nodes[0].Rect)
+	if e = s.aplicaEvento(eventoUsuario{Tipo: "pulsar", Dato: nodes[0].IDRef}); e != nil {
+		t.Fatal(e)
+	}
+	s.actualizaRes()
+	model, e = s.modeloConResultado()
+	if e != nil {
+		t.Fatal(e)
+	}
+	t.Logf("after tap: activity=%s, error=%s, nodes=%d, steps=%d, warnings=%v", model.Actividad, model.Ejecucion.Error, model.Nodos, model.Ejecucion.Pasos, model.Ejecucion.Avisos)
+	for id, v := range s.m.vistas {
+		if obs, _ := v.campos["vista.viewTreeObserver"].(*objetoDalvik); obs != nil {
+			t.Logf("layout observer %08x class=%s geometry=%dx%d dispatched=%v listeners=%d children=%d", id, v.clase, v.anchoVista, v.altoVista, obs.campos["layout.dispatchedD20"], len(obs.lista), len(v.hijosCodigo))
+		}
+	}
+	for id, children := range s.m.contenedores {
+		if len(children) > 0 {
+			t.Logf("container %08x children=%d", id, len(children))
+		}
+	}
+	if !strings.HasSuffix(model.Actividad, "GameManager") {
+		t.Fatalf("GameManager not reached: %s", model.Actividad)
+	}
+	if model.Ejecucion.Error != "" {
+		t.Fatal(model.Ejecucion.Error)
+	}
+	if e = s.aplicaEvento(eventoUsuario{Tipo: ordenAvanzarTipo, Dato: "500"}); e != nil {
+		t.Fatal(e)
+	}
+	s.actualizaRes()
+	model, e = s.modeloConResultado()
+	if e != nil || model.Ejecucion.Error != "" {
+		t.Fatalf("deal: %v / %v", e, model.Ejecucion.Error)
+	}
+	t.Logf("deal: %d DEX steps, %d nodes clock %d pending %v", model.Ejecucion.Pasos, model.Nodos, model.Ejecucion.Reloj, model.Ejecucion.RelojPendiente)
+	var cards []*nodoVista
+	var board func(*nodoVista)
+	board = func(n *nodoVista) {
+		if n == nil {
+			return
+		}
+		if strings.HasPrefix(n.IDRef, "vista-dinamica-") && n.Tipo == "ImageView" && n.Visible && n.Imagen != nil && n.Rect.Ancho > 0 && n.Rect.Alto > 0 {
+			cards = append(cards, n)
+		}
+		for _, h := range n.Hijos {
+			board(h)
+		}
+	}
+	board(model.Raiz)
+	if len(cards) < 52 {
+		t.Fatalf("expected real card bitmap views after scheduled deal, got %d", len(cards))
+	}
+	t.Logf("%d measured bitmap views; overlapping deck is not a playable board", len(cards))
+	before := model.Ejecucion.Pasos
+	if e = s.aplicaEvento(eventoUsuario{Tipo: "pulsar", Dato: cards[len(cards)-1].IDRef}); e != nil {
+		t.Fatal(e)
+	}
+	if e = s.aplicaEvento(eventoUsuario{Tipo: ordenAvanzarTipo, Dato: "1000"}); e != nil {
+		t.Fatal(e)
+	}
+	s.actualizaRes()
+	model, e = s.modeloConResultado()
+	if e != nil {
+		t.Fatal(e)
+	}
+	if model.Ejecucion.Error != "" || model.Ejecucion.Pasos <= before {
+		t.Fatalf("deck event: steps=%d error=%s", model.Ejecucion.Pasos, model.Ejecucion.Error)
+	}
+	t.Logf("deck tap dispatch: %d steps; not a verified card movement", model.Ejecucion.Pasos)
+}
+
+// Run original APK (unmodified) and verify actual bitmap views leave the deck.
+func TestD21SolitaireDeck(t *testing.T) {
+	ruta := os.Getenv("APKC_SOLITAIRE_APK")
+	if ruta == "" {
+		t.Skip("original Solitaire APK unavailable")
+	}
+	data, e := os.ReadFile(ruta)
+	if e != nil {
+		t.Fatal(e)
+	}
+	s, e := nuevaSesionPreview(data, "", "")
+	if e != nil {
+		t.Fatal(e)
+	}
+	model, e := s.modeloConResultado()
+	if e != nil {
+		t.Fatal(e)
+	}
+	var tiles []*nodoVista
+	var visit func(*nodoVista)
+	visit = func(n *nodoVista) {
+		if n == nil {
+			return
+		}
+		if n.Tipo == "ImageView" && n.Oyente && n.Imagen != nil && strings.HasPrefix(n.IDRef, "vista-dinamica-") {
+			tiles = append(tiles, n)
+		}
+		for _, h := range n.Hijos {
+			visit(h)
+		}
+	}
+	visit(model.Raiz)
+	if len(tiles) != 17 {
+		t.Fatalf("tiles=%d", len(tiles))
+	}
+	if e = s.aplicaEvento(eventoUsuario{Tipo: "pulsar", Dato: tiles[0].IDRef}); e != nil {
+		t.Fatal(e)
+	}
+	s.actualizaRes()
+	model, e = s.modeloConResultado()
+	if e != nil {
+		t.Fatal(e)
+	}
+	for _, delay := range []string{"500", "1000", "3000"} {
+		if e = s.aplicaEvento(eventoUsuario{Tipo: ordenAvanzarTipo, Dato: delay}); e != nil {
+			t.Fatal(e)
+		}
+		s.actualizaRes()
+		model, e = s.modeloConResultado()
+		if e != nil {
+			t.Fatal(e)
+		}
+	}
+	s.actualizaRes()
+	model, e = s.modeloConResultado()
+	if e != nil {
+		t.Fatal(e)
+	}
+	if !strings.HasSuffix(model.Actividad, "GameManager") || model.Ejecucion.Error != "" {
+		t.Fatalf("activity=%s error=%s", model.Actividad, model.Ejecucion.Error)
+	}
+	type point struct{ x, y int }
+	scan := func(root *nodoVista) (map[string]point, map[point]int, map[point]string) {
+		coords := map[string]point{}
+		hist := map[point]int{}
+		top := map[point]string{}
+		var walk func(*nodoVista)
+		walk = func(n *nodoVista) {
+			if n == nil {
+				return
+			}
+			if n.Tipo == "ImageView" && n.Imagen != nil && strings.HasPrefix(n.IDRef, "vista-dinamica-") {
+				p := point{n.Rect.X, n.Rect.Y}
+				coords[n.IDRef] = p
+				hist[p]++
+				if n.Visible && n.Oyente {
+					top[p] = n.IDRef
+				}
+			}
+			for _, h := range n.Hijos {
+				walk(h)
+			}
+		}
+		walk(root)
+		return coords, hist, top
+	}
+	// Inspect the original game's actual card lists, not synthetic view paths, which can
+	// change when Android bringToFront reorders sibling views.
+	piles := func() [][]any {
+		t.Helper()
+		cl := s.m.prog.clases["Lde/tobiasbielefeld/solitaire/b;"]
+		arr, ok := cl.estaticos["Lde/tobiasbielefeld/solitaire/b;.f"].(*arregloDalvik)
+		if !ok || arr == nil {
+			t.Fatal("original pile array absent")
+		}
+		var out [][]any
+		for _, item := range arr.datos {
+			p, ok := item.(*objetoDalvik)
+			if !ok || p == nil {
+				t.Fatal("original pile absent")
+			}
+			l, ok := p.campos["Lde/tobiasbielefeld/solitaire/classes/j;.u"].(*objetoDalvik)
+			if !ok || l == nil {
+				t.Fatal("original pile list absent")
+			}
+			out = append(out, append([]any(nil), l.lista...))
+		}
+		return out
+	}
+	counts := func(p [][]any) []int {
+		n := make([]int, len(p))
+		for i, l := range p {
+			n[i] = len(l)
+		}
+		return n
+	}
+	checkCards := func(p [][]any) {
+		t.Helper()
+		seen := map[any]bool{}
+		ids := map[int32]bool{}
+		for _, l := range p {
+			for _, v := range l {
+				c, ok := v.(*objetoDalvik)
+				if !ok || c == nil || seen[c] {
+					t.Fatalf("duplicate/missing original card: %v", v)
+				}
+				seen[c] = true
+				id, err := aInt32(c.campos["Lde/tobiasbielefeld/solitaire/classes/a;.i"])
+				if err != nil || id < 0 || id >= 52 || ids[id] {
+					t.Fatalf("duplicate or invalid card id %d: %v", id, err)
+				}
+				ids[id] = true
+			}
+		}
+		if len(seen) != 52 {
+			t.Fatalf("original card total %d", len(seen))
+		}
+	}
+	initialPiles := piles()
+	t.Logf("original pile counts initial %v", counts(initialPiles))
+	checkCards(initialPiles)
+	if !slices.Equal(counts(initialPiles), []int{1, 1, 1, 1, 0, 48}) {
+		t.Fatal("initial four columns incorrect")
+	}
+	before, hist, top := scan(model.Raiz)
+	var deck point
+	max := 0
+	for p, n := range hist {
+		if n > max {
+			deck, max = p, n
+		}
+	}
+	if max < 40 {
+		t.Fatalf("initial deck=%d hist=%v", max, hist)
+	}
+	if e = s.aplicaEvento(eventoUsuario{Tipo: "pulsar", Dato: top[deck]}); e != nil {
+		t.Fatal(e)
+	}
+	if e = s.aplicaEvento(eventoUsuario{Tipo: ordenAvanzarTipo, Dato: "1000"}); e != nil {
+		t.Fatal(e)
+	}
+	s.actualizaRes()
+	model, e = s.modeloConResultado()
+	if e != nil {
+		t.Fatal(e)
+	}
+	if model.Ejecucion.Error != "" {
+		t.Fatal(model.Ejecucion.Error)
+	}
+	dealtPiles := piles()
+	t.Logf("original pile counts dealt %v", counts(dealtPiles))
+	checkCards(dealtPiles)
+	if !slices.Equal(counts(dealtPiles), []int{2, 2, 2, 2, 0, 44}) {
+		t.Fatal("deal did not move one card to each column")
+	}
+	after, hist2, _ := scan(model.Raiz)
+	moved := 0
+	for id, p := range before {
+		if q, ok := after[id]; ok && p == deck && q != deck {
+			moved++
+		}
+	}
+	if moved < 3 || hist2[deck] >= max {
+		t.Fatalf("deck did not deal: moved=%d count=%d -> %d", moved, max, hist2[deck])
+	}
+	t.Logf("original Solitaire: %d card views moved out of deck, %d -> %d remaining, %d DEX steps", moved, max, hist2[deck], model.Ejecucion.Pasos)
+	// The original GameManager timer and score callbacks must publish actual values.
+	labels := map[string]string{}
+	for _, c := range model.Ejecucion.Capturas {
+		labels[c.ID] = c.Texto
+	}
+	for _, id := range []string{"id/mainTextViewTime", "id/mainTextViewScore"} {
+		if labels[id] == "" || strings.Contains(labels[id], "null") {
+			t.Fatalf("original label %s=%q", id, labels[id])
+		}
+		t.Logf("original label %s=%q", id, labels[id])
+	}
+	oldTime := labels["id/mainTextViewTime"]
+	if e = s.aplicaEvento(eventoUsuario{Tipo: ordenAvanzarTipo, Dato: "3000"}); e != nil {
+		t.Fatal(e)
+	}
+	s.actualizaRes()
+	model, e = s.modeloConResultado()
+	if e != nil {
+		t.Fatal(e)
+	}
+	for _, c := range model.Ejecucion.Capturas {
+		if c.ID == "id/mainTextViewTime" {
+			labels[c.ID] = c.Texto
+		}
+	}
+	if labels["id/mainTextViewTime"] == oldTime {
+		t.Fatalf("original timer did not advance: %q", oldTime)
+	}
+	t.Logf("original timer advanced: %q -> %q", oldTime, labels["id/mainTextViewTime"])
+	// Load an original flip animator resource and verify the parser respects its float keyframes.
+	a, e := s.m.loadScaleAnimatorD21(0x7f020001)
+	if e != nil {
+		t.Fatal(e)
+	}
+	cfg, ok := a.campos["animator.scaleD21"].(*scaleAnimationD21)
+	if !ok || len(cfg.tracks) == 0 || cfg.duration <= 0 {
+		t.Fatalf("animator=%+v", cfg)
+	}
+	tr := cfg.tracks[0]
+	if tr.property != "scaleX" || tr.from != 1 || tr.to != 0 || tr.duration != 100 {
+		t.Fatalf("unexpected original animator track: %+v", tr)
+	}
+	target := objDe("Landroid/widget/ImageView;")
+	m := maquinaDeStubs()
+	cfg.target = target
+	if _, ok, e := m.scaleAnimatorCallD21(a, cfg, "start", "()V", nil); e != nil || !ok {
+		t.Fatalf("start animator %v %v", ok, e)
+	}
+	if v := scaleViewD21(target, "scaleX", 50); v < .499 || v > .501 {
+		t.Fatalf("midpoint %f", v)
+	}
+	for m.vence(100) {
+	}
+	if v := scaleViewD21(target, "scaleX", 100); v != 0 || cfg.running {
+		t.Fatalf("finish %v running=%v", v, cfg.running)
+	}
+	t.Logf("original animator tracks=%+v duration=%d, midpoint and final scale verified", cfg.tracks, cfg.duration)
+	var undo string
+	var look func(*nodoVista)
+	look = func(n *nodoVista) {
+		if n == nil {
+			return
+		}
+		if n.ID == "id/mainButtonUndo" && n.Oyente {
+			undo = n.IDRef
+		}
+		for _, h := range n.Hijos {
+			look(h)
+		}
+	}
+	look(model.Raiz)
+	if undo == "" {
+		t.Fatal("original Undo missing")
+	}
+	if e = s.aplicaEvento(eventoUsuario{Tipo: "pulsar", Dato: undo}); e != nil {
+		t.Fatal(e)
+	}
+	if e = s.aplicaEvento(eventoUsuario{Tipo: ordenAvanzarTipo, Dato: "1000"}); e != nil {
+		t.Fatal(e)
+	}
+	s.actualizaRes()
+	model, e = s.modeloConResultado()
+	if e != nil {
+		t.Fatal(e)
+	}
+	_, hist3, _ := scan(model.Raiz)
+	restored := piles()
+	checkCards(restored)
+	for i, p := range restored {
+		if !slices.Equal(p, initialPiles[i]) {
+			t.Fatalf("Undo did not restore actual pile %d and order", i)
+		}
+	}
+	if len(hist3) != len(hist) {
+		t.Fatalf("Undo visual histogram %v != %v", hist3, hist)
+	}
+	for k, v := range hist {
+		if hist3[k] != v {
+			t.Fatalf("Undo visual histogram %v != %v", hist3, hist)
+		}
+	}
+	t.Logf("original Undo restored all 52 card identities and order: %v; visual deck %d -> %d -> %d", counts(restored), max, hist2[deck], hist3[deck])
+	// Exercise the original listener on each legal discard/deal until the deck is exhausted.
+	// The test chooses moves; only the APK mutates game state. No game rules are in the runtime.
+	clickCard := func(card any, dest ...int) {
+		t.Helper()
+		v := card.(*objetoDalvik).campos["Lde/tobiasbielefeld/solitaire/classes/a;.d"]
+		var id string
+		var walk func(*nodoVista)
+		walk = func(n *nodoVista) {
+			if n == nil {
+				return
+			}
+			if n.Visible && n.Oyente && s.m.vistaTablaD20(n.IDRef) == v {
+				id = n.IDRef
+			}
+			for _, h := range n.Hijos {
+				walk(h)
+			}
+		}
+		walk(model.Raiz)
+		if id == "" {
+			t.Fatal("actual card view not clickable")
+		}
+		ev := eventoUsuario{Tipo: "pulsar", Dato: id}
+		if len(dest) > 0 {
+			arr := s.m.prog.clases["Lde/tobiasbielefeld/solitaire/b;"].estaticos["Lde/tobiasbielefeld/solitaire/b;.f"].(*arregloDalvik)
+			target := arr.datos[dest[0]].(*objetoDalvik).campos["Lde/tobiasbielefeld/solitaire/classes/j;.t"].(*objetoDalvik)
+			source := v.(*objetoDalvik)
+			pos := func(o *objetoDalvik, a string) float32 {
+				f, _, _ := s.m.viewGeometryD19(false, true, o, "get"+a, "()F", nil)
+				n, _ := aFloat32(f)
+				return n
+			}
+			dx := pos(target, "X") - pos(source, "X")
+			dy := pos(target, "Y") - pos(source, "Y")
+			ev = eventoUsuario{Tipo: "arrastrar", Dato: fmt.Sprintf("%s:%f:%f", id, dx, dy)}
+		}
+		if err := s.aplicaEvento(ev); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.aplicaEvento(eventoUsuario{Tipo: ordenAvanzarTipo, Dato: "1000"}); err != nil {
+			t.Fatal(err)
+		}
+		s.actualizaRes()
+		model, e = s.modeloConResultado()
+		if e != nil || model.Ejecucion.Error != "" {
+			t.Fatalf("game click: %v, %v", e, model.Ejecucion.Error)
+		}
+	}
+	topCard := func(p []any) any {
+		if len(p) == 0 {
+			return nil
+		}
+		return p[len(p)-1]
+	}
+	value := func(card any, key string) int32 {
+		n, _ := aInt32(card.(*objetoDalvik).campos["Lde/tobiasbielefeld/solitaire/classes/a;."+key])
+		return n
+	}
+	rank := func(card any) int32 {
+		n := value(card, "g")
+		if n == 1 {
+			return 14
+		}
+		return n
+	}
+	// A fixed legal winning route for the deterministically shuffled original APK v71.
+	// The test sends only input events and checks the actual DEX-owned lists after each event.
+	moves := [][2]int{{2, 4}, {5, 5}, {3, 4}, {5, 5}, {3, 4}, {3, 4}, {5, 5}, {0, 4}, {3, 4}, {5, 5}, {1, 4}, {2, 4}, {2, 4}, {1, 4}, {3, 4}, {1, 3}, {1, 4}, {1, 4}, {2, 1}, {5, 5}, {5, 5}, {3, 4}, {5, 5}, {0, 4}, {0, 4}, {2, 4}, {0, 4}, {0, 4}, {3, 4}, {3, 4}, {5, 5}, {3, 4}, {3, 4}, {5, 5}, {2, 4}, {3, 4}, {0, 3}, {0, 4}, {3, 4}, {0, 3}, {0, 4}, {0, 4}, {3, 0}, {1, 3}, {1, 4}, {5, 5}, {1, 4}, {2, 4}, {2, 4}, {2, 4}, {2, 4}, {2, 4}, {0, 2}, {2, 4}, {0, 2}, {5, 5}, {0, 4}, {1, 0}, {0, 4}, {1, 0}, {1, 4}, {1, 4}, {0, 4}, {5, 5}, {3, 4}, {0, 4}, {2, 0}, {2, 4}, {2, 4}, {3, 2}, {2, 4}, {3, 2}, {1, 4}}
+	deals, discards, transfers := 0, 0, 0
+	for i, a := range moves {
+		p := piles()
+		checkCards(p)
+		c := topCard(p[a[0]])
+		if c == nil {
+			t.Fatalf("move %d empty source %v", i, counts(p))
+		}
+		if a[0] == 5 {
+			clickCard(c)
+			deals++
+		} else {
+			clickCard(c, a[1])
+			if a[1] == 4 {
+				discards++
+			} else {
+				transfers++
+			}
+		}
+		q := piles()
+		checkCards(q)
+		if a[0] == 5 {
+			if len(q[5]) != len(p[5])-4 {
+				t.Fatalf("move %d deal failed %v -> %v", i, counts(p), counts(q))
+			}
+		} else if len(q[a[0]]) != len(p[a[0]])-1 || len(q[a[1]]) != len(p[a[1]])+1 {
+			t.Fatalf("move %d %v %d/%d failed %v -> %v", i, a, value(c, "f"), rank(c), counts(p), counts(q))
+		}
+	}
+	q := piles()
+	if !slices.Equal(counts(q), []int{1, 1, 1, 1, 48, 0}) {
+		t.Fatalf("not won: %v", counts(q))
+	}
+	suits := map[int32]bool{}
+	for i := 0; i < 4; i++ {
+		if rank(q[i][0]) != 14 {
+			t.Fatal("not ace")
+		}
+		suits[value(q[i][0], "f")] = true
+	}
+	if len(suits) != 4 || deals != 12 || discards != 48 || transfers != 13 {
+		t.Fatal("winning state or counts wrong")
+	}
+	t.Logf("original winning state %v; %d deals, %d discards, %d transfers; all 52 identities conserved", counts(q), deals, discards, transfers)
+}
+
+func TestD213SolitaireMenu(t *testing.T) {
+	ruta := os.Getenv("APKC_SOLITAIRE_APK")
+	if ruta == "" {
+		t.Skip("original Solitaire APK unavailable")
+	}
+	data, e := os.ReadFile(ruta)
+	if e != nil {
+		t.Fatal(e)
+	}
+	s, e := nuevaSesionPreview(data, "", "")
+	if e != nil {
+		t.Fatal(e)
+	}
+	model, e := s.modeloConResultado()
+	if e != nil {
+		t.Fatal(e)
+	}
+	var tiles []*nodoVista
+	var visit func(*nodoVista)
+	visit = func(n *nodoVista) {
+		if n == nil {
+			return
+		}
+		if n.Tipo == "ImageView" && n.Oyente && n.Imagen != nil && strings.HasPrefix(n.IDRef, "vista-dinamica-") {
+			tiles = append(tiles, n)
+		}
+		for _, h := range n.Hijos {
+			visit(h)
+		}
+	}
+	visit(model.Raiz)
+	if len(tiles) != 17 {
+		t.Fatalf("tiles=%d", len(tiles))
+	}
+	if e = s.aplicaEvento(eventoUsuario{Tipo: "pulsar", Dato: tiles[0].IDRef}); e != nil {
+		t.Fatal(e)
+	}
+	s.actualizaRes()
+	model, e = s.modeloConResultado()
+	if e != nil {
+		t.Fatal(e)
+	}
+	for _, delay := range []string{"500", "1000", "3000"} {
+		if e = s.aplicaEvento(eventoUsuario{Tipo: ordenAvanzarTipo, Dato: delay}); e != nil {
+			t.Fatal(e)
+		}
+		s.actualizaRes()
+		model, e = s.modeloConResultado()
+		if e != nil {
+			t.Fatal(e)
+		}
+	}
+	s.actualizaRes()
+	model, e = s.modeloConResultado()
+	if e != nil {
+		t.Fatal(e)
+	}
+	if !strings.HasSuffix(model.Actividad, "GameManager") || model.Ejecucion.Error != "" {
+		t.Fatalf("activity=%s error=%s", model.Actividad, model.Ejecucion.Error)
+	}
+	// All actions use the genuine XML onClick and DialogInterface listeners.
+	press := func(id string) {
+		t.Helper()
+		if err := s.aplicaEvento(eventoUsuario{Tipo: "pulsar", Dato: id}); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.aplicaEvento(eventoUsuario{Tipo: ordenAvanzarTipo, Dato: "1500"}); err != nil {
+			t.Fatal(err)
+		}
+		s.actualizaRes()
+		model, e = s.modeloConResultado()
+		if e != nil || model.Ejecucion.Error != "" {
+			t.Fatalf("%s: %v / %s", id, e, model.Ejecucion.Error)
+		}
+	}
+	var menu string
+	var seek func(*nodoVista)
+	seek = func(n *nodoVista) {
+		if n == nil {
+			return
+		}
+		if n.ID == "id/mainButtonRestart" && n.Oyente {
+			menu = n.IDRef
+		}
+		for _, h := range n.Hijos {
+			seek(h)
+		}
+	}
+	seek(model.Raiz)
+	if menu == "" {
+		t.Fatal("original Menu missing")
+	}
+	readPiles := func() []int {
+		cl := s.m.prog.clases["Lde/tobiasbielefeld/solitaire/b;"]
+		arr := cl.estaticos["Lde/tobiasbielefeld/solitaire/b;.f"].(*arregloDalvik)
+		var sizes []int
+		for _, p := range arr.datos {
+			l := p.(*objetoDalvik).campos["Lde/tobiasbielefeld/solitaire/classes/j;.u"].(*objetoDalvik)
+			sizes = append(sizes, len(l.lista))
+		}
+		return sizes
+	}
+	open := func() {
+		t.Helper()
+		press(menu)
+		if model.Dialogo == nil || model.Dialogo.Titulo != "Aces Up" || len(model.Dialogo.Botones) != 4 {
+			t.Fatalf("original menu: %+v", model.Dialogo)
+		}
+		expected := []string{"Start new game", "Give cards again", "Return to main menu", "Cancel"}
+		for i, b := range model.Dialogo.Botones {
+			if b.Texto != expected[i] {
+				t.Fatalf("menu item %d: %q", i, b.Texto)
+			}
+		}
+	}
+	open()
+	press("dialogo/negativo")
+	if model.Dialogo != nil {
+		t.Fatal("cancel failed")
+	}
+	open()
+	press("dialogo/item-1")
+	if model.Dialogo == nil || model.Dialogo.Titulo != "Give cards again" {
+		t.Fatalf("redeal confirmation: %+v", model.Dialogo)
+	}
+	press("dialogo/positivo")
+	if model.Dialogo != nil || !slices.Equal(readPiles(), []int{1, 1, 1, 1, 0, 48}) {
+		t.Fatalf("redeal: %+v %v", model.Dialogo, readPiles())
+	}
+	t.Log("original menu cancel/reopen and redeal confirmed")
+	open()
+	press("dialogo/item-0")
+	if model.Dialogo != nil {
+		if model.Dialogo.Titulo != "Start new game" {
+			t.Fatalf("new game dialog: %+v", model.Dialogo)
+		}
+		press("dialogo/positivo")
+	}
+	if !slices.Equal(readPiles(), []int{1, 1, 1, 1, 0, 48}) {
+		t.Fatalf("new game: %v", readPiles())
+	}
+	t.Log("original new game confirmed")
+	open()
+	press("dialogo/item-2")
+	if !strings.HasSuffix(model.Actividad, "GameSelector") {
+		t.Fatalf("return to main menu: %s", model.Actividad)
+	}
+	t.Log("original return to GameSelector")
+}
+
+// The APK is compiled with aapt2 and d8 from laboratorio/fixtures/d21.
+func TestD21VectorAPK(t *testing.T) {
+	p := os.Getenv("APKC_D21_VECTOR_APK")
+	if p == "" {
+		t.Skip("D21 compiled vector fixture unavailable")
+	}
+	b, e := os.ReadFile(p)
+	if e != nil {
+		t.Fatal(e)
+	}
+	s, e := nuevaSesionPreview(b, "", "")
+	if e != nil {
+		t.Fatal(e)
+	}
+	model, e := s.modeloConResultado()
+	if e != nil {
+		t.Fatal(e)
+	}
+	if model.Ejecucion.Error != "" {
+		t.Fatal(model.Ejecucion.Error)
+	}
+	var imgs []*imagenVista
+	var visit func(*nodoVista)
+	visit = func(n *nodoVista) {
+		if n == nil {
+			return
+		}
+		if n.Tipo == "ImageView" && n.Imagen != nil {
+			imgs = append(imgs, n.Imagen)
+		}
+		for _, v := range n.Hijos {
+			visit(v)
+		}
+	}
+	visit(model.Raiz)
+	if len(imgs) != 3 {
+		t.Fatalf("images=%d", len(imgs))
+	}
+	at := func(im *imagenVista, x, y int) string {
+		w, h := im.MuestraAncho, im.MuestraAlto
+		if w == 0 {
+			w = im.Ancho
+		}
+		if h == 0 {
+			h = im.Alto
+		}
+		i := y*h/64*w + x*w/64
+		if i < 0 || i >= len(im.Pixeles) {
+			t.Fatalf("invalid sample %d", i)
+		}
+		return im.Pixeles[i]
+	}
+	for _, c := range []struct {
+		i, x, y int
+		want    string
+	}{{0, 4, 4, "#176b91ff"}, {0, 20, 30, "#f2ac32ff"}, {0, 30, 20, "#d6464eff"}, {0, 50, 20, "#176b91ff"}, {0, 32, 54, "#00ff00ff"}, {0, 10, 54, "#176b91ff"}, {1, 8, 8, "#8844cc80"}, {1, 32, 32, "#8844cc80"}} {
+		if got := at(imgs[c.i], c.x, c.y); got != c.want {
+			t.Fatalf("image %d at %d,%d: %s != %s", c.i, c.x, c.y, got, c.want)
+		}
+	}
+	t.Log("actual compiled XML: nested transform, clip scope, trim stroke, SRC_IN tint and whole-vector alpha verified")
+	for _, sample := range []struct {
+		x, y int
+		want string
+	}{{0, 8, "#fd0002ff"}, {32, 8, "#7e0081ff"}, {63, 8, "#0200fdff"}, {32, 32, "#f3f3f3ff"}, {48, 32, "#000000ff"}, {50, 52, "#fb0400ff"}, {32, 60, "#0af500ff"}, {12, 52, "#0004fbff"}, {32, 43, "#fff500ff"}} {
+		if got := at(imgs[2], sample.x, sample.y); got != sample.want {
+			t.Fatalf("gradient at %d,%d: %s != %s", sample.x, sample.y, got, sample.want)
+		}
+	}
+	t.Log("nine deterministic gradient samples from compiled Android resources verified")
+	// Original Activity click changes actual ImageView state. Each of the two
+	// independent drawables must resolve the ordered selectors, not the first item.
+	for _, stage := range []struct{ label, fill, stroke, tint string }{
+		{"STATE DEFAULT", "#336699ff", "#222222ff", "#225588ff"},
+		{"STATE SELECTED", "#33aa55ff", "#aa22ddff", "#8844ddff"},
+		{"STATE BOTH", "#ee7722ff", "#ffdd00ff", "#ffaa00ff"},
+		{"STATE DISABLED", "#7a2233ff", "#ccccccff", "#885522ff"},
+		{"STATE RESTORED", "#336699ff", "#222222ff", "#225588ff"},
+	} {
+		if e = s.aplicaEvento(eventoUsuario{Tipo: "pulsar", Dato: "id/stateButton"}); e != nil {
+			t.Fatal(e)
+		}
+		s.actualizaRes()
+		model, e = s.modeloConResultado()
+		if e != nil || model.Ejecucion.Error != "" {
+			t.Fatalf("state %s: %v %v", stage.label, e, model.Ejecucion.Error)
+		}
+		imgs = nil
+		visit(model.Raiz)
+		if len(imgs) != 3 {
+			t.Fatalf("state images %d", len(imgs))
+		}
+		if got := at(imgs[0], 16, 16); got != stage.fill {
+			t.Fatalf("%s fill: %s != %s", stage.label, got, stage.fill)
+		}
+		if got := at(imgs[0], 32, 32); got != stage.stroke {
+			t.Fatalf("%s stroke: %s != %s", stage.label, got, stage.stroke)
+		}
+		if got := at(imgs[1], 32, 32); got != stage.tint {
+			t.Fatalf("%s tint: %s != %s", stage.label, got, stage.tint)
+		}
+		if got := at(imgs[2], 32, 8); got != "#7e0081ff" {
+			t.Fatalf("gradient changed: %s", got)
+		}
+		t.Log(stage.label, stage.fill, stage.stroke, stage.tint)
+	}
+
+}
+
+// The probe APK contains 29 unchanged DEX streams from the original Termux plus only
+// our adapter and Activity; the compile-time AndroidX signatures are not packaged.
+func TestD215RecyclerViewBrowserModel(t *testing.T) {
+	ruta := os.Getenv("APKC_RV_PROBE_APK")
+	if ruta == "" {
+		t.Skip("original AndroidX probe unavailable")
+	}
+	data, e := os.ReadFile(ruta)
+	if e != nil {
+		t.Fatal(e)
+	}
+	s, e := nuevaSesionPreview(data, "", "")
+	if e != nil {
+		t.Fatal(e)
+	}
+	if s.res.Error != "" {
+		t.Fatal(s.res.Error)
+	}
+	rv := s.m.vistaCodigoPorRuta("vista-codigo-0.0")
+	if rv == nil {
+		t.Fatal("RecyclerView instance missing")
+	}
+	visible := func(first int) map[string]*objetoDalvik {
+		model, e := s.modeloConResultado()
+		if e != nil {
+			t.Fatal(e)
+		}
+		if model.Ejecucion.Error != "" {
+			t.Fatal(model.Ejecucion.Error)
+		}
+		got := map[string]*objetoDalvik{}
+		for _, n := range model.Raiz.Hijos[0].Hijos {
+			if n.Clip == nil {
+				t.Fatal("child missing viewport clipping")
+			}
+			c := n.Clip
+			r := n.Rect
+			if r.Y >= c.Y+c.Alto || r.Y+r.Alto <= c.Y || r.X >= c.X+c.Ancho || r.X+r.Ancho <= c.X {
+				continue
+			}
+			if o := s.m.vistaCodigoPorRuta(n.IDRef); o != nil {
+				got[n.Texto] = o
+			}
+		}
+		if len(got) != 6 {
+			t.Fatalf("visible rows=%v", got)
+		}
+		for i := first; i < first+6; i++ {
+			if got[fmt.Sprintf("Row %d", i)] == nil && !(i == 2 && got["Row 2 updated"] != nil) {
+				t.Fatalf("missing row %d", i)
+			}
+		}
+		return got
+	}
+	before := visible(0)
+	if e = s.aplicaEvento(eventoUsuario{Tipo: "pulsar", Dato: "vista-codigo-0.1"}); e != nil {
+		t.Fatal(e)
+	}
+	s.actualizaRes()
+	mid := visible(3)
+	for i := 3; i < 6; i++ {
+		k := fmt.Sprintf("Row %d", i)
+		if before[k] != mid[k] {
+			t.Fatalf("identity changed %s", k)
+		}
+	}
+	if e = s.aplicaEvento(eventoUsuario{Tipo: "pulsar", Dato: "vista-codigo-0.2"}); e != nil {
+		t.Fatal(e)
+	}
+	s.actualizaRes()
+	back := visible(0)
+	for k, v := range before {
+		if back[k] != v {
+			t.Fatalf("identity not recovered %s", k)
+		}
+	}
+	// The original RecyclerView.onTouchEvent consumes a captured primary pointer.
+	if e = s.aplicaEvento(eventoUsuario{Tipo: "arrastrar", Dato: "vista-codigo-0.0:0:-128:0.5:0.8:3000"}); e != nil {
+		t.Fatal(e)
+	}
+	s.actualizaRes()
+	touch := visible(3)
+	for i := 3; i < 6; i++ {
+		k := fmt.Sprintf("Row %d", i)
+		if back[k] != touch[k] {
+			t.Fatalf("touch identity changed %s", k)
+		}
+	}
+	if e = s.aplicaEvento(eventoUsuario{Tipo: "arrastrar", Dato: "vista-codigo-0.0:0:128:0.5:0.2:3000"}); e != nil {
+		t.Fatal(e)
+	}
+	s.actualizaRes()
+	restored := visible(0)
+	for k, v := range before {
+		if restored[k] != v {
+			t.Fatalf("touch identity not recovered %s", k)
+		}
+	}
+	if e = s.aplicaEvento(eventoUsuario{Tipo: "pulsar", Dato: "vista-codigo-0.3"}); e != nil {
+		t.Fatal(e)
+	}
+	s.actualizaRes()
+	updated := visible(0)
+	if updated["Row 2 updated"] == nil {
+		t.Fatalf("adapter update missing: %v; warnings=%v", updated, s.res.Avisos)
+	}
+	for k, v := range before {
+		if k != "Row 2" && updated[k] != v {
+			t.Fatalf("unaffected identity changed %s", k)
+		}
+	}
+	t.Log("notifyItemChanged rebinds row 2; other visible row identities retained")
+	t.Log("original touch callbacks: six initial rows -> 3..8 -> six initial rows")
+
+	t.Log("six original rows -> 3..8 -> six original rows, all visible identities and viewport clipping verified")
 }

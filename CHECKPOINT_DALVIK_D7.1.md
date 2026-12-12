@@ -1,0 +1,9 @@
+# D7.1 — StatFs y cuota Dalvik
+
+Base D6.1 353b10ab1c0dce5967d3252048aeed64e3fead68; rama chatgpt/dalvik-development. No modificar JNI, ni ramas/pins ajenos.
+
+Cambios: volumen virtual único de 4096 bytes/bloque, capacidad por almacenamiento.bloques (por defecto 1048576 bloques), asignación derivada del árbol, StatFs snapshot + restat, escrituras FileOutputStream visibles antes de close y rechazo IOException si se supera la cuota; mkdir verifica espacio. No se ha certificado cuota en todas las demás rutas de escritura o JNI. No hay datos prefabricados de capacidad libre. Las cifras redondeadas por la APK pueden coincidir con capacidad.
+
+Pruebas: TestStatFsBloquesRomD7 y TestStatFsRestatYCuotaD7 PASS con Go 1.24; APK Little File Explorer real con WASM recompilado, menú unidades, orden alfabético ASC/DESC, creación/cancelación, ocultos, temas y vuelta PASS en worker real con raíz volátil. No equivale a prueba OPFS. Posición del indicador inferior sigue pendiente de contraste con Android. No se acredita Godot funcionando.
+
+Continuidad: biblioteca /APKC/Dependencias (Go 1.24, SDK34, build tools, JDK17, módulos offline); /APKC/Repositorios (snapshots); /APKC/Compilaciones (WASM); /APKC/Pruebas (logs, patch); /APKC/Evidencias (capturas); /APKC/Documentación (guía/prompt). Leer MANIFIESTO.md, CONTINUIDAD.md, PROMPT_DALVIK.md y checkpoint más reciente. Verificar HEAD antes de cambios; materializar con tools/materializar-emulador.sh desde Web; compilar con GOTOOLCHAIN=local GOPROXY=off; usar laboratorio/preparar.sh y fixtures/prueba-integrada.py. Ejecutar y corregir regresiones, no sustituir la APK ni la evidencia. Entregar al usuario capturas reales, guardar todos los artefactos en biblioteca y publicar commits sólo en rama propia, sin force-push. Si una prueba falla conservar log y distinguir dependencia, regresión y limitación de entorno. No terminar tras listar pendientes si se pueden corregir.

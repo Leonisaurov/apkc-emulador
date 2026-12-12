@@ -46,16 +46,24 @@ import (
 	"crypto/sha1"
 	"crypto/sha256"
 	"crypto/sha512"
+	"encoding/base64"
 	"fmt"
+	"image"
+	"image/color"
+	"image/draw"
+	"image/png"
 	"io"
 	"math"
+	"math/bits"
 	"os"
 	"path"
 	"reflect"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"unicode"
 	"unicode/utf16"
 
@@ -165,8 +173,9 @@ type tareaReloj struct {
 	// runnable es el objeto que el `post`/`postDelayed` encoló, para que `removeCallbacks` pueda
 	// retirar exactamente esa tarea; las tareas que no vienen de un Runnable (el AsyncTask) lo dejan
 	// nulo y no se cancelan con él.
-	runnable *objetoDalvik
-	ejecuta  func() error
+	runnable         *objetoDalvik
+	handler, message *objetoDalvik
+	ejecuta          func() error
 }
 
 // capturaTexto es una escritura que el intérprete pudo ver: qué stub la recibió, sobre qué view (si
@@ -220,10 +229,17 @@ type lineaConsola struct {
 // dialogoVista es la capa de un `AlertDialog` propio tal como se ve: título, mensaje y los botones
 // que se pueden pulsar. No modela el fondo ni la posición; eso lo pinta el consumidor encima de la
 // pantalla, que es lo único que hace falta para reconocer un diálogo.
+type campoDialogoVista struct {
+	ID    string `json:"id"`
+	Texto string `json:"texto"`
+	Pista string `json:"pista,omitempty"`
+}
+
 type dialogoVista struct {
-	Titulo  string         `json:"titulo,omitempty"`
-	Mensaje string         `json:"mensaje,omitempty"`
-	Botones []botonDialogo `json:"botones,omitempty"`
+	Campos  []campoDialogoVista `json:"campos,omitempty"`
+	Titulo  string              `json:"titulo,omitempty"`
+	Mensaje string              `json:"mensaje,omitempty"`
+	Botones []botonDialogo      `json:"botones,omitempty"`
 }
 
 // botonDialogo es un botón de un diálogo: su papel (`positivo`, `negativo` o `neutro`, que es el
@@ -382,6 +398,9 @@ type resultadoEjecucion struct {
 	// ejecutó la cola. Los dos son deterministas: salen del guion, no de un reloj de pared.
 	Reloj  int64 `json:"reloj,omitempty"`
 	Tareas int   `json:"tareas,omitempty"`
+	// Solo la sesión viva publica que su máquina delantera tiene trabajo encolado.
+	// El hospedador puede avanzar el reloj lógico sin inspeccionar textos de una app.
+	RelojPendiente bool `json:"relojPendiente,omitempty"`
 	// Intercambios es lo que los hot swaps del guion cambiaron en la tabla de despacho, en orden:
 	// qué método se sustituyó o se añadió, para que la pestaña pueda enseñarlo.
 	Intercambios []resultadoIntercambio `json:"intercambios,omitempty"`
@@ -479,28 +498,6 @@ func (r *resultadoEjecucion) falla(err error) {
 // marcaAncha ocupa el segundo registro de un valor de 64 bits, para que un `move-wide` copie los dos
 // y una lectura del registro alto no devuelva un valor que parece un entero normal.
 type marcaAncha struct{}
-
-// registraRetiradas guarda en la máquina los ids sintéticos de las vistas que la app acaba de
-// retirar. Son los que el dex asigna a las vistas creadas en código sin id de recurso; se mantienen
-// entre refreshes aunque el objeto se vuelva a crear, así que el modelo puede excluir las filas
-// retiradas sin mirar su texto.
-func (m *maquinaDalvik) registraRetiradas(v *objetoDalvik) {
-	if v == nil {
-		return
-	}
-	if v.id >= 0x7ffffffe {
-		if m.vistasRetiradas == nil {
-			m.vistasRetiradas = map[uint32]bool{}
-		}
-		m.vistasRetiradas[v.id] = true
-	}
-	for _, h := range v.hijosCodigo {
-		m.registraRetiradas(h)
-	}
-	for _, h := range v.vistas {
-		m.registraRetiradas(h)
-	}
-}
 
 // marcaRetiradas propaga la retirada de una vista a los hijos que el intérprete conserva como
 // objetos persistentes. Los TextViews transitorios del gestor («Loading...» y
@@ -904,12 +901,13 @@ func longitudArregloDalvik(arreglo *arregloDalvik) int {
 // donde salieron sus `insns`: un code_item no es autónomo, sus índices apuntan a los pools de SU dex,
 // así que tras un hot swap cada método se interpreta contra el suyo y no contra el de la sesión.
 type metodoDalvik struct {
-	nombre  string
-	proto   string
-	retorno string
-	acceso  uint32
-	item    *codeItem
-	dex     *dexFile
+	declarante string
+	nombre     string
+	proto      string
+	retorno    string
+	acceso     uint32
+	item       *codeItem
+	dex        *dexFile
 }
 
 type claseDalvik struct {
@@ -937,9 +935,15 @@ type claseDalvik struct {
 
 // programaDalvik es el dex cargado como programa: clases con sus métodos y sus estáticos.
 type programaDalvik struct {
-	dex    *dexFile
-	dexes  []*dexFile
-	clases map[string]*claseDalvik
+	booleanBoxesD217  [2]*objetoDalvik
+	inputDevices      map[int32]*objetoDalvik
+	inputManager      *objetoDalvik
+	configurarMaquina func(*maquinaDalvik)
+	apkRecursosVivos  *zip.Reader
+	tablaRecursosViva *tablaRecursos
+	dex               *dexFile
+	dexes             []*dexFile
+	clases            map[string]*claseDalvik
 	// androidSystemProfile is shared by activities and survives machine recreation for this app run.
 	androidSystemProfile *nativearm64.AndroidGuestSystemProfile
 	// serviciosDeclarados es la lista del manifiesto instalado. Context no puede crear servicios
@@ -1002,11 +1006,12 @@ func cargaPrograma(dxs ...*dexFile) (*programaDalvik, error) {
 				}
 				ref := d.methods[m.methodIdx]
 				met := &metodoDalvik{
-					nombre:  ref.name,
-					proto:   descDeProto(ref.proto),
-					retorno: ref.proto.returnType,
-					acceso:  m.accessFlags,
-					dex:     d,
+					declarante: ref.owner,
+					nombre:     ref.name,
+					proto:      descDeProto(ref.proto),
+					retorno:    ref.proto.returnType,
+					acceso:     m.accessFlags,
+					dex:        d,
 				}
 				if m.codeOff != 0 {
 					item, err := d.readCodeItem(m.codeOff)
@@ -1025,7 +1030,7 @@ func cargaPrograma(dxs ...*dexFile) (*programaDalvik, error) {
 				cl.camposDeclarados[declarado.name] = declarado
 				cl.camposEstaticos[declarado.name] = true
 				clave := claveCampo(declarado)
-				valor := valorCodificado(f.valueType, f.value, f.valueWidth)
+				valor := valorCodificadoDeDex(d, f.valueType, f.value, f.valueWidth)
 				cl.estaticos[clave] = valor
 				cl.estaticosIniciales[clave] = valor
 			}
@@ -1073,6 +1078,17 @@ func valorCodificado(vf byte, v uint64, ancho byte) any {
 		return v != 0
 	}
 	return nil
+}
+
+// Resuelve VALUE_STRING en el pool del DEX propietario, no en el principal de multidex.
+func valorCodificadoDeDex(d *dexFile, vf byte, v uint64, ancho byte) any {
+	if vf&0x1f == valueString {
+		if d != nil && v < uint64(len(d.strings)) {
+			return d.strings[v]
+		}
+		return nil
+	}
+	return valorCodificado(vf, v, ancho)
 }
 
 // encoded_value almacena enteros con el menor número de bytes posible. El tamaño forma parte
@@ -1244,14 +1260,172 @@ func (m *maquinaDalvik) composerSintetico() *objetoDalvik {
 }
 
 // maquinaDalvik es el estado de una ejecución.
+// marcoTrazaDalvik registra solo marcos realmente ejecutados por el intérprete.
+type marcoTrazaDalvik struct {
+	clase, metodo string
+	dex           *dexFile
+	item          *codeItem
+	pc            int
+}
+
+// archivoFuenteDex lee source_file_idx de la definición exacta del DEX, sin derivarlo del nombre.
+func archivoFuenteDex(d *dexFile, clase string) (string, bool) {
+	if d == nil {
+		return "", false
+	}
+	tabla := d.tableOff["class_defs"]
+	n, off := tabla[0], tabla[1]
+	if uint64(off)+uint64(n)*32 > uint64(len(d.raw)) {
+		return "", false
+	}
+	for i, c := range d.classes {
+		if c.name != clase {
+			continue
+		}
+		if uint32(i) >= n {
+			return "", false
+		}
+		base := uint64(off) + uint64(i)*32
+		idx := dexLittleEndian.Uint32(d.raw[base+16 : base+20])
+		if uint64(idx) >= uint64(len(d.strings)) {
+			return "", false
+		}
+		return d.strings[idx], true
+	}
+	return "", false
+}
+
+// posicionTrazaDalvik interpreta las posiciones y cambios de archivo del debug_info_item DEX.
+func posicionTrazaDalvik(d *dexFile, it *codeItem, pc int, archivo string, conArchivo bool) (int32, string, bool) {
+	if d == nil || it == nil || it.debugInfoOff == 0 || pc < 0 {
+		return -1, archivo, conArchivo
+	}
+	off := it.debugInfoOff
+	start, off, err := d.uleb(off)
+	if err != nil {
+		return -1, archivo, conArchivo
+	}
+	n, off, err := d.uleb(off)
+	if err != nil || uint64(n) > uint64(len(d.raw)) {
+		return -1, archivo, conArchivo
+	}
+	for i := uint32(0); i < n; i++ {
+		_, off, err = d.uleb(off)
+		if err != nil {
+			return -1, archivo, conArchivo
+		}
+	}
+	addr, line, found := uint64(0), int64(start), int32(-1)
+	fuente, hayFuente := archivo, conArchivo
+	for uint64(off) < uint64(len(d.raw)) {
+		op := d.raw[off]
+		off++
+		switch op {
+		case 0:
+			return found, fuente, hayFuente
+		case 1:
+			var delta uint32
+			delta, off, err = d.uleb(off)
+			addr += uint64(delta)
+		case 2:
+			var delta int32
+			delta, off, err = d.sleb(off)
+			line += int64(delta)
+		case 3, 4, 5, 6:
+			count := 1
+			if op == 3 {
+				count = 3
+			}
+			if op == 4 {
+				count = 4
+			}
+			for i := 0; i < count; i++ {
+				_, off, err = d.uleb(off)
+				if err != nil {
+					return -1, archivo, conArchivo
+				}
+			}
+		case 9:
+			var idx uint32
+			idx, off, err = d.uleb(off)
+			if idx == 0 {
+				archivo, conArchivo = "", false
+			} else if uint64(idx-1) < uint64(len(d.strings)) {
+				archivo, conArchivo = d.strings[idx-1], true
+			} else {
+				return -1, fuente, hayFuente
+			}
+		case 7, 8:
+		default:
+			addr += uint64((op - 10) / 15)
+			line += int64(int((op-10)%15) - 4)
+			if addr > uint64(pc) {
+				return found, fuente, hayFuente
+			}
+			if line >= 0 && line <= 2147483647 {
+				found = int32(line)
+				fuente, hayFuente = archivo, conArchivo
+			}
+		}
+		if err != nil {
+			return -1, fuente, hayFuente
+		}
+		if addr > uint64(pc) {
+			return found, fuente, hayFuente
+		}
+	}
+	return -1, fuente, hayFuente
+}
+func lineaTrazaDalvik(d *dexFile, it *codeItem, pc int) int32 {
+	n, _, _ := posicionTrazaDalvik(d, it, pc, "", false)
+	return n
+}
+func elementoTrazaDalvik(clase, metodo string, linea int32) *objetoDalvik {
+	return &objetoDalvik{clase: "Ljava/lang/StackTraceElement;", campos: map[string]any{"StackTraceElement.clase": claseCorta(clase), "StackTraceElement.metodo": metodo, "StackTraceElement.linea": linea}}
+}
+func (m *maquinaDalvik) capturaTrazaDalvik(hilo bool) *arregloDalvik {
+	datos := make([]any, 0, len(m.marcosTraza)+1)
+	if hilo {
+		datos = append(datos, elementoTrazaDalvik("Ljava/lang/Thread;", "getStackTrace", -1))
+	}
+	for i := len(m.marcosTraza) - 1; i >= 0; i-- {
+		f := m.marcosTraza[i]
+		if !hilo && f.metodo == "<init>" && m.esThrowableDe(f.clase) {
+			continue
+		}
+		archivo, ok := archivoFuenteDex(f.dex, f.clase)
+		linea, archivo, ok := posicionTrazaDalvik(f.dex, f.item, f.pc, archivo, ok)
+		elemento := elementoTrazaDalvik(f.clase, f.metodo, linea)
+		if ok {
+			elemento.campos["StackTraceElement.archivo"] = archivo
+		}
+		datos = append(datos, elemento)
+	}
+	return &arregloDalvik{tipo: "[Ljava/lang/StackTraceElement;", datos: datos}
+}
+func (m *maquinaDalvik) guardaTrazaDalvik(obj *objetoDalvik) {
+	if obj != nil && obj.campos["throwable.stackTrace"] == nil {
+		obj.campos["throwable.stackTrace"] = m.capturaTrazaDalvik(false)
+	}
+}
+
 type maquinaDalvik struct {
-	prog  *programaDalvik
-	tabla *tablaRecursos
+	marcosTraza      []marcoTrazaDalvik
+	charsetUTF8      *objetoDalvik
+	clasesPrimitivas map[string]*objetoDalvik
+	emptySetJava     *objetoDalvik
+	emptyListD217    *objetoDalvik
+
+	inputListeners   []*registroInputDalvik
+	recrearPendiente bool
+	prog             *programaDalvik
+	tabla            *tablaRecursos
 	// androidSystemProfile keeps platform ELFs separate from each app's private ROM.
 	androidSystemProfile *nativearm64.AndroidGuestSystemProfile
 	// apk y apkPackage permiten que Resources resuelva archivos del APK actual sin acceder al
 	// filesystem del host. La vista previa retiene el lector ZIP de la entrada que ya abrió.
 	apk                 *zip.Reader
+	tablaInflado        *tablaRecursos // tabla de recursos viva para inflados tras hot swap
 	zipReaders          map[*objetoDalvik]*zip.Reader
 	apkPackage          string
 	apkVersion          string
@@ -1374,7 +1548,11 @@ type maquinaDalvik struct {
 	intent *objetoDalvik
 	// el Intent que un `startActivity` acaba de entregar: el bucle de navegación lo pasa a la
 	// máquina de la actividad nueva
-	intentoSaliente *objetoDalvik
+	intentoSaliente    *objetoDalvik
+	requestSalienteD20 *int32
+	requestEntradaD20  *int32
+	resultCodeD20      int32
+	resultDataD20      *objetoDalvik
 	// almacen es el SharedPreferences de la ejecución: en memoria, sin ficheros, y compartido por
 	// todas las actividades y por la instancia recreada
 	almacen *almacenPreferencias
@@ -1388,11 +1566,6 @@ type maquinaDalvik struct {
 	// gestor es id/drive_list (0x7f030001), no id/list: el modelo publica sus filas en id/list, que
 	// es el nodo de lista que se enseña, sin confundirlas con los botones de los diálogos.
 	listaRefrescada uint32
-	// vistasRetiradas guarda los ids sintéticos que la app quitó con removeAllViews/removeView. Las
-	// vistas se crean de nuevo en cada refresh (el gestor reañade «Loading...»), pero el id sintético
-	// persiste, así que la máquina —que sí sobrevive a los Runnables— puede decir al modelo cuáles
-	// no están ya en pantalla. No es un filtro de cadenas: solo transporta lo que la app retiró.
-	vistasRetiradas map[uint32]bool
 	// bundleInicial es el `savedInstanceState` con el que arranca esta máquina: nil salvo que venga
 	// de una recreación, que es cuando el framework lo entrega no nulo
 	bundleInicial *objetoDalvik
@@ -1443,7 +1616,8 @@ type maquinaDalvik struct {
 	virtualProcessID int32
 	virtualProcesses []nativearm64.VirtualSubprocessExecution
 	// timeUnits conserva las instancias singleton de las constantes enum usadas por el JDK.
-	timeUnits map[string]*objetoDalvik
+	timeUnits        map[string]*objetoDalvik
+	graphicsEnumsD19 map[string]*objetoDalvik
 	// classLoader es el cargador sintético común a las clases DEX de esta APK.
 	classLoader *objetoDalvik
 	// cola son las tareas diferidas que esta pantalla posteó. Al cubrir una actividad sus tareas
@@ -1459,7 +1633,8 @@ type maquinaDalvik struct {
 	// órdenes del usuario. Solo durante el arranque se postea `runOnUiThread`: es el tramo en que
 	// el cuerpo que llamó puede seguir escribiendo campos después de la llamada. Tras el primer
 	// clic o tecleo se conserva la ejecución en el acto de las órdenes ya medidas.
-	enArranque bool
+	enArranque   bool
+	enWorkerJava bool
 	// composicion es el estado del Compose que arrancó de un setContent del dex. Nil mientras la
 	// actividad no haya pedido uno; en ese caso el modelo sigue saliendo por el camino del layout.
 	composicion *composicionActiva
@@ -1878,6 +2053,9 @@ func (m *maquinaDalvik) aseguraDirectoriosPadrePrivados(ruta string) bool {
 			}
 			continue
 		}
+		if !rom.cabeEnRom(directorio, 1) {
+			return false
+		}
 		rom.pone(directorio, true, "")
 	}
 	limite := path.Dir(path.Clean(ruta))
@@ -1899,6 +2077,9 @@ func (m *maquinaDalvik) aseguraDirectoriosPadrePrivados(ruta string) bool {
 				return false
 			}
 			continue
+		}
+		if !rom.cabeEnRom(actual, 1) {
+			return false
 		}
 		rom.pone(actual, true, "")
 	}
@@ -1963,9 +2144,76 @@ func (m *maquinaDalvik) nodoRom(ruta string, seguirEnlaces bool) (string, *romNo
 	return "", nil, nuevaExcepcion("Ljava/io/IOException;", "Too many symbolic links")
 }
 
+// normalizaRutaFile reproduce la normalización de separadores de java.io.File en Unix.
+// No resuelve puntos ni enlaces en getPath; esa resolución corresponde a la ROM.
+func normalizaRutaFile(ruta string) string {
+	if ruta == "" {
+		return ruta
+	}
+	partes := strings.FieldsFunc(ruta, func(r rune) bool { return r == '/' })
+	resultado := strings.Join(partes, "/")
+	if strings.HasPrefix(ruta, "/") {
+		return "/" + resultado
+	}
+	return resultado
+}
+
+// rutaAbsolutaFile usa el directorio de trabajo invitado de System.getProperty.
+func rutaAbsolutaFile(ruta string) string {
+	if strings.HasPrefix(ruta, "/") {
+		return ruta
+	}
+	return "/" + ruta
+}
+
+// rutaCanonicaFile resuelve alias y enlaces intermedios del guest, nunca del host.
+// Obtener una ruta no concede permisos ni crea archivos.
+func (m *maquinaDalvik) rutaCanonicaFile(ruta string) (string, error) {
+	rom := m.romActiva()
+	if rom == nil || strings.IndexByte(ruta, 0) >= 0 || len(ruta) > maxVirtualGuestPathBytes {
+		return "", nuevaExcepcion("Ljava/io/IOException;", "Invalid guest path")
+	}
+	pendientes := strings.Split(rutaAbsolutaFile(ruta), "/")
+	actual := "/"
+	enlaces := 0
+	for len(pendientes) > 0 {
+		parte := pendientes[0]
+		pendientes = pendientes[1:]
+		switch parte {
+		case "", ".":
+			continue
+		case "..":
+			actual = path.Dir(actual)
+			continue
+		}
+		actual = rom.canonica(path.Join(actual, parte))
+		if len(actual) > maxVirtualGuestPathBytes {
+			return "", nuevaExcepcion("Ljava/io/IOException;", "Guest path too long")
+		}
+		if !m.esRutaPrivadaPropia(actual) && !rom.accesoPermitido(actual, "android.permission.READ_EXTERNAL_STORAGE", "android.permission.WRITE_EXTERNAL_STORAGE") {
+			continue
+		}
+		n := rom.arbol[actual]
+		if n == nil || n.enlace == "" {
+			continue
+		}
+		enlaces++
+		if enlaces > 40 || len(n.enlace) > maxVirtualSymlinkTargetBytes || strings.IndexByte(n.enlace, 0) >= 0 {
+			return "", nuevaExcepcion("Ljava/io/IOException;", "Invalid or cyclic symbolic link")
+		}
+		destino := n.enlace
+		actual = path.Dir(actual)
+		if path.IsAbs(destino) {
+			actual = "/"
+		}
+		pendientes = append(strings.Split(destino, "/"), pendientes...)
+	}
+	return actual, nil
+}
+
 // objetoDeRuta construye un File del framework con la ruta ya sembrada.
 func objetoDeRuta(ruta string) *objetoDalvik {
-	return &objetoDalvik{clase: "Ljava/io/File;", campos: map[string]any{"file.ruta": ruta}}
+	return &objetoDalvik{clase: "Ljava/io/File;", campos: map[string]any{"file.ruta": normalizaRutaFile(ruta)}}
 }
 
 // aceptaHijoFiltro invoca `accept` sobre el filtro que la app entregó a File.listFiles. Los filtros
@@ -2069,6 +2317,9 @@ func elementosDeColeccionFramework(v any) ([]any, bool) {
 		return append([]any(nil), arr.datos...), true
 	}
 	if obj, ok := v.(*objetoDalvik); ok && obj != nil {
+		if view, ok := obj.campos["identityView.D217"].(*identityViewD217); ok {
+			return view.data.keys(), true
+		}
 		if obj.conjunto != nil {
 			return append([]any(nil), obj.conjunto...), true
 		}
@@ -2478,7 +2729,7 @@ func nuevaMaquina(p *programaDalvik, tabla *tablaRecursos) *maquinaDalvik {
 	if p != nil {
 		perfilSistema = p.androidSystemProfile
 	}
-	return &maquinaDalvik{prog: p, tabla: tabla, androidSystemProfile: perfilSistema, vistos: map[string]bool{},
+	m := &maquinaDalvik{prog: p, tabla: tabla, androidSystemProfile: perfilSistema, vistos: map[string]bool{},
 		avisosClave:           map[claveAviso]bool{},
 		diagnosticosClave:     map[claveDiagnosticoEjecucion]bool{},
 		intentosNativosVistos: map[intentoCargaNativa]bool{},
@@ -2491,6 +2742,14 @@ func nuevaMaquina(p *programaDalvik, tabla *tablaRecursos) *maquinaDalvik {
 		marcasConocidas:   map[uint32]bool{}, gruposRadio: map[uint32][]uint32{},
 		grupoDe: map[uint32]uint32{}, reloj: &reloj, enArranque: true,
 		memoriaTotalBytes: 512 << 20, memoriaDisponibleBytes: 256 << 20, memoriaUmbralBytes: 64 << 20}
+	if p != nil && p.configurarMaquina != nil {
+		p.configurarMaquina(m)
+	}
+	if p != nil && p.apkRecursosVivos != nil {
+		m.apk = p.apkRecursosVivos
+		m.tablaInflado = p.tablaRecursosViva
+	}
+	return m
 }
 
 func (m *maquinaDalvik) nivelAPIDelSistema() int {
@@ -2642,7 +2901,10 @@ func (m *maquinaDalvik) vence(limite int64) bool {
 		m.presupuestoPasos = pasosMaximosWorker
 	}
 	if t.ejecuta != nil {
+		anteriorWorker := m.enWorkerJava
+		m.enWorkerJava = t.origen == "ExecutorService.execute" || t.origen == "Thread.start"
 		errTarea := t.ejecuta()
+		m.enWorkerJava = anteriorWorker
 		if errTarea != nil {
 			m.avisa("la tarea de %s falló: %v", t.origen, errTarea)
 		}
@@ -3062,7 +3324,7 @@ func (m *maquinaDalvik) recursosDeVista() []recursoVista {
 	}
 	pares := make([]par, 0, len(m.recursos)+len(m.bitmaps))
 	for v, d := range m.recursos {
-		pares = append(pares, par{vista: v, drawable: d,
+		pares = append(pares, par{vista: v, drawable: d, imagen: m.vectorImageForStatesD217(d, drawableStateD17(v)),
 			clave: fmt.Sprintf("recurso/%08x", d)})
 	}
 	for v, bitmap := range m.bitmaps {
@@ -3075,6 +3337,10 @@ func (m *maquinaDalvik) recursosDeVista() []recursoVista {
 		pares = append(pares, par{vista: v, imagen: imagen, clave: clave})
 	}
 	for v := range m.imagenActualizada {
+		if bmp := bitmapRasterD18(v.campos["vista.bitmapD18"]); bmp != nil {
+			pares = append(pares, par{vista: v, imagen: imageRasterD18(bmp), clave: "bitmap/managed"})
+			continue
+		}
 		if _, ok := m.recursos[v]; ok {
 			continue
 		}
@@ -3132,6 +3398,10 @@ func imagenDesdeBitmapNativo(bitmap *nativearm64.GuestBitmap) *imagenVista {
 	ancho, alto := int(bitmap.Width), int(bitmap.Height)
 	anchoSalida, altoSalida := dimensionesMuestreoImagen(ancho, alto)
 	imagen := &imagenVista{Ancho: ancho, Alto: alto}
+	if anchoSalida != ancho || altoSalida != alto {
+		imagen.MuestraAncho = anchoSalida
+		imagen.MuestraAlto = altoSalida
+	}
 	imagen.Pixeles = make([]string, 0, anchoSalida*altoSalida)
 	for y := 0; y < altoSalida; y++ {
 		py := int(math.Round((float64(y)+0.5)*float64(alto)/float64(altoSalida) - 0.5))
@@ -3181,6 +3451,16 @@ func (m *maquinaDalvik) vista(id uint32) *objetoDalvik {
 		pista: m.pistas[id]}
 	if attrs := m.attributeSetsDeLayout[id]; attrs != nil {
 		v.campos["vista.attributeSet"] = attrs
+		if a, ok := attrs.campos["attributeSet.valores"].(map[uint32]valor); ok {
+			if c, ok := a[idVistaTextColor]; ok {
+				if list, e := m.colorListD16(m.tabla, m.temaSintetico(m.actividad), c, 0); e == nil {
+					v.campos["vista.textColorsD17"] = colorObjectD16(list)
+				}
+			}
+			if e, ok := a[0x0101000e]; ok {
+				v.campos["vista.enabledD17"] = e.datos != 0
+			}
+		}
 	}
 	m.siembraVisibilidad(v)
 	if m.vistas == nil {
@@ -3238,7 +3518,192 @@ func buscaVistaPorId(v *objetoDalvik, id uint32, vistos map[*objetoDalvik]bool) 
 // las comparte con las demás ni con la pantalla. La búsqueda baja por los hijos antes de inventar
 // una vista: los ids sintéticos que la app pone con `setId` a un TextView creado en código viven en
 // el LinearLayout al que se añadió, no en el mapa de la actividad.
+func (m *maquinaDalvik) contenidoProgramatico() *objetoDalvik {
+	if m == nil || m.actividad == nil {
+		return nil
+	}
+	v, _ := m.actividad.campos["actividad.contenido"].(*objetoDalvik)
+	return v
+}
+
+// El identificador del modelo es una ruta de interfaz, nunca un id Android inventado.
+func (m *maquinaDalvik) vistaCodigoPorRuta(ruta string) *objetoDalvik {
+	partes := strings.Split(strings.TrimPrefix(ruta, "vista-codigo-"), ".")
+	if len(partes) == 0 || partes[0] != "0" {
+		return nil
+	}
+	v := m.contenidoProgramatico()
+	for _, parte := range partes[1:] {
+		i, err := strconv.Atoi(parte)
+		if err != nil || v == nil || i < 0 || i >= len(v.hijosCodigo) {
+			return nil
+		}
+		v = v.hijosCodigo[i]
+	}
+	return v
+}
+
+// construyeVistaDeclarada materializa una vista DEX declarada en el XML real del layout.
+// Construcción diferida hasta findViewById: no implementa el orden completo de inflación ni factories.
+// No deduce la clase de un check-cast ni inventa campos de instancia.
+func (m *maquinaDalvik) construyeVistaDeclarada(layout, id uint32, contexto any) (*objetoDalvik, error) {
+	if m.apk == nil || m.prog == nil || id == 0 {
+		return nil, nil
+	}
+	tabla := m.tabla
+	if m.tablaInflado != nil {
+		tabla = m.tablaInflado
+	}
+	if tabla == nil {
+		return nil, nil
+	}
+	// Los include conservan el pool de cadenas de su propio documento AXML.
+	// Se acotan ciclos y expansión de recursos anidados.
+	activos := map[uint32]bool{}
+	presupuesto := 4096
+	var abre func(uint32) (*elementoLeido, *contextoVista, error)
+	abre = func(layout uint32) (*elementoLeido, *contextoVista, error) {
+		if activos[layout] || len(activos) >= 32 {
+			return nil, nil, fmt.Errorf("include XML circular o demasiado profundo: %#x", layout)
+		}
+		activos[layout] = true
+		defer delete(activos, layout)
+		ruta, err := rutaDeLayoutPorId(tabla, layout)
+		if err != nil {
+			return nil, nil, nil
+		}
+		datos, err := entradaDeZip(m.apk, ruta)
+		if err != nil {
+			return nil, nil, err
+		}
+		axml, err := leeAXML(datos)
+		if err != nil {
+			return nil, nil, err
+		}
+		ctx := &contextoVista{axml: axml, tabla: tabla}
+		raiz, err := ctx.arbol()
+		if err != nil {
+			return nil, nil, err
+		}
+		var busca func(*elementoLeido) (*elementoLeido, *contextoVista, error)
+		busca = func(e *elementoLeido) (*elementoLeido, *contextoVista, error) {
+			presupuesto--
+			if presupuesto < 0 {
+				return nil, nil, fmt.Errorf("búsqueda XML excede presupuesto")
+			}
+			if e.nombre == "include" {
+				if v, ok := e.atributo("", "layout"); ok && v.tipo == tipoReferencia {
+					return abre(v.datos)
+				}
+			}
+			if v, ok := e.atributo(uriDeRecursos, "id"); ok && v.datos == id {
+				return e, ctx, nil
+			}
+			for _, h := range e.hijos {
+				if r, c, err := busca(h); r != nil || err != nil {
+					return r, c, err
+				}
+			}
+			return nil, nil, nil
+		}
+		return busca(raiz)
+	}
+	e, ctx, err := abre(layout)
+	if err != nil || e == nil {
+		return nil, err
+	}
+	nombre := e.nombre
+	if nombre == "view" {
+		if v, ok := e.atributo("", "class"); ok {
+			nombre = ctx.texto(v)
+		}
+	}
+	if !strings.Contains(nombre, ".") {
+		return nil, nil
+	}
+	clase := descriptorClaseManifest(nombre)
+	cl := m.prog.clases[clase]
+	if cl == nil || !m.esVistaDelProyecto(clase) {
+		return nil, nil
+	}
+	const firma = "(Landroid/content/Context;Landroid/util/AttributeSet;)V"
+	met := cl.metodos["<init>"+firma]
+	if met == nil || met.item == nil {
+		return nil, nil
+	}
+	if err := m.inicializaClaseConError(cl); err != nil {
+		return nil, err
+	}
+	valores := map[uint32]valor{}
+	for _, a := range e.attrs {
+		if a.id != 0 {
+			valores[a.id] = a.valor
+		}
+	}
+	attrs := &objetoDalvik{clase: "Landroid/util/AttributeSet;", id: id, campos: map[string]any{"attributeSet.valores": valores, "attributeSet.atributos": append([]atributoLeido(nil), e.attrs...)}}
+	if estilo, ok := e.atributo("", "style"); ok && estilo.tipo == tipoReferencia {
+		attrs.campos["attributeSet.style"] = int32(estilo.datos)
+	}
+	if esNuloDalvikRef(contexto) {
+		contexto = m.actividad
+	}
+	v := &objetoDalvik{clase: clase, id: id, campos: map[string]any{"vista.attributeSet": attrs}}
+	if _, err := m.ejecutaCuerpo(clase, met, []any{v, contexto, attrs}, []string{clase, "Landroid/content/Context;", "Landroid/util/AttributeSet;"}); err != nil {
+		return nil, err
+	}
+	return v, nil
+}
+
+// buscaVistaInflada preserves attached view identity and resolves declarations in the
+// actual XML of each attached layout. Framework widgets not yet modeled retain legacy lookup.
+func (m *maquinaDalvik) buscaVistaInflada(raiz *objetoDalvik, id uint32, vistos map[*objetoDalvik]bool) (*objetoDalvik, error) {
+	if raiz == nil || vistos[raiz] || id == 0 || id == 0xffffffff {
+		return nil, nil
+	}
+	vistos[raiz] = true
+	if raiz.id == id {
+		return raiz, nil
+	}
+	for _, h := range raiz.hijosCodigo {
+		if v, err := m.buscaVistaInflada(h, id, vistos); v != nil || err != nil {
+			return v, err
+		}
+	}
+	if v := raiz.vistas[id]; v != nil {
+		return v, nil
+	}
+	for _, h := range raiz.vistas {
+		if v, err := m.buscaVistaInflada(h, id, vistos); v != nil || err != nil {
+			return v, err
+		}
+	}
+	if raiz.layoutID != 0 && raiz.campos["vista.infladaD17"] != true {
+		v, err := m.construyeVistaDeclarada(raiz.layoutID, id, raiz.campos["layoutInflater.context"])
+		if err != nil {
+			return nil, err
+		}
+		if v != nil {
+			if raiz.vistas == nil {
+				raiz.vistas = map[uint32]*objetoDalvik{}
+			}
+			raiz.vistas[id] = v
+			return v, nil
+		}
+	}
+	return nil, nil
+}
+
 func (m *maquinaDalvik) vistaDeInstancia(padre *objetoDalvik, id uint32) *objetoDalvik {
+	if padre != nil && padre == m.actividad && m.contenidoProgramatico() != nil {
+		if id == 0 || id == 0xffffffff {
+			return nil
+		}
+		v := buscaVistaPorId(m.contenidoProgramatico(), id, map[*objetoDalvik]bool{})
+		if v != nil {
+			return v
+		}
+		return nil
+	}
 	if id == 0 {
 		return &objetoDalvik{clase: "Landroid/view/View;", campos: map[string]any{}}
 	}
@@ -4796,8 +5261,10 @@ func claveDeMapaConProfundidad(v any, profundidad int, vistos map[*objetoDalvik]
 		return textoDe(v)
 	}
 	// El `KClass` de Kotlin envuelve el `java.lang.Class` en su campo `jClass`.
-	if jc, hay := o.campos["Lkotlin/jvm/internal/ClassReference;.jClass"].(*objetoDalvik); hay && jc != nil {
-		if t, _ := jc.campos["Ljava/lang/Class;.$tipo"].(string); t != "" {
+	// Both Kotlin reflection implementations wrap a Java Class. KClass equality is
+	// class identity, not identity of the wrapper allocated by getOrCreateKotlinClass.
+	for _, owner := range []string{"Lkotlin/jvm/internal/ClassReference;", "Lkotlin/reflect/jvm/internal/KClassImpl;"} {
+		if t := claseDeLiteral(o.campos[owner+".jClass"]); t != "" {
 			return t
 		}
 	}
@@ -4967,11 +5434,177 @@ func subcadenaDe(v, inicio, fin any) string {
 // necesita para saber a qué actividad apunta.
 func claseDeLiteral(v any) string {
 	o, ok := v.(*objetoDalvik)
-	if !ok || o.clase != "Ljava/lang/Class;" {
+	if !ok || o == nil || (o.clase != "Ljava/lang/Class;" && o.claseConcreta != "Ljava/lang/Class;") {
 		return ""
 	}
 	tipo, _ := o.campos["Ljava/lang/Class;.$tipo"].(string)
 	return tipo
+}
+
+// mascaraModifierJava uses the Java reflection flags (including shared method/field bits).
+func mascaraModifierJava(nombre string) (int32, bool) {
+	switch nombre {
+	case "isPublic":
+		return 0x0001, true
+	case "isPrivate":
+		return 0x0002, true
+	case "isProtected":
+		return 0x0004, true
+	case "isStatic":
+		return 0x0008, true
+	case "isFinal":
+		return 0x0010, true
+	case "isSynchronized":
+		return 0x0020, true
+	case "isVolatile":
+		return 0x0040, true
+	case "isTransient":
+		return 0x0080, true
+	case "isNative":
+		return 0x0100, true
+	case "isInterface":
+		return 0x0200, true
+	case "isAbstract":
+		return 0x0400, true
+	case "isStrict":
+		return 0x0800, true
+	}
+	return 0, false
+}
+
+func dexPropietarioDeClase(p *programaDalvik, desc string) *dexFile {
+	// Include methodless classes in secondary DEX files.
+	dexes := p.dexes
+	if len(dexes) == 0 {
+		dexes = dexesDelPrograma(p)
+	}
+	for _, candidate := range dexes {
+		if candidate == nil {
+			continue
+		}
+		for _, c := range candidate.classes {
+			if c.name == desc {
+				return candidate
+			}
+		}
+	}
+	return nil
+}
+
+// reflexionClaseDEX uses system annotations, not '$' naming conventions. A class without
+// class_def remains unknown, rather than being described as a public static member.
+func (m *maquinaDalvik) reflexionClaseDEX(desc, nombre, proto string) (any, bool, error) {
+	want := "()Z"
+	switch nombre {
+	case "getModifiers":
+		want = "()I"
+	case "getDeclaringClass", "getEnclosingClass":
+		want = "()Ljava/lang/Class;"
+	}
+	if proto != want || m.prog == nil {
+		return nil, false, nil
+	}
+	cl := m.prog.clases[desc]
+	if cl == nil {
+		if (strings.HasPrefix(desc, "[") || esTipoPrimitivoClass(desc)) && nombre != "getModifiers" {
+			if want == "()Z" {
+				return int32(0), true, nil
+			}
+			return nil, true, nil
+		}
+		return nil, false, nil
+	}
+	d := dexPropietarioDeClase(m.prog, desc)
+	flags := cl.acceso
+	inner, anonymous := false, false
+	if d != nil {
+		a, found, err := d.classAnnotationWithVisibility(desc, anotacionInnerClass, visibilidadSistema)
+		if err != nil {
+			return nil, true, err
+		}
+		if found {
+			f, fok := a.elements["accessFlags"]
+			n, nok := a.elements["name"]
+			if !fok || f.kind != valueInt || f.width > 4 || !nok || (n.kind != valueNull && n.kind != valueString) {
+				return nil, true, fmt.Errorf("InnerClass inválida en %s", desc)
+			}
+			flags, inner, anonymous = uint32(f.raw), true, n.kind == valueNull
+		}
+	}
+	if nombre == "getModifiers" {
+		return int32(flags & 0x761f), true, nil
+	}
+	var enclosing string
+	member, local := false, false
+	if d != nil && inner {
+		for _, anno := range []string{anotacionEnclosingClass, anotacionEnclosingMethod} {
+			a, found, err := d.classAnnotationWithVisibility(desc, anno, visibilidadSistema)
+			if err != nil {
+				return nil, true, err
+			}
+			if !found {
+				continue
+			}
+			v, ok := a.elements[elementoValue]
+			kind := byte(valueType)
+			if anno == anotacionEnclosingMethod {
+				kind = valueMethod
+			}
+			if !ok || v.kind != kind || v.text == "" || enclosing != "" {
+				return nil, true, fmt.Errorf("%s inválida en %s", anno, desc)
+			}
+			enclosing = v.text
+			if !anonymous {
+				if anno == anotacionEnclosingMethod {
+					local = true
+				} else {
+					// D8 uses EnclosingClass for both members and classes in an initializer.
+					// Only the outer class's MemberClasses list distinguishes them.
+					if ownerDex := dexPropietarioDeClase(m.prog, enclosing); ownerDex != nil {
+						members, found, err := ownerDex.classAnnotationWithVisibility(enclosing, anotacionMemberClasses, visibilidadSistema)
+						if err != nil {
+							return nil, true, err
+						}
+						if found {
+							v, ok := members.elements[elementoValue]
+							if !ok || v.kind != valueArray {
+								return nil, true, fmt.Errorf("MemberClasses inválida en %s", enclosing)
+							}
+							for _, item := range v.items {
+								if item.kind != valueType {
+									return nil, true, fmt.Errorf("MemberClasses inválida en %s", enclosing)
+								}
+								if item.text == desc {
+									member = true
+								}
+							}
+						}
+						local = !member
+					} else if nombre != "isAnonymousClass" && nombre != "getEnclosingClass" {
+						// An outer class outside the loaded DEX cannot establish membership.
+						return nil, false, nil
+					}
+				}
+			}
+		}
+	}
+	switch nombre {
+	case "isAnonymousClass":
+		return boolAInt(anonymous), true, nil
+	case "isMemberClass":
+		return boolAInt(member), true, nil
+	case "isLocalClass":
+		return boolAInt(local), true, nil
+	case "getDeclaringClass":
+		if !member {
+			return nil, true, nil
+		}
+	case "getEnclosingClass":
+	}
+	if enclosing == "" {
+		return nil, true, nil
+	}
+	return &objetoDalvik{clase: "Ljava/lang/Class;", campos: map[string]any{"Ljava/lang/Class;.$tipo": enclosing}}, true, nil
 }
 
 type campoReflexivoDalvik struct {
@@ -5105,6 +5738,19 @@ func desempaquetaValorReflexivo(tipo string, valor any) (any, error) {
 		}
 	}
 	return nil, nuevaExcepcion("Ljava/lang/IllegalArgumentException;", "cannot unbox %s as %s", obj.clase, tipo)
+}
+
+// One primitive Class per VM, shared by wrapper.TYPE and reflection.
+func (m *maquinaDalvik) clasePrimitiva(desc string) *objetoDalvik {
+	if m.clasesPrimitivas == nil {
+		m.clasesPrimitivas = map[string]*objetoDalvik{}
+	}
+	if v := m.clasesPrimitivas[desc]; v != nil {
+		return v
+	}
+	v := &objetoDalvik{clase: "Ljava/lang/Class;", campos: map[string]any{"Ljava/lang/Class;.$tipo": desc}}
+	m.clasesPrimitivas[desc] = v
+	return v
 }
 
 func esTipoPrimitivoClass(descriptor string) bool {
@@ -5436,6 +6082,8 @@ func ejecutaOnCreateConEventosConRom(dxs []*dexFile, tabla *tablaRecursos, activ
 				nueva.reloj = m.reloj
 				nueva.rom = m.rom
 				nueva.intent = m.intentoSaliente
+				nueva.requestEntradaD20 = m.requestSalienteD20
+				m.requestSalienteD20 = nil
 				if err := nueva.abreActividad(destino, preparar, true); err != nil {
 					m.avisa("la actividad %s no arrancó: %v", claseCorta(destino), err)
 					m.reanuda()
@@ -5449,10 +6097,12 @@ func ejecutaOnCreateConEventosConRom(dxs []*dexFile, tabla *tablaRecursos, activ
 			}
 			if m.terminada {
 				m.terminada = false
+				hija := m
 				m.cierra()
 				if len(pila) > 1 {
 					pila = pila[:len(pila)-1]
 					m = pila[len(pila)-1]
+					m.resultadoActividadD20(hija)
 					m.reanuda()
 					res.Pantallas = append(res.Pantallas, claseCorta(m.claseActividad()))
 					continue
@@ -5625,6 +6275,13 @@ func ejecutaOnCreateConEventosConRom(dxs []*dexFile, tabla *tablaRecursos, activ
 				errEventos = err
 				break
 			}
+			if m.recrearPendiente {
+				m.recrearPendiente = false
+				if err := recreaActual(); err != nil {
+					errEventos = err
+					break
+				}
+			}
 			estabiliza()
 			drena(m.ahora())
 		}
@@ -5701,13 +6358,369 @@ func ejecutaOnCreateConEventosConRom(dxs []*dexFile, tabla *tablaRecursos, activ
 	return res, m.layoutID, errEventos
 }
 
+// Las fuentes son virtuales y solo existen si el host las anuncia explícitamente.
+const inputManagerDalvik = "Landroid/hardware/input/InputManager;"
+const inputDeviceDalvik = "Landroid/view/InputDevice;"
+
+type registroInputDalvik struct {
+	listener *objetoDalvik
+	handler  *objetoDalvik
+	activo   bool
+}
+
+func fuenteInputDalvik(kind string) (int32, int32, bool) {
+	switch kind {
+	case "keyboard":
+		return 0x101, 2, true
+	case "mouse":
+		return 0x2002, 0, true
+	case "touch":
+		return 0x1002, 0, true
+	case "pen":
+		return 0x4002, 0, true
+	}
+	return 0, 0, false
+}
+func parseInputDalvik(dato string) (int32, string, error) {
+	p := strings.Split(dato, ":")
+	if len(p) < 2 {
+		return 0, "", fmt.Errorf("input-device: set:id:keyboard|mouse|touch|pen o remove:id")
+	}
+	id, err := strconv.ParseInt(p[1], 10, 32)
+	if err != nil || id <= 0 {
+		return 0, "", fmt.Errorf("input-device: id positivo requerido")
+	}
+	if p[0] == "remove" && len(p) == 2 {
+		return int32(id), "", nil
+	}
+	if p[0] == "set" && len(p) == 3 {
+		if _, _, ok := fuenteInputDalvik(p[2]); ok {
+			return int32(id), p[2], nil
+		}
+	}
+	return 0, "", fmt.Errorf("input-device: operación o fuente no soportada: %q", dato)
+}
+func (m *maquinaDalvik) gestorInputDalvik() *objetoDalvik {
+	if m.prog.inputManager == nil {
+		m.prog.inputManager = &objetoDalvik{clase: inputManagerDalvik, campos: map[string]any{}}
+	}
+	return m.prog.inputManager
+}
+func (m *maquinaDalvik) cambiaInputDalvik(dato string) error {
+	id, kind, err := parseInputDalvik(dato)
+	if err != nil {
+		return err
+	}
+	if m.prog == nil {
+		return fmt.Errorf("input-device: sin programa")
+	}
+	if m.prog.inputDevices == nil {
+		m.prog.inputDevices = map[int32]*objetoDalvik{}
+	}
+	previo := m.prog.inputDevices[id]
+	callback := "onInputDeviceRemoved"
+	if kind == "" {
+		if previo == nil {
+			return nil
+		}
+		delete(m.prog.inputDevices, id)
+	} else {
+		if previo != nil && previo.campos["input.kind"] == kind {
+			return nil
+		}
+		if previo == nil && len(m.prog.inputDevices) >= 32 {
+			return fmt.Errorf("input-device: límite de 32 fuentes virtuales")
+		}
+		gen := int32(1)
+		callback = "onInputDeviceAdded"
+		if previo != nil {
+			gen = previo.campos["input.generation"].(int32) + 1
+			callback = "onInputDeviceChanged"
+		}
+		sources, keyboard, _ := fuenteInputDalvik(kind)
+		m.prog.inputDevices[id] = &objetoDalvik{clase: inputDeviceDalvik, campos: map[string]any{"input.id": id, "input.kind": kind, "input.sources": sources, "input.keyboard": keyboard, "input.generation": gen, "input.descriptor": fmt.Sprintf("apkc:virtual:%d", id)}}
+	}
+	for _, reg := range m.inputListeners {
+		r := reg
+		if !r.activo {
+			continue
+		}
+		m.programa(m.ahora(), "InputManager."+callback, nil, func() error {
+			if !r.activo {
+				return nil
+			}
+			clase := r.listener.clase
+			if r.listener.claseConcreta != "" {
+				clase = r.listener.claseConcreta
+			}
+			met := m.buscaMetodo(clase, callback, "(I)V")
+			if met == nil {
+				return fmt.Errorf("listener %s no declara %s(I)V", clase, callback)
+			}
+			_, err := m.ejecutaCuerpo(clase, met, []any{r.listener, id}, []string{clase, "I"})
+			return err
+		})
+	}
+	return nil
+}
+func (m *maquinaDalvik) intentaInputDalvik(manager, device bool, nombre, proto string, vals []any, obj *objetoDalvik) (any, bool, error) {
+	if m.prog == nil || !stubsFrameworkActivos {
+		return nil, false, nil
+	}
+	if (manager && obj == m.gestorInputDalvik()) || (device && obj == nil) {
+		switch {
+		case (manager && nombre == "getInputDeviceIds" || device && nombre == "getDeviceIds") && proto == "()[I" && len(vals) == 0:
+			ids := make([]int, 0, len(m.prog.inputDevices))
+			for id := range m.prog.inputDevices {
+				ids = append(ids, int(id))
+			}
+			sort.Ints(ids)
+			a := &arregloDalvik{tipo: "[I", datos: make([]any, 0, len(ids))}
+			for _, id := range ids {
+				a.datos = append(a.datos, int32(id))
+			}
+			return a, true, nil
+		case (manager && nombre == "getInputDevice" || device && nombre == "getDevice") && proto == "(I)Landroid/view/InputDevice;" && len(vals) == 1:
+			id, err := aInt32(vals[0])
+			if err != nil {
+				return nil, true, err
+			}
+			if d := m.prog.inputDevices[id]; d != nil {
+				return d, true, nil
+			}
+			return nil, true, nil
+		case manager && nombre == "registerInputDeviceListener" && proto == "(Landroid/hardware/input/InputManager$InputDeviceListener;Landroid/os/Handler;)V" && len(vals) == 2:
+			l, _ := vals[0].(*objetoDalvik)
+			if l == nil {
+				return nil, true, nuevaExcepcion("Ljava/lang/IllegalArgumentException;", "listener nulo")
+			}
+			h, _ := vals[1].(*objetoDalvik)
+			for _, r := range m.inputListeners {
+				if r.listener == l && r.activo {
+					return nil, true, nil
+				}
+			}
+			if len(m.inputListeners) >= 128 {
+				return nil, true, fmt.Errorf("InputManager: límite de listeners")
+			}
+			m.inputListeners = append(m.inputListeners, &registroInputDalvik{l, h, true})
+			return nil, true, nil
+		case manager && nombre == "unregisterInputDeviceListener" && proto == "(Landroid/hardware/input/InputManager$InputDeviceListener;)V" && len(vals) == 1:
+			l, _ := vals[0].(*objetoDalvik)
+			if l == nil {
+				return nil, true, nuevaExcepcion("Ljava/lang/IllegalArgumentException;", "listener nulo")
+			}
+			quedan := m.inputListeners[:0]
+			for _, r := range m.inputListeners {
+				if r.listener == l {
+					r.activo = false
+				} else {
+					quedan = append(quedan, r)
+				}
+			}
+			m.inputListeners = quedan
+			return nil, true, nil
+		}
+	}
+	if device && obj != nil && obj.campos["input.id"] != nil {
+		if len(vals) == 0 {
+			switch nombre + proto {
+			case "getId()I":
+				return obj.campos["input.id"], true, nil
+			case "getGeneration()I":
+				return obj.campos["input.generation"], true, nil
+			case "getSources()I":
+				return obj.campos["input.sources"], true, nil
+			case "getKeyboardType()I":
+				return obj.campos["input.keyboard"], true, nil
+			case "getName()Ljava/lang/String;":
+				return cadenaObjeto("APKC virtual " + obj.campos["input.kind"].(string)), true, nil
+			case "getDescriptor()Ljava/lang/String;":
+				return cadenaObjeto(obj.campos["input.descriptor"].(string)), true, nil
+			case "isVirtual()Z":
+				return int32(1), true, nil
+			case "isExternal()Z", "getVendorId()I", "getProductId()I":
+				return int32(0), true, nil
+			case "getMotionRanges()Ljava/util/List;":
+				return &objetoDalvik{clase: "Ljava/util/ArrayList;", campos: map[string]any{}, lista: []any{}}, true, nil
+			}
+		}
+		if nombre == "supportsSource" && proto == "(I)Z" && len(vals) == 1 {
+			src, err := aInt32(vals[0])
+			if err != nil {
+				return nil, true, err
+			}
+			return boolAInt(obj.campos["input.sources"].(int32)&src == src), true, nil
+		}
+	}
+	return nil, false, nil
+}
+
 // entregaEvento ejecuta una orden de entrada sobre la pantalla que está delante. Cada tipo comprueba
 // que la vista exista y que la orden le corresponda: un id que no resuelve, un clic sin oyente, texto
 // a una vista que no es un EditText o una marca sobre algo que no se marca devuelven error, porque un
 // modelo a medias se leería como si la orden hubiera funcionado.
+// arrastraVistaD212 dispatches one primary pointer to the original OnTouchListener.
+// It does not infer an app-specific drop action. Coordinates are logical view pixels.
+// The captured single-pointer route is shared by authored listeners and actual custom View DEX.
+type velocitySampleD217 struct {
+	t    int64
+	x, y float32
+}
+
+func (m *maquinaDalvik) tactilD217(v *objetoDalvik) bool {
+	if v == nil {
+		return false
+	}
+	if l, ok := v.campos["vista.touchD20"].(*objetoDalvik); ok && l != nil {
+		return true
+	}
+	met := m.buscaMetodo(ownerOfD17(v), "onTouchEvent", "(Landroid/view/MotionEvent;)Z")
+	return met != nil && met.item != nil
+}
+func (m *maquinaDalvik) arrastraVistaD212(v *objetoDalvik, dx, dy, fx, fy float32, duration int64) error {
+	l, _ := v.campos["vista.touchD20"].(*objetoDalvik)
+	var met *metodoDalvik
+	if l != nil {
+		met = m.buscaMetodo(l.clase, "onTouch", "(Landroid/view/View;Landroid/view/MotionEvent;)Z")
+	}
+	fallback := m.buscaMetodo(ownerOfD17(v), "onTouchEvent", "(Landroid/view/MotionEvent;)Z")
+	if met == nil && (fallback == nil || fallback.item == nil) {
+		return fmt.Errorf("vista sin receptor táctil DEX")
+	}
+	if v.anchoVista <= 0 || v.altoVista <= 0 {
+		return fmt.Errorf("vista sin medir")
+	}
+	pos := func(axis string) float32 {
+		f, _, _ := m.viewGeometryD19(false, true, v, "get"+axis, "()F", nil)
+		x, _ := aFloat32(f)
+		return x
+	}
+	sx, sy := pos("X")+float32(v.anchoVista)*fx, pos("Y")+float32(v.altoVista)*fy
+	base := m.pasosBase
+	m.pasosBase = m.pasos
+	defer func() { m.pasosBase = base }()
+	m.interaccion++
+	start := m.ahora()
+	send := func(action int32, x, y float32, t int64) (bool, error) {
+		ev := &objetoDalvik{clase: "Landroid/view/MotionEvent;", campos: map[string]any{"motion.actionD20": action, "motion.xD20": x - pos("X"), "motion.yD20": y - pos("Y"), "motion.rawXD20": x, "motion.rawYD20": y, "motion.timeD217": start + t, "motion.downD217": start}}
+		if met != nil {
+			r, e := m.ejecutaCuerpo(met.declarante, met, []any{l, v, ev}, []string{l.clase, "Landroid/view/View;", "Landroid/view/MotionEvent;"})
+			if e != nil || boolDe(r) {
+				return boolDe(r), e
+			}
+		}
+		if fallback == nil || fallback.item == nil {
+			return false, nil
+		}
+		r, e := m.ejecutaCuerpo(fallback.declarante, fallback, []any{v, ev}, []string{ownerOfD17(v), "Landroid/view/MotionEvent;"})
+		return boolDe(r), e
+	}
+	handled, err := send(0, sx, sy, 0)
+	if err != nil || !handled {
+		return err
+	}
+	for i := 1; i <= 4; i++ {
+		f := float32(i) / 4
+		if _, err = send(2, sx+dx*f, sy+dy*f, duration*int64(i)/5); err != nil {
+			return err
+		}
+	}
+	_, err = send(1, sx+dx, sy+dy, duration)
+	return err
+}
+
 func (m *maquinaDalvik) entregaEvento(tabla *tablaRecursos, e eventoUsuario, res *resultadoEjecucion) error {
 	switch e.Tipo {
+	case "input-device":
+		return m.cambiaInputDalvik(e.Dato)
+	case "arrastrar":
+		// A single captured pointer moves relative to its initial center. Convert each
+		// point to the target's current local coordinates, even if its listener moves it.
+		parts := strings.Split(e.Dato, ":")
+		if len(parts) != 3 && len(parts) != 5 && len(parts) != 6 {
+			return fmt.Errorf("arrastrar requiere id:dx:dy[:fracciónX:fracciónY[:ms]]")
+		}
+		v := m.vistaTablaD20(parts[0])
+		if strings.HasPrefix(parts[0], "vista-codigo-") {
+			v = m.vistaCodigoPorRuta(parts[0])
+		}
+		if v == nil || !visibilidadMedidaDeVista(v, m) {
+			return fmt.Errorf("vista no encontrada: %s", parts[0])
+		}
+		dx, err := strconv.ParseFloat(parts[1], 32)
+		if err != nil || math.IsNaN(dx) || math.IsInf(dx, 0) || math.Abs(dx) > 16384 {
+			return fmt.Errorf("dx inválido")
+		}
+		dy, err := strconv.ParseFloat(parts[2], 32)
+		if err != nil || math.IsNaN(dy) || math.IsInf(dy, 0) || math.Abs(dy) > 16384 {
+			return fmt.Errorf("dy inválido")
+		}
+		fx, fy := 0.5, 0.5
+		if len(parts) >= 5 {
+			fx, err = strconv.ParseFloat(parts[3], 32)
+			if err != nil || math.IsNaN(fx) || fx < 0 || fx > 1 {
+				return fmt.Errorf("fracción X inválida")
+			}
+			fy, err = strconv.ParseFloat(parts[4], 32)
+			if err != nil || math.IsNaN(fy) || fy < 0 || fy > 1 {
+				return fmt.Errorf("fracción Y inválida")
+			}
+		}
+		duration := int64(400)
+		if len(parts) == 6 {
+			duration, err = strconv.ParseInt(parts[5], 10, 64)
+			if err != nil || duration < 1 || duration > 10000 {
+				return fmt.Errorf("duración inválida")
+			}
+		}
+		return m.arrastraVistaD212(v, float32(dx), float32(dy), float32(fx), float32(fy), duration)
 	case "pulsar":
+		if strings.HasPrefix(e.Dato, "vista-dinamica-") {
+			v := m.vistaTablaD20(e.Dato)
+			if v == nil || !visibilidadMedidaDeVista(v, m) {
+				return fmt.Errorf("vista no encontrada: %s", e.Dato)
+			}
+			if l, ok := v.campos["vista.touchD20"].(*objetoDalvik); ok && l != nil {
+				met := m.buscaMetodo(l.clase, "onTouch", "(Landroid/view/View;Landroid/view/MotionEvent;)Z")
+				if met == nil {
+					return fmt.Errorf("listener sin onTouch")
+				}
+				if v.anchoVista <= 0 || v.altoVista <= 0 {
+					return fmt.Errorf("vista sin medir: %s", e.Dato)
+				}
+				base := m.pasosBase
+				m.pasosBase = m.pasos
+				defer func() { m.pasosBase = base }()
+				m.interaccion++
+				for _, action := range []int32{0, 1} {
+					ev := &objetoDalvik{clase: "Landroid/view/MotionEvent;", campos: map[string]any{"motion.actionD20": action, "motion.xD20": float32(v.anchoVista) / 2, "motion.yD20": float32(v.altoVista) / 2}}
+					if _, err := m.ejecutaCuerpo(l.clase, met, []any{l, v, ev}, []string{l.clase, "Landroid/view/View;", "Landroid/view/MotionEvent;"}); err != nil {
+						return err
+					}
+				}
+				res.Pulsaciones = append(res.Pulsaciones, e.Dato)
+				return nil
+			}
+			if v.oyente != nil {
+				m.ejecutaOnClick(oyenteRegistrado{oyente: v.oyente, vista: v}, e.Dato)
+				res.Pulsaciones = append(res.Pulsaciones, e.Dato)
+				return nil
+			}
+			return fmt.Errorf("vista sin listener")
+		}
+		if strings.HasPrefix(e.Dato, "vista-codigo-") {
+			v := m.vistaCodigoPorRuta(e.Dato)
+			if v == nil || v.oyente == nil || !visibilidadMedidaDeVista(v, m) {
+				return fmt.Errorf("vista programática no pulsable: %q", e.Dato)
+			}
+			base := m.pasosBase
+			m.pasosBase = m.pasos
+			defer func() { m.pasosBase = base }()
+			m.ejecutaOnClick(oyenteRegistrado{oyente: v.oyente, vista: v}, e.Dato)
+			res.Pulsaciones = append(res.Pulsaciones, e.Dato)
+			return nil
+		}
 		id, err := idDeEvento(tabla, e.Tipo, e.Dato)
 		if err != nil {
 			return err
@@ -5719,6 +6732,19 @@ func (m *maquinaDalvik) entregaEvento(tabla *tablaRecursos, e eventoUsuario, res
 		res.Pulsaciones = append(res.Pulsaciones, e.Dato)
 	case "escribir":
 		idParte, texto := partirEscribir(e.Dato)
+		if strings.HasPrefix(idParte, "dialogo-campo-") {
+			v := m.controlDialogo(strings.TrimPrefix(idParte, "dialogo-campo-"))
+			if v == nil || !admiteTecleo(tipoDeVista(v.clase)) {
+				return fmt.Errorf("campo de diálogo no editable: %q", idParte)
+			}
+			anterior := v.texto
+			v.texto = texto
+			v.textoEscrito = true
+			m.interaccion++
+			m.avisaTecleo(v, anterior, texto)
+			res.Escrituras = append(res.Escrituras, e.Dato)
+			return nil
+		}
 		id, err := idDeEvento(tabla, e.Tipo, idParte)
 		if err != nil {
 			return err
@@ -5800,13 +6826,13 @@ func (m *maquinaDalvik) abreActividad(clase string, preparar func(*maquinaDalvik
 	// de la lanzadora y la pantalla mentía. `estabiliza` ya avisa con este error y reanuda la
 	// actividad anterior. No es un defecto si la pantalla navega o se cierra en su `onCreate`
 	// (un redirect de arranque): en ese caso nunca llega a pintarse y la pila sigue su curso.
-	if exigirLayout && m.layoutID == 0 && m.pendiente == "" && !m.terminada {
+	if exigirLayout && m.layoutID == 0 && m.contenidoProgramatico() == nil && m.pendiente == "" && !m.terminada {
 		return fmt.Errorf("%s no llamó a setContentView: una actividad abierta no hereda el layout "+
 			"de la lanzadora", claseCorta(clase))
 	}
 	// el layout ya se sabe (lo dijo `setContentView`): sus `android:onClick` se enlazan aquí, como
 	// haría el inflado, antes de que la app lea nada en `onStart` o `onResume`
-	if preparar != nil && (!exigirLayout || m.layoutID != 0) {
+	if preparar != nil && m.contenidoProgramatico() == nil && (!exigirLayout || m.layoutID != 0) {
 		preparar(m)
 	}
 	if m.pendiente == "" && !m.terminada {
@@ -6070,15 +7096,19 @@ func (m *maquinaDalvik) ejecutaOnClick(reg oyenteRegistrado, etiqueta string) bo
 	if reg.metodo != "" {
 		nombre = reg.metodo
 	}
-	met := m.buscaMetodo(obj.clase, nombre, "(Landroid/view/View;)V")
+	clase := obj.clase
+	if obj.claseConcreta != "" {
+		clase = obj.claseConcreta
+	}
+	met := m.buscaMetodo(clase, nombre, "(Landroid/view/View;)V")
 	if met == nil {
-		m.avisa("%s se registró como listener y no tiene %s", claseCorta(obj.clase), nombre)
+		m.avisa("%s se registró como listener y no tiene %s", claseCorta(clase), nombre)
 		return true
 	}
 	m.interaccion++
-	if _, err := m.ejecutaCuerpo(obj.clase, met, []any{obj, reg.vista},
-		[]string{obj.clase, "Landroid/view/View;"}); err != nil {
-		m.avisa("el onClick de %s falló: %v", claseCorta(obj.clase), err)
+	if _, err := m.ejecutaCuerpo(clase, met, []any{obj, reg.vista},
+		[]string{clase, "Landroid/view/View;"}); err != nil {
+		m.avisa("el onClick de %s falló: %v", claseCorta(clase), err)
 	}
 	return true
 }
@@ -6717,22 +7747,31 @@ func filaPintadaDe(v any, m *maquinaDalvik) filaPintada {
 		return filaPintada{Tipo: "View"}
 	}
 	f := filaPintada{LayoutID: obj.layoutID, RecursoID: drawableDeVista(m, obj)}
-	if len(obj.vistas) > 0 {
-		f.Textos = map[uint32]string{}
-		// el orden de un mapa no es el de la fila: se recorren los ids en orden para que los textos
-		// y el drawable dejen siempre el mismo resultado.
-		ids := make([]uint32, 0, len(obj.vistas))
-		for id := range obj.vistas {
+	// Include the real root (a row may itself be a TextView) and its descendants.
+	f.Textos = map[uint32]string{}
+	seen := map[*objetoDalvik]bool{}
+	var walk func(*objetoDalvik)
+	walk = func(v *objetoDalvik) {
+		if v == nil || seen[v] {
+			return
+		}
+		seen[v] = true
+		if v.id != 0 && v.id != 0xffffffff && (v.textoEscrito || v.texto != "") {
+			f.Textos[v.id] = v.texto
+		}
+		for _, h := range v.hijosCodigo {
+			walk(h)
+		}
+		ids := make([]uint32, 0, len(v.vistas))
+		for id := range v.vistas {
 			ids = append(ids, id)
 		}
 		sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
 		for _, id := range ids {
-			sub := obj.vistas[id]
-			if sub != nil && (sub.textoEscrito || sub.texto != "") {
-				f.Textos[id] = sub.texto
-			}
+			walk(v.vistas[id])
 		}
 	}
+	walk(obj)
 	if f.LayoutID == 0 {
 		f.Tipo = tipoDeVista(obj.clase)
 		f.Texto = obj.texto
@@ -6813,6 +7852,64 @@ func (m *maquinaDalvik) cierraDialogo(d *objetoDalvik) {
 // dialogoDeObjeto arma la capa publicable de un diálogo: título, mensaje y los botones que tiene, en
 // el orden del framework. Un botón sin texto no se publica; uno sin oyente sí, porque se ve y se
 // puede pulsar aunque solo cierre.
+// Un Dialog con layout XML tiene su propio mapa de vistas, no el de Activity.
+// Se publican solo los controles de entrada y botones que realmente declaró el layout.
+func (m *maquinaDalvik) inflaDialogo(d *objetoDalvik, id uint32) {
+	if m.apk == nil || m.tabla == nil {
+		return
+	}
+	tabla := m.tabla
+	if m.tablaInflado != nil {
+		tabla = m.tablaInflado
+	}
+	ruta, err := rutaDeLayoutPorId(tabla, id)
+	if err != nil {
+		return
+	}
+	datos, err := entradaDeZip(m.apk, ruta)
+	if err != nil {
+		return
+	}
+	axml, err := leeAXML(datos)
+	if err != nil {
+		return
+	}
+	ctx := &contextoVista{axml: axml, tabla: tabla}
+	raiz, err := ctx.arbol()
+	if err != nil {
+		return
+	}
+	d.vistas = map[uint32]*objetoDalvik{}
+	orden := []uint32{}
+	var recorre func(*elementoLeido)
+	recorre = func(e *elementoLeido) {
+		if a, ok := e.atributo(uriDeRecursos, "id"); ok && a.datos != 0 {
+			tipo := e.nombre
+			clase := "Landroid/widget/" + tipo + ";"
+			if strings.Contains(tipo, ".") {
+				clase = "L" + strings.ReplaceAll(tipo, ".", "/") + ";"
+			}
+			v := &objetoDalvik{clase: clase, id: a.datos, campos: map[string]any{}, texto: ctx.textoDeAtributo(e, uriDeRecursos, "text"), pista: ctx.textoDeAtributo(e, uriDeRecursos, "hint")}
+			d.vistas[a.datos] = v
+			orden = append(orden, a.datos)
+		}
+		for _, h := range e.hijos {
+			recorre(h)
+		}
+	}
+	recorre(raiz)
+	d.campos["dialogo.ids"] = orden
+}
+func (m *maquinaDalvik) controlDialogo(clave string) *objetoDalvik {
+	if len(m.dialogos) == 0 {
+		return nil
+	}
+	n, err := strconv.ParseUint(strings.TrimPrefix(clave, "vista-"), 16, 32)
+	if err != nil {
+		return nil
+	}
+	return m.dialogos[len(m.dialogos)-1].vistas[uint32(n)]
+}
 func dialogoDeObjeto(d *objetoDalvik) dialogoVista {
 	v := dialogoVista{}
 	if s, ok := d.campos[campoDialogoTitulo].(string); ok {
@@ -6821,12 +7918,29 @@ func dialogoDeObjeto(d *objetoDalvik) dialogoVista {
 	if s, ok := d.campos[campoDialogoMensaje].(string); ok {
 		v.Mensaje = s
 	}
+	if items, ok := d.campos["dialogo.items"].([]string); ok {
+		for i, t := range items {
+			v.Botones = append(v.Botones, botonDialogo{Tipo: fmt.Sprintf("item-%d", i), Texto: t})
+		}
+	}
 	for _, tipo := range []string{"positivo", "negativo", "neutro"} {
 		texto, ok := d.campos[campoBotonDialogo(tipo, "texto")].(string)
 		if !ok {
 			continue
 		}
 		v.Botones = append(v.Botones, botonDialogo{Tipo: tipo, Texto: texto})
+	}
+	if ids, ok := d.campos["dialogo.ids"].([]uint32); ok {
+		for _, id := range ids {
+			if c := d.vistas[id]; c != nil {
+				clave := fmt.Sprintf("vista-%08x", id)
+				if admiteTecleo(tipoDeVista(c.clase)) {
+					v.Campos = append(v.Campos, campoDialogoVista{ID: "dialogo-campo-" + clave, Texto: c.texto, Pista: c.pista})
+				} else if c.oyente != nil && c.texto != "" {
+					v.Botones = append(v.Botones, botonDialogo{Tipo: clave, Texto: c.texto})
+				}
+			}
+		}
 	}
 	return v
 }
@@ -6849,6 +7963,47 @@ func (m *maquinaDalvik) dialogosDeVista() []dialogoVista {
 // de su papel.
 func (m *maquinaDalvik) pulsaBotonDeDialogo(pedido string) error {
 	tipo := strings.TrimPrefix(strings.TrimSpace(pedido), "dialogo/")
+	if strings.HasPrefix(tipo, "vista-") {
+		v := m.controlDialogo(tipo)
+		if v == nil || v.oyente == nil {
+			return fmt.Errorf("control de diálogo no pulsable: %q", pedido)
+		}
+		base := m.pasosBase
+		m.pasosBase = m.pasos
+		defer func() { m.pasosBase = base }()
+		m.ejecutaOnClick(oyenteRegistrado{oyente: v.oyente, vista: v}, pedido)
+		return nil
+	}
+	if strings.HasPrefix(tipo, "item-") {
+		if len(m.dialogos) == 0 {
+			return fmt.Errorf("no dialog open")
+		}
+		d := m.dialogos[len(m.dialogos)-1]
+		i, err := strconv.Atoi(strings.TrimPrefix(tipo, "item-"))
+		items, _ := d.campos["dialogo.items"].([]string)
+		if err != nil || i < 0 || i >= len(items) {
+			return fmt.Errorf("invalid dialog item: %q", tipo)
+		}
+		m.interaccion++
+		base := m.pasosBase
+		m.pasosBase = m.pasos
+		defer func() { m.pasosBase = base }()
+		if oy, _ := d.campos["dialogo.itemsListener"].(*objetoDalvik); oy != nil {
+			cl := oy.clase
+			if oy.claseConcreta != "" {
+				cl = oy.claseConcreta
+			}
+			met := m.buscaMetodo(cl, "onClick", "(Landroid/content/DialogInterface;I)V")
+			if met == nil {
+				return fmt.Errorf("dialog item listener has no onClick")
+			}
+			if _, err := m.ejecutaCuerpo(cl, met, []any{oy, d, int32(i)}, []string{cl, "Landroid/content/DialogInterface;", "I"}); err != nil {
+				m.avisa("dialog item onClick: %v", err)
+			}
+		}
+		m.dismissDialogoD213(d)
+		return nil
+	}
 	if _, ok := whichDeBotonDialogo[tipo]; !ok {
 		return fmt.Errorf("no se puede pulsar %q: un diálogo solo tiene dialogo/positivo, "+
 			"dialogo/negativo o dialogo/neutro", pedido)
@@ -6861,6 +8016,7 @@ func (m *maquinaDalvik) pulsaBotonDeDialogo(pedido string) error {
 		return fmt.Errorf("no se puede pulsar %q: el diálogo no tiene botón %s", pedido, tipo)
 	}
 	m.cierraDialogo(d)
+	defer m.notificaDismissD213(d)
 	m.interaccion++
 	oyente, _ := d.campos[campoBotonDialogo(tipo, "oyente")].(*objetoDalvik)
 	if oyente == nil {
@@ -7334,42 +8490,51 @@ func excepcionDe(err error) *excepcionDalvik {
 // trae las clases del proyecto, y un `catch (Exception e)` nombra un padre del framework mientras el
 // objeto lanzado es un hijo suyo. Las claves y los valores son descriptores del dex.
 var padresDeExcepcion = map[string]string{
-	"Ljava/lang/NumberFormatException;":            "Ljava/lang/IllegalArgumentException;",
-	"Ljava/lang/IllegalArgumentException;":         "Ljava/lang/RuntimeException;",
-	"Ljava/lang/IllegalStateException;":            "Ljava/lang/RuntimeException;",
-	"Ljava/lang/NullPointerException;":             "Ljava/lang/RuntimeException;",
-	"Ljava/lang/ArithmeticException;":              "Ljava/lang/RuntimeException;",
-	"Ljava/lang/ClassCastException;":               "Ljava/lang/RuntimeException;",
-	"Ljava/lang/IndexOutOfBoundsException;":        "Ljava/lang/RuntimeException;",
-	"Ljava/lang/ArrayIndexOutOfBoundsException;":   "Ljava/lang/IndexOutOfBoundsException;",
-	"Ljava/lang/ArrayStoreException;":              "Ljava/lang/RuntimeException;",
-	"Ljava/lang/StringIndexOutOfBoundsException;":  "Ljava/lang/IndexOutOfBoundsException;",
-	"Ljava/lang/NegativeArraySizeException;":       "Ljava/lang/RuntimeException;",
-	"Ljava/lang/UnsupportedOperationException;":    "Ljava/lang/RuntimeException;",
-	"Ljava/lang/SecurityException;":                "Ljava/lang/RuntimeException;",
-	"Ljava/lang/RuntimeException;":                 "Ljava/lang/Exception;",
-	"Ljava/io/IOException;":                        "Ljava/lang/Exception;",
-	"Ljava/io/FileNotFoundException;":              "Ljava/io/IOException;",
-	"Ljava/lang/InterruptedException;":             "Ljava/lang/Exception;",
-	"Ljava/lang/ReflectiveOperationException;":     "Ljava/lang/Exception;",
-	"Ljava/lang/ClassNotFoundException;":           "Ljava/lang/ReflectiveOperationException;",
-	"Ljava/lang/InstantiationException;":           "Ljava/lang/ReflectiveOperationException;",
-	"Ljava/lang/IllegalAccessException;":           "Ljava/lang/ReflectiveOperationException;",
-	"Ljava/lang/NoSuchMethodException;":            "Ljava/lang/ReflectiveOperationException;",
-	"Ljava/lang/NoSuchFieldException;":             "Ljava/lang/ReflectiveOperationException;",
-	"Ljava/lang/CloneNotSupportedException;":       "Ljava/lang/Exception;",
-	"Ljava/util/concurrent/CancellationException;": "Ljava/lang/IllegalStateException;",
-	"Ljava/lang/ExceptionInInitializerError;":      "Ljava/lang/LinkageError;",
-	"Ljava/lang/NoClassDefFoundError;":             "Ljava/lang/LinkageError;",
-	"Ljava/lang/LinkageError;":                     "Ljava/lang/Error;",
-	"Ljava/util/ServiceConfigurationError;":        "Ljava/lang/Error;",
-	"Ljava/text/ParseException;":                   "Ljava/lang/Exception;",
-	"Ljava/lang/Exception;":                        "Ljava/lang/Throwable;",
-	"Ljava/lang/Error;":                            "Ljava/lang/Throwable;",
-	"Ljava/lang/AssertionError;":                   "Ljava/lang/Error;",
-	"Ljava/lang/VirtualMachineError;":              "Ljava/lang/Error;",
-	"Ljava/lang/OutOfMemoryError;":                 "Ljava/lang/VirtualMachineError;",
-	"Ljava/lang/StackOverflowError;":               "Ljava/lang/VirtualMachineError;",
+	"Ljava/util/IllegalFormatException;":                "Ljava/lang/IllegalArgumentException;",
+	"Ljava/util/MissingFormatArgumentException;":        "Ljava/util/IllegalFormatException;",
+	"Ljava/util/IllegalFormatConversionException;":      "Ljava/util/IllegalFormatException;",
+	"Ljava/util/UnknownFormatConversionException;":      "Ljava/util/IllegalFormatException;",
+	"Ljava/lang/NumberFormatException;":                 "Ljava/lang/IllegalArgumentException;",
+	"Ljava/lang/IllegalArgumentException;":              "Ljava/lang/RuntimeException;",
+	"Ljava/util/ConcurrentModificationException;":       "Ljava/lang/RuntimeException;",
+	"Ljava/util/NoSuchElementException;":                "Ljava/lang/RuntimeException;",
+	"Ljava/lang/IllegalStateException;":                 "Ljava/lang/RuntimeException;",
+	"Ljava/lang/NullPointerException;":                  "Ljava/lang/RuntimeException;",
+	"Ljava/lang/ArithmeticException;":                   "Ljava/lang/RuntimeException;",
+	"Ljava/lang/ClassCastException;":                    "Ljava/lang/RuntimeException;",
+	"Ljava/lang/IndexOutOfBoundsException;":             "Ljava/lang/RuntimeException;",
+	"Ljava/lang/ArrayIndexOutOfBoundsException;":        "Ljava/lang/IndexOutOfBoundsException;",
+	"Ljava/lang/ArrayStoreException;":                   "Ljava/lang/RuntimeException;",
+	"Ljava/lang/StringIndexOutOfBoundsException;":       "Ljava/lang/IndexOutOfBoundsException;",
+	"Ljava/lang/NegativeArraySizeException;":            "Ljava/lang/RuntimeException;",
+	"Ljava/lang/UnsupportedOperationException;":         "Ljava/lang/RuntimeException;",
+	"Ljava/lang/SecurityException;":                     "Ljava/lang/RuntimeException;",
+	"Ljava/lang/RuntimeException;":                      "Ljava/lang/Exception;",
+	"Ljava/io/IOException;":                             "Ljava/lang/Exception;",
+	"Ljava/io/FileNotFoundException;":                   "Ljava/io/IOException;",
+	"Ljava/lang/InterruptedException;":                  "Ljava/lang/Exception;",
+	"Ljava/lang/ReflectiveOperationException;":          "Ljava/lang/Exception;",
+	"Ljava/lang/ClassNotFoundException;":                "Ljava/lang/ReflectiveOperationException;",
+	"Ljava/lang/InstantiationException;":                "Ljava/lang/ReflectiveOperationException;",
+	"Ljava/lang/IllegalAccessException;":                "Ljava/lang/ReflectiveOperationException;",
+	"Ljava/lang/NoSuchMethodException;":                 "Ljava/lang/ReflectiveOperationException;",
+	"Ljava/lang/reflect/InvocationTargetException;":     "Ljava/lang/ReflectiveOperationException;",
+	"Landroid/content/res/Resources$NotFoundException;": "Ljava/lang/RuntimeException;",
+	"Ljava/lang/NoSuchFieldException;":                  "Ljava/lang/ReflectiveOperationException;",
+	"Ljava/lang/CloneNotSupportedException;":            "Ljava/lang/Exception;",
+	"Ljava/util/concurrent/CancellationException;":      "Ljava/lang/IllegalStateException;",
+	"Ljava/lang/ExceptionInInitializerError;":           "Ljava/lang/LinkageError;",
+	"Ljava/lang/NoClassDefFoundError;":                  "Ljava/lang/LinkageError;",
+	"Ljava/lang/LinkageError;":                          "Ljava/lang/Error;",
+	"Ljava/lang/IncompatibleClassChangeError;":          "Ljava/lang/LinkageError;",
+	"Ljava/util/ServiceConfigurationError;":             "Ljava/lang/Error;",
+	"Ljava/text/ParseException;":                        "Ljava/lang/Exception;",
+	"Ljava/lang/Exception;":                             "Ljava/lang/Throwable;",
+	"Ljava/lang/Error;":                                 "Ljava/lang/Throwable;",
+	"Ljava/lang/AssertionError;":                        "Ljava/lang/Error;",
+	"Ljava/lang/VirtualMachineError;":                   "Ljava/lang/Error;",
+	"Ljava/lang/OutOfMemoryError;":                      "Ljava/lang/VirtualMachineError;",
+	"Ljava/lang/StackOverflowError;":                    "Ljava/lang/VirtualMachineError;",
 }
 
 // esThrowableDe dice si un descriptor es una excepción o un error: lo que un `catch` puede nombrar y
@@ -7591,6 +8756,13 @@ func (m *maquinaDalvik) ejecutaCuerpo(clase string, met *metodoDalvik, args []an
 		d = m.prog.dex
 	}
 	it := met.item
+	marco := len(m.marcosTraza)
+	declarante := met.declarante
+	if declarante == "" {
+		declarante = clase
+	}
+	m.marcosTraza = append(m.marcosTraza, marcoTrazaDalvik{clase: declarante, metodo: met.nombre, dex: d, item: it})
+	defer func() { m.marcosTraza = m.marcosTraza[:marco] }()
 	ins := it.insns
 	if m.profundidad >= profundidadMaximaDalvik {
 		return nil, fmt.Errorf("llamadas anidadas por encima de %d en %s.%s",
@@ -7694,6 +8866,7 @@ func (m *maquinaDalvik) ejecutaCuerpo(clase string, met *metodoDalvik, args []an
 			op := byte(u)
 			aa := int(u >> 8)
 			pcEnCurso, opEnCurso = pc, op
+			m.marcosTraza[marco].pc = pc
 			comp.pcActual = pc
 			segunda := func() (uint16, error) {
 				if pc+1 >= len(ins) {
@@ -7718,9 +8891,12 @@ func (m *maquinaDalvik) ejecutaCuerpo(clase string, met *metodoDalvik, args []an
 			// (`monitor-enter`) y `1eAA` (`monitor-exit`), con la referencia del candado en vAA,
 			// medidos en apkc/dexinstr.go:125-126 (`opMonitorEntra` y `opMonitorSale`). Frontera
 			// documentada: el intérprete es de un solo hilo, sin `wait`/`notify`, sin contención y
-			// sin verificación de que `monitor-enter` y `monitor-exit` formen pareja; se consumen
-			// avanzando `pc`, sin estado adicional y sin aviso.
+			// sin verificación de que `monitor-enter` y `monitor-exit` formen pareja. Aun en
+			// un solo hilo un monitor nulo lanza NullPointerException, antes de tomar el candado.
 			case 0x1d, 0x1e: // monitor-enter / monitor-exit (11x)
+				if esNuloDalvikRef(regs[aa]) {
+					return nil, nuevaExcepcion("Ljava/lang/NullPointerException;", "monitor nulo")
+				}
 				pc++
 
 			// --- movimientos -------------------------------------------------------------------
@@ -7864,9 +9040,7 @@ func (m *maquinaDalvik) ejecutaCuerpo(clase string, met *metodoDalvik, args []an
 				if int(w) >= len(d.types) {
 					return nil, fmt.Errorf("const-class con el tipo %d fuera de type_ids", w)
 				}
-				poner(aa, &objetoDalvik{clase: "Ljava/lang/Class;", campos: map[string]any{
-					"Ljava/lang/Class;.$tipo": d.types[w],
-				}})
+				poner(aa, m.clasePrimitiva(d.types[w]))
 				pc += 2
 
 			// --- objetos -----------------------------------------------------------------------
@@ -7894,6 +9068,9 @@ func (m *maquinaDalvik) ejecutaCuerpo(clase string, met *metodoDalvik, args []an
 				poner(aa&0xf, boolAInt(es))
 				pc += 2
 			case 0x21: // array-length
+				if esNuloDalvikRef(regs[int(u>>12)]) {
+					return nil, nuevaExcepcion("Ljava/lang/NullPointerException;", "array-length sobre null")
+				}
 				if arr, ok := regs[int(u>>12)].(*arregloDalvik); ok {
 					poner(int(u>>8)&0xf, int32(longitudArregloDalvik(arr)))
 					pc++
@@ -7924,7 +9101,11 @@ func (m *maquinaDalvik) ejecutaCuerpo(clase string, met *metodoDalvik, args []an
 				if err != nil {
 					return nil, fmt.Errorf("new-array en la instrucción %#04x: %w", pc, err)
 				}
-				if n < 0 || n > 1<<20 {
+				if n < 0 {
+					return nil, nuevaExcepcion("Ljava/lang/NegativeArraySizeException;", "%d", n)
+				}
+				// Límite deliberado del hospedador, no una excepción Java inventada.
+				if n > 1<<20 {
 					return nil, fmt.Errorf("new-array con longitud %d", n)
 				}
 				tipo := ""
@@ -7989,12 +9170,12 @@ func (m *maquinaDalvik) ejecutaCuerpo(clase string, met *metodoDalvik, args []an
 				}
 				pc += 2
 			case 0x27: // throw
+				if esNuloDalvikRef(regs[aa]) {
+					return nil, nuevaExcepcion("Ljava/lang/NullPointerException;",
+						"throw sobre un objeto nulo en %s.%s", claseCorta(clase), met.nombre)
+				}
 				obj, ok := regs[aa].(*objetoDalvik)
 				if !ok {
-					if regs[aa] == nil {
-						return nil, nuevaExcepcion("Ljava/lang/NullPointerException;",
-							"throw sobre un objeto nulo en %s.%s", claseCorta(clase), met.nombre)
-					}
 					return nil, fmt.Errorf("%s.%s lanza algo que no es un objeto (tipo %T)",
 						claseCorta(clase), met.nombre, regs[aa])
 				}
@@ -8071,6 +9252,9 @@ func (m *maquinaDalvik) ejecutaCuerpo(clase string, met *metodoDalvik, args []an
 				if err != nil {
 					return nil, err
 				}
+				if esNuloDalvikRef(regs[int(w)&0xff]) {
+					return nil, nuevaExcepcion("Ljava/lang/NullPointerException;", "aget sobre null")
+				}
 				var datos []any
 				var bytes []byte
 				switch a := regs[int(w)&0xff].(type) {
@@ -8093,7 +9277,7 @@ func (m *maquinaDalvik) ejecutaCuerpo(clase string, met *metodoDalvik, args []an
 					longitud = len(bytes)
 				}
 				if int(idx) < 0 || int(idx) >= longitud {
-					return nil, fmt.Errorf("aget con el índice %d fuera del arreglo de %d", idx, longitud)
+					return nil, nuevaExcepcion("Ljava/lang/ArrayIndexOutOfBoundsException;", "índice %d, longitud %d", idx, longitud)
 				}
 				var v any
 				if bytes != nil {
@@ -8112,6 +9296,9 @@ func (m *maquinaDalvik) ejecutaCuerpo(clase string, met *metodoDalvik, args []an
 				if err != nil {
 					return nil, err
 				}
+				if esNuloDalvikRef(regs[int(w)&0xff]) {
+					return nil, nuevaExcepcion("Ljava/lang/NullPointerException;", "aput sobre null")
+				}
 				arr, ok := regs[int(w)&0xff].(*arregloDalvik)
 				if !ok {
 					return nil, fmt.Errorf("aput sobre un registro que no es arreglo")
@@ -8122,7 +9309,7 @@ func (m *maquinaDalvik) ejecutaCuerpo(clase string, met *metodoDalvik, args []an
 				}
 				longitud := longitudArregloDalvik(arr)
 				if int(idx) < 0 || int(idx) >= longitud {
-					return nil, fmt.Errorf("aput con el índice %d fuera del arreglo de %d", idx, longitud)
+					return nil, nuevaExcepcion("Ljava/lang/ArrayIndexOutOfBoundsException;", "índice %d, longitud %d", idx, longitud)
 				}
 				if arr.bytes != nil {
 					value, convErr := aInt32(regs[aa])
@@ -8141,6 +9328,9 @@ func (m *maquinaDalvik) ejecutaCuerpo(clase string, met *metodoDalvik, args []an
 				if err != nil {
 					return nil, err
 				}
+				if int(w) < len(d.fields) && esNuloDalvikRef(regs[int(u>>12)]) {
+					return nil, nuevaExcepcion("Ljava/lang/NullPointerException;", "iget de %s sobre null", d.fields[w].name)
+				}
 				v, err := m.leeCampo(d, uint32(w), regs[int(u>>12)], false)
 				if err != nil {
 					return nil, err
@@ -8155,6 +9345,9 @@ func (m *maquinaDalvik) ejecutaCuerpo(clase string, met *metodoDalvik, args []an
 				w, err := segunda()
 				if err != nil {
 					return nil, err
+				}
+				if int(w) < len(d.fields) && esNuloDalvikRef(regs[int(u>>12)]) {
+					return nil, nuevaExcepcion("Ljava/lang/NullPointerException;", "iput de %s sobre null", d.fields[w].name)
 				}
 				if err := m.escribeCampo(d, uint32(w), regs[int(u>>12)], regs[int(u>>8)&0xf], false); err != nil {
 					return nil, err
@@ -8343,6 +9536,7 @@ func (m *maquinaDalvik) ejecutaCuerpo(clase string, met *metodoDalvik, args []an
 		if ex == nil {
 			return nil, err
 		}
+		m.guardaTrazaDalvik(ex.objeto)
 		unidad, errBusca := m.buscaHandler(d, it, ex, pc)
 		if errBusca != nil {
 			return nil, errBusca
@@ -8554,6 +9748,56 @@ func (m *maquinaDalvik) esDe(obj *objetoDalvik, tipo string) bool {
 
 // --- campos ---------------------------------------------------------------------------------
 
+// resuelveCampoDEX searches declarations rather than the field_ids reference pool.
+// A symbolic reference may name a subclass. The declaring owner is the slot owner;
+// interface declarations precede the superclass (JVMS 5.4.3.2). Never skip a matching
+// declaration merely because its storage category differs from the instruction.
+// Framework classes absent from the DEX remain on the existing framework path.
+func (m *maquinaDalvik) resuelveCampoDEX(f dexField, estatico bool) (dexField, error) {
+	if m == nil || m.prog == nil {
+		return f, nil
+	}
+	vistos := map[string]bool{}
+	var busca func(string) (dexField, bool, bool)
+	busca = func(owner string) (dexField, bool, bool) {
+		if owner == "" || vistos[owner] {
+			return dexField{}, false, false
+		}
+		vistos[owner] = true
+		// Public/protected framework fields with known declaring owners.
+		if (owner == "Landroid/database/Observable;" || owner == "Landroid/database/DataSetObservable;") && f.name == "mObservers" && f.typeOf == "Ljava/util/ArrayList;" {
+			d := f
+			d.owner = "Landroid/database/Observable;"
+			return d, false, true
+		}
+		if (owner == windowParamsD17 || owner == "Landroid/view/ViewGroup$LayoutParams;" || owner == "Landroid/view/ViewGroup$MarginLayoutParams;" || owner == "Landroid/widget/LinearLayout$LayoutParams;" || owner == "Landroid/widget/FrameLayout$LayoutParams;" || owner == "Landroid/widget/RelativeLayout$LayoutParams;") && (f.name == "width" || f.name == "height") && f.typeOf == "I" {
+			d := f
+			d.owner = "Landroid/view/ViewGroup$LayoutParams;"
+			return d, false, true
+		}
+		cl := m.prog.clases[owner]
+		if cl == nil {
+			return dexField{}, false, false
+		}
+		if declarado, ok := cl.camposDeclarados[f.name]; ok && declarado.typeOf == f.typeOf {
+			return declarado, cl.camposEstaticos[f.name], true
+		}
+		for _, i := range cl.interfaces {
+			if d, e, ok := busca(i); ok {
+				return d, e, true
+			}
+		}
+		return busca(cl.super)
+	}
+	if d, e, ok := busca(f.owner); ok {
+		if e != estatico {
+			return f, nuevaExcepcion("Ljava/lang/IncompatibleClassChangeError;", "%s.%s: static/instance mismatch", d.owner, d.name)
+		}
+		return d, nil
+	}
+	return f, nil
+}
+
 func (m *maquinaDalvik) leeCampo(d *dexFile, idx uint32, receptor any, estatico bool) (any, error) {
 	if d == nil {
 		d = m.prog.dex
@@ -8561,7 +9805,10 @@ func (m *maquinaDalvik) leeCampo(d *dexFile, idx uint32, receptor any, estatico 
 	if int(idx) >= len(d.fields) {
 		return nil, fmt.Errorf("campo %d fuera de field_ids", idx)
 	}
-	f := d.fields[idx]
+	f, err := m.resuelveCampoDEX(d.fields[idx], estatico)
+	if err != nil {
+		return nil, err
+	}
 	if estatico {
 		return m.leeEstatico(f)
 	}
@@ -8760,7 +10007,43 @@ func (m *maquinaDalvik) errorDeInicializador(err error) error {
 	return envoltorio
 }
 
+func (m *maquinaDalvik) emptyListJavaD217() *objetoDalvik {
+	if m.emptyListD217 == nil {
+		m.emptyListD217 = &objetoDalvik{clase: "Ljava/util/ArrayList;", campos: map[string]any{"lista.inmutable": true}, lista: []any{}}
+	}
+	return m.emptyListD217
+}
 func (m *maquinaDalvik) leeEstatico(f dexField) (any, error) {
+	if f.owner == "Ljava/util/Collections;" && f.name == "EMPTY_LIST" && f.typeOf == "Ljava/util/List;" {
+		return m.emptyListJavaD217(), nil
+	}
+
+	if f.owner == f.typeOf {
+		if v := m.graphicsEnumD19(f.owner, f.name); v != nil {
+			return v, nil
+		}
+	}
+
+	if f.name == "TYPE" && f.typeOf == "Ljava/lang/Class;" {
+		if desc, ok := map[string]string{"Ljava/lang/Boolean;": "Z", "Ljava/lang/Byte;": "B", "Ljava/lang/Character;": "C", "Ljava/lang/Short;": "S", "Ljava/lang/Integer;": "I", "Ljava/lang/Long;": "J", "Ljava/lang/Float;": "F", "Ljava/lang/Double;": "D", "Ljava/lang/Void;": "V"}[f.owner]; ok {
+			return m.clasePrimitiva(desc), nil
+		}
+	}
+
+	if f.owner == "Ljava/nio/charset/StandardCharsets;" && f.name == "UTF_8" && f.typeOf == "Ljava/nio/charset/Charset;" {
+		if m.charsetUTF8 == nil {
+			m.charsetUTF8 = &objetoDalvik{clase: f.typeOf, campos: map[string]any{"charset.name": "UTF-8"}}
+		}
+		return m.charsetUTF8, nil
+	}
+
+	// Environment expone estos nombres de directorio del framework Android, no rutas del host.
+	if f.owner == "Landroid/os/Environment;" && f.typeOf == "Ljava/lang/String;" {
+		if valor, ok := map[string]string{"DIRECTORY_MUSIC": "Music", "DIRECTORY_PODCASTS": "Podcasts", "DIRECTORY_RINGTONES": "Ringtones", "DIRECTORY_ALARMS": "Alarms", "DIRECTORY_NOTIFICATIONS": "Notifications", "DIRECTORY_PICTURES": "Pictures", "DIRECTORY_MOVIES": "Movies", "DIRECTORY_DOWNLOADS": "Download", "DIRECTORY_DCIM": "DCIM", "DIRECTORY_DOCUMENTS": "Documents", "DIRECTORY_AUDIOBOOKS": "Audiobooks", "DIRECTORY_SCREENSHOTS": "Screenshots", "DIRECTORY_RECORDINGS": "Recordings", "MEDIA_MOUNTED": "mounted", "MEDIA_MOUNTED_READ_ONLY": "mounted_ro", "MEDIA_REMOVED": "removed", "MEDIA_UNKNOWN": "unknown", "MEDIA_UNMOUNTED": "unmounted", "MEDIA_CHECKING": "checking", "MEDIA_NOFS": "nofs", "MEDIA_SHARED": "shared", "MEDIA_BAD_REMOVAL": "bad_removal", "MEDIA_UNMOUNTABLE": "unmountable", "MEDIA_EJECTING": "ejecting"}[f.name]; ok {
+			return cadenaObjeto(valor), nil
+		}
+	}
+
 	// android.system.OsConstants es parte del framework y no aparece en el DEX de la app. Las
 	// apps que implementan stat(2) en Java suelen copiar estos valores a sus constantes propias
 	// desde <clinit>; devolver cero para el framework convertía directorios y archivos en tipos
@@ -8784,9 +10067,7 @@ func (m *maquinaDalvik) leeEstatico(f dexField) (any, error) {
 	// cortaba la ejecución en el guardián de receptor nulo. Se entrega el mismo objeto que el stub
 	// `Boolean.valueOf` construye, con el bit que dice el nombre del campo.
 	if f.owner == "Ljava/lang/Boolean;" && (f.name == "FALSE" || f.name == "TRUE") {
-		return &objetoDalvik{clase: "Ljava/lang/Boolean;", campos: map[string]any{
-			"Ljava/lang/Boolean;.value": boolAInt(f.name == "TRUE"),
-		}}, nil
+		return m.booleanD217(f.name == "TRUE"), nil
 	}
 	// Build pertenece al framework del Android invitado, no al DEX de la app. Sus valores forman
 	// un perfil coherente con el ABI que ejecuta el guest ARM64 y no se leen del host.
@@ -8970,7 +10251,10 @@ func (m *maquinaDalvik) escribeCampo(d *dexFile, idx uint32, receptor any, v any
 	if int(idx) >= len(d.fields) {
 		return fmt.Errorf("campo %d fuera de field_ids", idx)
 	}
-	f := d.fields[idx]
+	f, err := m.resuelveCampoDEX(d.fields[idx], estatico)
+	if err != nil {
+		return err
+	}
 	if estatico {
 		cl, ok := m.prog.clases[f.owner]
 		if !ok {
@@ -9148,22 +10432,42 @@ func (m *maquinaDalvik) intentaMatematica(candidatos []string, nombre, proto str
 			return javaMathRoundFloat64(valor), true, nil
 		}
 	}
-	num := func(i int) float64 {
-		if i >= len(vals) {
-			return 0
-		}
-		switch v := vals[i].(type) {
-		case float64:
-			return v
-		case float32:
-			return float64(v)
-		case int64:
-			return float64(v)
-		case int32:
-			return float64(v)
-		}
-		return 0
+	// El descriptor distingue una constante int/long de los bits IEEE de float/double.
+	if len(vals) != len(ps) {
+		return nil, false, nil
 	}
+	numeros := make([]float64, len(vals))
+	for i, tipo := range ps {
+		switch tipo {
+		case "F":
+			v, err := aFloat32(vals[i])
+			if err != nil {
+				return nil, true, err
+			}
+			numeros[i] = float64(v)
+		case "D":
+			v, err := aFloat64(vals[i])
+			if err != nil {
+				return nil, true, err
+			}
+			numeros[i] = v
+		case "I":
+			v, err := aInt32(vals[i])
+			if err != nil {
+				return nil, true, err
+			}
+			numeros[i] = float64(v)
+		case "J":
+			v, err := aInt64(vals[i])
+			if err != nil {
+				return nil, true, err
+			}
+			numeros[i] = float64(v)
+		default:
+			return nil, false, nil
+		}
+	}
+	num := func(i int) float64 { return numeros[i] }
 	unarias := map[string]func(float64) float64{
 		"sqrt": math.Sqrt, "cbrt": math.Cbrt, "exp": math.Exp, "expm1": math.Expm1,
 		"log": math.Log, "log10": math.Log10, "log1p": math.Log1p,
@@ -9197,6 +10501,9 @@ func (m *maquinaDalvik) intentaMatematica(candidatos []string, nombre, proto str
 			return math.Ldexp(num(0), int(num(1))), true, nil
 		}
 	case "abs":
+		if len(vals) != 1 {
+			return nil, false, nil
+		}
 		switch ret {
 		case "D":
 			return math.Abs(num(0)), true, nil
@@ -9218,15 +10525,15 @@ func (m *maquinaDalvik) intentaMatematica(candidatos []string, nombre, proto str
 			switch ret {
 			case "D":
 				if nombre == "min" {
-					return math.Min(num(0), num(1)), true, nil
+					return javaMinMax(num(0), num(1), false), true, nil
 				}
-				return math.Max(num(0), num(1)), true, nil
+				return javaMinMax(num(0), num(1), true), true, nil
 			case "F":
 				a, b := num(0), num(1)
 				if nombre == "min" {
-					return float32(math.Min(a, b)), true, nil
+					return float32(javaMinMax(a, b, false)), true, nil
 				}
-				return float32(math.Max(a, b)), true, nil
+				return float32(javaMinMax(a, b, true)), true, nil
 			case "I":
 				a, _ := vals[0].(int32)
 				b, _ := vals[1].(int32)
@@ -9255,6 +10562,9 @@ func (m *maquinaDalvik) intentaMatematica(candidatos []string, nombre, proto str
 		if ret == "I" && len(ps) >= 2 && ps[0] == "I" {
 			a, _ := vals[0].(int32)
 			b, _ := vals[1].(int32)
+			if b == 0 {
+				return nil, true, nuevaExcepcion("Ljava/lang/ArithmeticException;", "/ by zero")
+			}
 			q := a / b
 			if b != 0 && a%b != 0 && (a < 0) != (b < 0) {
 				q--
@@ -9265,6 +10575,9 @@ func (m *maquinaDalvik) intentaMatematica(candidatos []string, nombre, proto str
 		if ret == "I" && len(ps) >= 2 && ps[0] == "I" {
 			a, _ := vals[0].(int32)
 			b, _ := vals[1].(int32)
+			if b == 0 {
+				return nil, true, nuevaExcepcion("Ljava/lang/ArithmeticException;", "/ by zero")
+			}
 			r := a % b
 			if b != 0 && r != 0 && (a < 0) != (b < 0) {
 				r += b
@@ -9275,31 +10588,66 @@ func (m *maquinaDalvik) intentaMatematica(candidatos []string, nombre, proto str
 	return nil, false, nil
 }
 
-func javaMathRoundFloat32(valor float32) int32 {
-	if math.IsNaN(float64(valor)) {
-		return 0
+// Java prioriza NaN incluso si el otro operando es infinito; Go Min/Max no.
+func javaMinMax(a, b float64, max bool) float64 {
+	if math.IsNaN(a) {
+		return a
 	}
-	if math.IsInf(float64(valor), 1) || valor >= float32(math.MaxInt32) {
-		return math.MaxInt32
+	if math.IsNaN(b) {
+		return b
 	}
-	if math.IsInf(float64(valor), -1) || valor <= float32(math.MinInt32) {
-		return math.MinInt32
+	if max {
+		return math.Max(a, b)
 	}
-	return int32(math.Floor(float64(float32(valor + 0.5))))
+	return math.Min(a, b)
 }
 
-func javaMathRoundFloat64(valor float64) int64 {
-	if math.IsNaN(valor) {
+// JLS: truncamiento hacia cero, NaN a cero, saturación en ambos extremos.
+func javaFloatToInt(v float64) int32 {
+	if math.IsNaN(v) {
 		return 0
 	}
-	if math.IsInf(valor, 1) || valor >= 0x1p63 {
+	if v >= 0x1p31 {
+		return math.MaxInt32
+	}
+	if v <= -0x1p31 {
+		return math.MinInt32
+	}
+	return int32(v)
+}
+func javaFloatToLong(v float64) int64 {
+	if math.IsNaN(v) {
+		return 0
+	}
+	if v >= 0x1p63 {
 		return math.MaxInt64
 	}
-	if math.IsInf(valor, -1) || valor <= -0x1p63 {
+	if v <= -0x1p63 {
 		return math.MinInt64
 	}
-	return int64(math.Floor(valor + 0.5))
+	return int64(v)
 }
+
+// Comparar la fracción evita el redondeo adicional de x+0.5 cerca de medio y de enteros grandes.
+func javaRound(v float64) float64 {
+	if math.IsNaN(v) || math.IsInf(v, 0) {
+		return v
+	}
+	if math.Abs(v) >= 0x1p52 {
+		return v
+	}
+	// La resta exacta para positivos y negativos cerca de medio evita perder el bit de redondeo.
+	i, f := math.Modf(v)
+	if f >= 0.5 {
+		return i + 1
+	}
+	if f < -0.5 {
+		return i - 1
+	}
+	return i
+}
+func javaMathRoundFloat32(v float32) int32 { return javaFloatToInt(javaRound(float64(v))) }
+func javaMathRoundFloat64(v float64) int64 { return javaFloatToLong(javaRound(v)) }
 
 // intentaAtomico modela la familia `java.util.concurrent.atomic` sin nombrar ninguna aplicación.
 // `AtomicReferenceFieldUpdater` no guarda el valor: enlaza un campo de un objeto Dalvik; y
@@ -10122,7 +11470,7 @@ func (m *maquinaDalvik) invoca(op byte, d *dexFile, idx uint32, palabras []int, 
 			// WebpBitmapFactory.<clinit> del propio DEX, que solicita libglide-webp.
 			if clase := m.prog.clases[ref.owner]; clase != nil {
 				if err := m.inicializaParaAccesoEstatico(clase); err != nil {
-					return nil, err
+					return nil, fmt.Errorf("inicialización de %s antes de %s: %w", claseCorta(clase.nombre), ref.name, err)
 				}
 			}
 			if met := m.buscaMetodo(ref.owner, ref.name, proto); met != nil {
@@ -10196,6 +11544,9 @@ func (m *maquinaDalvik) invoca(op byte, d *dexFile, idx uint32, palabras []int, 
 			candidatos = append(m.jerarquiaDelDex(obj.claseConcreta), candidatos...)
 		}
 		candidatos = append(m.jerarquiaDelDex(obj.clase), candidatos...)
+	} else if esEstatico && m.prog != nil {
+		// Inherited static methods may be referenced by a DEX subclass, without a receiver.
+		candidatos = append(candidatos, m.jerarquiaDelDex(ref.owner)...)
 	}
 	if v, ok, err := m.intentaStub(candidatos, nombre, proto, vals, receptor); ok || err != nil {
 		return v, err
@@ -10866,6 +12217,20 @@ func (m *maquinaDalvik) resolveAttributeDeTema(tema *objetoDalvik, id any, dest 
 	if !hay {
 		m.avisa("tema-sintetico: attr %#08x no está en los estilos de resources.arsc; devuelve false", idAttr)
 		return int32(0), true, nil
+	}
+	if sigue {
+		for i := 0; i < 32 && v.tipo == tipoAtributo; i++ {
+			a, ok := colorAttrD16(tema, v.datos)
+			if !ok {
+				m.avisa("tema-sintetico: attr %#08x apunta a un id ausente de resources.arsc; devuelve false", idAttr)
+				return int32(0), true, nil
+			}
+			v = a
+		}
+		if v.tipo == tipoAtributo {
+			m.avisa("tema-sintetico: attr %#08x contiene una cadena cíclica o demasiado profunda; devuelve false", idAttr)
+			return int32(0), true, nil
+		}
 	}
 	recurso, datos, tipo, bien := resuelveValorDeTema(tabla, v, sigue, 0)
 	if !bien {
@@ -12477,7 +13842,16 @@ func (m *maquinaDalvik) atiendeCompose(ref *dexMethod, receptor any, vals []any)
 			}
 		}
 		if alcance == nil {
-			alcance = &objetoDalvik{clase: "Landroidx/compose/animation/AnimatedContentScope;", campos: map[string]any{}}
+			if m.prog.clases["Landroidx/compose/animation/AnimatedContentScopeImpl;"] != nil && m.prog.clases["Landroidx/compose/animation/AnimatedVisibilityScopeImpl;"] != nil && m.prog.clases["Landroidx/compose/animation/core/TransitionInstance;"] != nil {
+				scope, err := m.alcanceVisibleD20(vals[0])
+				if err != nil {
+					return nil, true, fmt.Errorf("AnimatedContent initial visible scope: %w", err)
+				}
+				alcance = scope
+			} else {
+				alcance = &objetoDalvik{clase: "Landroidx/compose/animation/AnimatedContentScope;", campos: map[string]any{}}
+				m.avisaCompose("compose:AnimatedContent: legacy scope without transition implementation")
+			}
 		}
 		transicion, _ := vals[0].(*objetoDalvik)
 		if transicion != nil {
@@ -12533,6 +13907,21 @@ func (m *maquinaDalvik) atiendeCompose(ref *dexMethod, receptor any, vals []any)
 		}
 		m.avisaCompose("compose:Scaffold: ranuras ejecutadas; medidas y colocación no modeladas")
 		return nil, true, nil
+	case ref.owner == "Landroidx/compose/runtime/ComposablesKt;" && ref.name == "getCurrentCompositeKeyHashCode" && ref.proto.returnType == "J" && len(ref.proto.params) == 2 && ref.proto.params[0] == "Landroidx/compose/runtime/Composer;" && ref.proto.params[1] == "I" && len(vals) == 2:
+		// The tracked group path identifies model slots, not the full Android Composer internals.
+		// Use a deterministic hash of the actual model path, not an arbitrary null long.
+		if c, ok := vals[0].(*objetoDalvik); ok && c != nil && c.campos[marcadorComposer] == true {
+			var h uint64
+			for _, g := range m.composicionDe().grupos {
+				n, e := strconv.ParseInt(g, 10, 64)
+				if e != nil {
+					continue
+				}
+				h = (h<<3 | h>>61) ^ uint64(n)
+			}
+			m.avisaCompose("compose: CompositeKeyHashCode de la ruta de grupos del modelo (aproximacion)")
+			return int64(h), true, nil
+		}
 	case ref.owner == "Landroidx/compose/runtime/ComposablesKt;" &&
 		ref.name == "getCurrentCompositeKeyHash" && len(vals) == 2:
 		// El modelo asigna identidad de slot por método y grupos Compose; no tiene el hash interno
@@ -13130,7 +14519,629 @@ func (m *maquinaDalvik) atiendeContextoDisponible(nombre, proto string, receptor
 // intentaStub resuelve las llamadas de framework que la app toca. `candidatos` son las clases por
 // las que se busca (la del objeto, la que declara el método); los sufijos bastan porque lo que
 // distingue un `setText` es el nombre y su firma, no la jerarquía entera del framework.
+// D16: ColorStateList represents ordered state specifications, not a fallback color.
+type colorStateD16 struct {
+	states []int32
+	color  int32
+}
+type colorListD16 []colorStateD16
+
+func (c colorListD16) defaultColor() int32 {
+	if len(c) == 0 {
+		return 0xffff0000 - 0x100000000
+	}
+	for i := len(c) - 1; i >= 0; i-- {
+		if len(c[i].states) == 0 {
+			return c[i].color
+		}
+	}
+	return c[0].color
+}
+func (c colorListD16) colorFor(states []int32, fallback int32) int32 {
+	for _, item := range c {
+		match := true
+		for _, spec := range item.states {
+			if spec == 0 {
+				break
+			}
+			target := spec
+			if target < 0 {
+				target = -target
+			}
+			found := false
+			for _, s := range states {
+				if s == 0 {
+					break
+				}
+				if s == target {
+					found = true
+					break
+				}
+			}
+			if found != (spec > 0) {
+				match = false
+				break
+			}
+		}
+		if match {
+			return item.color
+		}
+	}
+	return fallback
+}
+func colorObjectD16(c colorListD16) *objetoDalvik {
+	return &objetoDalvik{clase: "Landroid/content/res/ColorStateList;", campos: map[string]any{"color.list": c}}
+}
+func intArrayD16(v any) ([]int32, bool) {
+	if v == nil || v == int32(0) {
+		return nil, true
+	}
+	a, ok := v.(*arregloDalvik)
+	if !ok || a == nil || a.tipo != "[I" {
+		return nil, false
+	}
+	out := make([]int32, len(a.datos))
+	for i, x := range a.datos {
+		n, e := aInt32(x)
+		if e != nil {
+			return nil, false
+		}
+		out[i] = n
+	}
+	return out, true
+}
+
+// Unlike the older approximate theme reader, a color lookup cannot scan unrelated styles.
+func colorAttrD16(tema *objetoDalvik, id uint32) (valor, bool) {
+	t := tablaDeTemaSintetico(tema)
+	if t == nil {
+		return valor{}, false
+	}
+	n, _ := aInt32(tema.campos["tema.id"])
+	if n == 0 {
+		return valor{}, false
+	}
+	v, ok := (&contextoVista{tabla: t}).valoresDeEstilo(uint32(n), 0)[id]
+	return v, ok
+}
+
+// Stable public literal android.R.color entries from SDK 34 resources.arsc.
+// Dynamic/system palettes and framework selectors require a framework resource provider.
+func colorFrameworkD16(id uint32) (uint32, bool) {
+	switch id {
+	case 0x01060000:
+		return 0xffaaaaaa, true // darker_gray
+	case 0x0106000b:
+		return 0xffffffff, true // white
+	case 0x0106000c:
+		return 0xff000000, true // black
+	case 0x0106000d:
+		return 0x00000000, true // transparent
+	case 0x0106000e:
+		return 0xff000000, true // background_dark
+	case 0x0106000f:
+		return 0xffffffff, true // background_light
+	case 0x01060012:
+		return 0xff33b5e5, true // holo_blue_light
+	case 0x01060013:
+		return 0xff0099cc, true // holo_blue_dark
+	case 0x01060014:
+		return 0xff99cc00, true // holo_green_light
+	case 0x01060015:
+		return 0xff669900, true // holo_green_dark
+	case 0x01060016:
+		return 0xffff4444, true // holo_red_light
+	case 0x01060017:
+		return 0xffcc0000, true // holo_red_dark
+	case 0x01060018:
+		return 0xffffbb33, true // holo_orange_light
+	case 0x01060019:
+		return 0xffff8800, true // holo_orange_dark
+	case 0x0106001a:
+		return 0xffaa66cc, true // holo_purple
+	case 0x0106001b:
+		return 0xff00ddff, true // holo_blue_bright
+	}
+	return 0, false
+}
+func (m *maquinaDalvik) colorListD16(t *tablaRecursos, tema *objetoDalvik, v valor, depth int) (colorListD16, error) {
+	fail := func(format string, args ...any) (colorListD16, error) {
+		return nil, nuevaExcepcion("Landroid/content/res/Resources$NotFoundException;", format, args...)
+	}
+	if depth >= 32 {
+		return fail("color resource reference cycle or excessive depth")
+	}
+	switch v.tipo {
+	case 0x1c, 0x1d, 0x1e, 0x1f:
+		return colorListD16{{color: int32(v.datos)}}, nil
+	case tipoAtributo:
+		a, ok := colorAttrD16(tema, v.datos)
+		if !ok {
+			return fail("unresolved color theme attribute %#x", v.datos)
+		}
+		return m.colorListD16(t, tema, a, depth+1)
+	case tipoReferencia:
+		if argb, ok := colorFrameworkD16(v.datos); ok {
+			return colorListD16{{color: int32(argb)}}, nil
+		}
+		if t != nil {
+			if a, ok := t.valorDeId(v.datos); ok {
+				return m.colorListD16(t, tema, a, depth+1)
+			}
+		}
+		return fail("color resource %#x not found", v.datos)
+	case tipoCadena:
+		if t == nil || int(v.datos) >= len(t.global.cadenas) || m.apk == nil {
+			return fail("color XML unavailable")
+		}
+		name := t.global.cadenas[v.datos]
+		if !strings.HasSuffix(name, ".xml") {
+			return fail("not a color XML: %s", name)
+		}
+		data, e := entradaDeZip(m.apk, name)
+		if e != nil {
+			return fail("%s: %v", name, e)
+		}
+		ax, e := leeAXML(data)
+		if e != nil {
+			return fail("%s: %v", name, e)
+		}
+		root, e := (&contextoVista{axml: ax, tabla: t}).arbol()
+		if e != nil || root.nombre != "selector" {
+			return fail("invalid color selector %s", name)
+		}
+		var out colorListD16
+		for _, item := range root.hijos {
+			if item.nombre != "item" {
+				continue
+			}
+			col, ok := item.atributo(uriDeRecursos, "color")
+			if !ok {
+				return fail("selector item has no color: %s", name)
+			}
+			colors, e := m.colorListD16(t, tema, col, depth+1)
+			if e != nil {
+				return nil, e
+			}
+			c := uint32(colors.defaultColor())
+			alpha := float64(1)
+			if a, ok := item.atributo(uriDeRecursos, "alpha"); ok {
+				for j := 0; j < 32 && (a.tipo == tipoReferencia || a.tipo == tipoAtributo); j++ {
+					var found bool
+					if a.tipo == tipoReferencia {
+						a, found = t.valorDeId(a.datos)
+					} else {
+						a, found = colorAttrD16(tema, a.datos)
+					}
+					if !found {
+						return fail("unresolved selector alpha")
+					}
+				}
+				if a.tipo != tipoFlotante {
+					return fail("unsupported selector alpha type %#x", a.tipo)
+				}
+				alpha = float64(math.Float32frombits(a.datos))
+				if math.IsNaN(alpha) {
+					return fail("invalid selector alpha")
+				}
+			}
+			c = (c & 0xffffff) | (uint32(math.Round(math.Max(0, math.Min(255, float64(c>>24)*alpha)))) << 24)
+			row := colorStateD16{color: int32(c)}
+			for _, a := range item.attrs {
+				if a.nombre == "color" || a.nombre == "alpha" {
+					continue
+				}
+				if a.nombre == "lStar" {
+					return fail("selector lStar not implemented")
+				}
+				if a.id == 0 || a.valor.tipo != tipoBooleano {
+					return fail("unsupported selector state %s", a.nombre)
+				}
+				state := int32(a.id)
+				if a.valor.datos == 0 {
+					state = -state
+				}
+				row.states = append(row.states, state)
+			}
+			out = append(out, row)
+		}
+		if len(out) == 0 {
+			return fail("empty color selector %s", name)
+		}
+		return out, nil
+	}
+	return fail("value type %#x is not a color", v.tipo)
+}
+
+const handlerD16 = "Landroid/os/Handler;"
+const looperD16 = "Landroid/os/Looper;"
+const callbackD16 = "Landroid/os/Handler$Callback;"
+
+func (m *maquinaDalvik) initHandlerD16(obj *objetoDalvik, proto string, vals []any, async bool) error {
+	if obj.campos == nil {
+		obj.campos = map[string]any{}
+	}
+	looper := m.looperPrincipalSintetico()
+	var cb *objetoDalvik
+	if strings.HasPrefix(proto, "("+looperD16) {
+		var ok bool
+		looper, ok = vals[0].(*objetoDalvik)
+		if !ok || looper == nil {
+			return nuevaExcepcion("Ljava/lang/NullPointerException;", "looper")
+		}
+	}
+	if strings.Contains(proto, callbackD16) {
+		i := 0
+		if strings.HasPrefix(proto, "("+looperD16) {
+			i = 1
+		}
+		cb, _ = vals[i].(*objetoDalvik)
+	}
+	if strings.HasSuffix(proto, "Z)V") && len(vals) > 0 {
+		async = boolDe(vals[len(vals)-1])
+	}
+	obj.campos["handler.looper"] = looper
+	obj.campos["handler.callback"] = cb
+	obj.campos["handler.async"] = async
+	return nil
+}
+func (m *maquinaDalvik) asyncHandlerD16(proto string, vals []any) (any, bool, error) {
+	if proto != "("+looperD16+")"+handlerD16 && proto != "("+looperD16+callbackD16+")"+handlerD16 {
+		return nil, false, nil
+	}
+	h := &objetoDalvik{clase: handlerD16}
+	if err := m.initHandlerD16(h, proto, vals, true); err != nil {
+		return nil, true, err
+	}
+	return h, true, nil
+}
+func (m *maquinaDalvik) dispatchMessageD16(h, msg *objetoDalvik) error {
+	if r, ok := msg.campos["message.callback"].(*objetoDalvik); ok && r != nil {
+		return m.ejecutaRunnable(r, "Handler.dispatchMessage")
+	}
+	if cb, ok := h.campos["handler.callback"].(*objetoDalvik); ok && cb != nil {
+		p := "(Landroid/os/Message;)Z"
+		met := m.buscaMetodo(cb.clase, "handleMessage", p)
+		if met == nil {
+			return fmt.Errorf("Handler.Callback.handleMessage not implemented")
+		}
+		v, e := m.ejecutaCuerpo(cb.clase, met, []any{cb, msg}, []string{cb.clase, "Landroid/os/Message;"})
+		if e != nil {
+			return e
+		}
+		if boolDe(v) {
+			return nil
+		}
+	}
+	p := "(Landroid/os/Message;)V"
+	if met := m.buscaMetodo(h.clase, "handleMessage", p); met != nil {
+		_, e := m.ejecutaCuerpo(h.clase, met, []any{h, msg}, []string{h.clase, "Landroid/os/Message;"})
+		return e
+	}
+	return nil
+}
+func (m *maquinaDalvik) enqueueMessageD16(h, msg *objetoDalvik, delay int64) (any, bool, error) {
+	if msg == nil {
+		return nil, true, nuevaExcepcion("Ljava/lang/NullPointerException;", "message")
+	}
+	if msg.campos == nil {
+		msg.campos = map[string]any{}
+	}
+	if msg.campos["message.inUse"] == true {
+		return nil, true, nuevaExcepcion("Ljava/lang/IllegalStateException;", "message already in use")
+	}
+	msg.campos["message.inUse"] = true
+	if h.campos["handler.async"] == true {
+		msg.campos["message.async"] = true
+	}
+	msg.campos["message.target"] = h
+	if delay < 0 {
+		delay = 0
+	}
+	now := m.ahora()
+	if delay > math.MaxInt64-now {
+		m.avisa("Handler.dispatchMessage con un retraso que no cabe en el reloj lógico: la tarea queda en %d ms", int64(math.MaxInt64))
+		delay = math.MaxInt64 - now
+	}
+	r, _ := msg.campos["message.callback"].(*objetoDalvik)
+	m.programa(now+delay, "Handler.dispatchMessage", r, func() error { return m.dispatchMessageD16(h, msg) })
+	t := &m.cola[len(m.cola)-1]
+	t.handler = h
+	t.message = msg
+	return int32(1), true, nil
+}
+
+// IdentityHashMap uses Java reference identity, never the text-based map key
+// used by the approximate general collections. The same backing state powers
+// keySet, SetFromMap, and their iterators.
+type identityEntryD217 struct{ key, value any }
+type identityMapD217 struct {
+	entries []identityEntryD217
+	version uint64
+}
+type identityViewD217 struct {
+	data       *identityMapD217
+	setFromMap bool
+}
+type identityCursorD217 struct {
+	data       *identityMapD217
+	version    uint64
+	next, last int
+}
+
+func identityEqualD217(a, b any) bool {
+	if esNuloDalvikRef(a) || esNuloDalvikRef(b) {
+		return esNuloDalvikRef(a) && esNuloDalvikRef(b)
+	}
+	// Raw strings are interned literals in the current interpreter; allocated
+	// String objects, arrays, and other references retain their own identities.
+	return igualesDalvik(a, b)
+}
+func (d *identityMapD217) index(key any) int {
+	for i, e := range d.entries {
+		if identityEqualD217(e.key, key) {
+			return i
+		}
+	}
+	return -1
+}
+func (d *identityMapD217) put(key, value any) any {
+	if i := d.index(key); i >= 0 {
+		old := d.entries[i].value
+		d.entries[i].value = value
+		return old
+	}
+	d.entries = append(d.entries, identityEntryD217{key, value})
+	d.version++
+	return nil
+}
+func (d *identityMapD217) remove(i int) any {
+	if i < 0 {
+		return nil
+	}
+	old := d.entries[i].value
+	d.entries = slices.Delete(d.entries, i, i+1)
+	d.version++
+	return old
+}
+func (d *identityMapD217) keys() []any {
+	out := make([]any, 0, len(d.entries))
+	for _, e := range d.entries {
+		out = append(out, e.key)
+	}
+	return out
+}
+func identityMapObjectD217(o *objetoDalvik) *identityMapD217 {
+	if o == nil {
+		return nil
+	}
+	if d, ok := o.campos["identityMap.D217"].(*identityMapD217); ok {
+		return d
+	}
+	if o.clase != "Ljava/util/IdentityHashMap;" && o.claseConcreta != "Ljava/util/IdentityHashMap;" {
+		return nil
+	}
+	if o.campos == nil {
+		o.campos = map[string]any{}
+	}
+	d := &identityMapD217{}
+	o.campos["identityMap.D217"] = d
+	return d
+}
+func identityViewObjectD217(d *identityMapD217, set bool, class string) *objetoDalvik {
+	return &objetoDalvik{clase: class, campos: map[string]any{"identityView.D217": &identityViewD217{d, set}}}
+}
+func (m *maquinaDalvik) identityCollectionsD217(candidates []string, name, proto string, args []any, receiver any) (any, bool, error) {
+	o, _ := receiver.(*objetoDalvik)
+	collections := slices.Contains(candidates, "Ljava/util/Collections;")
+	if collections && o == nil && len(args) == 1 && name == "newSetFromMap" && proto == "(Ljava/util/Map;)Ljava/util/Set;" {
+		if esNuloDalvikRef(args[0]) {
+			return nil, true, nuevaExcepcion("Ljava/lang/NullPointerException;", "map")
+		}
+		mapObj, _ := args[0].(*objetoDalvik)
+		d := identityMapObjectD217(mapObj)
+		if d == nil {
+			return nil, false, nil
+		} // Other Map implementations are not claimed here.
+		if len(d.entries) != 0 {
+			return nil, true, nuevaExcepcion("Ljava/lang/IllegalArgumentException;", "Map is non-empty")
+		}
+		return identityViewObjectD217(d, true, "Ljava/util/Collections$SetFromMap;"), true, nil
+	}
+	if collections && o == nil && len(args) == 1 && name == "synchronizedSet" && proto == "(Ljava/util/Set;)Ljava/util/Set;" {
+		if esNuloDalvikRef(args[0]) {
+			return nil, true, nuevaExcepcion("Ljava/lang/NullPointerException;", "set")
+		}
+		if s, ok := args[0].(*objetoDalvik); ok && s != nil {
+			if v, ok := s.campos["identityView.D217"].(*identityViewD217); ok {
+				return identityViewObjectD217(v.data, v.setFromMap, "Ljava/util/Collections$SynchronizedSet;"), true, nil
+			}
+		}
+	}
+	if o == nil {
+		return nil, false, nil
+	}
+	if it, ok := o.campos["identityCursor.D217"].(*identityCursorD217); ok {
+		switch name + proto {
+		case "hasNext()Z":
+			return boolAInt(it.next < len(it.data.entries)), true, nil
+		case "next()Ljava/lang/Object;":
+			if it.version != it.data.version {
+				return nil, true, nuevaExcepcion("Ljava/util/ConcurrentModificationException;", "")
+			}
+			if it.next >= len(it.data.entries) {
+				return nil, true, nuevaExcepcion("Ljava/util/NoSuchElementException;", "")
+			}
+			it.last = it.next
+			it.next++
+			return it.data.entries[it.last].key, true, nil
+		case "remove()V":
+			if it.last < 0 {
+				return nil, true, nuevaExcepcion("Ljava/lang/IllegalStateException;", "")
+			}
+			if it.version != it.data.version {
+				return nil, true, nuevaExcepcion("Ljava/util/ConcurrentModificationException;", "")
+			}
+			it.data.remove(it.last)
+			it.next = it.last
+			it.last = -1
+			it.version = it.data.version
+			return nil, true, nil
+		}
+	}
+	if view, ok := o.campos["identityView.D217"].(*identityViewD217); ok {
+		d := view.data
+		switch name + proto {
+		case "size()I":
+			return int32(len(d.entries)), true, nil
+		case "isEmpty()Z":
+			return boolAInt(len(d.entries) == 0), true, nil
+		case "contains(Ljava/lang/Object;)Z":
+			return boolAInt(d.index(args[0]) >= 0), true, nil
+		case "add(Ljava/lang/Object;)Z":
+			if !view.setFromMap {
+				return nil, true, nuevaExcepcion("Ljava/lang/UnsupportedOperationException;", "")
+			}
+			return boolAInt(esNuloDalvikRef(d.put(args[0], m.booleanBoxD217()))), true, nil
+		case "remove(Ljava/lang/Object;)Z":
+			i := d.index(args[0])
+			if i < 0 {
+				return int32(0), true, nil
+			}
+			old := d.remove(i)
+			return boolAInt(!view.setFromMap || !esNuloDalvikRef(old)), true, nil
+		case "clear()V":
+			if len(d.entries) > 0 {
+				d.entries = nil
+				d.version++
+			}
+			return nil, true, nil
+		case "iterator()Ljava/util/Iterator;":
+			return &objetoDalvik{clase: "Ljava/util/Iterator;", campos: map[string]any{"identityCursor.D217": &identityCursorD217{data: d, version: d.version, last: -1}}}, true, nil
+		case "toArray()[Ljava/lang/Object;":
+			return &arregloDalvik{tipo: "[Ljava/lang/Object;", datos: d.keys()}, true, nil
+		case "containsAll(Ljava/util/Collection;)Z", "addAll(Ljava/util/Collection;)Z", "removeAll(Ljava/util/Collection;)Z", "retainAll(Ljava/util/Collection;)Z":
+			if esNuloDalvikRef(args[0]) {
+				return nil, true, nuevaExcepcion("Ljava/lang/NullPointerException;", "collection")
+			}
+			elements, ok := elementosDeColeccionFramework(args[0])
+			if !ok {
+				return nil, true, fmt.Errorf("identity set: unmodeled collection")
+			}
+			changed := false
+			switch name {
+			case "containsAll":
+				for _, v := range elements {
+					if d.index(v) < 0 {
+						return int32(0), true, nil
+					}
+				}
+				return int32(1), true, nil
+			case "addAll":
+				if !view.setFromMap {
+					return nil, true, nuevaExcepcion("Ljava/lang/UnsupportedOperationException;", "")
+				}
+				for _, v := range elements {
+					if esNuloDalvikRef(d.put(v, m.booleanBoxD217())) {
+						changed = true
+					}
+				}
+			case "removeAll":
+				for _, v := range elements {
+					if i := d.index(v); i >= 0 {
+						d.remove(i)
+						changed = true
+					}
+				}
+			case "retainAll":
+				for i := len(d.entries) - 1; i >= 0; i-- {
+					found := false
+					for _, v := range elements {
+						if identityEqualD217(v, d.entries[i].key) {
+							found = true
+							break
+						}
+					}
+					if !found {
+						d.remove(i)
+						changed = true
+					}
+				}
+			}
+			return boolAInt(changed), true, nil
+		}
+	}
+	if d := identityMapObjectD217(o); d != nil {
+		switch name + proto {
+		case "<init>()V":
+			return nil, true, nil
+		case "<init>(I)V":
+			n, e := aInt32(args[0])
+			if e != nil {
+				return nil, true, e
+			}
+			if n < 0 {
+				return nil, true, nuevaExcepcion("Ljava/lang/IllegalArgumentException;", "negative capacity")
+			}
+			return nil, true, nil
+		case "size()I":
+			return int32(len(d.entries)), true, nil
+		case "isEmpty()Z":
+			return boolAInt(len(d.entries) == 0), true, nil
+		case "get(Ljava/lang/Object;)Ljava/lang/Object;":
+			if i := d.index(args[0]); i >= 0 {
+				return d.entries[i].value, true, nil
+			}
+			return nil, true, nil
+		case "put(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;":
+			return d.put(args[0], args[1]), true, nil
+		case "containsKey(Ljava/lang/Object;)Z":
+			return boolAInt(d.index(args[0]) >= 0), true, nil
+		case "containsValue(Ljava/lang/Object;)Z":
+			for _, e := range d.entries {
+				if identityEqualD217(e.value, args[0]) {
+					return int32(1), true, nil
+				}
+			}
+			return int32(0), true, nil
+		case "remove(Ljava/lang/Object;)Ljava/lang/Object;":
+			return d.remove(d.index(args[0])), true, nil
+		case "clear()V":
+			if len(d.entries) > 0 {
+				d.entries = nil
+				d.version++
+			}
+			return nil, true, nil
+		case "keySet()Ljava/util/Set;":
+			if v, ok := o.campos["identityKeySet.D217"].(*objetoDalvik); ok {
+				return v, true, nil
+			}
+			v := identityViewObjectD217(d, false, "Ljava/util/IdentityHashMap$KeySet;")
+			o.campos["identityKeySet.D217"] = v
+			return v, true, nil
+		}
+	}
+	return nil, false, nil
+}
+func (m *maquinaDalvik) booleanBoxD217() any { return m.booleanD217(true) }
+func (m *maquinaDalvik) booleanD217(value bool) *objetoDalvik {
+	idx := 0
+	if value {
+		idx = 1
+	}
+	if m.prog == nil {
+		return &objetoDalvik{clase: "Ljava/lang/Boolean;", campos: map[string]any{"Ljava/lang/Boolean;.value": boolAInt(value)}}
+	}
+	if m.prog.booleanBoxesD217[idx] == nil {
+		m.prog.booleanBoxesD217[idx] = &objetoDalvik{clase: "Ljava/lang/Boolean;", campos: map[string]any{"Ljava/lang/Boolean;.value": boolAInt(value)}}
+	}
+	return m.prog.booleanBoxesD217[idx]
+}
+
 func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, vals []any, receptor any) (any, bool, error) {
+	if v, ok, err := m.identityCollectionsD217(candidatos, nombre, proto, vals, receptor); ok || err != nil {
+		return v, ok, err
+	}
 	if !stubsFrameworkActivos {
 		switch nombre {
 		case "getMainLooper", "getPackageManager", "getApplicationContext",
@@ -13173,17 +15184,40 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 	if v, ok, err := m.intentaMatematica(candidatos, nombre, proto, vals); ok || err != nil {
 		return v, ok, err
 	}
+	if es("Ljava/lang/reflect/Modifier;") && receptor == nil && len(vals) == 1 && proto == "(I)Z" {
+		if mask, ok := mascaraModifierJava(nombre); ok {
+			v, err := aInt32(vals[0])
+			if err != nil {
+				return nil, true, err
+			}
+			return boolAInt(v&mask != 0), true, nil
+		}
+	}
+	if es("Landroid/view/Gravity;") && nombre == "getAbsoluteGravity" && proto == "(II)I" && len(vals) == 2 {
+		g, e := aInt32(vals[0])
+		if e != nil {
+			return nil, true, e
+		}
+		d, e := aInt32(vals[1])
+		if e != nil {
+			return nil, true, e
+		}
+		return absoluteGravityD18(g, d), true, nil
+	}
 	// La familia de `Sequence`/`Iterator` se atiende en `atiendeSecuencia`, antes de que el dex
 	// ejecute `generateSequence` y entregue un iterador nulo (enganche en `invoca`).
 	// las clases a las que se les reconoce texto y etiqueta de view: la View genérica que crea
 	// `findViewById` (que un `check-cast` especializa) y los widgets que heredan de TextView
 	esVista := func() bool {
+		if v, ok := receptor.(*objetoDalvik); ok && v != nil && m.prog != nil && (m.esVistaDelProyecto(v.clase) || m.esVistaDelProyecto(v.claseConcreta)) {
+			return true
+		}
 		return es("Landroid/view/View;", "Landroid/widget/TextView;", "Landroid/widget/Button;",
 			"Landroid/widget/EditText;", "Landroid/widget/CheckBox;", "Landroid/widget/Switch;",
 			"Landroid/widget/RadioButton;", "Landroid/widget/CompoundButton;",
 			"Landroid/widget/ToggleButton;", "Landroid/widget/CheckedTextView;",
 			"Landroid/widget/ImageView;", "Landroid/widget/LinearLayout;",
-			"Landroid/widget/FrameLayout;", "Landroid/widget/RelativeLayout;")
+			"Landroid/widget/FrameLayout;", "Landroid/widget/RelativeLayout;", "Landroid/widget/TableLayout;", "Landroid/widget/TableRow;")
 	}
 	// esMarcable es el subconjunto de vistas con estado de marcado: el CompoundButton y sus hijos
 	// (CheckBox, RadioButton, Switch, ToggleButton) y el CheckedTextView de las listas
@@ -13193,7 +15227,309 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			"Landroid/widget/CompoundButton;", "Landroid/widget/CheckedTextView;")
 	}
 	obj, _ := receptor.(*objetoDalvik)
+	if obj != nil && es("Landroid/util/SparseArray;") {
+		if v, ok, err := sparseArrayD213(obj, nombre, proto, vals); ok || err != nil {
+			return v, ok, err
+		}
+	}
+	if obj != nil && es("Landroid/graphics/PointF;") && (nombre == "<init>" || nombre == "set") {
+		if proto == "(FF)V" && len(vals) == 2 {
+			x, e := aFloat32(vals[0])
+			if e != nil {
+				return nil, true, e
+			}
+			y, e := aFloat32(vals[1])
+			if e != nil {
+				return nil, true, e
+			}
+			obj.campos["Landroid/graphics/PointF;.x"] = x
+			obj.campos["Landroid/graphics/PointF;.y"] = y
+			return nil, true, nil
+		}
+		if nombre == "<init>" && proto == "()V" {
+			obj.campos["Landroid/graphics/PointF;.x"] = float32(0)
+			obj.campos["Landroid/graphics/PointF;.y"] = float32(0)
+			return nil, true, nil
+		}
+	}
+	if nombre == "loadAnimator" && es("Landroid/animation/AnimatorInflater;") && proto == "(Landroid/content/Context;I)Landroid/animation/Animator;" && len(vals) == 2 {
+		id, e := aInt32(vals[1])
+		if e != nil {
+			return nil, true, e
+		}
+		v, e := m.loadScaleAnimatorD21(uint32(id))
+		return v, true, e
+	}
+	if obj != nil {
+		if a, ok := obj.campos["animator.scaleD21"].(*scaleAnimationD21); ok {
+			if v, ok, e := m.scaleAnimatorCallD21(obj, a, nombre, proto, vals); ok || e != nil {
+				return v, ok, e
+			}
+		}
+		if esVista() {
+			switch nombre {
+			case "getScaleX", "getScaleY":
+				if proto == "()F" && len(vals) == 0 {
+					return scaleViewD21(obj, "scale"+nombre[len(nombre)-1:], m.ahora()), true, nil
+				}
+			case "setScaleX", "setScaleY":
+				if proto == "(F)V" && len(vals) == 1 {
+					v, e := aFloat32(vals[0])
+					if e != nil {
+						return nil, true, e
+					}
+					obj.campos["vista.scale"+nombre[len(nombre)-1:]+"D21"] = v
+					return nil, true, nil
+				}
+			}
+		}
+	}
+	if obj != nil {
+		if v, ok, e := m.translateAnimationD21(obj, esVista(), nombre, proto, vals); ok || e != nil {
+			return v, ok, e
+		}
+	}
+	if es("Landroid/view/MotionEvent;") && nombre == "obtain" && proto == "(Landroid/view/MotionEvent;)Landroid/view/MotionEvent;" && len(vals) == 1 {
+		from, _ := vals[0].(*objetoDalvik)
+		if from == nil {
+			return nil, true, nuevaExcepcion("Ljava/lang/NullPointerException;", "event")
+		}
+		fields := map[string]any{}
+		for k, v := range from.campos {
+			fields[k] = v
+		}
+		return &objetoDalvik{clase: from.clase, campos: fields}, true, nil
+	}
+	if obj != nil && es("Landroid/view/MotionEvent;") && obj.campos["motion.actionD20"] != nil {
+		switch nombre + proto {
+		case "getActionIndex()I":
+			return int32(0), true, nil
+		case "findPointerIndex(I)I":
+			id, e := aInt32(vals[0])
+			if e != nil {
+				return nil, true, e
+			}
+			if id == 0 {
+				return int32(0), true, nil
+			}
+			return int32(-1), true, nil
+		case "getX(I)F", "getY(I)F":
+			id, e := aInt32(vals[0])
+			if e != nil {
+				return nil, true, e
+			}
+			if id != 0 {
+				return nil, true, nuevaExcepcion("Ljava/lang/IllegalArgumentException;", "pointerIndex")
+			}
+			if nombre == "getX" {
+				return obj.campos["motion.xD20"], true, nil
+			}
+			return obj.campos["motion.yD20"], true, nil
+		case "offsetLocation(FF)V":
+			dx, e := aFloat32(vals[0])
+			if e != nil {
+				return nil, true, e
+			}
+			dy, e := aFloat32(vals[1])
+			if e != nil {
+				return nil, true, e
+			}
+			x, _ := aFloat32(obj.campos["motion.xD20"])
+			y, _ := aFloat32(obj.campos["motion.yD20"])
+			obj.campos["motion.xD20"] = x + dx
+			obj.campos["motion.yD20"] = y + dy
+			return nil, true, nil
+		case "getEventTime()J", "getDownTime()J":
+			key := "motion.timeD217"
+			if nombre == "getDownTime" {
+				key = "motion.downD217"
+			}
+			if t, ok := obj.campos[key].(int64); ok {
+				return t, true, nil
+			}
+			return m.ahora(), true, nil
+		case "getSource()I":
+			return int32(0x1002), true, nil
+		case "recycle()V":
+			return nil, true, nil
+		}
+	}
+	if es("Landroid/view/VelocityTracker;") {
+		if nombre == "obtain" && proto == "()Landroid/view/VelocityTracker;" {
+			return &objetoDalvik{clase: "Landroid/view/VelocityTracker;", campos: map[string]any{}}, true, nil
+		}
+		if obj != nil {
+			switch nombre + proto {
+			case "addMovement(Landroid/view/MotionEvent;)V":
+				ev, _ := vals[0].(*objetoDalvik)
+				if ev == nil {
+					return nil, true, nuevaExcepcion("Ljava/lang/NullPointerException;", "event")
+				}
+				t, _ := ev.campos["motion.timeD217"].(int64)
+				x, _ := aFloat32(ev.campos["motion.xD20"])
+				y, _ := aFloat32(ev.campos["motion.yD20"])
+				hist, _ := obj.campos["vt.samplesD217"].([]velocitySampleD217)
+				if ev.campos["motion.actionD20"] == int32(0) {
+					hist = nil
+				}
+				if len(hist) > 0 && t < hist[len(hist)-1].t {
+					hist = nil
+				}
+				hist = append(hist, velocitySampleD217{t, x, y})
+				if len(hist) > 20 {
+					hist = hist[len(hist)-20:]
+				}
+				obj.campos["vt.samplesD217"] = hist
+				return nil, true, nil
+			case "clear()V", "recycle()V":
+				delete(obj.campos, "vt.samplesD217")
+				delete(obj.campos, "vt.x")
+				delete(obj.campos, "vt.y")
+				return nil, true, nil
+			case "computeCurrentVelocity(IF)V", "computeCurrentVelocity(I)V":
+				units, e := aInt32(vals[0])
+				if e != nil {
+					return nil, true, e
+				}
+				limit := float32(math.MaxFloat32)
+				if len(vals) == 2 {
+					limit, e = aFloat32(vals[1])
+					if e != nil {
+						return nil, true, e
+					}
+				}
+				hist, _ := obj.campos["vt.samplesD217"].([]velocitySampleD217)
+				vx, vy := float32(0), float32(0)
+				if len(hist) > 1 {
+					a, b := hist[len(hist)-2], hist[len(hist)-1]
+					for j := len(hist) - 2; j >= 0 && b.t-hist[j].t <= 100; j-- {
+						a = hist[j]
+					}
+					if dt := b.t - a.t; dt > 0 && dt <= 100 {
+						vx = (b.x - a.x) * float32(units) / float32(dt)
+						vy = (b.y - a.y) * float32(units) / float32(dt)
+					}
+				}
+				obj.campos["vt.x"] = max(-limit, min(limit, vx))
+				obj.campos["vt.y"] = max(-limit, min(limit, vy))
+				return nil, true, nil
+			case "getXVelocity(I)F", "getYVelocity(I)F", "getXVelocity()F", "getYVelocity()F":
+				if len(vals) == 1 {
+					id, _ := aInt32(vals[0])
+					if id != 0 {
+						return float32(0), true, nil
+					}
+				}
+				key := "vt.x"
+				if nombre == "getYVelocity" {
+					key = "vt.y"
+				}
+				v, _ := obj.campos[key].(float32)
+				return v, true, nil
+			}
+		}
+	}
+	if obj != nil && esVista() && nombre == "requestDisallowInterceptTouchEvent" && proto == "(Z)V" && len(vals) == 1 {
+		seen := map[*objetoDalvik]bool{}
+		for p := obj; p != nil && !seen[p]; {
+			seen[p] = true
+			p.campos["vista.disallowInterceptD217"] = boolDe(vals[0])
+			p, _ = p.campos[clavePadreVista].(*objetoDalvik)
+		}
+		return nil, true, nil
+	}
+	if obj != nil && es("Landroid/view/MotionEvent;") && obj.campos["motion.actionD20"] != nil && nombre == "getPointerId" && proto == "(I)I" && len(vals) == 1 {
+		i, e := aInt32(vals[0])
+		if e != nil {
+			return nil, true, e
+		}
+		if i != 0 {
+			return nil, true, nuevaExcepcion("Ljava/lang/IllegalArgumentException;", "pointerIndex")
+		}
+		return int32(0), true, nil
+	}
+	if obj != nil && es("Landroid/view/MotionEvent;") && obj.campos["motion.actionD20"] != nil && len(vals) == 0 {
+		switch nombre {
+		case "getAction", "getActionMasked":
+			return obj.campos["motion.actionD20"], true, nil
+		case "getPointerCount":
+			return int32(1), true, nil
+		case "getRawX":
+			if v, ok := obj.campos["motion.rawXD20"]; ok {
+				return v, true, nil
+			}
+			fallthrough
+		case "getX":
+			return obj.campos["motion.xD20"], true, nil
+		case "getRawY":
+			if v, ok := obj.campos["motion.rawYD20"]; ok {
+				return v, true, nil
+			}
+			fallthrough
+		case "getY":
+			return obj.campos["motion.yD20"], true, nil
+		}
+	}
+	if v, ok, err := m.viewMeasureD214(es("Landroid/view/View;"), es("Landroid/view/ViewGroup;"), esVista(), obj, nombre, proto, vals); ok || err != nil {
+		return v, ok, err
+	}
+	if v, ok, err := m.viewGeometryD19(es("Landroid/view/View$MeasureSpec;"), esVista(), obj, nombre, proto, vals); ok || err != nil {
+		return v, ok, err
+	}
+	if obj != nil && esVista() {
+		switch nombre {
+		case "setLayoutDirection":
+			if proto == "(I)V" && len(vals) == 1 {
+				d, e := aInt32(vals[0])
+				if e != nil {
+					return nil, true, e
+				}
+				if d >= 0 && d <= 3 {
+					obj.campos["vista.layoutDirectionD18"] = d
+				}
+				return nil, true, nil
+			}
+		case "getLayoutDirection":
+			if proto == "()I" && len(vals) == 0 {
+				return layoutDirectionD18(obj), true, nil
+			}
+		}
+	}
+	if obj != nil {
+		if x, ok := obj.campos["xml.parserD17"].(*xmlParserD17); ok {
+			if v, ok, e := x.call(obj, nombre, proto, vals); ok || e != nil {
+				return v, ok, e
+			}
+		}
+		if obj.campos["typedArray.sintetico"] == true {
+			if v, ok, e := m.typedArrayD17(obj, nombre, proto, vals); ok || e != nil {
+				return v, ok, e
+			}
+		}
+	}
+	if obj != nil {
+		if a, ok := obj.campos["animator.floatD17"].(*floatAnimatorD17); ok {
+			if v, ok, e := m.floatAnimatorCallD17(obj, a, nombre, proto, vals); ok || e != nil {
+				return v, ok, e
+			}
+		}
+	}
+	if obj != nil && obj.campos["drawable.resourceD17"] != nil {
+		if v, ok, e := drawableMethodD17(obj, nombre, proto, vals); ok || e != nil {
+			return v, ok, e
+		}
+	}
+
 	if v, ok, err := m.intentaStubXML(candidatos, nombre, proto, vals, receptor); ok || err != nil {
+		return v, ok, err
+	}
+	if v, ok, err := m.textGraphicsD20(es("Landroid/text/TextPaint;", "Landroid/graphics/Paint;"), es("Landroid/text/StaticLayout;", "Landroid/text/Layout;"), es("Landroid/graphics/Typeface;"), obj, nombre, proto, vals); ok || err != nil {
+		return v, ok, err
+	}
+	if v, ok, err := m.graphicsD19(es("Landroid/graphics/Bitmap;"), es("Landroid/graphics/Canvas;"), es("Landroid/graphics/Paint;"), obj, nombre, proto, vals); ok || err != nil {
+		return v, ok, err
+	}
+	if v, ok, err := m.bitmapD18(es("Landroid/graphics/BitmapFactory;"), es("Landroid/graphics/Bitmap;"), obj, nombre, proto, vals); ok || err != nil {
 		return v, ok, err
 	}
 	if obj != nil && obj.nativeBitmap != nil {
@@ -13277,6 +15613,127 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			}
 		}
 	}
+	// RectF's public coordinates are also read directly by guest DEX instructions.
+	if es("Landroid/graphics/RectF;") {
+		read := func(v any) ([4]float32, error) {
+			var r [4]float32
+			o, ok := v.(*objetoDalvik)
+			if !ok || o == nil {
+				return r, nuevaExcepcion("Ljava/lang/NullPointerException;", "RectF")
+			}
+			for i, k := range []string{"left", "top", "right", "bottom"} {
+				r[i], _ = aFloat32(o.campos["Landroid/graphics/RectF;."+k])
+			}
+			return r, nil
+		}
+		write := func(r [4]float32) {
+			for i, k := range []string{"left", "top", "right", "bottom"} {
+				obj.campos["Landroid/graphics/RectF;."+k] = r[i]
+			}
+		}
+		overlap := func(a, b [4]float32) bool { return a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3] }
+		if nombre == "intersects" && proto == "(Landroid/graphics/RectF;Landroid/graphics/RectF;)Z" && len(vals) == 2 {
+			a, e := read(vals[0])
+			if e != nil {
+				return nil, true, e
+			}
+			b, e := read(vals[1])
+			if e != nil {
+				return nil, true, e
+			}
+			return boolAInt(overlap(a, b)), true, nil
+		}
+		if obj != nil {
+			r, _ := read(obj)
+			switch nombre {
+			case "<init>", "set":
+				if proto == "()V" && nombre == "<init>" {
+					write([4]float32{})
+					return nil, true, nil
+				}
+				if proto == "(FFFF)V" && len(vals) == 4 {
+					for i, v := range vals {
+						f, e := aFloat32(v)
+						if e != nil {
+							return nil, true, e
+						}
+						r[i] = f
+					}
+					write(r)
+					return nil, true, nil
+				}
+				if proto == "(Landroid/graphics/Rect;)V" && len(vals) == 1 {
+					o, ok := vals[0].(*objetoDalvik)
+					if !ok || o == nil {
+						return nil, true, nuevaExcepcion("Ljava/lang/NullPointerException;", "Rect")
+					}
+					for i, k := range []string{"left", "top", "right", "bottom"} {
+						n, _ := aInt32(o.campos["Landroid/graphics/Rect;."+k])
+						r[i] = float32(n)
+					}
+					write(r)
+					return nil, true, nil
+				}
+				if proto == "(Landroid/graphics/RectF;)V" && len(vals) == 1 {
+					v, e := read(vals[0])
+					if e != nil {
+						return nil, true, e
+					}
+					write(v)
+					return nil, true, nil
+				}
+			case "offset":
+				if proto == "(FF)V" && len(vals) == 2 {
+					x, e := aFloat32(vals[0])
+					if e != nil {
+						return nil, true, e
+					}
+					y, e := aFloat32(vals[1])
+					if e != nil {
+						return nil, true, e
+					}
+					r[0] += x
+					r[2] += x
+					r[1] += y
+					r[3] += y
+					write(r)
+					return nil, true, nil
+				}
+			case "centerX":
+				if proto == "()F" {
+					return (r[0] + r[2]) / 2, true, nil
+				}
+			case "centerY":
+				if proto == "()F" {
+					return (r[1] + r[3]) / 2, true, nil
+				}
+			case "width":
+				if proto == "()F" {
+					return r[2] - r[0], true, nil
+				}
+			case "height":
+				if proto == "()F" {
+					return r[3] - r[1], true, nil
+				}
+			case "isEmpty":
+				if proto == "()Z" {
+					return boolAInt(r[0] >= r[2] || r[1] >= r[3]), true, nil
+				}
+			case "contains":
+				if proto == "(FF)Z" && len(vals) == 2 {
+					x, e := aFloat32(vals[0])
+					if e != nil {
+						return nil, true, e
+					}
+					y, e := aFloat32(vals[1])
+					if e != nil {
+						return nil, true, e
+					}
+					return boolAInt(r[0] < r[2] && r[1] < r[3] && x >= r[0] && x < r[2] && y >= r[1] && y < r[3]), true, nil
+				}
+			}
+		}
+	}
 	// Rect is the value object AndroidX uses for decor and content padding. The preview stores its
 	// four coordinates in the same field names the DEX reads later, so set/measure calls share state.
 	if obj != nil && (es("Landroid/graphics/Rect;") ||
@@ -13347,6 +15804,37 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 	esPortadorDeParametros := func() bool {
 		return obj != nil && (esVista() || strings.HasSuffix(obj.clase, "ViewPager;"))
 	}
+	if es("Ljava/util/Collections;") && receptor == nil {
+		if nombre == "emptyList" && proto == "()Ljava/util/List;" {
+			return m.emptyListJavaD217(), true, nil
+		}
+		if nombre == "unmodifiableList" && proto == "(Ljava/util/List;)Ljava/util/List;" && len(vals) == 1 {
+			backing, _ := vals[0].(*objetoDalvik)
+			if backing == nil {
+				return nil, true, nuevaExcepcion("Ljava/lang/NullPointerException;", "list")
+			}
+			return &objetoDalvik{clase: "Ljava/util/Collections$UnmodifiableList;", campos: map[string]any{"list.backingD217": backing}}, true, nil
+		}
+	}
+	if obj != nil {
+		if backing, ok := obj.campos["list.backingD217"].(*objetoDalvik); ok {
+			switch nombre {
+			case "add", "addAll", "set", "remove", "removeAll", "retainAll", "clear", "replaceAll", "sort", "removeIf":
+				return nil, true, nuevaExcepcion("Ljava/lang/UnsupportedOperationException;", "")
+			case "size", "isEmpty", "get", "contains", "containsAll", "indexOf", "lastIndexOf", "toArray", "equals", "hashCode", "toString":
+				return m.intentaStub([]string{"Ljava/util/List;", ownerOfD17(backing)}, nombre, proto, vals, backing)
+			case "iterator", "listIterator":
+				r, ok, e := m.intentaStub([]string{"Ljava/util/List;", ownerOfD17(backing)}, nombre, proto, vals, backing)
+				if cursor, ok := r.(*objetoDalvik); ok && cursor != nil {
+					cursor.campos["iterator.readOnlyD217"] = true
+				}
+				return r, ok, e
+			}
+		}
+		if obj.campos["iterator.readOnlyD217"] == true && (nombre == "remove" || nombre == "add" || nombre == "set") {
+			return nil, true, nuevaExcepcion("Ljava/lang/UnsupportedOperationException;", "")
+		}
+	}
 	// esLista reconoce la instancia de `java.util.ArrayList` que creó `new ArrayList()`: el estado
 	// vive en el objeto, así que cada lista lleva sus elementos y `get` respeta su índice. Se mira
 	// la clase del receptor y no la del invoke porque un `List.add` llega declarado en la interfaz.
@@ -13364,6 +15852,58 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 	}
 	// esConjunto reconoce el conjunto que devolvió `getBondedDevices`: no nulo aunque esté vacío.
 	esConjunto := func() bool { return obj != nil && obj.conjunto != nil }
+	if obj != nil && obj.campos["collections.emptySet"] == true {
+		switch nombre {
+		case "add":
+			if proto == "(Ljava/lang/Object;)Z" {
+				return nil, true, nuevaExcepcion("Ljava/lang/UnsupportedOperationException;", "")
+			}
+		case "addAll":
+			if proto == "(Ljava/util/Collection;)Z" && len(vals) == 1 {
+				if esNuloDalvikRef(vals[0]) {
+					return nil, true, nuevaExcepcion("Ljava/lang/NullPointerException;", "collection")
+				}
+				if elems, ok := elementosDeColeccionFramework(vals[0]); ok {
+					if len(elems) == 0 {
+						return int32(0), true, nil
+					}
+					return nil, true, nuevaExcepcion("Ljava/lang/UnsupportedOperationException;", "")
+				}
+			}
+		case "remove":
+			if proto == "(Ljava/lang/Object;)Z" && len(vals) == 1 {
+				return int32(0), true, nil
+			}
+		case "removeAll", "retainAll":
+			if proto == "(Ljava/util/Collection;)Z" && len(vals) == 1 {
+				if esNuloDalvikRef(vals[0]) {
+					return nil, true, nuevaExcepcion("Ljava/lang/NullPointerException;", "collection")
+				}
+				return int32(0), true, nil
+			}
+		case "clear":
+			if proto == "()V" {
+				return nil, true, nil
+			}
+		case "containsAll":
+			if proto == "(Ljava/util/Collection;)Z" && len(vals) == 1 {
+				if esNuloDalvikRef(vals[0]) {
+					return nil, true, nuevaExcepcion("Ljava/lang/NullPointerException;", "collection")
+				}
+				if elems, ok := elementosDeColeccionFramework(vals[0]); ok {
+					return boolAInt(len(elems) == 0), true, nil
+				}
+			}
+		case "hashCode":
+			if proto == "()I" {
+				return int32(0), true, nil
+			}
+		}
+	}
+	if obj != nil && obj.campos["charset.name"] == "UTF-8" && len(vals) == 0 && (nombre == "name" || nombre == "toString") && proto == "()Ljava/lang/String;" {
+		return cadenaObjeto("UTF-8"), true, nil
+	}
+
 	// esPropiedades reconoce un `java.util.Properties` del framework por su clase, no por el estado:
 	// así el conjunto de claves sigue siendo no nulo aunque el dex no haya llamado a `<init>`.
 	esPropiedades := func() bool {
@@ -13460,7 +16000,277 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 		_, marcado := obj.campos["esContexto"]
 		return marcado || strings.HasSuffix(obj.clase, "Landroid/app/Application;") ||
 			strings.HasSuffix(obj.clase, "Landroid/content/Context;") ||
-			m.prog != nil && m.esDe(obj, "Landroid/app/Service;")
+			m.prog != nil && (m.esDe(obj, "Landroid/app/Service;") || m.esDe(obj, "Landroid/content/Context;")) || es("Landroid/content/ContextWrapper;", "Landroid/view/ContextThemeWrapper;")
+	}
+	if stubsFrameworkActivos {
+		if es(handlerD16) && nombre == "createAsync" && receptor == nil {
+			return m.asyncHandlerD16(proto, vals)
+		}
+		if es("Ljava/lang/Class;") && (nombre == "getMethod" || nombre == "getDeclaredMethod") && len(vals) == 2 && claseDeLiteral(obj) == handlerD16 && textoDe(vals[0]) == "createAsync" {
+			if a, ok := vals[1].(*arregloDalvik); ok && a != nil {
+				types := []string{}
+				for _, arg := range a.datos {
+					types = append(types, claseDeLiteral(arg))
+				}
+				p := "(" + strings.Join(types, "") + ")" + handlerD16
+				if p == "("+looperD16+")"+handlerD16 || p == "("+looperD16+callbackD16+")"+handlerD16 {
+					return &objetoDalvik{clase: "Ljava/lang/reflect/Method;", campos: map[string]any{"reflection.method.owner": handlerD16, "reflection.method.name": "createAsync", "reflection.method.proto": p, "reflection.method.params": types, "reflection.method.static": true, "reflection.method.modifiers": int32(9)}}, true, nil
+				}
+			}
+			return nil, true, nuevaExcepcion("Ljava/lang/NoSuchMethodException;", "android.os.Handler.createAsync with requested parameter types")
+		}
+		if es("Ljava/lang/reflect/Method;") && obj != nil && obj.campos["reflection.method.owner"] == handlerD16 && obj.campos["reflection.method.name"] == "createAsync" {
+			switch nombre {
+			case "invoke":
+				if len(vals) == 2 {
+					a, ok := vals[1].(*arregloDalvik)
+					types, _ := obj.campos["reflection.method.params"].([]string)
+					if !ok || a == nil || len(a.datos) != len(types) {
+						return nil, true, nuevaExcepcion("Ljava/lang/IllegalArgumentException;", "wrong number of arguments")
+					}
+					for i, v := range a.datos {
+						if v == nil || v == int32(0) {
+							continue
+						}
+						o, ok := v.(*objetoDalvik)
+						if !ok || o == nil || !m.esDe(o, types[i]) {
+							return nil, true, nuevaExcepcion("Ljava/lang/IllegalArgumentException;", "argument %d type mismatch", i)
+						}
+					}
+					v, ok, e := m.asyncHandlerD16(obj.campos["reflection.method.proto"].(string), a.datos)
+					if ex := excepcionDe(e); ex != nil {
+						wrap := nuevaExcepcion("Ljava/lang/reflect/InvocationTargetException;", "")
+						wrap.objeto.campos["Ljava/lang/Throwable;.cause"] = ex.objeto
+						return nil, true, wrap
+					}
+					return v, ok, e
+				}
+			case "getModifiers":
+				return int32(9), true, nil
+			case "getParameterTypes":
+				types, _ := obj.campos["reflection.method.params"].([]string)
+				a := &arregloDalvik{tipo: "[Ljava/lang/Class;"}
+				for _, t := range types {
+					a.datos = append(a.datos, m.clasePrimitiva(t))
+				}
+				return a, true, nil
+			case "getReturnType":
+				return m.clasePrimitiva(handlerD16), true, nil
+			case "getDeclaringClass":
+				return m.clasePrimitiva(handlerD16), true, nil
+			}
+		}
+		if es("Landroid/os/Message;") {
+			switch nombre {
+			case "obtain":
+				if receptor == nil && proto == "()Landroid/os/Message;" {
+					return &objetoDalvik{clase: "Landroid/os/Message;", campos: map[string]any{}}, true, nil
+				}
+			case "<init>":
+				if obj != nil && proto == "()V" {
+					return nil, true, nil
+				}
+			case "isAsynchronous":
+				if obj != nil && len(vals) == 0 {
+					return boolAInt(obj.campos["message.async"] == true), true, nil
+				}
+			case "setAsynchronous":
+				if obj != nil && len(vals) == 1 {
+					obj.campos["message.async"] = boolDe(vals[0])
+					return nil, true, nil
+				}
+			case "getTarget":
+				if obj != nil && len(vals) == 0 {
+					return obj.campos["message.target"], true, nil
+				}
+			case "sendToTarget":
+				if obj != nil && len(vals) == 0 {
+					h, _ := obj.campos["message.target"].(*objetoDalvik)
+					if h == nil {
+						return nil, true, nuevaExcepcion("Ljava/lang/NullPointerException;", "target")
+					}
+					_, _, e := m.enqueueMessageD16(h, obj, 0)
+					return nil, true, e
+				}
+			}
+		}
+		if es(handlerD16) && obj != nil {
+			switch nombre {
+			case "sendEmptyMessage", "sendEmptyMessageDelayed":
+				if (proto == "(I)Z" && len(vals) == 1) || (proto == "(IJ)Z" && len(vals) == 2) {
+					what, e := aInt32(vals[0])
+					if e != nil {
+						return nil, true, e
+					}
+					var delay int64
+					if len(vals) == 2 {
+						delay, e = aInt64(vals[1])
+						if e != nil {
+							return nil, true, e
+						}
+					}
+					msg := &objetoDalvik{clase: "Landroid/os/Message;", campos: map[string]any{"Landroid/os/Message;.what": what}}
+					return m.enqueueMessageD16(obj, msg, delay)
+				}
+			case "sendMessage", "sendMessageDelayed":
+				if len(vals) == 1 || len(vals) == 2 {
+					msg, _ := vals[0].(*objetoDalvik)
+					var delay int64
+					if len(vals) == 2 {
+						var e error
+						delay, e = aInt64(vals[1])
+						if e != nil {
+							return nil, true, e
+						}
+					}
+					return m.enqueueMessageD16(obj, msg, delay)
+				}
+			case "dispatchMessage":
+				if len(vals) == 1 {
+					msg, _ := vals[0].(*objetoDalvik)
+					if msg == nil {
+						return nil, true, nuevaExcepcion("Ljava/lang/NullPointerException;", "message")
+					}
+					return nil, true, m.dispatchMessageD16(obj, msg)
+				}
+			case "handleMessage":
+				if len(vals) == 1 {
+					return nil, true, nil
+				}
+			case "removeMessages":
+				if len(vals) == 1 {
+					what, e := aInt32(vals[0])
+					if e != nil {
+						return nil, true, e
+					}
+					keep := m.cola[:0]
+					for _, t := range m.cola {
+						if t.handler == obj && t.message != nil && t.runnable == nil {
+							w, _ := aInt32(t.message.campos["Landroid/os/Message;.what"])
+							if w == what {
+								continue
+							}
+						}
+						keep = append(keep, t)
+					}
+					m.cola = keep
+					return nil, true, nil
+				}
+			}
+		}
+		if es("Landroid/content/res/ColorStateList;") {
+			switch nombre {
+			case "valueOf":
+				if receptor == nil && proto == "(I)Landroid/content/res/ColorStateList;" && len(vals) == 1 {
+					n, e := aInt32(vals[0])
+					return colorObjectD16(colorListD16{{color: n}}), true, e
+				}
+			case "<init>":
+				if obj != nil && proto == "([[I[I)V" && len(vals) == 2 {
+					a, ok := vals[0].(*arregloDalvik)
+					colors, ok2 := intArrayD16(vals[1])
+					if !ok || a == nil || !ok2 || len(a.datos) != len(colors) {
+						return nil, true, nuevaExcepcion("Ljava/lang/IllegalArgumentException;", "invalid color state arrays")
+					}
+					list := colorListD16{}
+					for i, x := range a.datos {
+						states, ok := intArrayD16(x)
+						if !ok {
+							return nil, true, nuevaExcepcion("Ljava/lang/IllegalArgumentException;", "invalid state array")
+						}
+						list = append(list, colorStateD16{states, colors[i]})
+					}
+					obj.campos["color.list"] = list
+					return nil, true, nil
+				}
+			}
+			if obj != nil {
+				if c, ok := obj.campos["color.list"].(colorListD16); ok {
+					switch nombre {
+					case "getDefaultColor":
+						return c.defaultColor(), true, nil
+					case "isStateful":
+						return boolAInt(len(c) > 0 && len(c[0].states) > 0), true, nil
+					case "isOpaque":
+						for _, x := range c {
+							if uint32(x.color)>>24 != 255 {
+								return int32(0), true, nil
+							}
+						}
+						return int32(1), true, nil
+					case "getColorForState":
+						if len(vals) == 2 {
+							states, ok := intArrayD16(vals[0])
+							if !ok {
+								return nil, true, nuevaExcepcion("Ljava/lang/IllegalArgumentException;", "invalid state array")
+							}
+							fallback, e := aInt32(vals[1])
+							return c.colorFor(states, fallback), true, e
+						}
+					}
+				}
+			}
+		}
+		if (nombre == "getColorStateList" || nombre == "getColor" && (esRecursosSinteticos(obj) || esContexto() || es("Landroid/content/Context;", "Landroid/content/ContextThemeWrapper;"))) && len(vals) >= 1 && len(vals) <= 2 && obj != nil {
+			var t *tablaRecursos
+			var theme *objetoDalvik
+			var v valor
+			id, e := aInt32(vals[0])
+			if e != nil {
+				return nil, true, e
+			}
+			found := false
+			if esRecursosSinteticos(obj) {
+				t = tablaDeRecursosSinteticos(obj)
+				if len(vals) == 2 {
+					theme, _ = vals[1].(*objetoDalvik)
+				}
+				v = valor{tipo: tipoReferencia, datos: uint32(id)}
+				found = true
+			} else if esContexto() || es("Landroid/content/Context;", "Landroid/content/ContextThemeWrapper;") {
+				t = m.tabla
+				theme = m.temaSintetico(obj)
+				v = valor{tipo: tipoReferencia, datos: uint32(id)}
+				found = true
+			} else if obj.campos["typedArray.sintetico"] == true {
+				theme, _ = obj.campos["typedArray.tema"].(*objetoDalvik)
+				t = tablaDeTemaSintetico(theme)
+				a, _ := obj.campos["typedArray.attrs"].(*arregloDalvik)
+				if a == nil || id < 0 || int(id) >= len(a.datos) {
+					return nil, true, nil
+				}
+				n, _ := aInt32(a.datos[id])
+				v, _, found = valorDeTypedArray(obj, uint32(n))
+				if !found {
+					return nil, true, nil
+				}
+			}
+			if found {
+				c, e := m.colorListD16(t, theme, v, 0)
+				if e != nil {
+					m.avisa("recursos-sinteticos: %s(%d): %v", nombre, id, e)
+					return nil, true, e
+				}
+				if nombre == "getColor" {
+					return c.defaultColor(), true, nil
+				}
+				return colorObjectD16(c), true, nil
+			}
+		}
+	}
+
+	if m.prog != nil && stubsFrameworkActivos {
+		if esContexto() && nombre == "getSystemService" && len(vals) == 1 && ((proto == "(Ljava/lang/String;)Ljava/lang/Object;" && textoDe(vals[0]) == "input") || (proto == "(Ljava/lang/Class;)Ljava/lang/Object;" && claseDeLiteral(vals[0]) == inputManagerDalvik)) {
+			return m.gestorInputDalvik(), true, nil
+		}
+		if esContexto() && nombre == "getSystemServiceName" && proto == "(Ljava/lang/Class;)Ljava/lang/String;" && len(vals) == 1 && claseDeLiteral(vals[0]) == inputManagerDalvik {
+			return cadenaObjeto("input"), true, nil
+		}
+		if es(inputManagerDalvik, inputDeviceDalvik) {
+			if v, ok, err := m.intentaInputDalvik(es(inputManagerDalvik), es(inputDeviceDalvik), nombre, proto, vals, obj); ok || err != nil {
+				return v, ok, err
+			}
+		}
 	}
 	// Familia 5: las dos APIs de red que la app puede tocar se atienden sin abrir conexión. No hay
 	// transporte, socket ni llamada al navegador detrás: cada método deja el aviso de siempre
@@ -13558,6 +16368,78 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 	}
 
 	switch nombre {
+	case "getLayout", "getXml", "getAnimation":
+		if esRecursosSinteticos(obj) && len(vals) == 1 && proto == "(I)Landroid/content/res/XmlResourceParser;" {
+			id, e := aInt32(vals[0])
+			if e != nil {
+				return nil, true, e
+			}
+			x, e := m.openXMLD17(uint32(id))
+			return x, true, e
+		}
+	case "asAttributeSet":
+		if es("Landroid/util/Xml;") && proto == "(Lorg/xmlpull/v1/XmlPullParser;)Landroid/util/AttributeSet;" && len(vals) == 1 {
+			if v, ok := vals[0].(*objetoDalvik); ok && v != nil && v.campos["xml.parserD17"] != nil {
+				return v, true, nil
+			}
+			return nil, false, nil
+		}
+	case "registerObserver", "unregisterObserver", "unregisterAll", "notifyChanged", "notifyInvalidated":
+		if obj != nil && (es("Landroid/database/Observable;", "Landroid/database/DataSetObservable;") || m.prog != nil && m.esDe(obj, "Landroid/database/Observable;")) {
+			if list, ok := obj.campos["Landroid/database/Observable;.mObservers"].(*objetoDalvik); ok && list != nil {
+				switch nombre {
+				case "registerObserver", "unregisterObserver":
+					if len(vals) == 1 {
+						if esNuloDalvikRef(vals[0]) {
+							return nil, true, nuevaExcepcion("Ljava/lang/IllegalArgumentException;", "observer is null")
+						}
+						idx := -1
+						for i, v := range list.lista {
+							if v == vals[0] {
+								idx = i
+								break
+							}
+						}
+						if nombre == "registerObserver" {
+							if idx >= 0 {
+								return nil, true, nuevaExcepcion("Ljava/lang/IllegalStateException;", "observer already registered")
+							}
+							list.lista = append(list.lista, vals[0])
+						} else {
+							if idx < 0 {
+								return nil, true, nuevaExcepcion("Ljava/lang/IllegalStateException;", "observer not registered")
+							}
+							list.lista = append(list.lista[:idx], list.lista[idx+1:]...)
+						}
+						return nil, true, nil
+					}
+				case "unregisterAll":
+					if len(vals) == 0 {
+						list.lista = nil
+						return nil, true, nil
+					}
+				case "notifyChanged", "notifyInvalidated":
+					if len(vals) == 0 && es("Landroid/database/DataSetObservable;") {
+						method := "onChanged"
+						if nombre == "notifyInvalidated" {
+							method = "onInvalidated"
+						}
+						items := append([]any(nil), list.lista...)
+						for i := len(items) - 1; i >= 0; i-- {
+							if cb, ok := items[i].(*objetoDalvik); ok && cb != nil {
+								owner := ownerOfD17(cb)
+								if met := m.buscaMetodo(owner, method, "()V"); met != nil && met.item != nil {
+									if _, e := m.ejecutaCuerpo(owner, met, []any{cb}, []string{owner}); e != nil {
+										return nil, true, e
+									}
+								}
+							}
+						}
+						return nil, true, nil
+					}
+				}
+			}
+		}
 	case "getAttributeBooleanValue":
 		if es("Landroid/util/AttributeSet;") && proto == "(IZ)Z" && len(vals) == 2 {
 			indice, err := aInt32(vals[0])
@@ -13863,7 +16745,7 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 				return &arregloDalvik{tipo: arr.tipo, datos: datos}, true, nil
 			}
 		}
-	case "compareTo":
+	case "compareTo", "compareToIgnoreCase":
 		// String.compareTo compara unidades UTF-16 y devuelve la diferencia de la primera distinta
 		// (o de longitudes); una referencia null lanza NullPointerException como en Java.
 		if es("Ljava/lang/String;") && proto == "(Ljava/lang/String;)I" && len(vals) == 1 {
@@ -13877,6 +16759,11 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			otro, ok := cadenaDe(vals[0])
 			if !ok {
 				return nil, true, fmt.Errorf("compareTo recibió un argumento que no es una cadena")
+			}
+			if nombre == "compareToIgnoreCase" {
+				// Java compara la conversión simple lower(upper(cp)), sin expandir caracteres.
+				fold := func(r rune) rune { return unicode.ToLower(unicode.ToUpper(r)) }
+				texto, otro = strings.Map(fold, texto), strings.Map(fold, otro)
 			}
 			izquierda, derecha := unidadesDeCadena(texto), unidadesDeCadena(otro)
 			limite := min(len(izquierda), len(derecha))
@@ -13941,20 +16828,47 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			x |= x >> 16
 			return int32(x &^ (x >> 1)), true, nil
 		}
-	case "numberOfLeadingZeros":
-		// `Integer.numberOfLeadingZeros` es una función pura del entero: la cuenta de ceros a la
-		// izquierda. `androidx.collection` la llama al calcular capacidades, dentro del `<clinit>`
-		// que ya se ejecuta; devolver cero aquí falsearía esa cuenta sin ninguna medición detrás.
-		if proto == "(I)I" && len(vals) == 1 && es("Ljava/lang/Integer;") {
-			v, err := aInt32(vals[0])
-			if err != nil {
-				return nil, true, err
+	case "sort":
+		if es("Ljava/util/Arrays;") && proto == "([Ljava/lang/Object;Ljava/util/Comparator;)V" && len(vals) == 2 {
+			arr, ok := vals[0].(*arregloDalvik)
+			if !ok || arr == nil {
+				return nil, true, nuevaExcepcion("Ljava/lang/NullPointerException;", "array")
 			}
-			cuenta := int32(0)
-			for x := uint32(v); x != 0; x >>= 1 {
-				cuenta++
+			cmp, ok := vals[1].(*objetoDalvik)
+			if !ok || cmp == nil {
+				return nil, true, fmt.Errorf("Arrays.sort: comparador natural no modelado")
 			}
-			return int32(32) - cuenta, true, nil
+			clase := cmp.clase
+			if cmp.claseConcreta != "" {
+				clase = cmp.claseConcreta
+			}
+			met := m.buscaMetodo(clase, "compare", "(Ljava/lang/Object;Ljava/lang/Object;)I")
+			if met == nil {
+				return nil, true, fmt.Errorf("Arrays.sort: comparador sin cuerpo %s", clase)
+			}
+			datos := append([]any(nil), arr.datos...)
+			var fallo error
+			sort.SliceStable(datos, func(i, j int) bool {
+				if fallo != nil {
+					return false
+				}
+				v, err := m.ejecutaCuerpo(clase, met, []any{cmp, datos[i], datos[j]}, []string{clase, "Ljava/lang/Object;", "Ljava/lang/Object;"})
+				if err != nil {
+					fallo = err
+					return false
+				}
+				n, err := aInt32(v)
+				if err != nil {
+					fallo = err
+					return false
+				}
+				return n < 0
+			})
+			if fallo != nil {
+				return nil, true, fallo
+			}
+			copy(arr.datos, datos)
+			return nil, true, nil
 		}
 	case "asList":
 		// `Arrays.asList(Object[])` entrega una lista de tamaño fijo sobre esos elementos. Se copian
@@ -14345,6 +17259,11 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			}
 			return cadenaObjeto(paquete), true, nil
 		}
+	case "recreate":
+		if len(vals) == 0 && obj != nil && obj == m.actividad {
+			m.recrearPendiente = true
+			return nil, true, nil
+		}
 	case "setTheme":
 		// el tema lo elige el manifiesto o la configuración; en el modelo no hay estilos que
 		// aplicar, pero el id se guarda en la actividad para que el Theme sintético sepa qué
@@ -14402,15 +17321,55 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			return &objetoDalvik{clase: "Landroid/content/res/Resources;",
 				campos: map[string]any{}}, true, nil
 		}
+	case "getAssets":
+		if len(vals) == 0 && proto == "()Landroid/content/res/AssetManager;" && (esContexto() || es("Landroid/content/Context;", "Landroid/content/res/Resources;")) {
+			return &objetoDalvik{clase: "Landroid/content/res/AssetManager;", campos: map[string]any{}}, true, nil
+		}
+	case "open":
+		if obj != nil && es("Landroid/content/res/AssetManager;") && (proto == "(Ljava/lang/String;)Ljava/io/InputStream;" || proto == "(Ljava/lang/String;I)Ljava/io/InputStream;") && len(vals) >= 1 {
+			nombreAsset := textoDe(vals[0])
+			if nombreAsset == "" || path.Clean(nombreAsset) != nombreAsset || strings.HasPrefix(nombreAsset, "/") || nombreAsset == ".." || strings.HasPrefix(nombreAsset, "../") || strings.Contains(nombreAsset, "\\") || m.apk == nil {
+				return nil, true, nuevaExcepcion("Ljava/io/FileNotFoundException;", "%s", nombreAsset)
+			}
+			const limite = 64 << 20
+			for _, entrada := range m.apk.File {
+				if entrada.Name != "assets/"+nombreAsset || entrada.FileInfo().IsDir() {
+					continue
+				}
+				if entrada.UncompressedSize64 > limite {
+					return nil, true, nuevaExcepcion("Ljava/io/IOException;", "asset exceeds guest extraction limit")
+				}
+				r, err := entrada.Open()
+				if err != nil {
+					return nil, true, nuevaExcepcion("Ljava/io/IOException;", "%v", err)
+				}
+				datos, err := io.ReadAll(io.LimitReader(r, limite+1))
+				cierre := r.Close()
+				if err != nil || cierre != nil || len(datos) > limite {
+					return nil, true, nuevaExcepcion("Ljava/io/IOException;", "asset read failed")
+				}
+				return &objetoDalvik{clase: "Ljava/io/ByteArrayInputStream;", campos: map[string]any{"stream.bytes": datos, "stream.offset": int32(0)}}, true, nil
+			}
+			return nil, true, nuevaExcepcion("Ljava/io/FileNotFoundException;", "%s", nombreAsset)
+		}
+	case "getBaseContext":
+		if obj != nil && esContexto() && len(vals) == 0 {
+			return obj.campos["context.baseD17"], true, nil
+		}
+	case "attachBaseContext":
+		if obj != nil && esContexto() && proto == "(Landroid/content/Context;)V" && len(vals) == 1 {
+			if obj.campos["context.baseD17"] != nil {
+				return nil, true, nuevaExcepcion("Ljava/lang/IllegalStateException;", "Base context already set")
+			}
+			obj.campos["context.baseD17"] = vals[0]
+			return nil, true, nil
+		}
 	case "getResources":
 		// Termux pide los Resources del Context antes de leer el tamaño de letra. El objeto es
 		// sintético y no nulo, y está enlazado a la tabla del APK; el aviso deja claro que no hay
 		// sistema de recursos detrás. Sin esto el receptor de getDisplayMetrics llegaba nulo.
-		// La extensión a View solo se abre cuando el propio dex trae Compose: en las APK sin
-		// Compose ese receptor seguía cayendo en el guardián de nulo y la ejecución paraba antes.
-		composeEnElDex := m.prog != nil && m.prog.clases["Landroidx/compose/runtime/Composer;"] != nil
-		if len(vals) == 0 && (esContexto() || es("Landroid/content/Context;") ||
-			(composeEnElDex && (esVista() || es("Landroid/view/View;")))) {
+		// View.getResources usa la misma tabla invitada; no depende de Compose.
+		if len(vals) == 0 && proto == "()Landroid/content/res/Resources;" && (esContexto() || es("Landroid/content/Context;") || (obj != nil && (esVista() || es("Landroid/view/View;")))) {
 			m.avisa("recursos-sinteticos: Context.getResources entrega los recursos de la tabla del APK")
 			return m.recursosSinteticos(), true, nil
 		}
@@ -14626,12 +17585,211 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 				"typedArray.attributeSet": attributeSet,
 			}}, true, nil
 		}
+	case "setTextColor", "getTextColors", "getCurrentTextColor", "setBackgroundTintList", "getBackgroundTintList", "setBackgroundColor", "setSelected", "isSelected", "setPressed", "isPressed", "getDrawableState", "refreshDrawableState":
+		if obj != nil && (esVista() || es("Landroid/view/ViewGroup;") || m.prog != nil && m.esVistaDelProyecto(obj.clase)) {
+			if v, ok, e := m.viewStateD17(obj, nombre, proto, vals); ok || e != nil {
+				return v, ok, e
+			}
+		}
+	case "getDrawable":
+		if obj != nil && (esContexto() || esRecursosSinteticos(obj)) && (proto == "(I)Landroid/graphics/drawable/Drawable;" || proto == "(ILandroid/content/res/Resources$Theme;)Landroid/graphics/drawable/Drawable;") && (len(vals) == 1 || len(vals) == 2) {
+			id, e := aInt32(vals[0])
+			if e != nil {
+				return nil, true, e
+			}
+			v, e := m.drawableResourceD17(uint32(id))
+			return v, true, e
+		}
+		if obj != nil && obj.campos["typedArray.sintetico"] == true && proto == "(I)Landroid/graphics/drawable/Drawable;" && len(vals) == 1 {
+			index, e := aInt32(vals[0])
+			if e != nil {
+				return nil, true, e
+			}
+			attrs, _ := obj.campos["typedArray.attrs"].(*arregloDalvik)
+			tema, _ := obj.campos["typedArray.tema"].(*objetoDalvik)
+			if attrs == nil || index < 0 || int(index) >= len(attrs.datos) {
+				return nil, true, nil
+			}
+			id, _ := aInt32(attrs.datos[index])
+			v, _, ok := valorDeTypedArray(obj, uint32(id))
+			if !ok {
+				return nil, true, nil
+			}
+			for i := 0; i < 32 && v.tipo == tipoAtributo; i++ {
+				a, ok := colorAttrD16(tema, v.datos)
+				if !ok {
+					return nil, true, nil
+				}
+				v = a
+			}
+			if v.tipo == tipoReferencia {
+				d, e := m.drawableResourceD17(v.datos)
+				return d, true, e
+			}
+			if v.tipo >= 0x1c && v.tipo <= 0x1f {
+				return colorDrawableD17(int32(v.datos)), true, nil
+			}
+			return nil, true, nil
+		}
+	case "getInteger":
+		if esRecursosSinteticos(obj) && proto == "(I)I" && len(vals) == 1 {
+			id, e := aInt32(vals[0])
+			if e != nil {
+				return nil, true, e
+			}
+			v, _, e := resolveResourceD17(tablaDeRecursosSinteticos(obj), uint32(id), true)
+			if e != nil {
+				return nil, true, e
+			}
+			if v.tipo != tipoEnteroHex && v.tipo != tipoEnteroDec {
+				return nil, true, nuevaExcepcion("Landroid/content/res/Resources$NotFoundException;", "not an integer resource %#x", id)
+			}
+			return int32(v.datos), true, nil
+		}
+	case "ofFloat":
+		if es("Landroid/animation/ObjectAnimator;") && proto == "(Ljava/lang/Object;Ljava/lang/String;[F)Landroid/animation/ObjectAnimator;" && len(vals) == 3 {
+			target, _ := vals[0].(*objetoDalvik)
+			arr, _ := vals[2].(*arregloDalvik)
+			if arr == nil || len(arr.datos) == 0 {
+				return nil, true, nuevaExcepcion("Ljava/lang/IllegalArgumentException;", "empty float values")
+			}
+			a := &floatAnimatorD17{target: target, property: textoDe(vals[1]), duration: 300}
+			for _, x := range arr.datos {
+				n, e := aFloat32(x)
+				if e != nil {
+					return nil, true, e
+				}
+				a.values = append(a.values, n)
+			}
+			return &objetoDalvik{clase: "Landroid/animation/ObjectAnimator;", campos: map[string]any{"animator.floatD17": a}}, true, nil
+		}
+	case "addState":
+		if obj != nil && es("Landroid/animation/StateListAnimator;") && proto == "([ILandroid/animation/Animator;)V" && len(vals) == 2 {
+			arr, _ := vals[0].(*arregloDalvik)
+			anim, _ := vals[1].(*objetoDalvik)
+			if arr == nil || anim == nil {
+				return nil, true, nuevaExcepcion("Ljava/lang/NullPointerException;", "state animator")
+			}
+			a, ok := anim.campos["animator.floatD17"].(*floatAnimatorD17)
+			if !ok {
+				return nil, false, nil
+			}
+			var states []int32
+			for _, v := range arr.datos {
+				n, e := aInt32(v)
+				if e != nil {
+					return nil, true, e
+				}
+				states = append(states, n)
+			}
+			items, _ := obj.campos["animator.statesD17"].([]stateAnimatorD17)
+			obj.campos["animator.statesD17"] = append(items, stateAnimatorD17{states: states, a: a})
+			return nil, true, nil
+		}
+	case "setStateListAnimator", "getStateListAnimator", "jumpDrawablesToCurrentState", "setElevation", "getElevation":
+		if obj != nil && esVista() {
+			switch nombre {
+			case "setStateListAnimator":
+				if len(vals) == 1 && proto == "(Landroid/animation/StateListAnimator;)V" {
+					obj.campos["vista.animatorD17"] = vals[0]
+					delete(obj.campos, "vista.animatorSelectedD17")
+					m.updateStateAnimatorD17(obj)
+					return nil, true, nil
+				}
+			case "getStateListAnimator":
+				if len(vals) == 0 {
+					return obj.campos["vista.animatorD17"], true, nil
+				}
+			case "jumpDrawablesToCurrentState":
+				if len(vals) == 0 {
+					if a, ok := obj.campos["vista.activeAnimatorD17"].(*floatAnimatorD17); ok {
+						a.finish(m, true)
+					}
+					return nil, true, nil
+				}
+			case "setElevation":
+				if len(vals) == 1 && proto == "(F)V" {
+					v, e := aFloat32(vals[0])
+					if e != nil {
+						return nil, true, e
+					}
+					obj.campos["vista.elevationD17"] = v
+					return nil, true, nil
+				}
+			case "getElevation":
+				if len(vals) == 0 && proto == "()F" {
+					return elevationD17(obj, m.ahora()), true, nil
+				}
+			}
+		}
+	case "getResourceId", "getDimensionPixelSize", "getDimensionPixelOffset":
+		if obj != nil && obj.campos["typedArray.sintetico"] == true && len(vals) == 2 && proto == "(II)I" {
+			index, e := aInt32(vals[0])
+			if e != nil {
+				return nil, true, e
+			}
+			fallback, e := aInt32(vals[1])
+			if e != nil {
+				return nil, true, e
+			}
+			attrs, _ := obj.campos["typedArray.attrs"].(*arregloDalvik)
+			tema, _ := obj.campos["typedArray.tema"].(*objetoDalvik)
+			if attrs == nil || index < 0 || int(index) >= len(attrs.datos) {
+				return fallback, true, nil
+			}
+			id, _ := aInt32(attrs.datos[index])
+			v, _, ok := valorDeTypedArray(obj, uint32(id))
+			if !ok {
+				return fallback, true, nil
+			}
+			for i := 0; i < 32 && v.tipo == tipoAtributo; i++ {
+				a, ok := colorAttrD16(tema, v.datos)
+				if !ok {
+					return fallback, true, nil
+				}
+				v = a
+			}
+			if nombre == "getResourceId" {
+				if v.tipo == tipoReferencia {
+					return int32(v.datos), true, nil
+				}
+				return fallback, true, nil
+			}
+			t := tablaDeTemaSintetico(tema)
+			if t != nil {
+				_, d, typ, r := resuelveValorDeTema(t, v, true, 0)
+				if r {
+					v = valor{tipo: byte(typ), datos: d}
+				}
+			}
+			if v.tipo == tipoDimension {
+				if dp, ok := dpDeComplejo(v.datos); ok {
+					px := float64(dp) * dpiPantalla / 160
+					if nombre == "getDimensionPixelSize" {
+						n := int32(px + 0.5)
+						if px < 0 {
+							n = int32(px - 0.5)
+						}
+						if n == 0 && px != 0 {
+							if px < 0 {
+								n = -1
+							} else {
+								n = 1
+							}
+						}
+						return n, true, nil
+					}
+					return int32(px), true, nil
+				}
+			}
+			return fallback, true, nil
+		}
 	case "getWindow":
 		// AppCompat observa la ventana de la actividad en `ensureWindow`; sin objeto llegaba a
 		// `attachToWindow` con cero y lanzaba «We have not been given a Window». Se entrega una
 		// Window inerte y estable: `attachToWindow` le pone un callback y `EdgeToEdge.enable`
 		// vuelve a pedirla desde la actividad (`classes.dis`, 18d4a2) antes de pedir el decorador.
-		if len(vals) == 0 && (esContexto() || es("Landroid/app/Activity;") ||
+		if len(vals) == 0 && (esContexto() || es("Landroid/app/Activity;", "Landroid/app/Dialog;", "Landroid/app/AlertDialog;") ||
 			(obj != nil && strings.Contains(obj.clase, "Activity"))) {
 			if obj == nil {
 				return &objetoDalvik{clase: "Landroid/view/Window;", campos: map[string]any{}}, true, nil
@@ -14644,7 +17802,50 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			}
 			v := &objetoDalvik{clase: "Landroid/view/Window;", campos: map[string]any{}}
 			obj.campos["ventana.window"] = v
+			if root := obj.campos["actividad.raizD18"]; root != nil {
+				v.campos["ventana.contenido"] = root
+			}
 			return v, true, nil
+		}
+	case "getAttributes", "setAttributes", "addFlags", "clearFlags", "setLayout", "setSoftInputMode", "setDimAmount", "setType", "setFormat":
+		if obj != nil && es("Landroid/view/Window;") {
+			if v, ok, err := m.windowD17(obj, nombre, proto, vals); ok || err != nil {
+				return v, ok, err
+			}
+		}
+	case "getInsetsController":
+		if len(vals) == 0 && proto == "()Landroid/view/WindowInsetsController;" && obj != nil && es("Landroid/view/Window;") {
+			if c, ok := obj.campos["ventana.insetsController"].(*objetoDalvik); ok && c != nil {
+				return c, true, nil
+			}
+			c := &objetoDalvik{clase: "Landroid/view/WindowInsetsController;", campos: map[string]any{"insets.appearance": int32(0)}}
+			obj.campos["ventana.insetsController"] = c
+			m.avisa("insets-modelo: se conserva la apariencia solicitada; no se emulan barras ni Surface del sistema")
+			return c, true, nil
+		}
+	case "setSystemBarsAppearance":
+		if len(vals) == 2 && proto == "(II)V" && obj != nil && es("Landroid/view/WindowInsetsController;") {
+			valor, err := aInt32(vals[0])
+			if err != nil {
+				return nil, true, err
+			}
+			mascara, err := aInt32(vals[1])
+			if err != nil {
+				return nil, true, err
+			}
+			anterior, _ := obj.campos["insets.appearance"].(int32)
+			obj.campos["insets.appearance"] = (anterior &^ mascara) | (valor & mascara)
+			return nil, true, nil
+		}
+	case "getSystemBarsAppearance":
+		if len(vals) == 0 && proto == "()I" && obj != nil && es("Landroid/view/WindowInsetsController;") {
+			a, _ := obj.campos["insets.appearance"].(int32)
+			return a, true, nil
+		}
+	case "setCallback":
+		if len(vals) == 1 && obj != nil && es("Landroid/view/Window;") && proto == "(Landroid/view/Window$Callback;)V" {
+			obj.campos["ventana.callback"] = vals[0]
+			return nil, true, nil
 		}
 	case "getCallback":
 		// `AppCompatDelegateImpl.attachToWindow` (classes.dis, 1980e8) envuelve el callback que
@@ -14706,15 +17907,7 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 		// tanto el Resources del sistema como el sintético del Context.
 		if len(vals) == 0 && obj != nil &&
 			(es("Landroid/content/res/Resources;") || esRecursosSinteticos(obj)) {
-			return &objetoDalvik{clase: "Landroid/util/DisplayMetrics;", campos: map[string]any{
-				"Landroid/util/DisplayMetrics;.widthPixels":   int32(360),
-				"Landroid/util/DisplayMetrics;.heightPixels":  int32(640),
-				"Landroid/util/DisplayMetrics;.density":       float32(1),
-				"Landroid/util/DisplayMetrics;.scaledDensity": float32(1),
-				"Landroid/util/DisplayMetrics;.densityDpi":    int32(160),
-				"Landroid/util/DisplayMetrics;.xdpi":          float32(160),
-				"Landroid/util/DisplayMetrics;.ydpi":          float32(160),
-			}}, true, nil
+			return &objetoDalvik{clase: "Landroid/util/DisplayMetrics;", campos: displayMetricsD17()}, true, nil
 		}
 	case "applyDimension":
 		// TypedValue convierte unidades con las métricas que entrega Resources. El perfil del preview
@@ -14910,7 +18103,45 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			}
 			return nil, true, nil
 		}
+	case "getWindowManager":
+		if obj != nil && len(vals) == 0 && esContexto() {
+			return windowManagerD17(obj), true, nil
+		}
+	case "getDefaultDisplay":
+		if obj != nil && es("Landroid/view/WindowManager;") && len(vals) == 0 {
+			if d, ok := obj.campos["wm.display"].(*objetoDalvik); ok {
+				return d, true, nil
+			}
+			d := &objetoDalvik{clase: "Landroid/view/Display;", campos: map[string]any{}}
+			obj.campos["wm.display"] = d
+			return d, true, nil
+		}
+	case "getMetrics", "getRealMetrics":
+		if obj != nil && es("Landroid/view/Display;") && len(vals) == 1 {
+			if d, ok := vals[0].(*objetoDalvik); ok && d != nil {
+				for k, v := range displayMetricsD17() {
+					d.campos[k] = v
+				}
+				return nil, true, nil
+			}
+			return nil, true, nuevaExcepcion("Ljava/lang/NullPointerException;", "metrics")
+		}
 	case "getSystemService":
+		if len(vals) == 1 && obj != nil && esContexto() && stubsFrameworkActivos && proto == "(Ljava/lang/Class;)Ljava/lang/Object;" && claseDeLiteral(vals[0]) == "Landroid/app/NotificationManager;" {
+			return m.intentaStub(candidatos, nombre, "(Ljava/lang/String;)Ljava/lang/Object;", []any{"notification"}, receptor)
+		}
+		if len(vals) == 1 && obj != nil && esContexto() && textoDe(vals[0]) == "window" {
+			return windowManagerD17(obj), true, nil
+		}
+		if len(vals) == 1 && obj != nil && esContexto() && textoDe(vals[0]) == "layout_inflater" {
+			return inflaterD17(obj), true, nil
+		}
+		// StorageManager refleja el volumen virtual, no descubre dispositivos del host.
+		if len(vals) == 1 && esContexto() && stubsFrameworkActivos &&
+			((proto == "(Ljava/lang/String;)Ljava/lang/Object;" && textoDe(vals[0]) == "storage") ||
+				(proto == "(Ljava/lang/Class;)Ljava/lang/Object;" && claseDeLiteral(vals[0]) == "Landroid/os/storage/StorageManager;")) {
+			return &objetoDalvik{clase: "Landroid/os/storage/StorageManager;", campos: map[string]any{}}, true, nil
+		}
 		// dexdump de classes14.dex, call site 013cf0-013d08 del constructor de TerminalView:
 		// `const-string "accessibility"` → `getSystemService(Ljava/lang/String;)Ljava/lang/Object;`
 		// → `check-cast` a AccessibilityManager → `isEnabled:()Z` → `iput-boolean
@@ -14958,6 +18189,51 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 				m.avisaAproximacionApi(candidatos, nombre, proto, "notification-manager-memoria",
 					"getSystemService(notification): notificaciones conservadas en memoria, sin UI del sistema")
 				return objetoInerte("Landroid/app/NotificationManager;", markerInerteNotificaciones), true, nil
+			}
+		}
+	case "getStorageVolumes", "getPrimaryStorageVolume":
+		if obj != nil && es("Landroid/os/storage/StorageManager;") && len(vals) == 0 {
+			rom := m.romActiva()
+			vol := &objetoDalvik{clase: "Landroid/os/storage/StorageVolume;", campos: map[string]any{"storage.root": rom.almacen}}
+			if nombre == "getPrimaryStorageVolume" && proto == "()Landroid/os/storage/StorageVolume;" {
+				return vol, true, nil
+			}
+			if nombre == "getStorageVolumes" && proto == "()Ljava/util/List;" {
+				return &objetoDalvik{clase: "Ljava/util/ArrayList;", campos: map[string]any{}, lista: []any{vol}}, true, nil
+			}
+		}
+	case "getDirectory", "getState", "isPrimary", "isEmulated", "isRemovable":
+		if obj != nil && es("Landroid/os/storage/StorageVolume;") && len(vals) == 0 {
+			root, ok := obj.campos["storage.root"].(string)
+			if !ok {
+				break
+			}
+			rom := m.romActiva()
+			n := rom.arbol[rom.canonica(root)]
+			mounted := n != nil && n.directorio && root == rom.almacen
+			switch nombre {
+			case "getDirectory":
+				if proto == "()Ljava/io/File;" {
+					if mounted {
+						return objetoDeRuta(root), true, nil
+					}
+					return nil, true, nil
+				}
+			case "getState":
+				if proto == "()Ljava/lang/String;" {
+					if mounted {
+						return cadenaObjeto("mounted"), true, nil
+					}
+					return cadenaObjeto("removed"), true, nil
+				}
+			case "isPrimary", "isEmulated":
+				if proto == "()Z" {
+					return int32(1), true, nil
+				}
+			case "isRemovable":
+				if proto == "()Z" {
+					return int32(0), true, nil
+				}
 			}
 		}
 	case "notify":
@@ -15086,6 +18362,16 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 					proto == "(Landroid/content/ComponentName;)V" && len(vals) == 1)) {
 			return nil, true, nil
 		}
+	case "checkPermission":
+		// PackageManager no concede por omisión ni consulta otros paquetes del host.
+		if obj != nil && es("Landroid/content/pm/PackageManager;") && proto == "(Ljava/lang/String;Ljava/lang/String;)I" && len(vals) == 2 {
+			permiso := textoDe(vals[0])
+			rom := m.romActiva()
+			if m.apkPackage != "" && textoDe(vals[1]) == m.apkPackage && rom.declarados[permiso] && rom.concedido(permiso) && !m.permisoEnEspera(permiso) {
+				return int32(0), true, nil
+			}
+			return int32(-1), true, nil
+		}
 	case "checkSelfPermission":
 		// La ROM tiene un solo usuario y deniega por defecto: PERMISSION_DENIED es -1 en Android y
 		// PERMISSION_GRANTED es cero. Solo `--permiso` concede, y ni así se salta el límite de
@@ -15213,6 +18499,16 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			}
 			return paqueteSembrado(appInstaladaSembrada{paquete: "", etiqueta: ""}), true, nil
 		}
+	case "setBackground", "setBackgroundDrawable":
+		if len(vals) == 1 && obj != nil && (esVista() || es("Landroid/view/ViewGroup;")) && proto == "(Landroid/graphics/drawable/Drawable;)V" {
+			obj.campos["vista.backgroundD17"] = vals[0]
+			if d, _ := vals[0].(*objetoDalvik); d != nil {
+				if c, ok := d.campos["drawable.colorD17"].(int32); ok {
+					obj.campos["vista.backgroundColorD17"] = colorObjectD16(colorListD16{{color: c}})
+				}
+			}
+			return nil, true, nil
+		}
 	case "setImageDrawable":
 		// Un Drawable opaco aún no se puede rasterizar, pero la llamada sí sustituye el contenido
 		// anterior del ImageView. Se acepta sin fingir que la imagen quedó pintada.
@@ -15222,8 +18518,17 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 				m.imagenActualizada = map[*objetoDalvik]bool{}
 			}
 			m.imagenActualizada[obj] = true
+			delete(obj.campos, "vista.bitmapD18")
 			delete(m.recursos, obj)
 			delete(m.bitmaps, obj)
+			if d, _ := vals[0].(*objetoDalvik); d != nil {
+				if id, ok := d.campos["drawable.resourceD17"].(uint32); ok && id != 0 {
+					if m.recursos == nil {
+						m.recursos = map[*objetoDalvik]uint32{}
+					}
+					m.recursos[obj] = id
+				}
+			}
 			return nil, true, nil
 		}
 	case "queryBroadcastReceivers":
@@ -15264,27 +18569,62 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			if o, ok := vals[0].(*objetoDalvik); ok && o.clase == "Landroid/content/Intent;" && o.intentClase != "" {
 				m.pendiente = o.intentClase
 				m.intentoSaliente = o
+				m.requestSalienteD20 = nil
 				return nil, true, nil
 			}
 			return m.rechaza(candidatos, nombre, proto,
 				"solo se emula un Intent de clase propia, `new Intent(this, Otra.class)`", "")
 		}
 	case "startActivityForResult":
-		if obj != nil && obj == m.actividad {
-			return m.rechaza(candidatos, nombre, proto,
-				"startActivityForResult no está en el subconjunto: usa startActivity", "")
+		if obj != nil && obj == m.actividad && proto == "(Landroid/content/Intent;I)V" && len(vals) == 2 {
+			intent, _ := vals[0].(*objetoDalvik)
+			if intent == nil || intent.intentClase == "" {
+				return m.rechaza(candidatos, nombre, proto, "se requiere un Intent de clase propia", "")
+			}
+			req, e := aInt32(vals[1])
+			if e != nil {
+				return nil, true, e
+			}
+			m.pendiente = intent.intentClase
+			m.intentoSaliente = intent
+			m.requestSalienteD20 = nil
+			if req >= 0 {
+				m.requestSalienteD20 = &req
+			}
+			return nil, true, nil
+		}
+	case "setResult":
+		if obj != nil && obj == m.actividad && (proto == "(I)V" || proto == "(ILandroid/content/Intent;)V") && len(vals) >= 1 {
+			c, e := aInt32(vals[0])
+			if e != nil {
+				return nil, true, e
+			}
+			m.resultCodeD20 = c
+			m.resultDataD20 = nil
+			if len(vals) == 2 {
+				m.resultDataD20, _ = vals[1].(*objetoDalvik)
+			}
+			return nil, true, nil
 		}
 	case "finish":
 		if len(vals) == 0 && obj != nil && obj == m.actividad {
 			m.terminada = true
 			return nil, true, nil
 		}
+	case "putExtra", "getStringExtra", "getIntExtra", "getLongExtra", "getBooleanExtra",
+		"hasExtra", "removeExtra", "getExtras", "putExtras":
+		if es("Landroid/content/Intent;") {
+			if v, atendido, err := intentExtrasDalvik(obj, nombre, proto, vals); atendido {
+				return v, true, err
+			}
+		}
 	case "getIntent":
 		if len(vals) == 0 && obj != nil && obj == m.actividad {
 			if m.intent != nil {
 				return m.intent, true, nil
 			}
-			return &objetoDalvik{clase: "Landroid/content/Intent;", campos: map[string]any{}}, true, nil
+			m.intent = &objetoDalvik{clase: "Landroid/content/Intent;", campos: map[string]any{"intent.accion": "android.intent.action.MAIN"}}
+			return m.intent, true, nil
 		}
 	case "getAction":
 		// el Intent con el que se abrió la actividad lanzadora no tiene acción explícita: en el
@@ -15308,6 +18648,63 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			return obj, true, nil
 		}
 	case "<init>":
+		if obj != nil && es("Landroid/view/ViewGroup$LayoutParams;", "Landroid/view/ViewGroup$MarginLayoutParams;", "Landroid/widget/LinearLayout$LayoutParams;", "Landroid/widget/FrameLayout$LayoutParams;", "Landroid/widget/RelativeLayout$LayoutParams;", "Landroid/widget/TableRow$LayoutParams;", "Landroid/widget/TableLayout$LayoutParams;") && (proto == "(II)V" || proto == "(IIF)V") && len(vals) >= 2 {
+			w, e := aInt32(vals[0])
+			if e != nil {
+				return nil, true, e
+			}
+			h, e := aInt32(vals[1])
+			if e != nil {
+				return nil, true, e
+			}
+			obj.campos[campoLayoutParamsAncho] = w
+			obj.campos[campoLayoutParamsAlto] = h
+			obj.campos["Landroid/view/ViewGroup$LayoutParams;.width"] = w
+			obj.campos["Landroid/view/ViewGroup$LayoutParams;.height"] = h
+			if len(vals) == 3 {
+				obj.campos["layout.weightD20"] = vals[2]
+			}
+			return nil, true, nil
+		}
+		if obj != nil && es("Landroid/view/ViewGroup$LayoutParams;", "Landroid/view/ViewGroup$MarginLayoutParams;", "Landroid/widget/LinearLayout$LayoutParams;", "Landroid/widget/FrameLayout$LayoutParams;", "Landroid/widget/RelativeLayout$LayoutParams;") && proto == "(Landroid/content/Context;Landroid/util/AttributeSet;)V" && len(vals) == 2 {
+			attrs, _ := vals[1].(*objetoDalvik)
+			fillLayoutParamsD17(obj, attrs)
+			return nil, true, nil
+		}
+		if obj != nil && es("Landroid/database/Observable;", "Landroid/database/DataSetObservable;") && proto == "()V" {
+			obj.campos["Landroid/database/Observable;.mObservers"] = &objetoDalvik{clase: "Ljava/util/ArrayList;", campos: map[string]any{}, lista: []any{}}
+			return nil, true, nil
+		}
+		if obj != nil && es("Landroid/content/ContextWrapper;", "Landroid/view/ContextThemeWrapper;") && len(vals) > 0 && strings.HasPrefix(proto, "(Landroid/content/Context;") {
+			obj.campos["context.baseD17"] = vals[0]
+			obj.campos["esContexto"] = true
+			return nil, true, nil
+		}
+		if obj != nil && es("Landroid/view/WindowManager$LayoutParams;") && proto == "()V" {
+			initWindowParamsD17(obj)
+			return nil, true, nil
+		}
+
+		if obj != nil && es("Ljava/util/AbstractMap$SimpleEntry;", "Ljava/util/AbstractMap$SimpleImmutableEntry;") &&
+			proto == "(Ljava/lang/Object;Ljava/lang/Object;)V" && len(vals) == 2 {
+			if obj.campos == nil {
+				obj.campos = map[string]any{}
+			}
+			obj.campos["entrada.clave"] = vals[0]
+			obj.campos["entrada.valor"] = vals[1]
+			obj.campos["entrada.java"] = true
+			return nil, true, nil
+		}
+		if obj != nil && es("Landroid/os/StatFs;") && proto == "(Ljava/lang/String;)V" && len(vals) == 1 {
+			ruta, n, err := m.nodoRom(textoDe(vals[0]), true)
+			if err != nil || n == nil || (!m.esRutaPrivadaPropia(ruta) && !m.romActiva().accesoPermitido(ruta, "android.permission.READ_EXTERNAL_STORAGE", "android.permission.WRITE_EXTERNAL_STORAGE")) {
+				return nil, true, nuevaExcepcion("Ljava/lang/IllegalArgumentException;", "Invalid guest path")
+			}
+			obj.campos["statfs.ruta"] = ruta
+			obj.campos["statfs.total"] = m.romActiva().bloquesTotalesStatFs()
+			obj.campos["statfs.libres"] = m.romActiva().bloquesLibresStatFs()
+			return nil, true, nil
+		}
 		// el constructor de una clase del framework (Activity, Object, la vista que sea): no hay
 		// cuerpo que ejecutar y no hay nada que capturar. La excepción es `StringBuilder(String)`,
 		// que javac usa con el primer trozo ya dentro (`new StringBuilder("Pulsos: ")`): sin esto,
@@ -15367,7 +18764,7 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			(proto == "(Ljava/io/File;)V" || proto == "(Ljava/io/File;Z)V" ||
 				proto == "(Ljava/lang/String;)V" || proto == "(Ljava/lang/String;Z)V") {
 			ruta := ""
-			if archivo, ok := vals[0].(*objetoDalvik); ok && archivo != nil {
+			if archivo, ok := vals[0].(*objetoDalvik); ok && archivo != nil && strings.HasPrefix(proto, "(Ljava/io/File;") {
 				ruta = m.rutaDeFichero(archivo)
 			} else {
 				ruta = textoDe(vals[0])
@@ -15419,6 +18816,15 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			if !ok || stream == nil {
 				return nil, true, nuevaExcepcion("Ljava/lang/NullPointerException;", "in")
 			}
+			if proto == "(Ljava/io/InputStream;Ljava/nio/charset/Charset;)V" && len(vals) == 2 {
+				cs, ok := vals[1].(*objetoDalvik)
+				if !ok || cs == nil {
+					return nil, true, nuevaExcepcion("Ljava/lang/NullPointerException;", "charset")
+				}
+				if cs.campos["charset.name"] != "UTF-8" {
+					m.avisa("InputStreamReader: charset no modelado; lectura UTF-8 aproximada")
+				}
+			}
 			obj.campos["reader.input"] = stream
 			return nil, true, nil
 		}
@@ -15457,16 +18863,7 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			return nil, true, nil
 		}
 		if obj != nil && es("Landroid/os/Handler;") {
-			looper := m.looperPrincipalSintetico()
-			for _, argumento := range vals {
-				if candidato, ok := argumento.(*objetoDalvik); ok && candidato != nil &&
-					strings.HasSuffix(candidato.clase, "Landroid/os/Looper;") {
-					looper = candidato
-					break
-				}
-			}
-			obj.campos["handler.looper"] = looper
-			return nil, true, nil
+			return nil, true, m.initHandlerD16(obj, proto, vals, false)
 		}
 		if obj != nil && es("Ljava/lang/String;") &&
 			(proto == "([C)V" && len(vals) == 1 || proto == "([CII)V" && len(vals) == 3) {
@@ -15564,13 +18961,25 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 					ruta = rom.almacen
 				}
 			}
-			obj.campos["file.ruta"] = ruta
+			obj.campos["file.ruta"] = normalizaRutaFile(ruta)
 		}
 		// `new File(String padre, String hijo)` compone la ruta con un solo separador.
-		if obj != nil && es("Ljava/io/File;") && proto == "(Ljava/lang/String;Ljava/lang/String;)V" && len(vals) == 2 {
-			padre := strings.TrimSuffix(textoDe(vals[0]), "/")
-			hijo := strings.TrimPrefix(textoDe(vals[1]), "/")
-			obj.campos["file.ruta"] = padre + "/" + hijo
+		if obj != nil && es("Ljava/io/File;") && (proto == "(Ljava/lang/String;Ljava/lang/String;)V" || proto == "(Ljava/io/File;Ljava/lang/String;)V") && len(vals) == 2 {
+			if esNuloDalvikRef(vals[1]) {
+				return nil, true, nuevaExcepcion("Ljava/lang/NullPointerException;", "File child")
+			}
+			padre := textoDe(vals[0])
+			if f, ok := vals[0].(*objetoDalvik); proto == "(Ljava/io/File;Ljava/lang/String;)V" && ok && f != nil {
+				padre = m.rutaDeFichero(f)
+			}
+			if esNuloDalvikRef(vals[0]) {
+				padre = ""
+			}
+			hijo := textoDe(vals[1])
+			if padre != "" {
+				hijo = strings.TrimSuffix(padre, "/") + "/" + strings.TrimPrefix(hijo, "/")
+			}
+			obj.campos["file.ruta"] = normalizaRutaFile(hijo)
 		}
 		// el constructor de un ArrayAdapter recibe sus elementos: se guardan para el respaldo de
 		// getCount/getItem/getView de una subclase del proyecto que no los reescriba. Un arreglo
@@ -15589,6 +18998,9 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 		if obj != nil && proto == "(Ljava/lang/String;)V" && es("Ljava/lang/StringBuilder;") {
 			obj.cadena = &strings.Builder{}
 			obj.cadena.WriteString(textoDe(vals[0]))
+		}
+		if esThrowableObj() && obj.campos["throwable.stackTrace"] == nil && len(m.marcosTraza) > 0 {
+			m.guardaTrazaDalvik(obj)
 		}
 		// un Throwable guarda el mensaje que recibe en su constructor: es lo que `getMessage()`
 		// devuelve en el catch y lo que enseña el aviso cuando nadie la captura
@@ -15696,6 +19108,12 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 		return nil, true, nil
 	case "setUsage", "setContentType", "setFlags", "setLegacyStreamType",
 		"setAudioAttributes", "setMaxStreams":
+
+		if obj != nil && es("Landroid/view/Window;") {
+			if v, ok, e := m.windowD17(obj, nombre, proto, vals); ok || e != nil {
+				return v, ok, e
+			}
+		}
 		// Los setters del builder de AudioAttributes son inertes: devuelven el MISMO builder para
 		// que la cadena encadenada del dex siga viva, sin aplicar ningún atributo ni invertir en
 		// reproducir sonido. El receptor tiene que ser el builder; si es el cero, `invoca` ya cortó
@@ -15719,6 +19137,22 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 		"onRequestPermissionsResult":
 		if es("Landroid/app/Activity;", "Landroid/app/ListActivity;", "Landroid/app/ActivityGroup;") {
 			return nil, true, nil
+		}
+	case "getDefaultSharedPreferences", "getDefaultSharedPreferencesName":
+		if es("Landroid/preference/PreferenceManager;", "Landroidx/preference/PreferenceManager;") && len(vals) == 1 {
+			ctx, _ := vals[0].(*objetoDalvik)
+			if ctx == nil {
+				return nil, true, nuevaExcepcion("Ljava/lang/NullPointerException;", "context")
+			}
+			pkg := ""
+			if pkg == "" && m.tabla != nil {
+				pkg = m.tabla.nombrePaquete
+			}
+			name := pkg + "_preferences"
+			if nombre == "getDefaultSharedPreferencesName" {
+				return cadenaObjeto(name), true, nil
+			}
+			return &objetoDalvik{clase: "Landroid/content/SharedPreferences;", campos: map[string]any{}, prefsFichero: name}, true, nil
 		}
 	case "getSharedPreferences":
 		// el SharedPreferences de la app: un almacén en memoria por nombre de fichero, compartido por
@@ -15865,6 +19299,16 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 				"Ljava/lang/Long;.value": valor,
 			}}, true, nil
 		}
+		if nombre == "getBoolean" && len(vals) == 1 && proto == "(I)Z" && esRecursosSinteticos(obj) {
+			v, ok := valorDeRecursosSinteticos(obj, vals[0])
+			if ok {
+				_, d, t, r := resuelveValorDeTema(tablaDeRecursosSinteticos(obj), v, true, 0)
+				if r && byte(t) == tipoBooleano {
+					return boolAInt(d != 0), true, nil
+				}
+			}
+			return nil, true, nuevaExcepcion("Landroid/content/res/Resources$NotFoundException;", "boolean resource %v", vals[0])
+		}
 		if nombre == "getBoolean" && len(vals) == 2 && obj != nil && obj.campos["typedArray.sintetico"] == true {
 			porDefecto := boolAInt(boolDe(vals[1]))
 			indice, err := aInt32(vals[0])
@@ -15950,17 +19394,69 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 		}
 	case "setContentView":
 		if len(vals) == 1 {
+			if obj != nil && es("Landroid/view/Window;") && proto == "(Landroid/view/View;)V" {
+				v, _ := vals[0].(*objetoDalvik)
+				if v == nil {
+					return nil, true, nuevaExcepcion("Ljava/lang/NullPointerException;", "Window.setContentView(null)")
+				}
+				obj.campos["ventana.contenido"] = v
+				if v.layoutID != 0 {
+					m.layoutID = v.layoutID
+				}
+				return nil, true, nil
+			}
 			// un Dialog infla su propia vista: guardarla en el diálogo NO cambia el layout de la
 			// pantalla, que sigue siendo el que pidió la actividad con `setContentView(R.layout…)`.
 			if obj != nil && es("Landroid/app/Dialog;") {
 				obj.campos["dialogo.vista"] = vals[0]
+				if proto == "(I)V" {
+					if id, err := aInt32(vals[0]); err == nil {
+						m.inflaDialogo(obj, uint32(id))
+					}
+				}
 				return nil, true, nil
+			}
+			if proto == "(Landroid/view/View;)V" && obj != nil && obj == m.actividad {
+				o, ok := vals[0].(*objetoDalvik)
+				if !ok || o == nil {
+					return nil, true, nuevaExcepcion("Ljava/lang/NullPointerException;", "setContentView(null)")
+				}
+				delete(obj.campos, "actividad.contenido")
+				obj.campos["actividad.raizD18"] = o
+				if w, _ := obj.campos["ventana.window"].(*objetoDalvik); w != nil {
+					w.campos["ventana.contenido"] = o
+				}
+				if o.campos["vista.infladaD17"] == true {
+					m.registerInflatedD18(o)
+				}
+				m.layoutID = o.layoutID
+				if o.layoutID == 0 {
+					obj.campos["actividad.contenido"] = o
+				}
+				return nil, true, nil
+			}
+			if proto == "(I)V" && obj != nil && obj == m.actividad && m.apk != nil && m.tabla != nil && m.prog != nil {
+				id, e := aInt32(vals[0])
+				if e != nil {
+					return nil, true, e
+				}
+				return nil, true, m.setContentResourceD19(obj, uint32(id))
 			}
 			if id, err := aInt32(vals[0]); err == nil {
+				if obj == m.actividad && obj != nil {
+					delete(obj.campos, "actividad.contenido")
+					delete(obj.campos, "actividad.raizD18")
+					if w, _ := obj.campos["ventana.window"].(*objetoDalvik); w != nil {
+						delete(w.campos, "ventana.contenido")
+					}
+				}
 				m.layoutID = uint32(id)
+				if obj == m.actividad && m.apk != nil && m.tabla != nil {
+					preparaVistasDelLayout(m, m.apk, m.tabla, "", claseCorta(obj.clase))
+				}
 				return nil, true, nil
 			}
-			if o, ok := vals[0].(*objetoDalvik); ok && o.id != 0 {
+			if o, ok := vals[0].(*objetoDalvik); ok && o != nil && o.id != 0 {
 				m.layoutID = o.id
 				return nil, true, nil
 			}
@@ -15971,8 +19467,45 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			if err != nil {
 				return nil, true, err
 			}
+			if obj != nil && es("Landroid/view/Window;") {
+				if raiz, _ := obj.campos["ventana.contenido"].(*objetoDalvik); raiz != nil {
+					if v, err := m.buscaVistaInflada(raiz, uint32(id), map[*objetoDalvik]bool{}); err != nil || v != nil {
+						return v, true, err
+					}
+					if raiz.campos["vista.infladaD17"] == true {
+						return nil, true, nil
+					}
+					// Todavía no se materializan todos los widgets del framework.
+				}
+			}
+			if obj != nil && obj == m.actividad {
+				if root, _ := obj.campos["actividad.raizD18"].(*objetoDalvik); root != nil && root.campos["vista.infladaD17"] == true {
+					v, e := m.buscaVistaInflada(root, uint32(id), map[*objetoDalvik]bool{})
+					return v, true, e
+				}
+			}
 			// dentro de una vista inflada, el findViewById es el de esa instancia: dos filas del
 			// mismo layout no comparten sus vistas, como no las comparten en el aparato
+			if obj != nil && es("Landroid/app/Dialog;") && obj.vistas != nil {
+				return obj.vistas[uint32(id)], true, nil
+			}
+			if obj != nil && obj.campos["vista.infladaD17"] == true {
+				if id == -1 {
+					return nil, true, nil
+				}
+				return buscaVistaPorId(obj, uint32(id), map[*objetoDalvik]bool{}), true, nil
+			}
+			if obj != nil && obj.layoutID != 0 && obj.vistas != nil {
+				if v := buscaVistaPorId(obj, uint32(id), map[*objetoDalvik]bool{}); v != nil {
+					return v, true, nil
+				}
+				if v, err := m.construyeVistaDeclarada(obj.layoutID, uint32(id), obj.campos["layoutInflater.context"]); err != nil {
+					return nil, true, err
+				} else if v != nil {
+					obj.vistas[uint32(id)] = v
+					return v, true, nil
+				}
+			}
 			return m.vistaDeInstancia(obj, uint32(id)), true, nil
 		}
 	case "setLayoutParams":
@@ -15980,6 +19513,7 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 		// modelo los ignora porque mide desde el XML, pero la app puede volver a leerlos.
 		if len(vals) == 1 && esPortadorDeParametros() {
 			obj.campos["vista.layoutParams"] = vals[0]
+			requestLayoutD214(obj, true)
 			return nil, true, nil
 		}
 	case "getLayoutParams":
@@ -16003,28 +19537,32 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			return params, true, nil
 		}
 	case "getViewTreeObserver":
-		// `View.getViewTreeObserver()` es un método del framework sin cuerpo en el dex: su cero
-		// llegaba como receptor nulo al `addOnGlobalLayoutListener` de Termux y cortaba la
-		// ejecución. Se devuelve un observador inerte, ligado a ESA vista y reutilizado en las
-		// llamadas posteriores, sin medidas ni ciclo de layout inventados.
 		if len(vals) == 0 && obj != nil && strings.HasSuffix(proto, ")Landroid/view/ViewTreeObserver;") &&
 			(esVista() || esPortadorDeParametros() || (m.prog != nil && m.esVistaDelProyecto(obj.clase))) {
 			obs, _ := obj.campos["vista.viewTreeObserver"].(*objetoDalvik)
 			if obs == nil {
-				obs = objetoInerte("Landroid/view/ViewTreeObserver;", "vista.observador")
+				obs = &objetoDalvik{clase: "Landroid/view/ViewTreeObserver;", campos: map[string]any{}}
 				obj.campos["vista.viewTreeObserver"] = obs
 			}
-			m.avisa("getViewTreeObserver%s: observador inerte ligado a la vista; no hay ciclo de "+
-				"layout ni medidas reales (aproximación)", proto)
 			return obs, true, nil
 		}
-	case "addOnGlobalLayoutListener", "removeOnGlobalLayoutListener":
-		// El observer de Termux recibe al propio `TermuxActivityRootView` como listener. El modelo
-		// no mide la pantalla ni dispara `onGlobalLayout`: registra la llamada, avisa de la
-		// aproximación y deja el oyente inerte en vez de ejecutar un callback falso.
-		if len(vals) == 1 && obj != nil && strings.HasSuffix(obj.clase, "Landroid/view/ViewTreeObserver;") &&
-			strings.HasSuffix(proto, "(Landroid/view/ViewTreeObserver$OnGlobalLayoutListener;)V") {
-			m.avisa("ViewTreeObserver.%s: listener inerte, sin callbacks de layout (aproximación)", nombre)
+	case "addOnGlobalLayoutListener", "removeOnGlobalLayoutListener", "removeGlobalOnLayoutListener":
+		if len(vals) == 1 && obj != nil && obj.clase == "Landroid/view/ViewTreeObserver;" && proto == "(Landroid/view/ViewTreeObserver$OnGlobalLayoutListener;)V" {
+			listener, _ := vals[0].(*objetoDalvik)
+			if listener == nil {
+				return nil, true, nil
+			}
+			if nombre == "addOnGlobalLayoutListener" {
+				obj.lista = append(obj.lista, listener)
+				delete(obj.campos, "layout.dispatchedD20")
+			} else {
+				for i, v := range obj.lista {
+					if v == listener {
+						obj.lista = append(obj.lista[:i], obj.lista[i+1:]...)
+						break
+					}
+				}
+			}
 			return nil, true, nil
 		}
 	case "setId":
@@ -16033,6 +19571,51 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 		if len(vals) == 1 && obj != nil && (es("Landroid/view/View;") || esVista()) {
 			if id, err := aInt32(vals[0]); err == nil {
 				obj.id = uint32(id)
+			}
+			return nil, true, nil
+		}
+	case "detachViewFromParent":
+		if obj != nil && (esVista() || es("Landroid/view/ViewGroup;")) && proto == "(I)V" && len(vals) == 1 {
+			i, e := aInt32(vals[0])
+			if e != nil {
+				return nil, true, e
+			}
+			if i < 0 || int(i) >= len(obj.hijosCodigo) {
+				return nil, true, nuevaExcepcion("Ljava/lang/IndexOutOfBoundsException;", "detach index %d", i)
+			}
+			h := obj.hijosCodigo[i]
+			obj.hijosCodigo = slices.Delete(obj.hijosCodigo, int(i), int(i)+1)
+			h.campos["vista.detachedFromD217"] = obj
+			delete(h.campos, clavePadreVista)
+			if obj.vistas[h.id] == h {
+				delete(obj.vistas, h.id)
+			}
+			if obj.id != 0 {
+				m.contenedores[obj.id] = append([]*objetoDalvik(nil), obj.hijosCodigo...)
+			}
+			return nil, true, nil
+		}
+	case "attachViewToParent":
+		if obj != nil && (esVista() || es("Landroid/view/ViewGroup;")) && proto == "(Landroid/view/View;ILandroid/view/ViewGroup$LayoutParams;)V" && len(vals) == 3 {
+			h, _ := vals[0].(*objetoDalvik)
+			if h == nil || h.campos["vista.detachedFromD217"] != obj {
+				return nil, true, nuevaExcepcion("Ljava/lang/IllegalStateException;", "view not detached from this parent")
+			}
+			r, ok, e := m.intentaStub(candidatos, "addView", proto, vals, obj)
+			if e == nil && ok {
+				delete(h.campos, "vista.detachedFromD217")
+			}
+			return r, ok, e
+		}
+	case "removeDetachedView":
+		if obj != nil && (esVista() || es("Landroid/view/ViewGroup;")) && proto == "(Landroid/view/View;Z)V" && len(vals) == 2 {
+			h, _ := vals[0].(*objetoDalvik)
+			if h == nil {
+				return nil, true, nuevaExcepcion("Ljava/lang/NullPointerException;", "view")
+			}
+			if h.campos["vista.detachedFromD217"] == obj {
+				delete(h.campos, "vista.detachedFromD217")
+				marcaRetiradas(h)
 			}
 			return nil, true, nil
 		}
@@ -16048,8 +19631,50 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 				if hijo.campos == nil {
 					hijo.campos = map[string]any{}
 				}
+				// Una vista reinsertada recupera su visibilidad por identidad; un ID NO_ID (-1)
+				// puede pertenecer a muchas vistas distintas.
+				var restaura func(*objetoDalvik)
+				vistos := map[*objetoDalvik]bool{}
+				restaura = func(v *objetoDalvik) {
+					if v == nil || vistos[v] {
+						return
+					}
+					vistos[v] = true
+					delete(v.campos, "vista.retirada")
+					for _, h := range v.hijosCodigo {
+						restaura(h)
+					}
+					for _, h := range v.vistas {
+						restaura(h)
+					}
+				}
+				idx := len(obj.hijosCodigo)
+				indexed := proto == "(Landroid/view/View;I)V" || proto == "(Landroid/view/View;ILandroid/view/ViewGroup$LayoutParams;)V"
+				if indexed {
+					i, e := aInt32(vals[1])
+					if e != nil {
+						return nil, true, e
+					}
+					if i >= 0 {
+						idx = int(i)
+					}
+					if idx > len(obj.hijosCodigo) {
+						return nil, true, nuevaExcepcion("Ljava/lang/IndexOutOfBoundsException;", "addView index %d", idx)
+					}
+				}
+				if padre, _ := hijo.campos[clavePadreVista].(*objetoDalvik); padre != nil && (indexed || obj.campos["vista.infladaD17"] == true) {
+					return nil, true, nuevaExcepcion("Ljava/lang/IllegalStateException;", "child already has a parent")
+				}
+				// addView(View, LayoutParams) and addView(View, index, LayoutParams)
+				// attach the supplied parameters to this exact child instance.
+				if proto == "(Landroid/view/View;Landroid/view/ViewGroup$LayoutParams;)V" || proto == "(Landroid/view/View;ILandroid/view/ViewGroup$LayoutParams;)V" {
+					if params, ok := vals[len(vals)-1].(*objetoDalvik); ok && params != nil {
+						hijo.campos["vista.layoutParams"] = params
+					}
+				}
+				restaura(hijo)
 				hijo.campos[clavePadreVista] = obj
-				obj.hijosCodigo = append(obj.hijosCodigo, hijo)
+				obj.hijosCodigo = slices.Insert(obj.hijosCodigo, idx, hijo)
 				if hijo.id != 0 {
 					if obj.vistas == nil {
 						obj.vistas = map[uint32]*objetoDalvik{}
@@ -16060,21 +19685,20 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 					if m.contenedores == nil {
 						m.contenedores = map[uint32][]*objetoDalvik{}
 					}
-					m.contenedores[obj.id] = append(m.contenedores[obj.id], hijo)
+					m.contenedores[obj.id] = append([]*objetoDalvik(nil), obj.hijosCodigo...)
 				}
 			}
 			return nil, true, nil
 		}
-	case "removeAllViews":
+	case "removeAllViews", "removeAllViewsInLayout":
 		// Vaciar el contenedor descarta también las filas que se hubieran añadido por código: sin
 		// esto, una refresh de la lista dejaría las filas viejas en el modelo. Las vistas que el
 		// intérprete conserva como hijos persistentes se marcan como retiradas para que el modelo
 		// no las publique: es el efecto medido del removeAllViews, no un filtro de cadenas.
 		if len(vals) == 0 && obj != nil &&
 			(es("Landroid/view/ViewGroup;", "Landroid/widget/ScrollView;") || esVista()) {
-			marcaRetiradas(obj)
-			m.registraRetiradas(obj)
 			separaHijo := func(hijo *objetoDalvik) {
+				marcaRetiradas(hijo)
 				if hijo != nil && hijo.campos[clavePadreVista] == obj {
 					delete(hijo.campos, clavePadreVista)
 				}
@@ -16095,13 +19719,51 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			}
 			return nil, true, nil
 		}
+	case "bringToFront":
+		if obj != nil && esVista() && proto == "()V" && len(vals) == 0 {
+			if parent, _ := obj.campos[clavePadreVista].(*objetoDalvik); parent != nil {
+				if i := slices.Index(parent.hijosCodigo, obj); i >= 0 && i < len(parent.hijosCodigo)-1 {
+					copy(parent.hijosCodigo[i:], parent.hijosCodigo[i+1:])
+					parent.hijosCodigo[len(parent.hijosCodigo)-1] = obj
+					if parent.id != 0 {
+						m.contenedores[parent.id] = append([]*objetoDalvik(nil), parent.hijosCodigo...)
+					}
+				}
+			}
+			return nil, true, nil
+		}
+	case "indexOfChild":
+		if len(vals) == 1 && obj != nil && (esVista() || es("Landroid/view/ViewGroup;")) {
+			v, _ := vals[0].(*objetoDalvik)
+			return int32(slices.Index(obj.hijosCodigo, v)), true, nil
+		}
+	case "removeViewAt":
+		if len(vals) == 1 && obj != nil && (esVista() || es("Landroid/view/ViewGroup;")) {
+			i, e := aInt32(vals[0])
+			if e != nil {
+				return nil, true, e
+			}
+			if i < 0 || int(i) >= len(obj.hijosCodigo) {
+				return nil, true, nuevaExcepcion("Ljava/lang/IndexOutOfBoundsException;", "removeViewAt %d", i)
+			}
+			return m.intentaStub(candidatos, "removeView", "(Landroid/view/View;)V", []any{obj.hijosCodigo[i]}, obj)
+		}
 	case "removeView":
 		// Quitar una vista suelta la retira del contenedor: el modelo debe dejar de publicarla
 		// aunque el intérprete la conserve como hijo persistente.
 		if len(vals) == 1 && obj != nil && (esVista() || es("Landroid/view/ViewGroup;")) {
-			if hijo, ok := vals[0].(*objetoDalvik); ok {
+			if hijo, ok := vals[0].(*objetoDalvik); ok && hijo != nil {
 				marcaRetiradas(hijo)
-				m.registraRetiradas(hijo)
+				obj.hijosCodigo = slices.DeleteFunc(obj.hijosCodigo, func(v *objetoDalvik) bool { return v == hijo })
+				if obj.vistas[hijo.id] == hijo {
+					delete(obj.vistas, hijo.id)
+				}
+				if obj.id != 0 {
+					m.contenedores[obj.id] = slices.DeleteFunc(m.contenedores[obj.id], func(v *objetoDalvik) bool { return v == hijo })
+				}
+				if hijo.campos[clavePadreVista] == obj {
+					delete(hijo.campos, clavePadreVista)
+				}
 			}
 			return nil, true, nil
 		}
@@ -16128,9 +19790,23 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 	case "setMargins":
 		// los márgenes se guardan en los parámetros por si la app vuelve a leerlos; el modelo
 		// sigue midiendo desde el layout.
-		if len(vals) == 4 && obj != nil && es("Landroid/view/ViewGroup$MarginLayoutParams;") {
+		if len(vals) == 4 && obj != nil && es("Landroid/view/ViewGroup$MarginLayoutParams;", "Landroid/widget/RelativeLayout$LayoutParams;", "Landroid/widget/LinearLayout$LayoutParams;", "Landroid/widget/FrameLayout$LayoutParams;", "Landroid/widget/TableRow$LayoutParams;") {
+			for i, k := range []string{"left", "top", "right", "bottom"} {
+				v, e := aInt32(vals[i])
+				if e != nil {
+					return nil, true, e
+				}
+				obj.campos["Landroid/view/ViewGroup$MarginLayoutParams;."+k+"Margin"] = v
+			}
 			obj.campos["layoutParams.margenes"] = append([]any(nil), vals...)
 			return nil, true, nil
+		}
+	case "getVisibility":
+		if len(vals) == 0 && obj != nil && (esVista() || es("Landroid/view/View;")) {
+			if bits, ok := bitsDeVisibilidad(obj.campos["vista.visibilidad"]); ok {
+				return int32(bits), true, nil
+			}
+			return int32(0), true, nil
 		}
 	case "setVisibility":
 		if len(vals) == 1 && obj != nil && (es("Landroid/view/View;") || esVista()) {
@@ -16140,9 +19816,16 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 	case "setPadding":
 		if len(vals) == 4 && obj != nil && (es("Landroid/view/View;") || esVista()) {
 			obj.campos["vista.padding"] = append([]any(nil), vals...)
+			requestLayoutD214(obj, true)
 			return nil, true, nil
 		}
 	case "setOrientation", "setGravity", "setForegroundGravity":
+
+		if obj != nil && es("Landroid/view/Window;") {
+			if v, ok, e := m.windowD17(obj, nombre, proto, vals); ok || e != nil {
+				return v, ok, e
+			}
+		}
 		// propiedades de los contenedores que no alteran el modelo: se guardan en la vista.
 		if len(vals) == 1 && obj != nil && (esVista() || es("Landroid/view/View;")) {
 			obj.campos["vista."+nombre] = vals[0]
@@ -16229,6 +19912,9 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 		// sin adaptador, los hijos del contenedor son las vistas que la app añadió con `addView`
 		if len(vals) == 0 && obj != nil && obj.adaptador == nil &&
 			(es("Landroid/view/ViewGroup;") || esVista()) {
+			if obj.hijosCodigo != nil {
+				return int32(len(obj.hijosCodigo)), true, nil
+			}
 			return int32(len(obj.vistas)), true, nil
 		}
 		// la aproximación documentada: los hijos de la lista son las filas del adaptador
@@ -16241,6 +19927,16 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			return int32(n), true, nil
 		}
 	case "getChildAt":
+		if len(vals) == 1 && obj != nil && obj.adaptador == nil && (esVista() || es("Landroid/view/ViewGroup;")) {
+			i, err := aInt32(vals[0])
+			if err != nil {
+				return nil, true, err
+			}
+			if i < 0 || int(i) >= len(obj.hijosCodigo) {
+				return nil, true, nil
+			}
+			return obj.hijosCodigo[i], true, nil
+		}
 		if len(vals) == 1 && obj != nil && obj.adaptador != nil {
 			i, err := aInt32(vals[0])
 			if err != nil {
@@ -16254,15 +19950,35 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			return v, true, nil
 		}
 	case "getLayoutInflater":
-		if len(vals) == 0 && obj != nil && obj == m.actividad {
-			return &objetoDalvik{clase: "Landroid/view/LayoutInflater;", campos: map[string]any{}}, true, nil
+		if len(vals) == 0 && obj != nil && esContexto() {
+			return inflaterD17(obj), true, nil
 		}
-	case "getFactory":
+	case "cloneInContext":
+		if obj != nil && es("Landroid/view/LayoutInflater;") && len(vals) == 1 {
+			v := &objetoDalvik{clase: obj.clase, campos: map[string]any{}}
+			for k, x := range obj.campos {
+				v.campos[k] = x
+			}
+			v.campos["layoutInflater.context"] = vals[0]
+			return v, true, nil
+		}
+	case "getFactory", "getFactory2":
 		if len(vals) == 0 && obj != nil && es("Landroid/view/LayoutInflater;") {
 			if factory2 := obj.campos["layoutInflater.mFactory2"]; factory2 != nil {
 				return factory2, true, nil
 			}
+			if nombre == "getFactory2" {
+				return nil, true, nil
+			}
 			return obj.campos["layoutInflater.factory"], true, nil
+		}
+	case "setFactory":
+		if obj != nil && es("Landroid/view/LayoutInflater;") && proto == "(Landroid/view/LayoutInflater$Factory;)V" && len(vals) == 1 {
+			if obj.campos["layoutInflater.factory"] != nil || obj.campos["layoutInflater.mFactory2"] != nil {
+				return nil, true, nuevaExcepcion("Ljava/lang/IllegalStateException;", "Factory already set")
+			}
+			obj.campos["layoutInflater.factory"] = vals[0]
+			return nil, true, nil
 		}
 	case "setFactory2":
 		if len(vals) == 1 && obj != nil && es("Landroid/view/LayoutInflater;") &&
@@ -16281,8 +19997,43 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			if err != nil {
 				return nil, true, err
 			}
-			return &objetoDalvik{clase: "Landroid/view/View;", campos: map[string]any{},
-				layoutID: uint32(id), vistas: map[uint32]*objetoDalvik{}}, true, nil
+			contexto := any(m.actividad)
+			if obj != nil && obj.campos["layoutInflater.context"] != nil {
+				contexto = obj.campos["layoutInflater.context"]
+			}
+			var v *objetoDalvik
+			var padre *objetoDalvik
+			if len(vals) >= 2 {
+				padre, _ = vals[1].(*objetoDalvik)
+			}
+			adjunta := padre != nil && (len(vals) == 2 || len(vals) == 3 && boolDe(vals[2]))
+			if m.apk != nil && m.prog != nil && (m.tabla != nil || m.tablaInflado != nil) {
+				v, err = m.inflateD17(uint32(id), contexto, padre, adjunta, obj)
+				if err != nil {
+					return nil, true, err
+				}
+				if v != nil {
+					return v, true, nil
+				}
+			}
+			v = &objetoDalvik{clase: "Landroid/view/View;", campos: map[string]any{"layoutInflater.context": contexto},
+				layoutID: uint32(id), vistas: map[uint32]*objetoDalvik{}}
+			if len(vals) >= 2 {
+				padre, _ := vals[1].(*objetoDalvik)
+				adjunta := len(vals) == 2 || (len(vals) == 3 && boolDe(vals[2]))
+				if padre != nil && adjunta {
+					if padre.campos == nil {
+						padre.campos = map[string]any{}
+					}
+					v.campos[clavePadreVista] = padre
+					padre.hijosCodigo = append(padre.hijosCodigo, v)
+					if padre.id == 0x01020002 {
+						m.layoutID = uint32(id)
+					}
+					return padre, true, nil
+				}
+			}
+			return v, true, nil
 		}
 		// `MenuInflater.inflate`: los menús XML de `res/menu` no están en el subconjunto del
 		// intérprete; se dice al llamarlos en vez de devolver un menú vacío que parecería que no hay
@@ -16294,12 +20045,18 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 		}
 	case "from":
 		if len(vals) == 1 && es("Landroid/view/LayoutInflater;") {
-			return &objetoDalvik{clase: "Landroid/view/LayoutInflater;", campos: map[string]any{}}, true, nil
+			if ctx, ok := vals[0].(*objetoDalvik); ok && ctx != nil {
+				return inflaterD17(ctx), true, nil
+			}
+			return nil, true, nuevaExcepcion("Ljava/lang/NullPointerException;", "context")
 		}
 	case "getContext":
 		// el contexto de una view es la actividad que la infló: es lo que el adaptador necesita
 		// para construir sus filas
 		if len(vals) == 0 && obj != nil && m.actividad != nil {
+			if ctx := obj.campos["layoutInflater.context"]; !esNuloDalvikRef(ctx) {
+				return ctx, true, nil
+			}
 			return m.actividad, true, nil
 		}
 	case "invalidate":
@@ -16309,6 +20066,10 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 		// Se silencia el aviso y no se deja huella (ni captura ni contador), porque publicar un
 		// efecto que el modelo no puede dibujar sería inventar lo que la app no ha medido.
 		if len(vals) == 0 && esVista() {
+			return nil, true, nil
+		}
+	case "onFinishInflate":
+		if len(vals) == 0 && obj != nil && esVista() {
 			return nil, true, nil
 		}
 	case "onDraw":
@@ -16328,6 +20089,21 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 				return obj.anchoVista, true, nil
 			}
 			return obj.altoVista, true, nil
+		}
+	case "setOnTouchListener":
+		if obj != nil && esVista() && len(vals) == 1 {
+			obj.campos["vista.touchD20"] = vals[0]
+			return nil, true, nil
+		}
+	case "setAdjustViewBounds":
+		if obj != nil && es("Landroid/widget/ImageView;") && len(vals) == 1 {
+			obj.campos["vista.adjustD20"] = boolDe(vals[0])
+			return nil, true, nil
+		}
+	case "setLongClickable":
+		if obj != nil && esVista() && len(vals) == 1 {
+			obj.campos["vista.longClickableD20"] = boolDe(vals[0])
+			return nil, true, nil
 		}
 	case "setOnClickListener":
 		if len(vals) == 1 {
@@ -16367,6 +20143,11 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			return boolAInt(m.wallpaperVisible), true, nil
 		}
 	case "setEnabled":
+		if len(vals) == 1 && obj != nil && proto == "(Z)V" && (esVista() || es("Landroid/view/ViewGroup;")) {
+			obj.campos["vista.enabledD17"] = boolDe(vals[0])
+			m.updateStateAnimatorD17(obj)
+			return nil, true, nil
+		}
 		if len(vals) == 1 && obj != nil && es("Landroid/view/MenuItem;") {
 			obj.itemHabilitado = boolDe(vals[0])
 			return obj, true, nil
@@ -16464,30 +20245,57 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 					return nil, true, err
 				}
 			}
+			if es(handlerD16) && obj != nil {
+				r, ok := vals[0].(*objetoDalvik)
+				if !ok || r == nil {
+					return int32(0), true, nil
+				}
+				msg := &objetoDalvik{clase: "Landroid/os/Message;", campos: map[string]any{"message.callback": r}}
+				return m.enqueueMessageD16(obj, msg, espera)
+			}
 			return boolAInt(m.difiere(nombre, vals[0], espera)), true, nil
 		}
 	case "removeCallbacks":
-		// retira de la cola las tareas que ese mismo Runnable dejó pendientes: es el «parar» de un
-		// cronómetro. El Runnable tiene que ser el objeto del dex que se posteó.
+		// Retira solo las tareas de este Handler y este Runnable, no las de otros handlers.
 		if len(vals) >= 1 && es("Landroid/os/Handler;") {
 			r, ok := vals[0].(*objetoDalvik)
 			if !ok {
 				return nil, true, fmt.Errorf("%s%s con un Runnable que no es un objeto del dex",
 					nombre, proto)
 			}
-			m.quitaTareas(r)
+			keep := m.cola[:0]
+			for _, t := range m.cola {
+				if t.handler == obj && t.runnable == r {
+					continue
+				}
+				keep = append(keep, t)
+			}
+			m.cola = keep
 			return nil, true, nil
 		}
 	case "removeCallbacksAndMessages":
-		// el token nulo vacía la cola, como el framework; un token no nulo no casa con nada porque
-		// aquí no se modelan mensajes con token, y entonces no cancela nada. Un nulo llega al
-		// registro como el entero cero, no como un objeto: cualquier valor que no sea un objeto del
-		// dex es el token nulo.
+		// El token nulo cancela solo los mensajes de este Handler; tokens no nulos aún no se modelan.
 		if len(vals) == 1 && es("Landroid/os/Handler;") {
 			if _, esObjeto := vals[0].(*objetoDalvik); !esObjeto {
-				m.cola = nil
+				keep := m.cola[:0]
+				for _, t := range m.cola {
+					if t.handler != obj {
+						keep = append(keep, t)
+					}
+				}
+				m.cola = keep
 			}
 			return nil, true, nil
+		}
+	case "currentTimeMillis":
+		// Virtual device wall clock. Keep a documented fixed epoch so replay is
+		// deterministic; the host date is not exposed as the Android device date.
+		if len(vals) == 0 && proto == "()J" && es("Ljava/lang/System;") {
+			const epoch int64 = 1577836800000 // 2020-01-01T00:00:00Z
+			if m.ahora() > math.MaxInt64-epoch {
+				return int64(math.MaxInt64), true, nil
+			}
+			return epoch + m.ahora(), true, nil
 		}
 	case "elapsedRealtime":
 		// el reloj monotónico de `SystemClock` es el reloj lógico de la vista previa: no hay reloj de
@@ -16509,6 +20317,9 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 				campos: map[string]any{}, bluetoothActivo: conectado}, true, nil
 		}
 	case "isEnabled":
+		if len(vals) == 0 && obj != nil && proto == "()Z" && (esVista() || es("Landroid/view/ViewGroup;")) {
+			return boolAInt(enabledD17(obj)), true, nil
+		}
 		if len(vals) == 0 && obj != nil && es("Landroid/view/MenuItem;") {
 			return boolAInt(obj.itemHabilitado), true, nil
 		}
@@ -16766,12 +20577,38 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			}
 		}
 	case "getKey":
-		if len(vals) == 0 && obj != nil && es("Ljava/util/Map$Entry;") {
+		if len(vals) == 0 && obj != nil && es("Ljava/util/Map$Entry;", "Ljava/util/AbstractMap$SimpleEntry;", "Ljava/util/AbstractMap$SimpleImmutableEntry;") {
+			if obj.campos["entrada.java"] == true {
+				return obj.campos["entrada.clave"], true, nil
+			}
 			clave, _ := obj.campos["entrada.clave"].(string)
 			return cadenaObjeto(clave), true, nil
 		}
 	case "getValue":
-		if len(vals) == 0 && obj != nil && es("Ljava/util/Map$Entry;") {
+		if esRecursosSinteticos(obj) && proto == "(ILandroid/util/TypedValue;Z)V" && len(vals) == 3 {
+			id, e := aInt32(vals[0])
+			if e != nil {
+				return nil, true, e
+			}
+			dest, _ := vals[1].(*objetoDalvik)
+			if dest == nil {
+				return nil, true, nuevaExcepcion("Ljava/lang/NullPointerException;", "TypedValue")
+			}
+			t := tablaDeRecursosSinteticos(obj)
+			v, actual, err := resolveResourceD17(t, uint32(id), boolDe(vals[2]))
+			if err != nil {
+				return nil, true, err
+			}
+			escribeTypedValueDeTema(dest, actual, v.datos, uint32(v.tipo))
+			dest.campos["Landroid/util/TypedValue;.assetCookie"] = int32(1)
+			dest.campos["Landroid/util/TypedValue;.string"] = nil
+			if v.tipo == tipoCadena && t != nil && int(v.datos) < len(t.global.cadenas) {
+				dest.campos["Landroid/util/TypedValue;.string"] = cadenaObjeto(t.global.cadenas[v.datos])
+			}
+			return nil, true, nil
+		}
+
+		if len(vals) == 0 && obj != nil && es("Ljava/util/Map$Entry;", "Ljava/util/AbstractMap$SimpleEntry;", "Ljava/util/AbstractMap$SimpleImmutableEntry;") {
 			return obj.campos["entrada.valor"], true, nil
 		}
 		// Estado de Compose modelo: el valor escrito por `mutableStateOf` o por `setValue`.
@@ -16781,6 +20618,14 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			}
 		}
 	case "setValue":
+		if len(vals) == 1 && obj != nil && obj.campos["entrada.java"] == true && proto == "(Ljava/lang/Object;)Ljava/lang/Object;" {
+			if obj.clase == "Ljava/util/AbstractMap$SimpleImmutableEntry;" || obj.claseConcreta == "Ljava/util/AbstractMap$SimpleImmutableEntry;" || es("Ljava/util/AbstractMap$SimpleImmutableEntry;") {
+				return nil, true, nuevaExcepcion("Ljava/lang/UnsupportedOperationException;", "immutable entry")
+			}
+			anterior := obj.campos["entrada.valor"]
+			obj.campos["entrada.valor"] = vals[0]
+			return anterior, true, nil
+		}
 		// `MutableState.setValue` sobrescribe el mismo campo que leyó `getValue`, para que un
 		// `remember` que devuelve el estado siga entregando el valor que la app acaba de fijar.
 		if len(vals) == 1 && obj != nil {
@@ -16855,6 +20700,13 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			if _, ok := vals[0].(*objetoDalvik); ok {
 				return vals[0], true, nil
 			}
+		}
+	case "emptySet":
+		if receptor == nil && len(vals) == 0 && es("Ljava/util/Collections;") && proto == "()Ljava/util/Set;" {
+			if m.emptySetJava == nil {
+				m.emptySetJava = &objetoDalvik{clase: "Ljava/util/Set;", campos: map[string]any{"collections.emptySet": true}, conjunto: []any{}}
+			}
+			return m.emptySetJava, true, nil
 		}
 	case "singleton":
 		if len(vals) == 1 && es("Ljava/util/Collections;") {
@@ -17081,6 +20933,71 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 		if len(vals) == 0 && esIterador() {
 			return int32(obj.indice - 1), true, nil
 		}
+	case "remove":
+		if esLista() && len(vals) == 1 && (proto == "(I)Ljava/lang/Object;" || proto == "(Ljava/lang/Object;)Z") {
+			if boolDe(obj.campos["lista.inmutable"]) {
+				return nil, true, nuevaExcepcion("Ljava/lang/UnsupportedOperationException;", "")
+			}
+			if proto == "(I)Ljava/lang/Object;" {
+				i, err := aInt32(vals[0])
+				if err != nil {
+					return nil, true, err
+				}
+				if i < 0 || int(i) >= len(obj.lista) {
+					return nil, true, nuevaExcepcion("Ljava/lang/IndexOutOfBoundsException;", "Index: %d, Size: %d", i, len(obj.lista))
+				}
+				v := obj.lista[i]
+				obj.lista = slices.Delete(obj.lista, int(i), int(i)+1)
+				return v, true, nil
+			}
+			// Use the same equality contract as List.indexOf, including guest equals.
+			v, handled, err := m.intentaStub(candidatos, "indexOf", "(Ljava/lang/Object;)I", vals, receptor)
+			if err != nil || !handled {
+				return nil, handled, err
+			}
+			i, err := aInt32(v)
+			if err != nil {
+				return nil, true, err
+			}
+			if i < 0 {
+				return int32(0), true, nil
+			}
+			obj.lista = slices.Delete(obj.lista, int(i), int(i)+1)
+			return int32(1), true, nil
+		}
+
+	case "addAll":
+		// ArrayList copies the actual source collection, including for self-insertion.
+		if esLista() && ((proto == "(Ljava/util/Collection;)Z" && len(vals) == 1) || (proto == "(ILjava/util/Collection;)Z" && len(vals) == 2)) {
+			if boolDe(obj.campos["lista.inmutable"]) {
+				return nil, true, nuevaExcepcion("Ljava/lang/UnsupportedOperationException;", "")
+			}
+			pos := len(obj.lista)
+			if len(vals) == 2 {
+				i, e := aInt32(vals[0])
+				if e != nil {
+					return nil, true, e
+				}
+				if i < 0 || int(i) > len(obj.lista) {
+					return nil, true, nuevaExcepcion("Ljava/lang/IndexOutOfBoundsException;", "Index: %d, Size: %d", i, len(obj.lista))
+				}
+				pos = int(i)
+			}
+			src := vals[len(vals)-1]
+			if esNuloDalvikRef(src) {
+				return nil, true, nuevaExcepcion("Ljava/lang/NullPointerException;", "collection")
+			}
+			elems, ok := elementosDeColeccionFramework(src)
+			if !ok {
+				return nil, true, fmt.Errorf("ArrayList.addAll: collection without modeled elements")
+			}
+			if len(elems) == 0 {
+				return int32(0), true, nil
+			}
+			// Do not alias the source; copy before mutating the destination.
+			obj.lista = slices.Insert(obj.lista, pos, elems...)
+			return int32(1), true, nil
+		}
 	case "add":
 		// `Menu.add`: el ítem nace con su título (o su id de cadena) y se publica en el menú de la
 		// pantalla; devuelve el propio ítem para la cadena `menu.add(...).setOnMenuItemClickListener(...)`
@@ -17140,7 +21057,18 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 				return nil, true, nil
 			}
 		}
+	case "getScaledTouchSlop", "getScaledPagingTouchSlop", "getScaledEdgeSlop", "getScaledMinimumFlingVelocity", "getScaledMaximumFlingVelocity", "getScaledDoubleTapSlop", "getScaledWindowTouchSlop":
+		if obj != nil && es("Landroid/view/ViewConfiguration;") && len(vals) == 0 {
+			return map[string]int32{"getScaledTouchSlop": 8, "getScaledPagingTouchSlop": 16, "getScaledEdgeSlop": 12, "getScaledMinimumFlingVelocity": 50, "getScaledMaximumFlingVelocity": 8000, "getScaledDoubleTapSlop": 100, "getScaledWindowTouchSlop": 16}[nombre], true, nil
+		}
 	case "get":
+		if es("Landroid/view/ViewConfiguration;") && proto == "(Landroid/content/Context;)Landroid/view/ViewConfiguration;" && len(vals) == 1 {
+			ctx, ok := vals[0].(*objetoDalvik)
+			if !ok || ctx == nil {
+				return nil, true, nuevaExcepcion("Ljava/lang/NullPointerException;", "context")
+			}
+			return &objetoDalvik{clase: "Landroid/view/ViewConfiguration;", campos: map[string]any{}}, true, nil
+		}
 		// Java NIO Paths.get(first, more...) es usado por el parser Watch para formar rutas de
 		// recursos (`res/watchface.xml`). Se conserva la ruta lógica Android; no se consulta el FS
 		// del host ni el del navegador.
@@ -17382,7 +21310,9 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			if len(m.uiDiferidos) == 0 {
 				return nil, true, fmt.Errorf("runOnUiThread fuera de un cuerpo del dex: no hay cola donde postear")
 			}
-			if m.enArranque {
+			if m.enWorkerJava {
+				m.difiere("runOnUiThread", r, 0)
+			} else if m.enArranque {
 				m.uiDiferidos[len(m.uiDiferidos)-1] = append(m.uiDiferidos[len(m.uiDiferidos)-1], r)
 			} else if err := m.ejecutaRunnable(r, nombre); err != nil {
 				return nil, true, err
@@ -17452,6 +21382,15 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			m.marcaVista(obj, !obj.marcado)
 			return nil, true, nil
 		}
+	case "setMinimumWidth", "setMinimumHeight", "setMaxWidth", "setMaxHeight":
+		if len(vals) == 1 && obj != nil && (esVista() || es("Landroid/widget/ImageView;")) && proto == "(I)V" {
+			n, err := aInt32(vals[0])
+			if err != nil {
+				return nil, true, err
+			}
+			obj.campos["vista."+nombre] = n
+			return nil, true, nil
+		}
 	case "setImageResource":
 		// El drawable que la app puso en un ImageView: se guarda por identidad de vista y se publica
 		// con su nombre del resources.arsc. No se deduce del texto de la fila ni del paquete de la
@@ -17469,6 +21408,7 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 				m.imagenActualizada = map[*objetoDalvik]bool{}
 			}
 			m.imagenActualizada[obj] = true
+			delete(obj.campos, "vista.bitmapD18")
 			delete(m.bitmaps, obj)
 			if n == 0 {
 				delete(m.recursos, obj)
@@ -17485,8 +21425,12 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 				m.imagenActualizada = map[*objetoDalvik]bool{}
 			}
 			m.imagenActualizada[obj] = true
+			delete(obj.campos, "vista.bitmapD18")
 			delete(m.recursos, obj)
 			bitmap, _ := vals[0].(*objetoDalvik)
+			if bitmapRasterD18(bitmap) != nil {
+				obj.campos["vista.bitmapD18"] = bitmap
+			}
 			if bitmap == nil || bitmap.nativeBitmap == nil {
 				delete(m.bitmaps, obj)
 			} else {
@@ -17555,6 +21499,12 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			// del invoke es lo único que distingue un booleano de un entero
 			if strings.HasPrefix(proto, "(Z)") {
 				obj.cadena.WriteString(strconv.FormatBool(textoDe(vals[0]) != "0"))
+			} else if strings.HasPrefix(proto, "(C)") {
+				v, err := aInt32(vals[0])
+				if err != nil {
+					return nil, true, err
+				}
+				obj.cadena.WriteRune(rune(uint16(v)))
 			} else {
 				obj.cadena.WriteString(textoDe(vals[0]))
 			}
@@ -17570,6 +21520,68 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			return obj, true, nil
 		}
 	case "indexOf":
+		if esLista() && proto == "(Ljava/lang/Object;)I" && len(vals) == 1 {
+			for i, item := range obj.lista {
+				if (esNuloDalvikRef(vals[0]) && esNuloDalvikRef(item)) || igualesEnCopyOnWriteSet(vals[0], item) || igualesDalvik(vals[0], item) {
+					return int32(i), true, nil
+				}
+				if needle, ok := vals[0].(*objetoDalvik); ok && needle != nil && m.prog != nil {
+					if met := m.buscaMetodo(needle.clase, "equals", "(Ljava/lang/Object;)Z"); met != nil {
+						v, err := m.ejecutaCuerpo(needle.clase, met, []any{needle, item}, []string{needle.clase, "Ljava/lang/Object;"})
+						if err != nil {
+							return nil, true, err
+						}
+						if boolDe(v) {
+							return int32(i), true, nil
+						}
+					}
+				}
+			}
+			return int32(-1), true, nil
+		}
+		// Java busca puntos de código, devuelve índice UTF-16; el inicio negativo se acota a cero.
+		if es("Ljava/lang/String;") && ((proto == "(I)I" && len(vals) == 1) || (proto == "(II)I" && len(vals) == 2)) {
+			texto, ok := cadenaDe(receptor)
+			if !ok {
+				return nil, true, fmt.Errorf("indexOf sobre valor no String")
+			}
+			codigo, err := aInt32(vals[0])
+			if err != nil {
+				return nil, true, err
+			}
+			if codigo < 0 || codigo > 0x10ffff {
+				return int32(-1), true, nil
+			}
+			inicio := int32(0)
+			if len(vals) == 2 {
+				inicio, err = aInt32(vals[1])
+				if err != nil {
+					return nil, true, err
+				}
+			}
+			if inicio < 0 {
+				inicio = 0
+			}
+			unidades := unidadesDeCadena(texto)
+			if codigo < 0x10000 {
+				for i := int(inicio); i < len(unidades); i++ {
+					if unidades[i] == uint16(codigo) {
+						return int32(i), true, nil
+					}
+				}
+			} else {
+				resto := uint32(codigo) - 0x10000
+				alta := uint16(0xd800 + (resto >> 10))
+				baja := uint16(0xdc00 + (resto & 0x3ff))
+				for i := int(inicio); i+1 < len(unidades); i++ {
+					if unidades[i] == alta && unidades[i+1] == baja {
+						return int32(i), true, nil
+					}
+				}
+			}
+			return int32(-1), true, nil
+		}
+
 		// Las sobrecargas de String.indexOf(String) buscan en unidades de 16 bits, como el índice
 		// que la propia cadena cuenta; la variante con fromIndex parte de su posición acotada.
 		firmaIndexOf := proto == "(Ljava/lang/String;)I" && len(vals) == 1 ||
@@ -17695,6 +21707,44 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			}
 			return int32(-1), true, nil
 		}
+	case "getStringArray":
+		if len(vals) == 1 && proto == "(I)[Ljava/lang/String;" && esRecursosSinteticos(obj) {
+			tabla := tablaDeRecursosSinteticos(obj)
+			id, err := aInt32(vals[0])
+			if err != nil {
+				return nil, true, err
+			}
+			if tabla != nil {
+				bl, e, ok := tabla.entradaDeIdLocalizada(uint32(id))
+				if !ok || e.ausente {
+					bl, e, ok = tabla.entradaDeId(uint32(id))
+				}
+				if ok && !e.ausente && e.compleja && bl.nombre == "array" && len(e.crudo)%12 == 0 {
+					datos := make([]any, 0, len(e.crudo)/12)
+					for i := 0; i < len(e.crudo); i += 12 {
+						tipo := e.crudo[i+7]
+						dato := u32re(e.crudo, i+8)
+						var texto string
+						var encontrado bool
+						switch tipo {
+						case tipoCadena:
+							if int(dato) < len(tabla.global.cadenas) {
+								texto = tabla.global.cadenas[dato]
+								encontrado = true
+							}
+						case tipoReferencia:
+							texto, encontrado = m.textoDeReferencia(dato, map[uint32]bool{}, 0)
+						}
+						if !encontrado {
+							return nil, true, nuevaExcepcion("Landroid/content/res/Resources$NotFoundException;", "array %x: valor %d no es una cadena resuelta", uint32(id), i/12)
+						}
+						datos = append(datos, cadenaObjeto(texto))
+					}
+					return &arregloDalvik{tipo: "[Ljava/lang/String;", datos: datos}, true, nil
+				}
+			}
+			return nil, true, nuevaExcepcion("Landroid/content/res/Resources$NotFoundException;", "array %x no encontrado", uint32(id))
+		}
 	case "getString":
 		// `Resources.getString(id)` lee la tabla enlazada al objeto sintético; un id que no esté en
 		// ella devuelve el cero con aviso, en vez de inventar un texto.
@@ -17806,13 +21856,32 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 		// dex continúe, en vez de dejar un nulo que reventaba después al hacer el cast a
 		// `Class<out GeneratedAdapter>`. Es fail-closed: no se carga código de fuera ni se
 		// fabrica un adaptador que el APK no trae.
-		if len(vals) == 1 && es("Ljava/lang/Class;") {
+		if es("Ljava/lang/Class;") && (proto == "(Ljava/lang/String;)Ljava/lang/Class;" && len(vals) == 1 || proto == "(Ljava/lang/String;ZLjava/lang/ClassLoader;)Ljava/lang/Class;" && len(vals) == 3) {
+			if vals[0] == nil {
+				return nil, true, nuevaExcepcion("Ljava/lang/NullPointerException;", "class name")
+			}
 			nombreClase := textoDe(vals[0])
 			descriptor := descriptorDeNombreBinario(nombreClase)
-			if descriptor != "" && m.tipoEnDex(descriptor) {
-				return &objetoDalvik{clase: "Ljava/lang/Class;", campos: map[string]any{
-					"Ljava/lang/Class;.$tipo": descriptor,
-				}}, true, nil
+			if descriptor != "" && m.claseCargableD17(descriptor) {
+				if len(vals) == 3 {
+					loader, _ := vals[2].(*objetoDalvik)
+					if loader == nil && m.prog.clases[descriptor] != nil {
+						return nil, true, nuevaExcepcion("Ljava/lang/ClassNotFoundException;", "%s", nombreClase)
+					}
+					if loader != nil && loader != m.classLoaderSintetico() {
+						return nil, true, nuevaExcepcion("Ljava/lang/ClassNotFoundException;", "%s", nombreClase)
+					}
+					init, err := aInt32(vals[1])
+					if err != nil {
+						return nil, true, err
+					}
+					if init != 0 {
+						if err := m.inicializaClaseConError(m.prog.clases[descriptor]); err != nil {
+							return nil, true, err
+						}
+					}
+				}
+				return m.clasePrimitiva(descriptor), true, nil
 			}
 			m.avisa("forName(%s): el nombre no está en la tabla de tipos del dex; se lanza ClassNotFoundException",
 				nombreClase)
@@ -17828,20 +21897,60 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 				(len(vals) == 2 && proto == "(Ljava/lang/String;Z)Ljava/lang/Class;")) {
 			nombreClase := textoDe(vals[0])
 			descriptor := descriptorDeNombreBinario(nombreClase)
-			if descriptor != "" && m.tipoEnDex(descriptor) {
-				return &objetoDalvik{clase: "Ljava/lang/Class;", campos: map[string]any{
-					"Ljava/lang/Class;.$tipo": descriptor,
-				}}, true, nil
+			if descriptor != "" && m.claseCargableD17(descriptor) {
+				return m.clasePrimitiva(descriptor), true, nil
 			}
 			m.avisa("ClassLoader.loadClass(%s): el nombre no está en la tabla de tipos del dex; se lanza ClassNotFoundException",
 				nombreClase)
 			return nil, true, nuevaExcepcion("Ljava/lang/ClassNotFoundException;", "%s", nombreClase)
+		}
+	case "doPrivileged":
+		if es("Ljava/security/AccessController;") && proto == "(Ljava/security/PrivilegedAction;)Ljava/lang/Object;" && len(vals) == 1 {
+			accion, _ := vals[0].(*objetoDalvik)
+			if accion == nil {
+				return nil, true, nuevaExcepcion("Ljava/lang/NullPointerException;", "PrivilegedAction nula")
+			}
+			clase := accion.clase
+			if accion.claseConcreta != "" {
+				clase = accion.claseConcreta
+			}
+			met := m.buscaMetodo(clase, "run", "()Ljava/lang/Object;")
+			if met == nil || met.item == nil {
+				return m.rechaza(candidatos, nombre, proto, "PrivilegedAction sin cuerpo DEX ejecutable", "Ljava/lang/Object;")
+			}
+			// Solo ejecuta el callback invitado; no eleva permisos ni modifica la política del host.
+			valor, err := m.ejecutaCuerpo(clase, met, []any{accion}, []string{clase})
+			return valor, true, err
+		}
+	case "numberOfTrailingZeros", "numberOfLeadingZeros":
+		if len(vals) == 1 && es("Ljava/lang/Long;") && proto == "(J)I" {
+			v, err := aInt64(vals[0])
+			if err != nil {
+				return nil, true, err
+			}
+			if nombre == "numberOfTrailingZeros" {
+				return int32(bits.TrailingZeros64(uint64(v))), true, nil
+			}
+			return int32(bits.LeadingZeros64(uint64(v))), true, nil
+		}
+		if len(vals) == 1 && es("Ljava/lang/Integer;") && proto == "(I)I" {
+			v, err := aInt32(vals[0])
+			if err != nil {
+				return nil, true, err
+			}
+			if nombre == "numberOfTrailingZeros" {
+				return int32(bits.TrailingZeros32(uint32(v))), true, nil
+			}
+			return int32(bits.LeadingZeros32(uint32(v))), true, nil
 		}
 	case "getClassLoader":
 		if len(vals) == 0 && obj != nil && es("Ljava/lang/Class;") && claseDeLiteral(obj) != "" {
 			return m.classLoaderSintetico(), true, nil
 		}
 	case "newInstance":
+		if obj == nil && es("Ljava/lang/reflect/Array;") && len(vals) == 2 && (proto == "(Ljava/lang/Class;I)Ljava/lang/Object;" || proto == "(Ljava/lang/Class;[I)Ljava/lang/Object;") {
+			return newReflectArrayD21(vals[0], vals[1], proto)
+		}
 		if len(vals) == 0 && obj != nil && es("Ljava/lang/Class;") && proto == "()Ljava/lang/Object;" {
 			descriptor := claseDeLiteral(obj)
 			clase := (*claseDalvik)(nil)
@@ -18080,6 +22189,10 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			descriptor := claseDeLiteral(obj)
 			nombreMetodo := textoDe(vals[0])
 			parametros, ok := vals[1].(*arregloDalvik)
+			if esNuloDalvikRef(vals[1]) {
+				parametros = &arregloDalvik{tipo: "[Ljava/lang/Class;"}
+				ok = true
+			}
 			if descriptor != "" && ok && parametros != nil {
 				tipos := make([]string, len(parametros.datos))
 				validos := true
@@ -18094,6 +22207,9 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 				prefijo := "(" + strings.Join(tipos, "") + ")"
 				if validos {
 					for _, candidato := range m.jerarquiaDelDex(descriptor) {
+						if nombre == "getDeclaredMethod" && candidato != descriptor {
+							break
+						}
 						clase := m.prog.clases[candidato]
 						if clase == nil {
 							continue
@@ -18144,6 +22260,44 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 		if len(vals) == 1 && obj != nil && es("Landroid/app/Dialog;") {
 			obj.campos["dialogo.oyenteCancelacion"] = vals[0]
 			return nil, true, nil
+		}
+	case "setItems":
+		if obj != nil && es("Landroid/app/AlertDialog$Builder;") && len(vals) == 2 && (proto == "(ILandroid/content/DialogInterface$OnClickListener;)Landroid/app/AlertDialog$Builder;" || proto == "([Ljava/lang/CharSequence;Landroid/content/DialogInterface$OnClickListener;)Landroid/app/AlertDialog$Builder;") {
+			var source any = vals[0]
+			if strings.HasPrefix(proto, "(I") {
+				a, _, err := m.intentaStub([]string{"Landroid/content/res/Resources;"}, "getStringArray", "(I)[Ljava/lang/String;", []any{vals[0]}, m.recursosSinteticos())
+				if err != nil {
+					return nil, true, err
+				}
+				source = a
+			}
+			arr, ok := source.(*arregloDalvik)
+			if !ok || arr == nil {
+				return nil, true, nuevaExcepcion("Ljava/lang/NullPointerException;", "AlertDialog items")
+			}
+			items := make([]string, len(arr.datos))
+			for i, a := range arr.datos {
+				if a != nil {
+					items[i] = textoDe(a)
+				}
+			}
+			obj.campos["dialogo.items"] = items
+			obj.campos["dialogo.itemsListener"] = vals[1]
+			return obj, true, nil
+		}
+	case "setOnDismissListener":
+		if obj != nil && es("Landroid/app/Dialog;", "Landroid/app/AlertDialog;") && len(vals) == 1 {
+			obj.campos["dialogo.dismissListener"] = vals[0]
+			return nil, true, nil
+		}
+	case "setOwnerActivity":
+		if obj != nil && es("Landroid/app/Dialog;", "Landroid/app/AlertDialog;") && len(vals) == 1 {
+			obj.campos["dialogo.ownerActivity"] = vals[0]
+			return nil, true, nil
+		}
+	case "getOwnerActivity":
+		if obj != nil && es("Landroid/app/Dialog;", "Landroid/app/AlertDialog;") && len(vals) == 0 {
+			return obj.campos["dialogo.ownerActivity"], true, nil
 		}
 	case "setTitle", "setMessage":
 		// el título y el mensaje de un `AlertDialog.Builder`: se guardan para publicarlos como capa.
@@ -18279,7 +22433,11 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 		// `hide` deja el diálogo vivo en el framework, pero en el modelo no hay diferencia visible
 		// entre ocultarlo y cerrarlo: los dos lo quitan de la capa que se pinta.
 		if len(vals) == 0 && obj != nil && es("Landroid/app/AlertDialog;", "Landroid/app/Dialog;", "Landroid/app/ProgressDialog;") {
-			m.cierraDialogo(obj)
+			if nombre == "hide" {
+				m.cierraDialogo(obj)
+			} else {
+				m.dismissDialogoD213(obj)
+			}
 			return nil, true, nil
 		}
 	case "isShowing":
@@ -18303,6 +22461,10 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			t.campos["toast.texto"] = m.textoDeArgumento(vals[1])
 			return t, true, nil
 		}
+	case "getTargetException":
+		if len(vals) == 0 && obj != nil && es("Ljava/lang/reflect/InvocationTargetException;") {
+			return obj.campos["Ljava/lang/Throwable;.cause"], true, nil
+		}
 	case "getCause":
 		if len(vals) == 0 && esThrowableObj() {
 			return obj.campos["Ljava/lang/Throwable;.cause"], true, nil
@@ -18316,42 +22478,37 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			return nil, true, nil
 		}
 	case "getStackTrace":
-		// Caso único tras integrar lifecycle y colecciones: `Thread.getStackTrace()` y
-		// `Throwable.getStackTrace()` entregan un arreglo de StackTraceElement. Kotlin lee la
-		// primera casilla para formar el mensaje de un parámetro nulo, así que nunca se devuelve
-		// el arreglo vacío (el frente de lifecycle sembró esa casilla con `campos` vacíos). Si el
-		// objeto ya trae una traza sembrada se respeta; si es una excepción, además se siembran
-		// clase, método y línea para que los getters no entreguen un nombre vacío. La pila real no
-		// existe en la vista previa y el aviso lo dice expresamente.
 		if len(vals) == 0 && obj != nil {
-			esHilo := es("Ljava/lang/Thread;")
-			// el cortocircuito evita volver a preguntar por la jerarquía de excepciones cuando el
-			// receptor es el hilo sintético: esa jerarquía necesita el dex cargado y en la prueba
-			// de hilos no hay ninguno (medido: panic en tipoAcepta al llamar getStackTrace).
-			esExcepcion := esHilo || esThrowableObj()
-			if esHilo || esExcepcion {
-				if sembrada, ok := obj.campos["throwable.stackTrace"].(*arregloDalvik); ok && sembrada != nil {
-					return sembrada, true, nil
+			if es("Ljava/lang/Thread;") {
+				if obj != m.hiloPrincipalSintetico() {
+					return &arregloDalvik{tipo: "[Ljava/lang/StackTraceElement;", datos: []any{}}, true, nil
 				}
-				elemento := &objetoDalvik{clase: "Ljava/lang/StackTraceElement;", campos: map[string]any{}}
-				if esExcepcion {
-					elemento.campos["StackTraceElement.clase"] = claseCorta(obj.clase)
-					elemento.campos["StackTraceElement.metodo"] = "<init>"
-					elemento.campos["StackTraceElement.linea"] = int32(-1)
+				return m.capturaTrazaDalvik(true), true, nil
+			}
+			if esThrowableObj() {
+				if tr, ok := obj.campos["throwable.stackTrace"].(*arregloDalvik); ok && tr != nil {
+					return &arregloDalvik{tipo: tr.tipo, datos: append([]any{}, tr.datos...)}, true, nil
 				}
-				m.avisaAproximacionApi(candidatos, nombre, proto, "pila-sintetica",
-					"getStackTrace: la vista previa no tiene pila real; se devuelve una casilla sintética (aproximación)")
-				return &arregloDalvik{tipo: "[Ljava/lang/StackTraceElement;", datos: []any{elemento}}, true, nil
+				return &arregloDalvik{tipo: "[Ljava/lang/StackTraceElement;", datos: []any{}}, true, nil
 			}
 		}
+	case "fillInStackTrace":
+		if len(vals) == 0 && esThrowableObj() {
+			obj.campos["throwable.stackTrace"] = m.capturaTrazaDalvik(false)
+			return obj, true, nil
+		}
 	case "setStackTrace":
-		// `Throwable.setStackTrace` guarda en el objeto la traza que la app le pone. Es el mismo
-		// campo que lee `getStackTrace`, así que lo sembrado por el frente de lifecycle se conserva
-		// y la app puede encadenar ambos métodos sin un aviso sin valor.
 		if len(vals) == 1 && esThrowableObj() {
-			if arr, ok := vals[0].(*arregloDalvik); ok && arr != nil {
-				obj.campos["throwable.stackTrace"] = arr
+			arr, ok := vals[0].(*arregloDalvik)
+			if !ok || arr == nil {
+				return nil, true, nuevaExcepcion("Ljava/lang/NullPointerException;", "stackTrace")
 			}
+			for _, v := range arr.datos {
+				if esNuloDalvikRef(v) {
+					return nil, true, nuevaExcepcion("Ljava/lang/NullPointerException;", "stackTrace element")
+				}
+			}
+			obj.campos["throwable.stackTrace"] = &arregloDalvik{tipo: arr.tipo, datos: append([]any{}, arr.datos...)}
 			return nil, true, nil
 		}
 	case "addSuppressed":
@@ -18375,7 +22532,7 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			supressions, _ := obj.campos["throwable.suppressed"].([]any)
 			return &arregloDalvik{tipo: "[Ljava/lang/Throwable;", datos: append([]any(nil), supressions...)}, true, nil
 		}
-	case "getClassName", "getMethodName", "getLineNumber":
+	case "getClassName", "getMethodName", "getLineNumber", "getFileName", "isNativeMethod":
 		// los getters de StackTraceElement leen el objeto que sembró `getStackTrace`. Sin un campo
 		// sembrado se entrega el cero del tipo: no se inventa un nombre de clase ajeno a la traza.
 		if len(vals) == 0 && esElementoDeTraza() {
@@ -18390,11 +22547,18 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 					return cadenaObjeto(s), true, nil
 				}
 				return cadenaObjeto(""), true, nil
+			case "getFileName":
+				if nombre, ok := obj.campos["StackTraceElement.archivo"].(string); ok {
+					return cadenaObjeto(nombre), true, nil
+				}
+				return nil, true, nil
+			case "isNativeMethod":
+				return boolAInt(obj.campos["StackTraceElement.linea"] == int32(-2)), true, nil
 			case "getLineNumber":
 				if n, ok := obj.campos["StackTraceElement.linea"].(int32); ok {
 					return n, true, nil
 				}
-				return int32(0), true, nil
+				return int32(-1), true, nil
 			}
 		}
 	case "getImmediate":
@@ -18451,9 +22615,40 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 				}
 			}
 			if desc != "" {
-				return &objetoDalvik{clase: "Ljava/lang/Class;", campos: map[string]any{
-					"Ljava/lang/Class;.$tipo": desc,
-				}}, true, nil
+				return m.clasePrimitiva(desc), true, nil
+			}
+		}
+	case "getModifiers", "isAnonymousClass", "isMemberClass", "isLocalClass", "getDeclaringClass", "getEnclosingClass":
+		if len(vals) == 0 && obj != nil && es("Ljava/lang/Class;") {
+			if v, ok, err := m.reflexionClaseDEX(claseDeLiteral(obj), nombre, proto); ok || err != nil {
+				return v, ok, err
+			}
+		}
+	case "isPrimitive", "isArray", "getComponentType":
+		if len(vals) == 0 && obj != nil && es("Ljava/lang/Class;") {
+			desc := claseDeLiteral(obj)
+			if desc != "" {
+				switch nombre {
+				case "isPrimitive":
+					if proto == "()Z" {
+						return boolAInt(esTipoPrimitivoClass(desc)), true, nil
+					}
+				case "isArray":
+					if proto == "()Z" {
+						return boolAInt(strings.HasPrefix(desc, "[")), true, nil
+					}
+				case "getComponentType":
+					if proto == "()Ljava/lang/Class;" {
+						if !strings.HasPrefix(desc, "[") {
+							return nil, true, nil
+						}
+						comp := desc[1:]
+						if esTipoPrimitivoClass(comp) {
+							return m.clasePrimitiva(comp), true, nil
+						}
+						return &objetoDalvik{clase: "Ljava/lang/Class;", campos: map[string]any{"Ljava/lang/Class;.$tipo": comp}}, true, nil
+					}
+				}
 			}
 		}
 	case "getSuperclass":
@@ -18648,9 +22843,28 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			if tipo == "" {
 				tipo = obj.clase
 			}
-			nombre := strings.TrimSuffix(strings.TrimPrefix(tipo, "L"), ";")
-			nombre = strings.ReplaceAll(nombre, "/", ".")
-			return cadenaObjeto(nombre), true, nil
+			primitivos := map[string]string{"Z": "boolean", "B": "byte", "C": "char", "S": "short", "I": "int", "J": "long", "F": "float", "D": "double", "V": "void"}
+			if n, ok := primitivos[tipo]; ok {
+				return cadenaObjeto(n), true, nil
+			}
+			if strings.HasPrefix(tipo, "[") {
+				if nombre == "getName" {
+					return cadenaObjeto(strings.ReplaceAll(tipo, "/", ".")), true, nil
+				}
+				base := strings.TrimLeft(tipo, "[")
+				dimensiones := len(tipo) - len(base)
+				n, ok := primitivos[base]
+				if !ok {
+					n = strings.ReplaceAll(strings.TrimSuffix(strings.TrimPrefix(base, "L"), ";"), "/", ".")
+					if nombre == "getSimpleName" {
+						n = n[strings.LastIndex(n, ".")+1:]
+					}
+				}
+				return cadenaObjeto(n + strings.Repeat("[]", dimensiones)), true, nil
+			}
+			n := strings.TrimSuffix(strings.TrimPrefix(tipo, "L"), ";")
+			n = strings.ReplaceAll(n, "/", ".")
+			return cadenaObjeto(n), true, nil
 		}
 		if nombre == "getName" && len(vals) == 0 && obj != nil && es("Ljava/lang/Package;") {
 			paquete, _ := obj.campos["Ljava/lang/Package;.name"].(string)
@@ -18803,6 +23017,36 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			return textoDe(obj), true, nil
 		}
 	case "replace":
+		if len(vals) == 2 && es("Ljava/lang/String;") && proto == "(CC)Ljava/lang/String;" {
+			original, ok := cadenaDe(receptor)
+			if !ok {
+				return nil, true, nuevaExcepcion("Ljava/lang/NullPointerException;", "replace receiver")
+			}
+			antes, err := aInt32(vals[0])
+			if err != nil {
+				return nil, true, err
+			}
+			despues, err := aInt32(vals[1])
+			if err != nil {
+				return nil, true, err
+			}
+			if uint16(antes) == uint16(despues) {
+				return receptor, true, nil
+			}
+			unidades := unidadesDeCadena(original)
+			cambio := false
+			for i, u := range unidades {
+				if u == uint16(antes) {
+					unidades[i] = uint16(despues)
+					cambio = true
+				}
+			}
+			if !cambio {
+				return receptor, true, nil
+			}
+			// La representación de String sigue siendo UTF-8; los surrogates aislados no están preservados.
+			return cadenaObjeto(string(utf16.Decode(unidades))), true, nil
+		}
 		// String.replace(CharSequence, CharSequence) es sustitución literal (no regex). AndroidX
 		// Lifecycle la usa para derivar el nombre de un LifecycleAdapter; devolver el cero antes
 		// convertía cualquier nombre en `null_LifecycleAdapter` y ocultaba los métodos reales.
@@ -18922,7 +23166,7 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			// referencias que entregó el dex, sin nombrar clase ni aplicación.
 			if a, ok := receptor.(*objetoDalvik); ok && a != nil {
 				b, _ := vals[0].(*objetoDalvik)
-				return boolAInt(a == b), true, nil
+				return boolAInt(igualesDalvik(a, b)), true, nil
 			}
 		}
 	case "equalsIgnoreCase":
@@ -19142,10 +23386,18 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			obj.paintTamano = flotanteDeDibujo(vals[0])
 			return nil, true, nil
 		}
-		// `TextView.setTextSize(int, float)` NO redefine el texto: fija su tamaño en unidades. Se
-		// guarda en la vista; el modelo toma el tamaño del XML porque es lo que puede medir.
-		if len(vals) == 2 && obj != nil && es("Landroid/widget/TextView;") {
-			obj.campos["vista.tamTexto"] = vals[1]
+		// TextView.setTextSize(float) usa sp; el perfil base es mdpi, fontScale=1.
+		// La variante con unidad acepta px/dp/sp en ese mismo perfil.
+		if obj != nil && es("Landroid/widget/TextView;") && (len(vals) == 1 && proto == "(F)V" || len(vals) == 2 && proto == "(IF)V") {
+			unidad := int32(2)
+			if len(vals) == 2 {
+				unidad, _ = aInt32(vals[0])
+			}
+			tam := flotanteDeDibujo(vals[len(vals)-1])
+			if unidad >= 0 && unidad <= 2 && tam >= 0 && tam <= 4096 {
+				obj.campos["vista.tamTexto"] = vals[len(vals)-1]
+				obj.campos["vista.tamTextoDp"] = tam
+			}
 			return nil, true, nil
 		}
 	case "getTextSize":
@@ -19304,7 +23556,12 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 	case "getenv":
 		// la vista previa no tiene entorno del proceso: una variable no definida se lee como
 		// cadena vacía, que es la respuesta sin inventar un valor de una máquina ajena.
-		if len(vals) == 1 && es("Ljava/lang/System;") {
+		if len(vals) == 1 && es("Ljava/lang/System;") && proto == "(Ljava/lang/String;)Ljava/lang/String;" {
+			if textoDe(vals[0]) == "EXTERNAL_STORAGE" {
+				if rom := m.romActiva(); rom != nil {
+					return cadenaObjeto(rom.almacen), true, nil
+				}
+			}
 			return cadenaObjeto(""), true, nil
 		}
 	case "loadLibrary", "load":
@@ -19412,16 +23669,114 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			m.avisaInerte("webview-inerte", nombreInerte(candidatos, obj, nombre))
 			return nil, true, nil
 		}
-	case "getAbsoluteFile":
-		// `File.getAbsoluteFile()` devuelve OTRO File con la misma ruta. La vista previa no tiene
-		// sistema de ficheros de la app, pero el objeto debe existir para que el `getPath()` que
-		// sigue no caiga en el guardián de receptor nulo.
-		if len(vals) == 0 && obj != nil && es("Ljava/io/File;") {
-			campos := map[string]any{}
-			for k, v := range obj.campos {
-				campos[k] = v
+	case "restat":
+		if obj != nil && es("Landroid/os/StatFs;") && proto == "(Ljava/lang/String;)V" && len(vals) == 1 {
+			ruta, n, err := m.nodoRom(textoDe(vals[0]), true)
+			if err != nil || n == nil || (!m.esRutaPrivadaPropia(ruta) && !m.romActiva().accesoPermitido(ruta, "android.permission.READ_EXTERNAL_STORAGE", "android.permission.WRITE_EXTERNAL_STORAGE")) {
+				return nil, true, nuevaExcepcion("Ljava/lang/IllegalArgumentException;", "Invalid guest path")
 			}
-			return &objetoDalvik{clase: "Ljava/io/File;", campos: campos}, true, nil
+			obj.campos["statfs.ruta"] = ruta
+			obj.campos["statfs.total"] = m.romActiva().bloquesTotalesStatFs()
+			obj.campos["statfs.libres"] = m.romActiva().bloquesLibresStatFs()
+			return nil, true, nil
+		}
+	case "getBlockSize", "getBlockSizeLong", "getBlockCount", "getBlockCountLong", "getAvailableBlocks", "getAvailableBlocksLong", "getFreeBlocks", "getFreeBlocksLong", "getTotalBytes", "getAvailableBytes", "getFreeBytes":
+		if len(vals) == 0 && obj != nil && es("Landroid/os/StatFs;") {
+			if _, ok := obj.campos["statfs.ruta"].(string); !ok {
+				return nil, true, nuevaExcepcion("Ljava/lang/IllegalStateException;", "StatFs no inicializado")
+			}
+			// Same nominal capacity as the guest profile; free blocks are derived
+			// from current Dalvik ROM allocation, never the host disk.
+			total, _ := obj.campos["statfs.total"].(int64)
+			libres, _ := obj.campos["statfs.libres"].(int64)
+			var n int64
+			switch nombre {
+			case "getBlockSize", "getBlockSizeLong":
+				n = bytesBloqueRom
+			case "getBlockCount", "getBlockCountLong":
+				n = total
+			case "getAvailableBlocks", "getAvailableBlocksLong", "getFreeBlocks", "getFreeBlocksLong":
+				n = libres
+			case "getTotalBytes":
+				n = bytesBloqueRom * total
+			default:
+				n = bytesBloqueRom * libres
+			}
+			if proto == "()I" {
+				return int32(n), true, nil
+			}
+			if proto == "()J" {
+				return n, true, nil
+			}
+		}
+	case "getExternalStorageDirectory", "getExternalStorageState", "isExternalStorageEmulated", "isExternalStorageRemovable", "getExternalStoragePublicDirectory":
+		if es("Landroid/os/Environment;") {
+			rom := m.romActiva()
+			if rom == nil {
+				return nil, true, nuevaExcepcion("Ljava/lang/IllegalStateException;", "Guest storage unavailable")
+			}
+			root := rom.almacen
+			n := rom.arbol[rom.canonica(root)]
+			montado := n != nil && n.directorio
+			if nombre == "getExternalStorageDirectory" && proto == "()Ljava/io/File;" && len(vals) == 0 {
+				return objetoDeRuta(root), true, nil
+			}
+			if nombre == "getExternalStoragePublicDirectory" && proto == "(Ljava/lang/String;)Ljava/io/File;" && len(vals) == 1 {
+				if esNuloDalvikRef(vals[0]) {
+					return nil, true, nuevaExcepcion("Ljava/lang/NullPointerException;", "directory type")
+				}
+				return objetoDeRuta(root + "/" + textoDe(vals[0])), true, nil
+			}
+			if nombre == "getExternalStorageState" {
+				if proto == "(Ljava/io/File;)Ljava/lang/String;" && len(vals) == 1 {
+					f, ok := vals[0].(*objetoDalvik)
+					if !ok || f == nil {
+						return nil, true, nuevaExcepcion("Ljava/lang/NullPointerException;", "storage path")
+					}
+					ruta, err := m.rutaCanonicaFile(m.rutaDeFichero(f))
+					if err != nil {
+						return nil, true, err
+					}
+					if ruta != root && !strings.HasPrefix(ruta, root+"/") {
+						return cadenaObjeto("unknown"), true, nil
+					}
+				} else if proto != "()Ljava/lang/String;" || len(vals) != 0 {
+					break
+				}
+				if montado {
+					return cadenaObjeto("mounted"), true, nil
+				}
+				return cadenaObjeto("removed"), true, nil
+			}
+			// El perfil ROM modela un único volumen emulado, no una SD extraíble.
+			if proto == "()Z" && len(vals) == 0 {
+				if nombre == "isExternalStorageEmulated" {
+					return int32(1), true, nil
+				}
+				if nombre == "isExternalStorageRemovable" {
+					return int32(0), true, nil
+				}
+			}
+		}
+	case "getCanonicalPath", "getCanonicalFile", "getAbsoluteFile", "isAbsolute":
+		if len(vals) == 0 && obj != nil && es("Ljava/io/File;") {
+			ruta := m.rutaDeFichero(obj)
+			if nombre == "isAbsolute" && proto == "()Z" {
+				return boolAInt(path.IsAbs(ruta)), true, nil
+			}
+			if nombre == "getAbsoluteFile" && proto == "()Ljava/io/File;" {
+				return objetoDeRuta(rutaAbsolutaFile(ruta)), true, nil
+			}
+			if nombre == "getCanonicalPath" && proto == "()Ljava/lang/String;" || nombre == "getCanonicalFile" && proto == "()Ljava/io/File;" {
+				canonica, err := m.rutaCanonicaFile(ruta)
+				if err != nil {
+					return nil, true, err
+				}
+				if nombre == "getCanonicalFile" {
+					return objetoDeRuta(canonica), true, nil
+				}
+				return cadenaObjeto(canonica), true, nil
+			}
 		}
 	case "getParentFile":
 		// Igual que getParent, pero entrega OTRO File: MainActivity.a lo guarda como padre y
@@ -19453,16 +23808,24 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			}}, true, nil
 		}
 	case "getAbsolutePath", "getParent":
+		if obj != nil && len(vals) == 0 && proto == "()Landroid/view/ViewParent;" && (esVista() || es("Landroid/view/ViewGroup;") || m.prog != nil && m.esVistaDelProyecto(obj.clase)) {
+			return obj.campos[clavePadreVista], true, nil
+		}
 		if len(vals) == 0 && obj != nil && es("Ljava/io/File;") {
 			ruta := strings.TrimSuffix(m.rutaDeFichero(obj), "/")
 			if nombre == "getAbsolutePath" {
-				return cadenaObjeto(ruta), true, nil
+				return cadenaObjeto(rutaAbsolutaFile(m.rutaDeFichero(obj))), true, nil
 			}
 			i := strings.LastIndex(ruta, "/")
 			if i <= 0 {
 				return nil, true, nil
 			}
 			return cadenaObjeto(ruta[:i]), true, nil
+		}
+	case "isHidden":
+		if len(vals) == 0 && obj != nil && es("Ljava/io/File;") && proto == "()Z" {
+			ruta := m.rutaDeFichero(obj)
+			return boolAInt(ruta != "" && strings.HasPrefix(path.Base(ruta), ".")), true, nil
 		}
 	case "exists", "isDirectory", "isFile", "canRead", "canWrite", "canExecute":
 		if len(vals) == 0 && obj != nil && es("Ljava/util/zip/ZipEntry;") &&
@@ -19595,12 +23958,18 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 				if privado && !m.aseguraDirectoriosPadrePrivados(canonica) {
 					return int32(0), true, nil
 				}
+				if !rom.cabeEnRom(canonica, 1) {
+					return int32(0), true, nil
+				}
 				rom.pone(canonica, true, "")
 			case "mkdirs":
 				if rom.arbol[canonica] != nil || privado && m.existeDirectorioPrivado(canonica) {
 					return int32(0), true, nil
 				}
 				if privado && !m.aseguraDirectoriosPadrePrivados(canonica) {
+					return int32(0), true, nil
+				}
+				if !rom.cabeEnRom(canonica, 1) {
 					return int32(0), true, nil
 				}
 				rom.pone(canonica, true, "")
@@ -19675,6 +24044,43 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			}
 			return objetoDeRuta(base), true, nil
 		}
+	case "format":
+		if receptor == nil && es("Ljava/lang/String;") && ((proto == "(Ljava/lang/String;[Ljava/lang/Object;)Ljava/lang/String;" && len(vals) == 2) || (proto == "(Ljava/util/Locale;Ljava/lang/String;[Ljava/lang/Object;)Ljava/lang/String;" && len(vals) == 3)) {
+			// Explicit non-null locales and non-ASCII decimal localization are not modeled yet.
+			// This implementation is the locale-neutral decimal/string subset of Formatter.
+			if len(vals) == 3 && !esNuloDalvikRef(vals[0]) {
+				return m.rechaza(candidatos, nombre, proto, "Formatter con locale explícito todavía no soportado", "Ljava/lang/String;")
+			}
+			if m.tabla != nil && m.tabla.locale != "" && len(vals) == 2 {
+				m.avisa("Formatter D21.1: formato decimal no localizado; locale %s", m.tabla.locale)
+			}
+			format := vals[len(vals)-2]
+			if esNuloDalvikRef(format) {
+				return nil, true, nuevaExcepcion("Ljava/lang/NullPointerException;", "format")
+			}
+			pattern, ok := cadenaDe(format)
+			if !ok {
+				return nil, true, fmt.Errorf("Formatter: format is not String")
+			}
+			array := vals[len(vals)-1]
+			var args []any
+			nullArray := esNuloDalvikRef(array)
+			if !nullArray {
+				a, ok := array.(*arregloDalvik)
+				if !ok {
+					return nil, true, fmt.Errorf("Formatter: arguments are not an array")
+				}
+				args = a.datos
+			}
+			result, supported, err := formatoJavaD211(pattern, args, nullArray)
+			if err != nil {
+				return nil, true, err
+			}
+			if !supported {
+				return m.rechaza(candidatos, nombre, proto, "conversión o argumento de Formatter fuera del subconjunto", "Ljava/lang/String;")
+			}
+			return cadenaObjeto(result), true, nil
+		}
 	case "valueOf":
 		if len(vals) == 1 && es("Ljava/lang/String;") {
 			return textoDe(vals[0]), true, nil
@@ -19705,9 +24111,7 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 		// `CollectionsKt___CollectionsKt.toBooleanArray`. El valor se guarda como int32 de Dalvik,
 		// igual que hace `Integer.valueOf`, y el bit sale del propio argumento del dex.
 		if len(vals) == 1 && es("Ljava/lang/Boolean;") {
-			return &objetoDalvik{clase: "Ljava/lang/Boolean;", campos: map[string]any{
-				"Ljava/lang/Boolean;.value": boolAInt(boolDe(vals[0])),
-			}}, true, nil
+			return m.booleanD217(boolDe(vals[0])), true, nil
 		}
 		// `Float.valueOf(F)` boxea el float que las animaciones pasan como Object. Sin el objeto
 		// el `check-cast` a Number dejaba nulo y el `floatValue` siguiente cortaba la ejecucion.
@@ -19732,6 +24136,38 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			return &objetoDalvik{clase: "Ljava/util/logging/Logger;", campos: map[string]any{
 				"logger.nombre": textoDe(vals[0]),
 			}}, true, nil
+		}
+	case "parseFloat", "parseDouble":
+		if len(vals) == 1 && ((nombre == "parseFloat" && es("Ljava/lang/Float;") && proto == "(Ljava/lang/String;)F") || (nombre == "parseDouble" && es("Ljava/lang/Double;") && proto == "(Ljava/lang/String;)D")) {
+			if esNuloDalvikRef(vals[0]) {
+				return nil, true, nuevaExcepcion("Ljava/lang/NullPointerException;", "numeric string")
+			}
+			text := strings.TrimFunc(textoDe(vals[0]), func(r rune) bool { return r <= 0x20 })
+			if len(text) > 0 && strings.ContainsRune("fFdD", rune(text[len(text)-1])) {
+				text = text[:len(text)-1]
+			}
+			bits := 64
+			if nombre == "parseFloat" {
+				bits = 32
+			}
+			// Java allows decimal/hex floating point, NaN and signed Infinity, but not underscores or Go's Inf.
+			unsigned := strings.TrimPrefix(strings.TrimPrefix(text, "+"), "-")
+			if strings.Contains(text, "_") || (strings.EqualFold(unsigned, "inf") || (strings.EqualFold(unsigned, "infinity") && unsigned != "Infinity") || (strings.EqualFold(unsigned, "nan") && unsigned != "NaN")) {
+				return nil, true, nuevaExcepcion("Ljava/lang/NumberFormatException;", "For input string: %q", textoDe(vals[0]))
+			}
+			if unsigned == "NaN" {
+				text = "NaN"
+			}
+			v, e := strconv.ParseFloat(text, bits)
+			if e != nil {
+				if n, ok := e.(*strconv.NumError); !ok || n.Err != strconv.ErrRange {
+					return nil, true, nuevaExcepcion("Ljava/lang/NumberFormatException;", "For input string: %q", textoDe(vals[0]))
+				}
+			}
+			if bits == 32 {
+				return float32(v), true, nil
+			}
+			return v, true, nil
 		}
 	case "parseInt":
 		if len(vals) >= 1 && es("Ljava/lang/Integer;", "Ljava/lang/Long;") {
@@ -20031,7 +24467,11 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			if err != nil {
 				return nil, true, nuevaExcepcion("Ljava/io/IOException;", "%v", err)
 			}
+			if !m.romActiva().cabeEnRom(ruta, (int64(len(bytesSalida))+bytesBloqueRom-1)/bytesBloqueRom) {
+				return nil, true, nuevaExcepcion("Ljava/io/IOException;", "No space left on device")
+			}
 			m.romActiva().poneBinario(ruta, bytesSalida)
+			m.romActiva().modificada = true
 			obj.campos["fileOutput.closed"] = true
 			return nil, true, nil
 		}
@@ -20060,14 +24500,17 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 				return nil, true, nil
 			}
 			fin := int(offset)
-			for fin < len(contenido) && contenido[fin] != '\n' {
+			for fin < len(contenido) && contenido[fin] != '\n' && contenido[fin] != '\r' {
 				fin++
 			}
 			siguiente := fin
 			if siguiente < len(contenido) {
 				siguiente++
+				if contenido[fin] == '\r' && siguiente < len(contenido) && contenido[siguiente] == '\n' {
+					siguiente++
+				}
 			}
-			linea := strings.TrimSuffix(string(contenido[offset:fin]), "\r")
+			linea := strings.ToValidUTF8(string(contenido[offset:fin]), "\uFFFD")
 			stream.campos["stream.offset"] = int32(siguiente)
 			return cadenaObjeto(linea), true, nil
 		}
@@ -20120,7 +24563,16 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			if err != nil {
 				return nil, true, nuevaExcepcion("Ljava/io/IOException;", "%v", err)
 			}
+			ruta, _ := obj.campos["fileOutput.path"].(string)
+			rom := m.romActiva()
+			tamano := int64(len(salida)) + int64(len(nuevos))
+			bloques := (tamano + bytesBloqueRom - 1) / bytesBloqueRom
+			if !rom.cabeEnRom(ruta, bloques) {
+				return nil, true, nuevaExcepcion("Ljava/io/IOException;", "No space left on device")
+			}
 			buffer.bytes = append(salida, nuevos...)
+			rom.poneBinario(ruta, buffer.bytes)
+			rom.modificada = true
 			obj.campos["fileOutput.bytes"] = buffer
 			return nil, true, nil
 		}
@@ -20301,6 +24753,13 @@ func igualesDalvik(a, b any) bool {
 	switch x := a.(type) {
 	case *objetoDalvik:
 		y, ok := b.(*objetoDalvik)
+		if ok && x != nil && y != nil {
+			// The guest has one class loader. A Class literal and a reflection result naming
+			// the same defined type denote the same Class, not two independent instances.
+			if tipo := claseDeLiteral(x); tipo != "" && tipo == claseDeLiteral(y) {
+				return true
+			}
+		}
 		return ok && x == y
 	case *arregloDalvik:
 		y, ok := b.(*arregloDalvik)
@@ -20463,19 +24922,19 @@ func unaria(op byte, v any) (any, int, error) {
 		return float64(x), 2, err
 	case 0x87: // float-to-int
 		x, err := aFloat32(v)
-		return int32(x), 1, err
+		return javaFloatToInt(float64(x)), 1, err
 	case 0x88: // float-to-long
 		x, err := aFloat32(v)
-		return int64(x), 2, err
+		return javaFloatToLong(float64(x)), 2, err
 	case 0x89: // float-to-double
 		x, err := aFloat32(v)
 		return float64(x), 2, err
 	case 0x8a: // double-to-int
 		x, err := aFloat64(v)
-		return int32(x), 1, err
+		return javaFloatToInt(float64(x)), 1, err
 	case 0x8b: // double-to-long
 		x, err := aFloat64(v)
-		return int64(x), 2, err
+		return javaFloatToLong(float64(x)), 2, err
 	case 0x8c: // double-to-float
 		x, err := aFloat64(v)
 		return float32(x), 1, err
@@ -20685,4 +25144,4844 @@ func enteraLit(k byte, valor any, lit int32) (int32, error) {
 		return int32(uint32(a) >> (uint32(lit) & 31)), nil
 	}
 	return 0, fmt.Errorf("operación con literal %d desconocida", k)
+}
+
+// intentExtrasDalvik modela los extras primitivos de un Intent propio. El Bundle vive
+// en campos para conservarlo con la identidad del Intent y el snapshot de la sesión.
+// No implementa Parcelable, Serializable, IPC ni serialización entre procesos.
+func intentExtrasDalvik(obj *objetoDalvik, nombre, proto string, vals []any) (any, bool, error) {
+	if obj == nil || obj.clase != "Landroid/content/Intent;" {
+		return nil, false, nil
+	}
+	const campo = "intent.extras"
+	const sigClave = "(Ljava/lang/String;"
+	const sigIntent = ")Landroid/content/Intent;"
+	b, _ := obj.campos[campo].(*objetoDalvik)
+	asegura := func() *objetoDalvik {
+		if b == nil {
+			b = &objetoDalvik{clase: "Landroid/os/Bundle;", campos: map[string]any{}, bundle: map[string]any{}}
+			if obj.campos == nil {
+				obj.campos = map[string]any{}
+			}
+			obj.campos[campo] = b
+		}
+		return b
+	}
+	if nombre == "getExtras" && proto == "()Landroid/os/Bundle;" && len(vals) == 0 {
+		if b == nil {
+			return nil, true, nil
+		}
+		copia := &objetoDalvik{clase: "Landroid/os/Bundle;", campos: map[string]any{}, bundle: map[string]any{}}
+		for k, v := range b.bundle {
+			copia.bundle[k] = v
+		}
+		return copia, true, nil
+	}
+	if nombre == "putExtras" && proto == "(Landroid/os/Bundle;)Landroid/content/Intent;" && len(vals) == 1 {
+		if esNuloDalvikRef(vals[0]) {
+			return nil, true, nuevaExcepcion("Ljava/lang/NullPointerException;", "extras")
+		}
+		otro, ok := vals[0].(*objetoDalvik)
+		if !ok || otro.clase != "Landroid/os/Bundle;" {
+			return nil, false, nil
+		}
+		for k, v := range otro.bundle {
+			asegura().bundle[k] = v
+		}
+		return obj, true, nil
+	}
+	if len(vals) == 0 {
+		return nil, false, nil
+	}
+	if esNuloDalvikRef(vals[0]) {
+		return nil, false, nil
+	} // claves null no modeladas
+	clave, ok := cadenaDe(vals[0])
+	if !ok {
+		return nil, false, nil
+	}
+	var v any
+	var existe bool
+	if b != nil {
+		v, existe = b.bundle[clave]
+	}
+	switch nombre {
+	case "putExtra":
+		if len(vals) != 2 {
+			return nil, false, nil
+		}
+		var valor any
+		switch proto {
+		case sigClave + "Ljava/lang/String;" + sigIntent:
+			if !esNuloDalvikRef(vals[1]) {
+				s, ok := cadenaDe(vals[1])
+				if !ok {
+					return nil, false, nil
+				}
+				valor = s
+			}
+		case sigClave + "I" + sigIntent:
+			n, err := aInt32(vals[1])
+			if err != nil {
+				return nil, true, err
+			}
+			valor = n
+		case sigClave + "J" + sigIntent:
+			n, err := aInt64(vals[1])
+			if err != nil {
+				return nil, true, err
+			}
+			valor = n
+		case sigClave + "Z" + sigIntent:
+			valor = boolDe(vals[1])
+		default:
+			return nil, false, nil
+		}
+		asegura().bundle[clave] = valor
+		return obj, true, nil
+	case "hasExtra":
+		if proto == sigClave+")Z" && len(vals) == 1 {
+			return boolAInt(existe), true, nil
+		}
+	case "removeExtra":
+		if proto == sigClave+")V" && len(vals) == 1 {
+			if b != nil {
+				delete(b.bundle, clave)
+				if len(b.bundle) == 0 {
+					delete(obj.campos, campo)
+				}
+			}
+			return nil, true, nil
+		}
+	case "getStringExtra":
+		if proto == sigClave+")Ljava/lang/String;" && len(vals) == 1 {
+			if s, ok := v.(string); ok {
+				return cadenaObjeto(s), true, nil
+			}
+			return nil, true, nil
+		}
+	case "getIntExtra":
+		if proto == sigClave+"I)I" && len(vals) == 2 {
+			if n, ok := v.(int32); ok {
+				return n, true, nil
+			}
+			n, err := aInt32(vals[1])
+			return n, true, err
+		}
+	case "getLongExtra":
+		if proto == sigClave+"J)J" && len(vals) == 2 {
+			if n, ok := v.(int64); ok {
+				return n, true, nil
+			}
+			n, err := aInt64(vals[1])
+			return n, true, err
+		}
+	case "getBooleanExtra":
+		if proto == sigClave+"Z)Z" && len(vals) == 2 {
+			if n, ok := v.(bool); ok {
+				return boolAInt(n), true, nil
+			}
+			return boolAInt(boolDe(vals[1])), true, nil
+		}
+	}
+	return nil, false, nil
+}
+
+// D17: Window owns its mutable attributes. setAttributes copies into the same
+// LayoutParams object, as Window does; direct field writes are visible to the next call.
+const windowParamsD17 = "Landroid/view/WindowManager$LayoutParams;"
+
+func initWindowParamsD17(p *objetoDalvik) {
+	if p.campos == nil {
+		p.campos = map[string]any{}
+	}
+	for k, v := range map[string]any{"width": int32(-1), "height": int32(-1), "type": int32(2), "format": int32(-1), "flags": int32(0), "gravity": int32(0), "layoutInDisplayCutoutMode": int32(0), "softInputMode": int32(0), "alpha": float32(1), "dimAmount": float32(1), "screenBrightness": float32(-1), "buttonBrightness": float32(-1)} {
+		p.campos[windowParamsD17+"."+k] = v
+	}
+	for _, k := range []string{"width", "height"} {
+		p.campos["Landroid/view/ViewGroup$LayoutParams;."+k] = int32(-1)
+		p.campos["android/view/ViewGroup$LayoutParams."+k] = int32(-1)
+	}
+}
+func windowAttributesD17(w *objetoDalvik) *objetoDalvik {
+	if w.campos == nil {
+		w.campos = map[string]any{}
+	}
+	p, _ := w.campos["ventana.attributes"].(*objetoDalvik)
+	if p == nil {
+		p = &objetoDalvik{clase: windowParamsD17}
+		initWindowParamsD17(p)
+		w.campos["ventana.attributes"] = p
+	}
+	return p
+}
+func (m *maquinaDalvik) windowD17(w *objetoDalvik, name, proto string, vals []any) (any, bool, error) {
+	p := windowAttributesD17(w)
+	set := func(k string, v any) {
+		p.campos[windowParamsD17+"."+k] = v
+		if k == "width" || k == "height" {
+			p.campos["Landroid/view/ViewGroup$LayoutParams;."+k] = v
+			p.campos["android/view/ViewGroup$LayoutParams."+k] = v
+		}
+	}
+	switch name {
+	case "getAttributes":
+		if proto == "()"+windowParamsD17 && len(vals) == 0 {
+			return p, true, nil
+		}
+	case "setAttributes":
+		if proto == "("+windowParamsD17+")V" && len(vals) == 1 {
+			a, _ := vals[0].(*objetoDalvik)
+			if a == nil {
+				return nil, true, nuevaExcepcion("Ljava/lang/NullPointerException;", "Window.setAttributes")
+			}
+			if a != p {
+				for k, v := range a.campos {
+					p.campos[k] = v
+				}
+			}
+			return nil, true, m.notifyWindowAttrsD17(w, p)
+		}
+	case "setFlags", "addFlags", "clearFlags":
+		if (name == "setFlags" && proto == "(II)V" && len(vals) == 2) || (name != "setFlags" && proto == "(I)V" && len(vals) == 1) {
+			v, e := aInt32(vals[0])
+			if e != nil {
+				return nil, true, e
+			}
+			mask := v
+			if name == "setFlags" {
+				mask, e = aInt32(vals[1])
+				if e != nil {
+					return nil, true, e
+				}
+			}
+			if name == "clearFlags" {
+				v = 0
+			}
+			old, _ := aInt32(p.campos[windowParamsD17+".flags"])
+			set("flags", (old&^mask)|(v&mask))
+			return nil, true, m.notifyWindowAttrsD17(w, p)
+		}
+	case "setLayout":
+		if proto == "(II)V" && len(vals) == 2 {
+			set("width", vals[0])
+			set("height", vals[1])
+			return nil, true, m.notifyWindowAttrsD17(w, p)
+		}
+	case "setDimAmount":
+		if proto == "(F)V" && len(vals) == 1 {
+			set("dimAmount", vals[0])
+			return nil, true, m.notifyWindowAttrsD17(w, p)
+		}
+	case "setSoftInputMode", "setGravity", "setType", "setFormat":
+		if proto == "(I)V" && len(vals) == 1 {
+			k := map[string]string{"setSoftInputMode": "softInputMode", "setGravity": "gravity", "setType": "type", "setFormat": "format"}[name]
+			set(k, vals[0])
+			return nil, true, m.notifyWindowAttrsD17(w, p)
+		}
+	}
+	return nil, false, nil
+}
+func (m *maquinaDalvik) notifyWindowAttrsD17(w, p *objetoDalvik) error {
+	cb, _ := w.campos["ventana.callback"].(*objetoDalvik)
+	if cb == nil {
+		return nil
+	}
+	sig := "(" + windowParamsD17 + ")V"
+	if met := m.buscaMetodo(cb.clase, "onWindowAttributesChanged", sig); met != nil && met.item != nil {
+		_, e := m.ejecutaCuerpo(cb.clase, met, []any{cb, p}, []string{cb.clase, windowParamsD17})
+		return e
+	}
+	return nil
+}
+
+// D17: each inflated XML element is represented by a distinct object. The root
+// and custom children execute their declared constructors instead of being cast
+// from a placeholder View. The old path remains for synthetic test models without APKs.
+func inflaterD17(ctx *objetoDalvik) *objetoDalvik {
+	if ctx.campos == nil {
+		ctx.campos = map[string]any{}
+	}
+	if x, ok := ctx.campos["context.inflaterD17"].(*objetoDalvik); ok && x != nil {
+		return x
+	}
+	x := &objetoDalvik{clase: "Landroid/view/LayoutInflater;", campos: map[string]any{"layoutInflater.context": ctx}}
+	ctx.campos["context.inflaterD17"] = x
+	return x
+}
+
+func (m *maquinaDalvik) inflateD17(layout uint32, ctx any, parent *objetoDalvik, attach bool, inflater *objetoDalvik) (*objetoDalvik, error) {
+	t := m.tabla
+	if m.tablaInflado != nil {
+		t = m.tablaInflado
+	}
+	if t == nil {
+		return nil, nil
+	}
+	active := map[uint32]bool{}
+	budget := 4096
+	var open func(uint32, *objetoDalvik, bool) (*objetoDalvik, error)
+	var build func(*elementoLeido, *contextoVista, *objetoDalvik, bool) (*objetoDalvik, error)
+	add := func(p, v *objetoDalvik) {
+		v.campos[clavePadreVista] = p
+		p.hijosCodigo = append(p.hijosCodigo, v)
+		if p.vistas == nil {
+			p.vistas = map[uint32]*objetoDalvik{}
+		}
+		if v.id != 0 && v.id != 0xffffffff {
+			p.vistas[v.id] = v
+		}
+	}
+	open = func(id uint32, p *objetoDalvik, att bool) (*objetoDalvik, error) {
+		if active[id] || len(active) >= 32 {
+			return nil, nuevaExcepcion("Landroid/view/InflateException;", "recursive layout %#x", id)
+		}
+		active[id] = true
+		defer delete(active, id)
+		route, e := rutaDeLayoutPorId(t, id)
+		if e != nil || route == "" {
+			return nil, nuevaExcepcion("Landroid/content/res/Resources$NotFoundException;", "layout %#x", id)
+		}
+		data, e := entradaDeZip(m.apk, route)
+		if e != nil {
+			return nil, e
+		}
+		ax, e := leeAXML(data)
+		if e != nil {
+			return nil, e
+		}
+		c := &contextoVista{axml: ax, tabla: t}
+		root, e := c.arbol()
+		if e != nil {
+			return nil, e
+		}
+		if root.nombre == "merge" {
+			if p == nil || !att {
+				return nil, nuevaExcepcion("Landroid/view/InflateException;", "merge requires a root and attachToRoot")
+			}
+			for _, h := range root.hijos {
+				if _, e := build(h, c, p, true); e != nil {
+					return nil, e
+				}
+			}
+			return p, nil
+		}
+		v, e := build(root, c, p, att)
+		if e != nil {
+			return nil, e
+		}
+		v.layoutID = id
+		return v, nil
+	}
+	build = func(e *elementoLeido, c *contextoVista, p *objetoDalvik, att bool) (*objetoDalvik, error) {
+		budget--
+		if budget < 0 {
+			return nil, nuevaExcepcion("Landroid/view/InflateException;", "layout budget exceeded")
+		}
+		if e.nombre == "include" {
+			a, ok := e.atributo("", "layout")
+			if !ok || a.tipo != tipoReferencia {
+				return nil, nuevaExcepcion("Landroid/view/InflateException;", "include without layout")
+			}
+			v, err := open(a.datos, p, true)
+			if err != nil {
+				return nil, err
+			}
+			if v == p {
+				return v, nil
+			} // merge inserted its children directly
+			if id, ok := e.atributo(uriDeRecursos, "id"); ok {
+				if p != nil && p.vistas[v.id] == v {
+					delete(p.vistas, v.id)
+				}
+				v.id = id.datos
+				if p != nil && p.vistas != nil {
+					p.vistas[v.id] = v
+				}
+			}
+			if vis, ok := e.atributo(uriDeRecursos, "visibility"); ok {
+				v.campos["vista.visibilidad"] = int32(vis.datos)
+			}
+			return v, nil
+		}
+		name := e.nombre
+		if name == "view" {
+			if a, ok := e.atributo("", "class"); ok {
+				name = c.texto(a)
+			}
+		}
+		desc := descriptorClaseManifest(name)
+		if !strings.Contains(name, ".") {
+			prefix := "android.widget."
+			switch name {
+			case "View", "ViewGroup", "ViewStub", "SurfaceView", "TextureView":
+				prefix = "android.view."
+			case "WebView":
+				prefix = "android.webkit."
+			}
+			desc = descriptorClaseManifest(prefix + name)
+		}
+		id := uint32(0xffffffff)
+		if a, ok := e.atributo(uriDeRecursos, "id"); ok {
+			id = a.datos
+		}
+		attributes := map[uint32]valor{}
+		for _, a := range e.attrs {
+			if a.id != 0 {
+				attributes[a.id] = a.valor
+			}
+		}
+		attrs := &objetoDalvik{clase: "Landroid/util/AttributeSet;", id: id, campos: map[string]any{"attributeSet.valores": attributes, "attributeSet.atributos": append([]atributoLeido(nil), e.attrs...), "attributeSet.contextD17": c}}
+		if a, ok := e.atributo("", "style"); ok && a.tipo == tipoReferencia {
+			attrs.campos["attributeSet.style"] = int32(a.datos)
+		}
+		var v *objetoDalvik
+		factoryBuilt := false
+		if inflater != nil {
+			for _, f := range []struct {
+				key, sig string
+				args     []any
+				types    []string
+			}{
+				{"layoutInflater.mFactory2", "(Landroid/view/View;Ljava/lang/String;Landroid/content/Context;Landroid/util/AttributeSet;)Landroid/view/View;", []any{p, cadenaObjeto(name), ctx, attrs}, []string{"Landroid/view/View;", "Ljava/lang/String;", "Landroid/content/Context;", "Landroid/util/AttributeSet;"}},
+				{"layoutInflater.factory", "(Ljava/lang/String;Landroid/content/Context;Landroid/util/AttributeSet;)Landroid/view/View;", []any{cadenaObjeto(name), ctx, attrs}, []string{"Ljava/lang/String;", "Landroid/content/Context;", "Landroid/util/AttributeSet;"}},
+			} {
+				if cb, ok := inflater.campos[f.key].(*objetoDalvik); ok && cb != nil {
+					owner := cb.clase
+					if cb.claseConcreta != "" {
+						owner = cb.claseConcreta
+					}
+					if met := m.buscaMetodo(owner, "onCreateView", f.sig); met != nil && met.item != nil {
+						args := append([]any{cb}, f.args...)
+						types := append([]string{owner}, f.types...)
+						r, err := m.ejecutaCuerpo(owner, met, args, types)
+						if err != nil {
+							return nil, err
+						}
+						v, _ = r.(*objetoDalvik)
+						if v != nil {
+							factoryBuilt = true
+							desc = ownerOfD17(v)
+							break
+						}
+					}
+				}
+			}
+		}
+		if v == nil {
+			v = &objetoDalvik{clase: desc, campos: map[string]any{}, vistas: map[uint32]*objetoDalvik{}}
+		}
+		if v.campos == nil {
+			v.campos = map[string]any{}
+		}
+		v.id = id
+		v.campos["vista.attributeSet"] = attrs
+		v.campos["layoutInflater.context"] = ctx
+		v.campos["vista.infladaD17"] = true
+		if a, ok := e.atributo(uriDeRecursos, "layoutDirection"); ok {
+			v.campos["vista.layoutDirectionD18"] = int32(a.datos)
+		}
+		if a, ok := e.atributo(uriDeRecursos, "text"); ok {
+			v.texto = c.texto(a)
+		}
+		if a, ok := e.atributo(uriDeRecursos, "hint"); ok {
+			v.pista = c.texto(a)
+		}
+		if a, ok := e.atributo(uriDeRecursos, "visibility"); ok {
+			v.campos["vista.visibilidad"] = int32(a.datos)
+		}
+		if a, ok := e.atributo(uriDeRecursos, "enabled"); ok {
+			v.campos["vista.enabledD17"] = a.datos != 0
+		}
+		if a, ok := e.atributo(uriDeRecursos, "checked"); ok {
+			v.marcado = a.datos != 0
+			v.marcadoPuesto = true
+		}
+		var st map[uint32]valor
+		if a, ok := e.atributo("", "style"); ok && a.tipo == tipoReferencia {
+			st = c.valoresDeEstilo(a.datos, 0)
+		}
+		context, _ := ctx.(*objetoDalvik)
+		theme := m.temaSintetico(context)
+		if a, ok := valorDeVista(e, st, "textColor", idVistaTextColor); ok {
+			if list, err := m.colorListD16(t, theme, a, 0); err == nil {
+				v.campos["vista.textColorsD17"] = colorObjectD16(list)
+			}
+		}
+
+		if cl := m.prog.clases[desc]; !factoryBuilt && cl != nil && m.esVistaDelProyecto(desc) {
+			if err := m.inicializaClaseConError(cl); err != nil {
+				return nil, err
+			}
+			sig := "(Landroid/content/Context;Landroid/util/AttributeSet;)V"
+			met := cl.metodos["<init>"+sig]
+			if met == nil || met.item == nil {
+				return nil, nuevaExcepcion("Landroid/view/InflateException;", "no XML constructor on %s", desc)
+			}
+			if _, err := m.ejecutaCuerpo(desc, met, []any{v, ctx, attrs}, []string{desc, "Landroid/content/Context;", "Landroid/util/AttributeSet;"}); err != nil {
+				return nil, err
+			}
+		}
+		if p != nil {
+			params, err := m.layoutParamsD17(p, attrs)
+			if err != nil {
+				return nil, err
+			}
+			v.campos["vista.layoutParams"] = params
+		}
+		for _, h := range e.hijos {
+			if _, err := build(h, c, v, true); err != nil {
+				return nil, err
+			}
+		}
+		if met := m.buscaMetodo(desc, "onFinishInflate", "()V"); met != nil && met.item != nil {
+			if _, err := m.ejecutaCuerpo(desc, met, []any{v}, []string{desc}); err != nil {
+				return nil, err
+			}
+		}
+		if att && p != nil {
+			add(p, v)
+		}
+		return v, nil
+	}
+	v, err := open(layout, parent, attach)
+	if err != nil {
+		return nil, err
+	}
+	if attach && parent != nil {
+		if parent.id == 0x01020002 {
+			m.layoutID = layout
+		}
+		return parent, nil
+	}
+	return v, nil
+}
+
+func enabledD17(v *objetoDalvik) bool {
+	if x, ok := v.campos["vista.enabledD17"].(bool); ok {
+		return x
+	}
+	return true
+}
+func drawableStateD17(v *objetoDalvik) []int32 {
+	var a []int32
+	// android.R.attr values (SDK34); positive states only, selector handles negation.
+	if enabledD17(v) {
+		a = append(a, 0x0101009e)
+	}
+	if boolDe(v.campos["vista.pressedD17"]) {
+		a = append(a, 0x010100a7)
+	}
+	if boolDe(v.campos["vista.selectedD17"]) {
+		a = append(a, 0x010100a1)
+	}
+	if v.marcado {
+		a = append(a, 0x010100a0)
+	}
+	return a
+}
+func currentColorD17(v *objetoDalvik, k string) (int32, bool) {
+	o, _ := v.campos[k].(*objetoDalvik)
+	if o == nil {
+		return 0, false
+	}
+	c, ok := o.campos["color.list"].(colorListD16)
+	if !ok {
+		return 0, false
+	}
+	return c.colorFor(drawableStateD17(v), c.defaultColor()), true
+}
+func (m *maquinaDalvik) viewStateD17(v *objetoDalvik, name, proto string, vals []any) (any, bool, error) {
+	if v.campos == nil {
+		v.campos = map[string]any{}
+	}
+	switch name {
+	case "setTextColor", "setBackgroundTintList", "setBackgroundColor":
+		if len(vals) != 1 {
+			break
+		}
+		key := "vista.textColorsD17"
+		if name == "setBackgroundTintList" {
+			key = "vista.backgroundTintD17"
+		}
+		if name == "setBackgroundColor" {
+			key = "vista.backgroundColorD17"
+		}
+		if proto == "(I)V" && (name == "setTextColor" || name == "setBackgroundColor") {
+			n, e := aInt32(vals[0])
+			if e != nil {
+				return nil, true, e
+			}
+			v.campos[key] = colorObjectD16(colorListD16{{color: n}})
+			return nil, true, nil
+		}
+		if proto == "(Landroid/content/res/ColorStateList;)V" {
+			if name == "setTextColor" && esNuloDalvikRef(vals[0]) {
+				return nil, true, nuevaExcepcion("Ljava/lang/NullPointerException;", "text colors")
+			}
+			v.campos[key] = vals[0]
+			return nil, true, nil
+		}
+	case "getTextColors", "getBackgroundTintList":
+		if len(vals) == 0 && proto == "()Landroid/content/res/ColorStateList;" {
+			k := "vista.textColorsD17"
+			if name == "getBackgroundTintList" {
+				k = "vista.backgroundTintD17"
+			}
+			return v.campos[k], true, nil
+		}
+	case "getCurrentTextColor":
+		if len(vals) == 0 && proto == "()I" {
+			if c, ok := currentColorD17(v, "vista.textColorsD17"); ok {
+				return c, true, nil
+			}
+			return nil, false, nil
+		}
+	case "setSelected", "setPressed":
+		if len(vals) == 1 && proto == "(Z)V" {
+			k := "vista.selectedD17"
+			if name == "setPressed" {
+				k = "vista.pressedD17"
+			}
+			v.campos[k] = boolDe(vals[0])
+			m.updateStateAnimatorD17(v)
+			return nil, true, nil
+		}
+	case "isSelected", "isPressed":
+		if len(vals) == 0 && proto == "()Z" {
+			k := "vista.selectedD17"
+			if name == "isPressed" {
+				k = "vista.pressedD17"
+			}
+			return boolAInt(boolDe(v.campos[k])), true, nil
+		}
+	case "getDrawableState":
+		if len(vals) == 0 && proto == "()[I" {
+			a := &arregloDalvik{tipo: "[I"}
+			for _, x := range drawableStateD17(v) {
+				a.datos = append(a.datos, x)
+			}
+			return a, true, nil
+		}
+	case "refreshDrawableState":
+		if len(vals) == 0 && proto == "()V" {
+			return nil, true, nil
+		}
+	}
+	return nil, false, nil
+}
+
+func resolveResourceD17(t *tablaRecursos, id uint32, follow bool) (valor, uint32, error) {
+	seen := map[uint32]bool{}
+	for len(seen) < 32 && !seen[id] {
+		seen[id] = true
+		if argb, ok := colorFrameworkD16(id); ok {
+			return valor{tipo: tipoColor, datos: argb}, id, nil
+		}
+		if t != nil {
+			if v, ok := t.valorDeId(id); ok {
+				if follow && v.tipo == tipoReferencia {
+					id = v.datos
+					continue
+				}
+				return v, id, nil
+			}
+		}
+		break
+	}
+	return valor{}, 0, nuevaExcepcion("Landroid/content/res/Resources$NotFoundException;", "resource %#x", id)
+}
+func colorDrawableD17(color int32) *objetoDalvik {
+	return &objetoDalvik{clase: "Landroid/graphics/drawable/ColorDrawable;", campos: map[string]any{"drawable.resourceD17": uint32(0), "drawable.colorD17": color, "drawable.alphaD17": int32(255)}}
+}
+func (m *maquinaDalvik) drawableResourceD17(id uint32) (*objetoDalvik, error) {
+	v, actual, e := resolveResourceD17(m.tabla, id, true)
+	if e != nil {
+		return nil, e
+	}
+	if v.tipo >= 0x1c && v.tipo <= 0x1f {
+		d := colorDrawableD17(int32(v.datos))
+		d.campos["drawable.resourceD17"] = actual
+		return d, nil
+	}
+	if v.tipo != tipoCadena || m.tabla == nil || int(v.datos) >= len(m.tabla.global.cadenas) || m.apk == nil {
+		return nil, nuevaExcepcion("Landroid/content/res/Resources$NotFoundException;", "not a drawable %#x", id)
+	}
+	route := m.tabla.global.cadenas[v.datos]
+	data, e := entradaDeZip(m.apk, route)
+	if e != nil {
+		return nil, e
+	}
+	var class string
+	w, h := int32(-1), int32(-1)
+	if strings.HasSuffix(route, ".xml") {
+		ax, e := leeAXML(data)
+		if e != nil {
+			return nil, e
+		}
+		c := &contextoVista{axml: ax, tabla: m.tabla}
+		root, e := c.arbol()
+		if e != nil {
+			return nil, e
+		}
+		class = map[string]string{"vector": "VectorDrawable", "animated-vector": "AnimatedVectorDrawable", "shape": "GradientDrawable", "selector": "StateListDrawable", "layer-list": "LayerDrawable", "ripple": "RippleDrawable", "inset": "InsetDrawable", "bitmap": "BitmapDrawable", "level-list": "LevelListDrawable", "rotate": "RotateDrawable", "scale": "ScaleDrawable", "clip": "ClipDrawable", "animation-list": "AnimationDrawable"}[root.nombre]
+		if class == "" {
+			return nil, nuevaExcepcion("Landroid/content/res/Resources$NotFoundException;", "unsupported drawable XML %s", root.nombre)
+		}
+		if a, ok := root.atributo(uriDeRecursos, "width"); ok {
+			if n, ok := c.dpDe(a); ok {
+				w = int32(n)
+			}
+		}
+		if a, ok := root.atributo(uriDeRecursos, "height"); ok {
+			if n, ok := c.dpDe(a); ok {
+				h = int32(n)
+			}
+		}
+		if class == "GradientDrawable" {
+			for _, ch := range root.hijos {
+				if ch.nombre == "size" {
+					if a, ok := ch.atributo(uriDeRecursos, "width"); ok {
+						if n, ok := c.dpDe(a); ok {
+							w = int32(n)
+						}
+					}
+					if a, ok := ch.atributo(uriDeRecursos, "height"); ok {
+						if n, ok := c.dpDe(a); ok {
+							h = int32(n)
+						}
+					}
+				}
+			}
+		}
+		m.avisa("drawable-D17: %s parsed from APK; XML drawing is partial", route)
+	} else {
+		img, e := decodificaDrawable(data)
+		if e != nil {
+			return nil, nuevaExcepcion("Landroid/content/res/Resources$NotFoundException;", "invalid bitmap %s", route)
+		}
+		class = "BitmapDrawable"
+		w = int32(img.Bounds().Dx())
+		h = int32(img.Bounds().Dy())
+	}
+	return &objetoDalvik{clase: "Landroid/graphics/drawable/" + class + ";", campos: map[string]any{"drawable.resourceD17": actual, "drawable.widthD17": w, "drawable.heightD17": h, "drawable.alphaD17": int32(255), "drawable.pathD17": route}}, nil
+}
+func drawableMethodD17(o *objetoDalvik, name, proto string, vals []any) (any, bool, error) {
+	switch name {
+	case "getIntrinsicWidth", "getIntrinsicHeight":
+		if len(vals) == 0 && proto == "()I" {
+			k := "drawable.widthD17"
+			if name == "getIntrinsicHeight" {
+				k = "drawable.heightD17"
+			}
+			if v, ok := o.campos[k]; ok {
+				return v, true, nil
+			}
+			return int32(-1), true, nil
+		}
+	case "getChangingConfigurations":
+		if len(vals) == 0 && proto == "()I" {
+			v, _ := aInt32(o.campos["drawable.configD17"])
+			return v, true, nil
+		}
+	case "setChangingConfigurations":
+		if len(vals) == 1 && proto == "(I)V" {
+			o.campos["drawable.configD17"] = vals[0]
+			return nil, true, nil
+		}
+	case "mutate":
+		if len(vals) == 0 && proto == "()Landroid/graphics/drawable/Drawable;" {
+			return o, true, nil
+		}
+	case "setTintList":
+		if len(vals) == 1 && proto == "(Landroid/content/res/ColorStateList;)V" {
+			o.campos["drawable.tintD17"] = vals[0]
+			return nil, true, nil
+		}
+	case "getColorFilter":
+		if len(vals) == 0 && proto == "()Landroid/graphics/ColorFilter;" {
+			return o.campos["drawable.filterD17"], true, nil
+		}
+	case "setColorFilter":
+		if len(vals) == 1 && proto == "(Landroid/graphics/ColorFilter;)V" {
+			o.campos["drawable.filterD17"] = vals[0]
+			return nil, true, nil
+		}
+	case "clearColorFilter":
+		if len(vals) == 0 && proto == "()V" {
+			delete(o.campos, "drawable.filterD17")
+			return nil, true, nil
+		}
+	case "setAlpha":
+		if len(vals) == 1 && proto == "(I)V" {
+			o.campos["drawable.alphaD17"] = vals[0]
+			return nil, true, nil
+		}
+	case "getAlpha":
+		if len(vals) == 0 && proto == "()I" {
+			return o.campos["drawable.alphaD17"], true, nil
+		}
+	case "isStateful":
+		if len(vals) == 0 && proto == "()Z" {
+			if o.clase == "Landroid/graphics/drawable/StateListDrawable;" {
+				return int32(1), true, nil
+			}
+			if tint, _ := o.campos["drawable.tintD17"].(*objetoDalvik); tint != nil {
+				if c, ok := tint.campos["color.list"].(colorListD16); ok {
+					return boolAInt(len(c) > 0 && len(c[0].states) > 0), true, nil
+				}
+			}
+			return int32(0), true, nil
+		}
+	}
+	return nil, false, nil
+}
+
+// A referenced application/AndroidX type is not a loaded class. Platform API
+// metadata is still limited to descriptors referenced by the program; the full
+// AOSP catalog isn't linked into this VM yet.
+func (m *maquinaDalvik) claseCargableD17(desc string) bool {
+	if m == nil || m.prog == nil {
+		return false
+	}
+	if m.prog.clases[desc] != nil {
+		return true
+	}
+	if strings.HasPrefix(desc, "[") {
+		return m.claseCargableD17(desc[1:]) || len(desc) == 2
+	}
+	for _, p := range []string{"Landroid/", "Ljava/", "Ljavax/", "Ldalvik/", "Lorg/xml/", "Lorg/w3c/", "Lorg/json/", "Lorg/apache/http/"} {
+		if strings.HasPrefix(desc, p) && !strings.HasPrefix(desc, "Landroid/support/") {
+			return m.tipoEnDex(desc)
+		}
+	}
+	return false
+}
+
+func ownerOfD17(v *objetoDalvik) string {
+	if v.claseConcreta != "" {
+		return v.claseConcreta
+	}
+	return v.clase
+}
+
+func windowManagerD17(ctx *objetoDalvik) *objetoDalvik {
+	if ctx.campos == nil {
+		ctx.campos = map[string]any{}
+	}
+	if w, ok := ctx.campos["context.wmD17"].(*objetoDalvik); ok && w != nil {
+		return w
+	}
+	w := &objetoDalvik{clase: "Landroid/view/WindowManager;", campos: map[string]any{}}
+	ctx.campos["context.wmD17"] = w
+	return w
+}
+func displayMetricsD17() map[string]any {
+	return map[string]any{"Landroid/util/DisplayMetrics;.widthPixels": int32(360), "Landroid/util/DisplayMetrics;.heightPixels": int32(640), "Landroid/util/DisplayMetrics;.density": float32(1), "Landroid/util/DisplayMetrics;.scaledDensity": float32(1), "Landroid/util/DisplayMetrics;.densityDpi": int32(160), "Landroid/util/DisplayMetrics;.xdpi": float32(160), "Landroid/util/DisplayMetrics;.ydpi": float32(160)}
+}
+
+// D17 elevation-only float property animator on the VM clock. No host time or
+// synthetic success for unsupported properties; shadows are not yet rendered.
+type floatAnimatorD17 struct {
+	target              *objetoDalvik
+	property            string
+	values, frames      []float32
+	duration, startedAt int64
+	running             bool
+	generation          int64
+}
+type stateAnimatorD17 struct {
+	states []int32
+	a      *floatAnimatorD17
+}
+
+func elevationD17(v *objetoDalvik, now int64) float32 {
+	if a, ok := v.campos["vista.activeAnimatorD17"].(*floatAnimatorD17); ok && a.running {
+		return a.sample(now)
+	}
+	f, _ := aFloat32(v.campos["vista.elevationD17"])
+	return f
+}
+func (a *floatAnimatorD17) sample(now int64) float32 {
+	if len(a.frames) == 0 {
+		return 0
+	}
+	if len(a.frames) == 1 || a.duration == 0 {
+		return a.frames[len(a.frames)-1]
+	}
+	t := float64(now-a.startedAt) / float64(a.duration)
+	if t <= 0 {
+		return a.frames[0]
+	}
+	if t >= 1 {
+		return a.frames[len(a.frames)-1]
+	}
+	t = (1 - math.Cos(t*math.Pi)) * 0.5
+	f := t * float64(len(a.frames)-1)
+	i := int(f)
+	return a.frames[i] + float32(f-float64(i))*(a.frames[i+1]-a.frames[i])
+}
+func (a *floatAnimatorD17) finish(m *maquinaDalvik, end bool) {
+	if !a.running {
+		return
+	}
+	v := a.sample(m.ahora())
+	if end && len(a.frames) > 0 {
+		v = a.frames[len(a.frames)-1]
+	}
+	a.running = false
+	a.generation++
+	if a.target != nil && a.target.campos["vista.activeAnimatorD17"] == a {
+		delete(a.target.campos, "vista.activeAnimatorD17")
+		a.target.campos["vista.elevationD17"] = v
+	}
+}
+func (a *floatAnimatorD17) start(m *maquinaDalvik) error {
+	if a.target == nil {
+		return nil
+	}
+	if a.property != "elevation" {
+		return nuevaExcepcion("Ljava/lang/UnsupportedOperationException;", "ObjectAnimator property %s not modeled", a.property)
+	}
+	if a.target.campos == nil {
+		a.target.campos = map[string]any{}
+	}
+	from := elevationD17(a.target, m.ahora())
+	if old, ok := a.target.campos["vista.activeAnimatorD17"].(*floatAnimatorD17); ok {
+		old.finish(m, false)
+	}
+	a.frames = append([]float32(nil), a.values...)
+	if len(a.frames) == 1 {
+		a.frames = append([]float32{from}, a.frames...)
+	}
+	a.startedAt = m.ahora()
+	a.running = true
+	a.generation++
+	a.target.campos["vista.activeAnimatorD17"] = a
+	if a.duration == 0 {
+		a.finish(m, true)
+		return nil
+	}
+	gen := a.generation
+	if a.duration > math.MaxInt64-m.ahora() {
+		return nuevaExcepcion("Ljava/lang/IllegalArgumentException;", "animation duration overflow")
+	}
+	m.programa(m.ahora()+a.duration, "ObjectAnimator.elevation", nil, func() error {
+		if a.generation == gen {
+			a.finish(m, true)
+		}
+		return nil
+	})
+	return nil
+}
+func (m *maquinaDalvik) floatAnimatorCallD17(o *objetoDalvik, a *floatAnimatorD17, n, p string, v []any) (any, bool, error) {
+	switch n {
+	case "setDuration":
+		if len(v) == 1 && strings.HasPrefix(p, "(J)") {
+			d, e := aInt64(v[0])
+			if e != nil {
+				return nil, true, e
+			}
+			if d < 0 {
+				return nil, true, nuevaExcepcion("Ljava/lang/IllegalArgumentException;", "negative duration")
+			}
+			a.duration = d
+			return o, true, nil
+		}
+	case "getDuration":
+		if len(v) == 0 {
+			return a.duration, true, nil
+		}
+	case "start":
+		if len(v) == 0 {
+			return nil, true, a.start(m)
+		}
+	case "cancel", "end":
+		if len(v) == 0 {
+			a.finish(m, n == "end")
+			return nil, true, nil
+		}
+	case "isStarted", "isRunning":
+		if len(v) == 0 {
+			return boolAInt(a.running), true, nil
+		}
+	}
+	return nil, false, nil
+}
+func stateMatchesD17(spec, states []int32) bool {
+	for _, x := range spec {
+		if x == 0 {
+			break
+		}
+		target := x
+		if target < 0 {
+			target = -target
+		}
+		found := slices.Contains(states, target)
+		if found != (x > 0) {
+			return false
+		}
+	}
+	return true
+}
+func (m *maquinaDalvik) updateStateAnimatorD17(v *objetoDalvik) {
+	o, _ := v.campos["vista.animatorD17"].(*objetoDalvik)
+	if o == nil {
+		return
+	}
+	items, _ := o.campos["animator.statesD17"].([]stateAnimatorD17)
+	var next *floatAnimatorD17
+	for _, it := range items {
+		if stateMatchesD17(it.states, drawableStateD17(v)) {
+			next = it.a
+			break
+		}
+	}
+	old, _ := v.campos["vista.animatorSelectedD17"].(*floatAnimatorD17)
+	if old == next {
+		return
+	}
+	if old != nil {
+		old.finish(m, false)
+	}
+	v.campos["vista.animatorSelectedD17"] = next
+	if next != nil {
+		next.target = v
+		if e := next.start(m); e != nil {
+			m.avisa("StateListAnimator: %v", e)
+		}
+		m.avisa("StateListAnimator: logical elevation modeled; visual shadows not implemented")
+	}
+}
+
+// Resource XML pull parser: retains the document pool and updates the very same
+// AttributeSet as the cursor advances. This lets support-library menu parsers
+// run their original bytecode instead of substituting fabricated MenuItems.
+type xmlEventD17 struct {
+	kind, depth int32
+	node        *elementoLeido
+}
+type xmlParserD17 struct {
+	events  []xmlEventD17
+	pos     int
+	context *contextoVista
+	closed  bool
+}
+
+func (m *maquinaDalvik) openXMLD17(id uint32) (*objetoDalvik, error) {
+	v, _, err := resolveResourceD17(m.tabla, id, true)
+	if err != nil {
+		return nil, err
+	}
+	if v.tipo != tipoCadena || m.tabla == nil || int(v.datos) >= len(m.tabla.global.cadenas) || m.apk == nil {
+		return nil, nuevaExcepcion("Landroid/content/res/Resources$NotFoundException;", "not XML resource %#x", id)
+	}
+	route := m.tabla.global.cadenas[v.datos]
+	data, err := entradaDeZip(m.apk, route)
+	if err != nil {
+		return nil, err
+	}
+	ax, err := leeAXML(data)
+	if err != nil {
+		return nil, err
+	}
+	c := &contextoVista{axml: ax, tabla: m.tabla}
+	root, err := c.arbol()
+	if err != nil {
+		return nil, err
+	}
+	x := &xmlParserD17{context: c, events: []xmlEventD17{{kind: 0}}}
+	var walk func(*elementoLeido, int32)
+	walk = func(e *elementoLeido, d int32) {
+		x.events = append(x.events, xmlEventD17{kind: 2, depth: d, node: e})
+		for _, h := range e.hijos {
+			walk(h, d+1)
+		}
+		x.events = append(x.events, xmlEventD17{kind: 3, depth: d, node: e})
+	}
+	walk(root, 1)
+	x.events = append(x.events, xmlEventD17{kind: 1})
+	o := &objetoDalvik{clase: "Landroid/content/res/XmlResourceParser;", campos: map[string]any{"xml.parserD17": x}}
+	x.sync(o)
+	return o, nil
+}
+func (x *xmlParserD17) sync(o *objetoDalvik) {
+	e := x.events[x.pos]
+	delete(o.campos, "attributeSet.style")
+	delete(o.campos, "attributeSet.atributos")
+	delete(o.campos, "attributeSet.valores")
+	delete(o.campos, "attributeSet.contextD17")
+	if e.kind != 2 {
+		return
+	}
+	a := map[uint32]valor{}
+	for _, at := range e.node.attrs {
+		if at.id != 0 {
+			a[at.id] = at.valor
+		}
+	}
+	o.campos["attributeSet.valores"] = a
+	o.campos["attributeSet.atributos"] = e.node.attrs
+	o.campos["attributeSet.contextD17"] = x.context
+	if v, ok := e.node.atributo("", "style"); ok && v.tipo == tipoReferencia {
+		o.campos["attributeSet.style"] = int32(v.datos)
+	}
+}
+func (x *xmlParserD17) call(o *objetoDalvik, n, p string, v []any) (any, bool, error) {
+	if n == "close" && len(v) == 0 {
+		x.closed = true
+		x.pos = len(x.events) - 1
+		x.sync(o)
+		return nil, true, nil
+	}
+	if x.closed && (n == "next" || n == "nextToken") {
+		return int32(1), true, nil
+	}
+	e := x.events[x.pos]
+	if len(v) == 0 {
+		switch n {
+		case "getEventType":
+			return e.kind, true, nil
+		case "next", "nextToken":
+			if x.pos < len(x.events)-1 {
+				x.pos++
+			}
+			x.sync(o)
+			return x.events[x.pos].kind, true, nil
+		case "getDepth":
+			return e.depth, true, nil
+		case "getName":
+			if e.node == nil {
+				return nil, true, nil
+			}
+			return cadenaObjeto(e.node.nombre), true, nil
+		case "getNamespace":
+			if e.node == nil {
+				return nil, true, nil
+			}
+			return cadenaObjeto(e.node.ns), true, nil
+		case "getAttributeCount":
+			if e.kind != 2 {
+				return int32(-1), true, nil
+			}
+			return int32(len(e.node.attrs)), true, nil
+		case "getText":
+			return nil, true, nil
+		case "getStyleAttribute":
+			id, _ := aInt32(o.campos["attributeSet.style"])
+			return id, true, nil
+		}
+	}
+	if e.kind == 2 && len(v) > 0 {
+		var at atributoLeido
+		var ok bool
+		if p == "(I)Ljava/lang/String;" || p == "(I)I" || (len(v) == 2 && (n == "getAttributeResourceValue" || n == "getAttributeIntValue" || n == "getAttributeBooleanValue")) {
+			i, err := aInt32(v[0])
+			if err == nil {
+				at, ok = atributoDeAttributeSetPorIndice(o, i)
+			}
+		} else if len(v) >= 2 {
+			ns := ""
+			if !esNuloDalvikRef(v[0]) {
+				ns = textoDe(v[0])
+			}
+			at, ok = atributoDeAttributeSet(o, ns, textoDe(v[1]))
+		}
+		if ok {
+			switch n {
+			case "getAttributeName":
+				return cadenaObjeto(at.nombre), true, nil
+			case "getAttributeNamespace":
+				return cadenaObjeto(at.ns), true, nil
+			case "getAttributeNameResource":
+				return int32(at.id), true, nil
+			case "getAttributeValue":
+				if t, ok := textoDeAtributoXML(at); ok {
+					return cadenaObjeto(t), true, nil
+				}
+				return cadenaObjeto(x.context.texto(at.valor)), true, nil
+			case "getAttributeResourceValue":
+				if at.valor.tipo == tipoReferencia {
+					return int32(at.valor.datos), true, nil
+				}
+			case "getAttributeIntValue":
+				if i, ok := enteroDeAtributoXML(at); ok {
+					return i, true, nil
+				}
+			case "getAttributeBooleanValue":
+				if b, ok := booleanoDeAtributoXML(at); ok {
+					return boolAInt(b), true, nil
+				}
+			}
+		}
+		switch n {
+		case "getAttributeValue":
+			return nil, true, nil
+		case "getAttributeResourceValue", "getAttributeIntValue", "getAttributeBooleanValue":
+			return v[len(v)-1], true, nil
+		}
+	}
+	return nil, false, nil
+}
+func (m *maquinaDalvik) typedArrayD17(o *objetoDalvik, n, p string, args []any) (any, bool, error) {
+	if n != "getText" && n != "getString" && n != "getInt" && n != "getInteger" && n != "getValue" && n != "getIndexCount" && n != "getIndex" && n != "length" {
+		return nil, false, nil
+	}
+	arr, _ := o.campos["typedArray.attrs"].(*arregloDalvik)
+	if arr == nil {
+		return nil, false, nil
+	}
+	if n == "length" && len(args) == 0 {
+		return int32(len(arr.datos)), true, nil
+	}
+	if n == "getIndexCount" || n == "getIndex" {
+		var ids []int32
+		for i, raw := range arr.datos {
+			id, _ := aInt32(raw)
+			if _, _, ok := valorDeTypedArray(o, uint32(id)); ok {
+				ids = append(ids, int32(i))
+			}
+		}
+		if n == "getIndexCount" && len(args) == 0 {
+			return int32(len(ids)), true, nil
+		}
+		if n == "getIndex" && len(args) == 1 {
+			i, e := aInt32(args[0])
+			if e != nil || i < 0 || int(i) >= len(ids) {
+				return nil, true, nuevaExcepcion("Ljava/lang/IndexOutOfBoundsException;", "TypedArray index")
+			}
+			return ids[i], true, nil
+		}
+		return nil, false, nil
+	}
+	if len(args) == 0 {
+		return nil, false, nil
+	}
+	i, e := aInt32(args[0])
+	if e != nil {
+		return nil, true, e
+	}
+	if i < 0 || int(i) >= len(arr.datos) {
+		return nil, true, nuevaExcepcion("Ljava/lang/IndexOutOfBoundsException;", "TypedArray index %d", i)
+	}
+	id, _ := aInt32(arr.datos[i])
+	v, style, ok := valorDeTypedArray(o, uint32(id))
+	theme, _ := o.campos["typedArray.tema"].(*objetoDalvik)
+	t := tablaDeTemaSintetico(theme)
+	for j := 0; j < 32 && ok && v.tipo == tipoAtributo; j++ {
+		v, ok = colorAttrD16(theme, v.datos)
+	}
+	if !ok {
+		switch n {
+		case "getInt", "getInteger":
+			if len(args) == 2 {
+				return args[1], true, nil
+			}
+		case "getValue":
+			return int32(0), true, nil
+		case "getString", "getText":
+			return nil, true, nil
+		}
+		return nil, false, nil
+	}
+	var textValue any
+	var rid uint32
+	if v.tipo == tipoReferencia {
+		rid = v.datos
+		r, actual, err := resolveResourceD17(t, rid, true)
+		if err != nil {
+			if n == "getValue" {
+				return int32(0), true, nil
+			}
+			return nil, true, err
+		}
+		v = r
+		rid = actual
+		if v.tipo == tipoCadena && t != nil && int(v.datos) < len(t.global.cadenas) {
+			textValue = cadenaObjeto(t.global.cadenas[v.datos])
+		}
+	} else if v.tipo == tipoCadena {
+		if style == 0 {
+			if at, _ := o.campos["typedArray.attributeSet"].(*objetoDalvik); at != nil {
+				if c, ok := at.campos["attributeSet.contextD17"].(*contextoVista); ok {
+					textValue = cadenaObjeto(c.texto(v))
+				} else {
+					attrs, _ := at.campos["attributeSet.atributos"].([]atributoLeido)
+					for _, a := range attrs {
+						if a.id == uint32(id) && a.hayRaw {
+							textValue = cadenaObjeto(a.raw)
+							break
+						}
+					}
+				}
+			}
+		}
+		if textValue == nil && style != 0 && t != nil && int(v.datos) < len(t.global.cadenas) {
+			textValue = cadenaObjeto(t.global.cadenas[v.datos])
+		}
+	}
+	switch n {
+	case "getText", "getString":
+		if len(args) == 1 {
+			if textValue != nil {
+				return textValue, true, nil
+			}
+			if v.tipo >= 0x10 && v.tipo <= 0x1f {
+				return cadenaObjeto(strconv.FormatInt(int64(int32(v.datos)), 10)), true, nil
+			}
+			return nil, true, nil
+		}
+	case "getInt", "getInteger":
+		if len(args) == 2 {
+			if v.tipo >= 0x10 && v.tipo <= 0x1f {
+				return int32(v.datos), true, nil
+			}
+			return args[1], true, nil
+		}
+	case "getValue":
+		if len(args) == 2 {
+			dst, _ := args[1].(*objetoDalvik)
+			if dst == nil {
+				return nil, true, nuevaExcepcion("Ljava/lang/NullPointerException;", "TypedValue")
+			}
+			escribeTypedValueDeTema(dst, rid, v.datos, uint32(v.tipo))
+			dst.campos["Landroid/util/TypedValue;.string"] = textValue
+			return int32(1), true, nil
+		}
+	}
+	return nil, false, nil
+}
+
+// Parent layout parameters use its real generateLayoutParams override when
+// present. XML dimensions and margins initialize the framework base slots.
+func (m *maquinaDalvik) layoutParamsD17(parent, attrs *objetoDalvik) (*objetoDalvik, error) {
+	owner := ownerOfD17(parent)
+	sig := "(Landroid/util/AttributeSet;)Landroid/view/ViewGroup$LayoutParams;"
+	if met := m.buscaMetodo(owner, "generateLayoutParams", sig); met != nil && met.item != nil {
+		r, e := m.ejecutaCuerpo(owner, met, []any{parent, attrs}, []string{owner, "Landroid/util/AttributeSet;"})
+		if e != nil {
+			return nil, e
+		}
+		if p, ok := r.(*objetoDalvik); ok && p != nil {
+			return p, nil
+		}
+		return nil, nuevaExcepcion("Landroid/view/InflateException;", "generateLayoutParams returned null")
+	}
+	cls := "Landroid/view/ViewGroup$LayoutParams;"
+	for _, c := range []string{"Landroid/widget/LinearLayout;", "Landroid/widget/FrameLayout;", "Landroid/widget/RelativeLayout;", "Landroid/widget/TableLayout;", "Landroid/widget/TableRow;"} {
+		if m.esDe(parent, c) {
+			cls = strings.TrimSuffix(c, ";") + "$LayoutParams;"
+			break
+		}
+	}
+	p := &objetoDalvik{clase: cls, campos: map[string]any{}}
+	fillLayoutParamsD17(p, attrs)
+	return p, nil
+}
+func fillLayoutParamsD17(p, attrs *objetoDalvik) {
+	if p.campos == nil {
+		p.campos = map[string]any{}
+	}
+	read := func(name string, def int32) int32 {
+		if a, ok := atributoDeAttributeSet(attrs, uriDeRecursos, name); ok {
+			if a.valor.tipo == tipoDimension {
+				if n, ok := dpDeComplejo(a.valor.datos); ok {
+					return int32(n)
+				}
+			}
+			if a.valor.tipo == tipoEnteroDec || a.valor.tipo == tipoEnteroHex {
+				return int32(a.valor.datos)
+			}
+			if attrs != nil {
+				if c, ok := attrs.campos["attributeSet.contextD17"].(*contextoVista); ok {
+					if _, n := c.valorDeMedida(a.valor); n != 0 {
+						return int32(n)
+					}
+				}
+			}
+		}
+		return def
+	}
+	for _, k := range []string{"width", "height"} {
+		n := read("layout_"+k, -2)
+		p.campos["Landroid/view/ViewGroup$LayoutParams;."+k] = n
+		p.campos["android/view/ViewGroup$LayoutParams."+k] = n
+	}
+	margin := read("layout_margin", 0)
+	for _, k := range []string{"left", "top", "right", "bottom"} {
+		p.campos["Landroid/view/ViewGroup$MarginLayoutParams;."+k+"Margin"] = read("layout_margin"+strings.ToUpper(k[:1])+k[1:], margin)
+	}
+	for _, c := range []string{"Landroid/widget/LinearLayout$LayoutParams;", "Landroid/widget/FrameLayout$LayoutParams;"} {
+		if p.clase == c {
+			p.campos[c+".gravity"] = read("layout_gravity", -1)
+		}
+	}
+}
+
+// Android Gravity.getAbsoluteGravity: resolve relative horizontal bits, preserving vertical and clip flags.
+func absoluteGravityD18(g, d int32) int32 {
+	const relative int32 = 0x00800000
+	const start int32 = relative | 3
+	const end int32 = relative | 5
+	if g&relative != 0 {
+		if g&start == start {
+			g &^= start
+			if d == 1 {
+				g |= 5
+			} else {
+				g |= 3
+			}
+		} else if g&end == end {
+			g &^= end
+			if d == 1 {
+				g |= 3
+			} else {
+				g |= 5
+			}
+		}
+		g &^= relative
+	}
+	return g
+}
+
+// Views inherit layout direction unless explicitly set. The current virtual display defaults to LTR.
+func layoutDirectionD18(v *objetoDalvik) int32 {
+	seen := map[*objetoDalvik]bool{}
+	for v != nil && !seen[v] {
+		seen[v] = true
+		if d, ok := v.campos["vista.layoutDirectionD18"].(int32); ok {
+			if d == 0 || d == 1 {
+				return d
+			}
+			if d == 3 {
+				return 0
+			}
+		}
+		v, _ = v.campos[clavePadreVista].(*objetoDalvik)
+	}
+	return 0
+}
+
+// D18 managed raster: no JNI memory or ABI changes.
+func bitmapRasterD18(v any) *image.NRGBA {
+	o, _ := v.(*objetoDalvik)
+	if o == nil {
+		return nil
+	}
+	b, _ := o.campos["bitmap.rasterD18"].(*image.NRGBA)
+	return b
+}
+func newBitmapD18(b *image.NRGBA, mutable bool) *objetoDalvik {
+	return &objetoDalvik{clase: "Landroid/graphics/Bitmap;", campos: map[string]any{"bitmap.rasterD18": b, "bitmap.mutableD18": mutable}}
+}
+func imageRasterD18(b *image.NRGBA) *imagenVista {
+	w, h := b.Bounds().Dx(), b.Bounds().Dy()
+	sw, sh := dimensionesMuestreoImagen(w, h)
+	out := &imagenVista{Ancho: w, Alto: h}
+	if sw != w || sh != h {
+		out.MuestraAncho = sw
+		out.MuestraAlto = sh
+	}
+	// Keep the existing JSON and exact sample coordinates. One backing string and
+	// preallocated slice replace thousands of fmt.Sprintf calls/allocations per frame.
+	const digits = "0123456789abcdef"
+	packed := make([]byte, 9*sw*sh)
+	for y := 0; y < sh; y++ {
+		for x := 0; x < sw; x++ {
+			c := b.NRGBAAt((2*x+1)*w/(2*sw), (2*y+1)*h/(2*sh))
+			i := 9 * (y*sw + x)
+			packed[i] = '#'
+			for j, v := range [4]byte{c.R, c.G, c.B, c.A} {
+				packed[i+1+j*2], packed[i+2+j*2] = digits[v>>4], digits[v&15]
+			}
+		}
+	}
+	if sw*sh > 0 {
+		text := string(packed)
+		out.Pixeles = make([]string, sw*sh)
+		for i := range out.Pixeles {
+			out.Pixeles[i] = text[i*9 : i*9+9]
+		}
+	}
+	return out
+}
+func (m *maquinaDalvik) registerInflatedD18(root *objetoDalvik) {
+	if m.vistas == nil {
+		m.vistas = map[uint32]*objetoDalvik{}
+	}
+	seen := map[*objetoDalvik]bool{}
+	var walk func(*objetoDalvik)
+	walk = func(v *objetoDalvik) {
+		if v == nil || seen[v] {
+			return
+		}
+		seen[v] = true
+		if v.id != 0 && v.id != 0xffffffff {
+			m.vistas[v.id] = v
+		}
+		for _, h := range v.hijosCodigo {
+			walk(h)
+		}
+	}
+	walk(root)
+}
+func (m *maquinaDalvik) bitmapD18(factory, bitmap bool, o *objetoDalvik, name, proto string, a []any) (any, bool, error) {
+	bad := func(msg string) (any, bool, error) {
+		return nil, true, nuevaExcepcion("Ljava/lang/IllegalArgumentException;", "%s", msg)
+	}
+	if factory && name == "decodeResource" && proto == "(Landroid/content/res/Resources;I)Landroid/graphics/Bitmap;" && len(a) == 2 {
+		id, e := aInt32(a[1])
+		if e != nil {
+			return nil, true, e
+		}
+		if m.apk == nil || m.tabla == nil {
+			return nil, true, nil
+		}
+		rid := uint32(id)
+		var bl bloqueTipo
+		var en entradaRecurso
+		var ok bool
+		for i := 0; i < 32; i++ {
+			bl, en, ok = entradaDeIdPorDensidad(m.tabla, rid, dpiPantalla)
+			if !ok || en.ausente || en.compleja {
+				return nil, true, nil
+			}
+			if en.valor.tipo != tipoReferencia {
+				break
+			}
+			rid = en.valor.datos
+		}
+		if en.valor.tipo != tipoCadena || int(en.valor.datos) >= len(m.tabla.global.cadenas) {
+			return nil, true, nil
+		}
+		route := m.tabla.global.cadenas[en.valor.datos]
+		data, e := entradaDeZip(m.apk, route)
+		if e != nil {
+			return nil, true, nil
+		}
+		cfg, _, e := image.DecodeConfig(bytes.NewReader(data))
+		if e != nil || cfg.Width <= 0 || cfg.Height <= 0 || int64(cfg.Width)*int64(cfg.Height) > 16_000_000 {
+			return nil, true, nil
+		}
+		src, e := decodificaDrawable(data)
+		if e != nil {
+			return nil, true, nil
+		}
+		w, h := cfg.Width, cfg.Height
+		d := densidadDeBloque(bl, route)
+		if densidadDeConfig(bl.config) == 0xffff {
+			d = dpiPantalla
+		}
+		if d > 0 && d != dpiPantalla {
+			w = max(1, (w*dpiPantalla+d/2)/d)
+			h = max(1, (h*dpiPantalla+d/2)/d)
+		}
+		if int64(w)*int64(h) > 16_000_000 {
+			return nil, true, nil
+		}
+		dst := image.NewNRGBA(image.Rect(0, 0, w, h))
+		for y := 0; y < h; y++ {
+			for x := 0; x < w; x++ {
+				dst.Set(x, y, src.At(src.Bounds().Min.X+x*cfg.Width/w, src.Bounds().Min.Y+y*cfg.Height/h))
+			}
+		}
+		return newBitmapD18(dst, false), true, nil
+	}
+	if bitmap && name == "createBitmap" && o == nil && (proto == "(Landroid/graphics/Bitmap;)Landroid/graphics/Bitmap;" || proto == "(Landroid/graphics/Bitmap;IIII)Landroid/graphics/Bitmap;") {
+		if len(a) == 1 || len(a) == 5 {
+			if src := bitmapRasterD18(a[0]); src != nil {
+				r := src.Bounds()
+				if len(a) == 5 {
+					v := make([]int32, 4)
+					for i := range v {
+						n, e := aInt32(a[i+1])
+						if e != nil {
+							return nil, true, e
+						}
+						v[i] = n
+					}
+					if v[0] < 0 || v[1] < 0 || v[2] <= 0 || v[3] <= 0 || int64(v[0])+int64(v[2]) > int64(r.Dx()) || int64(v[1])+int64(v[3]) > int64(r.Dy()) {
+						return bad("invalid bitmap crop")
+					}
+					r = image.Rect(int(v[0]), int(v[1]), int(v[0]+v[2]), int(v[1]+v[3]))
+				}
+				if r == src.Bounds() {
+					if b, _ := a[0].(*objetoDalvik); b.campos["bitmap.mutableD18"] != true {
+						return b, true, nil
+					}
+				}
+				dst := image.NewNRGBA(image.Rect(0, 0, r.Dx(), r.Dy()))
+				draw.Draw(dst, dst.Bounds(), src, r.Min, draw.Src)
+				return newBitmapD18(dst, false), true, nil
+			}
+		}
+	}
+	if b := bitmapRasterD18(o); b != nil && bitmap {
+		w, h := b.Bounds().Dx(), b.Bounds().Dy()
+		switch name {
+		case "getWidth":
+			return int32(w), true, nil
+		case "getHeight":
+			return int32(h), true, nil
+		case "getRowBytes":
+			return int32(b.Stride), true, nil
+		case "getByteCount", "getAllocationByteCount":
+			return int32(len(b.Pix)), true, nil
+		case "hasAlpha":
+			return int32(1), true, nil
+		case "isMutable":
+			return boolAInt(o.campos["bitmap.mutableD18"] == true), true, nil
+		case "getPixel":
+			if len(a) == 2 {
+				x, e := aInt32(a[0])
+				if e != nil {
+					return nil, true, e
+				}
+				y, e := aInt32(a[1])
+				if e != nil {
+					return nil, true, e
+				}
+				if !image.Pt(int(x), int(y)).In(b.Bounds()) {
+					return bad("pixel outside bitmap")
+				}
+				c := b.NRGBAAt(int(x), int(y))
+				return int32(uint32(c.A)<<24 | uint32(c.R)<<16 | uint32(c.G)<<8 | uint32(c.B)), true, nil
+			}
+		}
+	}
+	return nil, false, nil
+}
+
+// D18: filled vector paths, with explicit rejection of unsupported constructs.
+// Raster coordinates are mapped from viewport units; subpixel sampling is deterministic.
+var vectorTokenD18 = regexp.MustCompile(`[A-Za-z]|[-+]?(?:[0-9]*\.[0-9]+|[0-9]+\.?[0-9]*)(?:[eE][-+]?[0-9]+)?`)
+
+type vectorPointD18 struct{ x, y float64 }
+
+func vectorContoursD18(data string) ([][]vectorPointD18, bool) {
+	tokens := vectorTokenD18.FindAllString(data, -1)
+	if len(tokens) > 4096 {
+		return nil, false
+	}
+	var paths [][]vectorPointD18
+	var cur, start vectorPointD18
+	var poly []vectorPointD18
+	var cmd byte
+	var control vectorPointD18
+	var prev byte
+	finish := func() {
+		if len(poly) >= 2 {
+			paths = append(paths, poly)
+		}
+		poly = nil
+	}
+	for i := 0; i < len(tokens); {
+		t := tokens[i]
+		if len(t) == 1 && ((t[0] >= 'A' && t[0] <= 'Z') || (t[0] >= 'a' && t[0] <= 'z')) {
+			cmd = t[0]
+			i++
+			if cmd == 'Z' || cmd == 'z' {
+				if len(poly) > 0 && poly[len(poly)-1] != start {
+					poly = append(poly, start)
+				}
+				finish()
+				cur = start
+				prev = cmd
+				cmd = 0
+				continue
+			}
+		}
+		relative := cmd >= 'a' && cmd <= 'z'
+		upper := cmd
+		if relative {
+			upper -= 32
+		}
+		n := map[byte]int{'M': 2, 'L': 2, 'H': 1, 'V': 1, 'C': 6, 'S': 4, 'Q': 4, 'T': 2, 'A': 7}[upper]
+		if n == 0 || i+n > len(tokens) {
+			return nil, false
+		}
+		v := make([]float64, n)
+		for j := range v {
+			f, e := strconv.ParseFloat(tokens[i+j], 64)
+			if e != nil || math.IsInf(f, 0) || math.IsNaN(f) {
+				return nil, false
+			}
+			v[j] = f
+		}
+		i += n
+		pt := func(x, y float64) vectorPointD18 {
+			if relative {
+				return vectorPointD18{x + cur.x, y + cur.y}
+			}
+			return vectorPointD18{x, y}
+		}
+		switch upper {
+		case 'M':
+			finish()
+			cur = pt(v[0], v[1])
+			start = cur
+			poly = append(poly, cur)
+			if relative {
+				cmd = 'l'
+			} else {
+				cmd = 'L'
+			}
+		case 'L', 'H', 'V':
+			if len(poly) == 0 {
+				poly = append(poly, cur)
+			}
+			switch upper {
+			case 'L':
+				cur = pt(v[0], v[1])
+			case 'H':
+				if relative {
+					cur.x += v[0]
+				} else {
+					cur.x = v[0]
+				}
+			case 'V':
+				if relative {
+					cur.y += v[0]
+				} else {
+					cur.y = v[0]
+				}
+			}
+			poly = append(poly, cur)
+		case 'A':
+			if len(poly) == 0 {
+				poly = append(poly, cur)
+			}
+			end := pt(v[5], v[6])
+			if (v[3] != 0 && v[3] != 1) || (v[4] != 0 && v[4] != 1) {
+				return nil, false
+			}
+			var valid bool
+			poly, valid = appendArcD19(poly, cur, end, v[0], v[1], v[2], v[3] == 1, v[4] == 1)
+			if !valid {
+				return nil, false
+			}
+			cur = end
+		case 'C', 'S', 'Q', 'T':
+			if len(poly) == 0 {
+				poly = append(poly, cur)
+			}
+			a, b, end := cur, cur, cur
+			if upper == 'C' {
+				a, b, end = pt(v[0], v[1]), pt(v[2], v[3]), pt(v[4], v[5])
+			} else if upper == 'S' {
+				if prev == 'C' || prev == 'S' {
+					a = vectorPointD18{2*cur.x - control.x, 2*cur.y - control.y}
+				}
+				b, end = pt(v[0], v[1]), pt(v[2], v[3])
+			} else if upper == 'Q' {
+				a, end = pt(v[0], v[1]), pt(v[2], v[3])
+			} else {
+				if prev == 'Q' || prev == 'T' {
+					a = vectorPointD18{2*cur.x - control.x, 2*cur.y - control.y}
+				}
+				end = pt(v[0], v[1])
+			}
+			for k := 1; k <= 16; k++ {
+				t := float64(k) / 16
+				u := 1 - t
+				var p vectorPointD18
+				if upper == 'C' || upper == 'S' {
+					p = vectorPointD18{u*u*u*cur.x + 3*u*u*t*a.x + 3*u*t*t*b.x + t*t*t*end.x, u*u*u*cur.y + 3*u*u*t*a.y + 3*u*t*t*b.y + t*t*t*end.y}
+				} else {
+					p = vectorPointD18{u*u*cur.x + 2*u*t*a.x + t*t*end.x, u*u*cur.y + 2*u*t*a.y + t*t*end.y}
+				}
+				poly = append(poly, p)
+			}
+			if upper == 'C' || upper == 'S' {
+				control = b
+			} else {
+				control = a
+			}
+			cur = end
+		}
+		prev = upper
+	}
+	finish()
+	return paths, len(paths) > 0
+}
+func vectorInsideD18(paths [][]vectorPointD18, x, y float64, even bool) bool {
+	w := 0
+	for _, p := range paths {
+		for i, a := range p {
+			b := p[(i+1)%len(p)]
+			cross := (b.x-a.x)*(y-a.y) - (x-a.x)*(b.y-a.y)
+			if a.y <= y && b.y > y && cross > 0 {
+				w++
+			}
+			if a.y > y && b.y <= y && cross < 0 {
+				w--
+			}
+		}
+	}
+	if even {
+		return w%2 != 0
+	}
+	return w != 0
+}
+func (m *maquinaDalvik) vectorImageD18(id uint32) *imagenVista {
+	return m.vectorImageForStatesD217(id, nil)
+}
+
+// Resolve colors on each render using the state of the particular ImageView.
+func (m *maquinaDalvik) vectorImageForStatesD217(id uint32, states []int32) *imagenVista {
+	v, _, e := resolveResourceD17(m.tabla, id, true)
+	if e != nil || v.tipo != tipoCadena || m.apk == nil || m.tabla == nil || int(v.datos) >= len(m.tabla.global.cadenas) {
+		return nil
+	}
+	route := m.tabla.global.cadenas[v.datos]
+	if !strings.HasSuffix(route, ".xml") {
+		return nil
+	}
+	data, e := entradaDeZip(m.apk, route)
+	if e != nil {
+		return nil
+	}
+	ax, e := leeAXML(data)
+	if e != nil {
+		return nil
+	}
+	c := &contextoVista{axml: ax, tabla: m.tabla}
+	root, e := c.arbol()
+	if e != nil || root.nombre != "vector" {
+		return nil
+	}
+	dim := func(n string) int {
+		a, ok := root.atributo(uriDeRecursos, n)
+		if !ok {
+			return 0
+		}
+		v, ok := c.dpDe(a)
+		if !ok {
+			return 0
+		}
+		return int(v)
+	}
+	fl := func(el *elementoLeido, n string, def float64) float64 {
+		a, ok := el.atributo(uriDeRecursos, n)
+		if !ok {
+			return def
+		}
+		if a.tipo == 0x04 {
+			return float64(math.Float32frombits(a.datos))
+		}
+		f, e := strconv.ParseFloat(c.texto(a), 64)
+		if e != nil {
+			return def
+		}
+		return f
+	}
+	w, h := dim("width"), dim("height")
+	vw, vh := fl(root, "viewportWidth", 0), fl(root, "viewportHeight", 0)
+	if w <= 0 || h <= 0 || vw <= 0 || vh <= 0 || w > 256 || h > 256 || len(root.hijos) > 32 {
+		return nil
+	}
+	dst, ok := m.vectorRasterD21(c, root, w, h, vw, vh, fl, states)
+	if !ok {
+		return nil
+	}
+	return imageRasterD18(dst)
+}
+
+// D21 vector groups, clip paths, SRC_IN tint and polyline stroke. Clip scope is
+// inherited through nested groups; clips do not escape their containing group.
+type vectorClipD21 struct {
+	paths [][]vectorPointD18
+	inv   canvasMatrixD20
+	even  bool
+}
+
+func vectorGroupMatrixD21(px, py, sx, sy, rot, tx, ty float64) canvasMatrixD20 {
+	rad := rot * math.Pi / 180
+	co, si := math.Cos(rad), math.Sin(rad)
+	return (canvasMatrixD20{a: 1, d: 1, x: tx + px, y: ty + py}).concat(canvasMatrixD20{a: co * sx, b: si * sx, c: -si * sy, d: co * sy}).concat(canvasMatrixD20{a: 1, d: 1, x: -px, y: -py})
+}
+func vectorStrokeD21(paths [][]vectorPointD18, x, y, r float64, cap, join string, miterLimit float64) bool {
+	for _, p := range paths {
+		if len(p) < 2 {
+			continue
+		}
+		closed := p[0] == p[len(p)-1]
+		for i := 1; i < len(p); i++ {
+			a, b := p[i-1], p[i]
+			dx, dy := b.x-a.x, b.y-a.y
+			ll := dx*dx + dy*dy
+			if ll == 0 {
+				continue
+			}
+			u := ((x-a.x)*dx + (y-a.y)*dy) / ll
+			lo, hi := 0., 1.
+			if !closed && cap == "square" {
+				if i == 1 {
+					lo = -r / math.Sqrt(ll)
+				}
+				if i == len(p)-1 {
+					hi = 1 + r/math.Sqrt(ll)
+				}
+			}
+			if u >= lo && u <= hi && math.Hypot(x-a.x-u*dx, y-a.y-u*dy) <= r {
+				return true
+			}
+		}
+		// Round joins/caps; miter and bevel use explicit outer polygons below.
+		for i, v := range p {
+			if closed && i == len(p)-1 {
+				continue
+			}
+			end := !closed && (i == 0 || i == len(p)-1)
+			if (end && cap == "round") || (!end && join == "round") {
+				if math.Hypot(x-v.x, y-v.y) <= r {
+					return true
+				}
+			}
+			if end || join == "round" {
+				continue
+			}
+			j, k := i-1, i+1
+			if j < 0 {
+				j = len(p) - 2
+			}
+			if k >= len(p) {
+				k = 1
+			}
+			a, b := p[j], p[k]
+			ux, uy := v.x-a.x, v.y-a.y
+			vx, vy := b.x-v.x, b.y-v.y
+			ul, vl := math.Hypot(ux, uy), math.Hypot(vx, vy)
+			if ul == 0 || vl == 0 {
+				continue
+			}
+			ux, uy = ux/ul, uy/ul
+			vx, vy = vx/vl, vy/vl
+			cross := ux*vy - uy*vx
+			if math.Abs(cross) < 1e-9 {
+				continue
+			}
+			sgn := 1.
+			if cross > 0 {
+				sgn = -1
+			}
+			q := vectorPointD18{v.x - sgn*uy*r, v.y + sgn*ux*r}
+			z := vectorPointD18{v.x - sgn*vy*r, v.y + sgn*vx*r}
+			poly := []vectorPointD18{v, q, z}
+			if join == "miter" {
+				t := ((z.x-q.x)*vy - (z.y-q.y)*vx) / cross
+				tip := vectorPointD18{q.x + t*ux, q.y + t*uy}
+				if math.Hypot(tip.x-v.x, tip.y-v.y) <= miterLimit*r {
+					poly = []vectorPointD18{v, q, tip, z}
+				}
+			}
+			if vectorInsideD18([][]vectorPointD18{poly}, x, y, false) {
+				return true
+			}
+		}
+	}
+	return false
+}
+func vectorTrimD21(paths [][]vectorPointD18, start, end, offset float64) [][]vectorPointD18 {
+	if start == 0 && end == 1 {
+		return paths
+	}
+	if len(paths) == 0 || len(paths[0]) < 2 {
+		return nil
+	}
+	p := paths[0]
+	total := 0.
+	for i := 1; i < len(p); i++ {
+		total += math.Hypot(p[i].x-p[i-1].x, p[i].y-p[i-1].y)
+	}
+	if total == 0 {
+		return nil
+	}
+	norm := func(f float64) float64 {
+		f = math.Mod(f, 1)
+		if f < 0 {
+			f += 1
+		}
+		return f
+	}
+	a, b := norm(start+offset)*total, norm(end+offset)*total
+	if a == b {
+		return nil
+	}
+	ranges := [][2]float64{{a, b}}
+	if a > b {
+		ranges = [][2]float64{{a, total}, {0, b}}
+	}
+	var out [][]vectorPointD18
+	for _, rr := range ranges {
+		var q []vectorPointD18
+		at := 0.
+		for i := 1; i < len(p); i++ {
+			u, v := p[i-1], p[i]
+			l := math.Hypot(v.x-u.x, v.y-u.y)
+			if l == 0 {
+				continue
+			}
+			lo, hi := math.Max(at, rr[0]), math.Min(at+l, rr[1])
+			if hi > lo {
+				pt := func(d float64) vectorPointD18 {
+					f := (d - at) / l
+					return vectorPointD18{u.x + (v.x-u.x)*f, u.y + (v.y-u.y)*f}
+				}
+				if len(q) == 0 {
+					q = append(q, pt(lo))
+				}
+				q = append(q, pt(hi))
+			}
+			at += l
+		}
+		if len(q) > 1 {
+			out = append(out, q)
+		}
+	}
+	return out
+}
+
+// D215 resolves gradient complex colors from the APK resource table. Values are in
+// viewport coordinates; sampling occurs after the inverse group transform.
+type vectorGradientStopD215 struct {
+	pos   float64
+	color uint32
+}
+type vectorGradientD215 struct {
+	kind, tile        int
+	x0, y0, x1, y1, r float64
+	stops             []vectorGradientStopD215
+}
+
+func (g *vectorGradientD215) sample(x, y float64) uint32 {
+	var t float64
+	switch g.kind {
+	case 1:
+		t = math.Hypot(x-g.x0, y-g.y0) / g.r
+	case 2:
+		t = math.Atan2(y-g.y0, x-g.x0) / (2 * math.Pi)
+		if t < 0 {
+			t++
+		}
+	default:
+		dx, dy := g.x1-g.x0, g.y1-g.y0
+		t = ((x-g.x0)*dx + (y-g.y0)*dy) / (dx*dx + dy*dy)
+	}
+	switch g.tile {
+	case 1:
+		t -= math.Floor(t)
+	case 2:
+		t = math.Mod(t, 2)
+		if t < 0 {
+			t += 2
+		}
+		if t > 1 {
+			t = 2 - t
+		}
+	default:
+		t = math.Max(0, math.Min(1, t))
+	}
+	if t < g.stops[0].pos {
+		return g.stops[0].color
+	}
+	for i := 1; i < len(g.stops); i++ {
+		a, b := g.stops[i-1], g.stops[i]
+		if t < b.pos {
+			f := (t - a.pos) / (b.pos - a.pos)
+			var c uint32
+			for _, shift := range []uint{0, 8, 16, 24} {
+				v := float64(a.color>>shift&255)*(1-f) + float64(b.color>>shift&255)*f
+				c |= uint32(math.Round(v)) << shift
+			}
+			return c
+		}
+	}
+	return g.stops[len(g.stops)-1].color
+}
+func (m *maquinaDalvik) vectorGradientD215(v valor, tema *objetoDalvik) (*vectorGradientD215, bool) {
+	// Resolve references and theme attributes without treating an invalid gradient as a solid color.
+	for i := 0; i < 32 && (v.tipo == tipoReferencia || v.tipo == tipoAtributo); i++ {
+		var ok bool
+		if v.tipo == tipoAtributo {
+			v, ok = colorAttrD16(tema, v.datos)
+		} else if m.tabla != nil {
+			v, ok = m.tabla.valorDeId(v.datos)
+		}
+		if !ok {
+			return nil, false
+		}
+	}
+	if v.tipo != tipoCadena || m.tabla == nil || m.apk == nil || int(v.datos) >= len(m.tabla.global.cadenas) {
+		return nil, false
+	}
+	route := m.tabla.global.cadenas[v.datos]
+	if !strings.HasSuffix(route, ".xml") {
+		return nil, false
+	}
+	data, e := entradaDeZip(m.apk, route)
+	if e != nil {
+		return nil, false
+	}
+	ax, e := leeAXML(data)
+	if e != nil {
+		return nil, false
+	}
+	ctx := &contextoVista{axml: ax, tabla: m.tabla}
+	root, e := ctx.arbol()
+	if e != nil || root.nombre != "gradient" {
+		return nil, false
+	}
+	number := func(el *elementoLeido, k string, def float64) (float64, bool) {
+		a, ok := el.atributo(uriDeRecursos, k)
+		if !ok {
+			return def, true
+		}
+		for i := 0; i < 32 && (a.tipo == tipoReferencia || a.tipo == tipoAtributo); i++ {
+			if a.tipo == tipoReferencia {
+				a, ok = m.tabla.valorDeId(a.datos)
+			} else {
+				a, ok = colorAttrD16(tema, a.datos)
+			}
+			if !ok {
+				return 0, false
+			}
+		}
+		var f float64
+		if a.tipo == tipoFlotante {
+			f = float64(math.Float32frombits(a.datos))
+		} else if a.tipo == 0x10 || a.tipo == 0x11 {
+			f = float64(int32(a.datos))
+		} else {
+			return 0, false
+		}
+		return f, !math.IsNaN(f) && !math.IsInf(f, 0)
+	}
+	colorAt := func(el *elementoLeido, k string) (uint32, bool) {
+		a, ok := el.atributo(uriDeRecursos, k)
+		if !ok {
+			return 0, false
+		}
+		cs, e := m.colorListD16(m.tabla, tema, a, 0)
+		if e != nil || len(cs) == 0 {
+			return 0, false
+		}
+		return uint32(cs.defaultColor()), true
+	}
+	g := &vectorGradientD215{}
+	if a, ok := root.atributo(uriDeRecursos, "type"); ok {
+		g.kind = int(a.datos)
+	}
+	if a, ok := root.atributo(uriDeRecursos, "tileMode"); ok {
+		g.tile = int(a.datos)
+	}
+	if g.kind < 0 || g.kind > 2 || g.tile < 0 || g.tile > 2 {
+		return nil, false
+	}
+	for _, p := range []struct {
+		k   string
+		dst *float64
+	}{{"startX", &g.x0}, {"startY", &g.y0}, {"endX", &g.x1}, {"endY", &g.y1}, {"gradientRadius", &g.r}} {
+		n, ok := number(root, p.k, 0)
+		if !ok {
+			return nil, false
+		}
+		*p.dst = n
+	}
+	if g.kind != 0 {
+		var ok bool
+		g.x0, ok = number(root, "centerX", 0)
+		if !ok {
+			return nil, false
+		}
+		g.y0, ok = number(root, "centerY", 0)
+		if !ok {
+			return nil, false
+		}
+	}
+	if g.kind == 1 && g.r <= 0 || g.kind == 0 && g.x0 == g.x1 && g.y0 == g.y1 {
+		return nil, false
+	}
+	if len(root.hijos) > 64 {
+		return nil, false
+	}
+	for _, el := range root.hijos {
+		if el.nombre != "item" {
+			return nil, false
+		}
+		if _, ok := el.atributo(uriDeRecursos, "offset"); !ok {
+			return nil, false
+		}
+		f, ok := number(el, "offset", 0)
+		if !ok || f < 0 || f > 1 {
+			return nil, false
+		}
+		col, ok := colorAt(el, "color")
+		if !ok || len(g.stops) > 0 && f < g.stops[len(g.stops)-1].pos {
+			return nil, false
+		}
+		g.stops = append(g.stops, vectorGradientStopD215{f, col})
+	}
+	if len(g.stops) == 0 {
+		a, ok := colorAt(root, "startColor")
+		if !ok {
+			return nil, false
+		}
+		b, ok := colorAt(root, "endColor")
+		if !ok {
+			return nil, false
+		}
+		g.stops = append(g.stops, vectorGradientStopD215{0, a})
+		if c, ok := colorAt(root, "centerColor"); ok {
+			g.stops = append(g.stops, vectorGradientStopD215{.5, c})
+		}
+		g.stops = append(g.stops, vectorGradientStopD215{1, b})
+	}
+	if len(g.stops) < 2 {
+		return nil, false
+	}
+	return g, true
+}
+
+func (m *maquinaDalvik) vectorRasterD21(c *contextoVista, root *elementoLeido, w, h int, vw, vh float64, fl func(*elementoLeido, string, float64) float64, states []int32) (*image.NRGBA, bool) {
+	dst := image.NewNRGBA(image.Rect(0, 0, w, h))
+	theme := m.temaSintetico(m.actividad)
+	budget := int64(0)
+	nodes := 0
+	argbOf := func(v valor) (uint32, bool) {
+		list, e := m.colorListD16(m.tabla, theme, v, 0)
+		if e != nil || len(list) == 0 {
+			return 0, false
+		}
+		return uint32(list.colorFor(states, list.defaultColor())), true
+	}
+	fillRule := func(el *elementoLeido) bool {
+		if v, ok := el.atributo(uriDeRecursos, "fillType"); ok {
+			return v.datos == 1 || c.texto(v) == "evenOdd"
+		}
+		return false
+	}
+	var children func(*elementoLeido, canvasMatrixD20, []vectorClipD21, int) bool
+	children = func(parent *elementoLeido, mat canvasMatrixD20, clips []vectorClipD21, depth int) bool {
+		if depth > 12 {
+			return false
+		}
+		clips = append([]vectorClipD21(nil), clips...)
+		for _, ch := range parent.hijos {
+			nodes++
+			if nodes > 96 {
+				return false
+			}
+			if ch.nombre == "group" {
+				g := vectorGroupMatrixD21(fl(ch, "pivotX", 0), fl(ch, "pivotY", 0), fl(ch, "scaleX", 1), fl(ch, "scaleY", 1), fl(ch, "rotation", 0), fl(ch, "translateX", 0), fl(ch, "translateY", 0))
+				if !children(ch, mat.concat(g), clips, depth+1) {
+					return false
+				}
+				continue
+			}
+			if ch.nombre != "path" && ch.nombre != "clip-path" {
+				return false
+			}
+			a, ok := ch.atributo(uriDeRecursos, "pathData")
+			if !ok {
+				return false
+			}
+			paths, ok := vectorContoursD18(c.texto(a))
+			if !ok {
+				return false
+			}
+			inv, ok := mat.inverse()
+			if !ok {
+				continue
+			}
+			even := fillRule(ch)
+			edges := 0
+			for _, p := range paths {
+				edges += len(p)
+			}
+			for _, clip := range clips {
+				for _, p := range clip.paths {
+					edges += len(p)
+				}
+			}
+			budget += int64(edges) * int64(w) * int64(h)
+			if budget > 16000000 {
+				return false
+			}
+			if ch.nombre == "clip-path" {
+				clips = append(clips, vectorClipD21{paths, inv, even})
+				continue
+			}
+			start, end, offset := fl(ch, "trimPathStart", 0), fl(ch, "trimPathEnd", 1), fl(ch, "trimPathOffset", 0)
+			paths = vectorTrimD21(paths, start, end, offset)
+			type layerSpec struct {
+				argb         uint32
+				gradient     *vectorGradientD215
+				alpha, width float64
+				stroke       bool
+			}
+			var layers []layerSpec
+			if v, ok := ch.atributo(uriDeRecursos, "fillColor"); ok {
+				col, good := argbOf(v)
+				grad, hasGrad := m.vectorGradientD215(v, theme)
+				if !good && !hasGrad {
+					return false
+				}
+				layers = append(layers, layerSpec{argb: col, gradient: grad, alpha: fl(ch, "fillAlpha", 1)})
+			}
+			cap, join := "butt", "miter"
+			if v, ok := ch.atributo(uriDeRecursos, "strokeLineCap"); ok {
+				switch v.datos {
+				case 0:
+				case 1:
+					cap = "round"
+				case 2:
+					cap = "square"
+				default:
+					return false
+				}
+			}
+			if v, ok := ch.atributo(uriDeRecursos, "strokeLineJoin"); ok {
+				switch v.datos {
+				case 0:
+				case 1:
+					join = "round"
+				case 2:
+					join = "bevel"
+				default:
+					return false
+				}
+			}
+			if v, ok := ch.atributo(uriDeRecursos, "strokeColor"); ok {
+				col, good := argbOf(v)
+				grad, hasGrad := m.vectorGradientD215(v, theme)
+				if !good && !hasGrad {
+					return false
+				}
+				sw := fl(ch, "strokeWidth", 0)
+				if sw > 0 {
+					layers = append(layers, layerSpec{argb: col, gradient: grad, alpha: fl(ch, "strokeAlpha", 1), width: sw, stroke: true})
+				}
+			}
+			for _, ls := range layers {
+				if (ls.gradient == nil && ls.argb>>24 == 0) || ls.alpha <= 0 {
+					continue
+				}
+				layer := image.NewNRGBA(dst.Bounds())
+				for y := 0; y < h; y++ {
+					for x := 0; x < w; x++ {
+						hits := 0
+						var aa, rr, gg, bb float64
+						for _, dy := range []float64{.25, .75} {
+							for _, dx := range []float64{.25, .75} {
+								vx, vy := (float64(x)+dx)*vw/float64(w), (float64(y)+dy)*vh/float64(h)
+								visible := true
+								for _, clip := range clips {
+									cx, cy := clip.inv.mapXY(vx, vy)
+									if !vectorInsideD18(clip.paths, cx, cy, clip.even) {
+										visible = false
+										break
+									}
+								}
+								if !visible {
+									continue
+								}
+								lx, ly := inv.mapXY(vx, vy)
+								if (!ls.stroke && vectorInsideD18(paths, lx, ly, even)) || (ls.stroke && vectorStrokeD21(paths, lx, ly, ls.width/2, cap, join, fl(ch, "strokeMiterLimit", 4))) {
+									hits++
+									if ls.gradient != nil {
+										col := ls.gradient.sample(lx, ly)
+										a := float64(col >> 24)
+										aa += a
+										rr += float64(col>>16&255) * a
+										gg += float64(col>>8&255) * a
+										bb += float64(col&255) * a
+									}
+								}
+							}
+						}
+						if ls.gradient != nil {
+							if aa > 0 {
+								a := uint8(math.Round(math.Max(0, math.Min(1, ls.alpha)) * aa / 4))
+								layer.SetNRGBA(x, y, color.NRGBA{uint8(math.Round(rr / aa)), uint8(math.Round(gg / aa)), uint8(math.Round(bb / aa)), a})
+							}
+						} else if hits > 0 {
+							a := uint8(math.Round(math.Max(0, math.Min(1, ls.alpha)) * float64(ls.argb>>24) * float64(hits) / 4))
+							layer.SetNRGBA(x, y, color.NRGBA{uint8(ls.argb >> 16), uint8(ls.argb >> 8), uint8(ls.argb), a})
+						}
+					}
+				}
+				draw.Draw(dst, dst.Bounds(), layer, image.Point{}, draw.Over)
+			}
+		}
+		return true
+	}
+	if !children(root, canvasMatrixD20{a: 1, d: 1}, nil, 0) {
+		return nil, false
+	}
+	alpha := math.Max(0, math.Min(1, fl(root, "alpha", 1)))
+	var tint uint32
+	hasTint := false
+	if v, ok := root.atributo(uriDeRecursos, "tint"); ok {
+		tint, hasTint = argbOf(v)
+		if !hasTint {
+			return nil, false
+		}
+		if mode, ok := root.atributo(uriDeRecursos, "tintMode"); ok && mode.datos != 5 && c.texto(mode) != "src_in" {
+			return nil, false
+		}
+	}
+	if alpha != 1 || hasTint {
+		for y := 0; y < h; y++ {
+			for x := 0; x < w; x++ {
+				p := dst.NRGBAAt(x, y)
+				a := float64(p.A) * alpha
+				if hasTint {
+					p.R, p.G, p.B = uint8(tint>>16), uint8(tint>>8), uint8(tint)
+					a *= float64(tint>>24) / 255
+				}
+				p.A = uint8(math.Round(a))
+				dst.SetNRGBA(x, y, p)
+			}
+		}
+	}
+	return dst, true
+}
+
+// D19 managed graphics. Native Bitmap objects remain on their existing path.
+func (m *maquinaDalvik) graphicsEnumD19(owner, name string) *objetoDalvik {
+	names := map[string][]string{"Landroid/graphics/Bitmap$Config;": {"ALPHA_8", "RGB_565", "ARGB_4444", "ARGB_8888", "RGBA_F16", "HARDWARE", "RGBA_1010102"}, "Landroid/graphics/Paint$Style;": {"FILL", "STROKE", "FILL_AND_STROKE"}, "Landroid/text/Layout$Alignment;": {"ALIGN_NORMAL", "ALIGN_OPPOSITE", "ALIGN_CENTER"}, "Landroid/graphics/Paint$Align;": {"LEFT", "CENTER", "RIGHT"}, "Landroid/graphics/Typeface;": {"DEFAULT", "DEFAULT_BOLD", "SANS_SERIF", "SERIF", "MONOSPACE"}}
+	for i, n := range names[owner] {
+		if n == name {
+			if m.graphicsEnumsD19 == nil {
+				m.graphicsEnumsD19 = map[string]*objetoDalvik{}
+			}
+			k := owner + name
+			if m.graphicsEnumsD19[k] == nil {
+				m.graphicsEnumsD19[k] = &objetoDalvik{clase: owner, campos: map[string]any{"graphics.enumD19": name, "enum.ordinal": int32(i)}}
+			}
+			return m.graphicsEnumsD19[k]
+		}
+	}
+	return nil
+}
+func configD19(v any) string {
+	if o, ok := v.(*objetoDalvik); ok && o != nil && o.clase == "Landroid/graphics/Bitmap$Config;" {
+		s, _ := o.campos["graphics.enumD19"].(string)
+		return s
+	}
+	return ""
+}
+func configPixelD19(c color.NRGBA, cfg string) color.NRGBA {
+	switch cfg {
+	case "ALPHA_8":
+		return color.NRGBA{A: c.A}
+	case "RGB_565":
+		r, g, b := c.R>>3, c.G>>2, c.B>>3
+		return color.NRGBA{r<<3 | r>>2, g<<2 | g>>4, b<<3 | b>>2, 255}
+	}
+	return c
+}
+func argbD19(i int32) color.NRGBA {
+	u := uint32(i)
+	return color.NRGBA{uint8(u >> 16), uint8(u >> 8), uint8(u), uint8(u >> 24)}
+}
+func bitmapConfigD19(o *objetoDalvik) string {
+	if c, ok := o.campos["bitmap.configD19"].(string); ok {
+		return c
+	}
+	return "ARGB_8888"
+}
+func validConfigD19(c string) bool { return c == "ARGB_8888" || c == "RGB_565" || c == "ALPHA_8" }
+func (m *maquinaDalvik) graphicsD19(bitmap, canvas, paint bool, o *objetoDalvik, n, p string, a []any) (any, bool, error) {
+	fail := func(cls, msg string) (any, bool, error) {
+		return nil, true, nuevaExcepcion("Ljava/lang/"+cls+";", "%s", msg)
+	}
+	bad := func(msg string) (any, bool, error) { return fail("IllegalArgumentException", msg) }
+	if bitmap && o == nil && n == "createBitmap" && p == "(IILandroid/graphics/Bitmap$Config;)Landroid/graphics/Bitmap;" && len(a) == 3 {
+		w, e := aInt32(a[0])
+		if e != nil {
+			return nil, true, e
+		}
+		h, e := aInt32(a[1])
+		if e != nil {
+			return nil, true, e
+		}
+		cfg := configD19(a[2])
+		if cfg == "" {
+			return fail("NullPointerException", "Bitmap config")
+		}
+		if !validConfigD19(cfg) {
+			return nil, false, nil
+		}
+		if w <= 0 || h <= 0 || int64(w)*int64(h) > 16000000 {
+			return bad("invalid bitmap dimensions")
+		}
+		b := image.NewNRGBA(image.Rect(0, 0, int(w), int(h)))
+		if cfg == "RGB_565" {
+			draw.Draw(b, b.Bounds(), image.NewUniform(color.NRGBA{A: 255}), image.Point{}, draw.Src)
+		}
+		out := newBitmapD18(b, true)
+		out.campos["bitmap.configD19"] = cfg
+		return out, true, nil
+	}
+	if bitmap && o != nil && o.campos["bitmap.recycledD19"] == true {
+		switch n {
+		case "isRecycled":
+			return int32(1), true, nil
+		case "recycle":
+			return nil, true, nil
+		case "getWidth", "getHeight", "getConfig", "isMutable", "getDensity": // cached metadata remains available
+		default:
+			return fail("IllegalStateException", "recycled Bitmap")
+		}
+	}
+	if b := bitmapRasterD18(o); bitmap && b != nil {
+		cfg := bitmapConfigD19(o)
+		switch n {
+		case "copy":
+			if p == "(Landroid/graphics/Bitmap$Config;Z)Landroid/graphics/Bitmap;" && len(a) == 2 {
+				c := configD19(a[0])
+				if c == "" {
+					return fail("NullPointerException", "Bitmap config")
+				}
+				if !validConfigD19(c) {
+					return nil, false, nil
+				}
+				dst := image.NewNRGBA(b.Bounds())
+				for y := 0; y < b.Bounds().Dy(); y++ {
+					for x := 0; x < b.Bounds().Dx(); x++ {
+						dst.SetNRGBA(x, y, configPixelD19(b.NRGBAAt(x, y), c))
+					}
+				}
+				out := newBitmapD18(dst, boolDe(a[1]))
+				out.campos["bitmap.configD19"] = c
+				out.campos["bitmap.densityD19"] = o.campos["bitmap.densityD19"]
+				return out, true, nil
+			}
+		case "getConfig":
+			return m.graphicsEnumD19("Landroid/graphics/Bitmap$Config;", cfg), true, nil
+		case "getDensity":
+			if d, ok := o.campos["bitmap.densityD19"].(int32); ok {
+				return d, true, nil
+			}
+			return int32(dpiPantalla), true, nil
+		case "setDensity":
+			if len(a) == 1 {
+				d, e := aInt32(a[0])
+				if e != nil {
+					return nil, true, e
+				}
+				o.campos["bitmap.densityD19"] = d
+				return nil, true, nil
+			}
+		case "isRecycled":
+			return int32(0), true, nil
+		case "recycle":
+			o.campos["bitmap.recycledD19"] = true
+			return nil, true, nil
+		case "hasAlpha":
+			return boolAInt(cfg != "RGB_565"), true, nil
+		case "getRowBytes", "getByteCount", "getAllocationByteCount":
+			bytes := 4
+			if cfg == "RGB_565" {
+				bytes = 2
+			}
+			if cfg == "ALPHA_8" {
+				bytes = 1
+			}
+			count := b.Bounds().Dx() * bytes
+			if n != "getRowBytes" {
+				count *= b.Bounds().Dy()
+			}
+			return int32(count), true, nil
+		case "getPixels", "setPixels":
+			if p == "([IIIIIII)V" && len(a) == 7 {
+				if n == "setPixels" && o.campos["bitmap.mutableD18"] != true {
+					return fail("IllegalStateException", "immutable Bitmap")
+				}
+				arr, _ := a[0].(*arregloDalvik)
+				if arr == nil {
+					return fail("NullPointerException", "pixels array")
+				}
+				v := make([]int32, 6)
+				for i := range v {
+					q, e := aInt32(a[i+1])
+					if e != nil {
+						return nil, true, e
+					}
+					v[i] = q
+				}
+				off, stride, x, y, w, h := int64(v[0]), int64(v[1]), int64(v[2]), int64(v[3]), int64(v[4]), int64(v[5])
+				if x < 0 || y < 0 || w < 0 || h < 0 || x+w > int64(b.Bounds().Dx()) || y+h > int64(b.Bounds().Dy()) || stride < w && stride > -w {
+					return bad("invalid bitmap region or stride")
+				}
+				if w == 0 || h == 0 {
+					return nil, true, nil
+				}
+				last := off + (h-1)*stride
+				if min(off, last) < 0 || max(off, last)+w > int64(len(arr.datos)) {
+					return fail("ArrayIndexOutOfBoundsException", "pixels array range")
+				}
+				for iy := int64(0); iy < h; iy++ {
+					for ix := int64(0); ix < w; ix++ {
+						idx := off + iy*stride + ix
+						if n == "getPixels" {
+							c := b.NRGBAAt(int(x+ix), int(y+iy))
+							arr.datos[idx] = int32(uint32(c.A)<<24 | uint32(c.R)<<16 | uint32(c.G)<<8 | uint32(c.B))
+						} else {
+							c, e := aInt32(arr.datos[idx])
+							if e != nil {
+								return nil, true, e
+							}
+							b.SetNRGBA(int(x+ix), int(y+iy), configPixelD19(argbD19(c), cfg))
+						}
+					}
+				}
+				return nil, true, nil
+			}
+		case "setPixel", "eraseColor":
+			if o.campos["bitmap.mutableD18"] != true {
+				return fail("IllegalStateException", "immutable Bitmap")
+			}
+			if n == "eraseColor" && len(a) == 1 {
+				c, e := aInt32(a[0])
+				if e != nil {
+					return nil, true, e
+				}
+				draw.Draw(b, b.Bounds(), image.NewUniform(configPixelD19(argbD19(c), cfg)), image.Point{}, draw.Src)
+				return nil, true, nil
+			}
+			if n == "setPixel" && len(a) == 3 {
+				x, e := aInt32(a[0])
+				if e != nil {
+					return nil, true, e
+				}
+				y, e := aInt32(a[1])
+				if e != nil {
+					return nil, true, e
+				}
+				c, e := aInt32(a[2])
+				if e != nil {
+					return nil, true, e
+				}
+				if !image.Pt(int(x), int(y)).In(b.Bounds()) {
+					return bad("pixel outside bitmap")
+				}
+				b.SetNRGBA(int(x), int(y), configPixelD19(argbD19(c), cfg))
+				return nil, true, nil
+			}
+		}
+	}
+	if paint && o != nil {
+		switch n {
+		case "setAlpha":
+			if len(a) == 1 {
+				v, e := aInt32(a[0])
+				if e != nil {
+					return nil, true, e
+				}
+				o.paintColor = colorDePaint(o)&0xffffff | uint32(max(0, min(255, v)))<<24
+				o.paintPuesto = true
+				return nil, true, nil
+			}
+		case "getAlpha":
+			return int32(colorDePaint(o) >> 24), true, nil
+		case "setStyle":
+			if len(a) == 1 {
+				v, _ := a[0].(*objetoDalvik)
+				if v == nil {
+					return fail("NullPointerException", "Paint style")
+				}
+				o.campos["paint.styleD19"] = v
+				return nil, true, nil
+			}
+		case "getStyle":
+			if v := o.campos["paint.styleD19"]; v != nil {
+				return v, true, nil
+			}
+			return m.graphicsEnumD19("Landroid/graphics/Paint$Style;", "FILL"), true, nil
+		}
+	}
+	if canvas && o != nil {
+		if (n == "<init>" || n == "setBitmap") && len(a) == 1 && p == "(Landroid/graphics/Bitmap;)V" {
+			target, _ := a[0].(*objetoDalvik)
+			if target == nil {
+				return fail("NullPointerException", "Canvas bitmap")
+			}
+			if bitmapRasterD18(target) == nil {
+				return nil, false, nil
+			}
+			if target.campos["bitmap.mutableD18"] != true || target.campos["bitmap.recycledD19"] == true {
+				return bad("Canvas needs mutable live bitmap")
+			}
+			o.campos["canvas.bitmapD19"] = target
+			delete(o.campos, "canvas.stackD20")
+			return nil, true, nil
+		}
+		target, _ := o.campos["canvas.bitmapD19"].(*objetoDalvik)
+		b := bitmapRasterD18(target)
+		if b == nil {
+			return nil, false, nil
+		}
+		if target.campos["bitmap.recycledD19"] == true {
+			return fail("IllegalStateException", "recycled canvas bitmap")
+		}
+		cfg := bitmapConfigD19(target)
+		if v, ok, err := m.canvasD20(o, b, cfg, n, p, a); ok || err != nil {
+			return v, ok, err
+		}
+		if n == "getWidth" {
+			return int32(b.Bounds().Dx()), true, nil
+		}
+		if n == "getHeight" {
+			return int32(b.Bounds().Dy()), true, nil
+		}
+		if n == "drawColor" && p == "(I)V" && len(a) == 1 {
+			c, e := aInt32(a[0])
+			if e != nil {
+				return nil, true, e
+			}
+			draw.Draw(b, b.Bounds(), image.NewUniform(argbD19(c)), image.Point{}, draw.Over)
+			normalizeBitmapD19(b, cfg, b.Bounds())
+			return nil, true, nil
+		}
+		if n == "drawRect" && p == "(FFFFLandroid/graphics/Paint;)V" && len(a) == 5 || n == "drawCircle" && p == "(FFFLandroid/graphics/Paint;)V" && len(a) == 4 {
+			pen, _ := a[len(a)-1].(*objetoDalvik)
+			if pen == nil {
+				return fail("NullPointerException", "Canvas paint")
+			}
+			style, _ := pen.campos["paint.styleD19"].(*objetoDalvik)
+			if style != nil && style.campos["graphics.enumD19"] != "FILL" {
+				return fail("UnsupportedOperationException", "bitmap-backed Canvas stroke is not implemented")
+			}
+			x, y, z := flotanteDeDibujo(a[0]), flotanteDeDibujo(a[1]), flotanteDeDibujo(a[2])
+			w := z
+			if n == "drawRect" {
+				w = flotanteDeDibujo(a[3])
+			}
+			for _, v := range []float64{x, y, z, w} {
+				if math.IsNaN(v) || math.IsInf(v, 0) {
+					return bad("nonfinite draw geometry")
+				}
+			}
+			if n == "drawRect" && (z <= x || w <= y) || n == "drawCircle" && z <= 0 {
+				return nil, true, nil
+			}
+			col := argbD19(int32(colorDePaint(pen)))
+			for iy := 0; iy < b.Bounds().Dy(); iy++ {
+				for ix := 0; ix < b.Bounds().Dx(); ix++ {
+					px, py := float64(ix)+.5, float64(iy)+.5
+					inside := px >= x && px < z && py >= y && py < w
+					if n == "drawCircle" {
+						inside = (px-x)*(px-x)+(py-y)*(py-y) < z*z
+					}
+					if inside {
+						q := image.Rect(ix, iy, ix+1, iy+1)
+						draw.Draw(b, q, image.NewUniform(col), image.Point{}, draw.Over)
+						b.SetNRGBA(ix, iy, configPixelD19(b.NRGBAAt(ix, iy), cfg))
+					}
+				}
+			}
+			return nil, true, nil
+		}
+		if n == "drawBitmap" && p == "(Landroid/graphics/Bitmap;FFLandroid/graphics/Paint;)V" && len(a) == 4 {
+			src := bitmapRasterD18(a[0])
+			if src == nil {
+				return fail("NullPointerException", "source Bitmap")
+			}
+			source, _ := a[0].(*objetoDalvik)
+			if source.campos["bitmap.recycledD19"] == true {
+				return bad("recycled source Bitmap")
+			}
+			x, y := flotanteDeDibujo(a[1]), flotanteDeDibujo(a[2])
+			if math.IsNaN(x) || math.IsNaN(y) || math.Abs(x) > 1e8 || math.Abs(y) > 1e8 {
+				return bad("invalid bitmap position")
+			}
+			if src == b {
+				copy := image.NewNRGBA(src.Bounds())
+				draw.Draw(copy, copy.Bounds(), src, image.Point{}, draw.Src)
+				src = copy
+			}
+			r := src.Bounds().Add(image.Pt(int(math.Round(x)), int(math.Round(y))))
+			pen, _ := a[3].(*objetoDalvik)
+			mask := image.NewUniform(color.Alpha{uint8(colorDePaint(pen) >> 24)})
+			draw.DrawMask(b, r, src, src.Bounds().Min, mask, image.Point{}, draw.Over)
+			normalizeBitmapD19(b, cfg, r)
+			return nil, true, nil
+		}
+		if strings.HasPrefix(n, "draw") || n == "save" || n == "restore" || n == "translate" || n == "scale" || n == "rotate" || strings.HasPrefix(n, "clip") {
+			return nil, true, fmt.Errorf("bitmap-backed Canvas: %s%s not implemented", n, p)
+		}
+	}
+	return nil, false, nil
+}
+func normalizeBitmapD19(b *image.NRGBA, cfg string, r image.Rectangle) {
+	if cfg == "ARGB_8888" {
+		return
+	}
+	r = r.Intersect(b.Bounds())
+	for y := r.Min.Y; y < r.Max.Y; y++ {
+		for x := r.Min.X; x < r.Max.X; x++ {
+			b.SetNRGBA(x, y, configPixelD19(b.NRGBAAt(x, y), cfg))
+		}
+	}
+}
+
+// SVG endpoint-to-center elliptical arc; bounded tessellation.
+func appendArcD19(poly []vectorPointD18, start, end vectorPointD18, rx, ry, rotation float64, large, sweep bool) ([]vectorPointD18, bool) {
+	if start == end {
+		return poly, true
+	}
+	rx = math.Abs(rx)
+	ry = math.Abs(ry)
+	if rx == 0 || ry == 0 {
+		return append(poly, end), true
+	}
+	phi := math.Mod(rotation, 360) * math.Pi / 180
+	co, si := math.Cos(phi), math.Sin(phi)
+	dx, dy := (start.x-end.x)/2, (start.y-end.y)/2
+	xp, yp := co*dx+si*dy, -si*dx+co*dy
+	u, v := xp/rx, yp/ry
+	lambda := u*u + v*v
+	if math.IsInf(lambda, 0) || math.IsNaN(lambda) || lambda == 0 {
+		return nil, false
+	}
+	if lambda > 1 {
+		f := math.Sqrt(lambda)
+		rx *= f
+		ry *= f
+		u, v = xp/rx, yp/ry
+		lambda = u*u + v*v
+	}
+	k := math.Sqrt(math.Max(0, (1-lambda)/lambda))
+	if large == sweep {
+		k = -k
+	}
+	cxp, cyp := k*rx*v, -k*ry*u
+	cx, cy := co*cxp-si*cyp+(start.x+end.x)/2, si*cxp+co*cyp+(start.y+end.y)/2
+	a := math.Atan2((yp-cyp)/ry, (xp-cxp)/rx)
+	b := math.Atan2((-yp-cyp)/ry, (-xp-cxp)/rx)
+	delta := b - a
+	if sweep && delta < 0 {
+		delta += 2 * math.Pi
+	}
+	if !sweep && delta > 0 {
+		delta -= 2 * math.Pi
+	}
+	steps := max(1, int(math.Ceil(math.Abs(delta)*16/math.Pi)))
+	for i := 1; i < steps; i++ {
+		t := a + delta*float64(i)/float64(steps)
+		x, y := rx*math.Cos(t), ry*math.Sin(t)
+		q := vectorPointD18{cx + co*x - si*y, cy + si*x + co*y}
+		if math.IsNaN(q.x) || math.IsNaN(q.y) || math.IsInf(q.x, 0) || math.IsInf(q.y, 0) {
+			return nil, false
+		}
+		poly = append(poly, q)
+	}
+	return append(poly, end), true
+}
+
+// D19: the content container has stable identity; XML is inflated before replacing old children.
+func (m *maquinaDalvik) setContentResourceD19(act *objetoDalvik, id uint32) error {
+	w, _ := act.campos["ventana.window"].(*objetoDalvik)
+	if w == nil {
+		w = &objetoDalvik{clase: "Landroid/view/Window;", campos: map[string]any{}}
+		act.campos["ventana.window"] = w
+	}
+	container, _ := w.campos["ventana.decorView"].(*objetoDalvik)
+	if container == nil {
+		container = &objetoDalvik{clase: "Landroid/widget/FrameLayout;", id: 0x01020002, campos: map[string]any{}}
+		w.campos["ventana.decorView"] = container
+	}
+	staging := &objetoDalvik{clase: "Landroid/widget/FrameLayout;", id: 0x01020002, campos: map[string]any{"vista.infladaD17": true}, vistas: map[uint32]*objetoDalvik{}}
+	previousLayout := m.layoutID
+	if _, err := m.inflateD17(id, act, staging, true, inflaterD17(act)); err != nil {
+		m.layoutID = previousLayout
+		return err
+	}
+	for _, old := range container.hijosCodigo {
+		if old != nil && old.campos[clavePadreVista] == container {
+			delete(old.campos, clavePadreVista)
+		}
+	}
+	container.hijosCodigo = staging.hijosCodigo
+	container.vistas = staging.vistas
+	container.campos["vista.infladaD17"] = true
+	for _, v := range container.hijosCodigo {
+		v.campos[clavePadreVista] = container
+	}
+	delete(act.campos, "actividad.contenido")
+	act.campos["actividad.raizD18"] = container
+	w.campos["ventana.contenido"] = container
+	m.vistas = map[uint32]*objetoDalvik{}
+	m.registerInflatedD18(container)
+	m.layoutID = id
+	return nil
+}
+
+// Android measurement contracts (AOSP View and ViewGroup, API 26+ modern target
+// behavior). These methods do not replace a project's onMeasure or LayoutManager.
+const (
+	measureModeD214   uint32 = 0xc0000000
+	measureSizeD214   uint32 = 0x3fffffff
+	measureExactD214  uint32 = 0x40000000
+	measureAtMostD214 uint32 = 0x80000000
+	measuredStateD214 uint32 = 0xff000000
+)
+
+func childMeasureSpecD214(spec, padding, dimension int32) int32 {
+	mode := uint32(spec) & measureModeD214
+	size := max(int32(0), int32(uint32(spec)&measureSizeD214)-padding)
+	if dimension >= 0 {
+		return int32(uint32(dimension)&measureSizeD214 | measureExactD214)
+	}
+	var childMode uint32
+	switch mode {
+	case measureExactD214:
+		if dimension == -1 {
+			childMode = measureExactD214
+		} else if dimension == -2 {
+			childMode = measureAtMostD214
+		} else {
+			return 0
+		}
+	case measureAtMostD214:
+		if dimension != -1 && dimension != -2 {
+			return 0
+		}
+		childMode = measureAtMostD214
+	case 0:
+		if dimension != -1 && dimension != -2 {
+			return 0
+		}
+	default:
+		return 0
+	}
+	return int32(uint32(size)&measureSizeD214 | childMode)
+}
+func resolveMeasuredD214(size, spec, state int32) int32 {
+	r := uint32(size)
+	limit := int32(uint32(spec) & measureSizeD214)
+	switch uint32(spec) & measureModeD214 {
+	case measureAtMostD214:
+		if size > limit {
+			r = uint32(limit) | 0x01000000
+		}
+	case measureExactD214:
+		r = uint32(limit)
+	}
+	return int32(r | uint32(state)&measuredStateD214)
+}
+func defaultMeasuredD214(size, spec int32) int32 {
+	if uint32(spec)&measureModeD214 == measureExactD214 || uint32(spec)&measureModeD214 == measureAtMostD214 {
+		return int32(uint32(spec) & measureSizeD214)
+	}
+	return size
+}
+func requestLayoutD214(o *objetoDalvik, propagate bool) {
+	seen := map[*objetoDalvik]bool{}
+	for o != nil && !seen[o] {
+		seen[o] = true
+		if o.campos == nil {
+			o.campos = map[string]any{}
+		}
+		o.campos["vista.geometryD19.requested"] = true
+		if !propagate {
+			return
+		}
+		o, _ = o.campos[clavePadreVista].(*objetoDalvik)
+	}
+}
+func paddingD214(o *objetoDalvik, i int) int32 {
+	if a, ok := o.campos["vista.padding"].([]any); ok && len(a) == 4 {
+		v, _ := aInt32(a[i])
+		return v
+	}
+	return 0
+}
+func (m *maquinaDalvik) viewMeasureD214(viewClass, groupClass, view bool, o *objetoDalvik, n, p string, a []any) (any, bool, error) {
+	read := func() (v []int32, e error) {
+		for _, x := range a {
+			q, err := aInt32(x)
+			if err != nil {
+				return nil, err
+			}
+			v = append(v, q)
+		}
+		return
+	}
+	if o == nil {
+		if viewClass || groupClass {
+			switch n + p {
+			case "resolveSize(II)I", "getDefaultSize(II)I", "combineMeasuredStates(II)I", "resolveSizeAndState(III)I":
+				v, e := read()
+				if e != nil {
+					return nil, true, e
+				}
+				if (n == "resolveSizeAndState" && len(v) != 3) || (n != "resolveSizeAndState" && len(v) != 2) {
+					return nil, false, nil
+				}
+				switch n {
+				case "resolveSize":
+					return int32(uint32(resolveMeasuredD214(v[0], v[1], 0)) & 0x00ffffff), true, nil
+				case "getDefaultSize":
+					return defaultMeasuredD214(v[0], v[1]), true, nil
+				case "combineMeasuredStates":
+					return v[0] | v[1], true, nil
+				default:
+					return resolveMeasuredD214(v[0], v[1], v[2]), true, nil
+				}
+			}
+		}
+		if groupClass && n+p == "getChildMeasureSpec(III)I" && len(a) == 3 {
+			v, e := read()
+			if e != nil {
+				return nil, true, e
+			}
+			return childMeasureSpecD214(v[0], v[1], v[2]), true, nil
+		}
+		return nil, false, nil
+	}
+	if !view && !groupClass {
+		return nil, false, nil
+	}
+	if o.campos == nil {
+		o.campos = map[string]any{}
+	}
+	get := func(k string) int32 { v, _ := aInt32(o.campos[k]); return v }
+	switch n + p {
+	case "setClipChildren(Z)V":
+		if len(a) == 1 {
+			o.campos["vista.clipChildren"] = boolDe(a[0])
+			return nil, true, nil
+		}
+	case "getClipChildren()Z":
+		return boolAInt(o.campos["vista.clipChildren"] != false), true, nil
+	case "getMeasuredState()I":
+		w, h := uint32(get("vista.geometryD19.measuredWidth")), uint32(get("vista.geometryD19.measuredHeight"))
+		return int32(w&measuredStateD214 | (h&measuredStateD214)>>16), true, nil
+	case "getPaddingLeft()I":
+		return paddingD214(o, 0), true, nil
+	case "getPaddingTop()I":
+		return paddingD214(o, 1), true, nil
+	case "getPaddingRight()I":
+		return paddingD214(o, 2), true, nil
+	case "getPaddingBottom()I":
+		return paddingD214(o, 3), true, nil
+	case "getPaddingStart()I":
+		if layoutDirectionD18(o) == 1 {
+			return paddingD214(o, 2), true, nil
+		}
+		return paddingD214(o, 0), true, nil
+	case "getPaddingEnd()I":
+		if layoutDirectionD18(o) == 1 {
+			return paddingD214(o, 0), true, nil
+		}
+		return paddingD214(o, 2), true, nil
+	case "getMinimumWidth()I", "getSuggestedMinimumWidth()I":
+		return get("vista.setMinimumWidth"), true, nil
+	case "getMinimumHeight()I", "getSuggestedMinimumHeight()I":
+		return get("vista.setMinimumHeight"), true, nil
+	case "requestLayout()V", "forceLayout()V":
+		requestLayoutD214(o, n == "requestLayout")
+		return nil, true, nil
+	case "isLayoutRequested()Z":
+		return boolAInt(o.campos["vista.geometryD19.requested"] == true || o.campos["vista.geometryD19.laidOut"] != true), true, nil
+	case "isLaidOut()Z":
+		return boolAInt(o.campos["vista.geometryD19.laidOut"] == true), true, nil
+	case "onMeasure(II)V":
+		// super View.onMeasure; widget-specific content measurement is not emulated here.
+		if !viewClass || len(a) != 2 {
+			return nil, false, nil
+		}
+		v, e := read()
+		if e != nil {
+			return nil, true, e
+		}
+		return m.viewGeometryD19(false, true, o, "setMeasuredDimension", "(II)V", []any{defaultMeasuredD214(get("vista.setMinimumWidth"), v[0]), defaultMeasuredD214(get("vista.setMinimumHeight"), v[1])})
+	case "measureChild(Landroid/view/View;II)V", "measureChildWithMargins(Landroid/view/View;IIII)V":
+		if !groupClass || (len(a) != 3 && len(a) != 5) {
+			return nil, false, nil
+		}
+		child, _ := a[0].(*objetoDalvik)
+		if child == nil {
+			return nil, true, nuevaExcepcion("Ljava/lang/NullPointerException;", "child")
+		}
+		params, _ := child.campos["vista.layoutParams"].(*objetoDalvik)
+		if params == nil {
+			return nil, true, nuevaExcepcion("Ljava/lang/NullPointerException;", "LayoutParams")
+		}
+		param := func(k, alt string) int32 {
+			if x, ok := params.campos[k]; ok {
+				v, _ := aInt32(x)
+				return v
+			}
+			v, _ := aInt32(params.campos[alt])
+			return v
+		}
+		pw, e := aInt32(a[1])
+		if e != nil {
+			return nil, true, e
+		}
+		phIndex := 2
+		horizontal, vertical := paddingD214(o, 0)+paddingD214(o, 2), paddingD214(o, 1)+paddingD214(o, 3)
+		if len(a) == 5 {
+			phIndex = 3
+			wu, e := aInt32(a[2])
+			if e != nil {
+				return nil, true, e
+			}
+			hu, e := aInt32(a[4])
+			if e != nil {
+				return nil, true, e
+			}
+			margin := func(k string) int32 {
+				return param("Landroid/view/ViewGroup$MarginLayoutParams;."+k, "Landroid/view/ViewGroup$MarginLayoutParams;."+k)
+			}
+			horizontal += wu + margin("leftMargin") + margin("rightMargin")
+			vertical += hu + margin("topMargin") + margin("bottomMargin")
+		}
+		ph, e := aInt32(a[phIndex])
+		if e != nil {
+			return nil, true, e
+		}
+		return m.viewGeometryD19(false, true, child, "measure", "(II)V", []any{childMeasureSpecD214(pw, horizontal, param("Landroid/view/ViewGroup$LayoutParams;.width", campoLayoutParamsAncho)), childMeasureSpecD214(ph, vertical, param("Landroid/view/ViewGroup$LayoutParams;.height", campoLayoutParamsAlto))})
+	}
+	return nil, false, nil
+}
+
+// View's encoded measure specs and explicit geometry state. This is not a LayoutManager.
+func (m *maquinaDalvik) viewGeometryD19(spec, view bool, o *objetoDalvik, n, p string, a []any) (any, bool, error) {
+	const mask uint32 = 0xc0000000
+	const sizeMask uint32 = 0x3fffffff
+	if spec && o == nil {
+		switch n {
+		case "makeMeasureSpec":
+			if len(a) == 2 {
+				x, e := aInt32(a[0])
+				if e != nil {
+					return nil, true, e
+				}
+				mode, e := aInt32(a[1])
+				if e != nil {
+					return nil, true, e
+				}
+				return int32(uint32(x)&sizeMask | uint32(mode)&mask), true, nil
+			}
+		case "getSize", "getMode":
+			if len(a) == 1 {
+				x, e := aInt32(a[0])
+				if e != nil {
+					return nil, true, e
+				}
+				if n == "getSize" {
+					return int32(uint32(x) & sizeMask), true, nil
+				}
+				return int32(uint32(x) & mask), true, nil
+			}
+		}
+	}
+	if !view || o == nil {
+		return nil, false, nil
+	}
+	if o.campos == nil {
+		o.campos = map[string]any{}
+	}
+	key := func(n string) string { return "vista.geometryD19." + n }
+	get := func(n string) int32 { v, _ := o.campos[key(n)].(int32); return v }
+	set := func(n string, v int32) { o.campos[key(n)] = v }
+	read := func() (v []int32, e error) {
+		for _, x := range a {
+			q, err := aInt32(x)
+			if err != nil {
+				return nil, err
+			}
+			v = append(v, q)
+		}
+		return
+	}
+	switch n {
+	case "setX", "setY", "setTranslationX", "setTranslationY":
+		if p == "(F)V" && len(a) == 1 {
+			f, e := aFloat32(a[0])
+			if e != nil {
+				return nil, true, e
+			}
+			axis := n[len(n)-1:]
+			if strings.HasPrefix(n, "setTranslation") {
+				if axis == "X" {
+					f += float32(get("left"))
+				} else {
+					f += float32(get("top"))
+				}
+			}
+			o.campos["vista.positionD20."+axis] = f
+			return nil, true, nil
+		}
+	case "getX", "getY", "getTranslationX", "getTranslationY":
+		if p == "()F" {
+			axis := n[len(n)-1:]
+			base := get("left")
+			if axis == "Y" {
+				base = get("top")
+			}
+			f, ok := o.campos["vista.positionD20."+axis].(float32)
+			if !ok {
+				f = float32(base)
+			}
+			if strings.HasPrefix(n, "getTranslation") {
+				f -= float32(base)
+			}
+			return f, true, nil
+		}
+
+	case "setMeasuredDimension":
+		if p == "(II)V" && len(a) == 2 {
+			v, e := read()
+			if e != nil {
+				return nil, true, e
+			}
+			set("measuredWidth", v[0])
+			set("measuredHeight", v[1])
+			o.campos[key("measured")] = true
+			return nil, true, nil
+		}
+	case "getMeasuredWidth", "getMeasuredHeight", "getMeasuredWidthAndState", "getMeasuredHeightAndState":
+		if p == "()I" {
+			v := get("measuredWidth")
+			if strings.Contains(n, "Height") {
+				v = get("measuredHeight")
+			}
+			if !strings.HasSuffix(n, "AndState") {
+				v = int32(uint32(v) & 0x00ffffff)
+			}
+			return v, true, nil
+		}
+	case "measure":
+		if p == "(II)V" && len(a) == 2 {
+			v, e := read()
+			if e != nil {
+				return nil, true, e
+			}
+			owner := ownerOfD17(o)
+			if m.prog != nil {
+				if met := m.buscaMetodo(owner, "onMeasure", "(II)V"); met != nil && met.item != nil {
+					delete(o.campos, key("measured"))
+					_, e = m.ejecutaCuerpo(owner, met, []any{o, v[0], v[1]}, []string{owner, "I", "I"})
+					if e != nil {
+						return nil, true, e
+					}
+					if o.campos[key("measured")] != true {
+						return nil, true, nuevaExcepcion("Ljava/lang/IllegalStateException;", "onMeasure did not setMeasuredDimension")
+					}
+					return nil, true, nil
+				}
+			}
+			// Exact dimensions are prescribed by parent; wrap-content of widgets needs a real measure implementation.
+			if uint32(v[0])&mask == 0x40000000 && uint32(v[1])&mask == 0x40000000 {
+				set("measuredWidth", int32(uint32(v[0])&sizeMask))
+				set("measuredHeight", int32(uint32(v[1])&sizeMask))
+				o.campos[key("measured")] = true
+				return nil, true, nil
+			}
+			if owner == "Landroid/view/View;" {
+				w, _ := aInt32(o.campos["vista.setMinimumWidth"])
+				h, _ := aInt32(o.campos["vista.setMinimumHeight"])
+				set("measuredWidth", defaultMeasuredD214(w, v[0]))
+				set("measuredHeight", defaultMeasuredD214(h, v[1]))
+				o.campos[key("measured")] = true
+				return nil, true, nil
+			}
+		}
+	case "layout":
+		if p == "(IIII)V" && len(a) == 4 {
+			v, e := read()
+			if e != nil {
+				return nil, true, e
+			}
+			changed := o.campos[key("laidOut")] != true || get("left") != v[0] || get("top") != v[1] || get("right") != v[2] || get("bottom") != v[3]
+			for i, k := range []string{"left", "top", "right", "bottom"} {
+				set(k, v[i])
+			}
+			o.campos[key("laidOut")] = true
+			delete(o.campos, key("requested"))
+			o.anchoVista = v[2] - v[0]
+			o.altoVista = v[3] - v[1]
+			owner := ownerOfD17(o)
+			if m.prog != nil {
+				if met := m.buscaMetodo(owner, "onLayout", "(ZIIII)V"); met != nil && met.item != nil {
+					_, e = m.ejecutaCuerpo(owner, met, []any{o, boolAInt(changed), v[0], v[1], v[2], v[3]}, []string{owner, "Z", "I", "I", "I", "I"})
+					if e != nil {
+						return nil, true, e
+					}
+				}
+			}
+			return nil, true, nil
+		}
+	case "getLeft", "getTop", "getRight", "getBottom":
+		if p == "()I" {
+			return get(strings.ToLower(n[3:])), true, nil
+		}
+	case "getWidth", "getHeight":
+		if p == "()I" && o.campos[key("laidOut")] == true {
+			if n == "getWidth" {
+				return get("right") - get("left"), true, nil
+			}
+			return get("bottom") - get("top"), true, nil
+		}
+	case "offsetLeftAndRight", "offsetTopAndBottom":
+		if p == "(I)V" && len(a) == 1 {
+			v, e := aInt32(a[0])
+			if e != nil {
+				return nil, true, e
+			}
+			x, y := "left", "right"
+			if n == "offsetTopAndBottom" {
+				x, y = "top", "bottom"
+			}
+			set(x, get(x)+v)
+			set(y, get(y)+v)
+			return nil, true, nil
+		}
+	case "getScrollX", "getScrollY":
+		if p == "()I" {
+			return get(n[3:]), true, nil
+		}
+	case "scrollTo", "scrollBy":
+		if p == "(II)V" && len(a) == 2 {
+			v, e := read()
+			if e != nil {
+				return nil, true, e
+			}
+			if n == "scrollBy" {
+				v[0] += get("ScrollX")
+				v[1] += get("ScrollY")
+			}
+			set("ScrollX", v[0])
+			set("ScrollY", v[1])
+			return nil, true, nil
+		}
+	}
+	return nil, false, nil
+}
+
+// Canvas state stores a local-to-device affine matrix and immutable device-space clips.
+// Save/restore copies the state, not the pixels. No state is shared between Canvas objects.
+type canvasMatrixD20 struct{ a, b, c, d, x, y float64 }
+
+func (m canvasMatrixD20) mapXY(x, y float64) (float64, float64) {
+	return m.a*x + m.c*y + m.x, m.b*x + m.d*y + m.y
+}
+func (m canvasMatrixD20) concat(n canvasMatrixD20) canvasMatrixD20 {
+	x, y := m.mapXY(n.x, n.y)
+	return canvasMatrixD20{m.a*n.a + m.c*n.b, m.b*n.a + m.d*n.b, m.a*n.c + m.c*n.d, m.b*n.c + m.d*n.d, x, y}
+}
+func (m canvasMatrixD20) inverse() (canvasMatrixD20, bool) {
+	det := m.a*m.d - m.b*m.c
+	if det == 0 || math.IsNaN(det) || math.IsInf(det, 0) {
+		return canvasMatrixD20{}, false
+	}
+	r := canvasMatrixD20{a: m.d / det, b: -m.b / det, c: -m.c / det, d: m.a / det}
+	r.x, r.y = r.mapXY(-m.x, -m.y)
+	return r, true
+}
+
+type canvasRectD20 struct{ l, t, r, b float64 }
+
+func (r canvasRectD20) has(x, y float64) bool { return x >= r.l && x < r.r && y >= r.t && y < r.b }
+
+type canvasClipD20 struct {
+	inv   canvasMatrixD20
+	rect  canvasRectD20
+	valid bool
+}
+type canvasStateD20 struct {
+	matrix canvasMatrixD20
+	clips  []canvasClipD20
+	bounds image.Rectangle
+}
+
+func (s canvasStateD20) visible(x, y float64) bool {
+	for _, c := range s.clips {
+		u, v := c.inv.mapXY(x, y)
+		if !c.valid || !c.rect.has(u, v) {
+			return false
+		}
+	}
+	return true
+}
+func canvasBoundsD20(m canvasMatrixD20, r canvasRectD20, limit image.Rectangle) image.Rectangle {
+	l, t := math.Inf(1), math.Inf(1)
+	rr, bb := math.Inf(-1), math.Inf(-1)
+	for _, x := range []float64{r.l, r.r} {
+		for _, y := range []float64{r.t, r.b} {
+			u, v := m.mapXY(x, y)
+			if math.IsNaN(u) || math.IsNaN(v) {
+				return image.Rectangle{}
+			}
+			l, t, rr, bb = math.Min(l, u), math.Min(t, v), math.Max(rr, u), math.Max(bb, v)
+		}
+	}
+	clamp := func(v float64, lo, hi int) int { return int(math.Max(float64(lo), math.Min(float64(hi), v))) }
+	return image.Rect(clamp(math.Floor(l), limit.Min.X, limit.Max.X), clamp(math.Floor(t), limit.Min.Y, limit.Max.Y), clamp(math.Ceil(rr), limit.Min.X, limit.Max.X), clamp(math.Ceil(bb), limit.Min.Y, limit.Max.Y)).Intersect(limit)
+}
+func canvasStackD20(o *objetoDalvik, b *image.NRGBA) []canvasStateD20 {
+	s, _ := o.campos["canvas.stackD20"].([]canvasStateD20)
+	if len(s) == 0 {
+		s = []canvasStateD20{{matrix: canvasMatrixD20{a: 1, d: 1}, bounds: b.Bounds()}}
+		o.campos["canvas.stackD20"] = s
+	}
+	return s
+}
+func canvasRectObjD20(v any) (canvasRectD20, bool) {
+	o, _ := v.(*objetoDalvik)
+	if o == nil {
+		return canvasRectD20{}, false
+	}
+	var a [4]float64
+	for i, k := range []string{"left", "top", "right", "bottom"} {
+		switch o.clase {
+		case "Landroid/graphics/Rect;":
+			n, _ := aInt32(o.campos[o.clase+"."+k])
+			a[i] = float64(n)
+		case "Landroid/graphics/RectF;":
+			a[i] = flotanteDeDibujo(o.campos[o.clase+"."+k])
+		default:
+			return canvasRectD20{}, false
+		}
+	}
+	return canvasRectD20{a[0], a[1], a[2], a[3]}, true
+}
+func canvasPaintD20(v any) *objetoDalvik { p, _ := v.(*objetoDalvik); return p }
+func canvasOverD20(b *image.NRGBA, x, y int, c color.NRGBA, cfg string) {
+	if c.A == 0 {
+		return
+	}
+	r := image.Rect(x, y, x+1, y+1)
+	draw.Draw(b, r, image.NewUniform(c), image.Point{}, draw.Over)
+	b.SetNRGBA(x, y, configPixelD19(b.NRGBAAt(x, y), cfg))
+}
+func canvasRasterD20(b *image.NRGBA, s canvasStateD20, r canvasRectD20, cfg string, sample func(float64, float64) color.NRGBA) {
+	inv, ok := s.matrix.inverse()
+	if !ok || r.r <= r.l || r.b <= r.t {
+		return
+	}
+	bounds := canvasBoundsD20(s.matrix, r, s.bounds)
+	for y := bounds.Min.Y; y < bounds.Max.Y; y++ {
+		for x := bounds.Min.X; x < bounds.Max.X; x++ {
+			dx, dy := float64(x)+.5, float64(y)+.5
+			if !s.visible(dx, dy) {
+				continue
+			}
+			u, v := inv.mapXY(dx, dy)
+			if r.has(u, v) {
+				canvasOverD20(b, x, y, sample(u, v), cfg)
+			}
+		}
+	}
+}
+func (m *maquinaDalvik) canvasD20(o *objetoDalvik, b *image.NRGBA, cfg, n, p string, a []any) (any, bool, error) {
+	s := canvasStackD20(o, b)
+	i := len(s) - 1
+	cur := s[i]
+	save := func() { o.campos["canvas.stackD20"] = s }
+	f := func(i int) float64 { return flotanteDeDibujo(a[i]) }
+	bad := func(msg string) (any, bool, error) {
+		return nil, true, nuevaExcepcion("Ljava/lang/IllegalArgumentException;", "%s", msg)
+	}
+	done := func() (any, bool, error) { return nil, true, nil }
+	switch n {
+	case "drawText":
+		if p == "(Ljava/lang/String;FFLandroid/graphics/Paint;)V" && len(a) == 4 {
+			pen := canvasPaintD20(a[3])
+			if pen == nil {
+				return bad("null Paint")
+			}
+			drawTextD20(b, cur, cfg, textoDe(a[0]), f(1), f(2), paintTextD20(pen))
+			return done()
+		}
+	case "save":
+		if p == "()I" {
+			s = append(s, cur)
+			save()
+			return int32(i + 1), true, nil
+		}
+	case "getSaveCount":
+		if p == "()I" {
+			return int32(len(s)), true, nil
+		}
+	case "restore", "restoreToCount":
+		k := i
+		if n == "restoreToCount" {
+			if len(a) != 1 {
+				return nil, false, nil
+			}
+			v, e := aInt32(a[0])
+			if e != nil {
+				return nil, true, e
+			}
+			k = int(v)
+		}
+		if k < 1 || k > len(s) {
+			return nil, true, nuevaExcepcion("Ljava/lang/IllegalStateException;", "Canvas restore count out of range")
+		}
+		s = s[:k]
+		save()
+		return done()
+	case "translate", "scale", "rotate", "skew":
+		var v canvasMatrixD20
+		v.a, v.d = 1, 1
+		for _, arg := range a {
+			q := flotanteDeDibujo(arg)
+			if math.IsInf(q, 0) || math.IsNaN(q) {
+				return bad("nonfinite Canvas matrix")
+			}
+		}
+		switch n {
+		case "translate":
+			if len(a) != 2 {
+				return nil, false, nil
+			}
+			v.x, v.y = f(0), f(1)
+		case "scale":
+			if len(a) != 2 && len(a) != 4 {
+				return nil, false, nil
+			}
+			v.a, v.d = f(0), f(1)
+			if len(a) == 4 {
+				v.x, v.y = f(2)*(1-v.a), f(3)*(1-v.d)
+			}
+		case "rotate":
+			if len(a) != 1 && len(a) != 3 {
+				return nil, false, nil
+			}
+			t := f(0) * math.Pi / 180
+			v.a, v.b, v.c, v.d = math.Cos(t), math.Sin(t), -math.Sin(t), math.Cos(t)
+			if len(a) == 3 {
+				x, y := f(1), f(2)
+				u, w := v.mapXY(x, y)
+				v.x, v.y = x-u, y-w
+			}
+		case "skew":
+			if len(a) != 2 {
+				return nil, false, nil
+			}
+			v.c, v.b = f(0), f(1)
+		}
+		cur.matrix = cur.matrix.concat(v)
+		s[i] = cur
+		save()
+		return done()
+	case "clipRect":
+		var r canvasRectD20
+		var ok bool
+		if len(a) == 1 {
+			r, ok = canvasRectObjD20(a[0])
+		} else if p == "(FFFF)Z" && len(a) == 4 {
+			r, ok = canvasRectD20{f(0), f(1), f(2), f(3)}, true
+		} else if p == "(IIII)Z" && len(a) == 4 {
+			var q [4]float64
+			for i := range q {
+				v, e := aInt32(a[i])
+				if e != nil {
+					return nil, true, e
+				}
+				q[i] = float64(v)
+			}
+			r, ok = canvasRectD20{q[0], q[1], q[2], q[3]}, true
+		}
+		if !ok {
+			return nil, false, nil
+		}
+		inv, valid := cur.matrix.inverse()
+		cur.clips = append(append([]canvasClipD20(nil), cur.clips...), canvasClipD20{inv, r, valid})
+		if r.r <= r.l || r.b <= r.t || !valid {
+			cur.bounds = image.Rectangle{}
+		} else {
+			cur.bounds = canvasBoundsD20(cur.matrix, r, cur.bounds)
+		}
+		s[i] = cur
+		save()
+		return boolAInt(!cur.bounds.Empty()), true, nil
+	case "drawColor":
+		if p == "(I)V" {
+			v, e := aInt32(a[0])
+			if e != nil {
+				return nil, true, e
+			}
+			c := argbD19(v)
+			for y := cur.bounds.Min.Y; y < cur.bounds.Max.Y; y++ {
+				for x := cur.bounds.Min.X; x < cur.bounds.Max.X; x++ {
+					if cur.visible(float64(x)+.5, float64(y)+.5) {
+						canvasOverD20(b, x, y, c, cfg)
+					}
+				}
+			}
+			return done()
+		}
+	case "drawBitmap":
+		if len(a) != 4 {
+			return nil, false, nil
+		}
+		src := bitmapRasterD18(a[0])
+		if src == nil {
+			return nil, true, nuevaExcepcion("Ljava/lang/NullPointerException;", "source Bitmap")
+		}
+		source, _ := a[0].(*objetoDalvik)
+		if source.campos["bitmap.recycledD19"] == true {
+			return bad("recycled source Bitmap")
+		}
+		sr := canvasRectD20{0, 0, float64(src.Bounds().Dx()), float64(src.Bounds().Dy())}
+		var dst canvasRectD20
+		if p == "(Landroid/graphics/Bitmap;FFLandroid/graphics/Paint;)V" {
+			x, y := f(1), f(2)
+			dst = canvasRectD20{x, y, x + sr.r, y + sr.b}
+		} else if p == "(Landroid/graphics/Bitmap;Landroid/graphics/Rect;Landroid/graphics/Rect;Landroid/graphics/Paint;)V" || p == "(Landroid/graphics/Bitmap;Landroid/graphics/Rect;Landroid/graphics/RectF;Landroid/graphics/Paint;)V" {
+			if a[1] != nil {
+				var ok bool
+				sr, ok = canvasRectObjD20(a[1])
+				if !ok {
+					return bad("invalid source rect")
+				}
+			}
+			var ok bool
+			dst, ok = canvasRectObjD20(a[2])
+			if !ok {
+				return bad("invalid destination rect")
+			}
+		} else {
+			return nil, false, nil
+		}
+		if sr.l < 0 || sr.t < 0 || sr.r > float64(src.Bounds().Dx()) || sr.b > float64(src.Bounds().Dy()) || sr.r <= sr.l || sr.b <= sr.t {
+			return bad("invalid source rectangle")
+		}
+		if src == b {
+			cp := image.NewNRGBA(src.Bounds())
+			copy(cp.Pix, src.Pix)
+			src = cp
+		}
+		alpha := uint32(colorDePaint(canvasPaintD20(a[3])) >> 24)
+		canvasRasterD20(b, cur, dst, cfg, func(x, y float64) color.NRGBA {
+			u := sr.l + (x-dst.l)/(dst.r-dst.l)*(sr.r-sr.l)
+			v := sr.t + (y-dst.t)/(dst.b-dst.t)*(sr.b-sr.t)
+			c := src.NRGBAAt(int(math.Floor(u)), int(math.Floor(v)))
+			c.A = uint8((uint32(c.A)*alpha + 127) / 255)
+			return c
+		})
+		return done()
+	case "drawRect", "drawCircle", "drawLine", "drawRoundRect":
+		var r canvasRectD20
+		var inside func(float64, float64) bool
+		pen := canvasPaintD20(a[len(a)-1])
+		if pen == nil {
+			return nil, true, nuevaExcepcion("Ljava/lang/NullPointerException;", "Canvas paint")
+		}
+		w := math.Max(pen.paintGrosor, 1) / 2
+		style := "FILL"
+		if q, _ := pen.campos["paint.styleD19"].(*objetoDalvik); q != nil {
+			style, _ = q.campos["graphics.enumD19"].(string)
+		}
+		stroke := style == "STROKE" || style == "FILL_AND_STROKE"
+		fill := style != "STROKE"
+		col := argbD19(int32(colorDePaint(pen)))
+		switch n {
+		case "drawRect":
+			if len(a) == 5 {
+				r = canvasRectD20{f(0), f(1), f(2), f(3)}
+			} else if len(a) == 2 {
+				var ok bool
+				r, ok = canvasRectObjD20(a[0])
+				if !ok {
+					return nil, false, nil
+				}
+			} else {
+				return nil, false, nil
+			}
+			q := r
+			if stroke {
+				r = canvasRectD20{q.l - w, q.t - w, q.r + w, q.b + w}
+			}
+			inside = func(x, y float64) bool {
+				return fill && q.has(x, y) || stroke && !(canvasRectD20{q.l + w, q.t + w, q.r - w, q.b - w}).has(x, y)
+			}
+		case "drawCircle":
+			if len(a) != 4 {
+				return nil, false, nil
+			}
+			x, y, z := f(0), f(1), f(2)
+			if z <= 0 {
+				return done()
+			}
+			rr := z
+			if stroke {
+				rr += w
+			}
+			r = canvasRectD20{x - rr, y - rr, x + rr, y + rr}
+			inside = func(u, v float64) bool {
+				d := math.Hypot(u-x, v-y)
+				return fill && d <= z || stroke && math.Abs(d-z) <= w
+			}
+		case "drawLine":
+			if len(a) != 5 {
+				return nil, false, nil
+			}
+			x, y, u, v := f(0), f(1), f(2), f(3)
+			r = canvasRectD20{math.Min(x, u) - w, math.Min(y, v) - w, math.Max(x, u) + w, math.Max(y, v) + w}
+			inside = func(px, py float64) bool {
+				dx, dy := u-x, v-y
+				dd := dx*dx + dy*dy
+				if dd == 0 {
+					return false
+				}
+				t := ((px-x)*dx + (py-y)*dy) / dd
+				return t >= 0 && t <= 1 && math.Hypot(px-x-t*dx, py-y-t*dy) <= w
+			}
+		case "drawRoundRect":
+			var rx, ry float64
+			if len(a) == 7 {
+				r = canvasRectD20{f(0), f(1), f(2), f(3)}
+				rx, ry = f(4), f(5)
+			} else if len(a) == 4 {
+				var ok bool
+				r, ok = canvasRectObjD20(a[0])
+				if !ok {
+					return nil, false, nil
+				}
+				rx, ry = f(1), f(2)
+			} else {
+				return nil, false, nil
+			}
+			if stroke {
+				return nil, true, fmt.Errorf("round rect stroke not implemented")
+			}
+			q := r
+			rx, ry = math.Max(0, math.Min(rx, (q.r-q.l)/2)), math.Max(0, math.Min(ry, (q.b-q.t)/2))
+			inside = func(x, y float64) bool {
+				if rx == 0 || ry == 0 {
+					return q.has(x, y)
+				}
+				u := x - math.Max(q.l+rx, math.Min(q.r-rx, x))
+				v := y - math.Max(q.t+ry, math.Min(q.b-ry, y))
+				return u*u/(rx*rx)+v*v/(ry*ry) <= 1
+			}
+		}
+		canvasRasterD20(b, cur, r, cfg, func(x, y float64) color.NRGBA {
+			if inside(x, y) {
+				return col
+			}
+			return color.NRGBA{}
+		})
+		return done()
+	}
+	return nil, false, nil
+}
+
+func (m *maquinaDalvik) vistaTablaD20(ruta string) *objetoDalvik {
+	if !strings.HasPrefix(ruta, "vista-dinamica-") {
+		return nil
+	}
+	partes := strings.Split(strings.TrimPrefix(ruta, "vista-dinamica-"), ".")
+	if len(partes) < 2 {
+		return nil
+	}
+	id, e := strconv.ParseUint(partes[0], 16, 32)
+	if e != nil {
+		return nil
+	}
+	hijos := m.contenedores[uint32(id)]
+	var v *objetoDalvik
+	for _, p := range partes[1:] {
+		i, e := strconv.Atoi(p)
+		if e != nil || i < 0 || i >= len(hijos) {
+			return nil
+		}
+		v = hijos[i]
+		if v == nil {
+			return nil
+		}
+		hijos = v.hijosCodigo
+	}
+	return v
+}
+
+// Managed raster text: Hershey Duplex glyph geometry (public-domain Hershey designs;
+// atlas rasterized with OpenCV). This is NOT Android's Roboto/shaping implementation.
+// Latin ASCII coverage only; other characters use a visible replacement glyph.
+const glyphAtlasD20 = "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"
+
+var glyphWidthD20 = [2][95]int{{34, 24, 38, 48, 40, 50, 52, 20, 30, 30, 34, 52, 24, 52, 24, 48, 42, 42, 42, 42, 42, 42, 42, 42, 42, 42, 24, 24, 50, 52, 50, 40, 56, 42, 42, 44, 44, 40, 38, 44, 46, 20, 36, 44, 36, 50, 46, 46, 42, 46, 42, 42, 36, 46, 42, 54, 42, 40, 42, 30, 46, 30, 46, 38, 26, 42, 42, 38, 42, 38, 30, 42, 42, 20, 20, 40, 20, 64, 42, 40, 42, 42, 30, 36, 24, 42, 34, 50, 38, 34, 38, 32, 18, 32, 50}, {36, 26, 40, 50, 42, 52, 54, 22, 32, 32, 36, 54, 26, 54, 26, 50, 44, 44, 44, 44, 44, 44, 44, 44, 44, 44, 26, 26, 52, 54, 52, 42, 58, 44, 44, 46, 46, 42, 40, 46, 48, 22, 38, 46, 38, 52, 48, 48, 44, 48, 44, 44, 38, 48, 44, 56, 44, 42, 44, 32, 48, 32, 48, 40, 28, 44, 44, 40, 44, 40, 32, 44, 44, 22, 22, 42, 22, 66, 44, 42, 44, 44, 32, 38, 26, 44, 36, 52, 40, 36, 40, 34, 20, 34, 52}}
+var glyphOnceD20 sync.Once
+var glyphImageD20 image.Image
+
+func glyphsD20() image.Image {
+	glyphOnceD20.Do(func() {
+		b, _ := base64.StdEncoding.DecodeString(glyphAtlasD20)
+		glyphImageD20, _ = png.Decode(bytes.NewReader(b))
+	})
+	return glyphImageD20
+}
+
+type textPaintD20 struct {
+	size             float64
+	bold             int
+	ink              color.NRGBA
+	align            string
+	shadowX, shadowY float64
+	shadow           color.NRGBA
+}
+
+func paintTextD20(p *objetoDalvik) textPaintD20 {
+	t := textPaintD20{size: 16, ink: argbD19(int32(colorDePaint(p)))}
+	if p == nil {
+		return t
+	}
+	if p.paintTamano > 0 {
+		t.size = p.paintTamano
+	}
+	if f, ok := p.campos["paint.typefaceD20"].(*objetoDalvik); ok && f != nil {
+		style, _ := aInt32(f.campos["typeface.styleD20"])
+		if style&1 != 0 || f.campos["graphics.enumD19"] == "DEFAULT_BOLD" {
+			t.bold = 1
+		}
+	}
+	if a, ok := p.campos["paint.alignD20"].(*objetoDalvik); ok && a != nil {
+		t.align, _ = a.campos["graphics.enumD19"].(string)
+	}
+	t.shadowX = flotanteDeDibujo(p.campos["paint.shadowXD20"])
+	t.shadowY = flotanteDeDibujo(p.campos["paint.shadowYD20"])
+	if v, e := aInt32(p.campos["paint.shadowColorD20"]); e == nil {
+		t.shadow = argbD19(v)
+	}
+	return t
+}
+func glyphIndexD20(r rune) int {
+	if r < 32 || r > 126 {
+		return int('?' - 32)
+	}
+	return int(r - 32)
+}
+func textWidthD20(t textPaintD20, s string) float64 {
+	w := 0
+	for _, r := range s {
+		w += glyphWidthD20[t.bold][glyphIndexD20(r)]
+	}
+	return float64(w) * t.size / 64
+}
+func drawTextD20(b *image.NRGBA, s canvasStateD20, cfg, txt string, x, y float64, t textPaintD20) {
+	if t.size <= 0 || t.size > 4096 {
+		return
+	}
+	img := glyphsD20()
+	if img == nil {
+		return
+	}
+	scale := t.size / 64
+	switch t.align {
+	case "CENTER":
+		x -= textWidthD20(t, txt) / 2
+	case "RIGHT":
+		x -= textWidthD20(t, txt)
+	}
+	for _, r := range txt {
+		idx := glyphIndexD20(r)
+		ox, oy := (idx%16)*80, (idx/16+t.bold*6)*80
+		w := glyphWidthD20[t.bold][idx]
+		if r != ' ' {
+			paint := func(dx, dy float64, c color.NRGBA) {
+				if c.A == 0 {
+					return
+				}
+				rect := canvasRectD20{x + dx - 2*scale, y + dy - 56*scale, x + dx + float64(w+5)*scale, y + dy + 24*scale}
+				canvasRasterD20(b, s, rect, cfg, func(u, v float64) color.NRGBA {
+					ix := int((u-(x+dx))/scale) + 2
+					iy := int((v-(y+dy))/scale) + 56
+					if ix < 0 || ix >= 80 || iy < 0 || iy >= 80 {
+						return color.NRGBA{}
+					}
+					g, _, _, _ := img.At(ox+ix, oy+iy).RGBA()
+					out := c
+					out.A = uint8(uint32(c.A) * uint32(g>>8) / 255)
+					return out
+				})
+			}
+			paint(t.shadowX, t.shadowY, t.shadow)
+			paint(0, 0, t.ink)
+		}
+		x += float64(w) * scale
+	}
+}
+
+type staticLayoutD20 struct {
+	lines         []string
+	paint         textPaintD20
+	width, height int
+	lineHeight    float64
+	align         string
+}
+
+func layoutLinesD20(txt string, t textPaintD20, width int) []string {
+	var lines []string
+	for _, paragraph := range strings.Split(txt, "\n") {
+		line := ""
+		for _, word := range strings.Fields(paragraph) {
+			candidate := word
+			if line != "" {
+				candidate = line + " " + word
+			}
+			if line != "" && textWidthD20(t, candidate) > float64(width) {
+				lines = append(lines, line)
+				line = ""
+			}
+			if line != "" {
+				line += " "
+			}
+			for _, r := range word {
+				if line != "" && textWidthD20(t, line+string(r)) > float64(width) {
+					lines = append(lines, line)
+					line = ""
+				}
+				line += string(r)
+			}
+		}
+		lines = append(lines, line)
+	}
+	return lines
+}
+func (m *maquinaDalvik) textGraphicsD20(paint, layout, face bool, o *objetoDalvik, n, p string, a []any) (any, bool, error) {
+	done := func() (any, bool, error) { return nil, true, nil }
+	if face && o == nil && n == "create" && len(a) == 2 {
+		style, e := aInt32(a[1])
+		if e != nil {
+			return nil, true, e
+		}
+		return &objetoDalvik{clase: "Landroid/graphics/Typeface;", campos: map[string]any{"typeface.styleD20": style}}, true, nil
+	}
+	if o == nil {
+		return nil, false, nil
+	}
+	if paint {
+		switch n {
+		case "setTypeface":
+			if len(a) == 1 {
+				o.campos["paint.typefaceD20"] = a[0]
+				return a[0], true, nil
+			}
+		case "getTypeface":
+			if len(a) == 0 {
+				return o.campos["paint.typefaceD20"], true, nil
+			}
+		case "setTextAlign":
+			if len(a) == 1 {
+				o.campos["paint.alignD20"] = a[0]
+				return done()
+			}
+		case "setShadowLayer":
+			if len(a) == 4 {
+				o.campos["paint.shadowXD20"] = a[1]
+				o.campos["paint.shadowYD20"] = a[2]
+				o.campos["paint.shadowColorD20"] = a[3]
+				return done()
+			}
+		case "clearShadowLayer":
+			delete(o.campos, "paint.shadowColorD20")
+			return done()
+		}
+		if o.clase == "Landroid/text/TextPaint;" {
+			switch n {
+			case "<init>":
+				o.paintTamano = 16
+				return done()
+			case "setColor":
+				if len(a) == 1 {
+					v, e := aInt32(a[0])
+					if e != nil {
+						return nil, true, e
+					}
+					o.paintColor = uint32(v)
+					o.paintPuesto = true
+					return done()
+				}
+			case "setTextSize":
+				if len(a) == 1 {
+					o.paintTamano = flotanteDeDibujo(a[0])
+					return done()
+				}
+			case "getTextSize":
+				return float32(paintTextD20(o).size), true, nil
+			case "measureText":
+				if len(a) == 1 {
+					return float32(textWidthD20(paintTextD20(o), textoDe(a[0]))), true, nil
+				}
+			}
+		}
+	}
+	if layout && n == "<init>" && p == "(Ljava/lang/CharSequence;Landroid/text/TextPaint;ILandroid/text/Layout$Alignment;FFZ)V" && len(a) == 7 {
+		w, e := aInt32(a[2])
+		if e != nil {
+			return nil, true, e
+		}
+		if w < 0 {
+			return nil, true, nuevaExcepcion("Ljava/lang/IllegalArgumentException;", "negative layout width")
+		}
+		pen := canvasPaintD20(a[1])
+		if pen == nil {
+			return nil, true, nuevaExcepcion("Ljava/lang/NullPointerException;", "TextPaint")
+		}
+		t := paintTextD20(pen)
+		lines := layoutLinesD20(textoDe(a[0]), t, int(w))
+		height := max(1, t.size*flotanteDeDibujo(a[4])+flotanteDeDibujo(a[5]))
+		align := "ALIGN_NORMAL"
+		if x, ok := a[3].(*objetoDalvik); ok && x != nil {
+			align, _ = x.campos["graphics.enumD19"].(string)
+		}
+		o.campos["layout.textD20"] = &staticLayoutD20{lines, t, int(w), int(math.Ceil(height * float64(len(lines)))), height, align}
+		m.avisa("D20 StaticLayout: Hershey ASCII raster, approximate metrics and no bidi shaping")
+		return done()
+	}
+	if l, ok := o.campos["layout.textD20"].(*staticLayoutD20); ok && l != nil {
+		switch n {
+		case "getHeight":
+			return int32(l.height), true, nil
+		case "getWidth":
+			return int32(l.width), true, nil
+		case "getLineCount":
+			return int32(len(l.lines)), true, nil
+		case "draw":
+			if len(a) == 1 {
+				c, _ := a[0].(*objetoDalvik)
+				if c == nil {
+					return nil, true, nuevaExcepcion("Ljava/lang/NullPointerException;", "Canvas")
+				}
+				target, _ := c.campos["canvas.bitmapD19"].(*objetoDalvik)
+				b := bitmapRasterD18(target)
+				if b == nil {
+					return nil, true, nuevaExcepcion("Ljava/lang/UnsupportedOperationException;", "StaticLayout draw without bitmap")
+				}
+				stack := canvasStackD20(c, b)
+				t := l.paint
+				t.align = ""
+				for i, line := range l.lines {
+					x := 0.0
+					switch l.align {
+					case "ALIGN_CENTER":
+						x = (float64(l.width) - textWidthD20(t, line)) / 2
+					case "ALIGN_OPPOSITE":
+						x = float64(l.width) - textWidthD20(t, line)
+					}
+					drawTextD20(b, stack[len(stack)-1], bitmapConfigD19(target), line, x, float64(i)*l.lineHeight+t.size*.8, t)
+				}
+				return done()
+			}
+		}
+	}
+	return nil, false, nil
+}
+
+func (m *maquinaDalvik) resultadoActividadD20(hija *maquinaDalvik) {
+	if m.actividad == nil || hija.requestEntradaD20 == nil {
+		return
+	}
+	owner := m.claseActividad()
+	met := m.buscaMetodo(owner, "onActivityResult", "(IILandroid/content/Intent;)V")
+	if met == nil || met.item == nil {
+		return
+	}
+	var data any
+	if hija.resultDataD20 != nil {
+		data = hija.resultDataD20
+	}
+	if _, e := m.ejecutaCuerpo(owner, met, []any{m.actividad, *hija.requestEntradaD20, hija.resultCodeD20, data}, []string{owner, "I", "I", "Landroid/content/Intent;"}); e != nil {
+		m.avisa("onActivityResult: %v", e)
+	}
+}
+
+// Initial settled content, not a simulated animation: execute the constructors of the library
+// bundled in the DEX. The selected content is visible at both ends of the initial child state.
+func (m *maquinaDalvik) alcanceVisibleD20(parent any) (*objetoDalvik, error) {
+	const anim = "Landroidx/compose/animation/"
+	const core = anim + "core/"
+	makeObj := func(desc, proto string, args []any, types []string) (*objetoDalvik, error) {
+		cl := m.prog.clases[desc]
+		if cl == nil {
+			return nil, fmt.Errorf("missing class %s", desc)
+		}
+		if err := m.inicializaClaseConError(cl); err != nil {
+			return nil, err
+		}
+		met := m.buscaMetodo(desc, "<init>", proto)
+		if met == nil || met.item == nil {
+			return nil, fmt.Errorf("missing constructor %s%s", desc, proto)
+		}
+		o := &objetoDalvik{clase: desc, campos: map[string]any{}}
+		_, err := m.ejecutaCuerpo(desc, met, append([]any{o}, args...), append([]string{desc}, types...))
+		return o, err
+	}
+	visible, err := m.leeEstatico(dexField{owner: anim + "EnterExitState;", name: "Visible", typeOf: anim + "EnterExitState;"})
+	if err != nil {
+		return nil, err
+	}
+	if esNuloDalvikRef(visible) {
+		return nil, fmt.Errorf("Visible enum missing")
+	}
+	state, err := makeObj(core+"MutableTransitionState;", "(Ljava/lang/Object;)V", []any{visible}, []string{"Ljava/lang/Object;"})
+	if err != nil {
+		return nil, err
+	}
+	child, err := makeObj(core+"TransitionInstance;", "("+core+"TransitionState;"+core+"Transition;Ljava/lang/String;)V", []any{state, parent, cadenaObjeto("AnimatedContent")}, []string{core + "TransitionState;", core + "Transition;", "Ljava/lang/String;"})
+	if err != nil {
+		return nil, err
+	}
+	delegate, err := makeObj(anim+"AnimatedVisibilityScopeImpl;", "("+core+"Transition;)V", []any{child}, []string{core + "Transition;"})
+	if err != nil {
+		return nil, err
+	}
+	return makeObj(anim+"AnimatedContentScopeImpl;", "("+anim+"AnimatedVisibilityScope;)V", []any{delegate}, []string{anim + "AnimatedVisibilityScope;"})
+}
+
+// Construct a real rectangular Java array; each nested row has independent identity.
+// The allocation budget is a host resource limit, not a Java success or a fake array.
+func newReflectArrayD21(component, dimensions any, proto string) (any, bool, error) {
+	if esNuloDalvikRef(component) || (strings.Contains(proto, "[I)") && esNuloDalvikRef(dimensions)) {
+		return nil, true, nuevaExcepcion("Ljava/lang/NullPointerException;", "Array.newInstance")
+	}
+	typ := claseDeLiteral(component)
+	if typ == "" || typ == "V" {
+		return nil, true, nuevaExcepcion("Ljava/lang/IllegalArgumentException;", "invalid array component")
+	}
+	var dims []int32
+	if strings.Contains(proto, "[I)") {
+		a, ok := dimensions.(*arregloDalvik)
+		if !ok || a.tipo != "[I" {
+			return nil, true, nuevaExcepcion("Ljava/lang/IllegalArgumentException;", "dimensions must be int[]")
+		}
+		for _, v := range a.datos {
+			n, e := aInt32(v)
+			if e != nil {
+				return nil, true, e
+			}
+			dims = append(dims, n)
+		}
+	} else {
+		n, e := aInt32(dimensions)
+		if e != nil {
+			return nil, true, e
+		}
+		dims = []int32{n}
+	}
+	rank := 0
+	for _, r := range typ {
+		if r != '[' {
+			break
+		}
+		rank++
+	}
+	if len(dims) == 0 || len(dims)+rank > 255 {
+		return nil, true, nuevaExcepcion("Ljava/lang/IllegalArgumentException;", "invalid array rank")
+	}
+	for _, n := range dims {
+		if n < 0 {
+			return nil, true, nuevaExcepcion("Ljava/lang/NegativeArraySizeException;", "%d", n)
+		}
+	}
+	budget := int64(1 << 20)
+	count := int64(1)
+	for _, n := range dims {
+		if count == 0 {
+			break
+		}
+		// Count both array objects and slots, including zero-length rows.
+		if count > budget {
+			return nil, true, fmt.Errorf("reflect array exceeds allocation budget")
+		}
+		budget -= count
+		if int64(n) > budget/count {
+			return nil, true, fmt.Errorf("reflect array exceeds allocation budget")
+		}
+		count *= int64(n)
+		budget -= count
+	}
+	var build func(int) *arregloDalvik
+	build = func(depth int) *arregloDalvik {
+		t := strings.Repeat("[", len(dims)-depth) + typ
+		a := &arregloDalvik{tipo: t, datos: make([]any, int(dims[depth]))}
+		for i := range a.datos {
+			if depth+1 < len(dims) {
+				a.datos[i] = build(depth + 1)
+			} else {
+				a.datos[i] = valorCero(typ)
+			}
+		}
+		return a
+	}
+	return build(0), true, nil
+}
+
+// TranslateAnimation's listener lifecycle runs on the existing logical clock.
+// Only absolute pixel translations and a linear interpolator are modeled.
+type translateStateD21 struct {
+	fromX, toX, fromY, toY float32
+	duration, start        int64
+	fillAfter              bool
+	listener               *objetoDalvik
+	generation             uint64
+	ended                  bool
+}
+
+func (m *maquinaDalvik) translateAnimationD21(o *objetoDalvik, view bool, n, p string, args []any) (any, bool, error) {
+	const key = "animation.translateD21"
+	if o.clase == "Landroid/view/animation/TranslateAnimation;" {
+		if n == "<init>" && p == "(FFFF)V" && len(args) == 4 {
+			var f [4]float32
+			for i := range f {
+				v, e := aFloat32(args[i])
+				if e != nil {
+					return nil, true, e
+				}
+				f[i] = v
+			}
+			o.campos[key] = &translateStateD21{fromX: f[0], toX: f[1], fromY: f[2], toY: f[3]}
+			return nil, true, nil
+		}
+		if a, ok := o.campos[key].(*translateStateD21); ok {
+			switch n {
+			case "setDuration":
+				if p == "(J)V" && len(args) == 1 {
+					d, e := aInt64(args[0])
+					if e != nil {
+						return nil, true, e
+					}
+					if d < 0 {
+						return nil, true, nuevaExcepcion("Ljava/lang/IllegalArgumentException;", "negative animation duration")
+					}
+					a.duration = d
+					return nil, true, nil
+				}
+			case "setFillAfter":
+				if p == "(Z)V" && len(args) == 1 {
+					a.fillAfter = boolDe(args[0])
+					return nil, true, nil
+				}
+			case "setAnimationListener":
+				if p == "(Landroid/view/animation/Animation$AnimationListener;)V" && len(args) == 1 {
+					a.listener, _ = args[0].(*objetoDalvik)
+					return nil, true, nil
+				}
+			}
+		}
+	}
+	if !view {
+		return nil, false, nil
+	}
+	const active = "vista.translateD21"
+	if n == "clearAnimation" && p == "()V" {
+		if old, _ := o.campos[active].(*translateStateD21); old != nil {
+			old.generation++
+			delete(o.campos, active)
+			return nil, true, nil
+		}
+		return nil, false, nil
+	}
+	if n != "startAnimation" || p != "(Landroid/view/animation/Animation;)V" || len(args) != 1 {
+		return nil, false, nil
+	}
+	anim, _ := args[0].(*objetoDalvik)
+	if anim == nil {
+		return nil, true, nuevaExcepcion("Ljava/lang/NullPointerException;", "animation")
+	}
+	config, ok := anim.campos[key].(*translateStateD21)
+	if !ok {
+		return nil, false, nil
+	}
+	if config.duration > math.MaxInt64-m.ahora() {
+		return nil, true, nuevaExcepcion("Ljava/lang/IllegalArgumentException;", "duration overflow")
+	}
+	if old, _ := o.campos[active].(*translateStateD21); old != nil {
+		old.generation++
+	}
+	// Independent playback state for each view; config and callbacks retain actual Java objects.
+	copy := *config
+	a := &copy
+	a.start = m.ahora()
+	a.ended = false
+	o.campos[active] = a
+	gen := a.generation
+	call := func(name string) error {
+		if a.listener == nil {
+			return nil
+		}
+		const sig = "(Landroid/view/animation/Animation;)V"
+		met := m.buscaMetodo(a.listener.clase, name, sig)
+		if met == nil {
+			return fmt.Errorf("animation listener %s lacks %s", a.listener.clase, name)
+		}
+		_, e := m.ejecutaCuerpo(a.listener.clase, met, []any{a.listener, anim}, []string{a.listener.clase, "Landroid/view/animation/Animation;"})
+		return e
+	}
+	// Android View also receives its protected lifecycle callbacks, independently of
+	// AnimationListener. Subclasses may commit the animated geometry at onAnimationEnd.
+	callView := func(name string) error {
+		if m.prog == nil {
+			return nil
+		}
+		owner := ownerOfD17(o)
+		met := m.buscaMetodo(owner, name, "()V")
+		if met == nil || met.item == nil {
+			return nil
+		}
+		_, e := m.ejecutaCuerpo(owner, met, []any{o}, []string{owner})
+		return e
+	}
+	m.programa(a.start, "TranslateAnimation.start", nil, func() error {
+		if a.generation != gen {
+			return nil
+		}
+		if e := callView("onAnimationStart"); e != nil {
+			return e
+		}
+		return call("onAnimationStart")
+	})
+	m.programa(a.start+a.duration, "TranslateAnimation.end", nil, func() error {
+		if a.generation != gen {
+			return nil
+		}
+		a.ended = true
+		if !a.fillAfter && o.campos[active] == a {
+			delete(o.campos, active)
+		}
+		if e := call("onAnimationEnd"); e != nil {
+			return e
+		}
+		return callView("onAnimationEnd")
+	})
+	return nil, true, nil
+}
+func translateOffsetD21(v *objetoDalvik, now int64) (float32, float32) {
+	a, _ := v.campos["vista.translateD21"].(*translateStateD21)
+	if a == nil || a.ended && !a.fillAfter {
+		return 0, 0
+	}
+	f := float32(1)
+	if a.duration > 0 {
+		f = float32(math.Max(0, math.Min(1, float64(now-a.start)/float64(a.duration))))
+	}
+	return a.fromX + (a.toX-a.fromX)*f, a.fromY + (a.toY-a.fromY)*f
+}
+
+// D21 property animation: XML sets of explicit float scaleX/scaleY tracks.
+// Unsupported XML is rejected rather than inventing animation values.
+type scaleTrackD21 struct {
+	property        string
+	from, to        float32
+	delay, duration int64
+}
+type scaleAnimationD21 struct {
+	tracks     []scaleTrackD21
+	duration   int64
+	started    int64
+	target     *objetoDalvik
+	listeners  []*objetoDalvik
+	generation uint64
+	running    bool
+}
+
+func (m *maquinaDalvik) loadScaleAnimatorD21(id uint32) (*objetoDalvik, error) {
+	bad := func(s string) (*objetoDalvik, error) {
+		return nil, nuevaExcepcion("Ljava/lang/UnsupportedOperationException;", "AnimatorInflater: %s", s)
+	}
+	if m.apk == nil || m.tabla == nil {
+		return bad("resources unavailable")
+	}
+	v, _, err := resolveResourceD17(m.tabla, id, true)
+	if err != nil {
+		return nil, err
+	}
+	if v.tipo != tipoCadena || int(v.datos) >= len(m.tabla.global.cadenas) {
+		return bad("not an XML resource")
+	}
+	data, err := entradaDeZip(m.apk, m.tabla.global.cadenas[v.datos])
+	if err != nil {
+		return nil, err
+	}
+	ax, err := leeAXML(data)
+	if err != nil {
+		return nil, err
+	}
+	c := &contextoVista{axml: ax, tabla: m.tabla}
+	root, err := c.arbol()
+	if err != nil {
+		return nil, err
+	}
+	if root.nombre != "set" && root.nombre != "objectAnimator" {
+		return bad(root.nombre)
+	}
+	a := &scaleAnimationD21{}
+	var read func(*elementoLeido, int, int64) (int64, error)
+	read = func(el *elementoLeido, depth int, offset int64) (int64, error) {
+		if depth > 8 || len(a.tracks) >= 64 {
+			return 0, fmt.Errorf("animator complexity limit")
+		}
+		attr := func(n string) (valor, bool) { return el.atributo(uriDeRecursos, n) }
+		if el.nombre == "set" {
+			seq := false
+			if x, ok := attr("ordering"); ok {
+				seq = x.datos == 1 || c.texto(x) == "sequentially"
+			}
+			var end int64
+			for _, ch := range el.hijos {
+				start := offset
+				if seq {
+					start += end
+				}
+				d, e := read(ch, depth+1, start)
+				if e != nil {
+					return 0, e
+				}
+				if seq {
+					end += d
+				} else if d > end {
+					end = d
+				}
+			}
+			return end, nil
+		}
+		if el.nombre != "objectAnimator" || len(el.hijos) != 0 {
+			return 0, fmt.Errorf("unsupported animator node %s", el.nombre)
+		}
+		for _, name := range []string{"interpolator", "repeatCount", "repeatMode", "pathData", "propertyXName", "propertyYName"} {
+			if _, ok := attr(name); ok {
+				return 0, fmt.Errorf("unsupported animator attribute %s", name)
+			}
+		}
+		p, ok := attr("propertyName")
+		if !ok {
+			return 0, fmt.Errorf("missing propertyName")
+		}
+		prop := c.texto(p)
+		if prop != "scaleX" && prop != "scaleY" {
+			return 0, fmt.Errorf("unsupported property %s", prop)
+		}
+		number := func(n string) (float32, error) {
+			v, ok := attr(n)
+			if !ok {
+				return 0, fmt.Errorf("missing %s", n)
+			}
+			var f float64
+			var e error
+			if v.tipo == 0x04 {
+				f = float64(math.Float32frombits(v.datos))
+			} else if v.tipo == tipoEnteroDec || v.tipo == tipoEnteroHex {
+				f = float64(int32(v.datos))
+			} else {
+				f, e = strconv.ParseFloat(c.texto(v), 32)
+			}
+			if e != nil || math.IsInf(f, 0) || math.IsNaN(f) {
+				return 0, fmt.Errorf("invalid %s", n)
+			}
+			return float32(f), nil
+		}
+		from, e := number("valueFrom")
+		if e != nil {
+			return 0, e
+		}
+		to, e := number("valueTo")
+		if e != nil {
+			return 0, e
+		}
+		integer := func(n string, def int64) (int64, error) {
+			v, ok := attr(n)
+			if !ok {
+				return def, nil
+			}
+			f, e := strconv.ParseInt(c.texto(v), 10, 64)
+			if e != nil || f < 0 || f > 86400000 {
+				return 0, fmt.Errorf("invalid %s", n)
+			}
+			return f, nil
+		}
+		d, e := integer("duration", 300)
+		if e != nil {
+			return 0, e
+		}
+		delay, e := integer("startOffset", 0)
+		if e != nil {
+			return 0, e
+		}
+		a.tracks = append(a.tracks, scaleTrackD21{prop, from, to, offset + delay, d})
+		return delay + d, nil
+	}
+	a.duration, err = read(root, 0, 0)
+	if err != nil {
+		return bad(err.Error())
+	}
+	if len(a.tracks) == 0 {
+		return bad("empty set")
+	}
+	cl := "Landroid/animation/AnimatorSet;"
+	if root.nombre == "objectAnimator" {
+		cl = "Landroid/animation/ObjectAnimator;"
+	}
+	return &objetoDalvik{clase: cl, campos: map[string]any{"animator.scaleD21": a}}, nil
+}
+func scaleViewD21(o *objetoDalvik, property string, now int64) float32 {
+	v, ok := o.campos["vista."+property+"D21"].(float32)
+	if !ok {
+		v = 1
+	}
+	if a, ok := o.campos["vista.activeScaleD21"].(*scaleAnimationD21); ok && a.running {
+		for _, tr := range a.tracks {
+			if tr.property != property || now < a.started+tr.delay {
+				continue
+			}
+			f := float64(1)
+			if tr.duration > 0 {
+				f = math.Max(0, math.Min(1, float64(now-a.started-tr.delay)/float64(tr.duration)))
+			}
+			f = (1 - math.Cos(math.Pi*f)) / 2
+			v = tr.from + float32(f)*(tr.to-tr.from)
+		}
+	}
+	return v
+}
+func (m *maquinaDalvik) scaleAnimatorCallD21(o *objetoDalvik, a *scaleAnimationD21, n, p string, args []any) (any, bool, error) {
+	call := func(name string) error {
+		for _, l := range append([]*objetoDalvik(nil), a.listeners...) {
+			owner := ownerOfD17(l)
+			met := m.buscaMetodo(owner, name, "(Landroid/animation/Animator;)V")
+			if met != nil && met.item != nil {
+				if _, e := m.ejecutaCuerpo(owner, met, []any{l, o}, []string{owner, "Landroid/animation/Animator;"}); e != nil {
+					return e
+				}
+			}
+		}
+		return nil
+	}
+	switch n {
+	case "setTarget":
+		if p == "(Ljava/lang/Object;)V" && len(args) == 1 {
+			a.target, _ = args[0].(*objetoDalvik)
+			return nil, true, nil
+		}
+	case "addListener":
+		if p == "(Landroid/animation/Animator$AnimatorListener;)V" && len(args) == 1 {
+			if l, ok := args[0].(*objetoDalvik); ok && l != nil {
+				a.listeners = append(a.listeners, l)
+			}
+			return nil, true, nil
+		}
+	case "removeListener":
+		if p == "(Landroid/animation/Animator$AnimatorListener;)V" && len(args) == 1 {
+			l, _ := args[0].(*objetoDalvik)
+			a.listeners = slices.DeleteFunc(a.listeners, func(v *objetoDalvik) bool { return v == l })
+			return nil, true, nil
+		}
+	case "isRunning", "isStarted":
+		if p == "()Z" && len(args) == 0 {
+			return boolAInt(a.running), true, nil
+		}
+	case "start":
+		if p == "()V" && len(args) == 0 {
+			if a.target == nil {
+				return nil, true, nuevaExcepcion("Ljava/lang/IllegalStateException;", "animator has no target")
+			}
+			if a.duration > math.MaxInt64-m.ahora() {
+				return nil, true, nuevaExcepcion("Ljava/lang/IllegalArgumentException;", "animation duration overflow")
+			}
+			if a.running {
+				return nil, true, nuevaExcepcion("Ljava/lang/IllegalStateException;", "animator already running")
+			}
+			a.started = m.ahora()
+			a.running = true
+			a.generation++
+			gen := a.generation
+			a.target.campos["vista.activeScaleD21"] = a
+			if e := call("onAnimationStart"); e != nil {
+				return nil, true, e
+			}
+			m.programa(a.started+a.duration, "AnimatorSet.scale", nil, func() error {
+				if gen != a.generation {
+					return nil
+				}
+				a.running = false
+				for _, tr := range a.tracks {
+					a.target.campos["vista."+tr.property+"D21"] = tr.to
+				}
+				if a.target.campos["vista.activeScaleD21"] == a {
+					delete(a.target.campos, "vista.activeScaleD21")
+				}
+				return call("onAnimationEnd")
+			})
+			return nil, true, nil
+		}
+	}
+	return nil, false, nil
+}
+
+// formatoJavaD211 implements only locale-neutral %s, %d, widths, indexed arguments,
+// previous-argument reuse, %% and %n. Unsupported conversions are explicitly reported,
+// never passed to fmt.Sprintf (Go's syntax and boxed argument rules differ from Java).
+// Allocation is bounded before padding; valid-but-unsupported specs are not guest exceptions.
+func formatoJavaD211(pattern string, args []any, nullArray bool) (string, bool, error) {
+	const maxOutput = 1 << 20
+	var out strings.Builder
+	ordinary, previous := 0, -1
+	for i := 0; i < len(pattern); {
+		if pattern[i] != '%' {
+			j := strings.IndexByte(pattern[i:], '%')
+			if j < 0 {
+				j = len(pattern) - i
+			}
+			if j > maxOutput-out.Len() {
+				return "", false, nil
+			}
+			out.WriteString(pattern[i : i+j])
+			i += j
+			continue
+		}
+		start := i
+		i++
+		if i == len(pattern) {
+			return "", true, nuevaExcepcion("Ljava/util/UnknownFormatConversionException;", "%%")
+		}
+		if pattern[i] == '%' || pattern[i] == 'n' {
+			if out.Len() == maxOutput {
+				return "", false, nil
+			}
+			if pattern[i] == '%' {
+				out.WriteByte('%')
+			} else {
+				out.WriteByte('\n')
+			}
+			i++
+			continue
+		}
+		index := -1
+		j := i
+		for j < len(pattern) && pattern[j] >= '0' && pattern[j] <= '9' {
+			j++
+		}
+		if j > i && j < len(pattern) && pattern[j] == '$' {
+			n, e := strconv.Atoi(pattern[i:j])
+			if e != nil || n < 1 {
+				return "", false, nil
+			}
+			index = n - 1
+			i = j + 1
+		}
+		left, zero, reuse := false, false, false
+		for i < len(pattern) {
+			switch pattern[i] {
+			case '-':
+				if left {
+					return "", false, nil
+				}
+				left = true
+			case '0':
+				if zero {
+					return "", false, nil
+				}
+				zero = true
+			case '<':
+				if reuse {
+					return "", false, nil
+				}
+				reuse = true
+			default:
+				goto width
+			}
+			i++
+		}
+	width:
+		j = i
+		for i < len(pattern) && pattern[i] >= '0' && pattern[i] <= '9' {
+			i++
+		}
+		w := 0
+		if i > j {
+			n, e := strconv.Atoi(pattern[j:i])
+			if e != nil || n > maxOutput {
+				return "", false, nil
+			}
+			w = n
+		}
+		if i >= len(pattern) {
+			return "", false, nil
+		}
+		conv := pattern[i]
+		i++
+		if conv != 's' && conv != 'd' {
+			return "", false, nil
+		}
+		if (left && zero) || ((left || zero) && w == 0) || (zero && conv == 's') {
+			return "", false, nil
+		}
+		if reuse {
+			index = previous
+		} else if index < 0 {
+			index = ordinary
+			ordinary++
+		}
+		if index < 0 || (!nullArray && index >= len(args)) {
+			return "", true, nuevaExcepcion("Ljava/util/MissingFormatArgumentException;", "%s", pattern[start:i])
+		}
+		previous = index
+		var arg any
+		if !nullArray {
+			arg = args[index]
+		}
+		text := "null"
+		isNull := esNuloDalvikRef(arg)
+		if !isNull {
+			if v, ok := arg.(*objetoDalvik); ok {
+				cl := v.clase
+				if v.claseConcreta != "" {
+					cl = v.claseConcreta
+				}
+				switch cl {
+				case "Ljava/lang/Integer;", "Ljava/lang/Long;", "Ljava/lang/Byte;", "Ljava/lang/Short;":
+					n, e := aInt64(v.campos[cl+".value"])
+					if e != nil {
+						return "", false, nil
+					}
+					text = strconv.FormatInt(n, 10)
+				case "Ljava/lang/String;", "Ljava/lang/CharSequence;":
+					if conv == 'd' {
+						return "", true, nuevaExcepcion("Ljava/util/IllegalFormatConversionException;", "d != %s", cl)
+					}
+					text = v.texto
+				case "Ljava/lang/Boolean;":
+					if conv == 'd' {
+						return "", true, nuevaExcepcion("Ljava/util/IllegalFormatConversionException;", "d != %s", cl)
+					}
+					text = strconv.FormatBool(boolDe(v.campos[cl+".value"]))
+				default:
+					// Arbitrary toString, Formattable, BigInteger and localized numerics need their own runtime support.
+					return "", false, nil
+				}
+			} else if str, ok := arg.(string); ok {
+				if conv == 'd' {
+					return "", true, nuevaExcepcion("Ljava/util/IllegalFormatConversionException;", "d != java.lang.String")
+				}
+				text = str
+			} else {
+				return "", false, nil
+			}
+		}
+		pad := max(0, w-len(unidadesDeCadena(text)))
+		if len(text)+pad > maxOutput-out.Len() {
+			return "", false, nil
+		}
+		if left {
+			out.WriteString(text)
+			out.WriteString(strings.Repeat(" ", pad))
+		} else if zero && !isNull {
+			if strings.HasPrefix(text, "-") {
+				out.WriteByte('-')
+				text = text[1:]
+			}
+			out.WriteString(strings.Repeat("0", pad))
+			out.WriteString(text)
+		} else {
+			out.WriteString(strings.Repeat(" ", pad))
+			out.WriteString(text)
+		}
+	}
+	return out.String(), true, nil
+}
+
+// DialogInterface.OnDismissListener is called once for a shown dialog; removal precedes the callback
+// so reentrant DialogFragment.dismiss() cannot deliver it a second time.
+func (m *maquinaDalvik) dismissDialogoD213(d *objetoDalvik) {
+	if m.dialogoAbierto(d) {
+		m.cierraDialogo(d)
+		m.notificaDismissD213(d)
+	}
+}
+func (m *maquinaDalvik) notificaDismissD213(d *objetoDalvik) {
+	oy, _ := d.campos["dialogo.dismissListener"].(*objetoDalvik)
+	if oy == nil {
+		return
+	}
+	cl := oy.clase
+	if oy.claseConcreta != "" {
+		cl = oy.claseConcreta
+	}
+	met := m.buscaMetodo(cl, "onDismiss", "(Landroid/content/DialogInterface;)V")
+	if met == nil {
+		return
+	}
+	if _, err := m.ejecutaCuerpo(cl, met, []any{oy, d}, []string{cl, "Landroid/content/DialogInterface;"}); err != nil {
+		m.avisa("dialog onDismiss: %v", err)
+	}
+}
+
+// SparseArray preserves null values and orders integer keys as Android does.
+func sparseArrayD213(o *objetoDalvik, name, proto string, vals []any) (any, bool, error) {
+	data, _ := o.campos["sparse.entries"].(map[int32]any)
+	if data == nil {
+		data = map[int32]any{}
+		o.campos["sparse.entries"] = data
+	}
+	switch name + proto {
+	case "<init>()V", "<init>(I)V":
+		o.campos["sparse.entries"] = map[int32]any{}
+		return nil, true, nil
+	case "size()I":
+		return int32(len(data)), true, nil
+	case "clear()V":
+		clear(data)
+		return nil, true, nil
+	}
+	if len(vals) == 0 {
+		return nil, false, nil
+	}
+	key, e := aInt32(vals[0])
+	if e != nil {
+		return nil, true, e
+	}
+	switch name + proto {
+	case "put(ILjava/lang/Object;)V", "append(ILjava/lang/Object;)V":
+		data[key] = vals[1]
+		return nil, true, nil
+	case "get(I)Ljava/lang/Object;":
+		return data[key], true, nil
+	case "get(ILjava/lang/Object;)Ljava/lang/Object;":
+		if v, ok := data[key]; ok {
+			return v, true, nil
+		}
+		return vals[1], true, nil
+	case "delete(I)V", "remove(I)V":
+		delete(data, key)
+		return nil, true, nil
+	case "keyAt(I)I", "valueAt(I)Ljava/lang/Object;", "indexOfKey(I)I", "removeAt(I)V", "setValueAt(ILjava/lang/Object;)V":
+		keys := make([]int32, 0, len(data))
+		for k := range data {
+			keys = append(keys, k)
+		}
+		slices.Sort(keys)
+		if name == "indexOfKey" {
+			i, ok := slices.BinarySearch(keys, key)
+			if !ok {
+				return int32(^i), true, nil
+			}
+			return int32(i), true, nil
+		}
+		if key < 0 || int(key) >= len(keys) {
+			return nil, true, nuevaExcepcion("Ljava/lang/ArrayIndexOutOfBoundsException;", "SparseArray index %d", key)
+		}
+		k := keys[key]
+		switch name {
+		case "keyAt":
+			return k, true, nil
+		case "valueAt":
+			return data[k], true, nil
+		case "removeAt":
+			delete(data, k)
+			return nil, true, nil
+		case "setValueAt":
+			data[k] = vals[1]
+			return nil, true, nil
+		}
+	}
+	return nil, false, nil
 }

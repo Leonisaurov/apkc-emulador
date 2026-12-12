@@ -336,7 +336,7 @@ func (s *sesionPreview) estabilizaSesion() {
 				// pantallas sin fin, como en el comando de una pasada.
 				actividad := ""
 				if m.actividad != nil {
-					actividad = claseCorta(m.actividad.clase)
+					actividad = claseCorta(m.claseActividad())
 				}
 				detalle := fmt.Sprintf("startActivity a %s no se abrió: el tope de %d pantallas",
 					claseCorta(destino), pantallasMaximas)
@@ -365,6 +365,8 @@ func (s *sesionPreview) estabilizaSesion() {
 			nueva.reloj = m.reloj
 			nueva.rom = m.rom
 			nueva.intent = m.intentoSaliente
+			nueva.requestEntradaD20 = m.requestSalienteD20
+			m.requestSalienteD20 = nil
 			if err := nueva.abreActividad(destino, s.preparadorSesion(), true); err != nil {
 				m.avisa("la actividad %s no arrancó: %v", claseCorta(destino), err)
 				m.reanuda()
@@ -382,6 +384,7 @@ func (s *sesionPreview) estabilizaSesion() {
 				anterior := s.pila[len(s.pila)-1]
 				s.pila = s.pila[:len(s.pila)-1]
 				s.m = anterior
+				anterior.resultadoActividadD20(m)
 				anterior.reanuda()
 				s.pantallas = append(s.pantallas, claseCorta(anterior.actividad.clase))
 				continue
@@ -434,6 +437,26 @@ func (s *sesionPreview) aplicaEvento(ev eventoUsuario) error {
 			return fmt.Errorf("--%s: el apk nuevo no sirve para esta sesión: %w",
 				banderaIntercambiarRecursos, err)
 		}
+		zr, err := zip.NewReader(bytes.NewReader(ev.Dex), int64(len(ev.Dex)))
+		if err != nil {
+			return err
+		}
+		var tabla *tablaRecursos
+		if arsc, err := entradaDeZip(zr, "resources.arsc"); err == nil {
+			tabla, err = leeTabla(arsc)
+			if err != nil {
+				return err
+			}
+			tabla.locale = s.locale
+		}
+		// Las vistas existentes conservan sus referencias. Los inflados posteriores
+		// leen el APK nuevo, sin cambiar las tablas usadas por el bytecode vivo.
+		for _, m := range append(append([]*maquinaDalvik(nil), s.pila...), s.m) {
+			m.apk = zr
+			m.tablaInflado = tabla
+		}
+		s.m.prog.apkRecursosVivos = zr
+		s.m.prog.tablaRecursosViva = tabla
 		s.datos = ev.Dex
 		return nil
 	}
@@ -485,7 +508,13 @@ func (s *sesionPreview) aplicaEvento(ev eventoUsuario) error {
 	// `id/lista:N` es un clic en una fila y no un id literal: comparte el despacho con la pasada
 	// única. Si el pedido no es una fila, se entrega abajo como un evento normal.
 	atendida := false
-	if ev.Tipo == ordenPulsarTipo {
+	if ev.Tipo == ordenPulsarTipo && esOrdenDeDialogo(ev.Dato) {
+		if err := s.m.pulsaBotonDeDialogo(ev.Dato); err != nil {
+			return err
+		}
+		s.res.Pulsaciones = append(s.res.Pulsaciones, ev.Dato)
+		atendida = true
+	} else if ev.Tipo == ordenPulsarTipo {
 		var err error
 		atendida, err = s.m.pulsaFilaPedida(s.m.tabla, s.res, ev.Dato)
 		if err != nil {
@@ -496,6 +525,41 @@ func (s *sesionPreview) aplicaEvento(ev eventoUsuario) error {
 		if err := s.m.entregaEvento(s.m.tabla, ev, s.res); err != nil {
 			return err
 		}
+	}
+	if s.m.recrearPendiente || ev.Tipo == ordenRecrearTipo {
+		m := s.m
+		m.recrearPendiente = false
+		if m.actividad == nil {
+			return fmt.Errorf("recrear sin actividad")
+		}
+		s.acumulaIntentosNativos(m)
+		bundle := m.despideParaRecrear()
+		nueva := nuevaMaquina(m.prog, m.tabla)
+		nueva.declaradas = m.declaradas
+		nueva.apkPackage = m.apkPackage
+		nueva.apk = m.apk
+		nueva.tablaInflado = m.tablaInflado
+		nueva.manifest = m.manifest
+		nueva.apkTargetSDK = m.apkTargetSDK
+		nueva.apkVersion = m.apkVersion
+		nueva.apkVersionCode = m.apkVersionCode
+		nueva.apkApplicationFlags = m.apkApplicationFlags
+		nueva.apkCertificate = m.apkCertificate
+		nueva.registro = m.registro
+		nueva.almacen = m.almacen
+		nueva.reloj = m.reloj
+		nueva.rom = m.rom
+		nueva.intent = m.intent
+		nueva.bundleInicial = bundle
+		nueva.estadoGuardado = m.estadoGuardado
+		nueva.concederTrasPeticion = m.concederTrasPeticion
+		nueva.permisosResueltos = m.permisosResueltos
+		if err := nueva.abreActividad(m.claseActividad(), s.preparadorSesion(), true); err != nil {
+			return err
+		}
+		nueva.enArranque = false
+		s.m = nueva
+		s.pantallas = append(s.pantallas, claseCorta(nueva.claseActividad()))
 	}
 	s.acumulaIntentosNativos(s.m)
 	// un clic puede llamar a `startActivity` o a `finish()`: estabilizar aquí abre la actividad
@@ -527,7 +591,7 @@ func (s *sesionPreview) actualizaRes() {
 	// un error es de LA orden que lo produjo, no del modelo acumulado: si una orden mala no lo
 	// limpiara, la siguiente buena seguiría publicando `error` con codigo 0 (json:"error,omitempty")
 	res.Error = ""
-	res.Actividad = claseCorta(m.actividad.clase)
+	res.Actividad = claseCorta(m.claseActividad())
 	// el recorrido se publica desde la sesión, no desde la máquina delantera: `startActivity` y
 	// `finish()` cambian la máquina, y el historial de pantallas tiene que seguir acumulado para
 	// que el panel y la vista Pantalla vean la actividad que quedó delante.
@@ -555,6 +619,7 @@ func (s *sesionPreview) actualizaRes() {
 	res.IntentosNativos = append(res.IntentosNativos[:0], s.intentosNativos...)
 	s.actualizaTerminales()
 	res.Reloj = m.ahora()
+	res.RelojPendiente = len(m.cola) > 0 && !m.cortada
 	if m.registro != nil {
 		res.Ciclo = append([]string(nil), *m.registro...)
 	}
@@ -650,7 +715,8 @@ func (s *sesionPreview) actualizaTerminales() {
 // tabla, ni el AXML: los abre desde `s.datos` en CADA orden. Por eso el hot swap de recursos solo
 // tiene que sustituir `s.datos` para que el siguiente modelo traiga el main.xml nuevo, sin tocar la
 // máquina ni su estado.
-func (s *sesionPreview) modeloConResultado() (*modeloVista, error) {
+func (s *sesionPreview) modeloConResultado() (*modeloVista, error) { return s.modeloConLayoutD20(true) }
+func (s *sesionPreview) modeloConLayoutD20(dispatch bool) (*modeloVista, error) {
 	zr, err := zip.NewReader(bytes.NewReader(s.datos), int64(len(s.datos)))
 	if err != nil {
 		return nil, fmt.Errorf("el apk no es un zip: %w", err)
@@ -748,6 +814,7 @@ func (s *sesionPreview) modeloConResultado() (*modeloVista, error) {
 	raiz = expandeIncludes(raiz, zr, tabla, map[uint32]bool{})
 	anotaRecursos(raiz, s.res)
 	cargaImagenes(raiz, zr, tabla)
+	anotaImagenes(raiz, s.res)
 	coloca(raiz, 0, 0, dpPantallaAncho, dpPantallaAlto)
 	anotaTextoDinamico(raiz, s.res)
 	anotaVisibilidad(raiz, s.res)
@@ -760,14 +827,32 @@ func (s *sesionPreview) modeloConResultado() (*modeloVista, error) {
 	// de la APK que la sesión tiene en este momento (el hot swap de recursos puede haberla
 	// sustituido), igual que en el camino de una sola pasada.
 	if arbolManifiesto != nil {
-		coloresTema := ctxManifiesto.coloresDelTema(
-			temaDelManifiesto(arbolManifiesto, actividad, s.paquete, ctxManifiesto))
+		idTema := temaDelManifiesto(arbolManifiesto, actividad, s.paquete, ctxManifiesto)
+		if s.m.actividad != nil {
+			if id, err := aInt32(s.m.actividad.campos["tema.id"]); err == nil && id != 0 {
+				idTema = uint32(id)
+			}
+		}
+		coloresTema := ctxManifiesto.coloresDelTema(idTema)
 		aplicaColoresDelTema(raiz, coloresTema, true)
 	}
 	// Igual que en la pasada única: la franja se inserta tras el tema y antes de medir y contar,
 	// para que su rect tenga la altura medida y el contador vea el nodo nuevo (§458).
 	barraCelEjemplo(raiz, actividadCel, etiquetaDeLaApkEnZip(zr, tabla))
 	coloca(raiz, 0, 0, dpPantallaAncho, dpPantallaAlto)
+	medidasTablaD20(raiz, s.m)
+	if dispatch {
+		changed, err := observaLayoutD20(raiz, s.m)
+		if changed {
+			s.actualizaRes()
+			if err != nil {
+				s.res.Error = err.Error()
+				s.m.avisa("%v", err)
+			}
+			return s.modeloConLayoutD20(false)
+		}
+	}
+
 	modelo := &modeloVista{Aproximado: true, Paquete: s.paquete,
 		Pantalla:      rectVista{Ancho: dpPantallaAncho, Alto: dpPantallaAlto},
 		Configuracion: configuracionPreviewDeMaquina(rectVista{Ancho: dpPantallaAncho, Alto: dpPantallaAlto}, s.locale, s.m),
@@ -900,6 +985,24 @@ func (s *sesionPreview) ejecutaOrden(id any, argv []string, escribir func(string
 	modelo, err := s.modeloConResultado()
 	if err != nil {
 		return falla(err.Error())
+	}
+	if fallo == nil && o.guardarRom != "" {
+		if rom := s.m.romActiva(); rom != nil {
+			volcado := rom.volcado()
+			if len(volcado) == 0 {
+				return falla("no se pudo serializar la ROM")
+			}
+			// Temporal antes del reemplazo; el FS virtual del hospedador implementa Rename.
+			// No se concede ningún permiso al guest por esta operación del host.
+			tmp := o.guardarRom + ".tmp"
+			if err := os.WriteFile(tmp, volcado, 0600); err != nil {
+				return falla(err.Error())
+			}
+			if err := os.Rename(tmp, o.guardarRom); err != nil {
+				_ = os.Remove(tmp)
+				return falla(err.Error())
+			}
+		}
 	}
 	datos, err := json.Marshal(modelo)
 	if err != nil {
