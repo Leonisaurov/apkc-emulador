@@ -102,6 +102,12 @@ def main():
             launcher = "guest-init-local-jar.sh" if args.local_jar_loader else "guest-init-canvas.sh"
             shutil.copyfile(HERE / launcher, root / "init")
             if args.local_tty:
+                # The only stty staged is the already pinned BusyBox applet.
+                # Guest boot checks the applet before advertising it to a JAR.
+                stty = root / "bin/stty"
+                if os.path.lexists(stty):
+                    raise SystemExit("Unexpected pre-existing guest /bin/stty")
+                stty.symlink_to("/bin/busybox")
                 env = dict(os.environ, CGO_ENABLED="0", GOOS="linux", GOARCH="386", GO386="softfloat")
                 subprocess.run(["go", "build", "-trimpath", "-ldflags=-s -w",
                                 "-o", str(root / "opt/apkc-tty"), str(HERE / "guest-tty/main.go")],

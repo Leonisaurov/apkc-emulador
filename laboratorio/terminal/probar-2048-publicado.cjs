@@ -1,0 +1,74 @@
+"use strict";
+const assert=require("node:assert/strict");
+const crypto=require("node:crypto");
+const fs=require("node:fs");
+const {chromium}=require("playwright");
+const [origin,jar]=process.argv.slice(2);
+assert(jar&&/^http:\/\/127\.0\.0\.1:\d+$/.test(origin),"usage: http://127.0.0.1:port /path/to/unchanged/2048.jar");
+const bytes=fs.readFileSync(jar);
+const digest=crypto.createHash("sha256").update(bytes).digest("hex");
+assert.equal(bytes.length,241408);
+assert.equal(digest,"6bd4a2bcd65731f06a865622803a03362b7e36ac1e2d9a1c8f4d2ee69c89e64a");
+(async()=>{
+  const browser=await chromium.launch({executablePath:process.env.CHROME||undefined,args:["--disable-background-networking"]});
+  const page=await browser.newPage({viewport:{width:425,height:825},isMobile:true,hasTouch:true});
+  const blocked=[],errors=[];
+  page.on("pageerror",e=>errors.push(e.message));
+  page.on("websocket",w=>blocked.push(w.url()));
+  await page.route("**/*",r=>{
+    const q=r.request();
+    if(q.method()==="GET"&&q.url().startsWith(origin+"/java-desktop/")&&q.postData()===null)return r.continue();
+    blocked.push(q.method()+" "+q.url());return r.abort();
+  });
+  const wait=fn=>page.waitForFunction(fn,undefined,{timeout:35000});
+  try{
+    await page.goto(origin+"/java-desktop/");
+    await page.locator("#executable-mode").selectOption("terminal");
+    await page.getByLabel("JAR local",{exact:true}).setInputFiles(jar);
+    await page.getByRole("button",{name:"Abrir consola",exact:true}).tap();
+    await page.waitForFunction(()=>{
+      const screen=document.querySelector(".apkc-terminal-grid")?.textContent??"";
+      return screen.includes("Bem-vindo ao 2048")||
+        /rechazó el archivo|La consola Java terminó/.test(document.querySelector("#status").textContent);
+    },undefined,{timeout:220000});
+    const serial=await page.evaluate(()=>window.serial||"");
+    for(const marker of ["APKC_LOCAL_JAR_NIC_FREE","APKC_LOCAL_JAR_CD_READ_ONLY",
+      "APKC_LOCAL_JAR_SHA256 "+digest,"APKC_LOCAL_JAR_STARTED_AS_UID_1000","APKC_LOCAL_JAR_CONTROLLING_TTY_READY"]){
+      assert(serial.includes(marker),marker);
+    }
+    await page.getByLabel("Escribir en la consola",{exact:true}).fill("1");
+    await page.getByRole("button",{name:"Enviar texto",exact:true}).tap();
+    await page.locator("#terminal-enter").tap();
+    // The app's published Lanterna board writes four numbered rows at y=10,12,14,16.
+    await wait(()=>{
+      const rows=Array.from(document.querySelectorAll(".apkc-terminal-row"));
+      return rows[21]?.textContent.includes("Score:") &&
+        [10,12,14,16].every(y=>/^(?:\s*[024]){4}$/.test(rows[y]?.textContent.slice(30,54).trim()));
+    });
+    await page.evaluate(()=>{
+      window.board2048=()=>[10,12,14,16].map(y=>document.querySelectorAll(".apkc-terminal-row")[y].textContent.slice(30,54)).join("|");
+      window.initialBoard2048=window.board2048();
+    });
+    let moved=false;
+    for(const direction of ["izquierda","derecha","arriba","abajo"]){
+      await page.getByRole("button",{name:"Flecha "+direction,exact:true}).tap();
+      try{
+        await page.waitForFunction(()=>window.board2048()!==window.initialBoard2048&&
+          document.querySelectorAll(".apkc-terminal-row")[21]?.textContent.includes("Score:"),
+          undefined,{timeout:12000});
+        moved=true;break;
+      }catch(e){if(e.name!=="TimeoutError")throw e;}
+    }
+    assert(moved,"upstream TUI board did not change after arrows");
+    await page.getByRole("button",{name:"Cerrar sesión",exact:true}).tap();
+    await page.getByText("Sesión cerrada. Puedes volver a abrir el mismo JAR.",{exact:true}).waitFor({timeout:35000});
+    assert.equal(await page.locator("#terminal-input").isVisible(),false);
+    assert.deepEqual([errors,blocked],[[],[]]);
+    console.log("APKC_OFFICIAL_2048_UNMODIFIED_LANTERNA_TUI_ARROW_AND_CLOSE_OK",digest);
+  }catch(error){
+    console.error("UPSTREAM_2048_FAIL",await page.evaluate(()=>({status:document.querySelector("#status")?.textContent,
+      serial:(window.serial||"").slice(-1500),screen:document.querySelector(".apkc-terminal-grid")?.textContent?.trim()})).catch(()=>({state:"page unavailable"})),
+      errors,blocked);
+    throw error;
+  }finally{await browser.close();}
+})().catch(e=>{console.error(e);process.exitCode=1;});

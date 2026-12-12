@@ -106,7 +106,20 @@ case " $($B cat /proc/cmdline) " in
   if ! [ -c /dev/ptmx ]; then
    $B mknod -m 0666 /dev/ptmx c 5 2
   fi
+  # Unix TUI libraries open /dev/tty to manage their own controlling PTY,
+  # not the UART or another PTY path. Enable only the admitted guest UID.
+  if [ ! -L /bin/stty ] || [ "$($B readlink /bin/stty)" != /bin/busybox ] ||
+     ! $B --list | $B grep -qx stty ||
+     [ "$($B stat -c '%t:%T' /dev/tty)" != 5:0 ]; then
+   echo APKC_TTY_ERROR no-controlling-tty
+   exec $B sleep 3600
+  fi
+  $B chown 1000:1000 /dev/tty
+  $B chmod 0600 /dev/tty
+  $B chown 0:0 /dev/ttyS1
+  $B chmod 0600 /dev/ttyS1
   $B stty -F /dev/ttyS1 raw -echo ispeed 115200 ospeed 115200
+  echo APKC_LOCAL_JAR_CONTROLLING_TTY_READY
   echo APKC_LOCAL_JAR_STARTED_AS_UID_1000
   if [ -n "$module" ]; then
    as_user /opt/apkc-tty "$module" < /dev/ttyS1 || echo APKC_TTY_ERROR bridge

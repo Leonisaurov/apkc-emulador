@@ -97,3 +97,24 @@ El arnés solo inicia el JAR dentro del OpenJDK invitado; comprueba su hash,
 el medio de solo lectura, la NIC ausente y el usuario sin privilegios.
 Usa la entrada visible para evaluar una expresión, enviar texto UTF‑8
 y salir. No sustituye la prueba de ANSI/TUI ni comprueba un teléfono físico.
+
+### TUI con terminal de control Linux
+
+El perfil `--local-tty` enlaza `/bin/stty` al applet del BusyBox
+fijado. Solo en modo consola, `/dev/tty` (5:0) se configura para
+UID 1000 con modo 0600. Linux resuelve ese nodo al terminal de control
+de quien lo abre; no da a la aplicación una ruta al UART ni a un
+terminal ajeno. El proceso Java sigue en su propia sesión/PTY con el
+medio de solo lectura y sin privilegios.
+
+La prueba opcional del [2048 publicado por su autor](https://github.com/celioggr/2048/tree/eb4d5c9e07753b77240439524d492d1d041390e4)
+usa su JAR sin cambios. La edición indicada contiene Lanterna como
+dependencia del **programa probado**, no de nuestra terminal. El arnés
+fija su SHA‑256; no incluye el archivo en APKC. En el perfil inicial
+el tablero aparecía, pero las flechas se imprimían como secuencias de
+escape y no movían fichas.
+
+```sh
+CHROME=/ruta/a/chromium node laboratorio/terminal/probar-2048-publicado.cjs \
+  http://127.0.0.1:8765 /ruta/2048.jar
+```
