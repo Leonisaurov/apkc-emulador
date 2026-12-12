@@ -32,7 +32,17 @@ host=(lab/'host.js').read_text();host=rep(host,"if (!crossOriginIsolated || !nav
 host=rep(host,"const origen = await navigator.storage.getDirectory();\n      const raiz = await origen.getDirectoryHandle('apkc-laboratorio-v1', { create: true });\n      if (worker !== propio) throw Error('Arranque cancelado');\n      await pedir({ tipo: 'raiz', raiz });","if (worker !== propio) throw Error('Arranque cancelado');\n      await pedir({ tipo: 'raiz', modo: 'volatil', wasm: globalThis.__wasmVolatil });")
 lienzo=mod((lab/'vendor/lienzo.js').read_text());vista=mod((lab/'vendor/vista-previa.js').read_text().replace('"./lienzo.js"',json.dumps(lienzo)));inter=mod((lab/'interaccion.js').read_text().replace('"./vendor/vista-previa.js"',json.dumps(vista)))
 # Passive observation of the exact model received by the original renderer. No model mutation.
-observer=mod('export * from '+json.dumps(vista)+'; import {pintarModelo as paint} from '+json.dumps(vista)+'; export function pintarModelo(c,m,o){const r=paint(c,m,o);window.__guestClock=m.ejecucion?.reloj||0;return r;}')
+observer=mod('export * from '+json.dumps(vista)+'; import {pintarModelo as paint} from '+json.dumps(vista)+'''; export function pintarModelo(c,m,o){
+ const r=paint(c,m,o);window.__guestClock=m.ejecucion?.reloj||0;
+ if(window.__victoryCapture){
+   const y=Math.floor(c.height*350/640),h=Math.floor(c.height*490/640)-y;
+   const a=c.getContext('2d').getImageData(0,y,c.width,h).data;let n=0;
+   for(let i=0;i<a.length;i+=4)if(a[i]>140&&a[i]>1.5*a[i+1]&&a[i]>1.5*a[i+2])n++;
+   if(n>(window.__victoryRedPeak||0)){window.__victoryRedPeak=n;
+     if(n>1000)window.__victoryPng=c.toDataURL('image/png');}
+ }
+ return r;}
+''')
 app=mod((lab/'app.js').read_text().replace("'./vendor/vista-previa.js'",json.dumps(observer if args.winning_round else vista)).replace("'./interaccion.js'",json.dumps(inter)).replace("'./host.js'",json.dumps(mod(host))))
 html=(lab/'index.html').read_text().replace('<link rel="stylesheet" href="style.css">','<style>'+(lab/'style.css').read_text()+'</style>').replace('<script type="module" src="app.js"></script>','').replace('<footer id="estado"','<aside style="text-align:center;font:12px system-ui">Prueba en worker real · almacenamiento volátil (sin OPFS)</aside><footer id="estado"')
 with sync_playwright() as p:
@@ -107,6 +117,10 @@ with sync_playwright() as p:
             started=time.monotonic()
             for i,(x,y,tx,ty,w,h) in enumerate(actions):
                 old=full_cards();r=c.bounding_box();pt=lambda x,y:(r['x']+x/w*r['width'],r['y']+y/h*r['height'])
+                if i==len(actions)-1:
+                    baseline=c.evaluate("""c=>{const y=Math.floor(c.height*350/640),h=Math.floor(c.height*490/640)-y,a=c.getContext('2d').getImageData(0,y,c.width,h).data;let n=0;for(let i=0;i<a.length;i+=4)if(a[i]>140&&a[i]>1.5*a[i+1]&&a[i]>1.5*a[i+2])n++;return n}""")
+                    assert baseline<=1000,('unexpected red pixels before victory',baseline)
+                    page.evaluate('()=>{window.__victoryCapture=true;window.__victoryRedPeak=0;window.__victoryPng=null}')
                 if (x,y)==(tx,ty):page.mouse.click(*pt(x,y))
                 else:page.mouse.move(*pt(x,y));page.mouse.down();page.mouse.move(*pt(tx,ty),steps=4);page.mouse.up()
                 idle();settle()
@@ -118,15 +132,15 @@ with sync_playwright() as p:
             # Aces Up's original victory animation spreads red/black cards into the lower field.
             # Before the final move the region is empty of red card pixels; require the animation.
             score=page.evaluate("window.__textos.find(v=>/^Score: [0-9]+\\s*$/.test(v.text))?.text")
-            red=0
-            # The animation moves cards between frames: sample several guest-clock instants.
-            for sample in range(12):
-                current=c.evaluate("""c=>{const y=Math.floor(c.height*350/640),h=Math.floor(c.height*490/640)-y,a=c.getContext('2d').getImageData(0,y,c.width,h).data;let n=0;for(let i=0;i<a.length;i+=4)if(a[i]>140&&a[i]>1.5*a[i+1]&&a[i]>1.5*a[i+2])n++;return n}""")
-                red=max(red,current)
-                if red>1000:
-                    c.screenshot(path=str(out/'D214-win-canvas.png'));shot('D214-win');break
-                settle(200)
+            # Observe every painted frame from before the final gesture. A completed game may
+            # stop scheduling guest ticks, so wait for visual evidence, not another guest tick.
+            page.wait_for_function('()=>window.__victoryRedPeak>1000 && !!window.__victoryPng',timeout=15000)
+            red=page.evaluate('window.__victoryRedPeak')
+            png=page.evaluate('window.__victoryPng')
             assert len(actions)==73 and score and int(score.split(':')[1])>0 and red>1000,(score,red)
+            assert png.startswith('data:image/png;base64,')
+            (out/'D214-win-canvas.png').write_bytes(base64.b64decode(png.split(',',1)[1],validate=True))
+            page.evaluate('()=>{window.__victoryCapture=false}')
             print('PASS: original victory animation, red card pixels',red,'score',score,flush=True)
             print('FINAL LABELS',page.evaluate('window.__textos'),flush=True)
             print('PASS: 73 actual UI actions changed settled card region',flush=True)

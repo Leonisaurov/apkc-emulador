@@ -20935,6 +20935,12 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			// del invoke es lo único que distingue un booleano de un entero
 			if strings.HasPrefix(proto, "(Z)") {
 				obj.cadena.WriteString(strconv.FormatBool(textoDe(vals[0]) != "0"))
+			} else if strings.HasPrefix(proto, "(C)") {
+				v, err := aInt32(vals[0])
+				if err != nil {
+					return nil, true, err
+				}
+				obj.cadena.WriteRune(rune(uint16(v)))
 			} else {
 				obj.cadena.WriteString(textoDe(vals[0]))
 			}
@@ -21286,10 +21292,31 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 		// dex continúe, en vez de dejar un nulo que reventaba después al hacer el cast a
 		// `Class<out GeneratedAdapter>`. Es fail-closed: no se carga código de fuera ni se
 		// fabrica un adaptador que el APK no trae.
-		if len(vals) == 1 && es("Ljava/lang/Class;") {
+		if es("Ljava/lang/Class;") && (proto == "(Ljava/lang/String;)Ljava/lang/Class;" && len(vals) == 1 || proto == "(Ljava/lang/String;ZLjava/lang/ClassLoader;)Ljava/lang/Class;" && len(vals) == 3) {
+			if vals[0] == nil {
+				return nil, true, nuevaExcepcion("Ljava/lang/NullPointerException;", "class name")
+			}
 			nombreClase := textoDe(vals[0])
 			descriptor := descriptorDeNombreBinario(nombreClase)
 			if descriptor != "" && m.claseCargableD17(descriptor) {
+				if len(vals) == 3 {
+					loader, _ := vals[2].(*objetoDalvik)
+					if loader == nil && m.prog.clases[descriptor] != nil {
+						return nil, true, nuevaExcepcion("Ljava/lang/ClassNotFoundException;", "%s", nombreClase)
+					}
+					if loader != nil && loader != m.classLoaderSintetico() {
+						return nil, true, nuevaExcepcion("Ljava/lang/ClassNotFoundException;", "%s", nombreClase)
+					}
+					init, err := aInt32(vals[1])
+					if err != nil {
+						return nil, true, err
+					}
+					if init != 0 {
+						if err := m.inicializaClaseConError(m.prog.clases[descriptor]); err != nil {
+							return nil, true, err
+						}
+					}
+				}
 				return m.clasePrimitiva(descriptor), true, nil
 			}
 			m.avisa("forName(%s): el nombre no está en la tabla de tipos del dex; se lanza ClassNotFoundException",
