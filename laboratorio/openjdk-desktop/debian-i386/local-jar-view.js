@@ -13,6 +13,14 @@ const status = document.getElementById("status");
 const stop = document.getElementById("stop-jar");
 const canvas = document.getElementById("openjdk");
 const screen = document.getElementById("screen");
+const guestKeys = document.getElementById("guest-keys");
+const guestText = document.getElementById("guest-text");
+const guestEnter = document.getElementById("guest-enter");
+guestKeys.addEventListener("submit", event => {
+  event.preventDefault();
+  if (active?.panel?.typeText(guestText.value.toLowerCase())) guestText.value = "";
+});
+guestEnter.addEventListener("click", () => active?.panel?.pressEnter());
 const STARTUP_BUDGET_MS = 210_000;
 let active = null, stopping = false;
 const max = 512 * 1024 * 1024;
@@ -64,7 +72,8 @@ async function end(run, reason) {
   clearInterval(run.pulse);
   clearTimeout(run.timeout);
   run.panel?.close();
-  stop.hidden = refresh.hidden = canvas.hidden = screen.hidden = true;
+  stop.hidden = refresh.hidden = canvas.hidden = screen.hidden = guestKeys.hidden = true;
+  guestText.value = "";
   status.textContent = reason;
   try {
     // A still-loading V86 has no started CPU, and destroy() is deferred by
@@ -162,7 +171,7 @@ form.addEventListener("submit", async event => {
       run.ready = true;
       clearInterval(run.pulse);
       clearTimeout(run.timeout);
-      refresh.hidden = canvas.hidden = false;
+      refresh.hidden = canvas.hidden = guestKeys.hidden = false;
       run.panel.settle();
       status.textContent = "Ventana X11 de la aplicación lista.";
     });

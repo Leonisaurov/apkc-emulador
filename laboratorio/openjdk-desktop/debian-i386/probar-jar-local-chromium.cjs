@@ -21,7 +21,8 @@ for(const name of ['desktop-session.js','desktop-panel.js','local-jar-view.js','
 }
 const [painter, gauge, invalid] = process.argv.slice(6);
 const serveOnly=process.env.APKC_SERVE_ONLY==="1";
-if(!serveOnly)assert(painter&&gauge&&invalid,"expected two independent fixture JARs and an invalid ZIP/JAR");
+const onePainter=process.env.APKC_SINGLE_PAINTER==="1";
+if(!serveOnly)assert(painter&&(onePainter||gauge&&invalid),"expected painter, gauge and an invalid ZIP/JAR, or painter alone in APKC_SINGLE_PAINTER mode");
 let ranges=0, diskBytes=0; const methods=new Set(); const pageHTML=fs.readFileSync(readAsset('local-jar-view.html'));
 const srv=http.createServer((q,r)=>{methods.add(q.method+' '+q.url); if(q.method!=='GET')return r.writeHead(405).end();
 if(q.url==='/')return r.writeHead(200,{'Content-Type':'text/html'}).end(pageHTML);
@@ -54,8 +55,11 @@ for (const sample of [
   {file:painter, at:[300,250], initial:[21,71,181,255], click:[280,70], changed:[71,181,21,255]},
   {file:gauge, at:[300,235], initial:[182,72,22,255], click:[450,344], changed:[22,182,72,255]},
   {file:invalid},
-]) {
-  const page=await browser.newPage({viewport:{width:1100,height:900}});const errors=[],blocked=[],ws=[];
+].slice(0,onePainter?1:3)) {
+  const mobile=process.env.APKC_MOBILE==="1";
+  const page=await browser.newPage(mobile?
+    {viewport:{width:360,height:600},deviceScaleFactor:2,isMobile:true,hasTouch:true}:
+    {viewport:{width:1100,height:900}});const errors=[],blocked=[],ws=[];
   page.on('pageerror',e=>errors.push(e.message));
   page.on('websocket',w=>ws.push(w.url()));
   await page.route('**/*',r=>{
@@ -97,8 +101,35 @@ for (const sample of [
           await page.getByRole('button',{name:'Actualizar pantalla'}).click();
         }
       }
-      await canvas.click({position:{x:sample.click[0],y:sample.click[1]}});
-      await pixel(sample.at,sample.changed);
+      if(mobile){
+        await canvas.scrollIntoViewIfNeeded();
+        await page.evaluate(()=>{
+          window.testClicks=[];
+          const original=window.vm.serial_send_bytes.bind(window.vm);
+          window.vm.serial_send_bytes=(port,bytes)=>{
+            const cmd=Array.from(bytes);
+            if(port===1&&cmd[0]===67&&cmd[1]===32)window.testClicks.push(new TextDecoder().decode(bytes).trim());
+            original(port,bytes);
+          };
+        });
+        const box=await canvas.boundingBox();
+        await page.touchscreen.tap(box.x+sample.click[0]*box.width/640,box.y+sample.click[1]*box.height/480);
+        const sent=await page.evaluate(()=>window.testClicks);
+        const [x,y]=sent[0]?.split(" ").slice(1).map(Number)??[];
+        assert(sent.length===1&&Math.abs(x-sample.click[0])<=2&&Math.abs(y-sample.click[1])<=2,
+          "expected exactly one scaled C serial command, got "+JSON.stringify(sent));
+        console.log("APKC_MOBILE_REAL_GUEST_CLICK_SERIAL",sent[0]);
+        // v86 may need multiple screenshots to reveal the application's repaint.
+        // Refresh only; never retry input. Require changed exact pixels as before.
+        for(let i=0;;i++){
+          try { await pixel(sample.at,sample.changed); break; }
+          catch(e) { if(i>=4)throw e; await page.getByRole("button",{name:"Actualizar pantalla"}).tap(); }
+        }
+        assert.deepEqual(await page.evaluate(()=>window.testClicks),sent);
+      } else {
+        await canvas.click({position:{x:sample.click[0],y:sample.click[1]}});
+        await pixel(sample.at,sample.changed);
+      }
       console.log('APKC_BROWSER_USER_JAR_GUI_ROUND_TRIP_OK',path.basename(sample.file),sample.initial,sample.changed);
     }
     assert.deepEqual(errors,[]);
@@ -113,6 +144,6 @@ for (const sample of [
   }
   finally {clearInterval(report);await page.close();}
 }
-console.log('APKC_BROWSER_TWO_JARS_NO_HOST_UPLOAD_OK',[...methods].join(';'),ranges,diskBytes);
+console.log(onePainter?'APKC_BROWSER_PAINTER_NO_HOST_UPLOAD_OK':'APKC_BROWSER_TWO_JARS_NO_HOST_UPLOAD_OK',[...methods].join(';'),ranges,diskBytes);
 } finally {await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;}).finally(()=>srv.close());

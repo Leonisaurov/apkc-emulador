@@ -21,10 +21,21 @@ Solo usa JAR de confianza en esta vista experimental.</p>
 </form>
 <p id="status" role="status">Comprobando los recursos locales…</p>
 <noscript>Activa JavaScript para usar este modo local.</noscript>
+<div class="session-actions">
 <button id="stop-jar" type="button" hidden>Cerrar sesión</button>
 <button id="refresh-frame" type="button" hidden>Actualizar pantalla</button>
+</div>
 <div id="screen" hidden><div></div><canvas></canvas></div>
 <canvas id="openjdk" width="640" height="480" tabindex="0" aria-label="Pantalla de OpenJDK" hidden></canvas>
+<form id="guest-keys" class="guest-keys" hidden>
+<label for="guest-text">Escribir en la ventana</label>
+<div class="guest-key-row">
+<input type="text" id="guest-text" inputmode="text" maxlength="12" pattern="[a-zA-Z0-9]{1,12}" autocapitalize="off" autocomplete="off" spellcheck="false" aria-describedby="guest-key-hint" enterkeyhint="send" required>
+<button type="submit">Enviar</button>
+<button type="button" id="guest-enter">Enter</button>
+</div>
+<small id="guest-key-hint">Letras sin acento y números, hasta 12 por envío. Toca primero el campo dentro de la ventana.</small>
+</form>
 </main>
 <script type="module" src="./local-jar-view.js"></script>
 </html>

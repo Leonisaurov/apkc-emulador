@@ -162,3 +162,22 @@ una biblioteca Multi-Release aparte. La implementación Java 17 pinta
 un color distinto al de la versión base; el clic comprueba que vuelve
 a usar esa biblioteca real. Los casos negativos usan archivos de
 prueba escritos para el arnés y no ejecutan su clase principal.
+
+## Controles táctiles
+En pantallas pequeñas la ventana se ajusta sin variar sus coordenadas X11.
+Toca para hacer clic. Un gesto que supere 8 píxeles, se cancele o termine fuera
+de la ventana no activa un clic. El desplazamiento normal de la página sigue
+disponible **fuera** de la ventana. El puente actual no envía arrastres X11.
+
+Para escribir, toca primero el campo dentro de la ventana X11 y luego usa
+**Escribir en la ventana** para abrir el teclado del navegador. **Enviar** pasa
+hasta 12 letras sin acentos o números por vez; el protocolo convierte las letras
+a minúsculas. **Enter** envía esa tecla a la ventana. Este puente no ofrece aún
+flechas, atajos de sistema ni escritura Unicode/IME dentro de Swing.
+
+`CHROME=/ruta/a/chromium node probar-controles-moviles.cjs` comprueba el
+selector real, escalado del lienzo, entradas táctiles de Chromium en vertical
+y horizontal, desplazamiento exterior y comandos enviados a un invitado de
+prueba. Para los dos JAR Swing reales, añade `APKC_MOBILE=1` al comando
+de `probar-jar-local-chromium.cjs` anterior. Con `APKC_SINGLE_PAINTER=1` basta
+el primer JAR y se arranca un único invitado. No es una prueba en teléfono.
