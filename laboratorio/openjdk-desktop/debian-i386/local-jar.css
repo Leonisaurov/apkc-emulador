@@ -7,4 +7,4 @@ button, input { font: inherit; }
 button { padding: .35em .75em; }
 #openjdk { max-width: 100%; height: auto; outline: 1px solid CanvasText; }
 #screen { max-height: 9rem; overflow: hidden; }
-#screen > div { white-space: pre; font-family: monospace; }
+#screen .guest-boot-display > div { white-space: pre; font-family: monospace; }

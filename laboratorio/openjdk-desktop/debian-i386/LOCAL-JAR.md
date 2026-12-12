@@ -26,7 +26,15 @@ pestaña descarta la máquina; no hay persistencia prevista.
 Un proceso Java distinto captura el Xvfb del invitado para dibujarlo en
 el Canvas y le envía clic/teclas. La aplicación no aporta los
 fotogramas ni controla el descriptor del puerto serie de salida. No
-utiliza Java del anfitrión. La prueba actual limita el teclado a pulsaciones
+utiliza Java del anfitrión. El laboratorio espera una ventana X11 realmente mapeada y un fotograma
+válido antes de activar el Canvas. La detección usa el socket y la
+autenticación privados del invitado; no identifica la aplicación por
+sus colores ni depende del título. Un JAR de consola que se cierra
+sin abrir una ventana muestra su código de salida. Si la máquina o el
+JAR no presentan una ventana en 210 segundos, la sesión se descarta
+y se puede volver a abrir. También se puede cancelar manualmente.
+
+La prueba actual limita el teclado a pulsaciones
 de texto ASCII y Enter y no demuestra compatibilidad universal, arranque
 rápido, OpenGL, audio, impresoras o portapapeles.
 
@@ -38,11 +46,12 @@ tmp=$(mktemp -d)
 mkdir -p "$tmp/classes"
 javac --release 17 -encoding UTF-8 -d "$tmp/classes" \
     laboratorio/openjdk-desktop/OpenJdkSwingDesktop.java \
-    "$tool/SwingGuestSerialDisplay.java" "$tool/LocalJarGuard.java" \
+    "$tool/SwingGuestSerialDisplay.java" "$tool/LocalJarGuard.java" "$tool/X11VisibleWindow.java" \
     "$tool"/local-fixtures/*.java
 jar cfe "$tmp/bridge.jar" SwingGuestSerialDisplay \
     -C "$tmp/classes" OpenJdkSwingDesktop.class \
-    -C "$tmp/classes" SwingGuestSerialDisplay.class -C "$tmp/classes" LocalJarGuard.class
+    -C "$tmp/classes" SwingGuestSerialDisplay.class -C "$tmp/classes" LocalJarGuard.class \
+    -C "$tmp/classes" X11VisibleWindow.class
 jar cfe "$tmp/painter.jar" proof.painter.PaintToggle -C "$tmp/classes" proof/painter/PaintToggle.class
 jar cfe "$tmp/gauge.jar" proof.controls.GaugePad -C "$tmp/classes" proof/controls/GaugePad.class
 jar cf "$tmp/no-main.jar" -C "$tmp/classes" proof/painter/PaintToggle.class
@@ -72,3 +81,7 @@ distribución sin imágenes, otra con las imágenes instaladas y el
 CHROME=/path/to/chromium node "$tool/probar-modo-laboratorio.cjs" \
     "$DIST_BARE" "$DIST_READY" "$tmp/painter.jar"
 ```
+
+`node "$tool/test-desktop-session.cjs"` comprueba fotogramas tempranos,
+una ventana demorada, errores explícitos y que un fotograma pendiente
+no sobreviva al cierre/reinicio.

@@ -1,0 +1,28 @@
+// States are scoped to one VM. A screenshot alone is never app readiness evidence.
+export function desktopSession() {
+  let started = false, mapped = false, ended = false, decoded = false;
+  return {
+    marker(line) {
+      if (ended) return null;
+      if (line === "APKC_LOCAL_JAR_STARTED_AS_UID_1000") started = true;
+      if (line === "APKC_LOCAL_JAR_WINDOW_MAPPED" && started) mapped = true;
+      const errors = {
+        APKC_LOCAL_JAR_REJECTED: "El entorno aislado rechazó el archivo.",
+        APKC_LOCAL_JAR_DISK_REJECTED: "No se pudo montar el JAR en modo de solo lectura.",
+        APKC_LOCAL_JAR_NETWORK_REJECTED: "No se pudo verificar que el invitado esté aislado de la red.",
+        APKC_LOCAL_JAR_DISPLAY_FAILED: "No se pudo abrir la pantalla X11 del invitado.",
+      };
+      const exit = /^APKC_LOCAL_JAR_EXITED (\d{1,3})$/.exec(line);
+      const reason = (Object.hasOwn(errors, line) && errors[line]) || (exit && (decoded ? "La aplicación se cerró." :
+        "El JAR terminó sin presentar una ventana X11.") + " Código: " + exit[1] + ".");
+      if (reason) {
+        ended = true;
+        return reason;
+      }
+      return null;
+    },
+    acceptsFrame() { return mapped && !ended; },
+    activeFrame() { decoded = mapped && !ended; return decoded; },
+    terminate() { ended = true; },
+  };
+}

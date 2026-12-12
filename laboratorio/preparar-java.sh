@@ -9,7 +9,7 @@ case "$DIST/" in "$LAB/"*) echo 'La salida debe estar fuera de laboratorio/' >&2
 mkdir -p "$DIST/java-desktop"
 DESKTOP="$LAB/openjdk-desktop/debian-i386"
 cp "$DESKTOP/local-jar-view.html" "$DIST/java-desktop/index.html"
-for f in local-jar-view.js local-jar-iso.js local-jar.css visible-panel.js; do
+for f in local-jar-view.js local-jar-iso.js local-jar.css desktop-session.js desktop-panel.js; do
   cp "$DESKTOP/$f" "$DIST/java-desktop/"
 done
 cp "$LAB/java-preview.html" "$LAB/java-preview.css" "$LAB/java-preview.js" "$LAB/java-preview-worker.js" "$DIST/"

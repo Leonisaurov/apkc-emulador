@@ -5,6 +5,7 @@ import java.awt.event.InputEvent;
 import java.awt.event.KeyEvent;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
+import java.nio.file.Path;
 import java.util.Base64;
 import javax.imageio.ImageIO;
 
@@ -44,9 +45,28 @@ public final class SwingGuestSerialDisplay {
         if (GraphicsEnvironment.isHeadless()) throw new IllegalStateException("expected X11");
         Robot robot = new Robot();
         robot.setAutoDelay(20);
-        frame(robot);
+        if (args.length == 0) {
+            frames(robot, null);
+        } else {
+            try (X11VisibleWindow x11 = X11VisibleWindow.open(Path.of("/tmp/xauth"), Path.of("/tmp/.X11-unix/X81"))) {
+                frames(robot, x11);
+            } catch (Exception error) {
+                System.out.println("APKC_LOCAL_JAR_DISPLAY_FAILED");
+                throw error;
+            }
+        }
+    }
+
+    private static void frames(Robot robot, X11VisibleWindow x11) throws Exception {
+        boolean mapped = false;
+        if (x11 == null) frame(robot);
         for (String line; (line = command(System.in)) != null;) {
             String[] words = line.split(" ");
+            if (x11 != null && !mapped) {
+                if (!line.equals("S") || !x11.hasMappedWindow()) continue;
+                mapped = true;
+                System.out.println("APKC_LOCAL_JAR_WINDOW_MAPPED");
+            }
             switch (words[0]) {
                 case "C":
                     if (words.length != 3) throw new IllegalArgumentException("invalid click");

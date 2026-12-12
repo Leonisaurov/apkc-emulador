@@ -16,8 +16,9 @@ Cada sesión acepta un archivo. Solo usa JAR de confianza en esta vista experime
 </form>
 <p id="status" role="status">Comprobando los recursos locales…</p>
 <noscript>Activa JavaScript para usar este modo local.</noscript>
+<button id="stop-jar" type="button" hidden>Cerrar sesión</button>
 <button id="refresh-frame" type="button" hidden>Actualizar pantalla</button>
-<div id="screen"><div></div><canvas></canvas></div>
+<div id="screen" hidden><div></div><canvas></canvas></div>
 <canvas id="openjdk" width="640" height="480" tabindex="0" aria-label="Pantalla de OpenJDK" hidden></canvas>
 </main>
 <script type="module" src="./local-jar-view.js"></script>

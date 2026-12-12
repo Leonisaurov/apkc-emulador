@@ -66,7 +66,7 @@ xvfb=$!
 i=0
 until [ -S /tmp/.X11-unix/X81 ]; do
  i=$((i+1))
- if [ "$i" -gt 50 ] || ! $B kill -0 "$xvfb"; then $B cat /tmp/xserver.log; exit 6; fi
+ if [ "$i" -gt 50 ] || ! $B kill -0 "$xvfb"; then echo APKC_LOCAL_JAR_DISPLAY_FAILED; exit 6; fi
  $B sleep 1
 done
 echo DEBIAN_I386_XVFB_SOCKET_READY

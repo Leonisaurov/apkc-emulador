@@ -16,7 +16,7 @@ const files = new Map([
 const size=q=>fs.statSync(files.get(q)).size;
 const assets=__dirname;
 const readAsset=name=>path.join(assets,name);
-for(const name of ['visible-panel.js','local-jar-view.js','local-jar-iso.js','local-jar.css']){
+for(const name of ['desktop-session.js','desktop-panel.js','local-jar-view.js','local-jar-iso.js','local-jar.css']){
   files.set('/'+name,readAsset(name));
 }
 const [painter, gauge, invalid] = process.argv.slice(6);

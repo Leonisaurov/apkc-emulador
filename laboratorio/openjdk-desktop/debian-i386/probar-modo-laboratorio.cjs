@@ -63,7 +63,7 @@ async function withServer(dist, test) {
             assert.equal((await fetch(disk,{method:'POST',body:'not a JAR'})).status,501);
             await page.getByLabel('JAR local').setInputFiles(jar);
             await button.click();
-            await page.getByRole('status').getByText('Pantalla de Java activa.').waitFor({timeout:230000});
+            await page.getByRole('status').getByText('Ventana X11 de la aplicación lista.').waitFor({timeout:230000});
             const canvas=page.getByLabel('Pantalla de OpenJDK');
             const pixel=rgb=>page.waitForFunction(expected=>{
               const c=document.getElementById('openjdk');
@@ -77,13 +77,19 @@ async function withServer(dist, test) {
               }
             }
             await canvas.click({position:{x:280,y:70}});
-            await pixel([71,181,21,255]);
+            for (let i=0;;i++) {
+              try { await pixel([71,181,21,255]); break; }
+              catch(error) {
+                if(i>=3)throw error;
+                await page.getByRole('button',{name:'Actualizar pantalla'}).click();
+              }
+            }
             console.log('LAB_JAVA_DESKTOP_LINK_REAL_JAR_CLICK_NO_UPLOAD_OK');
           }
           assert.deepEqual(pageErrors,[]);
           assert.deepEqual(unexpected,[]);
         } catch(error) {
-          console.error(await page.evaluate(()=>({transcript:window.serial,frames:window.frames,status:document.querySelector("#status")?.textContent})));
+          console.error(await page.evaluate(()=>({transcript:window.serial?.slice(-6500),frames:window.frames,status:document.querySelector("#status")?.textContent})));
           throw error;
         } finally { await page.close(); }
       });

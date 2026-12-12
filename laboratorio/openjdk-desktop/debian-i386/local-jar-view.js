@@ -1,11 +1,17 @@
 import {localJarIso, MAX_LOCAL_JAR} from "./local-jar-iso.js";
+import {desktopSession} from "./desktop-session.js";
+import {desktopPanel} from "./desktop-panel.js";
 
 const form = document.getElementById("open-jar");
 const input = document.getElementById("jar-file");
 const button = document.getElementById("boot-jar");
 const refresh = document.getElementById("refresh-frame");
 const status = document.getElementById("status");
-let active = false;
+const stop = document.getElementById("stop-jar");
+const canvas = document.getElementById("openjdk");
+const screen = document.getElementById("screen");
+const STARTUP_BUDGET_MS = 210_000;
+let active = null, stopping = false;
 const max = 512 * 1024 * 1024;
 const base = new URL("./", import.meta.url);
 const asset = name => new URL(name, base).href;
@@ -35,57 +41,109 @@ function loadEngine() {
     document.head.append(script);
   });
 }
-function refreshFrame() {
-  window.vm?.serial_send_bytes(1, new TextEncoder().encode("S\n"));
+async function end(run, reason) {
+  if (run !== active) return;
+  active = null;
+  stopping = true;
+  run.lifecycle.terminate();
+  clearInterval(run.pulse);
+  clearTimeout(run.timeout);
+  run.panel?.close();
+  stop.hidden = refresh.hidden = canvas.hidden = screen.hidden = true;
+  status.textContent = reason;
+  try {
+    // A still-loading V86 has no started CPU, and destroy() is deferred by
+    // its loaded/error callback. Its display nodes are already detached.
+    if (run.loaded) await run.vm.destroy();
+  } catch (error) {
+    console.warn("No se pudo liberar la máquina Java.", error);
+  } finally {
+    window.vm = null;
+    screen.replaceChildren();
+    stopping = false;
+    input.disabled = false;
+    button.disabled = !images;
+  }
 }
-refresh.addEventListener("click", refreshFrame);
+refresh.addEventListener("click", () => active?.panel?.probe());
+stop.addEventListener("click", () => void end(active, "Sesión cerrada. Puedes volver a abrir el mismo JAR."));
 form.addEventListener("submit", async event => {
   event.preventDefault();
-  if (active || !images || input.files.length !== 1) return;
-  active = true;
-  button.disabled = true;
+  if (active || stopping || !images || input.files.length !== 1) return;
+  const run = {lifecycle:desktopSession(), starting:false, ready:false, media:null};
+  active = run;
+  window.serial = "";
+  window.frames = 0;
+  button.disabled = input.disabled = true;
+  stop.hidden = false;
+  status.textContent = "Preparando el JAR local…";
+  run.timeout = setTimeout(() => void end(run, run.starting ?
+    "El JAR no mostró una ventana X11 a tiempo. Puedes volver a intentarlo." :
+    "La máquina de Java no arrancó a tiempo. Puedes volver a intentarlo."), STARTUP_BUDGET_MS);
   try {
     const file = input.files[0];
     if (file.size < 4 || file.size > MAX_LOCAL_JAR) throw new Error("Selecciona un JAR de hasta 1 MiB.");
     const bytes = new Uint8Array(await file.arrayBuffer());
-    const media = localJarIso(bytes);
+    if (active !== run) return;
+    run.media = localJarIso(bytes);
     const info = images;
     await loadEngine();
+    if (active !== run) return;
     status.textContent = "Arrancando Java dentro de esta pestaña…";
-    window.vm = new V86({
+    const display = document.createElement("div");
+    display.className = "guest-boot-display";
+    display.append(document.createElement("div"), document.createElement("canvas"));
+    screen.replaceChildren(display);
+    screen.hidden = false;
+    run.vm = window.vm = new V86({
       wasm_path: asset("v86.wasm"), memory_size: 512 * 1024 * 1024, vga_memory_size: 8 * 1024 * 1024,
-      uart1: true, disable_keyboard:true, disable_mouse:true, disable_speaker:true, net_device: {type: "none"}, screen_container: document.getElementById("screen"),
+      uart1: true, disable_keyboard:true, disable_mouse:true, disable_speaker:true, net_device: {type: "none"}, screen_container: display,
       bios: {url: asset("seabios.bin")}, vga_bios: {url: asset("vgabios.bin")},
       bzimage: {url:asset("guest-kernel"), size:info.kernel, async:false},
       initrd: {url:asset("guest-initrd"), size:info.boot, async:false},
       hda: {url:asset("guest-disk"), size:info.disk, async:true},
       cmdline:"tsc=reliable random.trust_cpu=on console=tty0 console=ttyS0 rdinit=/init",
-      autostart:true,
+      autostart:false,
     });
-    await import("./visible-panel.js");
-    let inserted = false;
-    const timer = setInterval(() => {
-      const transcript = window.serial ?? "";
-      if (!inserted && transcript.includes("DEBIAN_I386_DISK_BOOTSTRAP")) {
-        inserted = true;
-        window.vm.set_cdrom({buffer:media});
+    const vm = run.vm;
+    vm.add_listener("emulator-loaded", () => {
+      run.loaded = true;
+      if (run !== active) { void vm.destroy().catch(() => {}); return; }
+      void vm.run().catch(() => end(run, "No se pudo iniciar la máquina Java."));
+    });
+    vm.add_listener("download-error", () => {
+      if (run !== active) { void vm.destroy().catch(() => {}); return; }
+      run.loaded = true;
+      void end(run, "No se pudieron leer las imágenes locales de Java.");
+    });
+    run.panel = desktopPanel(run.vm, canvas, run.lifecycle, line => {
+      if (active !== run) return;
+      window.serial = (window.serial + line + "\n").slice(-16384);
+      if (line === "DEBIAN_I386_DISK_BOOTSTRAP" && run.media) {
+        const media = run.media;
+        run.media = null;
+        run.vm.set_cdrom({buffer:media});
       }
-      if (transcript.includes("APKC_LOCAL_JAR_REJECTED") || transcript.includes("APKC_LOCAL_JAR_DISK_REJECTED") ||
-          transcript.includes("APKC_LOCAL_JAR_NETWORK_REJECTED")) {
-        clearInterval(timer);
-        status.textContent = "El entorno aislado rechazó el archivo.";
-        window.vm.destroy();
-      } else if (window.frames > 0) {
-        clearInterval(timer);
-        refresh.hidden = false;
-        status.textContent = "Pantalla de Java activa.";
-        document.getElementById("screen").hidden = true;
+      const reason = run.lifecycle.marker(line);
+      if (reason) { void end(run, reason); return; }
+      if (line === "APKC_LOCAL_JAR_STARTED_AS_UID_1000") {
+        run.starting = true;
+        screen.hidden = true;
+        status.textContent = "Java inició el JAR. Esperando su primera ventana X11…";
+        run.pulse = setInterval(() => run.panel.probe(), 2000);
       }
-    }, 200);
+    }, () => {
+      if (active !== run) return;
+      window.frames++;
+      if (run.ready) return;
+      run.ready = true;
+      clearInterval(run.pulse);
+      clearTimeout(run.timeout);
+      refresh.hidden = canvas.hidden = false;
+      run.panel.settle();
+      status.textContent = "Ventana X11 de la aplicación lista.";
+    });
   } catch (err) {
-    active = false;
-    button.disabled = false;
-    window.vm?.destroy();
-    status.textContent = err instanceof Error ? err.message : "No se pudo abrir el archivo.";
+    await end(run, err instanceof Error ? err.message : "No se pudo abrir el archivo.");
   }
 });

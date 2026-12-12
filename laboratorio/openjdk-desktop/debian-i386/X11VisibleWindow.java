@@ -1,0 +1,108 @@
+import java.io.IOException;
+import java.net.UnixDomainSocketAddress;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.channels.SocketChannel;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.charset.StandardCharsets;
+
+/** Minimal read-only probe of mapped input/output windows on the private guest Xvfb. */
+final class X11VisibleWindow implements AutoCloseable {
+    private final SocketChannel socket;
+    private final int root;
+
+    private X11VisibleWindow(SocketChannel channel, int root) { this.socket = channel; this.root = root; }
+
+    static X11VisibleWindow open(Path authority, Path display) throws IOException {
+        byte[] name = "MIT-MAGIC-COOKIE-1".getBytes(StandardCharsets.US_ASCII);
+        if (Files.size(authority) > 8192) throw new IOException("oversized Xauthority");
+        ByteBuffer records = ByteBuffer.wrap(Files.readAllBytes(authority));
+        byte[] cookie = null;
+        String number = display.getFileName().toString().substring(1);
+        while (records.remaining() >= 2) {
+            records.getShort();
+            field(records); // host on this private X socket
+            byte[] displayNumber = field(records);
+            byte[] kind = field(records);
+            byte[] value = field(records);
+            if (number.equals(new String(displayNumber, StandardCharsets.US_ASCII)) &&
+                    java.util.Arrays.equals(kind, name) && value.length == 16) {
+                cookie = value;
+                break;
+            }
+        }
+        if (cookie == null) throw new IOException("missing guest Xauthority cookie");
+        SocketChannel ch = SocketChannel.open(UnixDomainSocketAddress.of(display));
+        try {
+            ByteBuffer hello = little(48);
+            hello.put((byte) 'l').put((byte) 0).putShort((short) 11).putShort((short) 0)
+                 .putShort((short) name.length).putShort((short) cookie.length).putShort((short) 0)
+                 .put(name).putShort((short) 0).put(cookie);
+            write(ch, hello.flip());
+            ByteBuffer prefix = read(ch, 8);
+            if (prefix.get(0) != 1) throw new IOException("guest X11 authentication failed");
+            ByteBuffer setup = read(ch, Short.toUnsignedInt(prefix.getShort(6)) * 4);
+            if (setup.capacity() < 36 || setup.get(20) != 1) throw new IOException("unsupported Xvfb setup");
+            int vendor = Short.toUnsignedInt(setup.getShort(16));
+            int screenOffset = 32 + ((vendor + 3) & ~3) + 8 * Byte.toUnsignedInt(setup.get(21));
+            if (screenOffset + 4 > setup.capacity()) throw new IOException("truncated X11 screen");
+            return new X11VisibleWindow(ch, setup.getInt(screenOffset));
+        } catch (IOException | RuntimeException e) {
+            ch.close();
+            throw e;
+        }
+    }
+
+    private static byte[] field(ByteBuffer in) throws IOException {
+        if (in.remaining() < 2) throw new IOException("truncated Xauthority");
+        int length = Short.toUnsignedInt(in.getShort());
+        if (length > in.remaining()) throw new IOException("truncated Xauthority field");
+        byte[] value = new byte[length];
+        in.get(value);
+        return value;
+    }
+
+    boolean hasMappedWindow() throws IOException {
+        request(15, root); // QueryTree(root)
+        ByteBuffer tree = read(socket, 32);
+        if (tree.get(0) != 1) return false;
+        int count = Short.toUnsignedInt(tree.getShort(16));
+        if (count != tree.getInt(4) || count > 512) throw new IOException("unsupported X11 child count");
+        ByteBuffer children = read(socket, count * 4);
+        // Query each direct child. No WM is present in the selected-JAR guest.
+        while (children.hasRemaining()) {
+            int child = children.getInt();
+            request(3, child); // GetWindowAttributes
+            ByteBuffer attrs = read(socket, 32);
+            if (attrs.get(0) == 0) continue; // child destroyed between requests
+            if (attrs.get(0) != 1 || attrs.getInt(4) != 3) throw new IOException("bad X11 attributes");
+            read(socket, 12);
+            if (attrs.getShort(12) != 1 || attrs.get(26) != 2) continue; // InputOutput, IsViewable
+            request(14, child); // GetGeometry for a direct child of the Xvfb root
+            ByteBuffer bounds = read(socket, 32);
+            if (bounds.get(0) != 1 || bounds.getInt(4) != 0) continue;
+            int x = bounds.getShort(12), y = bounds.getShort(14);
+            int width = Short.toUnsignedInt(bounds.getShort(16));
+            int height = Short.toUnsignedInt(bounds.getShort(18));
+            // Do not mistake toolkit focus/clipboard helper windows or a
+            // fully off-screen mapped window for actual presentation.
+            if (width > 1 && height > 1 && x < 640 && y < 480 && x + width > 0 && y + height > 0) return true;
+        }
+        return false;
+    }
+
+    private void request(int op, int id) throws IOException {
+        write(socket, little(8).put((byte) op).put((byte) 0).putShort((short) 2).putInt(id).flip());
+    }
+    private static ByteBuffer little(int n) { return ByteBuffer.allocate(n).order(ByteOrder.LITTLE_ENDIAN); }
+    private static ByteBuffer read(SocketChannel ch, int n) throws IOException {
+        ByteBuffer out = little(n);
+        while (out.hasRemaining()) if (ch.read(out) < 0) throw new IOException("closed X11 socket");
+        return out.flip();
+    }
+    private static void write(SocketChannel ch, ByteBuffer b) throws IOException {
+        while (b.hasRemaining()) ch.write(b);
+    }
+    @Override public void close() throws IOException { socket.close(); }
+}
