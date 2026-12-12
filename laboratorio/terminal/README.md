@@ -14,11 +14,13 @@ misma vista a una JVM en el invitado preparado con PTY.
   8–80 filas. Teclas de flecha, desplazamiento, Enter, Tab, Backspace,
   Ctrl+A–Z y un carácter sencillo. Mayúsculas + Escape libera el foco.
 - CSI básico: posición y desplazamiento del cursor, borrado de línea y
-  pantalla, 16 colores, texto brillante/inverso, cursor visible/oculto
+  pantalla, inserción/eliminación/borrado de caracteres en una fila,
+  región de desplazamiento vertical con inserción y eliminación de líneas,
+  16 colores, texto brillante/inverso, cursor visible/oculto
   y pantalla alterna. OSC, DCS, APC, PM y SOS se descartan; no activan
   enlaces, portapapeles ni scripts. No hay HTML interpretado.
 - No es un emulador VT completo: cada escalar Unicode ocupa una celda
-  lógica; el ancho doble, los grafemas compuestos, la región de scroll,
+  lógica; el ancho doble, los grafemas compuestos,
   la composición IME directa en la rejilla, el ratón y el historial quedan pendientes.
 
 ## Ejecutar desde el selector

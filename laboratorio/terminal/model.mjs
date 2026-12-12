@@ -99,6 +99,18 @@ export class TerminalModel {
     const v=this.screen.saved;
     if(v){this.cursor(v.x,v.y);this.attr=v.attr;}
   }
+  editCharacters(command,count){
+    const b=this.screen, row=b.grid[b.y], remaining=this.cols-b.x;
+    const n=Math.min(count,remaining), cell={ch:" ",...this.attr};
+    if(command==="@"){
+      row.copyWithin(b.x+n,b.x,this.cols-n);
+      row.fill(cell,b.x,b.x+n);
+    }else if(command==="P"){
+      row.copyWithin(b.x,b.x+n);
+      row.fill(cell,this.cols-n);
+    }else row.fill(cell,b.x,b.x+n);
+    b.wrap=false;
+  }
   erase(mode,screen){
     const b=this.screen;
     const cell={ch:" ",...this.attr};
@@ -170,6 +182,9 @@ export class TerminalModel {
       case "r":this.setMargins(p);break;
       case "L":case "M":
         if(y>=b.top&&y<=b.bottom){this.shiftLines(y,b.bottom,n,final==="L");b.wrap=false;}
+        break;
+      case "@":case "P":case "X":
+        if(p.length===1)this.editCharacters(final,n);
         break;
       case "J":this.erase(p[0],true);break;
       case "K":this.erase(p[0],false);break;

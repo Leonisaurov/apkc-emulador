@@ -68,6 +68,12 @@ try{
   await visibleRows.nth(1).getByText("BETA").waitFor();
   assert.deepEqual((await visibleRows.allTextContents()).slice(0,5).map(r=>r.trim()),
     ["FIXED TOP","BETA","GAMMA","","FIXED BOTTOM"]);
+  await page.evaluate(()=>window.apkcTerminalFixture.output(new TextEncoder().encode(
+    "\x1b[2;1Habcdefgh\x1b[2;3H\x1b[2@\x1b[1P\x1b[2;5H\x1b[2X"
+  )));
+  await page.waitForFunction(()=>document.querySelectorAll(".apkc-terminal-row")[1]?.textContent.trim()==="ab c  fgh");
+  assert.deepEqual((await visibleRows.allTextContents()).slice(0,5).map(r=>r.trim()),
+    ["FIXED TOP","ab c  fgh","GAMMA","","FIXED BOTTOM"]);
   await page.evaluate(()=>window.apkcTerminalFixture.destroy());
   assert.equal(await surface.count(),0);
   assert.deepEqual(errors,[]);

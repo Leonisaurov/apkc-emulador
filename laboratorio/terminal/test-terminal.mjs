@@ -144,3 +144,27 @@ send("\x1b[3;1Hxy",bounded);
 assert.equal(linesFor(bounded),"AxyD");
 function linesFor(term){return term.screen.grid.map(r=>r[0].ch).join("");}
 console.log("APKC_TERMINAL_BOUNDED_SCROLL_MARGINS_AND_LINE_EDIT_OK");
+
+const edit=new TerminalModel(8,2);
+send("abcdefgh\r\nkeep",edit);
+send("\x1b[1;3H\x1b[2@",edit);
+assert.equal(row(0,edit),"ab  cdef");
+assert.equal(edit.screen.x,2);
+send("\x1b[44m\x1b[3P",edit);
+assert.equal(row(0,edit),"abdef   ");
+assert.equal(edit.screen.grid[0][7].bg,4);
+send("\x1b[1;4H\x1b[2X",edit);
+assert.equal(row(0,edit),"abd     ");
+assert.equal(edit.screen.grid[0][3].bg,4);
+assert.equal(edit.screen.x,3);
+assert.equal(row(1,edit),"keep    ");
+send("\x1b[1;8H!\x1b[9999@Z",edit);
+assert.equal(row(0,edit),"abd    Z");
+assert.equal(row(1,edit),"keep    ");
+send("\x1b[1;2H\x1b[1;2P",edit);
+assert.equal(row(0,edit),"abd    Z");
+send("\x1b[0P",edit);
+assert.equal(row(0,edit),"ad    Z ");
+send("\x1b[9999X",edit);
+assert.equal(row(0,edit),"a       ");
+console.log("APKC_TERMINAL_BOUNDED_CHARACTER_EDITS_OK");
