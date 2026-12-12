@@ -362,3 +362,25 @@ Con la distribución servida, `probar-xcalc-preflight.cjs URL_LOCAL`
 prueba cuándo se muestra el botón y la configuración de arranque mediante
 un v86 simulado. La prueba real del botón usa `APKC_XCALC_BUILTIN=1` con
 el arnés `keyboard-fixtures/xcalc-reference/probar-xcalc.cjs`.
+
+### Preparar y abrir XCalc sin construir APKC Web
+
+Con la caché Debian existente, el paquete firmado de XCalc y los recursos
+v86 ya descargados, prepara y sirve la distribución con un solo comando:
+
+```sh
+python3 laboratorio/preparar-xcalc-local.py /ruta/nueva/xcalc-local \
+  --debs "$CACHE_DEB" --xcalc-deb "$XCALC_DEB" \
+  --v86 "$PINNED" --tinycore-iso "$PINNED/TinyCore-11.0.iso" --serve
+```
+
+También puedes indicar `--kernel "$tmp/vmlinuz"` si ya lo extrajiste.
+Requiere Python 3.11+, un JDK 17+, `dpkg-deb` y `mke2fs`. No descarga
+ningún recurso, no usa APKC Web ni compila el prototipo Java/Wasm y no
+abre el navegador solo. Abre la URL que imprime el servidor, disponible
+en `127.0.0.1`, y pulsa **Abrir XCalc**. Los datos temporales de
+construcción se borran; deja sitio para dos imágenes de unos 450 MiB
+durante el proceso.
+
+Después puedes volver a servir la misma carpeta, sin reconstruir la
+imagen: `python3 laboratorio/servir.py --java-desktop-only /ruta/nueva/xcalc-local`.

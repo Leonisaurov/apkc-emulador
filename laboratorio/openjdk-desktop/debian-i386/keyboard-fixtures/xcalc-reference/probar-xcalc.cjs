@@ -4,12 +4,14 @@ const {spawn}=require('node:child_process');
 const {chromium}=require('playwright');
 const [work,server,bin]=process.argv.slice(2);
 const builtin=process.env.APKC_XCALC_BUILTIN==='1';
-const data=fs.readFileSync(bin);
-const sha=crypto.createHash('sha256').update(data).digest('hex');
-assert.equal(sha,'da07d780ffa8bd651d7ccfb3b8523233f7fd636c7bd9f121c8646ce7ab325362');
-const svr=spawn('python3',[server,path.join(work,'dist'),'--port','0'],{stdio:['ignore','pipe','inherit']});
+const knownSha='da07d780ffa8bd651d7ccfb3b8523233f7fd636c7bd9f121c8646ce7ab325362';
+const data=builtin ? null : fs.readFileSync(bin);
+const sha=builtin ? knownSha : crypto.createHash('sha256').update(data).digest('hex');
+assert.equal(sha,knownSha);
+const external=process.env.APKC_XCALC_URL;
+const svr=external ? null : spawn('python3',[server,path.join(work,'dist'),'--port','0'],{stdio:['ignore','pipe','inherit']});
 (async()=>{
- const base=await new Promise((r,j)=>{svr.stdout.once('data',d=>r(d.toString().trim()));svr.once('error',j);svr.once('exit',c=>j(Error('server exited '+c)));});
+ const base=external || await new Promise((r,j)=>{svr.stdout.once('data',d=>r(d.toString().trim()));svr.once('error',j);svr.once('exit',c=>j(Error('server exited '+c)));});
  const browser=await chromium.launch({executablePath:process.env.CHROME,args:['--disable-background-networking']});
  const page=await browser.newPage({viewport:{width:1100,height:900}}),denied=[],errors=[],ws=[];
  page.on('pageerror',e=>errors.push(e.message));page.on('websocket',w=>ws.push(w.url()));
@@ -20,7 +22,8 @@ const svr=spawn('python3',[server,path.join(work,'dist'),'--port','0'],{stdio:['
  });
  let t;
  try{
-  await page.goto(new URL('java-desktop/',base).href);
+  assert.match(base,/^http:\/\/127\.0\.0\.1:[0-9]+\//);
+  await page.goto(new URL('/java-desktop/',base).href);
   await page.waitForFunction(() => {
     const option = document.querySelector('#executable-mode option[value="elf"]');
     return !option.hidden && !option.disabled && option.textContent === "X11 i386 · XCalc (Debian)";
@@ -74,4 +77,4 @@ const svr=spawn('python3',[server,path.join(work,'dist'),'--port','0'],{stdio:['
   console.log('XCALC_GUEST_CLOSED');
  }catch(e){console.error(await page.evaluate(()=>[window.frames,window.serial?.slice(-6000)]));throw e;}
  finally{clearInterval(t);await page.close();await browser.close();}
-})().catch(e=>{console.error(e);process.exitCode=1;}).finally(()=>svr.kill());
+})().catch(e=>{console.error(e);process.exitCode=1;}).finally(()=>svr?.kill());

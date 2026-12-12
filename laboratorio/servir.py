@@ -115,9 +115,18 @@ if __name__ == '__main__':
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('dist', type=Path)
     p.add_argument('--port', type=int, default=8765)
+    p.add_argument('--java-desktop-only', action='store_true',
+                   help='serve a Java desktop distribution without an Android build')
     a = p.parse_args(); d = a.dist.resolve()
-    for name in ('index.html', 'apkc.wasm', 'wasm_exec.js', 'wasm-manifest.json'):
-        if not (d / name).is_file(): p.error(f'falta {name}; ejecuta preparar.sh')
+    if a.java_desktop_only:
+        required = ('index.html', 'guest-kernel', 'guest-initrd', 'guest-disk',
+                    'libv86.js', 'v86.wasm', 'seabios.bin', 'vgabios.bin')
+        if not all((d / 'java-desktop' / name).is_file() for name in required):
+            p.error('falta un recurso de escritorio; ejecuta preparar-java-desktop.py')
+    else:
+        for name in ('index.html', 'apkc.wasm', 'wasm_exec.js', 'wasm-manifest.json'):
+            if not (d / name).is_file(): p.error(f'falta {name}; ejecuta preparar.sh')
     with ThreadingHTTPServer(('127.0.0.1', a.port), partial(Handler, directory=str(d))) as server:
-        print(f'http://127.0.0.1:{server.server_port}/', flush=True)
+        page = 'java-desktop/' if a.java_desktop_only else ''
+        print(f'http://127.0.0.1:{server.server_port}/{page}', flush=True)
         server.serve_forever()
