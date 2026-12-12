@@ -8,16 +8,28 @@ import (
 	"syscall/js"
 
 	"github.com/Leonisaurov/apkc-emulador/javase"
+	"github.com/Leonisaurov/apkc-emulador/javase/internal/browserx11"
 )
 
 func view(v javase.SwingView) map[string]any {
 	return map[string]any{"title": v.Title, "button": v.Button, "interactive": v.Interactive, "width": int(v.Width), "height": int(v.Height)}
 }
 
+func x11view(v browserx11.Frame) map[string]any {
+	rr := make([]any, len(v.Rects))
+	for i, r := range v.Rects {
+		rr[i] = []any{r.X, r.Y, r.W, r.H, int(r.Color)}
+	}
+	t := v.Text
+	return map[string]any{"title": v.Title, "width": v.Width, "height": v.Height, "rects": rr, "wire": int(v.Wire),
+		"text": []any{t.X, t.Y, t.W, t.Label, int(t.Color), int(t.Background)}}
+}
+
 func main() {
 	var session *javase.SwingSession
+	var localX11 *browserx11.Session
 	run := js.FuncOf(func(_ js.Value, args []js.Value) any {
-		if len(args) != 1 || !args[0].InstanceOf(js.Global().Get("Uint8Array")) {
+		if len(args) != 2 || args[1].Type() != js.TypeBoolean || !args[0].InstanceOf(js.Global().Get("Uint8Array")) {
 			return map[string]any{"error": "Se esperaban los bytes del JAR."}
 		}
 		size := args[0].Length()
@@ -30,6 +42,14 @@ func main() {
 		if err != nil {
 			s, initial, swingErr := javase.StartSwing(bytes.NewReader(b), int64(size))
 			if swingErr == nil {
+				if args[1].Bool() {
+					x, v, e := browserx11.New(s, initial)
+					if e != nil {
+						return map[string]any{"error": e.Error()}
+					}
+					localX11 = x
+					return map[string]any{"x11": x11view(v), "interactive": initial.Interactive}
+				}
 				if initial.Interactive {
 					session = s
 				}
@@ -49,7 +69,21 @@ func main() {
 		return result
 	})
 	defer run.Release()
-	click := js.FuncOf(func(_ js.Value, _ []js.Value) any {
+	click := js.FuncOf(func(_ js.Value, args []js.Value) any {
+		if localX11 != nil {
+			if len(args) != 3 || args[0].Type() != js.TypeString || args[1].Type() != js.TypeNumber || args[2].Type() != js.TypeNumber {
+				return map[string]any{"error": "Evento X11 inválido."}
+			}
+			v, e := localX11.Input(args[0].String(), args[1].Int(), args[2].Int())
+			if e != nil {
+				localX11 = nil
+				return map[string]any{"error": e.Error()}
+			}
+			if v == nil {
+				return map[string]any{"x11idle": true}
+			}
+			return map[string]any{"x11": x11view(*v), "interactive": true}
+		}
 		if session == nil {
 			return map[string]any{"error": "No hay una ventana Swing activa."}
 		}
@@ -62,7 +96,7 @@ func main() {
 	})
 	defer click.Release()
 	js.Global().Call("runJavaSEPreview", run, click)
-	if session != nil {
+	if session != nil || localX11 != nil {
 		select {} // Tied to the dedicated Worker, terminated by the page.
 	}
 }

@@ -218,6 +218,7 @@ type mainCode struct {
 	owner              string
 	callbacks          map[string]*mainCode
 	bootstraps         [][]uint16
+	entry              *mainCode
 }
 
 func classMain(data []byte, expected string) (int, error) {
@@ -324,13 +325,14 @@ func parseMain(data []byte, expected string) (*mainCode, error) {
 			meta.access = access
 		}
 		target := meta
-		callback := desc == "(Ljava/awt/event/ActionEvent;)V" && access&0x0008 != 0 && access&^0x100f == 0 && name != "<init>" && name != "<clinit>"
+		callback := (desc == actionDescriptor || desc == runnableDescriptor) && access&0x0008 != 0 && access&^0x100f == 0 && name != "<init>" && name != "<clinit>"
 		if callback {
-			if _, exists := meta.callbacks[name]; exists {
+			key := name + desc
+			if _, exists := meta.callbacks[key]; exists {
 				return nil, fail
 			}
-			target = &mainCode{pool: cp, owner: expected}
-			meta.callbacks[name] = target
+			target = &mainCode{pool: cp, owner: expected, entry: meta}
+			meta.callbacks[key] = target
 		}
 		attrs := p.u2()
 		for j := uint16(0); j < attrs && !p.bad; j++ {
@@ -346,7 +348,7 @@ func parseMain(data []byte, expected string) (*mainCode, error) {
 				q := cursor{b: body}
 				target.stack = q.u2()
 				target.locals = q.u2()
-				if target.locals < 1 {
+				if desc != runnableDescriptor && target.locals < 1 {
 					return nil, fail
 				}
 				code := q.u4()

@@ -1,7 +1,9 @@
 "use strict";
 const LIMIT = 16 * 1024 * 1024;
 
-self.onmessage = async ({data: file}) => {
+self.onmessage = async ({data}) => {
+  const file = data instanceof Blob ? data : data?.file;
+  const useX11 = !(data instanceof Blob) && data?.useX11 === true;
   self.onmessage = null; // One execution, one Worker.
   try {
     if (!(file instanceof Blob) || file.size < 1 || file.size > LIMIT) {
@@ -14,10 +16,18 @@ self.onmessage = async ({data: file}) => {
     const {instance} = await WebAssembly.instantiate(await response.arrayBuffer(), go.importObject);
     const bytes = new Uint8Array(await file.arrayBuffer());
     self.runJavaSEPreview = (execute, click) => {
-      const result = execute(bytes);
+      const result = execute(bytes, useX11 === true);
       if (result.swing?.interactive) {
         self.onmessage = ({data}) => {
           if (data === "click") self.postMessage(click());
+        };
+      }
+      if (result.x11) {
+        self.onmessage = ({data}) => {
+          if (data && typeof data.kind === "string" && Number.isInteger(data.x) && Number.isInteger(data.y) &&
+              Math.abs(data.x) <= 2048 && Math.abs(data.y) <= 2048) {
+            self.postMessage(click(data.kind, data.x, data.y));
+          }
         };
       }
       self.postMessage(result);

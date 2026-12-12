@@ -83,13 +83,18 @@ de la misma clase (`ActionEvent → void`) sin capturas. El navegador dibuja
 controles accesibles en HTML, y el intérprete ejecuta el bytecode invitado
 al recibir el clic. El texto puede leerse y cambiar desde el método. Si falla
 el callback, no se publica su estado parcial. Se conserva la instancia
-entre clics; cerrar o ejecutar otro JAR termina el Worker anterior.
+entre clics; cerrar o ejecutar otro JAR termina el Worker anterior. También
+admite la forma habitual `SwingUtilities.invokeLater(Clase::mostrar)` con un
+método estático `void mostrar()` de la misma clase, sin capturas. El arranque
+se despacha después de `main` y antes de aceptar clics. Dentro de esa tarea
+y del callback, `isEventDispatchThread()` devuelve `true`; en `main` devuelve
+`false`. Solo hay una tarea inicial: no es una cola AWT de uso general.
 El único acceso del Worker es a los archivos de arranque del mismo origen;
 los JAR y sus resultados no salen del navegador.
 
 No es el Swing completo ni corre librerías Java de escritorio reales en
-Wasm: sin EDT invitado, otros widgets, diálogos, layouts, acceso a
-propiedades del sistema, JNI o X11. Los métodos y constantes no cubiertos
+Wasm: sin hilos Java ni EDT completo, otros widgets, diálogos, layouts, acceso a
+propiedades del sistema ni JNI. Los métodos y constantes no cubiertos
 se rechazan al ejecutarse. El aspecto visual es del navegador, no del
 Look & Feel instalado en otra máquina.
 
@@ -101,10 +106,13 @@ lab=$(mktemp -d)
 javac --release 8 -d "$lab" laboratorio/fixtures/JavaPreviewSwing*.java
 (cd "$lab" && jar cfe swing.jar JavaPreviewSwing JavaPreviewSwing.class)
 (cd "$lab" && jar cfe reject.jar JavaPreviewSwingReject JavaPreviewSwingReject.class)
+(cd "$lab" && jar cfe edt.jar JavaPreviewSwingEdt JavaPreviewSwingEdt.class)
+(cd "$lab" && jar cfe edt-reject.jar JavaPreviewSwingEdtReject JavaPreviewSwingEdtReject.class)
 java -Djava.awt.headless=true -cp "$lab" JavaPreviewSwingReference
+java -Djava.awt.headless=true -cp "$lab" JavaPreviewSwingEdtReference
 sh laboratorio/preparar-java.sh "$lab/dist"
 node laboratorio/fixtures/prueba-java-swing-chrome.cjs \
-  "$lab/dist" "$CHROME" "$lab/swing.jar" "$lab/reject.jar"
+  "$lab/dist" "$CHROME" "$lab/swing.jar" "$lab/reject.jar" "" "" "$lab/edt.jar" "$lab/edt-reject.jar"
 ```
 
 El oráculo OpenJDK imprime `Pulsa!`, `Pulsa!!` y `Pulsa!!!`, el mismo texto
@@ -113,3 +121,39 @@ ventana de X.Org con ratón y teclado, consulta [la prueba X11](cmd/jar-x11/READ
 El caso negativo prueba un
 callback que primero cambia el texto y después intenta leer una propiedad
 no soportada: la ventana se cierra sin mostrar el estado incompleto.
+
+La prueba de `invokeLater` compara `En EDT`, `En EDT!` y `En EDT!!`
+con el botón Swing en el EDT real de OpenJDK. El caso negativo usa una
+lambda con captura y no abre ninguna ventana. Con un OpenJDK de escritorio
+y un display X11, puede ejecutarse el mismo oráculo sin
+`-Djava.awt.headless=true` para arrancar también su JFrame real.
+
+### Pantalla X11 experimental en el navegador
+
+Marca **Usar pantalla X11 local** para el mismo JAR Swing. Dentro del Worker,
+el cliente y el servidor virtual intercambian paquetes binarios de X11 11.0:
+inicio de sesión privado en memoria, `CreateWindow`, `ChangeProperty(WM_NAME)`,
+`OpenFont(6x13)`, `CreateGC`, `MapWindow`, `ChangeGC`, `ClearArea`,
+`PolyFillRectangle`, `ImageText8` y la respuesta `GetInputFocus`. Los clics y las
+teclas Enter/Espacio recorren registros X11 de 32 bytes antes de invocar el
+`ActionListener` del invitado. El servidor no conoce el JAR; solo expone al
+Canvas la imagen lógica que decodificó. El texto se rasteriza con la fuente
+monoespaciada del navegador y no se promete equivalencia visual con X.Org.
+
+No hay sockets invitados, cookies externas, WebSocket, acceso a displays
+locales/remotos ni extensión X11. Es un subconjunto privado con una sola
+ventana y un botón ASCII, **no X.Org en Wasm ni soporte para cualquier
+aplicación X11**. La opción [X11 nativa](cmd/jar-x11/README.md) sí conecta a
+un servidor X real, mediante una autorización explícita en loopback.
+
+Pruebas: `cd javase && go test ./...` valida vectores binarios escritos a
+mano y rechazos acotados. Con los JAR compilados arriba:
+
+```sh
+node laboratorio/fixtures/prueba-java-x11-chrome.cjs \
+  "$lab/dist" "$CHROME" "$lab/swing.jar" "$lab/reject.jar" "" "" "$lab/edt.jar"
+```
+
+La sonda comprueba solicitudes X11, cambios de píxeles por clic y tecla,
+foco, arrastre fuera, reinicio y un callback fallido; no abre WebSocket ni
+hace peticiones fuera de los archivos locales de arranque.

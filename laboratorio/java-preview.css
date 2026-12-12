@@ -20,3 +20,11 @@ canvas { margin-top: 1rem; border: 1px solid #526070; width: min(100%, 20rem); h
   overflow-wrap: anywhere;
 }
 #java-swing-button { max-width: 100%; overflow-wrap: anywhere; }
+
+#java-x11:not([hidden]) {
+  display: block;
+  margin: 0 0 .75rem;
+  touch-action: none;
+}
+#java-x11[aria-disabled="false"] { cursor: pointer; }
+#java-x11:focus-visible { outline: 2px solid #90ceff; outline-offset: 4px; }

@@ -1,10 +1,10 @@
-// Usage: node prueba-java-swing-chrome.cjs dist chrome swing.jar negative.jar [console.jar] [apkc-window.jar]
+// Usage: node prueba-java-swing-chrome.cjs dist chrome swing.jar negative.jar [console.jar] [apkc-window.jar] [edt.jar edt-rejected.jar]
 const {chromium} = require("playwright");
 const assert = require("node:assert/strict");
 const http = require("node:http");
 const fs = require("node:fs");
 const path = require("node:path");
-const [dist, binary, swing, bad, consoleJar, apkcJar] = process.argv.slice(2);
+const [dist, binary, swing, bad, consoleJar, apkcJar, edtJar, edtRejectedJar] = process.argv.slice(2);
 assert(dist && binary && swing && bad);
 const types = {".html":"text/html", ".js":"application/javascript", ".css":"text/css", ".wasm":"application/wasm"};
 const routes = new Set(["java-preview.html","java-preview.js","java-preview.css","java-preview-worker.js","wasm_exec.js","java-preview.wasm"]);
@@ -83,6 +83,22 @@ const server = http.createServer((req, res) => {
       await panel.getByRole("heading",{name:"APKC Swing"}).waitFor();
       assert(await button.isDisabled());
       assert.equal(await button.textContent(),"Increment");
+    }
+    if (edtJar) {
+      await open(edtJar);
+      await expectText(status,"Ventana Java activa.");
+      await panel.getByRole("heading",{name:"Swing invokeLater"}).waitFor();
+      await waitButton("En EDT");
+      for (const next of ["En EDT!","En EDT!!"]) {
+        await button.click();
+        await waitButton(next);
+      }
+      if (edtRejectedJar) {
+        await open(edtRejectedJar);
+        await status.getByText(/unsupported Swing task bootstrap/).waitFor();
+        assert(!(await panel.isVisible()));
+      }
+      console.log("JAVA_SWING_EDT_CHROME_STATIC_RUNNABLE_AND_ACTION_PHASE_OK");
     }
     if (consoleJar) {
       await open(consoleJar);

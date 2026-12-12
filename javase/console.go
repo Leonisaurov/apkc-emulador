@@ -52,6 +52,8 @@ const (
 	swingButton
 	swingAction
 	swingListener
+	swingStartup // Execution origin, not an object.
+	swingRunnable
 )
 
 type builder struct {
@@ -62,7 +64,7 @@ type builder struct {
 func accepts(kind, have int) bool {
 	return have != invalid && (kind == invalid || kind == have ||
 		kind == imageReference && (have == imageValue || have == graphicsValue || have == colorValue ||
-			have == swingWindow || have == swingButton || have == swingAction || have == swingListener))
+			have == swingWindow || have == swingButton || have == swingAction || have == swingListener || have == swingRunnable))
 }
 
 type value struct {
@@ -114,7 +116,7 @@ func instructionSize(op byte) int {
 		return 1
 	case 0x10, 0x12, 0x15, 0x19, 0x36, 0x3a:
 		return 2
-	case 0x11, 0x13, 0x84, 0xa7, 0xb2, 0xb6, 0xb7, 0xbb, 0xc0:
+	case 0x11, 0x13, 0x84, 0xa7, 0xb2, 0xb6, 0xb7, 0xb8, 0xbb, 0xc0:
 		return 3
 	}
 	if op == 0xba {
@@ -138,7 +140,7 @@ func executeJava(m *mainCode, budget int, frame *Frame, ui *swingState, first va
 	valid := make([]bool, len(code))
 	for p := 0; p < len(code); {
 		n := instructionSize(code[p])
-		if n == 0 || p+n > len(code) || ui == nil && (code[p] == 0x57 || code[p] == 0xba || code[p] == 0xc0) {
+		if n == 0 || p+n > len(code) || ui == nil && (code[p] == 0x57 || code[p] == 0xb8 || code[p] == 0xba || code[p] == 0xc0) {
 			return "", fmt.Errorf("unsupported or truncated opcode 0x%02x at %d", code[p], p)
 		}
 		valid[p] = true
@@ -185,7 +187,9 @@ func executeJava(m *mainCode, budget int, frame *Frame, ui *swingState, first va
 		return symbol{name(c.index), utf(n.index), utf(n.second)}
 	}
 	locals := make([]value, m.locals)
-	locals[0] = first
+	if first.kind != swingStartup {
+		locals[0] = first
+	}
 	stack := operandStack{limit: int(m.stack)}
 	pushInt := func(v int32) { stack.push(value{kind: integer, num: v}) }
 	index := func(n int) bool {
@@ -309,15 +313,22 @@ func executeJava(m *mainCode, budget int, frame *Frame, ui *swingState, first va
 					return "", errors.New("pop outside Swing profile")
 				}
 				stack.pop(invalid)
+			case 0xb8:
+				if ui == nil {
+					return "", errors.New("static method outside Swing preview")
+				}
+				if err := ui.callStatic(member(word(pc+1), 10), &stack, first.kind); err != nil {
+					return "", err
+				}
 			case 0xba:
-				if ui == nil || first.kind != arguments || code[pc+3] != 0 || code[pc+4] != 0 {
+				if ui == nil || first.kind == swingAction || code[pc+3] != 0 || code[pc+4] != 0 {
 					return "", errors.New("invokedynamic outside Swing listener profile")
 				}
-				callback := resolveListener(m, word(pc+1), constantAt, utf, member)
-				if callback == nil {
-					return "", errors.New("unsupported Swing listener bootstrap or handler")
+				callback := resolveSwingTask(m, word(pc+1), constantAt, utf, member)
+				if callback.kind == invalid || first.kind == swingStartup && callback.kind != swingListener {
+					return "", errors.New("unsupported Swing task bootstrap or callback")
 				}
-				stack.push(value{kind: swingListener, callback: callback})
+				stack.push(callback)
 			case 0xc0:
 				if ui == nil || name(word(pc+1)) != jButton {
 					return "", errors.New("cast outside Swing profile")
@@ -357,7 +368,7 @@ func executeJava(m *mainCode, budget int, frame *Frame, ui *swingState, first va
 				case "java/lang/StringBuilder":
 					stack.push(value{kind: stringBuilder, builder: &builder{}})
 				case jFrame, jButton:
-					if ui == nil || first.kind != arguments {
+					if ui == nil || first.kind == swingAction || first.kind == arguments && ui.startup != nil {
 						return "", errors.New("Swing allocation outside window setup")
 					}
 					kind, err := ui.allocate(name(word(pc + 1)))
@@ -383,7 +394,7 @@ func executeJava(m *mainCode, budget int, frame *Frame, ui *swingState, first va
 			case 0xb7:
 				ref := member(word(pc+1), 10)
 				if ref == (symbol{jFrame, "<init>", "(Ljava/lang/String;)V"}) || ref == (symbol{jButton, "<init>", "(Ljava/lang/String;)V"}) {
-					if ui == nil || first.kind != arguments {
+					if ui == nil || first.kind == swingAction || first.kind == arguments && ui.startup != nil {
 						return "", errors.New("Swing constructor outside preview")
 					}
 					if err := ui.initialize(ref.owner, &stack); err != nil {

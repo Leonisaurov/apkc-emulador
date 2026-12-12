@@ -60,7 +60,8 @@ DEX, permisos de Android ni sus componentes de ejecución. Elige un JAR local
 Java 8 (hasta 16 MiB, con `Main-Class`) y pulsa **Ejecutar**. Solo se muestran
 resultados al finalizar sin errores. Las instrucciones/API no admitidas
 detienen la ejecución: consulta el [perfil actual](../javase/README.md).
-No hay compatibilidad gráfica, JNI de escritorio ni subida del JAR a un servidor.
+La imagen y Swing tienen perfiles gráficos reducidos. No hay JNI de escritorio
+ni subida del JAR a un servidor.
 
 Para preparar solo la consola (sin reconstruir Android):
 
@@ -89,3 +90,10 @@ java -Djava.awt.headless=true -jar /tmp/JavaPreviewImage.jar
 El [ejemplo de rectángulos](fixtures/JavaPreviewRect.java) también funciona
 con esta receta sustituyendo la clase por `JavaPreviewRect`. Usa un contexto
 Graphics2D limitado a color opaco, rectángulo con recorte y cierre del contexto.
+
+El mismo Java 8 de prueba puede usar **Usar pantalla X11 local**. El
+Worker/Wasm ejecuta un cliente X11 reducido y un servidor virtual de la
+misma sesión: el cliente envía solicitudes X11 y recibe eventos X11.
+Canvas es la salida del servidor, no una conexión a un escritorio
+externo. No necesita X.Org, un proxy WebSocket ni puertos. El modo
+normal de Swing usa HTML y sigue siendo el predeterminado.
