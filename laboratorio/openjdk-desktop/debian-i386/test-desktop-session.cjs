@@ -142,6 +142,24 @@ const load = name => import('data:text/javascript;base64,' +
   assert.match(retry.marker("APKC_LOCAL_JAR_EXITED 17"),/sin presentar.*17/);
   retry.marker(mapped);
   assert.equal(retry.activeFrame(),false);
+  const rejections = {
+    "media-file": /límites del perfil/,
+    archive: /no es válido/,
+    manifest: /clase de inicio/,
+    module: /requiere módulos/,
+    classpath: /exactamente las bibliotecas/,
+    "bundle-size": /tamaño total/,
+  };
+  for(const [code,expected] of Object.entries(rejections)){
+    const rejected=desktopSession();
+    assert.equal(rejected.marker("APKC_LOCAL_JAR_REJECTED bundle "+code+" untrusted.jar"),null);
+    assert.match(rejected.marker("APKC_LOCAL_JAR_REJECTED bundle "+code),expected);
+    rejected.marker(start); rejected.marker(mapped);
+    assert.equal(rejected.acceptsFrame(),false);
+  }
+  assert.match(desktopSession().marker("APKC_LOCAL_JAR_REJECTED bundle"),/Comprueba los JAR/);
+  assert.match(desktopSession().marker("APKC_LOCAL_JAR_REJECTED isolation"),/aislamiento/);
+  console.log('APKC_TYPED_JAR_REJECTIONS_SAFE_BOUNDED_OK');
   const failed=desktopSession();
   assert.match(failed.marker("APKC_LOCAL_JAR_DISPLAY_FAILED"),/pantalla X11/);
   const rejected=desktopSession();

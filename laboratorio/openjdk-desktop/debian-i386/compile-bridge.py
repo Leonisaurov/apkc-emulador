@@ -13,7 +13,7 @@ BRIDGE = (
     'SwingGuestSerialDisplay', 'SwingGuestSerialDisplay$1',
     'SwingGuestSerialDisplay$ReusableCapture',
     'SwingGuestSerialDisplay$Pointer', 'SwingGuestSerialDisplay$PointerDevice',
-    'LocalJarGuard', 'LocalJarGuard$Admission', 'LocalJarGuard$CheckedJar', 'X11VisibleWindow',
+    'LocalJarGuard', 'LocalJarGuard$Admission', 'LocalJarGuard$CheckedJar', 'LocalJarGuard$IntakeProblem', 'X11VisibleWindow',
 )
 
 

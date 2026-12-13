@@ -11,6 +11,7 @@ import java.util.Set;
 import java.util.jar.Attributes;
 import java.util.jar.JarFile;
 import java.util.zip.ZipFile;
+import java.util.zip.ZipException;
 
 /** Bounded guest-side preflight, not a sandbox or a JVM security manager. */
 public final class LocalJarGuard {
@@ -24,6 +25,20 @@ public final class LocalJarGuard {
     private static final long MAX_BUNDLE_BYTES = 32_000_000;
     private static final int MAX_JAR_ENTRIES = 512;
     private static final int MAX_BUNDLE_ENTRIES = 2_048;
+
+    private static final class IntakeProblem extends IllegalArgumentException {
+        final String tag;
+        IntakeProblem(String tag){super(tag);this.tag=tag;}
+    }
+
+    // Publish only our fixed tags. Never reflect a filename, manifest value or JVM error.
+    static String rejectionLine(String phase,Exception problem) {
+        if(!phase.equals("bundle"))return "APKC_LOCAL_JAR_REJECTED isolation";
+        String base="APKC_LOCAL_JAR_REJECTED bundle";
+        if(problem instanceof IntakeProblem intake)return base+" "+intake.tag;
+        if(problem instanceof ZipException)return base+" archive";
+        return base;
+    }
 
     record CheckedJar(Attributes attributes, long expandedBytes, int entries, String module) {}
     record Admission(int libraries, String module) {}
@@ -46,15 +61,15 @@ public final class LocalJarGuard {
     }
 
     private static long archiveSize(Path file, long cap) throws IOException {
-        if (!Files.isRegularFile(file) || Files.isSymbolicLink(file) || !Files.isReadable(file)) throw new IllegalArgumentException("media-file");
+        if (!Files.isRegularFile(file) || Files.isSymbolicLink(file) || !Files.isReadable(file)) throw new IntakeProblem("media-file");
         long size = Files.size(file);
-        if (size < 4 || size > cap) throw new IllegalArgumentException("media-file");
+        if (size < 4 || size > cap) throw new IntakeProblem("media-file");
         return size;
     }
 
     private static CheckedJar check(Path file, boolean mainJar) throws IOException {
         try (JarFile jar = new JarFile(file.toFile(), false, ZipFile.OPEN_READ, Runtime.version())) {
-            if (jar.size() > MAX_JAR_ENTRIES) throw new IllegalArgumentException("archive");
+            if (jar.size() > MAX_JAR_ENTRIES) throw new IntakeProblem("archive");
             long total = 0;
             var names = new HashSet<String>();
             for (var it = jar.entries(); it.hasMoreElements();) {
@@ -68,18 +83,18 @@ public final class LocalJarGuard {
                         name.matches("(^|.*/)\\.\\.?(/.*|$)") ||
                         name.codePoints().anyMatch(LocalJarGuard::unsafeNameCodePoint) ||
                         !names.add(Normalizer.normalize(normalized.toLowerCase(Locale.ROOT), Normalizer.Form.NFC)))
-                    throw new IllegalArgumentException("archive");
+                    throw new IntakeProblem("archive");
                 if (entry.getSize() < 0 || entry.getSize() > MAX_ENTRY_BYTES
-                        || (total += entry.getSize()) > 8_388_608) throw new IllegalArgumentException("archive");
+                        || (total += entry.getSize()) > 8_388_608) throw new IntakeProblem("archive");
             }
             var manifestEntry = jar.getEntry("META-INF/MANIFEST.MF");
             if (manifestEntry != null && manifestEntry.getSize() > 16_384)
-                throw new IllegalArgumentException("manifest");
+                throw new IntakeProblem("manifest");
             var manifest = jar.getManifest();
             var attrs = manifest == null ? new Attributes() : manifest.getMainAttributes();
             String entry = attrs.getValue("Main-Class");
             if (attrs.getValue("Launcher-Agent-Class") != null || (!mainJar && manifestClassPath(attrs) != null))
-                throw new IllegalArgumentException("manifest");
+                throw new IntakeProblem("manifest");
             String module = "";
             if (mainJar) {
                 if (entry == null) {
@@ -88,7 +103,7 @@ public final class LocalJarGuard {
                     // module path, or mixed classpath/module graph is admitted.
                     var info = jar.getJarEntry("module-info.class");
                     if (info == null || info.getSize() <= 0 || info.getSize() > 65_536 ||
-                            manifestClassPath(attrs) != null) throw new IllegalArgumentException("module");
+                            manifestClassPath(attrs) != null) throw new IntakeProblem("module");
                     ModuleDescriptor descriptor;
                     try (var stream = jar.getInputStream(info)) {
                         descriptor = ModuleDescriptor.read(stream);
@@ -97,11 +112,11 @@ public final class LocalJarGuard {
                     if (descriptor.isAutomatic() || !module.matches(MODULE) || module.length() > 128 ||
                             ModuleFinder.ofSystem().find(module).isPresent() ||
                             descriptor.requires().stream().anyMatch(r -> ModuleFinder.ofSystem().find(r.name()).isEmpty()))
-                        throw new IllegalArgumentException("module");
-                    entry = descriptor.mainClass().orElseThrow(() -> new IllegalArgumentException("module"));
+                        throw new IntakeProblem("module");
+                    entry = descriptor.mainClass().orElseThrow(() -> new IntakeProblem("module"));
                 }
                 if (!entry.matches(QUALIFIED) || jar.getJarEntry(entry.replace('.', '/') + ".class") == null)
-                    throw new IllegalArgumentException("manifest");
+                    throw new IntakeProblem("manifest");
             }
             return new CheckedJar(attrs,total,jar.size(),module);
         }
@@ -123,30 +138,30 @@ public final class LocalJarGuard {
                 // syntax, escaping, absolute URI, aliases, or transitive manifest.
                 if (!file.matches("[a-z0-9][a-z0-9._-]{0,22}\\.jar") || file.contains("..") || file.equals(MAIN)
                         || !libraries.add(file) || libraries.size() > MAX_LIBRARIES)
-                    throw new IllegalArgumentException("classpath");
+                    throw new IntakeProblem("classpath");
             }
         }
         var actual = new HashSet<String>();
         try (var stream = Files.list(media)) {
             for (var it = stream.iterator(); it.hasNext();) {
                 if (!actual.add(it.next().getFileName().toString()) || actual.size() > MAX_LIBRARIES + 1)
-                    throw new IllegalArgumentException("classpath");
+                    throw new IntakeProblem("classpath");
             }
         }
         var expected = new HashSet<>(libraries);
         expected.add(MAIN);
-        if (!actual.equals(expected)) throw new IllegalArgumentException("classpath");
+        if (!actual.equals(expected)) throw new IntakeProblem("classpath");
         long expanded = app.expandedBytes();
         int entries = app.entries();
         for (String library : libraries) {
             Path dependency = media.resolve(library);
             compressed += archiveSize(dependency, MAX_ARCHIVE_BYTES);
-            if (compressed > MAX_COMPRESSED_BUNDLE) throw new IllegalArgumentException("bundle-size");
+            if (compressed > MAX_COMPRESSED_BUNDLE) throw new IntakeProblem("bundle-size");
             CheckedJar dep = check(dependency,false);
             expanded += dep.expandedBytes();
             entries += dep.entries();
             if (expanded > MAX_BUNDLE_BYTES || entries > MAX_BUNDLE_ENTRIES)
-                throw new IllegalArgumentException("bundle-size");
+                throw new IntakeProblem("bundle-size");
         }
         return new Admission(libraries.size(),app.module());
     }
@@ -171,7 +186,7 @@ public final class LocalJarGuard {
             if (!admission.module().isEmpty()) System.out.println("APKC_LOCAL_JAR_MODULE " + admission.module());
             System.out.println("APKC_LOCAL_JAR_VALIDATED");
         } catch (Exception e) {
-            System.out.println("APKC_LOCAL_JAR_REJECTED " + phase);
+            System.out.println(rejectionLine(phase,e));
             System.exit(1);
         }
     }

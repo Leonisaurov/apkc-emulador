@@ -20,7 +20,7 @@ misma vista a una JVM en el invitado preparado con PTY.
   región de desplazamiento vertical con posición relativa del cursor (DEC DECOM),
   inserción y eliminación de líneas
   (las filas recién borradas conservan el color de fondo activo como xterm BCE),
-  16 colores, texto brillante, inverso, cursiva y subrayado (SGR),
+  256 colores indexados (SGR con punto y coma), texto brillante, inverso, cursiva y subrayado (SGR),
   cursor visible/oculto y repetición del último carácter gráfico (CSI REP), hasta 240 copias por
   comando. Dibujo DEC ACS para bordes de aplicaciones curses (G0/G1, SI/SO),
   y pantalla alterna. El modo DEC DECAWM activa o desactiva el salto
@@ -28,7 +28,7 @@ misma vista a una JVM en el invitado preparado con PTY.
   enlaces, portapapeles ni scripts. No hay HTML interpretado.
 - No es un emulador VT completo: cada escalar Unicode ocupa una celda
   lógica; el ancho doble, los grafemas compuestos,
-  la composición IME directa en la rejilla, el ratón y el historial quedan pendientes.
+  la composición IME directa en la rejilla, el color directo RGB, el ratón y el historial quedan pendientes.
 
 ## Ejecutar desde el selector
 
@@ -66,10 +66,11 @@ por UART1 sin duplicarlas. No conecta a ningún shell por sí mismo.
 ```sh
 node laboratorio/terminal/test-terminal.mjs
 node laboratorio/terminal/test-ncurses-acs.mjs # Python 3 curses y terminfo xterm
+node laboratorio/terminal/test-ncurses-colors.mjs # terminfo xterm-256color real
 CHROME=/ruta/a/chromium node laboratorio/terminal/test-terminal-browser.mjs
 ```
 
-La segunda prueba usa un servidor local de rutas fijas; verifica colores,
+La prueba de Chromium usa un servidor local de rutas fijas; verifica colores,
 teclado, tamaño, pantalla alterna y texto inerte. La prueba
 `test-chooser.cjs` conserva el selector real y simula el UART; comprueba
 composición CDP en Chromium móvil emulado, bytes UTF‑8 exactos, controles

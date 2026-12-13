@@ -7,8 +7,16 @@ const ANSI_KEYS={
   Enter:"\r",Backspace:"\x7f",Escape:"\x1b",Tab:"\t",
 };
 const APPLICATION_CURSOR={ArrowUp:"A",ArrowDown:"B",ArrowRight:"C",ArrowLeft:"D",Home:"H",End:"F"};
-const PALETTE=["#161b22","#e05b62","#7ccb7e","#d8b46a","#6a9be0","#c580da","#56c5c9","#cbd5df",
+const PALETTE16=["#161b22","#e05b62","#7ccb7e","#d8b46a","#6a9be0","#c580da","#56c5c9","#cbd5df",
   "#69778a","#ff8086","#a4e5a6","#f8d991","#9abaff","#e9aafa","#87efec","#fff"];
+// Output is chosen only from fixed RGB values and never uses CSS from the guest.
+const LEVELS=[0,95,135,175,215,255];
+const PALETTE=[...PALETTE16,...Array.from({length:216},(_,i)=>
+  `rgb(${LEVELS[Math.floor(i/36)]},${LEVELS[Math.floor(i/6)%6]},${LEVELS[i%6]})`
+),...Array.from({length:24},(_,i)=>{
+  const shade=8+i*10;
+  return `rgb(${shade},${shade},${shade})`;
+})];
 const DEFAULT_FG="#e4e9f0",DEFAULT_BG="#10151d";
 const enc=new TextEncoder();
 const boundedSize=(n,min,max)=>Number.isFinite(n)?Math.min(max,Math.max(min,Math.trunc(n))):min;

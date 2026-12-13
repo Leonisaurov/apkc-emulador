@@ -141,6 +141,23 @@ try{
     return [node.textContent.trimEnd(),style.fontStyle,style.textDecorationLine];
   }));
   assert.deepEqual(decorations,[["Both","italic","underline"],["Under","normal","underline"],["Plain","normal","none"]]);
+  await page.evaluate(()=>{
+    const e=new TextEncoder(),term=window.apkcTerminalFixture;
+    term.output(e.encode("\x1bc\x1b[?25l\x1b[38;5;19"));
+    term.output(e.encode("6;48;5;25mHot\x1b[38;5;232;48;5;255mGray\x1b[7mInv\x1b[0mDone"));
+  });
+  await visibleRows.nth(0).getByText("Done",{exact:true}).waitFor();
+  const palette=await visibleRows.nth(0).locator("span").evaluateAll(nodes=>nodes.map(node=>{
+    const style=getComputedStyle(node);
+    return [node.textContent.trimEnd(),style.color,style.backgroundColor];
+  }));
+  assert.deepEqual(palette,[
+    ["Hot","rgb(255, 0, 0)","rgb(0, 95, 175)"],
+    ["Gray","rgb(8, 8, 8)","rgb(238, 238, 238)"],
+    ["Inv","rgb(238, 238, 238)","rgb(8, 8, 8)"],
+    ["Done","rgb(228, 233, 240)","rgb(16, 21, 29)"]
+  ]);
+  console.log("APKC_TERMINAL_CHROMIUM_MOBILE_INDEXED_PALETTE_OK");
   await page.evaluate(()=>window.apkcTerminalFixture.destroy());
   assert.equal(await surface.count(),0);
   assert.deepEqual(errors,[]);

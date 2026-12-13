@@ -74,7 +74,7 @@ javac --release 17 -encoding UTF-8 -d "$tmp/classes" \
     "$tool/SwingGuestSerialDisplay.java" "$tool/LocalJarGuard.java" "$tool/X11VisibleWindow.java" \
     "$tool/SwingGuestPointerHarness.java" "$tool"/local-fixtures/*.java
 java -cp "$tmp/classes" SwingGuestPointerHarness
-python "$tool/compile-bridge.py" "$tmp/bridge.jar" -C "$tmp/classes" 'LocalJarGuard$CheckedJar.class'
+python "$tool/compile-bridge.py" "$tmp/bridge.jar"
 jar cfe "$tmp/painter.jar" proof.painter.PaintToggle -C "$tmp/classes" proof/painter/PaintToggle.class
 jar cfe "$tmp/gauge.jar" proof.controls.GaugePad -C "$tmp/classes" proof/controls/GaugePad.class
 jar cf "$tmp/no-main.jar" -C "$tmp/classes" proof/painter/PaintToggle.class

@@ -159,7 +159,7 @@ export class TerminalModel {
     }
     b.wrap=false;
   }
-  sgr(params){
+  sgr(params,parts){
     let attr={...this.attr};
     for(let i=0;i<params.length;i++){
       const p=params[i];
@@ -177,9 +177,13 @@ export class TerminalModel {
       else if(p>=90&&p<=97)attr.fg=p-82;
       else if(p>=100&&p<=107)attr.bg=p-92;
       else if(p===38||p===48){
-        // Consume unsupported extended-color operands; never treat them as separate SGR.
-        if(params[i+1]===5)i+=2;
-        else if(params[i+1]===2)i+=4;
+        // Consume the entire color group even when invalid/unsupported; its
+        // operands are not separate renditions (e.g. 3 is not italic).
+        if(params[i+1]===5){
+          const index=params[i+2];
+          if(parts[i+2]&&index<=255)attr[p===38?"fg":"bg"]=index;
+          i+=2;
+        }else if(params[i+1]===2)i+=4;
         else break;
       }
     }
@@ -245,7 +249,7 @@ export class TerminalModel {
         break;
       case "J":this.erase(p[0],true);break;
       case "K":this.erase(p[0],false);break;
-      case "m":this.sgr(p);break;
+      case "m":this.sgr(p,parts);break;
       case "s":this.save();break;
       case "u":this.restore();break;
     }

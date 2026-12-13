@@ -345,3 +345,18 @@ assert.ok(styles(0,9).slice(6).every(([,i,u,b])=>!i&&!u&&b===-1),
 emphasisOut("\x1b[3;4m\x1bcK");
 assert.deepEqual(styles(0,1),[["K",false,false,-1]],"RIS clears emphasis");
 console.log("APKC_TERMINAL_SGR_EMPHASIS_RESET_AND_ERASE_OK");
+
+const indexed=new TerminalModel(16,4);
+const colorOut=s=>indexed.write(new TextEncoder().encode(s));
+const colors=(y,n)=>indexed.screen.grid[y].slice(0,n).map(c=>[c.ch,c.fg,c.bg,c.italic,c.underline]);
+colorOut("\x1b[38;5;");
+colorOut("196;48;5;25mA\x1b[38;5;256;48;5;99999;3mB\x1b[38;5;;48;5mC");
+colorOut("\x1b[39mD\x1b[49mE\x1b[0;38;5;255;48;5;0mF\x1b[38;2;0;3;4mG");
+assert.deepEqual(colors(0,7),[
+  ["A",196,25,false,false],["B",196,25,true,false],["C",196,25,true,false],
+  ["D",-1,25,true,false],["E",-1,-1,true,false],["F",255,0,false,false],["G",255,0,false,false]
+]);
+colorOut("\x1b[2;1H\x1b[48;5;232m\x1b[K\x1b[0m\x1b[3;1H");
+assert.deepEqual(colors(1,16),Array(16).fill([" ",255,232,false,false]));
+assert.deepEqual(colors(2,1),[[" ",-1,-1,false,false]]);
+console.log("APKC_TERMINAL_INDEXED_COLORS_FRAGMENTED_RESETS_BCE_AND_BOUNDS_OK");

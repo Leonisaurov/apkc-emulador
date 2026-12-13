@@ -33,7 +33,7 @@ const server=spawn('python3',[resolve(__dirname,'../../servir.py'),resolve(dist)
         const canvas=page.getByLabel('Pantalla de OpenJDK');
         const trace=()=>page.evaluate(()=>window.serial||'');
         if(id==='reject'){
-          await status.getByText(/rechazó el archivo.*bibliotecas/).waitFor({timeout:175000});
+          await status.getByText(/rechazó el archivo.*(?:módulo|bibliotecas)/).waitFor({timeout:175000});
           assert(!await canvas.isVisible());
           assert(!(await trace()).includes('STARTED_AS_UID_1000'));
           console.log('OPENJDK17_BROWSER_MODULE_WITHOUT_MAIN_REJECTED_BEFORE_EXECUTION_OK');

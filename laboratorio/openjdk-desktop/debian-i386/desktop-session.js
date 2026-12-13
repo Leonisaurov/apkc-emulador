@@ -14,11 +14,20 @@ export function desktopSession() {
         APKC_LOCAL_JAR_NETWORK_REJECTED: "No se pudo verificar que el invitado esté aislado de la red.",
         APKC_LOCAL_JAR_DISPLAY_FAILED: "No se pudo abrir la pantalla X11 del invitado.",
       };
-      const validation = /^APKC_LOCAL_JAR_REJECTED (isolation|bundle)$/.exec(line);
+      const validation = /^APKC_LOCAL_JAR_REJECTED (isolation|bundle)(?: (media-file|archive|manifest|module|classpath|bundle-size))?$/.exec(line);
+      const issues = {
+        "media-file": "No se pudo leer un JAR dentro de los límites del perfil.",
+        archive: "El JAR no es válido o supera los límites de archivos internos.",
+        manifest: "El JAR no declara una clase de inicio válida o contiene un manifiesto no admitido.",
+        module: "El módulo Java no tiene una clase de inicio válida o requiere módulos que el invitado no incluye.",
+        classpath: "Selecciona exactamente las bibliotecas JAR locales que declara el archivo principal.",
+        "bundle-size": "El JAR y sus bibliotecas superan el tamaño total o el número de entradas admitido.",
+      };
       const exit = /^APKC_LOCAL_JAR_EXITED (\d{1,3})$/.exec(line);
       const reason = (Object.hasOwn(errors, line) && errors[line]) ||
         (validation && (validation[1] === "bundle" ?
-          "El entorno aislado rechazó el archivo. Comprueba los JAR y sus bibliotecas declaradas." :
+          ("El entorno aislado rechazó el archivo. " +
+            (issues[validation[2]] ?? "Comprueba los JAR y sus bibliotecas declaradas.")) :
           "No se pudo verificar el aislamiento del JAR.")) || (exit && (decoded ? "La aplicación se cerró." :
         "La aplicación terminó sin presentar una ventana X11.") + " Código: " + exit[1] + ".");
       if (reason) {

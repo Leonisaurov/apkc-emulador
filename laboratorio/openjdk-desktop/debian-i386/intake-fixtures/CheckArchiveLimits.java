@@ -24,7 +24,11 @@ final class CheckArchiveLimits {
     }
     static void rejects(Path media,String reason)throws IOException{
         try{LocalJarGuard.checkBundle(media);throw new AssertionError("Accepted "+reason);}
-        catch(IllegalArgumentException e){if(!reason.equals(e.getMessage()))throw new AssertionError(e);}
+        catch(IllegalArgumentException e){
+            if(!reason.equals(e.getMessage())||
+                    !LocalJarGuard.rejectionLine("bundle",e).equals("APKC_LOCAL_JAR_REJECTED bundle "+reason))
+                throw new AssertionError(e);
+        }
     }
     static void admits(Path media,int libraries)throws IOException{
         var admitted=LocalJarGuard.checkBundle(media);
@@ -85,6 +89,15 @@ final class CheckArchiveLimits {
             jar(media.resolve("a.jar"),512,null,null,false);admits(media,3);
             try(var file=new RandomAccessFile(app.toFile(),"rw")){file.setLength(1_048_577);}
             rejects(media,"media-file");
+            Files.writeString(app,"not a ZIP; fixture-private.jar");
+            try{LocalJarGuard.checkBundle(media);throw new AssertionError("Invalid ZIP admitted");}
+            catch(java.util.zip.ZipException invalid){
+                if(!LocalJarGuard.rejectionLine("bundle",invalid).equals("APKC_LOCAL_JAR_REJECTED bundle archive"))
+                    throw new AssertionError(invalid);
+            }
+            if(!LocalJarGuard.rejectionLine("bundle",new IllegalArgumentException("archive"))
+                    .equals("APKC_LOCAL_JAR_REJECTED bundle"))throw new AssertionError("non-guard message reflected");
+            System.out.println("APKC_JAVA_JAR_REJECTION_REASON_EXACT_SAFE_OK");
             System.out.println("JAVA_JAR_ARCHIVE_INTAKE_BOUNDS_OK");
         } finally{
             try(var paths=Files.list(media)){for(Path p:paths.toList())Files.delete(p);}
