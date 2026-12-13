@@ -104,6 +104,7 @@ def main():
             time.sleep(5)
         else: raise RuntimeError("guest boot did not complete within 1200 s")
     record("boot-seconds.txt",time.monotonic()-start)
+    print("BOOT_COMPLETED",time.monotonic()-start,flush=True)
     stage="device"
     props={k:prop(k) for k in ["ro.build.fingerprint","ro.build.version.sdk","ro.product.cpu.abi","ro.product.cpu.abilist","ro.kernel.qemu","ro.hardware","ro.opengles.version","ro.hardware.vulkan","ro.dalvik.vm.native.bridge"]}
     props["uname"]=adb("shell","uname","-m")
@@ -115,16 +116,19 @@ def main():
     adb("shell","pm","list","features",name="features.txt",limit=60)
     try: parsed=json.loads(vk)
     except Exception: raise RuntimeError("Vulkan vkjson is not valid JSON")
-    def apis(o):
-        if isinstance(o,dict):
-            for k,v in o.items():
-                if k=="apiVersion" and isinstance(v,int): yield v
-                yield from apis(v)
-        elif isinstance(o,list):
-            for v in o: yield from apis(v)
-    versions=list(apis(parsed))
-    record("vulkan-versions.txt",versions)
-    if not versions or max(versions)<0x400003: raise RuntimeError("Vulkan physical device version not verified")
+    # Android 37 vkjson serializes uint32 values as integral JSON floats.
+    # Require a physical device's properties, not merely the instance API version.
+    devices=[]
+    for device in parsed.get("devices",[]):
+        p=device.get("properties",{})
+        v=p.get("apiVersion")
+        if isinstance(v,(int,float)) and not isinstance(v,bool) and 0<=v<=0xffffffff and int(v)==v:
+            devices.append({"apiVersion":int(v),"deviceName":p.get("deviceName"),"deviceType":p.get("deviceType")})
+    record("vulkan-physical-devices.json",json.dumps(devices,indent=2))
+    if not devices or max(d["apiVersion"] for d in devices)<0x400003:
+        raise RuntimeError("Vulkan physical device version not verified")
+    print("DEVICE_PREFLIGHT PASS",json.dumps(props),json.dumps(devices),flush=True)
+    adb("shell","input","keyevent","82",limit=60,required=False)
     capture(E,"android-home.png")
     stage="install"
     installed=adb("install",str(apk),name="install.txt",limit=300)
@@ -144,7 +148,7 @@ def main():
         start_out=adb("shell","am","start","-W","-n",COMP,limit=240,required=False)
         save("am-start-W.txt",start_out)
         images=[]
-        for i,wait in enumerate([1,5,15,30]):
+        for i,wait in enumerate([1,5,15,30,45]):
             time.sleep(wait)
             m=capture(run,f"screen-{i+1}.png")
             m["elapsed_ms"]=round((time.monotonic()-started)*1000,1)
