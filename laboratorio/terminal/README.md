@@ -201,3 +201,36 @@ Esta prueba no abre un huésped v86 ni usa la red. Véase
 xterm-256color las secuencias que emite ncurses y coteja texto en cursiva,
 subrayado, combinado y normal. Requiere Python/ncurses con soporte de
 cursiva y ese terminfo. El fondo aplicado al borrar no hereda subrayado.
+
+### Gráficos en la terminal experimental
+
+La terminal propia interpreta estos subconjuntos sin usar un emulador de
+terminal externo ni convertir la salida invitada en HTML o URLs:
+
+| Secuencia | Ruta probada |
+| --- | --- |
+| DEC SIXEL (DCS) | Imágenes raster RGB/HLS con transparencias, repetición, bandas y repintado. Hasta 512 × 512 píxeles. |
+| iTerm2 OSC 1337 | Imagen PNG estática en un único registro `File=inline=1` y hasta 128 KiB. Para el `imgcat` oficial usa `imgcat --legacy imagen.png`; el modo multipartes no se admite. |
+| Kitty APC | Imagen directa de un solo bloque `a=T,t=d`, píxeles RGB24/RGBA32 y hasta 4096 caracteres base64. No equivale al modo predeterminado de `kitty +kitten icat`. |
+
+Las imágenes se anclan a la celda actual; conservan su tamaño en píxeles y no
+mueven el cursor. No se interpretan aún dimensiones de presentación, relación
+de aspecto especial, recorte parcial, consultas, IDs, imagen persistente entre
+sesiones, animaciones ni transferencia de archivos. Se guardan hasta cuatro
+imágenes y 262,144 píxeles por pantalla; al llegar al límite se descartan las
+más antiguas. El modo alternativo no pisa imágenes de la pantalla principal.
+No se abren archivos del anfitrión, enlaces, portapapeles, PNG en red ni
+rutas de archivos enviadas por una secuencia. La terminal sigue sin prometer
+compatibilidad total con DEC VT, xterm, iTerm2 o Kitty.
+
+```sh
+node laboratorio/terminal/test-graphics-model.mjs
+node laboratorio/terminal/test-sixel.mjs --imagemagick
+node laboratorio/terminal/test-iterm-image.mjs
+node laboratorio/terminal/test-kitty-image.mjs
+CHROME=/path/to/chromium node laboratorio/terminal/test-terminal-browser.mjs --graphics
+```
+
+La última prueba usa Chromium en modo táctil emulado comparando píxeles
+exactos de dos imágenes generadas con ImageMagick y una trama Kitty local.
+No arranca Java, el invitado ni un teléfono real en esa prueba.

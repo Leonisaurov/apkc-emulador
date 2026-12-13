@@ -55,10 +55,64 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
   screen.setAttribute("aria-description","Con el foco, el teclado se envía a la terminal. Mayúsculas + Escape sale del foco.");
   const display=doc.createElement("pre");
   display.className="apkc-terminal-grid";
-  screen.append(display);
+  const images=doc.createElement("div");
+  images.className="apkc-terminal-images";
+  const page=doc.createElement("div");
+  page.className="apkc-terminal-page";
+  page.append(display,images);
+  screen.append(page);
   target.append(screen);
   let destroyed=false,frame=null;
-  let painted=[];
+  let painted=[], renderedImages=null, renderedNodes=new Map(), pngInFlight=0;
+  const requestedPng=new WeakSet();
+  function pumpPNGs(){
+    if(destroyed||typeof win.createImageBitmap!=="function")return;
+    for(const [image,canvas] of renderedNodes){
+      if(pngInFlight>=2)return;
+      if(image.mime!=="image/png"||requestedPng.has(canvas))continue;
+      requestedPng.add(canvas);
+      const context=canvas.getContext("2d");
+      if(!context)continue;
+      pngInFlight++;
+      // Decode sanitized local bytes via a Blob, never a URL, HTML, or script.
+      Promise.resolve().then(()=>win.createImageBitmap(new win.Blob([image.bytes],{type:"image/png"}))).then(bitmap=>{
+        try{
+          if(!destroyed&&renderedNodes.get(image)===canvas&&bitmap.width===image.width&&bitmap.height===image.height)
+            context.drawImage(bitmap,0,0);
+        }finally {bitmap.close();}
+      }).catch(()=>{
+        if(renderedNodes.get(image)===canvas)canvas.remove();
+      }).finally(()=>{pngInFlight--;pumpPNGs();});
+    }
+  }
+  function paintGraphics(list){
+    if(renderedImages===list)return;
+    renderedImages=list;
+    for(const [image,node] of renderedNodes)
+      if(!list.includes(image)){node.remove();renderedNodes.delete(image);}
+    for(const image of list){
+      if(renderedNodes.has(image))continue;
+      const canvas=doc.createElement("canvas");
+      canvas.className="apkc-terminal-image";
+      canvas.setAttribute("role","img");
+      canvas.setAttribute("aria-label",image.protocol==="sixel"?"Imagen SIXEL":
+        image.protocol==="osc"?"Imagen iTerm2":"Imagen Kitty");
+      canvas.width=image.width;
+      canvas.height=image.height;
+      canvas.style.left=image.x+"ch";
+      canvas.style.top=image.y*1.25+"em";
+      renderedNodes.set(image,canvas);
+      images.append(canvas);
+      const context=canvas.getContext("2d");
+      if(!context)continue;
+      if(image.rgba){
+        const raster=context.createImageData(image.width,image.height);
+        raster.data.set(image.rgba);
+        context.putImageData(raster,0,0);
+      }
+    }
+    pumpPNGs();
+  }
 
   function style(a,cursor){
     let fg=a.fg<0?DEFAULT_FG:PALETTE[a.fg],bg=a.bg<0?DEFAULT_BG:PALETTE[a.bg];
@@ -103,6 +157,7 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
       painted[y]={line,cells:cells.slice(),cursor};
     }
     while(painted.length>model.rows)painted.pop().line.remove();
+    paintGraphics(data.images);
   }
   function schedule(){if(!destroyed&&frame===null)frame=win.requestAnimationFrame(paint);}
   function input(event){
@@ -135,6 +190,7 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
       destroyed=true;
       if(frame!==null)win.cancelAnimationFrame(frame);
       painted=[];
+      renderedNodes.clear();renderedImages=null;
       screen.removeEventListener("keydown",input);
       screen.remove();
     },

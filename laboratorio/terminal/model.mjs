@@ -1,5 +1,14 @@
+import {decodeSixel,SIXEL_MAX_BYTES} from "./sixel.mjs";
+import {decodeItermImage,MAX_ITERM_OSC_CHARS} from "./iterm-image.mjs";
+import {decodeKittyImage,MAX_KITTY_APC_CHARS} from "./kitty-image.mjs";
+
 export const MAX_TERMINAL_CHUNK=65536;
 const MAX_COLUMNS=240, MAX_ROWS=80, MAX_CSI_CHARS=48, MAX_PARAMS=16;
+const MAX_IMAGES=4, MAX_IMAGE_PIXELS=262144;
+// Image tiles use an explicit 8×18-pixel logical grid. CSS keeps the anchor
+// attached to terminal rows and clips the viewport without stretching pixels.
+const imageCols=image=>Math.ceil(image.width/8);
+const imageRows=image=>Math.ceil(image.height/18);
 const blank=Object.freeze({ch:" ",fg:-1,bg:-1,bold:false,inverse:false,italic:false,underline:false});
 const normal=Object.freeze({fg:-1,bg:-1,bold:false,inverse:false,italic:false,underline:false});
 const specialGraphics=Array.from("◆▒␉␌␍␊°±␤␋┘┐┌└┼⎺⎻─⎼⎽├┤┴┬│≤≥π≠£·");
@@ -23,7 +32,7 @@ export class TerminalModel {
     // BCE keeps the active background, but cleared cells are not underlined.
     return this.attr===normal?blank:{ch:" ",...this.attr,italic:false,underline:false};
   }
-  newScreen(){return {grid:Array.from({length:this.rows},()=>this.newRow()),x:0,y:0,wrap:false,saved:null,top:0,bottom:this.rows-1,origin:false,g0:false,g1:false,gl:0};}
+  newScreen(){return {grid:Array.from({length:this.rows},()=>this.newRow()),x:0,y:0,wrap:false,saved:null,top:0,bottom:this.rows-1,origin:false,g0:false,g1:false,gl:0,images:[]};}
   get screen(){return this.alt??this.main;}
   resetTabs(){
     this.tabs=new Uint8Array(MAX_COLUMNS);
@@ -38,7 +47,62 @@ export class TerminalModel {
     }
     this.cursor(x,b.y);
   }
-  resetParser(){this.state="text";this.sequence="";this.osc=false;this.designation=null;this.lastGraphic=null;}
+  resetParser(){
+    this.state="text";this.sequence="";this.osc=false;this.designation=null;this.lastGraphic=null;
+    this.graphicMode=null;this.graphicHead="";this.graphicPayload="";
+  }
+  startString(mode){
+    this.state="string";
+    this.osc=mode==="osc";
+    this.graphicMode=mode;
+    this.graphicHead="";
+    this.graphicPayload="";
+  }
+  appendGraphic(ch,code){
+    if(!this.graphicMode)return;
+    if(code<32||code>126){this.graphicMode=null;this.graphicPayload="";return;}
+    const mode=this.graphicMode;
+    if(mode==="osc"||mode==="apc"){
+      const expected=mode==="osc"?"1337;":"G";
+      if(this.graphicHead.length<expected.length){
+        this.graphicHead+=ch;
+        if(!expected.startsWith(this.graphicHead))this.graphicMode=null;
+        return;
+      }
+    }else if(mode==="dcs"){
+      if(ch==="q"){this.graphicMode="sixel";return;}
+      if(!/^[0-9;]$/.test(ch)||this.graphicHead.length>=24)this.graphicMode=null;
+      else this.graphicHead+=ch;
+      return;
+    }
+    const cap=mode==="sixel"?SIXEL_MAX_BYTES:mode==="osc"?MAX_ITERM_OSC_CHARS:MAX_KITTY_APC_CHARS;
+    if(this.graphicPayload.length>=cap){this.graphicMode=null;this.graphicPayload="";return;}
+    this.graphicPayload+=ch;
+  }
+  finishGraphic(){
+    const mode=this.graphicMode;
+    if(!this.graphicPayload||mode===null||this.remainingGraphics===0)return;
+    this.remainingGraphics--;
+    const decoded=mode==="sixel"?decodeSixel(this.graphicHead,this.graphicPayload):
+      mode==="osc"?decodeItermImage(this.graphicPayload):mode==="apc"?decodeKittyImage(this.graphicPayload):null;
+    if(!decoded)return;
+    const {width,height}=decoded, pixels=width*height;
+    if(!Number.isSafeInteger(pixels)||pixels<1||pixels>MAX_IMAGE_PIXELS)return;
+    const b=this.screen;
+    const old=b.images.slice();
+    let total=old.reduce((sum,i)=>sum+i.width*i.height,0);
+    while(old.length>=MAX_IMAGES||total+pixels>MAX_IMAGE_PIXELS){
+      const dropped=old.shift();
+      total-=dropped.width*dropped.height;
+    }
+    b.images=[...old,{...decoded,protocol:mode,x:b.x,y:b.y}];
+  }
+  eraseImages(x0,x1,y0,y1,full=false){
+    const b=this.screen;
+    const survivors=full?[]:b.images.filter(i=>i.protocol==="apc"||
+      i.x>=x1||i.x+imageCols(i)<=x0||i.y>=y1||i.y+imageRows(i)<=y0);
+    if(survivors.length!==b.images.length)b.images=survivors;
+  }
   reset(){
     this.main=this.newScreen();
     this.alt=null;
@@ -57,6 +121,7 @@ export class TerminalModel {
       if(!b)continue;
       b.grid=b.grid.slice(0,rows).map(row=>row.slice(0,cols).concat(Array(Math.max(0,cols-row.length)).fill(blank)));
       while(b.grid.length<rows)b.grid.push(this.newRow());
+      b.images=b.images.filter(i=>i.x<cols&&i.y<rows);
       b.x=clamp(b.x,0,cols-1);b.y=clamp(b.y,0,rows-1);b.wrap=false;
       if(heightChanged){b.top=0;b.bottom=rows-1;}
       if(b.saved){b.saved.x=clamp(b.saved.x,0,cols-1);b.saved.y=clamp(b.saved.y,0,rows-1);}
@@ -66,6 +131,7 @@ export class TerminalModel {
   write(bytes){
     if(!(bytes instanceof Uint8Array)||bytes.byteLength>MAX_TERMINAL_CHUNK)
       throw new TypeError("Expected a Uint8Array of at most 64 KiB.");
+    this.remainingGraphics=8;
     for(const ch of this.decoder.decode(bytes,{stream:true}))this.consume(ch);
   }
   finish(){
@@ -78,6 +144,7 @@ export class TerminalModel {
     const code=ch.codePointAt(0);
     if((b.gl===0?b.g0:b.g1)&&code>=0x5f&&code<=0x7e)
       ch=code===0x5f?" ":specialGraphics[code-0x60];
+    if(b.images.length)this.eraseImages(b.x,b.x+1,b.y,b.y+1);
     b.grid[b.y][b.x]={ch,...this.attr};
     if(b.x<this.cols-1)b.x++;
     else b.wrap=this.autoWrap;
@@ -95,7 +162,18 @@ export class TerminalModel {
     else if(b.y>0)b.y--;
   }
   shiftLines(top,bottom,count,down){
-    const grid=this.screen.grid, n=Math.min(count,bottom-top+1);
+    const b=this.screen, grid=b.grid, n=Math.min(count,bottom-top+1);
+    if(b.images.some(i=>i.y<=bottom&&i.y+imageRows(i)>top)){
+      const moved=[];
+      for(const i of b.images){
+        if(i.y>bottom||i.y+imageRows(i)<=top)moved.push(i);
+        else if(i.y>=top&&i.y+imageRows(i)-1<=bottom){
+          const y=i.y+(down?n:-n);
+          if(y>=top&&y+imageRows(i)-1<=bottom)moved.push({...i,y});
+        }
+      }
+      b.images=moved;
+    }
     // xterm advertises BCE: program-driven scrolling erases the vacated
     // rows with the current rendition, just like an explicit line erase.
     const cell=this.eraseCell();
@@ -136,6 +214,7 @@ export class TerminalModel {
   editCharacters(command,count){
     const b=this.screen, row=b.grid[b.y], remaining=this.cols-b.x;
     const n=Math.min(count,remaining), cell=this.eraseCell();
+    if(b.images.length)this.eraseImages(b.x,command==="X"?b.x+n:this.cols,b.y,b.y+1);
     if(command==="@"){
       row.copyWithin(b.x+n,b.x,this.cols-n);
       row.fill(cell,b.x,b.x+n);
@@ -150,8 +229,21 @@ export class TerminalModel {
     const cell=this.eraseCell();
     if(!screen){
       const range=mode===0?[b.x,this.cols]:mode===1?[0,b.x+1]:mode===2?[0,this.cols]:null;
-      if(range)b.grid[b.y].fill(cell,...range);
+      if(range){
+        b.grid[b.y].fill(cell,...range);
+        if(b.images.length)this.eraseImages(range[0],range[1],b.y,b.y+1);
+      }
     }else if(mode===0||mode===1||mode===2){
+      if(b.images.length){
+        if(mode===2)this.eraseImages(0,this.cols,0,this.rows,true);
+        else if(mode===0){
+          this.eraseImages(b.x,this.cols,b.y,b.y+1);
+          this.eraseImages(0,this.cols,b.y+1,this.rows);
+        }else{
+          this.eraseImages(0,b.x+1,b.y,b.y+1);
+          this.eraseImages(0,this.cols,0,b.y);
+        }
+      }
       for(let y=0;y<this.rows;y++){
         if(mode===2||(mode===0&&y>b.y)||(mode===1&&y<b.y))b.grid[y].fill(cell);
         else if(y===b.y)b.grid[y].fill(cell,mode===0?b.x:0,mode===1?b.x+1:this.cols);
@@ -258,8 +350,11 @@ export class TerminalModel {
     const n=ch.codePointAt(0);
     if(this.state==="string"||this.state==="stringEsc"){
       if(n===0x9c||(this.osc&&n===7)||(this.state==="stringEsc"&&ch==="\\")){
+        if(this.state!=="stringEsc"||ch==="\\")this.finishGraphic();
         this.resetParser();return;
       }
+      if(this.state==="stringEsc"){this.graphicMode=null;this.graphicPayload="";}
+      else if(n!==27)this.appendGraphic(ch,n);
       this.state=n===27?"stringEsc":"string";
       return;
     }
@@ -277,7 +372,7 @@ export class TerminalModel {
       if(designation&&(ch==="0"||ch==="B"))this.screen[designation==="("?"g0":"g1"]=ch==="0";
       if(!direct)return;
       if(ch==="["){this.state="csi";this.lastGraphic=graphic;return;}
-      if("]P_^X".includes(ch)){this.state="string";this.osc=ch==="]";return;}
+      if("]P_^X".includes(ch)){this.startString({"]":"osc",P:"dcs",_:"apc"}[ch]??null);return;}
       if(ch==="7")this.save(true);
       else if(ch==="8")this.restore(true);
       else if(ch==="D")this.linefeed();
@@ -301,7 +396,7 @@ export class TerminalModel {
     if(n===0x9b){this.state="csi";return;}
     if(n>=32&&(n<127||n>=160)){this.put(ch);this.lastGraphic=ch;return;}
     this.lastGraphic=null;
-    if([0x90,0x98,0x9d,0x9e,0x9f].includes(n)){this.state="string";this.osc=n===0x9d;return;}
+    if([0x90,0x98,0x9d,0x9e,0x9f].includes(n)){this.startString({0x90:"dcs",0x9d:"osc",0x9f:"apc"}[n]??null);return;}
     if(n===14||n===15)this.screen.gl=n===14?1:0;
     else if(n===13)this.cursor(0,this.screen.y);
     else if(n===10||n===11||n===12)this.linefeed();

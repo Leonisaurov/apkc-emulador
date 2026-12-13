@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import http from "node:http";
+import {execFileSync} from "node:child_process";
 import {readFile} from "node:fs/promises";
 import {createRequire} from "node:module";
 const {chromium}=createRequire(import.meta.url)("playwright");
 const root=new URL("./",import.meta.url);
-const types={"/fixture.html":"text/html","/terminal.css":"text/css","/view.mjs":"text/javascript","/model.mjs":"text/javascript","/wire.mjs":"text/javascript"};
+const types={"/fixture.html":"text/html","/terminal.css":"text/css","/view.mjs":"text/javascript","/model.mjs":"text/javascript","/wire.mjs":"text/javascript","/sixel.mjs":"text/javascript","/iterm-image.mjs":"text/javascript","/kitty-image.mjs":"text/javascript"};
 const server=http.createServer(async(req,res)=>{
   if(req.method!=="GET"||!Object.hasOwn(types,req.url)){res.writeHead(404).end();return;}
   const payload=await readFile(new URL(req.url.slice(1),root));
@@ -158,6 +159,46 @@ try{
     ["Done","rgb(228, 233, 240)","rgb(16, 21, 29)"]
   ]);
   console.log("APKC_TERMINAL_CHROMIUM_MOBILE_INDEXED_PALETTE_OK");
+  if(process.argv.includes("--graphics")) {
+    // Independent encoder outputs. In Chromium the terminal must paint each
+    // RGBA pixel; the reference is the PPM source, not our decoder.
+    const columns=11, rows=7;
+    const rgb=Buffer.from(Uint8Array.from({length:columns*rows*3},(_,i)=>
+      ((Math.floor(i/3)+i%3)%3===0?255:0)));
+    const source=Buffer.concat([Buffer.from(`P6\n${columns} ${rows}\n255\n`),rgb]);
+    const sixel=execFileSync("convert",["ppm:-","sixel:-"],{input:source,maxBuffer:32768}).toString("ascii");
+    const png=execFileSync("convert",["ppm:-","PNG32:-"],{input:source,maxBuffer:32768});
+    const iterm="\x1b]1337;File=inline=1;type=image/png;size="+png.length+":"+png.toString("base64")+"\x07";
+    const kitty="\x1b_Ga=T,t=d,f=32,s=2,v=1,q=2;"+Buffer.from([14,153,208,255,9,240,18,111]).toString("base64")+"\x1b\\";
+    await page.evaluate(({sixel,iterm,kitty})=>{
+      const e=new TextEncoder(),t=window.apkcTerminalFixture;
+      const feed=value=>{const data=e.encode(value);for(let i=0;i<data.length;i+=7)t.output(data.slice(i,i+7));};
+      feed("\x1bc\x1b[?25l\x1b[2;3H");feed(sixel);feed("\x1b[4;5H");feed(iterm);
+      feed("\x1b[6;7H");feed(kitty);
+      feed("\x1b]1337;File=inline=0:"+btoa("<html>")+"\x07");
+      feed("\x1b]52;c;SGVsbG8=\x07\x1b]8;;https://outside.invalid/test\x1b\\");
+    },{sixel,iterm,kitty});
+    const images=surface.locator("canvas.apkc-terminal-image");
+    await page.waitForFunction(()=>[...document.querySelectorAll(".apkc-terminal-image")].slice(0,2).length===2&&
+      document.querySelectorAll(".apkc-terminal-image")[1].getContext("2d").getImageData(0,0,1,1).data[3]===255);
+    assert.equal(await images.count(),3);
+    const sourceRGBA=Array.from({length:columns*rows},(_,i)=>[...rgb.subarray(i*3,i*3+3),255]).flat();
+    const read=async i=>images.nth(i).evaluate(c=>Array.from(c.getContext("2d").getImageData(0,0,c.width,c.height).data));
+    assert.deepEqual(await read(0),sourceRGBA);
+    assert.deepEqual(await read(1),sourceRGBA);
+    const raw=await read(2);
+    assert.deepEqual(raw.slice(0,4),[14,153,208,255]);
+    assert.ok(raw.slice(4,7).every((n,i)=>Math.abs(n-[9,240,18][i])<=2));
+    assert.equal(raw[7],111);
+    await page.evaluate(()=>window.apkcTerminalFixture.output(new TextEncoder().encode("\x1b[?1049h")));
+    await page.waitForFunction(()=>!document.querySelector(".apkc-terminal-image"));
+    await page.evaluate(()=>window.apkcTerminalFixture.output(new TextEncoder().encode("\x1b[?1049l")));
+    await images.nth(2).waitFor();
+    await page.evaluate(()=>window.apkcTerminalFixture.output(new TextEncoder().encode("\x1b[2J")));
+    await page.waitForFunction(()=>!document.querySelector(".apkc-terminal-image"));
+    assert.equal(await surface.locator("script,img,a").count(),0);
+    console.log("APKC_TERMINAL_CHROMIUM_SIXEL_ITERM_KITTY_EXACT_PIXELS_OK");
+  }
   await page.evaluate(()=>window.apkcTerminalFixture.destroy());
   assert.equal(await surface.count(),0);
   assert.deepEqual(errors,[]);

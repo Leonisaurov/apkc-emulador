@@ -28,3 +28,10 @@
 .terminal-key-grid { display: flex; flex-wrap: wrap; gap: .35rem; }
 .terminal-key-grid button { min-width: 44px; }
 .terminal-size { display: flex; align-items: center; gap: .5rem; }
+
+.apkc-terminal-page { position: relative; width: max-content; min-width: 100%; }
+.apkc-terminal-images {
+  position: absolute; inset: 0; overflow: hidden; pointer-events: none;
+  font: 400 .875rem/1.25 ui-monospace, monospace;
+}
+.apkc-terminal-image { position: absolute; image-rendering: pixelated; }
