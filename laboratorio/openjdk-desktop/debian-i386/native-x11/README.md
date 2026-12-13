@@ -65,3 +65,19 @@ El `a` llegó a la ventana X11 de xev como KeyPress/KeyRelease reales.
 Tras cambiar el puntero no se registraron `b` ni Return en xev; la
 ventana quedó visible en (340,180) con 190×130 píxeles. La transición
 consumió únicamente los artefactos locales de arranque.
+
+## Selección no predeterminada en el diálogo real
+
+Añade `--choice` al mismo comando de Chromium para abrir el diálogo con
+**Cancel** (predeterminado, código 17) y **Approve** (código 37). No envía
+Return: pulsa el centro del botón **Approve** en (126,129). Verifica la
+selección devuelta por el proceso original de Debian, su código 37,
+que no aparece el 17 y que la ventana se borra mientras `xev` conserva
+posición, dimensiones, visibilidad y el píxel de control. `xev` también
+debe haber recibido presión y liberación reales antes de la selección.
+
+Prueba de referencia sobre el árbol publicado `432f51b`:
+`V86_STOCK_XMESSAGE_NONDEFAULT_APPROVE_RETURN37_OK`. Se comprobó en el
+invitado que no hay NIC adjunta ni ruta IPv4; Chromium sólo pidió los
+recursos locales de arranque. No se añadió el ejecutable al selector
+general ni se prueba el escritorio anfitrión.

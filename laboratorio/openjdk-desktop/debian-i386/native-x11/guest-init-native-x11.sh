@@ -35,12 +35,27 @@ until [ -S /tmp/.X11-unix/X81 ]; do
  $B sleep 1
 done
 echo DEBIAN_I386_XVFB_SOCKET_READY
+choice=0
+case " $($B cat /proc/cmdline) " in *" apkc.x11-choice=1 "*) choice=1 ;; esac
+if [ "$choice" = 1 ]; then
+ [ -e /sys/class/net/lo ] && [ -r /proc/net/route ] &&
+  [ "$($B wc -l < /proc/net/route)" -le 1 ] || exit 8
+ for iface in /sys/class/net/*; do
+  [ ! -e "$iface/device" ] || exit 8
+ done
+ echo GUEST_X11_CHOICE_NIC_FREE
+fi
 (
  set +e
- /usr/bin/xmessage -title "Guest Xmessage" -geometry 230x110+35+35 -buttons Close:17 -default Close 'Stock Debian xmessage client'
+ if [ "$choice" = 1 ]; then
+  /usr/bin/xmessage -title "Guest Xmessage" -geometry 230x110+35+35 \
+   -buttons Cancel:17,Approve:37 -default Cancel -print 'Choose an X11 action'
+ else
+  /usr/bin/xmessage -title "Guest Xmessage" -geometry 230x110+35+35 -buttons Close:17 -default Close 'Stock Debian xmessage client'
+ fi
  rc=$?
  echo "GUEST_XMESSAGE_EXIT $rc"
- if [ "$rc" -eq 17 ]; then
+ if [ "$rc" -eq 17 ] || { [ "$choice" = 1 ] && [ "$rc" -eq 37 ]; }; then
   echo GUEST_XEV_REMAINING_BOUNDS
   /usr/bin/xwininfo -name "Guest Xev"
  fi

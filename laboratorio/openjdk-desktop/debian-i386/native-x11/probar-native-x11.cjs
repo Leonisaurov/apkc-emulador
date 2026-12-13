@@ -1,9 +1,11 @@
 const {chromium}=require('playwright');
 const fs=require('node:fs'),http=require('node:http'),path=require('node:path'),assert=require('node:assert/strict');
 // Local test server only. It serves fixed artifact paths and accepts only GET.
-const [pinned, kernel, initrd, disk] = process.argv.slice(2);
+const [pinned, kernel, initrd, disk, scenario] = process.argv.slice(2);
 assert(pinned && kernel && initrd && disk,
   "usage: probar-native-x11.cjs pinned-inputs tinycore-vmlinuz boot.gz desktop.ext2");
+const choice=scenario==='--choice';
+assert(scenario===undefined || choice);
 const marker='SWING_FRAME_PNG';
 const mem=512, wait=225000;
 const files = new Map([
@@ -18,7 +20,7 @@ let ranges=0, diskBytes=0; const methods=new Set(); const pageHTML=`<!doctype ht
 window.vm=new V86({wasm_path:'/v86.wasm',memory_size:${mem}*1024*1024,vga_memory_size:8*1024*1024,uart1:true,net_device:{type:'none'},
 screen_container:document.getElementById('screen'),bios:{url:'/seabios.bin'},vga_bios:{url:'/vgabios.bin'},
 bzimage:{url:'/guest-kernel',size:${size('/guest-kernel')},async:false},initrd:{url:'/guest-initrd',size:${size('/guest-initrd')},async:false},
-hda:{url:'/guest-disk',size:${size('/guest-disk')},async:true},cmdline:'tsc=reliable random.trust_cpu=on console=tty0 console=ttyS0 rdinit=/init',autostart:true});
+hda:{url:'/guest-disk',size:${size('/guest-disk')},async:true},cmdline:'tsc=reliable random.trust_cpu=on console=tty0 console=ttyS0 rdinit=/init${choice?' apkc.x11-choice=1':''}',autostart:true});
 ${fs.readFileSync(path.join(__dirname,'..','visible-panel.js'),'utf8')}</script>`;
 const srv=http.createServer((q,r)=>{methods.add(q.method+' '+q.url); if(q.method!=='GET')return r.writeHead(405).end();
 if(q.url==='/')return r.writeHead(200,{'Content-Type':'text/html'}).end(pageHTML);
@@ -57,6 +59,15 @@ assert.notDeepEqual(beforeA,[0,0,0,255]);assert.notDeepEqual(beforeB,[0,0,0,255]
 const first = await canvas.screenshot({path:path.join(path.dirname(disk),'x11-native-before.png')});
 await canvas.click({position:{x:410,y:225}});
 await page.waitForFunction(()=>/ButtonPress event/.test(window.serial)&&/ButtonRelease event/.test(window.serial)&&window.frames>=2,undefined,{timeout:45000});
+if (choice) {
+ assert.match(await page.evaluate(()=>window.serial),/GUEST_X11_CHOICE_NIC_FREE/);
+ // The immutable lab fixture uses two buttons, and Cancel is the default.
+ await canvas.click({position:{x:126,y:129}});
+ await page.waitForFunction(()=>/\bApprove\b[\s\S]*GUEST_XMESSAGE_EXIT 37[\s\S]*GUEST_XEV_REMAINING_BOUNDS[\s\S]*IsViewable/.test(window.serial), undefined, {timeout:60000});
+ assert.doesNotMatch(await page.evaluate(()=>window.serial),/GUEST_XMESSAGE_EXIT 17/);
+ const beforeFrame=await page.evaluate(()=>window.frames);
+ await page.waitForFunction(beforeFrame=>window.frames>beforeFrame||document.querySelector('#openjdk').getContext('2d').getImageData(180,85,1,1).data[0]===0,beforeFrame,{timeout:30_000});
+} else {
 // Press a key over the xev window. Then move the X pointer into xmessage's
 // text area (not its Close button), press another key and Return.
 await canvas.focus();
@@ -70,6 +81,7 @@ await page.waitForFunction(()=>window.frames>=5,undefined,{timeout:45000});
 assert(!((await page.evaluate(()=>window.serial)).includes('keysym 0x62, b')));
 await page.keyboard.press('Enter');
 await page.waitForFunction(()=>window.serial.includes('GUEST_XMESSAGE_EXIT 17')&&window.frames>=6&&/GUEST_XEV_REMAINING_BOUNDS[\s\S]*Map State: IsViewable/.test(window.serial),undefined,{timeout:45000});
+ }
 const finalSerial = await page.evaluate(()=>window.serial);
 const remaining = finalSerial.split('GUEST_XEV_REMAINING_BOUNDS').at(-1);
 assert.match(remaining,/Absolute upper-left X:\s+340/);
@@ -85,6 +97,6 @@ assert.notDeepEqual(after,first);
 } finally {clearInterval(report);}
 console.log('GUEST_TAIL:',(await page.evaluate(()=>window.serial)).slice(-3000));
 assert.deepEqual(errors,[]);assert.deepEqual(blocked,[]);assert.deepEqual(ws,[]);
-console.log('V86_GUEST_X11_KEY_TARGET_SWITCH_AND_WINDOW_BOUNDS_OK',marker,[...methods].join(';'),ranges,diskBytes);
+console.log(choice ? 'V86_STOCK_XMESSAGE_NONDEFAULT_APPROVE_RETURN37_OK' : 'V86_GUEST_X11_KEY_TARGET_SWITCH_AND_WINDOW_BOUNDS_OK',marker,[...methods].join(';'),ranges,diskBytes);
 } finally {await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;}).finally(()=>srv.close());
