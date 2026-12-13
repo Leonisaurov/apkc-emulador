@@ -1,4 +1,4 @@
-// iTerm2 inline single-record images; never interpret OSC as a file transfer.
+// iTerm2 inline PNG and baseline JPEG; never interpret OSC as a file transfer.
 // https://iterm2.com/documentation-images.html and https://www.w3.org/TR/png-3/
 const MAX_BYTES = 128 * 1024;
 const MAX_HEADER = 1024;
@@ -94,6 +94,89 @@ export function safeTerminalPng(bytes) {
   return null;
 }
 
+// Bounded subset of ITU-T T.81 (Annex B): one sequential baseline scan.
+export function safeTerminalJpeg(bytes) {
+  if(!(bytes instanceof Uint8Array)||bytes.length>MAX_BYTES||bytes.length<20||
+     bytes[0]!==0xff||bytes[1]!==0xd8)return null;
+  const u16=p=>bytes[p]*256+bytes[p+1];
+  const quant=new Set(),huff=new Set(),components=new Map(),keep=[bytes.subarray(0,2)];
+  let width=0,height=0,p=2,count=0,hasJfif=false;
+  while(p+4<=bytes.length&&++count<=MAX_CHUNKS){
+    if(bytes[p]!==0xff)return null;
+    const tag=bytes[p+1],len=u16(p+2),start=p+4,end=p+2+len;
+    if(len<2||end>bytes.length)return null;
+    let preserve=true;
+    if(tag===0xe0&&len>=7&&String.fromCharCode(...bytes.subarray(start,start+5))==="JFIF\0"){
+      if(hasJfif||len!==16||bytes[end-2]||bytes[end-1])return null;
+      hasJfif=true;
+    }else if(tag===0xee){
+      // Adobe APP14 can change the color transform; never silently strip it.
+      return null;
+    }else if(tag>=0xe0&&tag<=0xef||tag===0xfe)preserve=false;
+    else if(tag===0xdb){
+      if(len<67||(len-2)%65!==0)return null;
+      for(let q=start;q<end;q+=65){
+        const id=bytes[q];
+        if(id>3||quant.has(id)||bytes.subarray(q+1,q+65).includes(0))return null;
+        quant.add(id);
+      }
+    }else if(tag===0xc4){
+      if(len<20)return null;
+      for(let q=start;q<end;){
+        if(q+17>end)return null;
+        const id=bytes[q++];
+        if((id&0xec)!==0||huff.has(id))return null;
+        let symbols=0,slots=1;
+        for(let j=0;j<16;j++){slots=slots*2-bytes[q+j];symbols+=bytes[q+j];if(slots<=0)return null;}
+        q+=16;
+        if(!symbols||symbols>256||q+symbols>end)return null;
+        for(let j=q;j<q+symbols;j++){
+          const val=bytes[j];
+          if(id<16?val>11:((val&15)>10||((val&15)===0&&val!==0&&val!==240)))return null;
+        }
+        huff.add(id);q+=symbols;
+      }
+    }else if(tag===0xc0){
+      if(width||len<11||bytes[start]!==8)return null;
+      height=u16(start+1);width=u16(start+3);
+      const n=bytes[start+5];
+      if((n!==1&&n!==3)||len!==8+3*n||!width||!height||width>MAX_SIDE||height>MAX_SIDE||width*height>MAX_PIXELS)return null;
+      let blocks=0;
+      for(let q=start+6;q<end;q+=3){
+        const id=bytes[q],hv=bytes[q+1],h=hv>>>4,v=hv&15,table=bytes[q+2];
+        if(components.has(id)||!h||!v||h>4||v>4||table>3)return null;
+        components.set(id,table);blocks+=h*v;
+      }
+      if(blocks>10)return null;
+    }else if(tag===0xda){
+      if(!width||bytes[start]!==components.size||len!==6+2*components.size||
+         bytes[end-3]!==0||bytes[end-2]!==63||bytes[end-1]!==0)return null;
+      const found=new Set();
+      for(let q=start+1;q<end-3;q+=2){
+        const id=bytes[q],pair=bytes[q+1];
+        if(found.has(id)||!quant.has(components.get(id))||
+           !huff.has(pair>>>4)||!huff.has(0x10|(pair&15)))return null;
+        found.add(id);
+      }
+      for(let q=end;q+1<bytes.length;q++){
+        if(bytes[q]!==0xff)continue;
+        const marker=bytes[++q];
+        if(marker===0)continue;
+        if(marker!==0xd9||q+1!==bytes.length||q===end+1)return null;
+        keep.push(bytes.subarray(p,q+1));
+        const clean=new Uint8Array(keep.reduce((n,c)=>n+c.length,0));
+        let offset=0;
+        for(const part of keep){clean.set(part,offset);offset+=part.length;}
+        return {bytes:clean,width,height,mime:"image/jpeg"};
+      }
+      return null;
+    }else return null;
+    if(preserve)keep.push(bytes.subarray(p,end));
+    p=end;
+  }
+  return null;
+}
+
 /** Receives the body *after* '1337;', without BEL/ST. No rendering or I/O. */
 export function decodeItermImage(payload) {
   if(typeof payload!=="string"||payload.length>MAX_ITERM_OSC_CHARS||!payload.startsWith("File=")||/[^\x21-\x7e]/.test(payload))return null;
@@ -108,7 +191,7 @@ export function decodeItermImage(payload) {
     switch(key){
       case "inline": if(value!=="1")return null;break;
       case "name": if(value.length>512||!canonicalBase64(value))return null;break;
-      case "type": if(value!=="image/png"&&value!==".png")return null;break;
+      case "type": if(!["image/png",".png","image/jpeg",".jpg",".jpeg"].includes(value))return null;break;
       case "size": if(!/^[1-9][0-9]{0,5}$/.test(value)||Number(value)>MAX_BYTES)return null;break;
       case "width": case "height": if(dimension(value)===false)return null;break;
       case "preserveAspectRatio": if(!/^[01]$/.test(value))return null;break;
@@ -121,8 +204,9 @@ export function decodeItermImage(payload) {
   try { bytes=decodeBase64(payload.slice(colon+1)); }
   catch { return null; }
   if(!bytes||props.has("size")&&bytes.length!==Number(props.get("size")))return null;
-  const image=safeTerminalPng(bytes);
-  if(!image)return null;
+  const image=bytes[0]===0xff?safeTerminalJpeg(bytes):safeTerminalPng(bytes);
+  const declared=props.get("type");
+  if(!image||declared&&(declared==="image/png"||declared===".png")!==(image.mime==="image/png"))return null;
   return {...image, displayWidth:dimension(props.get("width")??"auto"),
     displayHeight:dimension(props.get("height")??"auto"), preserveAspectRatio:props.get("preserveAspectRatio")!=="0"};
 }

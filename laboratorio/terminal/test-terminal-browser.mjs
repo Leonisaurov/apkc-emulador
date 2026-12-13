@@ -189,6 +189,44 @@ try{
     ["rgb(4, 136, 251)","rgb(255, 91, 0)"]);
   console.log("APKC_TERMINAL_CHROMIUM_RGB_TEXT_DIRECT_COLOR_OK");
   if(process.argv.includes("--graphics")) {
+    const jpeg=execFileSync("convert",["-size","16x8","xc:red","-fill","blue","-draw","rectangle 8,0 15,7",
+      "-sampling-factor","1x1","-set","comment","PRIVATE_TEST","jpeg:-"],{maxBuffer:32768});
+    const b64=jpeg.toString("base64");
+    const upstream=process.env.APKC_IMGCAT;
+    const real=upstream?[["--legacy"],[]].map(flags=>execFileSync("bash",[upstream,...flags],{
+      input:jpeg,env:{...process.env,TERM:"xterm"},maxBuffer:32768
+    }).toString("ascii")):null;
+    if(real) {
+      assert.ok(real[0].includes("1337;File="));
+      assert.ok(real[1].includes("1337;MultipartFile=")&&real[1].includes("1337;FileEnd"));
+    }
+    const jpegTiles=surface.locator("canvas.apkc-terminal-image");
+    await page.evaluate(({b64,bytes,real})=>{
+      const e=new TextEncoder(),t=window.apkcTerminalFixture;
+      const feed=record=>t.output(e.encode("\x1b]1337;"+record+"\x07"));
+      t.output(e.encode("\x1bc\x1b[?25l"));
+      if(real)t.output(e.encode(real[0]));
+      else feed("File=inline=1;size="+bytes+":"+b64);
+      feed("File=inline=0:"+b64);
+      feed("File=inline=1;type=image/png:"+b64);
+      t.output(e.encode("\x1b[5;4H"));
+      if(real)t.output(e.encode(real[1]));
+      else {
+        feed("MultipartFile=inline=1;type=image/jpeg;size="+bytes);
+        for(let i=0;i<b64.length;i+=91)feed("FilePart="+b64.slice(i,i+91));
+        feed("FileEnd");
+      }
+    },{b64,bytes:jpeg.length,real});
+    await page.waitForFunction(()=>[...document.querySelectorAll("canvas.apkc-terminal-image")].length===2&&
+      [...document.querySelectorAll("canvas.apkc-terminal-image")].every(c=>c.getContext("2d").getImageData(2,4,1,1).data[3]===255));
+    const samples=await jpegTiles.evaluateAll(nodes=>nodes.map(c=>{
+      const ctx=c.getContext("2d");
+      return [c.width,c.height,...ctx.getImageData(2,4,1,1).data,...ctx.getImageData(13,4,1,1).data];
+    }));
+    assert.deepEqual(samples[0],samples[1]);
+    assert.deepEqual(samples[0].slice(0,2),[16,8]);
+    assert.ok(samples[0].slice(2).every((v,i)=>Math.abs(v-[255,0,0,255,0,0,255,255][i])<8));
+    console.log("APKC_TERMINAL_CHROMIUM_ITERM_JPEG_SINGLE_AND_MULTIPART_PIXELS_OK"+(real?" official imgcat":" authored OSC"));
     // Independent encoder outputs. In Chromium the terminal must paint each
     // RGBA pixel; the reference is the PPM source, not our decoder.
     const columns=11, rows=7;

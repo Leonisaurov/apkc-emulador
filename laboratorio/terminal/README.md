@@ -216,7 +216,7 @@ terminal externo ni convertir la salida invitada en HTML o URLs:
 | Secuencia | Ruta probada |
 | --- | --- |
 | DEC SIXEL (DCS) | Imágenes raster RGB/HLS con transparencias, repetición, bandas y repintado. Hasta 512 × 512 píxeles. |
-| iTerm2 OSC 1337 | PNG estático inline de hasta 128 KiB, tanto `imgcat` actual (multipartes acotado) como `imgcat --legacy`. |
+| iTerm2 OSC 1337 | PNG estático o JPEG baseline inline de hasta 128 KiB, tanto `imgcat` actual (multipartes acotado) como `imgcat --legacy`. |
 | Kitty APC | Imagen directa `a=T,t=d` de 1 o varios bloques, RGB24/RGBA32 o PNG estático (`f=100`). Hasta 4096 caracteres base64 por bloque y 128 KiB agregados. No equivale a todos los modos de `kitty +kitten icat`. |
 
 Las imágenes se anclan a la celda actual sin mover el cursor. iTerm2 acepta
@@ -235,6 +235,7 @@ compatibilidad total con DEC VT, xterm, iTerm2 o Kitty.
 node laboratorio/terminal/test-graphics-model.mjs
 node laboratorio/terminal/test-sixel.mjs --imagemagick
 node laboratorio/terminal/test-iterm-image.mjs
+node laboratorio/terminal/test-iterm-jpeg.mjs
 node laboratorio/terminal/test-iterm-multipart.mjs
 node laboratorio/terminal/test-kitty-image.mjs
 node laboratorio/terminal/test-kitty-multipart.mjs
@@ -246,6 +247,10 @@ CHROME=/path/to/chromium node laboratorio/terminal/test-terminal-browser.mjs --g
 La última prueba usa Chromium en modo táctil emulado comparando píxeles
 exactos de dos imágenes generadas con ImageMagick y tramas Kitty locales.
 También acepta una captura real OSC por `APKC_REAL_IMGCAT_MULTIPART` para la sonda opcional de PNG 2 × 1 de referencia.
+Con `APKC_IMGCAT=/ruta/al/imgcat` una prueba adicional pasa el mismo JPEG
+por el `imgcat` de iTerm2 con ambos protocolos. El decodificador acepta JPEG
+baseline RGB/gris de una sola pasada sin reinicios y elimina metadatos antes
+de crear el bitmap; no admite progresivos ni Adobe APP14.
 No arranca Java, el invitado ni un teléfono real en esa prueba.
 
 El cursor sigue las formas [DECSCUSR de xterm](https://invisible-island.net/xterm/ctlseqs/ctlseqs.html)

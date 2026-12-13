@@ -12,7 +12,7 @@ export class ItermMultipart {
 
   reset() { this.#transfer = null; }
 
-  /** Receives the body after '1337;', without BEL or ST. Returns a PNG only at FileEnd. */
+  /** Receives the body after '1337;', without BEL or ST. Returns an image only at FileEnd. */
   record(body) {
     if(typeof body!=="string"||body.length>MAX_ITERM_OSC_CHARS){this.reset();return null;}
     if(body.startsWith(START)){
@@ -22,7 +22,7 @@ export class ItermMultipart {
       if(metadata.length>MAX_METADATA||!metadata||/[^\x21-\x7e]|:/.test(metadata))return null;
       const inline=metadata.split(";").filter(arg=>arg.startsWith("inline="));
       if(inline.length!==1||inline[0]!=="inline=1")return null;
-      // The final single-image parser still checks every argument and PNG chunk.
+      // The final single-image parser still checks every argument and image structure.
       // Account for the legacy prefix and colon in our total reservation here.
       this.#transfer={metadata,parts:[],length:0,pads:0};
       return null;

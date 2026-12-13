@@ -93,26 +93,26 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
   target.append(screen);
   let destroyed=false,finished=false,frame=null;
   const replyBudget=terminalReplyBudget(()=>win.performance.now());
-  let painted=[], renderedImages=null, renderedGeometry="", renderedNodes=new Map(), pngInFlight=0;
-  const requestedPng=new WeakSet();
-  function pumpPNGs(){
+  let painted=[], renderedImages=null, renderedGeometry="", renderedNodes=new Map(), bitmapsInFlight=0;
+  const requestedBitmap=new WeakSet();
+  function pumpBitmaps(){
     if(destroyed||typeof win.createImageBitmap!=="function")return;
     for(const [image,canvas] of renderedNodes){
-      if(pngInFlight>=2)return;
-      if(image.mime!=="image/png"||requestedPng.has(canvas))continue;
-      requestedPng.add(canvas);
+      if(bitmapsInFlight>=2)return;
+      if((image.mime!=="image/png"&&image.mime!=="image/jpeg")||requestedBitmap.has(canvas))continue;
+      requestedBitmap.add(canvas);
       const context=canvas.getContext("2d");
       if(!context)continue;
-      pngInFlight++;
+      bitmapsInFlight++;
       // Decode sanitized local bytes via a Blob, never a URL, HTML, or script.
-      Promise.resolve().then(()=>win.createImageBitmap(new win.Blob([image.bytes],{type:"image/png"}))).then(bitmap=>{
+      Promise.resolve().then(()=>win.createImageBitmap(new win.Blob([image.bytes],{type:image.mime}))).then(bitmap=>{
         try{
           if(!destroyed&&renderedNodes.get(image)===canvas&&bitmap.width===image.width&&bitmap.height===image.height)
             context.drawImage(bitmap,0,0);
         }finally {bitmap.close();}
       }).catch(()=>{
         if(renderedNodes.get(image)===canvas)canvas.remove();
-      }).finally(()=>{pngInFlight--;pumpPNGs();});
+      }).finally(()=>{bitmapsInFlight--;pumpBitmaps();});
     }
   }
   function paintGraphics(list){
@@ -153,7 +153,7 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
         context.putImageData(raster,0,0);
       }
     }
-    pumpPNGs();
+    pumpBitmaps();
   }
 
   function style(a,cursorStyle){
