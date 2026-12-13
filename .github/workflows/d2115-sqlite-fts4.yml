@@ -1,0 +1,60 @@
+name: Dalvik D21.15 - build SQLite FTS4
+on:
+  push:
+    branches: [chatgpt/dalvik-sqlite-wasm-acquire-d2115]
+    paths: ['.github/workflows/d2115-sqlite-fts4.yml']
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Build pinned official source with FTS3 and FTS4
+        shell: bash
+        run: |
+          set -euxo pipefail
+          mkdir -p out
+          git init sqlite
+          git -C sqlite fetch --depth=1 https://github.com/sqlite/sqlite.git 65ceee7c97b1ec3db2c2e76a78f3c254abc1d473
+          git -C sqlite checkout --detach FETCH_HEAD
+          test "$(git -C sqlite rev-parse HEAD)" = 65ceee7c97b1ec3db2c2e76a78f3c254abc1d473
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path("sqlite/ext/wasm/GNUmakefile")
+          s=p.read_text()
+          old="-DSQLITE_ENABLE_FTS5 "
+          assert s.count(old)==1
+          p.write_text(s.replace(old,"-DSQLITE_ENABLE_FTS3 -DSQLITE_ENABLE_FTS4 -DSQLITE_ENABLE_FTS5 "))
+          PY
+          git -C sqlite diff > out/fts4.patch
+          docker pull emscripten/emsdk:6.0.13
+          docker image inspect emscripten/emsdk:6.0.13 --format '{{index .RepoDigests 0}}' > out/EMSDK_IMAGE.txt
+          docker run --rm -v "$PWD/sqlite:/src" -w /src emscripten/emsdk:6.0.13 bash -lc '
+            set -euxo pipefail
+            apt-get update
+            apt-get install -y --no-install-recommends wabt tcl-dev zip
+            source /emsdk/emsdk_env.sh
+            emcc --version
+            ./configure
+            make -j2 sqlite3.c
+            cd ext/wasm
+            printf "#!/usr/bin/env bash\nexec %q \"\$@\" --disable-compact-imports\n" "$(command -v wasm-opt)" > /tmp/opt-wrapper
+            chmod +x /tmp/opt-wrapper
+            make -j2 npm bin.wasm-opt=/tmp/opt-wrapper
+          ' 2>&1 | tee out/build.log
+          unzip -q sqlite/ext/wasm/npm-bundle.zip -d bundle
+          cp bundle/jswasm/sqlite3.mjs bundle/jswasm/sqlite3.wasm out/
+          cp sqlite/LICENSE.md out/SQLITE-LICENSE.md
+          cp sqlite/sqlite3.c out/
+          cp sqlite/sqlite3.h out/
+          cp sqlite/ext/wasm/GNUmakefile out/GNUmakefile
+          printf '%s\n' 'SQLite upstream 65ceee7c97b1ec3db2c2e76a78f3c254abc1d473 (version-3.55.0)' 'Emscripten 6.0.13; additional flags SQLITE_ENABLE_FTS3 SQLITE_ENABLE_FTS4' > out/PROVENANCE.txt
+          cd out
+          sha256sum sqlite3.mjs sqlite3.wasm sqlite3.c sqlite3.h SQLITE-LICENSE.md fts4.patch GNUmakefile EMSDK_IMAGE.txt PROVENANCE.txt build.log > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sqlite-wasm-d2115-fts4-offline
+          path: out/
+          if-no-files-found: error
+          retention-days: 30
