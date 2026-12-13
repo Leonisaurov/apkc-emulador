@@ -420,6 +420,27 @@ try{
   });
   assert.deepEqual(reports,["\x1b[?2;0;512;512S\x1b[?1;0;256S\x1b[0n","\x1b[?2;0;512;512S".repeat(5),"no reply"]);
   console.log("APKC_TERMINAL_CHROMIUM_SIXEL_QUERIES_SHARE_BOUNDED_PTY_INPUT_OK");
+  const pasteMode=["BE","BD"].map(cap=>[...execFileSync("tput",["-T","xterm-256color",cap])]);
+  const bracket=await page.evaluate(([enable,disable])=>{
+    const term=window.apkcTerminalFixture,receipt=document.querySelector("#receipt"),surface=term.element;
+    const read=()=>new TextDecoder().decode(Uint8Array.from(receipt.textContent.slice(7).split(" "),s=>parseInt(s,16)));
+    term.output(Uint8Array.from(enable.slice(0,3)));
+    term.output(Uint8Array.from(enable.slice(3)));
+    const sent=term.pasteText("México🙂");
+    const bytes=read();
+    receipt.textContent="no reply";
+    const oversize=term.pasteText("X".repeat(181));
+    const invalid=term.pasteText("nueva\norden");
+    const fake=new DataTransfer();fake.setData("text/plain","synthetic");
+    surface.focus();
+    surface.dispatchEvent(new ClipboardEvent("paste",{clipboardData:fake,bubbles:true}));
+    const suppressed=receipt.textContent;
+    term.output(Uint8Array.from(disable));
+    const plain=term.pasteText("texto");
+    return [sent,bytes,oversize,invalid,suppressed,plain,read()];
+  },pasteMode);
+  assert.deepEqual(bracket,["sent","\x1b[200~México🙂\x1b[201~","invalid","invalid","no reply","sent","texto"]);
+  console.log("APKC_CHROMIUM_REAL_TERMINFO_BRACKETED_PASTE_SAFE_ON_USER_TEXT_OK");
   const paneGeometry=await page.evaluate(()=>{
     const e=new TextEncoder(),term=window.apkcTerminalFixture,receipt=document.querySelector("#receipt");
     const cell=document.querySelector(".apkc-terminal-cell-probe").getBoundingClientRect();

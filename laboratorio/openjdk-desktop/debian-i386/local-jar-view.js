@@ -191,7 +191,6 @@ stop.addEventListener("click", () => {
   status.textContent = "Cerrando la consola…";
   run.closeTimeout = setTimeout(() => void end(run, CLOSED), 3000);
 });
-function sendTerminal(bytes) { return active?.terminalWire?.input(bytes) === true; }
 // Native implicit submit may follow Enter that confirms an IME candidate.
 terminalInput.addEventListener("submit", event => event.preventDefault());
 function terminalTextMessage(message) {
@@ -204,12 +203,12 @@ terminalText.addEventListener("input", () => terminalTextMessage(""));
 terminalText.addEventListener("blur", () => { terminalTextComposing = false; });
 function sendTerminalText() {
   if (terminalTextComposing || !terminalText.value) return;
-  const bytes = active?.encodeTerminalText?.(terminalText.value);
-  if (!bytes) {
-    terminalTextMessage("Usa hasta 192 bytes UTF‑8 de texto sin teclas de control.");
+  const result = active?.terminalView?.pasteText(terminalText.value);
+  if (result === "invalid") {
+    terminalTextMessage("Texto de una línea: hasta 192 bytes UTF‑8 (180 en modo pegado), sin controles.");
     return;
   }
-  if (!sendTerminal(bytes)) {
+  if (result !== "sent") {
     terminalTextMessage("La consola no está lista.");
     return;
   }
@@ -386,7 +385,6 @@ async function openDesktop(builtin) {
       void end(run, "No se pudieron leer las imágenes locales de Java.");
     });
     if (terminalParts) {
-      run.encodeTerminalText = terminalParts[0].encodeTerminalText;
       attachTerminal(run, terminalParts[0].mountTerminal, terminalParts[1].createTerminalWire);
       return;
     }

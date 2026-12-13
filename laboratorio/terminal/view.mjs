@@ -50,6 +50,18 @@ export function encodeTerminalText(text){
   return bytes.length <= MAX_TERMINAL_INPUT ? bytes : null;
 }
 
+const PASTE_START=enc.encode("\x1b[200~"), PASTE_END=enc.encode("\x1b[201~");
+export function encodeTerminalPaste(text,bracketed=false){
+  const body=encodeTerminalText(text);
+  if(!body||!bracketed)return body;
+  const length=PASTE_START.length+body.length+PASTE_END.length;
+  if(length>MAX_TERMINAL_INPUT)return null;
+  const wire=new Uint8Array(length);
+  wire.set(PASTE_START);wire.set(body,PASTE_START.length);
+  wire.set(PASTE_END,PASTE_START.length+body.length);
+  return wire;
+}
+
 export function encodeKey(event,applicationCursor=false,applicationKeypad=false){
   if(event.isComposing||event.keyCode===229||event.metaKey||event.altKey)return null;
   const key=event.key;
@@ -235,6 +247,9 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
   function schedule(){if(!destroyed&&frame===null)frame=win.requestAnimationFrame(paint);}
   function input(event){
     if(destroyed||doc.activeElement!==screen)return;
+    // Keep Ctrl+V as a terminal key; Ctrl+Shift+V may invoke the browser's
+    // explicit paste command, whose trusted event supplies plain text.
+    if(event.ctrlKey&&event.shiftKey&&!event.altKey&&!event.metaKey&&event.key.toLowerCase()==="v")return;
     const bytes=encodeKey(event,model.applicationCursor,model.applicationKeypad);
     if(!bytes)return;
     // Tab continues the terminal's own interaction; Escape provides a focus exit via Shift+Escape.
@@ -242,11 +257,24 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
     event.preventDefault();
     onInput(bytes);
   }
+  function pasteText(text){
+    if(destroyed||finished)return "not-ready";
+    const bytes=encodeTerminalPaste(text,model.bracketedPaste);
+    if(!bytes)return "invalid";
+    return onInput(bytes)===false?"not-ready":"sent";
+  }
+  function paste(event){
+    if(!event.isTrusted||doc.activeElement!==screen||!event.clipboardData)return;
+    event.preventDefault();
+    pasteText(event.clipboardData.getData("text/plain"));
+  }
+  screen.addEventListener("paste",paste);
   screen.addEventListener("keydown",input);
   win.addEventListener("resize",schedule);
   paint();
   return {
     element:screen,
+    pasteText,
     pressKey(key,ctrlKey=false){
       if(destroyed)return;
       const bytes=encodeKey({key,ctrlKey},model.applicationCursor);
@@ -274,6 +302,7 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
       painted=[];
       renderedNodes.clear();renderedImages=null;
       screen.removeEventListener("keydown",input);
+      screen.removeEventListener("paste",paste);
       win.removeEventListener("resize",schedule);
       screen.remove();
     },

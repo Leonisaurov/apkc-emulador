@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import {TerminalModel,MAX_TERMINAL_CHUNK,DIRECT_COLOR,MAX_DSR_BURST} from "./model.mjs";
-import {encodeKey,encodeTerminalText,terminalReplyBudget} from "./view.mjs";
+import {encodeKey,encodeTerminalText,encodeTerminalPaste,terminalReplyBudget} from "./view.mjs";
 const e=new TextEncoder(), m=new TerminalModel(8,4);
 const send=(value,terminal=m)=>terminal.write(e.encode(value));
 const row=(y=0,terminal=m)=>terminal.screen.grid[y].map(c=>c.ch).join("");
@@ -458,3 +458,16 @@ assert.equal(pane.cols,20);assert.equal(pane.rows,10);
 assert(pane.resize(32,18));
 assert.deepEqual(send("\x1b[18t\x1b[14t\x1b[5n",pane),["\x1b[8;18;32t","\x1b[4;351;240t","\x1b[0n"]);
 console.log("APKC_XTERM_VIRTUAL_PANE_GEOMETRY_NO_WINDOW_ACTIONS_OK");
+
+const paste=new TerminalModel();
+send("\x1b[?20",paste); assert(!paste.bracketedPaste);
+send("04h",paste); assert(paste.bracketedPaste);
+assert.deepEqual(encodeTerminalPaste("México🙂",paste.bracketedPaste),e.encode("\x1b[200~México🙂\x1b[201~"));
+assert.equal(encodeTerminalPaste("x".repeat(180),true).length,192);
+assert.equal(encodeTerminalPaste("x".repeat(181),true),null);
+assert.equal(encodeTerminalPaste("a\x1b[201~x",true),null);
+assert.equal(encodeTerminalPaste("hola\r",true),null);
+send("\x1b[?1049h\x1b[?1049l",paste); assert(paste.bracketedPaste);
+send("\x1b[?2004l",paste); assert.deepEqual(encodeTerminalPaste("texto",paste.bracketedPaste),e.encode("texto"));
+send("\x1b[?2004h\x1bc",paste);assert(!paste.bracketedPaste);
+console.log("APKC_TERMINAL_XTERM_BRACKETED_PASTE_EXACT_AND_ATOMIC_OK");

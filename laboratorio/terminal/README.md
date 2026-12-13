@@ -284,3 +284,9 @@ el área virtual del texto (píxeles y caracteres) y el tamaño de celda.
 La ventana, la pantalla física y sus operaciones no se consultan ni se
 modifican. El canal del invitado limita estas respuestas junto con DSR
 y las consultas SIXEL.
+
+El modo de pegado de [xterm](https://invisible-island.net/xterm/ctlseqs/ctlseqs.html)
+(CSI ? 2004 h/l) delimita el texto pegado o enviado desde el campo táctil
+cuando la aplicación lo pide. No cambia las teclas normales ni lee el
+portapapeles en segundo plano. Se acepta una sola línea sin controles:
+192 bytes UTF-8 en modo normal o 180 con delimitadores, todo en un envío.
