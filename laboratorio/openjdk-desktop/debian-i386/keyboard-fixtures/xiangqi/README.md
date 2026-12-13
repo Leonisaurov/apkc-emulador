@@ -30,14 +30,18 @@ no se relanzó una VM. No se incluye JAR ni capturas.
 ## Sonda separada de jugada
 
 Añadir `--probe-move` al arnés imprime tres muestras RGB (antes,
-selección y después) y si el log del juego contiene la jugada exacta.
+selección y después). La sonda usa recortes de 60 × 60 para cubrir el
+aro de selección. La salida del juego se guarda dentro del invitado,
+no sale por el puerto serie; la sonda no interpreta la ausencia de un
+registro de jugada como evidencia de fallo.
 Busca el soldado rojo visible en (206,457) y toca (206,390), ambas
 posiciones dentro del perfil amplio. Corresponden a (2,6)→(2,5),
 el avance recto de una casilla del bando inicial según el código
 `GameLogic/Pieces/Soldier.java` del mismo commit de upstream. La
 selección se reconoce por el borde amarillo de `GUI/BoardPanel.java`;
 la confirmación requeriría ver la pieza roja en destino, que desaparezca
-del origen y que el juego registre la jugada. No se infiere de un clic.
+del origen, idealmente con el cambio de turno corroborado por el reloj.
+No se infiere de un clic y esta sonda no afirma validar el turno.
 
 En el piloto no se observó el borde amarillo de selección ni el
 traslado. Esta prueba no decide si la selección no llegó a Swing

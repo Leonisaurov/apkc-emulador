@@ -57,7 +57,7 @@ try{
  if (mode === "--probe-move") {
   async function pieces(){
    return canvas.evaluate(c => [[206,457],[206,390]].map(([x,y]) => {
-    const rgb=c.getContext('2d').getImageData(x-20,y-20,40,40).data;
+    const rgb=c.getContext('2d').getImageData(x-30,y-30,60,60).data;
     let red=0,yellow=0;
     for(let i=0;i<rgb.length;i+=4) {
      if(rgb[i]>220&&rgb[i+2]<80){
@@ -82,8 +82,9 @@ try{
   const selected=await observe(s=>s[0].yellow>10);
   await tap(206,390);
   const after=await observe(s=>s[0].red<10&&s[1].red>100);
-  const logged=(await serial()).includes("Moved Soldier from (2, 6) to (2, 5)");
-  console.log("APKC_XIANGQI_MOVE_PROBE",JSON.stringify({initial,selected,after,logged}));
+  // The GUI launcher sends application stdout to a private guest file,
+  // not the serial bridge. Only report observations available here.
+  console.log("APKC_XIANGQI_MOVE_PROBE",JSON.stringify({initial,selected,after,observedFrom:"canvas"}));
  }
  await page.getByRole('button',{name:'Cerrar sesión'}).tap();
  await page.waitForFunction(()=>window.vm===null,null,{timeout:30000});
