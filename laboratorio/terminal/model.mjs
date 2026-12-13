@@ -479,6 +479,13 @@ export class TerminalModel {
   }
   consume(ch,replies=null){
     const n=ch.codePointAt(0);
+    if(n===0x18||n===0x1a){
+      // CAN / SUB abort, never publish, and stop swallowing ordinary text.
+      // Drop pending fragments of the interrupted image family as well.
+      if(this.graphicFamily==="osc")this.itermMultipart.reset();
+      if(this.graphicFamily==="apc")this.kittyMultipart.reset();
+      this.resetParser();return;
+    }
     if(this.state==="string"||this.state==="stringEsc"){
       if(n===0x9c||(this.osc&&n===7)||(this.state==="stringEsc"&&ch==="\\")){
         if(this.state!=="stringEsc"||ch==="\\")this.finishGraphic();
@@ -519,8 +526,7 @@ export class TerminalModel {
       if(n>=64&&n<=126){
         if(this.state==="csi")this.csi(ch,replies);
         this.resetParser();
-      }else if(n===0x18||n===0x1a)this.resetParser();
-      else if(this.state==="csi"){
+      }else if(this.state==="csi"){
         if(n<32||n>63||this.sequence.length>=MAX_CSI_CHARS)this.state="csiDiscard";
         else this.sequence+=ch;
       }

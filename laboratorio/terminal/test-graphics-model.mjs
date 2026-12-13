@@ -27,4 +27,28 @@ write("\x1b]1337;File=inline=0:YmFk\x07\x1b]1337;MultipartFile=inline=1\x07");
 write("\x1b_Ga=T,t=f,f=24,s=1,v=1;L3RtcA==\x1b\\");
 assert.equal(model.screen.images.length,0);
 write(small.slice(0,-1));model.finish();assert.equal(model.screen.images.length,0,"truncated escape never paints");
+// CAN/SUB cancel a record rather than making it eat following ordinary output.
+const osc=s=>"\x1b]1337;"+s+"\x07";
+const apc=s=>"\x1b_G"+s+"\x1b\\";
+const image64="iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAADklEQVR4nGP4z8AAQvUAD3kDfRVnCwAAAAAASUVORK5CYII=";
+for(const cancel of ["\x18","\x1a"]){
+  for(const opening of ["\x1bP7;1q@@","\x1b^ignore","\x1b[31","\x1b(",small.slice(0,-1)]){
+    const m=new TerminalModel(16,2), feed=s=>m.write(enc.encode(s));
+    feed(opening);feed(cancel);feed("LISTO");
+    assert.equal(m.screen.grid[0].slice(0,5).map(c=>c.ch).join(""),"LISTO", "cannot swallow text after a cancel");
+    assert.equal(m.screen.images.length,0);
+    feed(small);assert.equal(m.screen.images.length,1,"SIXEL resumes on next valid record");
+  }
+  const m=new TerminalModel(16,2), feed=s=>m.write(enc.encode(s));
+  feed(osc("MultipartFile=inline=1;size=71"));
+  feed(osc("FilePart="+image64));
+  feed("\x1b]1337;FileEnd");feed(cancel);feed("L");
+  feed(osc("FileEnd"));assert.equal(m.screen.images.length,0,"cancelled OSC cannot commit pending parts");
+  feed("\x1b[2;1H");feed(osc("File=inline=1:"+image64));assert.equal(m.screen.images.length,1);feed("\x1b[1;2H");
+  feed(apc("a=T,f=24,s=2,v=1,m=1;AQID"));
+  feed("\x1b_Gm=0;BAUG");feed(cancel);feed("R");
+  feed(apc("m=0;BAUG"));assert.equal(m.screen.images.length,1,"cancelled APC cannot commit pending parts");
+  assert.equal(m.screen.grid[0].slice(0,2).map(c=>c.ch).join(""),"LR");
+  feed(kitty);assert.equal(m.screen.images.length,2,"fresh Kitty record can render");
+}
 console.log("APKC_TERMINAL_IMAGE_STREAM_LIMITS_ERASE_SCROLL_AND_SCREEN_ISOLATION_OK");

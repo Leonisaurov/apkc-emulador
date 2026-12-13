@@ -222,6 +222,20 @@ try{
     ["rgb(4, 136, 251)","rgb(255, 91, 0)"]);
   console.log("APKC_TERMINAL_CHROMIUM_RGB_TEXT_DIRECT_COLOR_OK");
   if(process.argv.includes("--graphics")) {
+    const output=async s=>page.evaluate(s=>window.apkcTerminalFixture.output(new TextEncoder().encode(s)),s);
+    const cancelledTiles=surface.locator("canvas.apkc-terminal-image");
+    await output("\x1bc\x1bP7;1q\"1;1;2;2#2;2;100;0;0@@");
+    await output("\x18RECUPERADO");
+    await visibleRows.nth(0).getByText("RECUPERADO",{exact:true}).waitFor();
+    assert.equal(await cancelledTiles.count(),0,"cancelled SIXEL cannot draw");
+    await output("\x1b[2;1H\x1bP7;1q\"1;1;2;2#2;2;100;0;0@@\x1b\\");
+    await cancelledTiles.first().waitFor();
+    assert.equal(await cancelledTiles.count(),1,"next valid SIXEL paints");
+    await output("\x1b[3;1H\x1b]1337;File=inline=1:unfinished");
+    await output("\x1aSIGUE");
+    await visibleRows.nth(2).getByText("SIGUE",{exact:true}).waitFor();
+    assert.equal(await cancelledTiles.count(),1,"cancelled OSC leaves committed SIXEL intact");
+    console.log("APKC_TERMINAL_CHROMIUM_CANCELLED_IMAGES_RESUME_PLAIN_OUTPUT_OK");
     const jpeg=execFileSync("convert",["-size","16x8","xc:red","-fill","blue","-draw","rectangle 8,0 15,7",
       "-sampling-factor","1x1","-set","comment","PRIVATE_TEST","jpeg:-"],{maxBuffer:32768});
     const b64=jpeg.toString("base64");

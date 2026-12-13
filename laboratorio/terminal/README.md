@@ -310,3 +310,9 @@ El modo ANSI [LNM](https://vt100.net/dec/ek-vt3xx-tp-002.pdf#page=185)
 Enter envíe CR+LF, tanto desde el teclado como desde el botón táctil.
 Desactivado, esos saltos conservan la columna y Enter envía solo CR.
 No altera IND ni las teclas del teclado numérico en modo aplicación.
+
+CAN (Ctrl+X) y SUB (Ctrl+Z) enviados **por la aplicación** cancelan una
+secuencia en curso sin comerse el texto siguiente. Un SIXEL interrumpido
+no dibuja. Al cancelar un registro iTerm o Kitty se descartan también las
+partes pendientes de ese protocolo, sin afectar imágenes ya dibujadas.
+No se emite el glifo de sustitución histórico de DEC para SUB.
