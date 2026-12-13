@@ -258,3 +258,9 @@ El cursor sigue las formas [DECSCUSR de xterm](https://invisible-island.net/xter
 «reducir movimiento». Las pruebas verifican divisiones entre fragmentos UART,
 reinicio, parámetros inválidos y secuencias reales de `tput -T xterm-256color Ss`
 sobre Chromium con viewport táctil (sin arrancar el invitado).
+
+El teclado numérico físico tiene modo de aplicación VT100 (`ESC =` / `ESC >`),
+independiente del modo de flechas. El Enter principal y los botones táctiles
+no se convierten en teclas numéricas; si el navegador informa Num Lock,
+se conserva el texto normal. La prueba de Chromium usa las secuencias
+`smkx`/`rmkx` y verifica `ka1`/`kent` con el terminfo de xterm real.

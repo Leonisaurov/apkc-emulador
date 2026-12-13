@@ -30,7 +30,7 @@ export class TerminalModel {
     this.main=this.newScreen();
     this.alt=null;
     this.attr=normal;
-    this.cursorVisible=true;this.cursorStyle=2;this.applicationCursor=false;this.autoWrap=true;
+    this.cursorVisible=true;this.cursorStyle=2;this.applicationCursor=false;this.applicationKeypad=false;this.autoWrap=true;
     this.resetTabs();
     this.decoder=new TextDecoder("utf-8");
     this.itermMultipart=new ItermMultipart();
@@ -144,7 +144,7 @@ export class TerminalModel {
     this.main=this.newScreen();
     this.alt=null;
     this.attr=normal;
-    this.cursorVisible=true;this.cursorStyle=2;this.applicationCursor=false;this.autoWrap=true;
+    this.cursorVisible=true;this.cursorStyle=2;this.applicationCursor=false;this.applicationKeypad=false;this.autoWrap=true;
     this.resetTabs();
     this.resetGraphicTransfers();
     this.decoder=new TextDecoder("utf-8");
@@ -448,11 +448,12 @@ export class TerminalModel {
       if("]P_^X".includes(ch)){this.startString({"]":"osc",P:"dcs",_:"apc"}[ch]??null);return;}
       if(ch==="7")this.save(true);
       else if(ch==="8")this.restore(true);
+      else if(ch==="="||ch===">")this.applicationKeypad=ch==="=";
       else if(ch==="D")this.linefeed();
       else if(ch==="M")this.reverseIndex();
       else if(ch==="E"){this.cursor(0,this.screen.y);this.linefeed();}
       else if(ch==="H")this.tabs[this.screen.x]=1;
-      else if(ch==="c"){this.resetGraphicTransfers();this.resetTabs();this.main=this.newScreen();this.alt=null;this.attr=normal;this.cursorVisible=true;this.cursorStyle=2;this.applicationCursor=false;this.autoWrap=true;}
+      else if(ch==="c"){this.resetGraphicTransfers();this.resetTabs();this.main=this.newScreen();this.alt=null;this.attr=normal;this.cursorVisible=true;this.cursorStyle=2;this.applicationCursor=false;this.applicationKeypad=false;this.autoWrap=true;}
       return;
     }
     if(this.state==="csi"||this.state==="csiDiscard"){

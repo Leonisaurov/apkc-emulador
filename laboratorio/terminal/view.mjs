@@ -7,6 +7,11 @@ const ANSI_KEYS={
   Enter:"\r",Backspace:"\x7f",Escape:"\x1b",Tab:"\t",
 };
 const APPLICATION_CURSOR={ArrowUp:"A",ArrowDown:"B",ArrowRight:"C",ArrowLeft:"D",Home:"H",End:"F"};
+const APPLICATION_KEYPAD={
+  Numpad0:"p",Numpad1:"q",Numpad2:"r",Numpad3:"s",Numpad4:"t",Numpad5:"u",Numpad6:"v",
+  Numpad7:"w",Numpad8:"x",Numpad9:"y",NumpadMultiply:"j",NumpadAdd:"k",NumpadComma:"l",
+  NumpadSubtract:"m",NumpadDecimal:"n",NumpadDivide:"o",NumpadEqual:"X",NumpadEnter:"M"
+};
 const PALETTE16=["#161b22","#e05b62","#7ccb7e","#d8b46a","#6a9be0","#c580da","#56c5c9","#cbd5df",
   "#69778a","#ff8086","#a4e5a6","#f8d991","#9abaff","#e9aafa","#87efec","#fff"];
 // Output is chosen only from fixed RGB values and never uses CSS from the guest.
@@ -34,7 +39,7 @@ export function encodeTerminalText(text){
   return bytes.length <= MAX_TERMINAL_INPUT ? bytes : null;
 }
 
-export function encodeKey(event,applicationCursor=false){
+export function encodeKey(event,applicationCursor=false,applicationKeypad=false){
   if(event.isComposing||event.keyCode===229||event.metaKey||event.altKey)return null;
   const key=event.key;
   if(event.ctrlKey){
@@ -42,6 +47,10 @@ export function encodeKey(event,applicationCursor=false){
     const code=c>=65&&c<=90?c-64:{" ":"\0","@":"\0","[":"\x1b","\\":"\x1c","]":"\x1d","^":"\x1e","_":"\x1f","?":"\x7f"}[key];
     return code===undefined?null:typeof code==="number"?Uint8Array.of(code):enc.encode(code);
   }
+  // Browser reports a physical Numpad code even when Num Lock is off
+  // and its key label is a navigation key. Keep main/touch keys separate.
+  if(applicationKeypad&&!event.shiftKey&&!event.getModifierState?.("NumLock")&&
+     Object.hasOwn(APPLICATION_KEYPAD,event.code))return enc.encode("\x1bO"+APPLICATION_KEYPAD[event.code]);
   if(key==="Tab"&&event.shiftKey)return enc.encode("\x1b[Z");
   if(applicationCursor&&Object.hasOwn(APPLICATION_CURSOR,key))return enc.encode("\x1bO"+APPLICATION_CURSOR[key]);
   if(Object.hasOwn(ANSI_KEYS,key))return enc.encode(ANSI_KEYS[key]);
@@ -213,7 +222,7 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
   function schedule(){if(!destroyed&&frame===null)frame=win.requestAnimationFrame(paint);}
   function input(event){
     if(destroyed||doc.activeElement!==screen)return;
-    const bytes=encodeKey(event,model.applicationCursor);
+    const bytes=encodeKey(event,model.applicationCursor,model.applicationKeypad);
     if(!bytes)return;
     // Tab continues the terminal's own interaction; Escape provides a focus exit via Shift+Escape.
     if(event.key==="Escape"&&event.shiftKey){screen.blur();return;}

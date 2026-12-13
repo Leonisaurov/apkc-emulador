@@ -54,6 +54,18 @@ try{
   await styleCommand(2);
   assert.equal(await css("animationName"),"none");
   console.log("APKC_TERMINAL_CHROMIUM_REAL_TERMINFO_CURSOR_SHAPES_REDUCED_MOTION_OK");
+  const ncurses=cap=>[...execFileSync("tput",["-T","xterm-256color",cap])];
+  const emit=bytes=>page.evaluate(bytes=>window.apkcTerminalFixture.output(Uint8Array.from(bytes)),bytes);
+  const keyBytes=cap=>"bytes: "+ncurses(cap).map(b=>b.toString(16).padStart(2,"0")).join(" ");
+  await emit(ncurses("smkx"));
+  await page.keyboard.press("Numpad7");
+  assert.equal(await page.locator("#receipt").innerText(),keyBytes("ka1"));
+  await page.keyboard.press("NumpadEnter");
+  assert.equal(await page.locator("#receipt").innerText(),keyBytes("kent"));
+  await page.keyboard.press("Enter");
+  assert.equal(await page.locator("#receipt").innerText(),"bytes: 0d");
+  await emit(ncurses("rmkx"));
+  console.log("APKC_TERMINAL_CHROMIUM_NCURSES_REAL_KEYPAD_CODES_OK");
   await page.keyboard.press("ArrowLeft");
   assert.equal(await page.locator("#receipt").innerText(),"bytes: 1b 5b 44");
   await page.keyboard.press("Control+c");

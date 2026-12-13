@@ -70,6 +70,22 @@ const keys=[
   [{key:"[",ctrlKey:true},[27]],[{key:"Tab",shiftKey:true},[27,91,90]],
   [{key:"Escape"},[27]],[{key:"Backspace"},[127]],[{key:"é"},[195,169]],
 ];
+
+const keypad=new TerminalModel(10,4), num=(key,code,extra={})=>
+  new TextDecoder().decode(encodeKey({key,code,...extra},keypad.applicationCursor,keypad.applicationKeypad));
+assert.equal(num("1","Numpad1"),"1");
+send("\x1b[?1h\x1b",keypad);send("=",keypad);
+assert.equal(num("End","Numpad1"),"\x1bOq");
+assert.equal(num("Enter","NumpadEnter"),"\x1bOM");
+assert.equal(num("Enter","Enter"),"\r");
+assert.equal(num("ArrowRight","ArrowRight"),"\x1bOC");
+assert.equal(num("1","Numpad1",{getModifierState:k=>k==="NumLock"}),"1");
+send("\x1b>",keypad);
+assert.equal(num("End","Numpad1"),"\x1bOF","keypad reset does not disable cursor mode");
+send("\x1b=\x1bc",keypad);
+assert.equal(num("End","Numpad1"),"\x1b[F");
+send("\x1b=",keypad);keypad.reset();assert.equal(keypad.applicationKeypad,false);
+console.log("APKC_TERMINAL_DECKPAM_AND_DECKPNM_INDEPENDENT_MODES_OK");
 for(const [input,want] of keys)assert.deepEqual([...encodeKey(input)],want);
 assert.equal(encodeKey({key:"c",metaKey:true}),null);
 assert.equal(encodeKey({key:"x",isComposing:true}),null);
