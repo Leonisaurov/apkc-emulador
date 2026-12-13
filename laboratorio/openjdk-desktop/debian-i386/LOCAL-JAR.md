@@ -45,7 +45,7 @@ JAR no presentan una ventana en 210 segundos, la sesión se descarta
 y se puede volver a abrir. También se puede cancelar manualmente.
 
 La prueba actual limita el teclado a pulsaciones
-de texto ASCII y Enter y no demuestra compatibilidad universal, arranque
+de texto ASCII, Enter y Ctrl más una letra (en invitados compatibles). No demuestra compatibilidad universal, arranque
 rápido, OpenGL, audio, impresoras o portapapeles.
 
 ## Puntero del puente serie
@@ -205,8 +205,14 @@ botón sin emitir otro clic. El desplazamiento normal sigue disponible
 Para escribir, toca primero el campo dentro de la ventana X11 y luego usa
 **Escribir en la ventana** para abrir el teclado del navegador. **Enviar** pasa
 hasta 12 letras sin acentos o números por vez; el protocolo convierte las letras
-a minúsculas. **Enter** envía esa tecla a la ventana. Este puente no ofrece aún
-flechas, atajos de sistema ni escritura Unicode/IME dentro de Swing.
+a minúsculas. **Enter** envía esa tecla a la ventana. Para un atajo, escribe
+una letra y pulsa **Ctrl + letra**; por ejemplo, `m` envía Ctrl+M a la ventana
+activa de X11. El botón solo aparece si el puente del invitado lo anuncia.
+Los atajos del sistema y navegador no se capturan. Este puente no ofrece aún
+flechas ni escritura Unicode/IME dentro de Swing.
+
+Desde esta carpeta, `node test-desktop-ctrl.cjs` comprueba la negociación del
+puente y el orden de texto/atajos con un UART simulado; no arranca X11.
 
 `CHROME=/ruta/a/chromium node probar-controles-moviles.cjs` comprueba el
 selector real, escalado del lienzo, entradas táctiles de Chromium en vertical

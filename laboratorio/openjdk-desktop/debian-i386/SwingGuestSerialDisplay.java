@@ -180,6 +180,7 @@ public final class SwingGuestSerialDisplay {
                     System.out.println("APKC_LOCAL_JAR_WINDOW_MAPPED");
                     System.out.println("APKC_LOCAL_JAR_POINTER_V1");
                     System.out.println("APKC_LOCAL_JAR_FRAME_REUSE_V1");
+                    System.out.println("APKC_LOCAL_JAR_CTRL_V1");
                 }
                 switch (words[0]) {
                     case "C":
@@ -199,6 +200,18 @@ public final class SwingGuestSerialDisplay {
                         pointer.requireIdle();
                         if (words.length != 1) throw new IllegalArgumentException("invalid enter");
                         key(robot, KeyEvent.VK_ENTER);
+                        break;
+                    case "K":
+                        // Opt-in desktop bridge; only one ASCII Ctrl+letter chord per command.
+                        if (x11 == null || words.length != 2 || !words[1].matches("[a-z]"))
+                            throw new IllegalArgumentException("invalid chord");
+                        pointer.requireIdle();
+                        robot.keyPress(KeyEvent.VK_CONTROL);
+                        try {
+                            key(robot, KeyEvent.VK_A + words[1].charAt(0) - 'a');
+                        } finally {
+                            robot.keyRelease(KeyEvent.VK_CONTROL);
+                        }
                         break;
                     case "S2":
                         if (x11 == null || words.length != 2 || !words[1].matches("0|[1-9][0-9]{0,9}"))
