@@ -46,6 +46,7 @@ jobs:
           git worktree add --detach "$RUNNER_TEMP/candidate" 971ddb3d9e91ee1435c592462d811ed9f21d6cd8
           git -C "$RUNNER_TEMP/candidate" apply --check "$RUNNER_TEMP/candidate.patch"
           git -C "$RUNNER_TEMP/candidate" apply "$RUNNER_TEMP/candidate.patch"
+          base64 -d ci/d2115-legacy-fixture.b64 > "$RUNNER_TEMP/candidate/laboratorio/fixtures/d211-diagnostic-temp.py"
           (cd "$RUNNER_TEMP/candidate" && sha256sum -c "$GITHUB_WORKSPACE/ci/d2115-source-sha256.txt") | tee evidence/source-verify.log
           echo "SRC=$RUNNER_TEMP/candidate" >> "$GITHUB_ENV"
           (cd sqlite && sha256sum -c SHA256SUMS) | tee evidence/sqlite-verify.log
