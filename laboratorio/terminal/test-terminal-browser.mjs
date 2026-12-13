@@ -130,6 +130,17 @@ try{
   await visibleRows.nth(0).getByText("-------------DONE").waitFor();
   assert.equal(await visibleRows.nth(0).getByText("-------------DONE").evaluate(n=>getComputedStyle(n).color),
     "rgb(124, 203, 126)");
+  await page.evaluate(()=>{
+    const e=new TextEncoder(),term=window.apkcTerminalFixture;
+    term.output(e.encode("\x1bc\x1b[?25l\x1b[3;"));
+    term.output(e.encode("4mBoth\x1b[23mUnder\x1b[24mPlain"));
+  });
+  await visibleRows.nth(0).getByText("Under",{exact:true}).waitFor();
+  const decorations=await visibleRows.nth(0).locator("span").evaluateAll(nodes=>nodes.map(node=>{
+    const style=getComputedStyle(node);
+    return [node.textContent.trimEnd(),style.fontStyle,style.textDecorationLine];
+  }));
+  assert.deepEqual(decorations,[["Both","italic","underline"],["Under","normal","underline"],["Plain","normal","none"]]);
   await page.evaluate(()=>window.apkcTerminalFixture.destroy());
   assert.equal(await surface.count(),0);
   assert.deepEqual(errors,[]);

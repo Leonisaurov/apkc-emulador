@@ -56,7 +56,7 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
     let fg=a.fg<0?DEFAULT_FG:PALETTE[a.fg],bg=a.bg<0?DEFAULT_BG:PALETTE[a.bg];
     if(a.inverse)[fg,bg]=[bg,fg];
     if(cursor)[fg,bg]=[DEFAULT_BG,DEFAULT_FG];
-    return {fg,bg,bold:a.bold,cursor};
+    return {fg,bg,bold:a.bold,italic:a.italic,underline:a.underline,cursor};
   }
   function paint(){
     frame=null;
@@ -73,7 +73,7 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
       let span=null,previous="",text="";
       for(let x=0;x<model.cols;x++){
         const look=style(cells[x],x===cursor);
-        const id=[look.fg,look.bg,+look.bold,+look.cursor].join("/");
+        const id=[look.fg,look.bg,+look.bold,+look.italic,+look.underline,+look.cursor].join("/");
         if(id!==previous){
           if(span)span.textContent=text;
           text="";
@@ -81,6 +81,8 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
           span.style.color=look.fg;
           span.style.backgroundColor=look.bg;
           if(look.bold)span.style.fontWeight="bold";
+          if(look.italic)span.style.fontStyle="italic";
+          if(look.underline)span.style.textDecorationLine="underline";
           if(look.cursor)span.className="apkc-terminal-cursor";
           line.append(span);
           previous=id;

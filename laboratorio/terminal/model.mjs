@@ -1,7 +1,7 @@
 export const MAX_TERMINAL_CHUNK=65536;
 const MAX_COLUMNS=240, MAX_ROWS=80, MAX_CSI_CHARS=48, MAX_PARAMS=16;
-const blank=Object.freeze({ch:" ",fg:-1,bg:-1,bold:false,inverse:false});
-const normal=Object.freeze({fg:-1,bg:-1,bold:false,inverse:false});
+const blank=Object.freeze({ch:" ",fg:-1,bg:-1,bold:false,inverse:false,italic:false,underline:false});
+const normal=Object.freeze({fg:-1,bg:-1,bold:false,inverse:false,italic:false,underline:false});
 const specialGraphics=Array.from("◆▒␉␌␍␊°±␤␋┘┐┌└┼⎺⎻─⎼⎽├┤┴┬│≤≥π≠£·");
 const clamp=(n,min,max)=>Math.min(max,Math.max(min,n));
 const dim=(n,max)=>Number.isFinite(n)?clamp(Math.trunc(n),1,max):1;
@@ -19,7 +19,10 @@ export class TerminalModel {
     this.resetParser();
   }
   newRow(cell=blank){return Array(this.cols).fill(cell);}
-  eraseCell(){return this.attr===normal?blank:{ch:" ",...this.attr};}
+  eraseCell(){
+    // BCE keeps the active background, but cleared cells are not underlined.
+    return this.attr===normal?blank:{ch:" ",...this.attr,italic:false,underline:false};
+  }
   newScreen(){return {grid:Array.from({length:this.rows},()=>this.newRow()),x:0,y:0,wrap:false,saved:null,top:0,bottom:this.rows-1,origin:false,g0:false,g1:false,gl:0};}
   get screen(){return this.alt??this.main;}
   resetTabs(){
@@ -163,6 +166,8 @@ export class TerminalModel {
       if(p===0)attr={...normal};
       else if(p===1)attr.bold=true;
       else if(p===22)attr.bold=false;
+      else if(p===3||p===23)attr.italic=p===3;
+      else if(p===4||p===24)attr.underline=p===4;
       else if(p===7)attr.inverse=true;
       else if(p===27)attr.inverse=false;
       else if(p===39)attr.fg=-1;

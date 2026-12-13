@@ -20,8 +20,8 @@ misma vista a una JVM en el invitado preparado con PTY.
   región de desplazamiento vertical con posición relativa del cursor (DEC DECOM),
   inserción y eliminación de líneas
   (las filas recién borradas conservan el color de fondo activo como xterm BCE),
-  16 colores, texto brillante/inverso, cursor visible/oculto
-  y repetición del último carácter gráfico (CSI REP), hasta 240 copias por
+  16 colores, texto brillante, inverso, cursiva y subrayado (SGR),
+  cursor visible/oculto y repetición del último carácter gráfico (CSI REP), hasta 240 copias por
   comando. Dibujo DEC ACS para bordes de aplicaciones curses (G0/G1, SI/SO),
   y pantalla alterna. El modo DEC DECAWM activa o desactiva el salto
   automático al final de una fila. OSC, DCS, APC, PM y SOS se descartan; no activan
@@ -195,3 +195,8 @@ salida de Python/ncurses con el terminfo xterm, exige que la aplicación
 emita la secuencia y compara toda la fila que dibuja la terminal APKC.
 Esta prueba no abre un huésped v86 ni usa la red. Véase
 [la documentación de XTerm sobre CSI](https://invisible-island.net/xterm/ctlseqs/ctlseqs.html).
+
+`node laboratorio/terminal/test-ncurses-emphasis.mjs` lee del terminfo
+xterm-256color las secuencias que emite ncurses y coteja texto en cursiva,
+subrayado, combinado y normal. Requiere Python/ncurses con soporte de
+cursiva y ese terminfo. El fondo aplicado al borrar no hereda subrayado.

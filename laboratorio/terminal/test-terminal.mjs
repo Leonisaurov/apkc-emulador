@@ -7,7 +7,7 @@ const row=(y=0,terminal=m)=>terminal.screen.grid[y].map(c=>c.ch).join("");
 
 send("red\x1b[31");
 send(";44;1m!\x1b[0m\r\nsecond");
-assert.deepEqual(m.screen.grid[0][3],{ch:"!",fg:1,bg:4,bold:true,inverse:false});
+assert.deepEqual(m.screen.grid[0][3],{ch:"!",fg:1,bg:4,bold:true,inverse:false,italic:false,underline:false});
 assert.equal(row(1),"second  ");
 send("\x1b[2D?\x1b[K");
 assert.equal(row(1),"seco?   ");
@@ -327,3 +327,21 @@ assert.equal(repRow(0),"X".repeat(240));
 assert.equal(repRow(1),"X"+" ".repeat(239),"oversized REP uses a bounded 240-print budget");
 assert.equal(repRow(2)," ".repeat(240));
 console.log("APKC_TERMINAL_REP_FRAGMENTED_GRAPHICS_AND_BOUNDS_OK");
+
+const emphasis=new TerminalModel(16,8), emphasisOut=value=>send(value,emphasis);
+const styles=(y,n)=>emphasis.screen.grid[y].slice(0,n).map(c=>[c.ch,c.italic,c.underline,c.bg]);
+emphasisOut("\x1b[3;"); emphasisOut("4mA\x1b[23mB\x1b[24mC");
+assert.deepEqual(styles(0,3),[["A",true,true,-1],["B",false,true,-1],["C",false,false,-1]]);
+emphasisOut("\x1b[3;4;44m\x1b7\x1b[0m\x1b8D\x1b[K");
+assert.deepEqual(styles(0,5).slice(3),[["D",true,true,4],[" ",false,false,4]],
+  "saved attributes resume; BCE keeps the background without decoration");
+emphasisOut("\x1b[?1049hE");
+assert.deepEqual(styles(0,1),[["E",false,false,-1]],"alternate buffer begins with normal rendition");
+emphasisOut("\x1b[?1049lF\x1b[0mG");
+assert.deepEqual(styles(0,6).slice(4),[["F",true,true,4],["G",false,false,-1]]);
+emphasisOut("\x1b[38;2;3;4;7mH\x1b[3:4mI\x1b]0;\x1b[4m\x07J");
+assert.ok(styles(0,9).slice(6).every(([,i,u,b])=>!i&&!u&&b===-1),
+  "extended-color operands, unsupported subparams and hidden strings cannot enable emphasis");
+emphasisOut("\x1b[3;4m\x1bcK");
+assert.deepEqual(styles(0,1),[["K",false,false,-1]],"RIS clears emphasis");
+console.log("APKC_TERMINAL_SGR_EMPHASIS_RESET_AND_ERASE_OK");
