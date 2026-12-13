@@ -1,6 +1,6 @@
 const {chromium}=require("playwright");
 const assert=require("node:assert/strict"), fs=require("node:fs"), crypto=require("node:crypto");
-const [rawOrigin,jar,profile]=process.argv.slice(2), origin=rawOrigin?.replace(/\/$/,"");
+const [rawOrigin,jar,profile,interaction]=process.argv.slice(2), origin=rawOrigin?.replace(/\/$/,"");
 assert(/^http:\/\/127\.0\.0\.1:\d+$/.test(origin));
 (async()=>{
   const browser=await chromium.launch({executablePath:process.env.CHROME,args:["--disable-background-networking"]});
@@ -40,10 +40,23 @@ assert(/^http:\/\/127\.0\.0\.1:\d+$/.test(origin));
       }
     };
     await pixel([21,71,181,255]);
-    await canvas.scrollIntoViewIfNeeded();
-    const box=await canvas.boundingBox();
-    await page.touchscreen.tap(box.x+320*box.width/640,box.y+116*box.height/480);
+    const tap = async (x,y) => {
+      await canvas.scrollIntoViewIfNeeded();
+      const box=await canvas.boundingBox();
+      assert(box && box.width>0 && box.height>0, "visible JavaFX canvas");
+      await page.touchscreen.tap(box.x+x*box.width/640,box.y+y*box.height/480);
+    };
+    await tap(320,116);
     await pixel([71,181,21,255]);
+    if (interaction === "--slider") {
+      await tap(320,370);
+      await pixel([213,104,27,255]);
+      await tap(448,370);
+      await pixel([132,63,178,255]);
+      console.log("APKC_OPENJFX_SLIDER_TWO_DISTINCT_TOUCH_VALUES_OK",hash);
+    }
+    await page.getByRole("button",{name:"Cerrar sesión"}).click();
+    await page.waitForFunction(()=>window.vm===null, null, {timeout:30_000});
     assert.deepEqual([errors,forbidden],[[],[]]);
     console.log("APKC_REAL_OPENJFX11_GTK2_I386_SOFTWARE_TOUCH_CHANGES_PIXEL_OK",hash);
   }catch(e){if(page)console.error("FX_STATUS",await page.locator("#status").innerText(),(await page.evaluate(()=>window.serial||"")).slice(-4000));throw e;}

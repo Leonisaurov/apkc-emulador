@@ -70,3 +70,21 @@ y (71,181,21,255) después. El invitado registró ventana X11 mapeada,
 UID 1000 y los controles de aislamiento. GTK2 reportó fallback al
 locale C sin impedir el resultado visual. El marcador completo fue
 `APKC_REAL_OPENJFX11_GTK2_I386_SOFTWARE_TOUCH_CHANGES_PIXEL_OK`.
+
+## Comprobar también el deslizador con dos toques
+
+Si reconstruyes el perfil con el `FxColor.java` actual, conserva el
+botón de la prueba anterior y añade un `Slider` JavaFX nativo de tres
+valores. El arnés opcional comprueba dos toques en posiciones distintas
+del deslizador: el primero debe mostrar naranja y el segundo morado.
+Antes comprueba azul al arrancar y verde al tocar el botón. Usa el disco
+y el JAR del mismo paso de preparación; cambiar el JAR no cambia el pin
+del disco anterior.
+
+```sh
+CHROME=/ruta/chromium node verify.cjs http://127.0.0.1:8765 \
+    FX_OUT/fxcolor.jar --prepared --slider
+```
+
+El navegador emula un dispositivo táctil; esta receta no demuestra
+multitáctil, arrastre, accesibilidad ni uso en un teléfono real.

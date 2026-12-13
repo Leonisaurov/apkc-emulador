@@ -1,6 +1,7 @@
 import javafx.application.Application;
 import javafx.scene.Scene;
 import javafx.scene.control.Button;
+import javafx.scene.control.Slider;
 import javafx.scene.layout.Pane;
 import javafx.scene.shape.Rectangle;
 import javafx.scene.paint.Color;
@@ -25,7 +26,21 @@ public final class FxColor {
                 state.setFill(Color.rgb(71, 181, 21));
                 button.setText("JavaFX: green");
             });
-            root.getChildren().addAll(state, button);
+            Slider level = new Slider(0, 2, 0);
+            level.setMajorTickUnit(1);
+            level.setMinorTickCount(0);
+            level.setSnapToTicks(true);
+            level.setAccessibleText("Color level");
+            level.relocate(180, 350);
+            level.setPrefSize(280, 40);
+            level.valueProperty().addListener((property, oldValue, newValue) -> {
+                int step = (int)Math.round(newValue.doubleValue());
+                Color color = step == 2 ? Color.rgb(132, 63, 178)
+                        : step == 1 ? Color.rgb(213, 104, 27)
+                        : Color.rgb(21, 71, 181);
+                state.setFill(color);
+            });
+            root.getChildren().addAll(state, button, level);
             stage.initStyle(StageStyle.UNDECORATED);
             stage.setScene(new Scene(root, 640, 480));
             stage.setX(0);
