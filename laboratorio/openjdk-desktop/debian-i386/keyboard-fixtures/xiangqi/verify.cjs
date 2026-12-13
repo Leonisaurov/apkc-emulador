@@ -1,6 +1,7 @@
 const {chromium}=require('playwright');
 const assert=require('node:assert/strict'),crypto=require('node:crypto'),fs=require('node:fs');
-const [origin,jar]=process.argv.slice(2);
+const [origin,jar,mode]=process.argv.slice(2);
+assert(mode === undefined || mode === "--probe-move");
 const sha='3b6fddf9b3d179b64f97b2263e5c0fbe9c08eec408f35a87c942f03cc940c56e';
 assert(/^http:\/\/127\.0\.0\.1:\d+$/.test(origin));
 assert.equal(fs.statSync(jar).size,338245);
@@ -53,6 +54,37 @@ try{
  await until(async()=>await fingerprint(0)===board,'Starting Xiangqi must replace settings by game board');
  const clock=await fingerprint(1);
  await until(async()=>await fingerprint(0)===board&&await fingerprint(1)!==clock,'Game board clock must update independently');
+ if (mode === "--probe-move") {
+  async function pieces(){
+   return canvas.evaluate(c => [[206,457],[206,390]].map(([x,y]) => {
+    const rgb=c.getContext('2d').getImageData(x-20,y-20,40,40).data;
+    let red=0,yellow=0;
+    for(let i=0;i<rgb.length;i+=4) {
+     if(rgb[i]>220&&rgb[i+2]<80){
+      if(rgb[i+1]<80)red++;
+      if(rgb[i+1]>220)yellow++;
+     }
+    }
+    return {red,yellow};
+   }));
+  }
+  async function observe(accept){
+   let state=await pieces();
+   for(let i=0;i<5&&!accept(state);i++){
+    await page.waitForTimeout(15000); await refresh.tap();
+    await page.waitForTimeout(4500); state=await pieces();
+   }
+   return state;
+  }
+  const initial=await pieces();
+  assert(initial[0].red>100&&initial[1].red<10,"Expected red soldier and empty destination");
+  await tap(206,457);
+  const selected=await observe(s=>s[0].yellow>10);
+  await tap(206,390);
+  const after=await observe(s=>s[0].red<10&&s[1].red>100);
+  const logged=(await serial()).includes("Moved Soldier from (2, 6) to (2, 5)");
+  console.log("APKC_XIANGQI_MOVE_PROBE",JSON.stringify({initial,selected,after,logged}));
+ }
  await page.getByRole('button',{name:'Cerrar sesión'}).tap();
  await page.waitForFunction(()=>window.vm===null,null,{timeout:30000});
  assert.deepEqual([blocked,errors],[[],[]]); console.log('APKC_XIANGQI_ORIGINAL_BOARD_CLOCK_OK',sha);

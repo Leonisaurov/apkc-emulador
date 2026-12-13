@@ -26,3 +26,22 @@ afirma que la partida completa sea jugable. No se cambió el JAR ni el
 perfil, no se habilitó red, no hubo tráfico externo y la VM se cerró.
 El guion abreviado codifica el tramo observado y pasó `node --check`;
 no se relanzó una VM. No se incluye JAR ni capturas.
+
+## Sonda separada de jugada
+
+Añadir `--probe-move` al arnés imprime tres muestras RGB (antes,
+selección y después) y si el log del juego contiene la jugada exacta.
+Busca el soldado rojo visible en (206,457) y toca (206,390), ambas
+posiciones dentro del perfil amplio. Corresponden a (2,6)→(2,5),
+el avance recto de una casilla del bando inicial según el código
+`GameLogic/Pieces/Soldier.java` del mismo commit de upstream. La
+selección se reconoce por el borde amarillo de `GUI/BoardPanel.java`;
+la confirmación requeriría ver la pieza roja en destino, que desaparezca
+del origen y que el juego registre la jugada. No se infiere de un clic.
+
+En el piloto no se observó el borde amarillo de selección ni el
+traslado. Esta prueba no decide si la selección no llegó a Swing
+o no produjo el repintado esperado. Tampoco atribuye el fallo al
+recorte de la ventana: ambos puntos eran visibles. No se modificó
+el programa ni se arrancó una segunda VM para confirmar el arnés,
+que pasó únicamente la comprobación de sintaxis.
