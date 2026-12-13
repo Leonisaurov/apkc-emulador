@@ -1,0 +1,34 @@
+name: D21.15 acquire official SQLite WASM (isolated)
+on:
+  push:
+    branches: ['chatgpt/dalvik-sqlite-wasm-acquire-d2115']
+    paths: ['.github/workflows/d2115-acquire-sqlite.yml']
+permissions:
+  contents: read
+jobs:
+  acquire:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Download immutable upstream files and verify Git blobs
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir sqlite-wasm
+          cd sqlite-wasm
+          PIN=a58f9d03ebc1c1d38f24bc31e85279998a9748dc
+          ROOT=https://raw.githubusercontent.com/sqlite/sqlite-wasm/$PIN
+          curl -fLSs --retry 2 "$ROOT/src/bin/sqlite3.mjs" -o sqlite3.mjs
+          curl -fLSs --retry 2 "$ROOT/src/bin/sqlite3.wasm" -o sqlite3.wasm
+          curl -fLSs --retry 2 "$ROOT/LICENSE.md" -o LICENSE.md
+          test "$(git hash-object sqlite3.mjs)" = d270a65d41b41d3cfad9537f95100c083cb325be
+          test "$(git hash-object sqlite3.wasm)" = 86f441560ee39ded483708a90f78259348e675af
+          printf 'upstream=https://github.com/sqlite/sqlite-wasm\ncommit=%s\ntag=3.55.0-build1\n' "$PIN" > PROVENANCE.txt
+          sha256sum sqlite3.mjs sqlite3.wasm LICENSE.md PROVENANCE.txt > SHA256SUMS
+          cat SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sqlite-wasm-d2115-offline
+          path: sqlite-wasm/
+          retention-days: 30
+          if-no-files-found: error
