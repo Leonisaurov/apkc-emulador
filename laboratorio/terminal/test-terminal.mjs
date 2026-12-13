@@ -503,3 +503,17 @@ insOut("\x1b[?1049l\x1bc");
 assert(!ins.insertMode);
 assert.equal(row(0,ins),"        ");
 console.log("APKC_TERMINAL_ANSI_IRM_TRUE_INSERT_DECRQM_WRAP_AND_RESET_OK");
+
+const lnm=new TerminalModel(8,6),lnmOut=s=>send(s,lnm);
+lnmOut("AB\nC\x1b[20");assert.equal(row(1,lnm),"  C     ");assert.equal(lnm.newLineMode,false);
+assert.deepEqual(lnmOut("h\nD\vE\fF\x1b[20$p"),["\x1b[20;1$y"]);
+assert.deepEqual([2,3,4].map(y=>row(y,lnm)),["D       ","E       ","F       "]);
+assert.deepEqual(encodeKey({key:"Enter"},false,false,lnm.newLineMode),e.encode("\r\n"));
+assert.deepEqual(encodeKey({key:"Enter",code:"NumpadEnter"},false,true,lnm.newLineMode),e.encode("\x1bOM"));
+lnmOut("\x1bDg");assert.equal(row(5,lnm)," g      ","IND remains indexed, not NEL");
+assert.deepEqual(lnmOut("\x1b[?20l\x1b[20;h\x1b[20$p\x1b[20l\x1b[20$p"),
+ ["\x1b[20;1$y","\x1b[20;2$y"]);
+assert.deepEqual(encodeKey({key:"Enter"},false,false,lnm.newLineMode),e.encode("\r"));
+lnmOut("\x1b[20h\x1b[?1049h");assert(lnm.newLineMode,"standard mode spans both buffers");
+lnmOut("\x1bc");assert(!lnm.newLineMode);
+console.log("APKC_TERMINAL_LNM_LINE_POSITION_RETURN_BYTES_AND_RESET_OK");

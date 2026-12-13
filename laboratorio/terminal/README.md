@@ -296,11 +296,17 @@ portapapeles en segundo plano. Se acepta una sola línea sin controles:
 [DECRQM de xterm](https://invisible-island.net/xterm/ctlseqs/ctlseqs.html):
 `CSI ? Ps $ p` devuelve el estado de los modos implementados (cursores de
 aplicación, origen, ajuste de línea, visibilidad, pantalla alternativa 1049
-y pegado delimitado). También devuelve el modo ANSI de inserción (4 sin
-`?`); los modos que la terminal no implementa responden 0 (no reconocido). Consultar no cambia el estado ni accede al
+y pegado delimitado). También devuelve el modos ANSI de inserción (4) y salto de línea (20), sin
+`?`; los modos que la terminal no implementa responden 0 (no reconocido). Consultar no cambia el estado ni accede al
 anfitrión. Comparte el mismo presupuesto de respuestas que DSR y SIXEL.
 
 
 El modo ANSI IRM (`CSI 4 h` / `CSI 4 l`) desplaza las celdas con sus
 atributos al escribir y vuelve a sobrescribir cuando se desactiva.
 La variante privada DEC `CSI ? 4 h/l` no modifica este modo.
+
+El modo ANSI [LNM](https://vt100.net/dec/ek-vt3xx-tp-002.pdf#page=185)
+(`CSI 20 h/l`) hace que LF, VT y FF vuelvan a la primera columna y que
+Enter envíe CR+LF, tanto desde el teclado como desde el botón táctil.
+Desactivado, esos saltos conservan la columna y Enter envía solo CR.
+No altera IND ni las teclas del teclado numérico en modo aplicación.

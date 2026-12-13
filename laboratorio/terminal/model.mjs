@@ -31,7 +31,7 @@ export class TerminalModel {
     this.main=this.newScreen();
     this.alt=null;
     this.attr=normal;
-    this.cursorVisible=true;this.cursorStyle=2;this.applicationCursor=false;this.applicationKeypad=false;this.bracketedPaste=false;this.autoWrap=true;this.insertMode=false;
+    this.cursorVisible=true;this.cursorStyle=2;this.applicationCursor=false;this.applicationKeypad=false;this.bracketedPaste=false;this.autoWrap=true;this.insertMode=false;this.newLineMode=false;
     this.resetTabs();
     this.decoder=new TextDecoder("utf-8");
     this.itermMultipart=new ItermMultipart();
@@ -145,7 +145,7 @@ export class TerminalModel {
     this.main=this.newScreen();
     this.alt=null;
     this.attr=normal;
-    this.cursorVisible=true;this.cursorStyle=2;this.applicationCursor=false;this.applicationKeypad=false;this.bracketedPaste=false;this.autoWrap=true;this.insertMode=false;
+    this.cursorVisible=true;this.cursorStyle=2;this.applicationCursor=false;this.applicationKeypad=false;this.bracketedPaste=false;this.autoWrap=true;this.insertMode=false;this.newLineMode=false;
     this.resetTabs();
     this.resetGraphicTransfers();
     this.decoder=new TextDecoder("utf-8");
@@ -354,7 +354,11 @@ export class TerminalModel {
     if(final==="p"&&/^\??[0-9]{1,4}\$$/.test(seq)){
       if(!replies||replies.length>=MAX_TERMINAL_REPLY_BURST)return;
       const dec=seq.startsWith("?"),code=Number(seq.slice(dec?1:0,-1));
-      let mode=!dec&&code===4?this.insertMode:undefined;
+      let mode;
+      if(!dec){
+        if(code===4)mode=this.insertMode;
+        else if(code===20)mode=this.newLineMode;
+      }
       if(dec)switch(code){
         case 1:mode=this.applicationCursor;break;
         case 6:mode=this.screen.origin;break;
@@ -416,8 +420,11 @@ export class TerminalModel {
     const b=this.screen, n=p[0]||1, x=b.x, y=b.y;
     switch(final){
       case "h":case "l":
-        // ANSI SM/RM 4 (IRM); DEC-private ?4 is not this mode.
-        if(/^\d{1,4}(?:;\d{1,4})*$/.test(seq)&&p.includes(4))this.insertMode=final==="h";
+        // ANSI SM/RM; their DEC-private ? counterparts are other modes.
+        if(/^\d{1,4}(?:;\d{1,4})*$/.test(seq)){
+          if(p.includes(4))this.insertMode=final==="h";
+          if(p.includes(20))this.newLineMode=final==="h";
+        }
         break;
       case "t":
         // Read-only geometry of the virtual terminal, not the browser window
@@ -505,7 +512,7 @@ export class TerminalModel {
       else if(ch==="M")this.reverseIndex();
       else if(ch==="E"){this.cursor(0,this.screen.y);this.linefeed();}
       else if(ch==="H")this.tabs[this.screen.x]=1;
-      else if(ch==="c"){this.resetGraphicTransfers();this.resetTabs();this.main=this.newScreen();this.alt=null;this.attr=normal;this.cursorVisible=true;this.cursorStyle=2;this.applicationCursor=false;this.applicationKeypad=false;this.bracketedPaste=false;this.autoWrap=true;this.insertMode=false;}
+      else if(ch==="c"){this.resetGraphicTransfers();this.resetTabs();this.main=this.newScreen();this.alt=null;this.attr=normal;this.cursorVisible=true;this.cursorStyle=2;this.applicationCursor=false;this.applicationKeypad=false;this.bracketedPaste=false;this.autoWrap=true;this.insertMode=false;this.newLineMode=false;}
       return;
     }
     if(this.state==="csi"||this.state==="csiDiscard"){
@@ -525,7 +532,10 @@ export class TerminalModel {
     if([0x90,0x98,0x9d,0x9e,0x9f].includes(n)){this.startString({0x90:"dcs",0x9d:"osc",0x9f:"apc"}[n]??null);return;}
     if(n===14||n===15)this.screen.gl=n===14?1:0;
     else if(n===13)this.cursor(0,this.screen.y);
-    else if(n===10||n===11||n===12)this.linefeed();
+    else if(n===10||n===11||n===12){
+      if(this.newLineMode)this.cursor(0,this.screen.y);
+      this.linefeed();
+    }
     else if(n===8)this.cursor(this.screen.x-1,this.screen.y);
     else if(n===9)this.tab(1,true);
   }

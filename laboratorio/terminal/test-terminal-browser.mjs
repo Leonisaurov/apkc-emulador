@@ -495,6 +495,27 @@ try{
   await surface.getByText("ABD",{exact:false}).waitFor();
   console.log("APKC_CHROMIUM_REAL_TERMINFO_VT220_IRM_INSERT_AND_OVERWRITE_OK");
   await page.evaluate(()=>{
+    const term=window.apkcTerminalFixture,e=new TextEncoder();
+    term.output(e.encode("\x1bcQQ\x1b[20"));
+    term.output(e.encode("h\nNEXT"));
+  });
+  const lnmLine=surface.getByText("NEXT",{exact:false});
+  await lnmLine.waitFor();
+  assert.match(await lnmLine.innerText(),/^NEXT/);
+  await surface.focus();
+  await page.keyboard.press("Enter");
+  assert.equal(await page.locator("#receipt").innerText(),"bytes: 0d 0a");
+  await page.evaluate(()=>window.apkcTerminalFixture.pressKey("Enter"));
+  assert.equal(await page.locator("#receipt").innerText(),"bytes: 0d 0a");
+  await page.evaluate(()=>{
+    const term=window.apkcTerminalFixture;
+    term.output(new TextEncoder().encode("\x1b[20l"));
+    term.pressKey("Enter");
+  });
+  assert.equal(await page.locator("#receipt").innerText(),"bytes: 0d");
+  await page.locator("#receipt").evaluate(n=>n.textContent="no reply");
+  console.log("APKC_CHROMIUM_ANSI_LNM_PHYSICAL_AND_TOUCH_ENTER_BYTES_OK");
+  await page.evaluate(()=>{
     const e=new TextEncoder(),term=window.apkcTerminalFixture;
     term.finish();
     term.output(e.encode("\x1b[5n"));

@@ -62,7 +62,7 @@ export function encodeTerminalPaste(text,bracketed=false){
   return wire;
 }
 
-export function encodeKey(event,applicationCursor=false,applicationKeypad=false){
+export function encodeKey(event,applicationCursor=false,applicationKeypad=false,newLineMode=false){
   if(event.isComposing||event.keyCode===229||event.metaKey||event.altKey)return null;
   const key=event.key;
   if(event.ctrlKey){
@@ -74,6 +74,7 @@ export function encodeKey(event,applicationCursor=false,applicationKeypad=false)
   // and its key label is a navigation key. Keep main/touch keys separate.
   if(applicationKeypad&&!event.shiftKey&&!event.getModifierState?.("NumLock")&&
      Object.hasOwn(APPLICATION_KEYPAD,event.code))return enc.encode("\x1bO"+APPLICATION_KEYPAD[event.code]);
+  if(key==="Enter"&&newLineMode)return enc.encode("\r\n");
   if(key==="Tab"&&event.shiftKey)return enc.encode("\x1b[Z");
   if(applicationCursor&&Object.hasOwn(APPLICATION_CURSOR,key))return enc.encode("\x1bO"+APPLICATION_CURSOR[key]);
   if(Object.hasOwn(ANSI_KEYS,key))return enc.encode(ANSI_KEYS[key]);
@@ -250,7 +251,7 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
     // Keep Ctrl+V as a terminal key; Ctrl+Shift+V may invoke the browser's
     // explicit paste command, whose trusted event supplies plain text.
     if(event.ctrlKey&&event.shiftKey&&!event.altKey&&!event.metaKey&&event.key.toLowerCase()==="v")return;
-    const bytes=encodeKey(event,model.applicationCursor,model.applicationKeypad);
+    const bytes=encodeKey(event,model.applicationCursor,model.applicationKeypad,model.newLineMode);
     if(!bytes)return;
     // Tab continues the terminal's own interaction; Escape provides a focus exit via Shift+Escape.
     if(event.key==="Escape"&&event.shiftKey){screen.blur();return;}
@@ -277,7 +278,7 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
     pasteText,
     pressKey(key,ctrlKey=false){
       if(destroyed)return;
-      const bytes=encodeKey({key,ctrlKey},model.applicationCursor);
+      const bytes=encodeKey({key,ctrlKey},model.applicationCursor,false,model.newLineMode);
       if(bytes)onInput(bytes);
     },
     output(bytes){
