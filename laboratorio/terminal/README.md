@@ -182,3 +182,8 @@ El JAR propio exige bytes exactos en la entrada del PTY y sale con error
 si recibe una tecla incorrecta. Alterna entre cursor de aplicación
 (`ESC O`) y cursor normal (`ESC [`), comprueba el reinicio RIS y combina
 botones táctiles y teclado en vista vertical y horizontal de Chromium.
+
+La terminal mantiene sus propias tabulaciones: comienza con un salto cada ocho
+columnas, y las TUI pueden establecer (HTS), borrar (TBC) y recorrer (HT,
+CHT/CBT) sus paradas sin imprimir espacios ni mover otras filas. Cambiar de
+pantalla o ajustar el ancho no recrea paradas eliminadas; el reinicio sí.

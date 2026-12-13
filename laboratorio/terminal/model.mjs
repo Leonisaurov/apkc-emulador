@@ -14,6 +14,7 @@ export class TerminalModel {
     this.alt=null;
     this.attr=normal;
     this.cursorVisible=true;this.applicationCursor=false;this.autoWrap=true;
+    this.resetTabs();
     this.decoder=new TextDecoder("utf-8");
     this.resetParser();
   }
@@ -21,12 +22,26 @@ export class TerminalModel {
   eraseCell(){return this.attr===normal?blank:{ch:" ",...this.attr};}
   newScreen(){return {grid:Array.from({length:this.rows},()=>this.newRow()),x:0,y:0,wrap:false,saved:null,top:0,bottom:this.rows-1,origin:false,g0:false,g1:false,gl:0};}
   get screen(){return this.alt??this.main;}
+  resetTabs(){
+    this.tabs=new Uint8Array(MAX_COLUMNS);
+    for(let x=8;x<this.tabs.length;x+=8)this.tabs[x]=1;
+  }
+  tab(count,forward){
+    const b=this.screen, edge=forward?this.cols-1:0, step=forward?1:-1;
+    let x=b.x;
+    while(x!==edge&&count>0){
+      x+=step;
+      if(this.tabs[x])count--;
+    }
+    this.cursor(x,b.y);
+  }
   resetParser(){this.state="text";this.sequence="";this.osc=false;this.designation=null;}
   reset(){
     this.main=this.newScreen();
     this.alt=null;
     this.attr=normal;
     this.cursorVisible=true;this.applicationCursor=false;this.autoWrap=true;
+    this.resetTabs();
     this.decoder=new TextDecoder("utf-8");
     this.resetParser();
   }
@@ -202,6 +217,11 @@ export class TerminalModel {
       case "D":this.cursor(x-n,y);break;
       case "E":this.cursor(0,y+n);break;
       case "F":this.cursor(0,y-n);break;
+      case "I":case "Z":if(p.length===1)this.tab(n,final==="I");break;
+      case "g":
+        if(p.length===1&&p[0]===0)this.tabs[x]=0;
+        if(p.length===1&&p[0]===3)this.tabs.fill(0);
+        break;
       case "G":this.cursor(n-1,y);break;
       case "d":this.addressCursor(x,n-1);break;
       case "H":case "f":this.addressCursor((p[1]||1)-1,n-1);break;
@@ -245,7 +265,8 @@ export class TerminalModel {
       else if(ch==="D")this.linefeed();
       else if(ch==="M")this.reverseIndex();
       else if(ch==="E"){this.cursor(0,this.screen.y);this.linefeed();}
-      else if(ch==="c"){this.main=this.newScreen();this.alt=null;this.attr=normal;this.cursorVisible=true;this.applicationCursor=false;this.autoWrap=true;}
+      else if(ch==="H")this.tabs[this.screen.x]=1;
+      else if(ch==="c"){this.resetTabs();this.main=this.newScreen();this.alt=null;this.attr=normal;this.cursorVisible=true;this.applicationCursor=false;this.autoWrap=true;}
       return;
     }
     if(this.state==="csi"||this.state==="csiDiscard"){
@@ -265,7 +286,7 @@ export class TerminalModel {
     else if(n===13)this.cursor(0,this.screen.y);
     else if(n===10||n===11||n===12)this.linefeed();
     else if(n===8)this.cursor(this.screen.x-1,this.screen.y);
-    else if(n===9)this.cursor((Math.floor(this.screen.x/8)+1)*8,this.screen.y);
+    else if(n===9)this.tab(1,true);
     else if(n>=32&&(n<127||n>=160))this.put(ch);
   }
 }

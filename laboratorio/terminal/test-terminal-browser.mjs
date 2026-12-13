@@ -113,6 +113,14 @@ try{
   await visibleRows.nth(0).getByText("ABS").waitFor();
   assert.deepEqual((await visibleRows.allTextContents()).slice(0,5).map(row=>row.trimEnd()),
     ["TOP  ABS","","","REL","FOOT"],"origin relative only inside the requested band");
+  await page.evaluate(()=>{
+    const e=new TextEncoder(),terminal=window.apkcTerminalFixture;
+    terminal.output(e.encode("\x1bc\x1b[3g\x1b[6G\x1b"));
+    terminal.output(e.encode("H\x1b[13G\x1bH\rA\tB\x1b[1IC\x1b[2ZD"));
+  });
+  await visibleRows.nth(0).getByText("D").waitFor();
+  assert.equal((await visibleRows.nth(0).textContent()).trimEnd(),"A    D      C",
+    "programmed tabs align output and back-tab returns to the previous custom stop");
   await page.evaluate(()=>window.apkcTerminalFixture.destroy());
   assert.equal(await surface.count(),0);
   assert.deepEqual(errors,[]);
