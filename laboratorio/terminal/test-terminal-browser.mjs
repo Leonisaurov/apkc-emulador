@@ -481,6 +481,19 @@ try{
   });
   assert.deepEqual(modeReplies,["no reply","\x1b[?2004;2$y\x1b[?2004;1$y\x1b[?1000;0$y\x1b[0n","\x1b[?25;1$y".repeat(4),"no reply"]);
   console.log("APKC_CHROMIUM_DECRQM_SHARED_PTY_REPLY_BUDGET_OK");
+  const irm=["smir","rmir"].map(cap=>[...execFileSync("tput",["-T","vt220",cap])]);
+  assert.deepEqual(irm,[[27,91,52,104],[27,91,52,108]]);
+  await page.evaluate(([on,off])=>{
+    const e=new TextEncoder(),term=window.apkcTerminalFixture;
+    term.output(e.encode("\x1bc\x1b[2;1HAC\x1b[2;2H"));
+    term.output(Uint8Array.from(on.slice(0,2)));
+    term.output(Uint8Array.from(on.slice(2)));
+    term.output(e.encode("B"));
+    term.output(Uint8Array.from(off));
+    term.output(e.encode("D"));
+  },irm);
+  await surface.getByText("ABD",{exact:false}).waitFor();
+  console.log("APKC_CHROMIUM_REAL_TERMINFO_VT220_IRM_INSERT_AND_OVERWRITE_OK");
   await page.evaluate(()=>{
     const e=new TextEncoder(),term=window.apkcTerminalFixture;
     term.finish();

@@ -296,6 +296,11 @@ portapapeles en segundo plano. Se acepta una sola línea sin controles:
 [DECRQM de xterm](https://invisible-island.net/xterm/ctlseqs/ctlseqs.html):
 `CSI ? Ps $ p` devuelve el estado de los modos implementados (cursores de
 aplicación, origen, ajuste de línea, visibilidad, pantalla alternativa 1049
-y pegado delimitado). Otros modos, incluidas las consultas ANSI sin `?`,
-responden 0 (no reconocido). Consultar no cambia el estado ni accede al
+y pegado delimitado). También devuelve el modo ANSI de inserción (4 sin
+`?`); los modos que la terminal no implementa responden 0 (no reconocido). Consultar no cambia el estado ni accede al
 anfitrión. Comparte el mismo presupuesto de respuestas que DSR y SIXEL.
+
+
+El modo ANSI IRM (`CSI 4 h` / `CSI 4 l`) desplaza las celdas con sus
+atributos al escribir y vuelve a sobrescribir cuando se desactiva.
+La variante privada DEC `CSI ? 4 h/l` no modifica este modo.

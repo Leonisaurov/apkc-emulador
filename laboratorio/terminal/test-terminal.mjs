@@ -475,7 +475,7 @@ console.log("APKC_TERMINAL_XTERM_BRACKETED_PASTE_EXACT_AND_ATOMIC_OK");
 const modes=new TerminalModel(24,8),modeOut=s=>send(s,modes);
 assert.deepEqual(modeOut("\x1b[?20"),[]);
 assert.deepEqual(modeOut("04$p\x1b[?2004h\x1b[?2004$p\x1b[?2004l\x1b[?2004$p\x1b[4$p\x1b[?1000$p"),
- ["\x1b[?2004;2$y","\x1b[?2004;1$y","\x1b[?2004;2$y","\x1b[4;0$y","\x1b[?1000;0$y"]);
+ ["\x1b[?2004;2$y","\x1b[?2004;1$y","\x1b[?2004;2$y","\x1b[4;2$y","\x1b[?1000;0$y"]);
 assert.deepEqual(modeOut("\x1b[?1;6h\x1b[?7;25l\x1b[?1$p\x1b[?6$p\x1b[?7$p\x1b[?25$p\x1b[?1049h\x1b[?6$p\x1b[?1049$p\x1b[?1049l\x1b[?6$p\x1b[?1049$p"),
  ["\x1b[?1;1$y","\x1b[?6;1$y","\x1b[?7;2$y","\x1b[?25;2$y","\x1b[?6;2$y","\x1b[?1049;1$y","\x1b[?6;1$y","\x1b[?1049;2$y"]);
 assert.deepEqual(modeOut("\x1b[?$p\x1b[?1;25$p\x1b[?1:$p\x1b[?10000$p\x1b[?7$$p\x1b]0;\x1b[?1$p\x07"),[]);
@@ -483,3 +483,23 @@ assert.equal(modeOut("\x1b[?1$p\x1b[?2;4S\x1b[6n".repeat(40)).length,MAX_DSR_BUR
 assert.deepEqual(modeOut("\x1bc\x1b[?25$p\x1b[?7$p"),["\x1b[?25;1$y","\x1b[?7;1$y"]);
 assert.equal(row(0,modes)," ".repeat(24));
 console.log("APKC_TERMINAL_DECRQM_TRACKED_MODES_UNKNOWN_AND_SHARED_LIMIT_OK");
+
+const ins=new TerminalModel(8,4),insOut=s=>send(s,ins);
+insOut("AB\x1b[32mC\x1b[0mDEFGH\x1b[1;3H\x1b[4");
+assert(!ins.insertMode);
+assert.deepEqual(insOut("h\x1b[31mX\x1b[0mY\x1b[4$p"),["\x1b[4;1$y"]);
+assert.equal(row(0,ins),"ABXYCDEF");
+assert.equal(ins.screen.grid[0][2].fg,1);
+assert.equal(ins.screen.grid[0][4].fg,2,"insertion moves the entire cell, including style");
+assert.deepEqual(insOut("\x1b[?4l\x1b[4;h\x1b[4$p\x1b[4lZ\x1b[4$p"),
+ ["\x1b[4;1$y","\x1b[4;2$y"]);
+assert.equal(row(0,ins),"ABXYZDEF","reset returns to overwrite");
+insOut("\x1b[4h\x1b[1;8H!\x1b[2b");
+assert.equal(row(0,ins),"ABXYZDE!");
+assert.equal(row(1,ins),"!!      ","honor pending wrap in insert mode");
+insOut("\x1b[?1049h123\x1b[1;2HA");
+assert.equal(row(0,ins),"1A23    ","insert mode applies after entering the alternate buffer");
+insOut("\x1b[?1049l\x1bc");
+assert(!ins.insertMode);
+assert.equal(row(0,ins),"        ");
+console.log("APKC_TERMINAL_ANSI_IRM_TRUE_INSERT_DECRQM_WRAP_AND_RESET_OK");

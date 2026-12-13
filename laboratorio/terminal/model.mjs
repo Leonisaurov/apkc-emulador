@@ -31,7 +31,7 @@ export class TerminalModel {
     this.main=this.newScreen();
     this.alt=null;
     this.attr=normal;
-    this.cursorVisible=true;this.cursorStyle=2;this.applicationCursor=false;this.applicationKeypad=false;this.bracketedPaste=false;this.autoWrap=true;
+    this.cursorVisible=true;this.cursorStyle=2;this.applicationCursor=false;this.applicationKeypad=false;this.bracketedPaste=false;this.autoWrap=true;this.insertMode=false;
     this.resetTabs();
     this.decoder=new TextDecoder("utf-8");
     this.itermMultipart=new ItermMultipart();
@@ -145,7 +145,7 @@ export class TerminalModel {
     this.main=this.newScreen();
     this.alt=null;
     this.attr=normal;
-    this.cursorVisible=true;this.cursorStyle=2;this.applicationCursor=false;this.applicationKeypad=false;this.bracketedPaste=false;this.autoWrap=true;
+    this.cursorVisible=true;this.cursorStyle=2;this.applicationCursor=false;this.applicationKeypad=false;this.bracketedPaste=false;this.autoWrap=true;this.insertMode=false;
     this.resetTabs();
     this.resetGraphicTransfers();
     this.decoder=new TextDecoder("utf-8");
@@ -186,7 +186,8 @@ export class TerminalModel {
     const code=ch.codePointAt(0);
     if((b.gl===0?b.g0:b.g1)&&code>=0x5f&&code<=0x7e)
       ch=code===0x5f?" ":specialGraphics[code-0x60];
-    if(b.images.length)this.eraseImages(b.x,b.x+1,b.y,b.y+1);
+    if(this.insertMode)this.editCharacters("@",1);
+    else if(b.images.length)this.eraseImages(b.x,b.x+1,b.y,b.y+1);
     b.grid[b.y][b.x]={ch,...this.attr};
     if(b.x<this.cols-1)b.x++;
     else b.wrap=this.autoWrap;
@@ -353,7 +354,7 @@ export class TerminalModel {
     if(final==="p"&&/^\??[0-9]{1,4}\$$/.test(seq)){
       if(!replies||replies.length>=MAX_TERMINAL_REPLY_BURST)return;
       const dec=seq.startsWith("?"),code=Number(seq.slice(dec?1:0,-1));
-      let mode;
+      let mode=!dec&&code===4?this.insertMode:undefined;
       if(dec)switch(code){
         case 1:mode=this.applicationCursor;break;
         case 6:mode=this.screen.origin;break;
@@ -414,6 +415,10 @@ export class TerminalModel {
     }
     const b=this.screen, n=p[0]||1, x=b.x, y=b.y;
     switch(final){
+      case "h":case "l":
+        // ANSI SM/RM 4 (IRM); DEC-private ?4 is not this mode.
+        if(/^\d{1,4}(?:;\d{1,4})*$/.test(seq)&&p.includes(4))this.insertMode=final==="h";
+        break;
       case "t":
         // Read-only geometry of the virtual terminal, not the browser window
         // or the physical screen. Never service xterm's window actions.
@@ -500,7 +505,7 @@ export class TerminalModel {
       else if(ch==="M")this.reverseIndex();
       else if(ch==="E"){this.cursor(0,this.screen.y);this.linefeed();}
       else if(ch==="H")this.tabs[this.screen.x]=1;
-      else if(ch==="c"){this.resetGraphicTransfers();this.resetTabs();this.main=this.newScreen();this.alt=null;this.attr=normal;this.cursorVisible=true;this.cursorStyle=2;this.applicationCursor=false;this.applicationKeypad=false;this.bracketedPaste=false;this.autoWrap=true;}
+      else if(ch==="c"){this.resetGraphicTransfers();this.resetTabs();this.main=this.newScreen();this.alt=null;this.attr=normal;this.cursorVisible=true;this.cursorStyle=2;this.applicationCursor=false;this.applicationKeypad=false;this.bracketedPaste=false;this.autoWrap=true;this.insertMode=false;}
       return;
     }
     if(this.state==="csi"||this.state==="csiDiscard"){
