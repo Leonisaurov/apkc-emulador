@@ -86,3 +86,32 @@ No se ha demostrado si la diferencia se origina en el navegador,
 el foco X11, el puente o una interacción con el programa.
 No se ejecutó el modo toque en esta tanda. El arnés publicado se
 ejecutó de principio a fin; no se incluye captura ni binario.
+
+## Trazar entrada DOM → UART → Swing
+
+```sh
+bash build-trace-fixture.sh /ruta/trace.jar
+CHROME=/ruta/chromium node verify-trace.cjs http://127.0.0.1:8765 /ruta/trace.jar /ruta/xiangqi.jar mouse
+```
+
+El arnés intercepta únicamente en esta página de prueba el registro
+de eventos del puntero y la llamada saliente del puerto 1 al
+emulador. Registra el elemento hit por coordenadas DOM y el punto
+del Canvas usado para el gesto; no reinyecta ni modifica comandos.
+Un testigo separado en Swing registra si alguna ventana Java vio
+pressed, released o clicked. El testigo de modelo sigue siendo el
+objeto de la pieza original. Registrar `serial_send_bytes(1)`
+demuestra que salió una orden del cliente, no que Linux la consumió.
+
+El ratón produjo dos pares primarios `pointerdown/up` sobre
+`openjdk`; ambos destinos DOM eran ese mismo Canvas. Los pares
+mapearon a (206,457) y (206,390), y las únicas dos llamadas
+observadas a UART1 para el puntero fueron `C 206 457` y
+`C 206 390`. Los puntos son los mismos del oráculo Robot.
+En la aplicación, las hitboxes volvieron a coincidir, pero los
+observadores AWT no vieron ningún pressed, released o clicked;
+el objeto soldado permaneció en su origen. La VM se cerró sin
+errores ni solicitudes externas; se ejecutó el arnés publicado.
+La traza deja pendiente si el lector de UART del invitado procesó
+C y si el Robot del puente llamó al servidor X11: no identifica
+todavía el punto preciso de la pérdida.
