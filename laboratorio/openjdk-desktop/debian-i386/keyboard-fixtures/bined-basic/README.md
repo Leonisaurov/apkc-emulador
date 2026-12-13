@@ -31,3 +31,17 @@ mayúsculas, por ejemplo `org/exbin/bined/e/a/a.class` frente a
 No se reempaquetó ningún JAR, no se relajó la admisión ni se habilitó
 ejecución arbitraria. Estas pruebas no establecen compatibilidad
 con las demás ediciones de BinEd ni con cualquier aplicación Swing.
+
+## Diálogo AWT de guardado
+
+El segundo piloto se hizo en el mismo entorno. `verify-save-dialog.cjs`
+registra la secuencia para repetirlo; el guion se comprobó con `node --check`.
+Después de introducir los tres bytes, pulsar Save abrió el selector
+de archivos nativo AWT de X11, distinto del aviso Swing anterior.
+Se verificaron las dos listas del selector por recorte RGB. El selector
+apareció tras aproximadamente un minuto; la imagen seguía mostrando el
+editor sin cambios en varias capturas intermedias. El directorio era el
+privado del invitado, `/tmp/apkc-user`. La entrada del nombre `probe.dat`
+no llegó a aparecer de forma verificable en las capturas, por lo que no se
+confirmaron ni la escritura ni la reapertura. En particular, abrir el
+diálogo no demuestra persistencia. No se copió nada al anfitrión.
