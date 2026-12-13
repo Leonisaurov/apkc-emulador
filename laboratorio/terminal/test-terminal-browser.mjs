@@ -105,6 +105,14 @@ try{
   await page.evaluate(()=>window.apkcTerminalFixture.output(new TextEncoder().encode("\x1b[?7h!?")));
   await visibleRows.nth(1).getByText("?").waitFor();
   assert.equal(await visibleRows.nth(0).textContent(),"x".repeat(19)+"!");
+  await page.evaluate(()=>{
+    const e=new TextEncoder(),terminal=window.apkcTerminalFixture;
+    terminal.output(e.encode("\x1bcTOP\x1b[5;1HFOOT\x1b[2;4r\x1b[?"));
+    terminal.output(e.encode("6h\x1b[3;1HREL\x1b[?6l\x1b[1;6HABS"));
+  });
+  await visibleRows.nth(0).getByText("ABS").waitFor();
+  assert.deepEqual((await visibleRows.allTextContents()).slice(0,5).map(row=>row.trimEnd()),
+    ["TOP  ABS","","","REL","FOOT"],"origin relative only inside the requested band");
   await page.evaluate(()=>window.apkcTerminalFixture.destroy());
   assert.equal(await surface.count(),0);
   assert.deepEqual(errors,[]);

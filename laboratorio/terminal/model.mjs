@@ -19,7 +19,7 @@ export class TerminalModel {
   }
   newRow(cell=blank){return Array(this.cols).fill(cell);}
   eraseCell(){return this.attr===normal?blank:{ch:" ",...this.attr};}
-  newScreen(){return {grid:Array.from({length:this.rows},()=>this.newRow()),x:0,y:0,wrap:false,saved:null,top:0,bottom:this.rows-1,g0:false,g1:false,gl:0};}
+  newScreen(){return {grid:Array.from({length:this.rows},()=>this.newRow()),x:0,y:0,wrap:false,saved:null,top:0,bottom:this.rows-1,origin:false,g0:false,g1:false,gl:0};}
   get screen(){return this.alt??this.main;}
   resetParser(){this.state="text";this.sequence="";this.osc=false;this.designation=null;}
   reset(){
@@ -94,19 +94,26 @@ export class TerminalModel {
     const b=this.screen, top=(params[0]||1)-1,bottom=(params[1]||this.rows)-1;
     if(params.length>2||top>=bottom||bottom>=this.rows)return;
     b.top=top;b.bottom=bottom;
-    this.cursor(0,0);
+    this.addressCursor(0,0);
+  }
+  addressCursor(x,y){
+    const b=this.screen;
+    this.cursor(x,y+(b.origin?b.top:0));
   }
   cursor(x,y){
     const b=this.screen;
-    b.x=clamp(x,0,this.cols-1);b.y=clamp(y,0,this.rows-1);b.wrap=false;
+    b.x=clamp(x,0,this.cols-1);b.y=clamp(y,b.origin?b.top:0,b.origin?b.bottom:this.rows-1);b.wrap=false;
   }
-  save(){
+  save(dec=false){
     const b=this.screen;
-    b.saved={x:b.x,y:b.y,attr:this.attr,g0:b.g0,g1:b.g1,gl:b.gl};
+    b.saved={x:b.x,y:b.y,attr:this.attr,g0:b.g0,g1:b.g1,gl:b.gl,origin:dec?b.origin:null};
   }
-  restore(){
+  restore(dec=false){
     const b=this.screen,v=b.saved;
-    if(v){this.cursor(v.x,v.y);this.attr=v.attr;b.g0=v.g0;b.g1=v.g1;b.gl=v.gl;}
+    if(v){
+      if(dec&&v.origin!==null)b.origin=v.origin;
+      this.cursor(v.x,v.y);this.attr=v.attr;b.g0=v.g0;b.g1=v.g1;b.gl=v.gl;
+    }
   }
   editCharacters(command,count){
     const b=this.screen, row=b.grid[b.y], remaining=this.cols-b.x;
@@ -170,7 +177,10 @@ export class TerminalModel {
       const enabled=final==="h";
       for(const code of p){
         if(code===1)this.applicationCursor=enabled;
-        else if(code===7){
+        else if(code===6){
+          this.screen.origin=enabled;
+          this.addressCursor(0,0);
+        }else if(code===7){
           this.autoWrap=enabled;
           if(!enabled){
             this.main.wrap=false;
@@ -193,8 +203,8 @@ export class TerminalModel {
       case "E":this.cursor(0,y+n);break;
       case "F":this.cursor(0,y-n);break;
       case "G":this.cursor(n-1,y);break;
-      case "d":this.cursor(x,n-1);break;
-      case "H":case "f":this.cursor((p[1]||1)-1,n-1);break;
+      case "d":this.addressCursor(x,n-1);break;
+      case "H":case "f":this.addressCursor((p[1]||1)-1,n-1);break;
       case "r":this.setMargins(p);break;
       case "L":case "M":
         if(y>=b.top&&y<=b.bottom){this.shiftLines(y,b.bottom,n,final==="L");b.wrap=false;}
@@ -230,8 +240,8 @@ export class TerminalModel {
       if(!direct)return;
       if(ch==="["){this.state="csi";return;}
       if("]P_^X".includes(ch)){this.state="string";this.osc=ch==="]";return;}
-      if(ch==="7")this.save();
-      else if(ch==="8")this.restore();
+      if(ch==="7")this.save(true);
+      else if(ch==="8")this.restore(true);
       else if(ch==="D")this.linefeed();
       else if(ch==="M")this.reverseIndex();
       else if(ch==="E"){this.cursor(0,this.screen.y);this.linefeed();}
