@@ -176,12 +176,33 @@ try{
     return [node.textContent.trimEnd(),style.fontStyle,style.textDecorationLine];
   }));
   assert.deepEqual(decorations,[["Both","italic","underline"],["Under","normal","underline"],["Plain","normal","none"]]);
+  // The installed xterm terminfo supplies the faint and strike sequences.
+  const tputAttr=name=>execFileSync("tput",["-T","xterm-256color",name]);
+  const contrast=Buffer.concat([Buffer.from("\x1bc\x1b[?25l\x1b[1;31;44;4m"),
+    tputAttr("dim"),tputAttr("smxx"),Buffer.from("A\x1b[22mB"),
+    tputAttr("rmxx"),Buffer.from("C\x1b[2;7mD\x1b[0mE")]);
+  await page.evaluate(bytes=>{
+    for(const byte of bytes)window.apkcTerminalFixture.output(Uint8Array.of(byte));
+  },[...contrast]);
+  await visibleRows.nth(0).getByText("E",{exact:true}).waitFor();
+  const attributes=await visibleRows.nth(0).locator("span").evaluateAll(nodes=>nodes.map(node=>{
+    const style=getComputedStyle(node);
+    return [node.textContent.trimEnd(),style.color,style.backgroundColor,style.fontWeight,style.textDecorationLine];
+  }));
+  assert.deepEqual(attributes,[
+    ["A","rgb(177, 117, 148)","rgb(106, 155, 224)","700","underline line-through"],
+    ["B","rgb(224, 91, 98)","rgb(106, 155, 224)","400","underline line-through"],
+    ["C","rgb(224, 91, 98)","rgb(106, 155, 224)","400","underline"],
+    ["D","rgb(153, 129, 174)","rgb(224, 91, 98)","400","underline"],
+    ["E","rgb(228, 233, 240)","rgb(16, 21, 29)","400","none"]
+  ]);
   await page.evaluate(()=>{
     const e=new TextEncoder(),term=window.apkcTerminalFixture;
     term.output(e.encode("\x1bc\x1b[?25l\x1b[38;5;19"));
     term.output(e.encode("6;48;5;25mHot\x1b[38;5;232;48;5;255mGray\x1b[7mInv\x1b[0mDone"));
   });
   await visibleRows.nth(0).getByText("Done",{exact:true}).waitFor();
+  console.log("APKC_TERMINAL_CHROMIUM_REAL_TERMINFO_FAINT_STRIKE_OK");
   const palette=await visibleRows.nth(0).locator("span").evaluateAll(nodes=>nodes.map(node=>{
     const style=getComputedStyle(node);
     return [node.textContent.trimEnd(),style.color,style.backgroundColor];

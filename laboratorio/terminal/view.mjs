@@ -30,6 +30,17 @@ function displayColor(color,fallback){
     return `rgb(${(color>>>16)&255},${(color>>>8)&255},${color&255})`;
   return PALETTE[color]??fallback;
 }
+// Inputs come only from displayColor (fixed palette/defaults or bounded RGB).
+function faintForeground(fg,bg){
+  const channels=color=>{
+    if(color.startsWith("rgb("))return color.slice(4,-1).split(",").map(Number);
+    const hex=color.slice(1);
+    return hex.length===3?[...hex].map(n=>parseInt(n+n,16)):
+      [0,2,4].map(i=>parseInt(hex.slice(i,i+2),16));
+  };
+  const back=channels(bg);
+  return "rgb("+channels(fg).map((n,i)=>Math.round((3*n+2*back[i])/5)).join(",")+")";
+}
 const boundedSize=(n,min,max)=>Number.isFinite(n)?Math.min(max,Math.max(min,Math.trunc(n))):min;
 
 export function encodeTerminalText(text){
@@ -168,9 +179,10 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
   function style(a,cursorStyle){
     let fg=displayColor(a.fg,DEFAULT_FG),bg=displayColor(a.bg,DEFAULT_BG);
     if(a.inverse)[fg,bg]=[bg,fg];
+    if(a.faint)fg=faintForeground(fg,bg);
     const cellFg=fg,cellBg=bg;
     if(cursorStyle===1||cursorStyle===2)[fg,bg]=[DEFAULT_BG,DEFAULT_FG];
-    return {fg,bg,cellFg,cellBg,bold:a.bold,italic:a.italic,underline:a.underline,cursorStyle};
+    return {fg,bg,cellFg,cellBg,bold:a.bold,italic:a.italic,underline:a.underline,strike:a.strike,cursorStyle};
   }
   function paint(){
     frame=null;
@@ -188,7 +200,7 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
       let span=null,previous="",text="";
       for(let x=0;x<model.cols;x++){
         const look=style(cells[x],x===cursor?cursorStyle:0);
-        const id=[look.fg,look.bg,+look.bold,+look.italic,+look.underline,look.cursorStyle].join("/");
+        const id=[look.fg,look.bg,+look.bold,+look.italic,+look.underline,+look.strike,look.cursorStyle].join("/");
         if(id!==previous){
           if(span)span.textContent=text;
           text="";
@@ -197,7 +209,8 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
           span.style.backgroundColor=look.bg;
           if(look.bold)span.style.fontWeight="bold";
           if(look.italic)span.style.fontStyle="italic";
-          if(look.underline)span.style.textDecorationLine="underline";
+          if(look.underline||look.strike)
+            span.style.textDecorationLine=[look.underline?"underline":"",look.strike?"line-through":""].filter(Boolean).join(" ");
           if(look.cursorStyle){
             span.className="apkc-terminal-cursor";
             span.dataset.cursorStyle=look.cursorStyle;

@@ -21,7 +21,7 @@ console.log("APKC_TERMINAL_DECSCUSR_BOUNDED_SPLIT_MODES_AND_RESET_OK");
 
 send("red\x1b[31");
 send(";44;1m!\x1b[0m\r\nsecond");
-assert.deepEqual(m.screen.grid[0][3],{ch:"!",fg:1,bg:4,bold:true,inverse:false,italic:false,underline:false});
+assert.deepEqual(m.screen.grid[0][3],{ch:"!",fg:1,bg:4,bold:true,faint:false,inverse:false,italic:false,underline:false,strike:false});
 assert.equal(row(1),"second  ");
 send("\x1b[2D?\x1b[K");
 assert.equal(row(1),"seco?   ");
@@ -423,3 +423,12 @@ now=375;assert.equal(replyCredit(9),2);
 assert.equal(replyCredit(9),0);
 now=5_000;assert.equal(replyCredit(80),8,"refill remains bounded");
 console.log("APKC_TERMINAL_STANDARD_DSR_ORDER_DECOM_RESET_AND_LIMITS_OK");
+
+const strike=new TerminalModel(12,3);
+strike.write(new TextEncoder().encode("\x1b[1;2;4;9mA\x1b7\x1b[22mB\x1b[29mC\x1b[2K\x1b8D\x1b[0mE"));
+const strikeRow=strike.screen.grid[0];
+assert.deepEqual(strikeRow.slice(1,3).map(c=>[c.ch,c.bold,c.faint,c.underline,c.strike]),[
+  ["D",true,true,true,true],["E",false,false,false,false]
+]);
+assert(strikeRow.slice(3).every(c=>!c.strike&&!c.underline),"erasure cannot add a strikethrough");
+console.log("APKC_TERMINAL_SGR_FAINT_STRIKE_DEC_SAVE_ERASE_OK");

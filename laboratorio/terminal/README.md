@@ -264,3 +264,10 @@ independiente del modo de flechas. El Enter principal y los botones táctiles
 no se convierten en teclas numéricas; si el navegador informa Num Lock,
 se conserva el texto normal. La prueba de Chromium usa las secuencias
 `smkx`/`rmkx` y verifica `ka1`/`kent` con el terminfo de xterm real.
+
+El modelo admite intensidad tenue (SGR 2 y 22) y texto tachado (SGR 9 y
+29), de forma independiente a cursiva y subrayado. La vista mezcla solo el
+color del texto con su fondo visible, después de invertir colores si
+corresponde; el fondo y el cursor conservan su tratamiento. Se verifica
+con la salida de `tput -T xterm-256color`, secuencias fragmentadas y la
+vista táctil de Chromium. No implica implementar todos los códigos SGR.
