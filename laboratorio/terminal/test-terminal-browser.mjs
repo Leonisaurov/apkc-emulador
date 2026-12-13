@@ -540,6 +540,15 @@ try{
   assert.match(await visibleRows.nth(2).innerText(),/^NEL/);
   console.log("APKC_CHROMIUM_C1_UTF8_FRAGMENTED_MOVEMENT_HTS_OK");
   await page.evaluate(()=>{
+    const e=new TextEncoder(),t=window.apkcTerminalFixture;
+    for(const s of ["\x1bc\x1b[?25l\x1b[1;38;2;255;0;0m\x1b[88;2;3;4;9$", "x\x1b[3;5;3;7$", "z\x1b[1;1HDONE"])t.output(e.encode(s));
+  });
+  await visibleRows.nth(1).getByText("XXXXXXX",{exact:true}).waitFor();
+  await visibleRows.nth(0).getByText("DONE",{exact:true}).waitFor();
+  assert.match(await visibleRows.nth(2).innerText(),/^ {2}XX {3}XX/);
+  assert.equal(await visibleRows.nth(3).getByText("XXXXXXX",{exact:true}).evaluate(n=>getComputedStyle(n).color),"rgb(255, 0, 0)");
+  console.log("APKC_CHROMIUM_DEC_RECTANGULAR_FILL_ERASE_FRAGMENTED_OK");
+  await page.evaluate(()=>{
     const e=new TextEncoder(),term=window.apkcTerminalFixture;
     term.finish();
     term.output(e.encode("\x1b[5n"));

@@ -322,3 +322,10 @@ U+0085, U+0088, U+008D) al llegar en UTF-8, incluso si un envío
 se divide a mitad de carácter. Comparten la misma lógica que
 [ESC D/E/H/M](https://invisible-island.net/xterm/ctlseqs/ctlseqs.html#h2-C1-_8-Bit_-Control-Characters).
 No se admite un modo Latin-1 de bytes C1 crudos.
+
+Los paneles de texto pueden rellenar (DECFRA) y borrar (DECERA) rectángulos
+sin mover el cursor. Se conserva el origen DEC, se recorta a la página
+virtual y el relleno toma el color actual y el conjunto GL disponible.
+El borrado quita atributos de las celdas; no es borrado selectivo DEC.
+Se limita el trabajo por envío a cuatro pantallas virtuales máximas.
+Referencia: [manual VT520](https://vt100.net/dec/ek-vt520-rm.pdf#page=206).

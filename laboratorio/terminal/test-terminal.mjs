@@ -533,3 +533,30 @@ raw.write(Uint8Array.of(0x84,0x41));
 assert.equal(raw.screen.y,0,"unpaired legacy 8-bit byte not executed");
 assert.equal(row(0,raw).slice(0,2),"�A");
 console.log("APKC_UTF8_C1_MOVEMENT_TAB_AND_SCROLL_MATCH_ESC_ALIASES_OK");
+
+const rect=new TerminalModel(9,6);
+const ctrl=s=>send(s,rect);
+ctrl("\x1b[2;3H\x1b[1;38;5;196m\x1b[65;2;4;3;6$x");
+assert.equal(row(1,rect),"   AAA   ");
+assert.equal(row(2,rect),"   AAA   ");
+assert.deepEqual([rect.screen.x,rect.screen.y,rect.screen.grid[1][3].fg,rect.screen.grid[1][3].bold],[2,1,196,true]);
+ctrl("\x1b[2;5;3;5$z");
+assert.equal(row(1,rect),"   A A   ");
+assert.deepEqual([rect.screen.grid[1][4].fg,rect.screen.grid[1][4].bold],[-1,false]);
+ctrl("X");
+assert.equal(row(1,rect),"  XA A   ");
+ctrl("\x1b[2;4r\x1b[?6h\x1b[66;1;1;5;1$x");
+assert.equal(row(0,rect)[0]," "); // DECOM moves origin.
+assert.deepEqual([1,2,3,4,5].map(y=>row(y,rect)[0]),["B","B","B","B","B"]); // clip page, not scroll region
+const snapshot=rect.screen.grid.map(r=>r.slice());
+ctrl("\x1b[31;1;1;1;8$x\x1b[?65;1;1;6;9$x\x1b[6;4;1;1$z\x1b[70;1;6;2;3$x");
+assert.deepEqual(rect.screen.grid,snapshot);
+ctrl("\x1b[?1049h\x1b(0\x1b[113;1;1;1;3$x");
+assert.equal(row(0,rect),"───      ");
+ctrl("\x1b[?1049l");
+assert.deepEqual(rect.screen.grid,snapshot);
+const flood=new TerminalModel(240,80);
+send("\x1b[65$x\x1b[66$x\x1b[67$x\x1b[68$x\x1b[69$x",flood);
+assert.equal(row(79,flood)[239],"D","one output burst exceeds rectangle work budget");
+send("\x1b[69$x",flood);assert.equal(row(79,flood)[239],"E");
+console.log("APKC_DEC_RECTANGULAR_FILL_ERASE_ORIGIN_ATTRIBUTES_AND_BUDGET_OK");

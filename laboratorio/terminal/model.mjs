@@ -171,6 +171,7 @@ export class TerminalModel {
     if(!(bytes instanceof Uint8Array)||bytes.byteLength>MAX_TERMINAL_CHUNK)
       throw new TypeError("Expected a Uint8Array of at most 64 KiB.");
     this.remainingGraphics=8;
+    this.rectangleWork=4*MAX_COLUMNS*MAX_ROWS;
     const replies=[];
     for(const ch of this.decoder.decode(bytes,{stream:true}))this.consume(ch,replies);
     return replies;
@@ -343,8 +344,36 @@ export class TerminalModel {
     }
     this.attr=attr;
   }
+  rectText(seq,fill){
+    if(!/^[0-9]{0,4}(?:;[0-9]{0,4}){0,4}\$$/.test(seq))return;
+    const params=seq.slice(0,-1).split(";").map(Number), screen=this.screen;
+    let cell=blank;
+    if(fill){
+      const code=params.shift();
+      if(code<32||code>126)return; // the implemented GL character sets only
+      const special=screen.gl===0?screen.g0:screen.g1;
+      const ch=special&&code>=0x5f?(code===0x5f?" ":specialGraphics[code-0x60]):String.fromCharCode(code);
+      cell={ch,...this.attr};
+    }
+    if(params.length>4)return;
+    const [pt,pl,pb,pr]=params, origin=screen.origin?screen.top:0;
+    const top=(pt||1)-1,left=(pl||1)-1,bottom=(pb||this.rows-origin)-1,right=(pr||this.cols)-1;
+    if(top>bottom||left>right)return;
+    const y1=Math.min(top+origin,this.rows-1),y2=Math.min(bottom+origin,this.rows-1)+1;
+    const x1=Math.min(left,this.cols-1),x2=Math.min(right,this.cols-1)+1;
+    const cost=(x2-x1)*(y2-y1);
+    if(cost>this.rectangleWork)return;
+    this.rectangleWork-=cost;
+    if(screen.images.length)this.eraseImages(x1,x2,y1,y2);
+    for(let y=y1;y<y2;y++)screen.grid[y].fill(cell,x1,x2);
+    // DECERA/DECFRA leave cursor, margins and wrap-pending untouched.
+  }
   csi(final,replies){
     const seq=this.sequence;
+    if((final==="x"||final==="z")&&seq.endsWith("$")){
+      this.rectText(seq,final==="x");
+      return;
+    }
     // XTerm/VT520 DECSCUSR has exactly one SP intermediate before q.
     if(final==="q"&&/^[0-6]? $/.test(seq)){
       this.cursorStyle=Number(seq.trim())||1;
