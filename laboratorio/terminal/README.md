@@ -217,11 +217,13 @@ terminal externo ni convertir la salida invitada en HTML o URLs:
 | --- | --- |
 | DEC SIXEL (DCS) | Imágenes raster RGB/HLS con transparencias, repetición, bandas y repintado. Hasta 512 × 512 píxeles. |
 | iTerm2 OSC 1337 | PNG estático inline de hasta 128 KiB, tanto `imgcat` actual (multipartes acotado) como `imgcat --legacy`. |
-| Kitty APC | Imagen directa `a=T,t=d` de 1 o varios bloques, RGB24/RGBA32. Hasta 4096 caracteres base64 por bloque y 128 KiB de píxeles. No equivale a todos los modos de `kitty +kitten icat`. |
+| Kitty APC | Imagen directa `a=T,t=d` de 1 o varios bloques, RGB24/RGBA32 o PNG estático (`f=100`). Hasta 4096 caracteres base64 por bloque y 128 KiB agregados. No equivale a todos los modos de `kitty +kitten icat`. |
 
-Las imágenes se anclan a la celda actual; conservan su tamaño en píxeles y no
-mueven el cursor. No se interpretan aún dimensiones de presentación, relación
-de aspecto especial, recorte parcial, consultas, IDs, imagen persistente entre
+Las imágenes se anclan a la celda actual sin mover el cursor. iTerm2 acepta
+tamaño en píxeles, celdas o porcentaje de la sesión y la opción de estirar;
+SIXEL aplica la proporción vertical/horizontal del raster. La geometría no cambia
+los píxeles decodificados. Quedan fuera recorte parcial, consultas de imágenes,
+IDs, imagen persistente entre
 sesiones, animaciones ni transferencia de archivos. Se guardan hasta cuatro
 imágenes y 262,144 píxeles por pantalla; al llegar al límite se descartan las
 más antiguas. El modo alternativo no pisa imágenes de la pantalla principal.
@@ -236,6 +238,8 @@ node laboratorio/terminal/test-iterm-image.mjs
 node laboratorio/terminal/test-iterm-multipart.mjs
 node laboratorio/terminal/test-kitty-image.mjs
 node laboratorio/terminal/test-kitty-multipart.mjs
+node laboratorio/terminal/test-kitty-png.mjs
+node laboratorio/terminal/test-image-geometry.mjs
 CHROME=/path/to/chromium node laboratorio/terminal/test-terminal-browser.mjs --graphics
 ```
 

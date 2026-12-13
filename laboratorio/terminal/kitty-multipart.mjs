@@ -1,9 +1,10 @@
 import {decodeKittyImage,MAX_KITTY_APC_CHARS} from "./kitty-image.mjs";
+import {safeTerminalPng} from "./iterm-image.mjs";
 
 // kitty §Remote client: each direct chunk has up to 4096 encoded bytes;
 // only the first carries dimensions, and only the final chunk completes it.
 const MAX_DATA_CHARS=4096,MAX_CONTROL_CHARS=128,MAX_AXIS=512;
-export const MAX_KITTY_IMAGE_BYTES=128*1024; // applies to wire-decoded pixels and expanded RGBA
+export const MAX_KITTY_IMAGE_BYTES=128*1024; // applies to the aggregate payload, and to raw RGBA expansion
 export const MAX_KITTY_CHUNKS=128;
 
 function split(body){
@@ -20,8 +21,10 @@ function split(body){
 
 function geometry(flags){
   const f=flags.get("f")??"32",s=flags.get("s"),v=flags.get("v");
-  if(flags.get("a")!=="T"||(flags.get("t")??"d")!=="d"||(flags.get("C")??"1")!=="1"
-      ||(f!=="24"&&f!=="32")||!/^[1-9][0-9]{0,2}$/.test(s??"")
+  if(flags.get("a")!=="T"||(flags.get("t")??"d")!=="d"||(flags.get("C")??"1")!=="1")return null;
+  if(f==="100")return s===undefined&&v===undefined
+      ?{png:true,total:MAX_KITTY_IMAGE_BYTES,count:0,received:0,parts:[]}:null;
+  if((f!=="24"&&f!=="32")||!/^[1-9][0-9]{0,2}$/.test(s??"")
       ||!/^[1-9][0-9]{0,2}$/.test(v??""))return null;
   const width=Number(s),height=Number(v),channels=Number(f)/8;
   if(width>MAX_AXIS||height>MAX_AXIS||width*height*4>MAX_KITTY_IMAGE_BYTES)return null;
@@ -81,6 +84,12 @@ export function createKittyAssembler(){
       if(!final)return null;
       const completed=pending;
       reset();
+      if(completed.png){
+        const data=new Uint8Array(completed.received);
+        let offset=0;
+        for(const part of completed.parts)for(let i=0;i<part.length;i++)data[offset++]=part.charCodeAt(i);
+        return safeTerminalPng(data);
+      }
       return completed.received===completed.total?expand(completed):null;
     }
   };

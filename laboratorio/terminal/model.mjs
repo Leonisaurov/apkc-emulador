@@ -3,6 +3,7 @@ import {decodeItermImage,MAX_ITERM_OSC_CHARS} from "./iterm-image.mjs";
 import {MAX_KITTY_APC_CHARS} from "./kitty-image.mjs";
 import {ItermMultipart} from "./iterm-multipart.mjs";
 import {createKittyAssembler} from "./kitty-multipart.mjs";
+import {terminalImageGeometry} from "./image-geometry.mjs";
 
 export const MAX_TERMINAL_CHUNK=65536;
 export const DIRECT_COLOR=0x1000000;
@@ -15,10 +16,6 @@ function directColor(rgb){
 const MAX_COLUMNS=240, MAX_ROWS=80, MAX_CSI_CHARS=48, MAX_PARAMS=16;
 export const MAX_DSR_BURST=8;
 const MAX_IMAGES=4, MAX_IMAGE_PIXELS=262144;
-// Image tiles use an explicit 8×18-pixel logical grid. CSS keeps the anchor
-// attached to terminal rows and clips the viewport without stretching pixels.
-const imageCols=image=>Math.ceil(image.width/8);
-const imageRows=image=>Math.ceil(image.height/18);
 const blank=Object.freeze({ch:" ",fg:-1,bg:-1,bold:false,inverse:false,italic:false,underline:false});
 const normal=Object.freeze({fg:-1,bg:-1,bold:false,inverse:false,italic:false,underline:false});
 const specialGraphics=Array.from("◆▒␉␌␍␊°±␤␋┘┐┌└┼⎺⎻─⎼⎽├┤┴┬│≤≥π≠£·");
@@ -27,6 +24,7 @@ const dim=(n,max)=>Number.isFinite(n)?clamp(Math.trunc(n),1,max):1;
 
 export class TerminalModel {
   constructor(cols=80,rows=24){
+    this.cellWidth=8;this.cellHeight=18;
     this.cols=dim(cols,MAX_COLUMNS);
     this.rows=dim(rows,MAX_ROWS);
     this.main=this.newScreen();
@@ -125,10 +123,21 @@ export class TerminalModel {
     }
     b.images=[...old,{...decoded,protocol:mode,x:b.x,y:b.y}];
   }
+  setImageCellMetrics(width,height){
+    if(Number.isFinite(width)&&width>=1&&width<=64)this.cellWidth=width;
+    if(Number.isFinite(height)&&height>=1&&height<=64)this.cellHeight=height;
+  }
+  imageGeometry(image){
+    return terminalImageGeometry(image,{width:(this.cols-image.x)*this.cellWidth,
+      height:(this.rows-image.y)*this.cellHeight,cellWidth:this.cellWidth,cellHeight:this.cellHeight,
+      percentWidth:this.cols*this.cellWidth,percentHeight:this.rows*this.cellHeight});
+  }
+  imageCols(image){return Math.ceil((this.imageGeometry(image)?.width??0)/this.cellWidth);}
+  imageRows(image){return Math.ceil((this.imageGeometry(image)?.height??0)/this.cellHeight);}
   eraseImages(x0,x1,y0,y1,full=false){
     const b=this.screen;
     const survivors=full?[]:b.images.filter(i=>i.protocol==="apc"||
-      i.x>=x1||i.x+imageCols(i)<=x0||i.y>=y1||i.y+imageRows(i)<=y0);
+      i.x>=x1||i.x+this.imageCols(i)<=x0||i.y>=y1||i.y+this.imageRows(i)<=y0);
     if(survivors.length!==b.images.length)b.images=survivors;
   }
   reset(){
@@ -195,13 +204,13 @@ export class TerminalModel {
   }
   shiftLines(top,bottom,count,down){
     const b=this.screen, grid=b.grid, n=Math.min(count,bottom-top+1);
-    if(b.images.some(i=>i.y<=bottom&&i.y+imageRows(i)>top)){
+    if(b.images.some(i=>i.y<=bottom&&i.y+this.imageRows(i)>top)){
       const moved=[];
       for(const i of b.images){
-        if(i.y>bottom||i.y+imageRows(i)<=top)moved.push(i);
-        else if(i.y>=top&&i.y+imageRows(i)-1<=bottom){
+        if(i.y>bottom||i.y+this.imageRows(i)<=top)moved.push(i);
+        else if(i.y>=top&&i.y+this.imageRows(i)-1<=bottom){
           const y=i.y+(down?n:-n);
-          if(y>=top&&y+imageRows(i)-1<=bottom)moved.push({...i,y});
+          if(y>=top&&y+this.imageRows(i)-1<=bottom)moved.push({...i,y});
         }
       }
       b.images=moved;

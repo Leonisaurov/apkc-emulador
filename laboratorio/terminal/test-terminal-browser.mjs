@@ -5,7 +5,7 @@ import {readFile} from "node:fs/promises";
 import {createRequire} from "node:module";
 const {chromium}=createRequire(import.meta.url)("playwright");
 const root=new URL("./",import.meta.url);
-const types={"/fixture.html":"text/html","/terminal.css":"text/css","/view.mjs":"text/javascript","/model.mjs":"text/javascript","/wire.mjs":"text/javascript","/sixel.mjs":"text/javascript","/iterm-image.mjs":"text/javascript","/kitty-image.mjs":"text/javascript","/iterm-multipart.mjs":"text/javascript","/kitty-multipart.mjs":"text/javascript"};
+const types={"/fixture.html":"text/html","/terminal.css":"text/css","/view.mjs":"text/javascript","/model.mjs":"text/javascript","/wire.mjs":"text/javascript","/sixel.mjs":"text/javascript","/iterm-image.mjs":"text/javascript","/kitty-image.mjs":"text/javascript","/iterm-multipart.mjs":"text/javascript","/kitty-multipart.mjs":"text/javascript","/image-geometry.mjs":"text/javascript"};
 const server=http.createServer(async(req,res)=>{
   if(req.method!=="GET"||!Object.hasOwn(types,req.url)){res.writeHead(404).end();return;}
   const payload=await readFile(new URL(req.url.slice(1),root));
@@ -230,15 +230,51 @@ try{
     const assembled=await read(1);
     assert.ok(assembled.every((n,i)=>Math.abs(n-rawMultipart[i])<=2));
     assert.equal(await images.nth(1).evaluate(c=>c.style.left),"3ch","Kitty anchors at final chunk cursor");
+    await page.evaluate(()=>window.apkcTerminalFixture.output(new TextEncoder().encode("\x1b[2J\x1b[2;2H")));
+    const pngParts=pngBytes.match(/.{1,64}/g);
+    assert.ok(pngParts.length>1);
+    const kittyPng=pngParts.map((part,i)=>escG((i===0?"a=T,t=d,f=100,q=2,":"")+
+      "m="+(i===pngParts.length-1?"0":"1")+";"+part));
+    await page.evaluate(parts=>{
+      const e=new TextEncoder(),t=window.apkcTerminalFixture;
+      for(const part of parts)t.output(e.encode(part));
+    },kittyPng.slice(0,-1));
+    await page.waitForFunction(()=>!document.querySelector(".apkc-terminal-image"));
+    await page.evaluate(final=>window.apkcTerminalFixture.output(new TextEncoder().encode(final)),kittyPng.at(-1));
+    await page.waitForFunction(()=>document.querySelector(".apkc-terminal-image")?.getContext("2d").getImageData(0,0,1,1).data[3]===255);
+    assert.deepEqual(await read(0),sourceRGBA);
+    assert.equal(await images.nth(0).getAttribute("aria-label"),"Imagen Kitty");
+    await page.evaluate(()=>window.apkcTerminalFixture.output(new TextEncoder().encode(
+      '\x1b[2J\x1b[2;3H\x1bP7;1q"2;1;2;2#1;2;100;0;0@@\x1b\\')));
+    await page.waitForFunction(()=>document.querySelector(".apkc-terminal-image")?.getAttribute("aria-label")==="Imagen SIXEL");
+    assert.deepEqual(await images.nth(0).evaluate(c=>[c.width,c.height,c.style.width,c.style.height]),
+      [2,2,"2px","4px"],"SIXEL CSS honors aspect, original raster stays intact");
+    console.log("APKC_TERMINAL_CHROMIUM_KITTY_PNG_AND_SIXEL_ASPECT_OK");
     if(supplied){
       const official=(await readFile(supplied)).toString("ascii");
       assert.match(official,/^\x1b\]1337;MultipartFile=/);
       await page.evaluate(data=>window.apkcTerminalFixture.output(new TextEncoder().encode("\x1b[2J\x1b[2;2H"+data)),official);
-      await page.waitForFunction(()=>document.querySelectorAll(".apkc-terminal-image").length===1&&
-        document.querySelector(".apkc-terminal-image").getContext("2d").getImageData(0,0,1,1).data[3]===255);
+      await page.waitForFunction(()=>{
+        const el=document.querySelector(".apkc-terminal-image");
+        return el?.getAttribute("aria-label")==="Imagen iTerm2"&&
+          document.querySelectorAll(".apkc-terminal-image").length===1&&el.getContext("2d").getImageData(0,0,1,1).data[3]===255;
+      });
       const actual=await read(0);
       assert.deepEqual(actual,[255,0,0,255,0,0,255,127]);
+      const measure=()=>images.nth(0).evaluate(c=>{
+        const probe=document.querySelector(".apkc-terminal-cell-probe").getBoundingClientRect();
+        return [parseFloat(c.style.width),parseFloat(c.style.height),probe.width,c.width,c.height];
+      });
+      const firstGeometry=await measure();
+      assert.ok(Math.abs(firstGeometry[0]-20*firstGeometry[2]*.4)<.02);
+      assert.deepEqual([firstGeometry[1],...firstGeometry.slice(3)],[16,2,1]);
+      await page.evaluate(()=>window.apkcTerminalFixture.resize(36,8));
+      await page.waitForFunction(()=>parseFloat(document.querySelector(".apkc-terminal-image")?.style.width)>80);
+      const resized=await measure();
+      assert.ok(Math.abs(resized[0]-36*resized[2]*.4)<.02);
+      assert.deepEqual(await read(0),actual);
       console.log("APKC_TERMINAL_CHROMIUM_REAL_DEFAULT_IMGCAT_EXACT_OK");
+      console.log("APKC_TERMINAL_CHROMIUM_ITERM_PERCENT_PX_RESIZE_EXACT_OK");
     }
     assert.equal(await surface.locator("script,img,a").count(),0);
     console.log("APKC_TERMINAL_CHROMIUM_SIXEL_ITERM_KITTY_EXACT_PIXELS_OK");

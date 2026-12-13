@@ -35,3 +35,5 @@
   font: 400 .875rem/1.25 ui-monospace, monospace;
 }
 .apkc-terminal-image { position: absolute; image-rendering: pixelated; }
+
+.apkc-terminal-cell-probe { position: absolute; width: 1ch; height: 1.25em; visibility: hidden; }

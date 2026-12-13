@@ -40,8 +40,8 @@ function dimension(s) {
   return {value,unit};
 }
 const depths=new Map([[0,[1,2,4,8,16]],[2,[8,16]],[3,[1,2,4,8]],[4,[8,16]],[6,[8,16]]]);
-function safePng(bytes) {
-  if(bytes.length<45||!pngSignature.every((value,i)=>bytes[i]===value))return null;
+export function safeTerminalPng(bytes) {
+  if(!(bytes instanceof Uint8Array)||bytes.length>MAX_BYTES||bytes.length<45||!pngSignature.every((value,i)=>bytes[i]===value))return null;
   const view=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);
   let p=8,count=0,width=0,height=0,color=-1,depth=0,palette=0,transparency=false;
   let seenData=false,closedData=false,dataBytes=0,decodedBytes=8;
@@ -121,7 +121,7 @@ export function decodeItermImage(payload) {
   try { bytes=decodeBase64(payload.slice(colon+1)); }
   catch { return null; }
   if(!bytes||props.has("size")&&bytes.length!==Number(props.get("size")))return null;
-  const image=safePng(bytes);
+  const image=safeTerminalPng(bytes);
   if(!image)return null;
   return {...image, displayWidth:dimension(props.get("width")??"auto"),
     displayHeight:dimension(props.get("height")??"auto"), preserveAspectRatio:props.get("preserveAspectRatio")!=="0"};

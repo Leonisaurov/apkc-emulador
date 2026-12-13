@@ -82,6 +82,10 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
   display.className="apkc-terminal-grid";
   const images=doc.createElement("div");
   images.className="apkc-terminal-images";
+  const cellProbe=doc.createElement("span");
+  cellProbe.className="apkc-terminal-cell-probe";
+  cellProbe.setAttribute("aria-hidden","true");
+  images.append(cellProbe);
   const page=doc.createElement("div");
   page.className="apkc-terminal-page";
   page.append(display,images);
@@ -89,7 +93,7 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
   target.append(screen);
   let destroyed=false,finished=false,frame=null;
   const replyBudget=terminalReplyBudget(()=>win.performance.now());
-  let painted=[], renderedImages=null, renderedNodes=new Map(), pngInFlight=0;
+  let painted=[], renderedImages=null, renderedGeometry="", renderedNodes=new Map(), pngInFlight=0;
   const requestedPng=new WeakSet();
   function pumpPNGs(){
     if(destroyed||typeof win.createImageBitmap!=="function")return;
@@ -112,12 +116,22 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
     }
   }
   function paintGraphics(list){
-    if(renderedImages===list)return;
-    renderedImages=list;
+    const rect=cellProbe.getBoundingClientRect();
+    model.setImageCellMetrics(rect.width,rect.height);
+    const geometry=[model.cols,model.rows,model.cellWidth,model.cellHeight].join("/");
+    if(renderedImages===list&&renderedGeometry===geometry)return;
+    renderedImages=list;renderedGeometry=geometry;
     for(const [image,node] of renderedNodes)
       if(!list.includes(image)){node.remove();renderedNodes.delete(image);}
     for(const image of list){
-      if(renderedNodes.has(image))continue;
+      const size=model.imageGeometry(image);
+      if(!size)continue;
+      const existing=renderedNodes.get(image);
+      if(existing){
+        existing.style.width=size.width+"px";
+        existing.style.height=size.height+"px";
+        continue;
+      }
       const canvas=doc.createElement("canvas");
       canvas.className="apkc-terminal-image";
       canvas.setAttribute("role","img");
@@ -127,6 +141,8 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
       canvas.height=image.height;
       canvas.style.left=image.x+"ch";
       canvas.style.top=image.y*1.25+"em";
+      canvas.style.width=size.width+"px";
+      canvas.style.height=size.height+"px";
       renderedNodes.set(image,canvas);
       images.append(canvas);
       const context=canvas.getContext("2d");
@@ -196,6 +212,7 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
     onInput(bytes);
   }
   screen.addEventListener("keydown",input);
+  win.addEventListener("resize",schedule);
   paint();
   return {
     element:screen,
@@ -226,6 +243,7 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
       painted=[];
       renderedNodes.clear();renderedImages=null;
       screen.removeEventListener("keydown",input);
+      win.removeEventListener("resize",schedule);
       screen.remove();
     },
   };

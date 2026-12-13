@@ -12,6 +12,6 @@ for f in local-jar-view.js local-jar-iso.js local-jar.css desktop-session.js des
   cp "$DESKTOP/$f" "$DIST/java-desktop/"
 done
 mkdir -p "$DIST/java-desktop/terminal"
-for f in model.mjs view.mjs wire.mjs sixel.mjs iterm-image.mjs iterm-multipart.mjs kitty-image.mjs kitty-multipart.mjs terminal.css; do
+for f in model.mjs view.mjs wire.mjs image-geometry.mjs sixel.mjs iterm-image.mjs iterm-multipart.mjs kitty-image.mjs kitty-multipart.mjs terminal.css; do
   cp "$LAB/terminal/$f" "$DIST/java-desktop/terminal/"
 done

@@ -1,6 +1,8 @@
+import {safeTerminalPng} from "./iterm-image.mjs";
+
 // kitty graphics protocol: https://sw.kovidgoyal.net/kitty/graphics-protocol/
-// Strict subset: inline, one direct chunk, transmit+display raw sRGB(A).
-// Does not process filesystem paths, PNG, compression, animation or replies.
+// Strict subset: inline, one direct chunk, transmit+display raw sRGB(A) or validated static PNG.
+// Does not process filesystem paths, transport compression, animation or replies.
 const CONTROL_LIMIT=128, BASE64_LIMIT=4096, MAX_AXIS=512;
 export const MAX_KITTY_APC_CHARS=CONTROL_LIMIT+1+BASE64_LIMIT;
 
@@ -23,6 +25,16 @@ export function decodeKittyImage(payload){
   if(p.get("a")!=="T"||(p.get("t")??"d")!=="d"||(p.get("m")??"0")!=="0"
       ||(p.has("q")&&p.get("q")!=="2")||(p.has("C")&&p.get("C")!=="1"))return null;
   const format=p.get("f")??"32";
+  if(format==="100"){
+    // For PNG the dimensions come from IHDR, not the raw pixel parameters.
+    if(p.has("s")||p.has("v"))return null;
+    const encoded=payload.slice(end+1);
+    if(encoded.length>BASE64_LIMIT||encoded.length%4||!/^[A-Za-z0-9+/]+={0,2}$/.test(encoded))return null;
+    try{
+      const raw=atob(encoded);
+      return btoa(raw)===encoded?safeTerminalPng(Uint8Array.from(raw,c=>c.charCodeAt(0))):null;
+    }catch{return null;}
+  }
   if(format!=="24"&&format!=="32")return null;
   const width=dimension(p.get("s")),height=dimension(p.get("v")),channels=Number(format)/8;
   const byteCount=width*height*channels;
