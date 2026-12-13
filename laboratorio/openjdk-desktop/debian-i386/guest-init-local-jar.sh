@@ -207,6 +207,20 @@ else
  fi
 fi
 
+tall=0
+geometry=640x480x24
+case "$cmdline" in
+ *" apkc.x11-screen=800x600 "*)
+   case "$cmdline" in *" apkc.terminal=1 "*) echo APKC_LOCAL_JAR_DISPLAY_FAILED; exec $B sleep 3600 ;; esac
+   [ "$native" = 0 ] && [ "$javafx" = 0 ] &&
+    [ -f /opt/apkc-x11-screen-v1 ] &&
+    [ "$($B cat /opt/apkc-x11-screen-v1)" = 800x600 ] || {
+     echo APKC_LOCAL_JAR_DISPLAY_FAILED; exec $B sleep 3600
+   }
+   tall=1
+   geometry=800x600x24 ;;
+esac
+
 case "$cmdline" in
  *" apkc.terminal=1 "*)
   if [ "$native" != 0 ] || [ ! -x /opt/apkc-tty ]; then
@@ -227,7 +241,7 @@ esac
 /usr/bin/mkfontdir /usr/share/fonts/X11/misc || true
 : > "$XAUTHORITY"
 /usr/bin/xauth -f "$XAUTHORITY" add "$DISPLAY" MIT-MAGIC-COOKIE-1 "$($B hexdump -v -n 16 -e '1/1 "%02x"' /dev/urandom)"
-/usr/bin/Xvfb "$DISPLAY" -auth "$XAUTHORITY" -noreset -nolisten tcp -extension GLX -screen 0 640x480x24 > /tmp/xserver.log 2>&1 &
+/usr/bin/Xvfb "$DISPLAY" -auth "$XAUTHORITY" -noreset -nolisten tcp -extension GLX -screen 0 "$geometry" > /tmp/xserver.log 2>&1 &
 xvfb=$!
 i=0
 until [ -S /tmp/.X11-unix/X81 ]; do
@@ -248,6 +262,7 @@ if [ "$native" = 1 ] && [ -x /usr/bin/twm ] && [ -f /opt/apkc-test-twmrc ]; then
 fi
 bridge=--external
 [ "$native" = 0 ] || bridge=$native_bridge
+[ "$tall" = 0 ] || bridge=--external-tall
 # The same per-session cookie in two private authority files. Never use xhost or TCP.
 user_authority=/tmp/apkc-user/.Xauthority
 $B cp "$XAUTHORITY" "$user_authority"

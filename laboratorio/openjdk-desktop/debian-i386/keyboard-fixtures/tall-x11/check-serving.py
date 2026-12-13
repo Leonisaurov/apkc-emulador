@@ -1,0 +1,41 @@
+"""Serve small synthetic inputs only; no VM, network outside loopback, or disk image."""
+import functools
+import hashlib
+import importlib.util
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from threading import Thread
+from urllib.request import urlopen
+
+serving = Path(__file__).resolve().parents[4] / 'servir.py'
+spec = importlib.util.spec_from_file_location('laboratorio', serving)
+app = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(app)
+
+with TemporaryDirectory() as directory:
+    base = Path(directory) / 'java-desktop'
+    base.mkdir()
+    for name in ('guest-kernel', 'guest-initrd', 'guest-disk', 'libv86.js',
+                 'v86.wasm', 'seabios.bin', 'vgabios.bin'):
+        (base / name).write_bytes(b'test')
+    sidecar = base / 'x11-tall-profile.sha256'
+    handler = functools.partial(app.Handler, directory=directory)
+    with app.ThreadingHTTPServer(('127.0.0.1', 0), handler) as server:
+        thread = Thread(target=server.serve_forever)
+        thread.start()
+        try:
+            def sizes():
+                with urlopen(f'http://127.0.0.1:{server.server_port}/java-desktop/sizes') as response:
+                    return json.load(response)
+            assert 'x11TallVersion' not in sizes()
+            sidecar.write_text('0' * 64 + '\n')
+            assert 'x11TallVersion' not in sizes()
+            sidecar.write_text(hashlib.sha256(b'test').hexdigest() + '\n')
+            assert sizes()['x11TallVersion'] == 1
+            (base / 'guest-disk').write_bytes(b'other')
+            assert 'x11TallVersion' not in sizes()
+        finally:
+            server.shutdown()
+            thread.join()
+print('APKC_TALL_PROFILE_SIDECAR_MATCH_AND_REPLACEMENT_OK')

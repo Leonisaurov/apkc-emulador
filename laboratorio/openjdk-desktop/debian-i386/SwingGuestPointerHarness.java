@@ -71,6 +71,15 @@ public final class SwingGuestPointerHarness {
             try (var p = newPointer(failed)) { send(p, "P 1 0 0"); }
         });
         check(failed.calls.equals(List.of("m0,0","p","r")));
+        Fake tall = new Fake();
+        try (var p = new SwingGuestSerialDisplay.Pointer(tall, true)) {
+            check(send(p, "C 799 599"));
+            rejects(() -> send(p, "C 800 599"));
+            rejects(() -> send(p, "C 799 600"));
+            rejects(() -> send(p, "C 0 -1"));
+        }
+        check(tall.calls.equals(List.of("m799,599","p","r")));
+        System.out.println("SWING_GUEST_TALL_POINTER_EXACT_BOUNDARY_OK");
         System.out.println("SWING_GUEST_POINTER_HOLD_RELEASE_CANCEL_OK");
     }
 }

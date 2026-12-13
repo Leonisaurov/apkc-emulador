@@ -35,10 +35,11 @@ export function desktopRefresh(send, {schedule=setTimeout,cancel=clearTimeout,wa
   }};
 }
 
-export function desktopPanel(vm, canvas, session, onMarker, onFrame) {
+export function desktopPanel(vm, canvas, session, onMarker, onFrame, {tall=false}={}) {
   const context = canvas.getContext("2d");
   const encoder = new TextEncoder();
   const document = canvas.ownerDocument, window = document?.defaultView;
+  let screenReady = !tall;
   let closed = false, line = "", overflow = false, pending = "", timer, enter = false;
   let frame = 0, drawn = 0, pointer = null;
   let refreshTimers = [], dragTimer, dragProbe = false, dragSampleAt = 0, dragSupported = false, ctrlSupported = false, specialSupported = false, pathTextSupported = false;
@@ -109,6 +110,8 @@ export function desktopPanel(vm, canvas, session, onMarker, onFrame) {
       if (pictureID===0) return;
       data=complete.slice(boundary+1);
     } else {
+      if (complete === "APKC_LOCAL_JAR_SCREEN_800_600_V1" && tall && session.acceptsFrame() &&
+          canvas.width === 800 && canvas.height === 600) screenReady = true;
       if (complete === "APKC_LOCAL_JAR_POINTER_V1" && session.acceptsFrame()) dragSupported = true;
       if (complete === "APKC_LOCAL_JAR_SPECIAL_KEYS_V1" && session.acceptsFrame()) specialSupported = true;
       if (complete === "APKC_LOCAL_JAR_PATH_TEXT_V1" && session.acceptsFrame()) pathTextSupported = true;
@@ -117,7 +120,7 @@ export function desktopPanel(vm, canvas, session, onMarker, onFrame) {
       if (complete) onMarker(complete);
       return;
     }
-    if (!session.acceptsFrame() || data.length > 188000 || !/^[A-Za-z0-9+/=]+$/.test(data)) return;
+    if (!screenReady || !session.acceptsFrame() || data.length > 188000 || !/^[A-Za-z0-9+/=]+$/.test(data)) return;
     const sequence = ++frame;
     const img = new Image();
     img.onload = () => {
@@ -147,7 +150,7 @@ export function desktopPanel(vm, canvas, session, onMarker, onFrame) {
     if (canvas.hasPointerCapture(active.id)) canvas.releasePointerCapture(active.id);
   }
   function down(ev) {
-    if (canvas.hidden || ev.button !== 0 || !session.acceptsFrame()) return;
+    if (!screenReady || canvas.hidden || ev.button !== 0 || !session.acceptsFrame()) return;
     if (!ev.isPrimary) { abandonPointer(); return; }
     if (pointer) return;
     const origin = point(ev);
@@ -218,13 +221,13 @@ export function desktopPanel(vm, canvas, session, onMarker, onFrame) {
     }
   }
   function pressEnter() {
-    if (closed || canvas.hidden || document?.hidden || pointer?.held) return;
+    if (!screenReady || closed || canvas.hidden || document?.hidden || pointer?.held) return;
     clearTimeout(timer);
     if (pending) { enter = true; flush(); }
     else if (!enter) { send("E"); settle(); }
   }
   function typeText(text) {
-    if (closed || canvas.hidden || document?.hidden || pointer?.held || !validText(text)) return false;
+    if (!screenReady || closed || canvas.hidden || document?.hidden || pointer?.held || !validText(text)) return false;
     clearTimeout(timer);
     flush();
     sendText(text);
@@ -233,7 +236,7 @@ export function desktopPanel(vm, canvas, session, onMarker, onFrame) {
   }
   // An explicit in-page control works on touch and never hijacks browser Ctrl shortcuts.
   function ctrlLetter(letter) {
-    if (!ctrlSupported || closed || canvas.hidden || document?.hidden || pointer || enter ||
+    if (!screenReady || !ctrlSupported || closed || canvas.hidden || document?.hidden || pointer || enter ||
         !session.acceptsFrame() || !/^[a-z]$/.test(letter)) return false;
     clearTimeout(timer);
     flush();
@@ -243,7 +246,7 @@ export function desktopPanel(vm, canvas, session, onMarker, onFrame) {
   }
   // Explicit controls: physical Tab and Escape retain their normal browser behavior.
   function specialKey(key) {
-    if (!specialSupported || closed || canvas.hidden || document?.hidden || pointer || enter ||
+    if (!screenReady || !specialSupported || closed || canvas.hidden || document?.hidden || pointer || enter ||
         !session.acceptsFrame() || !["tab","backtab","escape"].includes(key)) return false;
     clearTimeout(timer);
     flush();
@@ -252,7 +255,7 @@ export function desktopPanel(vm, canvas, session, onMarker, onFrame) {
     return true;
   }
   function keydown(ev) {
-    if (canvas.hidden || document?.hidden || pointer?.held || ev.isComposing || ev.altKey || ev.ctrlKey || ev.metaKey) return;
+    if (!screenReady || canvas.hidden || document?.hidden || pointer?.held || ev.isComposing || ev.altKey || ev.ctrlKey || ev.metaKey) return;
     if (ev.key === "Enter") {
       ev.preventDefault();
       if (!ev.repeat) pressEnter();

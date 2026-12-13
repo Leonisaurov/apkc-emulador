@@ -14,6 +14,8 @@ const status = document.getElementById("status");
 const stop = document.getElementById("stop-jar");
 const canvas = document.getElementById("openjdk");
 const screen = document.getElementById("screen");
+const tallDesktop = document.getElementById("tall-desktop");
+const tallDesktopLabel = document.getElementById("tall-desktop-label");
 const guestKeys = document.getElementById("guest-keys");
 const guestText = document.getElementById("guest-text");
 const guestKeyHint = document.getElementById("guest-key-hint");
@@ -87,7 +89,14 @@ async function readiness() {
     status.textContent = "No está preparada la imagen local de Java. Instala los recursos siguiendo el README del laboratorio. No se descargó la imagen.";
   }
 }
+function updateTallDesktop() {
+  const allowed = images?.x11TallVersion === 1 && mode.value === "jar" && !validPin(images.javafxSha256);
+  tallDesktopLabel.hidden = !allowed;
+  tallDesktop.disabled = !allowed || !!active || stopping;
+  if (!allowed) tallDesktop.checked = false;
+}
 function updateMode(clearFiles) {
+  updateTallDesktop();
   const native = mode.value === "elf", javafx = mode.value === "javafx";
   if (clearFiles) input.value = dependencies.value = "";
   dependencies.hidden = document.getElementById("jar-deps-label").hidden = native || javafx;
@@ -153,6 +162,7 @@ async function end(run, reason, keepTerminal = false) {
   showPathText(false);
   stop.hidden = refresh.hidden = canvas.hidden = screen.hidden = guestKeys.hidden = true;
   guestText.value = "";
+  canvas.width = 640; canvas.height = 480;
   status.textContent = reason;
   try {
     // A still-loading V86 has no started CPU, and destroy() is deferred by
@@ -165,6 +175,7 @@ async function end(run, reason, keepTerminal = false) {
     screen.replaceChildren();
     stopping = false;
     input.disabled = mode.disabled = dependencies.disabled = false;
+    updateTallDesktop();
     xcalcButton.disabled = !canOpenXcalc();
     button.disabled = !images;
   }
@@ -297,6 +308,8 @@ async function openDesktop(builtin) {
   const native = !builtin && mode.value === "elf";
   const terminal = !builtin && mode.value === "terminal";
   const javafx = !builtin && mode.value === "javafx";
+  const tall = !builtin && mode.value === "jar" && images.x11TallVersion === 1 &&
+    !tallDesktop.disabled && tallDesktop.checked;
   const wideMain = !builtin && !native && !javafx && images.jarIntakeVersion === 2;
   if (javafx !== validPin(images.javafxSha256) || (native && mode.querySelector('option[value="elf"]').disabled)
       || (terminal && images.ttyVersion !== 1)) return;
@@ -305,6 +318,8 @@ async function openDesktop(builtin) {
   terminalArea.hidden = true;
   const run = {lifecycle:desktopSession(), starting:false, ready:false, media:null};
   active = run;
+  updateTallDesktop();
+  canvas.width = tall ? 800 : 640; canvas.height = tall ? 600 : 480;
   window.serial = "";
   window.frames = 0;
   button.disabled = input.disabled = mode.disabled = dependencies.disabled = xcalcButton.disabled = true;
@@ -356,7 +371,7 @@ async function openDesktop(builtin) {
       bzimage: {url:asset("guest-kernel"), size:info.kernel, async:false},
       initrd: {url:asset("guest-initrd"), size:info.boot, async:false},
       hda: {url:asset("guest-disk"), size:info.disk, async:true},
-      cmdline:"tsc=reliable random.trust_cpu=on console=tty0 console=ttyS0 rdinit=/init" + (terminal ? " apkc.terminal=1" : javafx ? " apkc.javafx=1" : builtin ? " apkc.xcalc=1" : "") + (wideMain ? " apkc.jar-intake=2" : ""),
+      cmdline:"tsc=reliable random.trust_cpu=on console=tty0 console=ttyS0 rdinit=/init" + (terminal ? " apkc.terminal=1" : javafx ? " apkc.javafx=1" : builtin ? " apkc.xcalc=1" : "") + (wideMain ? " apkc.jar-intake=2" : "") + (tall ? " apkc.x11-screen=800x600" : ""),
       autostart:false,
     });
     const vm = run.vm;
@@ -396,7 +411,7 @@ async function openDesktop(builtin) {
       refresh.hidden = canvas.hidden = guestKeys.hidden = false;
       run.panel.settle();
       status.textContent = "Ventana X11 de la aplicación lista.";
-    });
+    }, {tall});
   } catch (err) {
     await end(run, err instanceof Error ? err.message : "No se pudo abrir el archivo.");
   }

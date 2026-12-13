@@ -31,6 +31,21 @@ public class SwingGuestCaptureHarness {
         check("SWING_FRAME_SAME 3".equals(first.sample(shot, 3)));
         var otherSession = new SwingGuestSerialDisplay.ReusableCapture();
         full(otherSession.sample(shot, 4), 1, 0xff1234ab);
+        var tall = new SwingGuestSerialDisplay.ReusableCapture(true);
+        try { tall.sample(shot, 0); throw new AssertionError("legacy image admitted by tall capture"); }
+        catch (IllegalArgumentException expected) {}
+        BufferedImage tallShot = new BufferedImage(800, 600, BufferedImage.TYPE_INT_RGB);
+        tallShot.setRGB(799, 599, 0xff3412ee);
+        String full = tall.sample(tallShot, 0), prefix = "SWING_FRAME_PNG_V2 1 ";
+        check(full.startsWith(prefix));
+        BufferedImage restored = ImageIO.read(new ByteArrayInputStream(Base64.getDecoder()
+                .decode(full.substring(prefix.length()))));
+        check(restored.getWidth() == 800 && restored.getHeight() == 600);
+        check(restored.getRGB(799, 599) == 0xff3412ee);
+        check("SWING_FRAME_SAME 1".equals(tall.sample(tallShot, 1)));
+        tallShot.setRGB(799, 599, 0xff1234ee);
+        check(tall.sample(tallShot, 1).startsWith("SWING_FRAME_PNG_V2 2 "));
+        System.out.println("X11_CAPTURE_TALL_REUSE_INCLUDES_LAST_ROW_AND_COLUMN_OK");
         System.out.println("X11_CAPTURE_REUSE_EXACT_RGB_STALE_AND_RESTART_OK");
     }
 }
