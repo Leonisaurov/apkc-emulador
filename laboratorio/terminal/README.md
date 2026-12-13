@@ -21,7 +21,8 @@ misma vista a una JVM en el invitado preparado con PTY.
   (las filas recién borradas conservan el color de fondo activo como xterm BCE),
   16 colores, texto brillante/inverso, cursor visible/oculto
   Dibujo DEC ACS para bordes de aplicaciones curses (G0/G1, SI/SO),
-  y pantalla alterna. OSC, DCS, APC, PM y SOS se descartan; no activan
+  y pantalla alterna. El modo DEC DECAWM activa o desactiva el salto
+  automático al final de una fila. OSC, DCS, APC, PM y SOS se descartan; no activan
   enlaces, portapapeles ni scripts. No hay HTML interpretado.
 - No es un emulador VT completo: cada escalar Unicode ocupa una celda
   lógica; el ancho doble, los grafemas compuestos,

@@ -13,7 +13,7 @@ export class TerminalModel {
     this.main=this.newScreen();
     this.alt=null;
     this.attr=normal;
-    this.cursorVisible=true;this.applicationCursor=false;
+    this.cursorVisible=true;this.applicationCursor=false;this.autoWrap=true;
     this.decoder=new TextDecoder("utf-8");
     this.resetParser();
   }
@@ -26,7 +26,7 @@ export class TerminalModel {
     this.main=this.newScreen();
     this.alt=null;
     this.attr=normal;
-    this.cursorVisible=true;this.applicationCursor=false;
+    this.cursorVisible=true;this.applicationCursor=false;this.autoWrap=true;
     this.decoder=new TextDecoder("utf-8");
     this.resetParser();
   }
@@ -62,7 +62,7 @@ export class TerminalModel {
       ch=code===0x5f?" ":specialGraphics[code-0x60];
     b.grid[b.y][b.x]={ch,...this.attr};
     if(b.x<this.cols-1)b.x++;
-    else b.wrap=true;
+    else b.wrap=this.autoWrap;
   }
   linefeed(){
     const b=this.screen;
@@ -170,7 +170,13 @@ export class TerminalModel {
       const enabled=final==="h";
       for(const code of p){
         if(code===1)this.applicationCursor=enabled;
-        else if(code===25)this.cursorVisible=enabled;
+        else if(code===7){
+          this.autoWrap=enabled;
+          if(!enabled){
+            this.main.wrap=false;
+            if(this.alt)this.alt.wrap=false;
+          }
+        }else if(code===25)this.cursorVisible=enabled;
         else if(code===1049){
           if(enabled&&!this.alt){this.mainAltAttr=this.attr;this.alt=this.newScreen();this.attr=normal;}
           if(!enabled&&this.alt){this.alt=null;this.attr=this.mainAltAttr??normal;this.mainAltAttr=null;}
@@ -229,7 +235,7 @@ export class TerminalModel {
       else if(ch==="D")this.linefeed();
       else if(ch==="M")this.reverseIndex();
       else if(ch==="E"){this.cursor(0,this.screen.y);this.linefeed();}
-      else if(ch==="c"){this.main=this.newScreen();this.alt=null;this.attr=normal;this.cursorVisible=true;this.applicationCursor=false;}
+      else if(ch==="c"){this.main=this.newScreen();this.alt=null;this.attr=normal;this.cursorVisible=true;this.applicationCursor=false;this.autoWrap=true;}
       return;
     }
     if(this.state==="csi"||this.state==="csiDiscard"){

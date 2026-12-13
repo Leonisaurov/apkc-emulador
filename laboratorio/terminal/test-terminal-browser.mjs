@@ -97,6 +97,14 @@ try{
   await page.waitForFunction(()=>document.querySelectorAll(".apkc-terminal-row").length===8&&
     !document.querySelector(".apkc-terminal-cursor"));
   assert.equal((await visibleRows.nth(0).textContent()).length,20);
+  await page.evaluate(()=>window.apkcTerminalFixture.output(new TextEncoder().encode(
+    "\x1bc\x1b[?7l"+ "x".repeat(20)+"YZ"
+  )));
+  await page.waitForFunction(()=>document.querySelector(".apkc-terminal-row")?.textContent.startsWith("xxxxx"));
+  assert.deepEqual((await visibleRows.allTextContents()).slice(0,2),["x".repeat(19)+"Z"," ".repeat(20)]);
+  await page.evaluate(()=>window.apkcTerminalFixture.output(new TextEncoder().encode("\x1b[?7h!?")));
+  await visibleRows.nth(1).getByText("?").waitFor();
+  assert.equal(await visibleRows.nth(0).textContent(),"x".repeat(19)+"!");
   await page.evaluate(()=>window.apkcTerminalFixture.destroy());
   assert.equal(await surface.count(),0);
   assert.deepEqual(errors,[]);
