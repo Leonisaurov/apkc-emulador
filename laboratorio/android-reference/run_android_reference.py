@@ -8,6 +8,7 @@ of screenshots/log evidence explicit for review.
 from __future__ import annotations
 import argparse, hashlib, json, os, re, subprocess, sys, time
 from pathlib import Path
+import xml.etree.ElementTree as ET
 
 APPS = {
     "fdroid": {
@@ -106,6 +107,120 @@ def capture(serial, path: Path):
             "valid_png": False, "bytes": len(data) if data else 0}
 
 
+def read_ui(serial, outdir, tag):
+    """Read actual Android UI hierarchy, with bounded commands and raw evidence."""
+    target = "/data/local/tmp/apkc-reference-window.xml"
+    try:
+        adb(serial, "shell", "rm", "-f", target, check=False, timeout=10)
+        rc, result = adb(serial, "shell", "uiautomator", "dump", target,
+                         check=False, timeout=30)
+        write_text(outdir / f"{tag}-dump.txt", result)
+        if rc != 0:
+            return None
+        rc, xml = adb(serial, "shell", "cat", target, check=False, timeout=10)
+        write_text(outdir / f"{tag}.xml", xml)
+        return ET.fromstring(xml) if rc == 0 else None
+    except (subprocess.TimeoutExpired, ET.ParseError) as e:
+        write_text(outdir / f"{tag}-error.txt", str(e))
+        return None
+
+
+def bounds_center(node):
+    if node is None:
+        return None
+    v = re.fullmatch(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", node.get("bounds", ""))
+    if not v:
+        return None
+    x1, y1, x2, y2 = map(int, v.groups())
+    if x2 <= x1 or y2 <= y1:
+        return None
+    return (x1 + x2) // 2, (y1 + y2) // 2
+
+
+def resolve_fdroid_notification_dialog(serial, outdir):
+    """Keep the original first-launch prompt, then deny only notification permission."""
+    result = {"choice": "deny notifications only", "status": "NOT_PRESENT_OR_UNCONFIRMED"}
+    try:
+        _, activity = adb(serial, "shell", "dumpsys", "activity", "activities",
+                          check=False, timeout=15)
+        write_text(outdir / "activity-before-permission-choice.txt", activity)
+        resumed = "\n".join(l for l in activity.splitlines() if "ResumedActivity" in l)
+        if "permissioncontroller" not in resumed or "GrantPermissionsActivity" not in resumed:
+            return result
+        capture(serial, outdir / "screen-notification-prompt.png")
+        ui = read_ui(serial, outdir, "notification-prompt-ui")
+        if ui is None:
+            result["status"] = "UI_HIERARCHY_UNAVAILABLE"
+            return result
+        labels = " ".join(n.get("text", "") + " " + n.get("content-desc", "") for n in ui.iter("node"))
+        # Only the observed, English notification prompt; never click another permission.
+        if "notification" not in labels.lower() or "f-droid" not in labels.lower():
+            result["status"] = "UNRECOGNIZED_PERMISSION_DIALOG"
+            return result
+        node = next((n for n in ui.iter("node") if
+                     "permissioncontroller" in n.get("package", "") and
+                     n.get("resource-id", "").endswith(":id/permission_deny_button")), None)
+        point = bounds_center(node)
+        if point is None:
+            result["status"] = "DENY_CONTROL_UNCONFIRMED"
+            return result
+        rc, msg = adb(serial, "shell", "input", "tap", str(point[0]), str(point[1]),
+                      check=False, timeout=15)
+        result.update({"tap": list(point), "tap_rc": rc, "tap_output": msg})
+        time.sleep(2)
+        result["after"] = capture(serial, outdir / "screen-after-notification-choice.png")
+        _, after = adb(serial, "shell", "dumpsys", "activity", "activities",
+                       check=False, timeout=15)
+        write_text(outdir / "activity-after-permission-choice.txt", after)
+        resumed_after = "\n".join(l for l in after.splitlines() if "ResumedActivity" in l)
+        result["resumed_after"] = resumed_after
+        result["status"] = "FDROID_FOREGROUND" if rc == 0 and "org.fdroid.fdroid/" in resumed_after else "CHOICE_NOT_CONFIRMED"
+        return result
+    except (subprocess.TimeoutExpired, RuntimeError) as e:
+        result.update({"status": "CHOICE_ERROR", "error": str(e)})
+        return result
+    finally:
+        write_text(outdir / "notification-choice.json", json.dumps(result, indent=2) + "\n")
+
+
+def fdroid_search_navigation(serial, outdir):
+    """Try Search only when its actual UI element and app foreground are confirmed."""
+    result = {"status": "NOT_CONFIRMED"}
+    try:
+        _, activity = adb(serial, "shell", "dumpsys", "activity", "activities",
+                          check=False, timeout=15)
+        resumed = "\n".join(l for l in activity.splitlines() if "ResumedActivity" in l)
+        if "org.fdroid.fdroid/" not in resumed:
+            result["status"] = "FDROID_NOT_FOREGROUND"
+            return result
+        ui = read_ui(serial, outdir, "before-search-ui")
+        if ui is None:
+            result["status"] = "UI_HIERARCHY_UNAVAILABLE"
+            return result
+        node = next((n for n in ui.iter("node") if n.get("package") == "org.fdroid.fdroid" and
+                     (n.get("text", "").strip().lower() == "search" or
+                      n.get("content-desc", "").strip().lower() == "search") and bounds_center(n)), None)
+        point = bounds_center(node)
+        if point is None:
+            result["status"] = "SEARCH_CONTROL_UNCONFIRMED"
+            return result
+        result["before"] = capture(serial, outdir / "screen-before-search.png")
+        rc, msg = adb(serial, "shell", "input", "tap", str(point[0]), str(point[1]),
+                      check=False, timeout=15)
+        time.sleep(2)
+        result["after"] = capture(serial, outdir / "screen-after-search.png")
+        after = read_ui(serial, outdir, "after-search-ui")
+        result.update({"tap": list(point), "tap_rc": rc, "tap_output": msg,
+                       "after_ui_available": after is not None,
+                       "status": "TAP_COLLECTED_REVIEW_REQUIRED" if rc == 0 else "TAP_FAILED"})
+        return result
+    except (subprocess.TimeoutExpired, RuntimeError) as e:
+        result.update({"status": "NAVIGATION_ERROR", "error": str(e)})
+        return result
+    finally:
+        write_text(outdir / "search-navigation.json", json.dumps(result, indent=2) + "\n")
+
+
 def process_logs(serial, package, outdir, app_name):
     pids = shell(serial, f"pidof {package}", check=False).split()
     logs = []
@@ -146,7 +261,7 @@ def collect_surfaceflinger(serial, package, outdir, launch_device_uptime):
             if len(vals) >= 2:
                 try:
                     actual = int(vals[1])
-                    if actual > 0:
+                    if 0 < actual < 9223372036854775807:
                         nums.append(actual)
                 except ValueError:
                     pass
@@ -200,16 +315,22 @@ def run_one(serial, app_name, app, run_index, root, width, height):
     run_meta["device_launch_uptime_estimate_s"] = launch_device
     time.sleep(1.0)
     run_meta["screen_1s"] = capture(serial, outdir / "screen-1s.png")
+    run_meta["screen_1s"]["elapsed_since_launch_ms"] = round((time.monotonic() - launch_host) * 1000, 2)
+    if app_name == "fdroid":
+        run_meta["notification_choice"] = resolve_fdroid_notification_dialog(serial, outdir)
     run_meta["surfaceflinger_at_1s"] = collect_surfaceflinger(
         serial, pkg, outdir / "first-frame-1s", launch_device)
     time.sleep(3.0)
     run_meta["screen_4s"] = capture(serial, outdir / "screen-4s.png")
+    run_meta["screen_4s"]["elapsed_since_launch_ms"] = round((time.monotonic() - launch_host) * 1000, 2)
     run_meta["surfaceflinger_at_4s"] = collect_surfaceflinger(
         serial, pkg, outdir / "first-frame-4s", launch_device)
     time.sleep(6.0)
     run_meta["screen_10s"] = capture(serial, outdir / "screen-10s.png")
+    run_meta["screen_10s"]["elapsed_since_launch_ms"] = round((time.monotonic() - launch_host) * 1000, 2)
     time.sleep(20.0)
     run_meta["screen_30s"] = capture(serial, outdir / "screen-30s.png")
+    run_meta["screen_30s"]["elapsed_since_launch_ms"] = round((time.monotonic() - launch_host) * 1000, 2)
     _, initial_activity = adb(serial, "shell", "dumpsys", "activity", "activities", check=False)
     write_text(outdir / "activity-before-gesture.txt", initial_activity)
 
@@ -226,6 +347,8 @@ def run_one(serial, app_name, app, run_index, root, width, height):
                "\nGesture semantics must be reviewed against the before/after screenshots.\n")
     time.sleep(1.0)
     run_meta["screen_after_gesture"] = capture(serial, outdir / "screen-after-gesture.png")
+    if app_name == "fdroid":
+        run_meta["search_navigation"] = fdroid_search_navigation(serial, outdir)
 
     _, activity = adb(serial, "shell", "dumpsys", "activity", "activities", check=False)
     write_text(outdir / "activity-activities.txt", activity)
@@ -251,6 +374,7 @@ def run_one(serial, app_name, app, run_index, root, width, height):
         _, package_dump = adb(serial, "shell", "dumpsys", "package", pkg, check=False, timeout=45)
         write_text(outdir / "package-dump.txt", package_dump)
 
+    run_meta["capture_timing_note"] = "Nominal screenshot filenames retain legacy labels; actual elapsed_since_launch_ms is recorded for timed screenshots."
     run_meta["renderer_evidence_file"] = "surfaceflinger.txt and logcat-relevant-tags.txt"
     run_meta["interpretation"] = "Not automatically PASS. Review real screenshots, process logs, backend evidence and frame timestamps."
     write_text(outdir / "run-manifest.json", json.dumps(run_meta, indent=2, ensure_ascii=False) + "\n")
