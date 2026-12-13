@@ -69,7 +69,11 @@ def main():
     em=sdk/"emulators/latest/emulator"
     qemu=sdk/"emulators/latest/bin/qemu-system-aarch64"
     if not em.exists() or not qemu.exists(): raise RuntimeError("preview binaries missing")
-    cmd([qemu,"--version"],"qemu-version.txt")
+    # The preview launcher sets ANDROID_EMULATOR_LIBRARY_DIR for QEMU's modules.
+    # Direct QEMU --version is diagnostic only, not a precondition for launcher execution.
+    cmd([qemu,"--version"],"qemu-version-direct.txt",required=False)
+    cmd([em,"-version"],"emulator-version.txt",required=False)
+    record("preview-tree.txt","\n".join(str(p.relative_to(sdk)) for p in (sdk/"emulators/latest").glob("*")))
     cmd(["file",qemu],"qemu-architecture.txt")
     stage="avd"
     user=T/"android-user"
