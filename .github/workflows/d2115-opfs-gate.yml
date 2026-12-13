@@ -1,0 +1,87 @@
+name: D21.15 production OPFS gate (isolated)
+on:
+  push:
+    branches: [chatgpt/dalvik-sqlite-wasm-acquire-d2115]
+    paths: ['.github/workflows/d2115-opfs-gate.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  opfs:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Leonisaurov/apkc-web
+          ref: 6773c1c79fb3a299a04b500bc4a63c34ab1e8889
+          path: web
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24.0'
+          cache: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/download-artifact@v4
+        with:
+          name: sqlite-wasm-d2115-fts4-offline
+          path: sqlite
+          run-id: 49174443421
+          github-token: ${{ github.token }}
+      - name: Restore exactly the tested candidate without changing stable
+        shell: bash
+        run: |
+          set -euxo pipefail
+          mkdir -p evidence
+          base64 -d ci/d2115-candidate.patch.gz.b64 | gzip -dc > "$RUNNER_TEMP/candidate.patch"
+          echo "6dd03535fa332a5f2ee1671d92fa3ec686b2963f2639cd6a601881fa7ac3a0ff  $RUNNER_TEMP/candidate.patch" | sha256sum -c -
+          echo "359ada66f5f3d7a02b97c9709cfddb4a8b4702a6d985afbbb276f2793262ff12  ci/d2115-source-sha256.txt" | sha256sum -c -
+          git worktree add --detach "$RUNNER_TEMP/candidate" 971ddb3d9e91ee1435c592462d811ed9f21d6cd8
+          git -C "$RUNNER_TEMP/candidate" apply --check "$RUNNER_TEMP/candidate.patch"
+          git -C "$RUNNER_TEMP/candidate" apply "$RUNNER_TEMP/candidate.patch"
+          (cd "$RUNNER_TEMP/candidate" && sha256sum -c "$GITHUB_WORKSPACE/ci/d2115-source-sha256.txt") | tee evidence/source-verify.log
+          echo "SRC=$RUNNER_TEMP/candidate" >> "$GITHUB_ENV"
+          (cd sqlite && sha256sum -c SHA256SUMS) | tee evidence/sqlite-verify.log
+      - name: Build with actual official FTS4 module and exact APKs
+        shell: bash
+        run: |
+          set -euxo pipefail
+          export APKC_SQLITE_WASM_DIR="$PWD/sqlite"
+          sh "$SRC/laboratorio/preparar.sh" "$PWD/web" "$PWD/dist" | tee evidence/build.log
+          export ANDROID_HOME="$RUNNER_TEMP/apkc-sdk34"
+          mkdir -p "$ANDROID_HOME/platforms" "$ANDROID_HOME/build-tools" "$RUNNER_TEMP/apkc-bt"
+          curl -fsSL --retry 2 https://dl.google.com/android/repository/platform-34-ext7_r03.zip -o "$RUNNER_TEMP/platform34.zip"
+          unzip -q "$RUNNER_TEMP/platform34.zip" -d "$ANDROID_HOME/platforms"
+          curl -fsSL --retry 2 https://dl.google.com/android/repository/build-tools_r34-linux.zip -o "$RUNNER_TEMP/bt34.zip"
+          unzip -q "$RUNNER_TEMP/bt34.zip" -d "$RUNNER_TEMP/apkc-bt"
+          mv "$RUNNER_TEMP/apkc-bt/android-14" "$ANDROID_HOME/build-tools/34.0.0"
+          chmod +x "$ANDROID_HOME/build-tools/34.0.0/"{aapt2,d8,apksigner}
+          bash "$SRC/laboratorio/fixtures/contador/build.sh" "$PWD/evidence/contador.apk"
+          curl -fsSL --retry 2 --max-time 120 https://f-droid.org/repo/org.fdroid.fdroid_2000053.apk -o "$RUNNER_TEMP/fdroid.apk" || curl -fsSL --retry 2 --max-time 120 https://f-droid.org/archive/org.fdroid.fdroid_2000053.apk -o "$RUNNER_TEMP/fdroid.apk"
+          echo "dac55a0d17b1edf7e7286b48cfbd70c7c52fbb32a00af062c68830a437c47959  $RUNNER_TEMP/fdroid.apk" | sha256sum -c -
+          sha256sum dist/apkc.wasm evidence/contador.apk "$RUNNER_TEMP/fdroid.apk" > evidence/build-hashes.txt
+      - name: Actual browser with persistent profile and production worker
+        shell: bash
+        run: |
+          set -euxo pipefail
+          python3 -m pip install playwright
+          python3 -m playwright install --with-deps chromium
+          python3 "$SRC/laboratorio/servir.py" dist --port 8765 >evidence/server.log 2>&1 &
+          SERVER=$!
+          trap 'kill "$SERVER" 2>/dev/null || true' EXIT
+          for i in {1..20}; do curl -fsS http://127.0.0.1:8765/ >/dev/null && break; sleep 1; done
+          python3 -u "$SRC/laboratorio/fixtures/prueba-opfs.py" dist evidence/contador.apk evidence/opfs-counter http://127.0.0.1:8765/ 2>&1 | tee evidence/opfs-counter.log
+          python3 -u "$SRC/laboratorio/fixtures/d2115-opfs-fdroid.py" dist "$RUNNER_TEMP/fdroid.apk" evidence/contador.apk evidence/opfs-fdroid http://127.0.0.1:8765/ 2>&1 | tee evidence/opfs-fdroid.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: d2115-opfs-production-evidence
+          path: evidence/
+          retention-days: 30
