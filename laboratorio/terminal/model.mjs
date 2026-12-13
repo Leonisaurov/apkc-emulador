@@ -13,6 +13,7 @@ function directColor(rgb){
   return r===null||g===null||b===null?null:DIRECT_COLOR+((r<<16)|(g<<8)|b);
 }
 const MAX_COLUMNS=240, MAX_ROWS=80, MAX_CSI_CHARS=48, MAX_PARAMS=16;
+export const MAX_DSR_BURST=8;
 const MAX_IMAGES=4, MAX_IMAGE_PIXELS=262144;
 // Image tiles use an explicit 8×18-pixel logical grid. CSS keeps the anchor
 // attached to terminal rows and clips the viewport without stretching pixels.
@@ -160,7 +161,9 @@ export class TerminalModel {
     if(!(bytes instanceof Uint8Array)||bytes.byteLength>MAX_TERMINAL_CHUNK)
       throw new TypeError("Expected a Uint8Array of at most 64 KiB.");
     this.remainingGraphics=8;
-    for(const ch of this.decoder.decode(bytes,{stream:true}))this.consume(ch);
+    const replies=[];
+    for(const ch of this.decoder.decode(bytes,{stream:true}))this.consume(ch,replies);
+    return replies;
   }
   finish(){
     for(const ch of this.decoder.decode())this.consume(ch);
@@ -327,7 +330,7 @@ export class TerminalModel {
     }
     this.attr=attr;
   }
-  csi(final){
+  csi(final,replies){
     const seq=this.sequence;
     if(!/^\??[0-9;:]*$/.test(seq))return;
     const priv=seq.startsWith("?");
@@ -359,6 +362,14 @@ export class TerminalModel {
     }
     const b=this.screen, n=p[0]||1, x=b.x, y=b.y;
     switch(final){
+      case "n":
+        // Only standard status/position requests (ECMA-48 8.3.35). Form the
+        // reply here so later output from the same UART chunk cannot change it.
+        if(replies&&replies.length<MAX_DSR_BURST&&p.length===1){
+          if(p[0]===5)replies.push("\x1b[0n");
+          if(p[0]===6)replies.push(`\x1b[${y-(b.origin?b.top:0)+1};${x+1}R`);
+        }
+        break;
       case "b":
         // REP expands at most one maximum-width row per command. Keep the
         // terminal's normal attributes, charset mapping, wrapping and scroll.
@@ -393,7 +404,7 @@ export class TerminalModel {
       case "u":this.restore();break;
     }
   }
-  consume(ch){
+  consume(ch,replies=null){
     const n=ch.codePointAt(0);
     if(this.state==="string"||this.state==="stringEsc"){
       if(n===0x9c||(this.osc&&n===7)||(this.state==="stringEsc"&&ch==="\\")){
@@ -432,7 +443,7 @@ export class TerminalModel {
     }
     if(this.state==="csi"||this.state==="csiDiscard"){
       if(n>=64&&n<=126){
-        if(this.state==="csi")this.csi(ch);
+        if(this.state==="csi")this.csi(ch,replies);
         this.resetParser();
       }else if(n===0x18||n===0x1a)this.resetParser();
       else if(this.state==="csi"){

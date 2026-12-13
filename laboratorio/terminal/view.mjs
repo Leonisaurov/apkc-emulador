@@ -1,4 +1,4 @@
-import {TerminalModel,DIRECT_COLOR} from "./model.mjs";
+import {TerminalModel,DIRECT_COLOR,MAX_DSR_BURST} from "./model.mjs";
 import {MAX_TERMINAL_INPUT} from "./wire.mjs";
 
 const ANSI_KEYS={
@@ -48,6 +48,25 @@ export function encodeKey(event,applicationCursor=false){
   return [...key].length===1?enc.encode(key):null;
 }
 
+// A per-session bucket, independent of parser resets and UART chunk sizes.
+// No timers and no retry queue: an abusive stream cannot defer replies past
+// finish or grow them without bound. At most 72 ASCII bytes per call.
+export function terminalReplyBudget(now){
+  const period=125;
+  let tokens=MAX_DSR_BURST, last=now();
+  return count=>{
+    const time=now(), elapsed=time-last;
+    if(elapsed>=period){
+      const periods=Math.floor(elapsed/period);
+      tokens=Math.min(MAX_DSR_BURST,tokens+periods);
+      last+=periods*period;
+    }
+    const allowed=Math.min(count,tokens);
+    tokens-=allowed;
+    return allowed;
+  };
+}
+
 export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()=>{}}={}){
   const doc=target.ownerDocument;
   const win=doc.defaultView;
@@ -68,7 +87,8 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
   page.append(display,images);
   screen.append(page);
   target.append(screen);
-  let destroyed=false,frame=null;
+  let destroyed=false,finished=false,frame=null;
+  const replyBudget=terminalReplyBudget(()=>win.performance.now());
   let painted=[], renderedImages=null, renderedNodes=new Map(), pngInFlight=0;
   const requestedPng=new WeakSet();
   function pumpPNGs(){
@@ -184,12 +204,20 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
       const bytes=encodeKey({key,ctrlKey},model.applicationCursor);
       if(bytes)onInput(bytes);
     },
-    output(bytes){if(!destroyed){model.write(bytes);schedule();}},
+    output(bytes){
+      if(destroyed)return;
+      const replies=model.write(bytes);
+      if(!finished&&replies.length){
+        const encoded=enc.encode(replies.slice(0,replyBudget(replies.length)).join(""));
+        if(encoded.length&&encoded.length<=MAX_TERMINAL_INPUT)onInput(encoded);
+      }
+      schedule();
+    },
     resize(newCols,newRows){
       if(destroyed||!model.resize(...bounded(newCols,newRows)))return false;
       onResize({cols:model.cols,rows:model.rows});schedule();return true;
     },
-    finish(){if(!destroyed){model.finish();schedule();}},
+    finish(){if(!destroyed){finished=true;model.finish();schedule();}},
     focus(){if(!destroyed)screen.focus();},
     destroy(){
       if(destroyed)return;

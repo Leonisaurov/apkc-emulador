@@ -244,6 +244,42 @@ try{
     console.log("APKC_TERMINAL_CHROMIUM_SIXEL_ITERM_KITTY_EXACT_PIXELS_OK");
     console.log("APKC_TERMINAL_CHROMIUM_MULTIPART_ITERM_KITTY_ATOMIC_PIXELS_OK");
   }
+  // The actual view emits the response into the same byte input as keystrokes,
+  // even when unfocused; screen mutations that follow the query cannot change it.
+  const query=execFileSync("tput",["-T","xterm-256color","u7"]);
+  assert.deepEqual(Array.from(query),[27,91,54,110]);
+  await page.evaluate(sequence=>{
+    const e=new TextEncoder(),term=window.apkcTerminalFixture;
+    term.output(e.encode("\x1bc\x1b[3;7r\x1b[?6h\x1b[2;8H"));
+    term.output(Uint8Array.from(sequence.slice(0,2)));
+    term.output(Uint8Array.from([...sequence.slice(2),...e.encode("\x1b[5n\x1b[2;4H")]));
+  },Array.from(query));
+  assert.equal(await page.locator("#receipt").innerText(),"bytes: 1b 5b 32 3b 38 52 1b 5b 30 6e");
+  const flood=await page.evaluate(()=>{
+    const e=new TextEncoder(),term=window.apkcTerminalFixture,receipt=document.querySelector("#receipt");
+    const now=window.performance.now();
+    // Make the two writes adjacent at the same monotonic instant.
+    Object.defineProperty(window.performance,"now",{configurable:true,value:()=>now});
+    try {
+      term.output(e.encode("\x1b[5n".repeat(8)));
+      const admitted=receipt.textContent.split(" ").length-1;
+      receipt.textContent="no reply";
+      term.output(e.encode("\x1bc\x1b[5n\x1b[6n\x1b]52;c;?\x07"));
+      return [admitted,receipt.textContent];
+    } finally {
+      delete window.performance.now;
+    }
+  });
+  // Host scheduling between Playwright calls may replenish, never past 8.
+  assert.ok(flood[0]>=24&&flood[0]<=32&&flood[0]%4===0);
+  assert.equal(flood[1],"no reply","same-turn reset cannot refill response budget");
+  await page.evaluate(()=>{
+    const e=new TextEncoder(),term=window.apkcTerminalFixture;
+    term.finish();
+    term.output(e.encode("\x1b[5n"));
+  });
+  assert.equal(await page.locator("#receipt").innerText(),"no reply","finished sessions never answer");
+  console.log("APKC_TERMINAL_CHROMIUM_REAL_TERMINFO_DSR_RETURNS_BOUNDED_INPUT_OK");
   await page.evaluate(()=>window.apkcTerminalFixture.destroy());
   assert.equal(await surface.count(),0);
   assert.deepEqual(errors,[]);

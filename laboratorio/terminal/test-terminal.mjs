@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
-import {TerminalModel,MAX_TERMINAL_CHUNK,DIRECT_COLOR} from "./model.mjs";
-import {encodeKey,encodeTerminalText} from "./view.mjs";
+import {TerminalModel,MAX_TERMINAL_CHUNK,DIRECT_COLOR,MAX_DSR_BURST} from "./model.mjs";
+import {encodeKey,encodeTerminalText,terminalReplyBudget} from "./view.mjs";
 const e=new TextEncoder(), m=new TerminalModel(8,4);
 const send=(value,terminal=m)=>terminal.write(e.encode(value));
 const row=(y=0,terminal=m)=>terminal.screen.grid[y].map(c=>c.ch).join("");
@@ -372,3 +372,24 @@ assert.deepEqual(paint,[
  [-1,DIRECT_COLOR+0xff000d,false,false],[-1,-1,false,false]
 ]);
 console.log("APKC_TERMINAL_RGB_EXTENDED_SGR_BOUNDS_AND_RESETS_OK");
+
+const report=new TerminalModel(16,8), reportOut=s=>send(s,report);
+assert.deepEqual(reportOut("\x1b[2;4H\x1b["),[],"fragmented request cannot answer early");
+assert.deepEqual(reportOut("6n\x1b[5n\x1b[5;16H#\x1b[6n"),
+  ["\x1b[2;4R","\x1b[0n","\x1b[5;16R"],"queries retain exact order and the pending-wrap column");
+assert.deepEqual(reportOut("\x1b[3;7r\x1b[?6h\x1b[2;8H\x1b[6n\x1b[?6l\x1b[6n"),
+  ["\x1b[2;8R","\x1b[1;1R"],"origin mode counts from top margin; resetting homes");
+assert.deepEqual(reportOut("\x1b[3;7r\x1b[?6h\x1b[4;2H\x1b[?1049h\x1b[6n\x1b[?1049l\x1b[6n\x1bc\x1b[6n"),
+  ["\x1b[1;1R","\x1b[4;2R","\x1b[1;1R"],"alternate screen and RIS use current cursor only");
+const silence="\x1b[?6n\x1b[?15n\x1b[6;5n\x1b[6:n\x1b[6 n\x1b[1n\x1b[c\x1b]52;c;?\x07\x1b[6\x18n";
+assert.deepEqual(reportOut(silence),[],"reply allowlist excludes private and host state");
+assert.equal(reportOut("\x1b[5n".repeat(1000)).length,MAX_DSR_BURST,"bounded single-chunk queue");
+let now=0;const replyCredit=terminalReplyBudget(()=>now);
+assert.equal(replyCredit(8),8);
+assert.equal(replyCredit(1),0);
+now=124;assert.equal(replyCredit(1),0);
+now=125;assert.equal(replyCredit(9),1);
+now=375;assert.equal(replyCredit(9),2);
+assert.equal(replyCredit(9),0);
+now=5_000;assert.equal(replyCredit(80),8,"refill remains bounded");
+console.log("APKC_TERMINAL_STANDARD_DSR_ORDER_DECOM_RESET_AND_LIMITS_OK");

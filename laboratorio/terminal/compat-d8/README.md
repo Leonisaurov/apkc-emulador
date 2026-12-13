@@ -1,6 +1,6 @@
 # Compatibilidad externa de consola: D8 y LuaJ
 
-Esta comprobación ejecuta CLI publicadas en OpenJDK del **anfitrión** (probado con 21), en directorios temporales y sin red mediante `unshare -Urn`. También invoca el preflight de APKC en el anfitrión. **No ejecuta los JAR dentro de Chromium ni publica binarios.** Los scripts reciben archivos locales exactos, comprueban sus huellas y no descargan nada.
+Esta comprobación ejecuta CLI publicadas en OpenJDK del **anfitrión** (probado con 21), en directorios temporales y sin red mediante `unshare -Urn`. También invoca el preflight de APKC en el anfitrión. Los dos scripts de shell no usan Chromium ni publican binarios. También hay una comprobación separada de LuaJ en el navegador. Los scripts reciben archivos locales exactos, comprueban sus huellas y no descargan nada.
 
 ## D8 8.3.37
 
@@ -21,13 +21,25 @@ laboratorio/terminal/compat-d8/check.sh /ruta/r8-8.3.37.jar
 
 ```sh
 laboratorio/terminal/compat-d8/check-luaj.sh /ruta/luaj-jse-3.0.1.jar
-# Opcional: preparar archivos locales para una futura prueba en navegador.
+# Preparar archivos locales para la prueba en el navegador.
 laboratorio/terminal/compat-d8/check-luaj.sh /ruta/luaj-jse-3.0.1.jar /ruta/de/salida-nueva
+CHROME=/ruta/chromium node laboratorio/terminal/compat-d8/probar-luaj.cjs \
+    http://127.0.0.1:PUERTO /ruta/de/salida-nueva
 ```
 
 - SHA-256: `9b1f0a3e8f68427c6d74c2bf00ae0e6dbfce35994d3001fed4cef6ecda50be55`; SHA-1 coincide con la publicación. Son 354,104 bytes y 365 entradas.
 - El JAR intacto no declara `Main-Class`. Se comprobó el rechazo del paquete sin lanzador (`module`) y la admisión preliminar de un JAR principal pequeño con `Class-Path: luaj.jar`. El adaptador llama a `lua.main` con modo interactivo, sin alterar un solo byte de la biblioteca publicada.
-- En OpenJDK del anfitrión, el proceso real interactivo de LuaJ y el lanzador arrojaron la misma salida: una corrutina entregó `true, 42`, y las funciones de texto produjeron `LUA, cba`. Se comprobó salida normal. No es todavía prueba del PTY del invitado.
+- En OpenJDK del anfitrión, el proceso real interactivo de LuaJ y el lanzador arrojaron la misma salida: una corrutina entregó `true, 42`, y las funciones de texto produjeron `LUA, cba`. Se comprobó salida normal.
+- En Chromium táctil de 425 × 825, el mismo intérprete se ejecutó dentro
+  de Debian i386/OpenJDK 17 por el PTY de la terminal de APKC. Se teclearon
+  dos expresiones: la corrutina devolvió `true 42` y el resultado de
+  las dos funciones de texto fue `LUA cba`. Se comprobaron las filas de
+  resultado, no el eco de entrada, y el código de salida `0` con la
+  salida aún visible. El invitado verificó CD de solo lectura, UID sin
+  privilegios, una biblioteca hermana y ausencia de NIC. El navegador
+  no hizo solicitudes externas ni abrió WebSocket. No es una prueba
+  en un teléfono físico. La distribución debe incluir el [perfil
+  PTY](../README.md).
 
 ## Junie
 

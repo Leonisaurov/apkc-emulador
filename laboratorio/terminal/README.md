@@ -9,7 +9,7 @@ misma vista a una JVM en el invitado preparado con PTY.
   `output(bytes)` consume trozos UTF‑8 (`Uint8Array`, máximo 64 KiB por
   llamada), conservando caracteres y secuencias partidos. `finish()`
   drena el decodificador; `destroy()` retira la vista y el teclado.
-- `onInput(bytes)` entrega pulsaciones; `resize(cols, rows)` ajusta ambas
+- `onInput(bytes)` entrega pulsaciones y las respuestas DSR acotadas; `resize(cols, rows)` ajusta ambas
   pantallas y emite `onResize({cols, rows})` dentro de 16–240 columnas y
   8–80 filas. Teclas de flecha, desplazamiento, Enter, Tab, Backspace,
   Ctrl+A–Z y un carácter sencillo. Flechas, Inicio y Fin respetan el
@@ -26,6 +26,12 @@ misma vista a una JVM en el invitado preparado con PTY.
   y pantalla alterna. El modo DEC DECAWM activa o desactiva el salto
   automático al final de una fila. OSC, DCS, APC, PM y SOS se descartan; no activan
   enlaces, portapapeles ni scripts. No hay HTML interpretado.
+- [ECMA-48 DSR](https://ecma-international.org/wp-content/uploads/ECMA-48_5th_edition_june_1991.pdf#page=53):
+  `CSI 5 n` devuelve listo y `CSI 6 n` devuelve la posición actual,
+  relativa al margen superior con DECOM. Las respuestas conservan orden
+  y reutilizan el canal del PTY; no esperan a un redibujo ni necesitan foco.
+  Se permiten ocho respuestas de ráfaga y luego una cada 125 ms; el excedente
+  se descarta sin cola. No se responde a consultas privadas, de portapapeles o datos del anfitrión.
 - No es un emulador VT completo: cada escalar Unicode ocupa una celda
   lógica; el ancho doble, los grafemas compuestos,
   la composición IME directa en la rejilla, el color directo RGB, el ratón y el historial quedan pendientes.
