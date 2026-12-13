@@ -32,3 +32,30 @@ atribuyó el fallo de entrada a una causa concreta.
 El guion abreviado codifica el tramo observado y pasó `node --check`
 sin un segundo arranque. VM y Chromium se cerraron; no se incluye el
 JAR original, disco, imágenes o archivos del invitado.
+
+## Segundo piloto: importar sin depender del campo de texto
+
+Prepara sólo un disco descartable del perfil amplio, no el disco habitual.
+Con `curve.dat` de este directorio (seis pares X, X² propios), agrega:
+
+```sh
+cp --sparse=always /ruta/guest-disk /ruta/nueva/guest-disk
+printf 'mkdir /tmp/apkc-user\nwrite %s /tmp/apkc-user/curve.dat\nset_inode_field /tmp/apkc-user/curve.dat mode 0100444\n' \
+  "$(realpath curve.dat)" > /ruta/nueva/fixture.cmd
+debugfs -w -f /ruta/nueva/fixture.cmd /ruta/nueva/guest-disk
+sha256sum /ruta/nueva/guest-disk | cut -d' ' -f1 > /ruta/nueva/x11-tall-profile.sha256
+CHROME=/ruta/chromium node verify-import.cjs http://127.0.0.1:8765 JPlot.jar
+```
+
+El selector muestra el archivo de ese directorio del invitado. Se tocó
+`curve.dat` y se confirmó `Select`; apareció la pestaña `data(1)`
+con la ruta exacta y dos columnas, X = columna 1 e Y = columna 2.
+La prueba evita el campo de texto del piloto anterior; no afirma
+haberlo corregido. El JAR, su configuración de arranque y la admisión
+se mantuvieron intactos.
+
+También se tocó el botón de gráfica con ambas columnas seleccionadas,
+pero durante la observación no apareció un gráfico verificable. El
+reproductor afirma sólo la importación y la asignación de columnas:
+captura por recortes RGB la fila, su selección y el panel de datos.
+Pasó `node --check`; no se reinició la VM para ese guion abreviado.
