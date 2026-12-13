@@ -30,7 +30,7 @@ export class TerminalModel {
     this.main=this.newScreen();
     this.alt=null;
     this.attr=normal;
-    this.cursorVisible=true;this.applicationCursor=false;this.autoWrap=true;
+    this.cursorVisible=true;this.cursorStyle=2;this.applicationCursor=false;this.autoWrap=true;
     this.resetTabs();
     this.decoder=new TextDecoder("utf-8");
     this.itermMultipart=new ItermMultipart();
@@ -144,7 +144,7 @@ export class TerminalModel {
     this.main=this.newScreen();
     this.alt=null;
     this.attr=normal;
-    this.cursorVisible=true;this.applicationCursor=false;this.autoWrap=true;
+    this.cursorVisible=true;this.cursorStyle=2;this.applicationCursor=false;this.autoWrap=true;
     this.resetTabs();
     this.resetGraphicTransfers();
     this.decoder=new TextDecoder("utf-8");
@@ -341,6 +341,11 @@ export class TerminalModel {
   }
   csi(final,replies){
     const seq=this.sequence;
+    // XTerm/VT520 DECSCUSR has exactly one SP intermediate before q.
+    if(final==="q"&&/^[0-6]? $/.test(seq)){
+      this.cursorStyle=Number(seq.trim())||1;
+      return;
+    }
     if(!/^\??[0-9;:]*$/.test(seq))return;
     const priv=seq.startsWith("?");
     if(seq.includes(":")&&(priv||final!=="m"))return;
@@ -447,7 +452,7 @@ export class TerminalModel {
       else if(ch==="M")this.reverseIndex();
       else if(ch==="E"){this.cursor(0,this.screen.y);this.linefeed();}
       else if(ch==="H")this.tabs[this.screen.x]=1;
-      else if(ch==="c"){this.resetGraphicTransfers();this.resetTabs();this.main=this.newScreen();this.alt=null;this.attr=normal;this.cursorVisible=true;this.applicationCursor=false;this.autoWrap=true;}
+      else if(ch==="c"){this.resetGraphicTransfers();this.resetTabs();this.main=this.newScreen();this.alt=null;this.attr=normal;this.cursorVisible=true;this.cursorStyle=2;this.applicationCursor=false;this.autoWrap=true;}
       return;
     }
     if(this.state==="csi"||this.state==="csiDiscard"){

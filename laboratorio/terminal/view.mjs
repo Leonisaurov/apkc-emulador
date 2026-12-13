@@ -156,11 +156,12 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
     pumpPNGs();
   }
 
-  function style(a,cursor){
+  function style(a,cursorStyle){
     let fg=displayColor(a.fg,DEFAULT_FG),bg=displayColor(a.bg,DEFAULT_BG);
     if(a.inverse)[fg,bg]=[bg,fg];
-    if(cursor)[fg,bg]=[DEFAULT_BG,DEFAULT_FG];
-    return {fg,bg,bold:a.bold,italic:a.italic,underline:a.underline,cursor};
+    const cellFg=fg,cellBg=bg;
+    if(cursorStyle===1||cursorStyle===2)[fg,bg]=[DEFAULT_BG,DEFAULT_FG];
+    return {fg,bg,cellFg,cellBg,bold:a.bold,italic:a.italic,underline:a.underline,cursorStyle};
   }
   function paint(){
     frame=null;
@@ -169,15 +170,16 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
     for(let y=0;y<model.rows;y++){
       const cells=data.grid[y];
       const cursor=model.cursorVisible&&y===data.y?data.x:-1;
+      const cursorStyle=cursor<0?0:model.cursorStyle;
       const old=painted[y];
-      if(old?.cursor===cursor&&old.cells.length===cells.length&&
+      if(old?.cursor===cursor&&old.cursorStyle===cursorStyle&&old.cells.length===cells.length&&
           cells.every((cell,x)=>cell===old.cells[x]))continue;
       const line=doc.createElement("div");
       line.className="apkc-terminal-row";
       let span=null,previous="",text="";
       for(let x=0;x<model.cols;x++){
-        const look=style(cells[x],x===cursor);
-        const id=[look.fg,look.bg,+look.bold,+look.italic,+look.underline,+look.cursor].join("/");
+        const look=style(cells[x],x===cursor?cursorStyle:0);
+        const id=[look.fg,look.bg,+look.bold,+look.italic,+look.underline,look.cursorStyle].join("/");
         if(id!==previous){
           if(span)span.textContent=text;
           text="";
@@ -187,7 +189,14 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
           if(look.bold)span.style.fontWeight="bold";
           if(look.italic)span.style.fontStyle="italic";
           if(look.underline)span.style.textDecorationLine="underline";
-          if(look.cursor)span.className="apkc-terminal-cursor";
+          if(look.cursorStyle){
+            span.className="apkc-terminal-cursor";
+            span.dataset.cursorStyle=look.cursorStyle;
+            if(look.cursorStyle===1){
+              span.style.setProperty("--apkc-cursor-cell-fg",look.cellFg);
+              span.style.setProperty("--apkc-cursor-cell-bg",look.cellBg);
+            }
+          }
           line.append(span);
           previous=id;
         }
@@ -196,7 +205,7 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
       if(span)span.textContent=text;
       if(old)old.line.replaceWith(line);
       else display.append(line);
-      painted[y]={line,cells:cells.slice(),cursor};
+      painted[y]={line,cells:cells.slice(),cursor,cursorStyle};
     }
     while(painted.length>model.rows)painted.pop().line.remove();
     paintGraphics(data.images);

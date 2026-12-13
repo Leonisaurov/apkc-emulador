@@ -5,6 +5,20 @@ const e=new TextEncoder(), m=new TerminalModel(8,4);
 const send=(value,terminal=m)=>terminal.write(e.encode(value));
 const row=(y=0,terminal=m)=>terminal.screen.grid[y].map(c=>c.ch).join("");
 
+const c=new TerminalModel(8,4);
+assert.equal(c.cursorStyle,2);
+for(const i of [1,2,3,4,5,6,0]){
+  send(`\x1b[${i} `,c);send("q",c);
+  assert.equal(c.cursorStyle,i||1);
+}
+send("\x1b[6 q\x1b[2q\x1b[7 q\x1b[2;1 q\x1b[?2 q\x1b[2  q",c);
+assert.equal(c.cursorStyle,6);
+send("\x1b[ q",c);assert.equal(c.cursorStyle,1);
+send("\x1b[4 q\x1b[?25l",c);assert.equal(c.cursorStyle,4);assert.equal(c.cursorVisible,false);
+send("\x1bc",c);assert.equal(c.cursorStyle,2);assert.equal(c.cursorVisible,true);
+send("\x1b[6 q",c);c.reset();assert.equal(c.cursorStyle,2);
+console.log("APKC_TERMINAL_DECSCUSR_BOUNDED_SPLIT_MODES_AND_RESET_OK");
+
 send("red\x1b[31");
 send(";44;1m!\x1b[0m\r\nsecond");
 assert.deepEqual(m.screen.grid[0][3],{ch:"!",fg:1,bg:4,bold:true,inverse:false,italic:false,underline:false});

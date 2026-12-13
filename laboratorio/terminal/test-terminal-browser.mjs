@@ -32,6 +32,28 @@ try{
   assert.equal(await surface.getByText("Vista de terminal ANSI").evaluate(n=>getComputedStyle(n).color),"rgb(124, 203, 126)");
   assert.equal(await surface.locator(".apkc-terminal-cursor").count(),1);
   await surface.focus();
+  const cursor=surface.locator(".apkc-terminal-cursor");
+  const styleCommand=async code=>{
+    // Compile the exact escape using the installed ncurses xterm terminfo.
+    const bytes=[...execFileSync("tput",["-T","xterm-256color","Ss",String(code)])];
+    assert.deepEqual(bytes,[27,91,48+code,32,113]);
+    await page.evaluate(bytes=>window.apkcTerminalFixture.output(Uint8Array.from(bytes)),bytes);
+    await cursor.and(surface.locator(`[data-cursor-style="${code||1}"]`)).waitFor();
+  };
+  const css=prop=>cursor.evaluate((n,p)=>getComputedStyle(n)[p],prop);
+  await page.emulateMedia({reducedMotion:"reduce"});
+  await styleCommand(6);
+  assert.match(await css("boxShadow"),/2px 0px 0px 0px inset/);
+  await styleCommand(3);
+  assert.match(await css("boxShadow"),/0px -2px 0px 0px inset/);
+  assert.equal(await css("animationName"),"none");
+  await page.emulateMedia({reducedMotion:"no-preference"});
+  assert.equal(await css("animationName"),"apkc-cursor-line");
+  await styleCommand(0);
+  assert.equal(await css("animationName"),"apkc-cursor-block");
+  await styleCommand(2);
+  assert.equal(await css("animationName"),"none");
+  console.log("APKC_TERMINAL_CHROMIUM_REAL_TERMINFO_CURSOR_SHAPES_REDUCED_MOTION_OK");
   await page.keyboard.press("ArrowLeft");
   assert.equal(await page.locator("#receipt").innerText(),"bytes: 1b 5b 44");
   await page.keyboard.press("Control+c");

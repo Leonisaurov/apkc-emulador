@@ -20,6 +20,25 @@
   unicode-bidi: isolate;
 }
 .apkc-terminal-row { min-height: 1.25em; }
+/* DECSCUSR shapes preserve the cell contents in both phases. */
+.apkc-terminal-cursor:is([data-cursor-style="3"],[data-cursor-style="4"]) {
+  box-shadow: inset 0 -2px currentColor;
+}
+.apkc-terminal-cursor:is([data-cursor-style="5"],[data-cursor-style="6"]) {
+  box-shadow: inset 2px 0 currentColor;
+}
+@keyframes apkc-cursor-block {
+  50%, 100% { color: var(--apkc-cursor-cell-fg); background-color: var(--apkc-cursor-cell-bg); }
+}
+@keyframes apkc-cursor-line { 50%, 100% { box-shadow: none; } }
+@media (prefers-reduced-motion: no-preference) {
+  .apkc-terminal:focus .apkc-terminal-cursor[data-cursor-style="1"] {
+    animation: apkc-cursor-block 1.2s step-end infinite;
+  }
+  .apkc-terminal:focus .apkc-terminal-cursor:is([data-cursor-style="3"],[data-cursor-style="5"]) {
+    animation: apkc-cursor-line 1.2s step-end infinite;
+  }
+}
 .apkc-terminal:not(:focus) .apkc-terminal-cursor { opacity: .65; }
 #guest-terminal { width: 100%; min-width: 0; }
 #terminal-input { margin-block-start: .5rem; }

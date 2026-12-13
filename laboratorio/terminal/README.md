@@ -247,3 +247,9 @@ La última prueba usa Chromium en modo táctil emulado comparando píxeles
 exactos de dos imágenes generadas con ImageMagick y tramas Kitty locales.
 También acepta una captura real OSC por `APKC_REAL_IMGCAT_MULTIPART` para la sonda opcional de PNG 2 × 1 de referencia.
 No arranca Java, el invitado ni un teléfono real en esa prueba.
+
+El cursor sigue las formas [DECSCUSR de xterm](https://invisible-island.net/xterm/ctlseqs/ctlseqs.html)
+(bloque, subrayado y barra; parpadeo o fijo). El navegador respeta
+«reducir movimiento». Las pruebas verifican divisiones entre fragmentos UART,
+reinicio, parámetros inválidos y secuencias reales de `tput -T xterm-256color Ss`
+sobre Chromium con viewport táctil (sin arrancar el invitado).
