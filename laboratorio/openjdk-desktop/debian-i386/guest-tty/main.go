@@ -236,16 +236,29 @@ func javaArgs(jar string, module ...string) []string {
 	return append(base, "-jar", jar)
 }
 
+func admittedJavaArgs(argv []string) ([]string, bool) {
+	if len(argv) == 1 && argv[0] == "--pinned-d8" {
+		// Only the dedicated boot path may supply this constant, after
+		// verifying the immutable official JAR. No inputs or flags from UART.
+		return []string{"-Xint", "-XX:ActiveProcessorCount=1", "-Xmx160m", "-Djava.awt.headless=true",
+			"-cp", "/opt/apkc-d8/witness.jar:/opt/apkc-d8/r8lib.jar", "D8GuestWitness"}, true
+	}
+	if len(argv) > 1 || (len(argv) == 1 && (len(argv[0]) > 128 ||
+		!regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*$`).MatchString(argv[0]))) {
+		return nil, false
+	}
+	return javaArgs("/mnt/apkc-input/app.jar", argv...), true
+}
+
 func main() {
 	// No arbitrary executable or flags. env is preselected, and the only
 	// executable JAR path was admitted by the existing root bootstrap.
-	module := os.Args[1:]
-	if len(module) > 1 || (len(module) == 1 && (len(module[0]) > 128 ||
-		!regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*$`).MatchString(module[0]))) {
+	args, ok := admittedJavaArgs(os.Args[1:])
+	if !ok {
 		fmt.Println("APKC_TTY_ERROR module")
 		return
 	}
-	cmd := exec.Command("/usr/lib/jvm/java-17-openjdk-i386/bin/java", javaArgs("/mnt/apkc-input/app.jar", module...)...)
+	cmd := exec.Command("/usr/lib/jvm/java-17-openjdk-i386/bin/java", args...)
 	cmd.Dir = "/tmp/apkc-user"
 	cmd.Env = []string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin", "HOME=/tmp/apkc-user", "TMPDIR=/tmp/apkc-user",
 		"TERM=xterm", "LANG=C.UTF-8", "LC_ALL=C.UTF-8"}

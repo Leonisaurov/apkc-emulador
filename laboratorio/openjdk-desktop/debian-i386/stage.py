@@ -101,6 +101,36 @@ def stage_javafx(archives, working, root, javac, output):
     return pin
 
 
+D8_PIN = "59753e70a74f918389cc87f1b7d66b5c0862932559167425708ded159e3de439"
+D8_SIZE = 16_628_796
+
+
+def d8_matches(path):
+    return path.is_file() and not path.is_symlink() and path.stat().st_size == D8_SIZE and sha256(path) == D8_PIN
+
+
+def stage_d8(archive, base):
+    profile = base / "opt/apkc-d8"
+    profile.mkdir()
+    target = profile / "r8lib.jar"
+    shutil.copyfile(archive, target)
+    if not d8_matches(target):
+        raise ValueError("the staged D8 bytes do not match the source pin")
+    comp = [shutil.which("javac")] if shutil.which("javac") else [
+        "java", "-m", "jdk.compiler/com.sun.tools.javac.Main"]
+    with tempfile.TemporaryDirectory(prefix="d8-compile-") as dest:
+        subprocess.run([*comp, "-source", "8", "-target", "8", "-d", dest,
+                        str(HERE / "d8-proof/Hello.java")], check=True)
+        shutil.copyfile(Path(dest, "witness/Hello.class"), profile / "Hello.class")
+        subprocess.run([*comp, "-source", "17", "-target", "17", "-cp", str(target),
+                        "-d", dest, str(HERE / "d8-proof/D8GuestWitness.java")], check=True)
+        with zipfile.ZipFile(profile / "witness.jar", "x") as out:
+            out.writestr(zipfile.ZipInfo("D8GuestWitness.class"), Path(dest, "D8GuestWitness.class").read_bytes())
+    for file in profile.iterdir():
+        file.chmod(0o444)
+    profile.chmod(0o555)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("cache", type=Path)
@@ -125,7 +155,15 @@ def main():
     parser.add_argument("--javafx-javac", default="javac", help="compiler for the authored FxColor demo only")
     parser.add_argument("--local-jar-v2", action="store_true",
                         help="advertise 2 MiB main JAR intake for the compiled v2 bridge")
+    parser.add_argument("--builtin-d8-proof", type=Path,
+                        help="dedicated offline disk for the exact official D8 8.3.37 .class witness")
     args = parser.parse_args()
+    if args.builtin_d8_proof:
+        if not (args.local_jar_loader and args.local_tty and args.offline) or (
+                args.local_javafx_packages or args.local_x11_xcalc or args.local_x11_fixture or args.local_jar_v2):
+            parser.error("D8 requires offline local PTY and no other optional profile")
+        if not d8_matches(args.builtin_d8_proof):
+            parser.error("D8 prebuilt does not match the official 8.3.37 hash/size pin")
     if args.local_jar_v2:
         if not args.local_jar_loader or args.local_javafx_packages:
             parser.error("v2 JAR intake requires --local-jar-loader without a dedicated JavaFX disk")
@@ -240,6 +278,8 @@ def main():
             shutil.copyfile(HERE / "guest-init.sh", root / "init")
         if args.local_javafx_packages:
             fx_pin = stage_javafx(fx_archives, Path(working), root, args.javafx_javac, args.output)
+        if args.builtin_d8_proof:
+            stage_d8(args.builtin_d8_proof, root)
         (root / "init").chmod(0o755)
         # No GLX in this Xvfb-only proof: do not stage unused Mesa DRI/LLVM.
         for directory in ("usr/share/doc", "usr/share/man", "usr/share/locale", "usr/lib/i386-linux-gnu/dri"):
@@ -264,9 +304,12 @@ def main():
     if args.local_x11_xcalc:
         (args.output / "xcalc-profile.sha256").write_text(
             sha256(args.output / "desktop.ext2") + "\n", encoding="ascii")
-    if args.local_tty:
+    if args.local_tty and not args.builtin_d8_proof:
         (args.output / "terminal-profile.sha256").write_text(
             sha256(args.output / "desktop.ext2") + "\n", encoding="ascii")
+    if args.builtin_d8_proof:
+        (args.output / "d8-proof.sha256").write_text(
+            sha256(args.output / "desktop.ext2") + "\n" + D8_PIN + "\n", encoding="ascii")
     if args.local_javafx_packages:
         (args.output / "javafx-profile.sha256").write_text(
             sha256(args.output / "desktop.ext2") + "\n" + fx_pin + "\n", encoding="ascii")

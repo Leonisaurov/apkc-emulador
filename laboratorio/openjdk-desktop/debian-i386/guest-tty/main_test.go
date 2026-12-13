@@ -166,3 +166,23 @@ func TestNamedModulePTY(t *testing.T) {
 	p.expect(t, "example.commandline  qué")
 	p.exit(t, "APKC_TTY_EXIT 0")
 }
+
+func TestPinnedD8HasNoUserArguments(t *testing.T) {
+	args, ok := admittedJavaArgs([]string{"--pinned-d8"})
+	if !ok || strings.Join(args[len(args)-3:], " ") != "-cp /opt/apkc-d8/witness.jar:/opt/apkc-d8/r8lib.jar D8GuestWitness" {
+		t.Fatalf("unexpected fixed Java command %v", args)
+	}
+	for _, bad := range [][]string{{"--pinned-d8", "anything"}, {"--pinned-d8="}, {"../foo"}, {"foo.jar", "--class-path"}} {
+		if _, ok := admittedJavaArgs(bad); ok {
+			t.Fatalf("unexpected arbitrary arguments: %v", bad)
+		}
+	}
+	if args, ok := admittedJavaArgs(nil); !ok ||
+		strings.Join(args[len(args)-2:], " ") != "-jar /mnt/apkc-input/app.jar" {
+		t.Fatalf("ordinary intake changed %v", args)
+	}
+	if args, ok := admittedJavaArgs([]string{"sample.mod"}); !ok ||
+		strings.Join(args[len(args)-4:], " ") != "--module-path /mnt/apkc-input/app.jar --module sample.mod" {
+		t.Fatalf("module intake changed %v", args)
+	}
+}

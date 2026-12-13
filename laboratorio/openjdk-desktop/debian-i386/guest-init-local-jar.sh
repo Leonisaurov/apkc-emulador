@@ -42,6 +42,61 @@ echo APKC_LOCAL_JAR_NIC_FREE
 $B mkdir -p /mnt/apkc-input /tmp/apkc-user
 $B chmod 755 /mnt /mnt/apkc-input
 cmdline=" $($B cat /proc/cmdline) "
+as_user() {
+ /usr/bin/setpriv --reuid=1000 --regid=1000 --clear-groups --no-new-privs    --inh-caps=-all --ambient-caps=-all --bounding-set=-all "$@"
+}
+setup_tty() {
+  $B chown 0:0 /opt /opt/apkc-tty
+  $B chmod 0755 /opt
+  $B chmod 0555 /opt/apkc-tty
+  if ! [ -c /dev/ptmx ]; then
+   $B mknod -m 0666 /dev/ptmx c 5 2
+  fi
+  # Unix TUI libraries open /dev/tty to manage their own controlling PTY,
+  # not the UART or another PTY path. Enable only the admitted guest UID.
+  if [ ! -L /bin/stty ] || [ "$($B readlink /bin/stty)" != /bin/busybox ] ||
+     ! $B --list | $B grep -qx stty ||
+     [ "$($B stat -c '%t:%T' /dev/tty)" != 5:0 ]; then
+   echo APKC_TTY_ERROR no-controlling-tty
+   exec $B sleep 3600
+  fi
+  $B chown 1000:1000 /dev/tty
+  $B chmod 0600 /dev/tty
+  $B chown 0:0 /dev/ttyS1
+  $B chmod 0600 /dev/ttyS1
+  $B stty -F /dev/ttyS1 raw -echo ispeed 115200 ospeed 115200
+  echo APKC_LOCAL_JAR_CONTROLLING_TTY_READY
+  echo APKC_LOCAL_JAR_STARTED_AS_UID_1000
+}
+# Separate build, no user media or dependency/profile widening.
+d8_profile=/opt/apkc-d8
+reject_d8() { echo APKC_D8_PROFILE_REJECTED; exec $B sleep 3600; }
+case "$cmdline" in
+ *" apkc.d8=1 "*)
+  case "$cmdline" in
+   *" apkc.xcalc=1 "*|*" apkc.javafx=1 "*|*" apkc.terminal=1 "*|*" apkc.jar-intake=2 "*) reject_d8 ;;
+  esac
+  [ ! -L "$d8_profile" ] && [ -d "$d8_profile" ] && [ -x /opt/apkc-tty ] || reject_d8
+  for file in r8lib.jar witness.jar Hello.class; do
+   [ ! -L "$d8_profile/$file" ] && [ -f "$d8_profile/$file" ] || reject_d8
+   $B chown 0:0 "$d8_profile/$file"
+   $B chmod 0444 "$d8_profile/$file"
+  done
+  $B chown 0:0 "$d8_profile"
+  $B chmod 0555 "$d8_profile"
+  d8_pin=59753e70a74f918389cc87f1b7d66b5c0862932559167425708ded159e3de439
+  [ "$($B stat -c '%s' "$d8_profile/r8lib.jar")" = 16628796 ] || reject_d8
+  d8_actual=$($B sha256sum "$d8_profile/r8lib.jar") || reject_d8
+  [ "${d8_actual%% *}" = "$d8_pin" ] || reject_d8
+  $B mount -t tmpfs -o size=8m,mode=0700,uid=1000,gid=1000,nodev,nosuid,noexec tmpfs /tmp/apkc-user || reject_d8
+  echo "APKC_D8_PROFILE_SHA256 $d8_pin"
+  setup_tty
+  as_user /opt/apkc-tty --pinned-d8 < /dev/ttyS1 || echo APKC_TTY_ERROR bridge
+  exec $B sleep 3600
+  ;;
+esac
+[ ! -e "$d8_profile" ] && [ ! -L "$d8_profile" ] || reject_d8
+
 builtin_xcalc=0
 case "$cmdline" in *" apkc.xcalc=1 "*) builtin_xcalc=1 ;; esac
 if [ "$builtin_xcalc" = 0 ]; then
@@ -81,9 +136,6 @@ elif [ -e "$fx_profile/demo.sha256" ]; then
 fi
 $B chown 1000:1000 /tmp/apkc-user
 $B chmod 700 /tmp/apkc-user
-as_user() {
- /usr/bin/setpriv --reuid=1000 --regid=1000 --clear-groups --no-new-privs    --inh-caps=-all --ambient-caps=-all --bounding-set=-all "$@"
-}
 reject_native() { echo APKC_LOCAL_ELF_REJECTED; exec $B sleep 3600; }
 if [ "$builtin_xcalc" = 1 ] || [ -f /mnt/apkc-input/app.elf ]; then
  native=1
@@ -161,27 +213,7 @@ case "$cmdline" in
    echo APKC_TTY_ERROR no-terminal-profile
    exec $B sleep 3600
   fi
-  $B chown 0:0 /opt /opt/apkc-tty
-  $B chmod 0755 /opt
-  $B chmod 0555 /opt/apkc-tty
-  if ! [ -c /dev/ptmx ]; then
-   $B mknod -m 0666 /dev/ptmx c 5 2
-  fi
-  # Unix TUI libraries open /dev/tty to manage their own controlling PTY,
-  # not the UART or another PTY path. Enable only the admitted guest UID.
-  if [ ! -L /bin/stty ] || [ "$($B readlink /bin/stty)" != /bin/busybox ] ||
-     ! $B --list | $B grep -qx stty ||
-     [ "$($B stat -c '%t:%T' /dev/tty)" != 5:0 ]; then
-   echo APKC_TTY_ERROR no-controlling-tty
-   exec $B sleep 3600
-  fi
-  $B chown 1000:1000 /dev/tty
-  $B chmod 0600 /dev/tty
-  $B chown 0:0 /dev/ttyS1
-  $B chmod 0600 /dev/ttyS1
-  $B stty -F /dev/ttyS1 raw -echo ispeed 115200 ospeed 115200
-  echo APKC_LOCAL_JAR_CONTROLLING_TTY_READY
-  echo APKC_LOCAL_JAR_STARTED_AS_UID_1000
+  setup_tty
   if [ -n "$module" ]; then
    as_user /opt/apkc-tty "$module" < /dev/ttyS1 || echo APKC_TTY_ERROR bridge
   else
