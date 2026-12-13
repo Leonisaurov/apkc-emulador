@@ -182,6 +182,7 @@ public final class SwingGuestSerialDisplay {
                     System.out.println("APKC_LOCAL_JAR_FRAME_REUSE_V1");
                     System.out.println("APKC_LOCAL_JAR_CTRL_V1");
                     System.out.println("APKC_LOCAL_JAR_SPECIAL_KEYS_V1");
+                    System.out.println("APKC_LOCAL_JAR_PATH_TEXT_V1");
                 }
                 switch (words[0]) {
                     case "C":
@@ -195,6 +196,13 @@ public final class SwingGuestSerialDisplay {
                         pointer.requireIdle();
                         if (words.length != 2 || !words[1].matches("[a-z0-9]{1,12}"))
                             throw new IllegalArgumentException("invalid text");
+                        for (char c : words[1].toCharArray()) key(robot, KeyEvent.getExtendedKeyCodeForChar(c));
+                        break;
+                    case "T2":
+                        pointer.requireIdle();
+                        // Bounded X11 keyboard input only, not a filesystem API or shell.
+                        if (x11 == null || words.length != 2 || !line.equals("T2 " + words[1]) || !words[1].matches("[a-z0-9./-]{1,12}"))
+                            throw new IllegalArgumentException("invalid path text");
                         for (char c : words[1].toCharArray()) key(robot, KeyEvent.getExtendedKeyCodeForChar(c));
                         break;
                     case "E":

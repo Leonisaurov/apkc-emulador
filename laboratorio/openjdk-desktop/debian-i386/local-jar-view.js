@@ -16,6 +16,12 @@ const canvas = document.getElementById("openjdk");
 const screen = document.getElementById("screen");
 const guestKeys = document.getElementById("guest-keys");
 const guestText = document.getElementById("guest-text");
+const guestKeyHint = document.getElementById("guest-key-hint");
+function showPathText(show) {
+  guestText.pattern = show ? "[a-zA-Z0-9.\\x2f\\x2d]{1,12}" : "[a-zA-Z0-9]{1,12}";
+  guestKeyHint.textContent = (show ? "Letras sin acento, números y . / -" : "Letras sin acento y números") +
+    ", hasta 12 por envío. Toca primero el campo dentro de la ventana.";
+}
 const guestEnter = document.getElementById("guest-enter");
 const guestCtrl = document.getElementById("guest-ctrl");
 const guestSpecial = document.getElementById("guest-special");
@@ -144,6 +150,7 @@ async function end(run, reason, keepTerminal = false) {
   terminalTextError.hidden = true;
   guestCtrl.hidden = guestCtrl.disabled = true;
   showGuestSpecial(false);
+  showPathText(false);
   stop.hidden = refresh.hidden = canvas.hidden = screen.hidden = guestKeys.hidden = true;
   guestText.value = "";
   status.textContent = reason;
@@ -381,6 +388,7 @@ async function openDesktop(builtin) {
       window.frames++;
       guestCtrl.hidden = guestCtrl.disabled = !run.panel.supportsCtrl();
       showGuestSpecial(run.panel.supportsSpecial());
+      showPathText(run.panel.supportsPathText());
       if (run.ready) return;
       run.ready = true;
       clearInterval(run.pulse);

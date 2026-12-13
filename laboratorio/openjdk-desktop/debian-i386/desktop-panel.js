@@ -41,7 +41,7 @@ export function desktopPanel(vm, canvas, session, onMarker, onFrame) {
   const document = canvas.ownerDocument, window = document?.defaultView;
   let closed = false, line = "", overflow = false, pending = "", timer, enter = false;
   let frame = 0, drawn = 0, pointer = null;
-  let refreshTimers = [], dragTimer, dragProbe = false, dragSampleAt = 0, dragSupported = false, ctrlSupported = false, specialSupported = false;
+  let refreshTimers = [], dragTimer, dragProbe = false, dragSampleAt = 0, dragSupported = false, ctrlSupported = false, specialSupported = false, pathTextSupported = false;
   function settle() {
     // Robot's EDT belongs to the viewer, not to the JAR. Sample again after
     // giving the other process time to handle input and paint its own window.
@@ -65,12 +65,19 @@ export function desktopPanel(vm, canvas, session, onMarker, onFrame) {
     const number=Number(raw);
     return number<=0x7fffffff ? number : 0;
   }
+  function validText(text) {
+    return typeof text==="string" && text.length>=1 && text.length<=12 &&
+      !(pathTextSupported ? /[^a-z0-9.\/-]/ : /[^a-z0-9]/).test(text);
+  }
+  function sendText(text) {
+    send((/[.\/-]/.test(text) ? "T2 " : "T ") + text);
+  }
   function flush() {
     if (document?.hidden) { dropQueuedKeys(); return; }
     if (!pending) return;
     const text = pending;
     pending = "";
-    send("T " + text);
+    sendText(text);
     settle();
   }
   function serial(n) {
@@ -104,6 +111,7 @@ export function desktopPanel(vm, canvas, session, onMarker, onFrame) {
     } else {
       if (complete === "APKC_LOCAL_JAR_POINTER_V1" && session.acceptsFrame()) dragSupported = true;
       if (complete === "APKC_LOCAL_JAR_SPECIAL_KEYS_V1" && session.acceptsFrame()) specialSupported = true;
+      if (complete === "APKC_LOCAL_JAR_PATH_TEXT_V1" && session.acceptsFrame()) pathTextSupported = true;
       if (complete === "APKC_LOCAL_JAR_CTRL_V1" && session.acceptsFrame()) ctrlSupported = true;
       if (complete === "APKC_LOCAL_JAR_FRAME_REUSE_V1" && session.acceptsFrame()) canReuse = true;
       if (complete) onMarker(complete);
@@ -216,10 +224,10 @@ export function desktopPanel(vm, canvas, session, onMarker, onFrame) {
     else if (!enter) { send("E"); settle(); }
   }
   function typeText(text) {
-    if (closed || canvas.hidden || document?.hidden || pointer?.held || !/^[a-z0-9]{1,12}$/.test(text)) return false;
+    if (closed || canvas.hidden || document?.hidden || pointer?.held || !validText(text)) return false;
     clearTimeout(timer);
     flush();
-    send("T " + text);
+    sendText(text);
     settle();
     return true;
   }
@@ -248,7 +256,7 @@ export function desktopPanel(vm, canvas, session, onMarker, onFrame) {
     if (ev.key === "Enter") {
       ev.preventDefault();
       if (!ev.repeat) pressEnter();
-    } else if (/^[a-z0-9]$/.test(ev.key) && pending.length < 12) {
+    } else if (ev.key.length===1 && validText(ev.key) && pending.length < 12) {
       ev.preventDefault();
       pending += ev.key;
       clearTimeout(timer);
@@ -265,7 +273,7 @@ export function desktopPanel(vm, canvas, session, onMarker, onFrame) {
   return {
     probe: refresh.request,
     settle, typeText, pressEnter, ctrlLetter, supportsCtrl:()=>ctrlSupported&&!closed,
-    specialKey, supportsSpecial:()=>specialSupported&&!closed,
+    specialKey, supportsPathText:()=>pathTextSupported&&!closed, supportsSpecial:()=>specialSupported&&!closed,
     close() {
       loseFocus();
       refresh.close();
