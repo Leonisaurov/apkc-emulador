@@ -181,6 +181,7 @@ public final class SwingGuestSerialDisplay {
                     System.out.println("APKC_LOCAL_JAR_POINTER_V1");
                     System.out.println("APKC_LOCAL_JAR_FRAME_REUSE_V1");
                     System.out.println("APKC_LOCAL_JAR_CTRL_V1");
+                    System.out.println("APKC_LOCAL_JAR_SPECIAL_KEYS_V1");
                 }
                 switch (words[0]) {
                     case "C":
@@ -211,6 +212,21 @@ public final class SwingGuestSerialDisplay {
                             key(robot, KeyEvent.VK_A + words[1].charAt(0) - 'a');
                         } finally {
                             robot.keyRelease(KeyEvent.VK_CONTROL);
+                        }
+                        break;
+                    case "I":
+                        if (x11 == null || words.length != 2)
+                            throw new IllegalArgumentException("invalid special key");
+                        pointer.requireIdle();
+                        switch (words[1]) {
+                            case "tab": key(robot, KeyEvent.VK_TAB); break;
+                            case "backtab":
+                                robot.keyPress(KeyEvent.VK_SHIFT);
+                                try { key(robot, KeyEvent.VK_TAB); }
+                                finally { robot.keyRelease(KeyEvent.VK_SHIFT); }
+                                break;
+                            case "escape": key(robot, KeyEvent.VK_ESCAPE); break;
+                            default: throw new IllegalArgumentException("invalid special key");
                         }
                         break;
                     case "S2":

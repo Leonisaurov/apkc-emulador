@@ -18,6 +18,12 @@ const guestKeys = document.getElementById("guest-keys");
 const guestText = document.getElementById("guest-text");
 const guestEnter = document.getElementById("guest-enter");
 const guestCtrl = document.getElementById("guest-ctrl");
+const guestSpecial = document.getElementById("guest-special");
+const guestSpecialButtons = ["tab","backtab","escape"].map(key=>[key, document.getElementById("guest-"+key)]);
+function showGuestSpecial(show) {
+  guestSpecial.hidden = !show;
+  for (const [,key] of guestSpecialButtons) key.disabled = !show;
+}
 const terminalArea = document.getElementById("guest-terminal");
 const terminalSurface = document.getElementById("terminal-surface");
 const terminalInput = document.getElementById("terminal-input");
@@ -39,6 +45,8 @@ guestCtrl.addEventListener("click", () => {
     canvas.focus({preventScroll:true});
   }
 });
+for (const [key,button] of guestSpecialButtons)
+  button.addEventListener("click", () => active?.panel?.specialKey(key));
 const STARTUP_BUDGET_MS = 210_000;
 let active = null, stopping = false;
 const max = 512 * 1024 * 1024;
@@ -135,6 +143,7 @@ async function end(run, reason, keepTerminal = false) {
   terminalTextError.textContent = "";
   terminalTextError.hidden = true;
   guestCtrl.hidden = guestCtrl.disabled = true;
+  showGuestSpecial(false);
   stop.hidden = refresh.hidden = canvas.hidden = screen.hidden = guestKeys.hidden = true;
   guestText.value = "";
   status.textContent = reason;
@@ -371,6 +380,7 @@ async function openDesktop(builtin) {
       if (active !== run) return;
       window.frames++;
       guestCtrl.hidden = guestCtrl.disabled = !run.panel.supportsCtrl();
+      showGuestSpecial(run.panel.supportsSpecial());
       if (run.ready) return;
       run.ready = true;
       clearInterval(run.pulse);

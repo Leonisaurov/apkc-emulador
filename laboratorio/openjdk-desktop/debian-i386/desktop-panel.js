@@ -41,7 +41,7 @@ export function desktopPanel(vm, canvas, session, onMarker, onFrame) {
   const document = canvas.ownerDocument, window = document?.defaultView;
   let closed = false, line = "", overflow = false, pending = "", timer, enter = false;
   let frame = 0, drawn = 0, pointer = null;
-  let refreshTimers = [], dragTimer, dragProbe = false, dragSampleAt = 0, dragSupported = false, ctrlSupported = false;
+  let refreshTimers = [], dragTimer, dragProbe = false, dragSampleAt = 0, dragSupported = false, ctrlSupported = false, specialSupported = false;
   function settle() {
     // Robot's EDT belongs to the viewer, not to the JAR. Sample again after
     // giving the other process time to handle input and paint its own window.
@@ -103,6 +103,7 @@ export function desktopPanel(vm, canvas, session, onMarker, onFrame) {
       data=complete.slice(boundary+1);
     } else {
       if (complete === "APKC_LOCAL_JAR_POINTER_V1" && session.acceptsFrame()) dragSupported = true;
+      if (complete === "APKC_LOCAL_JAR_SPECIAL_KEYS_V1" && session.acceptsFrame()) specialSupported = true;
       if (complete === "APKC_LOCAL_JAR_CTRL_V1" && session.acceptsFrame()) ctrlSupported = true;
       if (complete === "APKC_LOCAL_JAR_FRAME_REUSE_V1" && session.acceptsFrame()) canReuse = true;
       if (complete) onMarker(complete);
@@ -232,6 +233,16 @@ export function desktopPanel(vm, canvas, session, onMarker, onFrame) {
     settle();
     return true;
   }
+  // Explicit controls: physical Tab and Escape retain their normal browser behavior.
+  function specialKey(key) {
+    if (!specialSupported || closed || canvas.hidden || document?.hidden || pointer || enter ||
+        !session.acceptsFrame() || !["tab","backtab","escape"].includes(key)) return false;
+    clearTimeout(timer);
+    flush();
+    send("I " + key);
+    settle();
+    return true;
+  }
   function keydown(ev) {
     if (canvas.hidden || document?.hidden || pointer?.held || ev.isComposing || ev.altKey || ev.ctrlKey || ev.metaKey) return;
     if (ev.key === "Enter") {
@@ -254,6 +265,7 @@ export function desktopPanel(vm, canvas, session, onMarker, onFrame) {
   return {
     probe: refresh.request,
     settle, typeText, pressEnter, ctrlLetter, supportsCtrl:()=>ctrlSupported&&!closed,
+    specialKey, supportsSpecial:()=>specialSupported&&!closed,
     close() {
       loseFocus();
       refresh.close();
