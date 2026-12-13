@@ -461,6 +461,26 @@ try{
   assert.equal(paneGeometry[0],paneGeometry[1]);
   assert.equal(paneGeometry[2],"no reply");
   console.log("APKC_CHROMIUM_TACTILE_VIRTUAL_PANE_GEOMETRY_OK");
+  const modeReplies=await page.evaluate(()=>{
+    const e=new TextEncoder(),term=window.apkcTerminalFixture,receipt=document.querySelector("#receipt");
+    const read=()=>String.fromCharCode(...receipt.textContent.slice(7).split(" ").map(s=>parseInt(s,16)));
+    const now=window.performance.now()+6000;
+    Object.defineProperty(window.performance,"now",{configurable:true,value:()=>now});
+    try{
+      receipt.textContent="no reply";
+      term.output(e.encode("\x1b[?200"));
+      const before=receipt.textContent;
+      term.output(e.encode("4$p\x1b[?2004h\x1b[?2004$p\x1b[?1000$p\x1b[5n"));
+      const ordered=read();
+      term.output(e.encode("\x1b[?25$p".repeat(20)));
+      const remaining=read();
+      receipt.textContent="no reply";
+      term.output(e.encode("\x1b[?2;4S\x1b[5n"));
+      return [before,ordered,remaining,receipt.textContent];
+    }finally{delete window.performance.now;}
+  });
+  assert.deepEqual(modeReplies,["no reply","\x1b[?2004;2$y\x1b[?2004;1$y\x1b[?1000;0$y\x1b[0n","\x1b[?25;1$y".repeat(4),"no reply"]);
+  console.log("APKC_CHROMIUM_DECRQM_SHARED_PTY_REPLY_BUDGET_OK");
   await page.evaluate(()=>{
     const e=new TextEncoder(),term=window.apkcTerminalFixture;
     term.finish();

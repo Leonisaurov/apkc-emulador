@@ -290,3 +290,12 @@ El modo de pegado de [xterm](https://invisible-island.net/xterm/ctlseqs/ctlseqs.
 cuando la aplicación lo pide. No cambia las teclas normales ni lee el
 portapapeles en segundo plano. Se acepta una sola línea sin controles:
 192 bytes UTF-8 en modo normal o 180 con delimitadores, todo en un envío.
+
+### Consulta de modos
+
+[DECRQM de xterm](https://invisible-island.net/xterm/ctlseqs/ctlseqs.html):
+`CSI ? Ps $ p` devuelve el estado de los modos implementados (cursores de
+aplicación, origen, ajuste de línea, visibilidad, pantalla alternativa 1049
+y pegado delimitado). Otros modos, incluidas las consultas ANSI sin `?`,
+responden 0 (no reconocido). Consultar no cambia el estado ni accede al
+anfitrión. Comparte el mismo presupuesto de respuestas que DSR y SIXEL.

@@ -349,6 +349,22 @@ export class TerminalModel {
       this.cursorStyle=Number(seq.trim())||1;
       return;
     }
+    // DECRQM: report only virtual model state through the shared reply budget.
+    if(final==="p"&&/^\??[0-9]{1,4}\$$/.test(seq)){
+      if(!replies||replies.length>=MAX_TERMINAL_REPLY_BURST)return;
+      const dec=seq.startsWith("?"),code=Number(seq.slice(dec?1:0,-1));
+      let mode;
+      if(dec)switch(code){
+        case 1:mode=this.applicationCursor;break;
+        case 6:mode=this.screen.origin;break;
+        case 7:mode=this.autoWrap;break;
+        case 25:mode=this.cursorVisible;break;
+        case 1049:mode=!!this.alt;break;
+        case 2004:mode=this.bracketedPaste;break;
+      }
+      replies.push(`\x1b[${dec?"?":""}${code};${mode===undefined?0:mode?1:2}$y`);
+      return;
+    }
     if(!/^\??[0-9;:]*$/.test(seq))return;
     const priv=seq.startsWith("?");
     if(seq.includes(":")&&(priv||final!=="m"))return;

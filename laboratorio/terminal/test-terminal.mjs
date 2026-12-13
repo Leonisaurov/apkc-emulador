@@ -471,3 +471,15 @@ send("\x1b[?1049h\x1b[?1049l",paste); assert(paste.bracketedPaste);
 send("\x1b[?2004l",paste); assert.deepEqual(encodeTerminalPaste("texto",paste.bracketedPaste),e.encode("texto"));
 send("\x1b[?2004h\x1bc",paste);assert(!paste.bracketedPaste);
 console.log("APKC_TERMINAL_XTERM_BRACKETED_PASTE_EXACT_AND_ATOMIC_OK");
+
+const modes=new TerminalModel(24,8),modeOut=s=>send(s,modes);
+assert.deepEqual(modeOut("\x1b[?20"),[]);
+assert.deepEqual(modeOut("04$p\x1b[?2004h\x1b[?2004$p\x1b[?2004l\x1b[?2004$p\x1b[4$p\x1b[?1000$p"),
+ ["\x1b[?2004;2$y","\x1b[?2004;1$y","\x1b[?2004;2$y","\x1b[4;0$y","\x1b[?1000;0$y"]);
+assert.deepEqual(modeOut("\x1b[?1;6h\x1b[?7;25l\x1b[?1$p\x1b[?6$p\x1b[?7$p\x1b[?25$p\x1b[?1049h\x1b[?6$p\x1b[?1049$p\x1b[?1049l\x1b[?6$p\x1b[?1049$p"),
+ ["\x1b[?1;1$y","\x1b[?6;1$y","\x1b[?7;2$y","\x1b[?25;2$y","\x1b[?6;2$y","\x1b[?1049;1$y","\x1b[?6;1$y","\x1b[?1049;2$y"]);
+assert.deepEqual(modeOut("\x1b[?$p\x1b[?1;25$p\x1b[?1:$p\x1b[?10000$p\x1b[?7$$p\x1b]0;\x1b[?1$p\x07"),[]);
+assert.equal(modeOut("\x1b[?1$p\x1b[?2;4S\x1b[6n".repeat(40)).length,MAX_DSR_BURST);
+assert.deepEqual(modeOut("\x1bc\x1b[?25$p\x1b[?7$p"),["\x1b[?25;1$y","\x1b[?7;1$y"]);
+assert.equal(row(0,modes)," ".repeat(24));
+console.log("APKC_TERMINAL_DECRQM_TRACKED_MODES_UNKNOWN_AND_SHARED_LIMIT_OK");
