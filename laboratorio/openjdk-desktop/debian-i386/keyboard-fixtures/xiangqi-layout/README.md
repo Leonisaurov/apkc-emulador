@@ -115,3 +115,33 @@ errores ni solicitudes externas; se ejecutó el arnés publicado.
 La traza deja pendiente si el lector de UART del invitado procesó
 C y si el Robot del puente llamó al servidor X11: no identifica
 todavía el punto preciso de la pérdida.
+
+## Recibo en el lector del invitado (preparado, no ejecutado en X11)
+
+El puente preparado para laboratorio admite la propiedad de JVM
+`-Dapkc.fixture.pointerTrace=true`, puesta por un operador al
+reconstruir **una imagen descartable**. Se aplica sólo al proceso
+confiable que abre `/opt/swing-frame.jar` en el invitado, no al
+JAR de usuario ni al proceso navegador. No añadir un selector
+en el sitio, ni exponer la consola de una aplicación.
+
+El lector emite en UART0 hasta cuatro series
+`APKC_POINTER_C N RX X Y` y `MOVE_RETURNED`, `PRESS_RETURNED`,
+`RELEASE_RETURNED` tras el retorno de la operación concreta del
+Robot. Un `RX` no confirma admisión geométrica: la posición se
+valida antes de llamar a Robot. Ninguno de esos marcadores
+confirma por sí solo la recepción X11 o Swing. Sin la propiedad
+no se producen recibos y no cambia el protocolo existente.
+
+La prueba de anfitrión `SwingGuestPointerHarness` usa el lector
+real de líneas y el mismo callback de puntero, con Robot
+sustituido por un grabador que no genera eventos en el anfitrión.
+Confirma los dos comandos Xiangqi con refrescos entre ellos,
+rechazo de coordenada fuera, CR y línea larga, EOF parcial sin
+evento, tope de cuatro recibos y que un fallo de press no se
+anuncia como éxito. También pasó `SwingGuestCaptureHarness`.
+Para completar la prueba Xiangqi en Chromium, sirve una copia
+privada del disco con el puente construido por `compile-bridge.py`
+y la propiedad en su JVM, repite `verify-trace.cjs` y contrasta
+los cuatro marcadores por comando con el testigo de eventos AWT.
+No se reconstruyó ni arrancó la VM en esta tanda.

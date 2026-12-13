@@ -1,3 +1,5 @@
+import java.io.ByteArrayInputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -24,7 +26,60 @@ public final class SwingGuestPointerHarness {
         return new SwingGuestSerialDisplay.Pointer(fake);
     }
 
-    public static void main(String[] args) {
+    private static ByteArrayInputStream input(String text) {
+        return new ByteArrayInputStream(text.getBytes(StandardCharsets.US_ASCII));
+    }
+
+    private static void serialTrace() throws Exception {
+        Fake fake = new Fake();
+        List<String> log = new ArrayList<>();
+        var device = new SwingGuestSerialDisplay.ClickTrace(fake, log::add);
+        try (var p = new SwingGuestSerialDisplay.Pointer(device, true)) {
+            var wire = input("S\nS2 1\nC 206 457\nS2 2\nC 206 390\nC 800 390\nC 3 4\nC 9 10\nC 4 5");
+            for (String line; (line = SwingGuestSerialDisplay.command(wire)) != null;) {
+                String[] words = line.split(" ");
+                if (words[0].equals("C")) {
+                    if (line.equals("C 800 390")) rejects(() -> device.apply(p, words));
+                    else check(device.apply(p, words));
+                }
+            }
+            p.requireIdle();
+        }
+        check(fake.calls.equals(List.of("m206,457","p","r","m206,390","p","r","m3,4","p","r","m9,10","p","r")));
+        check(log.equals(List.of(
+            "APKC_POINTER_C 1 RX 206 457", "APKC_POINTER_C 1 MOVE_RETURNED",
+            "APKC_POINTER_C 1 PRESS_RETURNED", "APKC_POINTER_C 1 RELEASE_RETURNED",
+            "APKC_POINTER_C 2 RX 206 390", "APKC_POINTER_C 2 MOVE_RETURNED",
+            "APKC_POINTER_C 2 PRESS_RETURNED", "APKC_POINTER_C 2 RELEASE_RETURNED",
+            "APKC_POINTER_C 3 RX 800 390",
+            "APKC_POINTER_C 4 RX 3 4", "APKC_POINTER_C 4 MOVE_RETURNED",
+            "APKC_POINTER_C 4 PRESS_RETURNED", "APKC_POINTER_C 4 RELEASE_RETURNED"
+        )));
+        check(SwingGuestSerialDisplay.command(input("C 200 100")) == null);
+        rejects(() -> commandUnchecked(input("C 20\r 10\n")));
+        rejects(() -> commandUnchecked(input("C " + "0".repeat(32) + "\n")));
+
+        Fake fails = new Fake();
+        fails.failPress = true;
+        log.clear();
+        var failing = new SwingGuestSerialDisplay.ClickTrace(fails, log::add);
+        rejects(() -> {
+            try (var p = new SwingGuestSerialDisplay.Pointer(failing, true)) {
+                failing.apply(p, new String[]{"C", "206", "457"});
+            }
+        });
+        check(fails.calls.equals(List.of("m206,457","p","r")));
+        check(log.equals(List.of("APKC_POINTER_C 1 RX 206 457", "APKC_POINTER_C 1 MOVE_RETURNED")));
+        System.out.println("SWING_GUEST_UART_C_TRACE_EXACT_NO_INPUT_ON_REJECT_OK");
+    }
+
+    private static void commandUnchecked(ByteArrayInputStream input) {
+        try { SwingGuestSerialDisplay.command(input); }
+        catch (RuntimeException e) { throw e; }
+        catch (Exception e) { throw new AssertionError(e); }
+    }
+
+    public static void main(String[] args) throws Exception {
         Fake valid = new Fake();
         try (var p = newPointer(valid)) {
             check(!send(p, "P 1 20 30"));
@@ -79,6 +134,7 @@ public final class SwingGuestPointerHarness {
             rejects(() -> send(p, "C 0 -1"));
         }
         check(tall.calls.equals(List.of("m799,599","p","r")));
+        serialTrace();
         System.out.println("SWING_GUEST_TALL_POINTER_EXACT_BOUNDARY_OK");
         System.out.println("SWING_GUEST_POINTER_HOLD_RELEASE_CANCEL_OK");
     }

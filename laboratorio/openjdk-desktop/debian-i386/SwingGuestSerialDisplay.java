@@ -9,6 +9,7 @@ import java.io.InputStream;
 import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.Base64;
+import java.util.function.Consumer;
 import javax.imageio.ImageIO;
 
 /** Isolated browser-guest acceptance fixture: real Java2D pixels plus XTEST input.
@@ -17,7 +18,7 @@ public final class SwingGuestSerialDisplay {
     private static final int WIDTH = 640;
     private static final int HEIGHT = 480;
 
-    private static String command(InputStream in) throws Exception {
+    static String command(InputStream in) throws Exception {
         StringBuilder line = new StringBuilder(16);
         for (;;) {
             int b = in.read();
@@ -110,6 +111,52 @@ public final class SwingGuestSerialDisplay {
         void release();
     }
 
+    /** Bounded, console-only diagnostic. No input or application output is read by it. */
+    static final class ClickTrace implements PointerDevice {
+        private final PointerDevice delegate;
+        private final Consumer<String> log;
+        private int count, active;
+
+        ClickTrace(PointerDevice delegate, Consumer<String> log) {
+            this.delegate = delegate;
+            this.log = log;
+        }
+
+        boolean apply(Pointer pointer, String[] words) {
+            boolean candidate = words.length == 3 && words[0].equals("C")
+                && words[1].matches("[0-9]{1,3}") && words[2].matches("[0-9]{1,3}")
+                && count < 4;
+            if (candidate) {
+                active = ++count;
+                mark("RX " + words[1] + " " + words[2]);
+            }
+            try {
+                return pointer.apply(words);
+            } finally {
+                active = 0;
+            }
+        }
+
+        private void mark(String phase) {
+            if (active != 0) log.accept("APKC_POINTER_C " + active + " " + phase);
+        }
+
+        public void move(int x, int y) {
+            delegate.move(x, y);
+            mark("MOVE_RETURNED");
+        }
+
+        public void press() {
+            delegate.press();
+            mark("PRESS_RETURNED");
+        }
+
+        public void release() {
+            delegate.release();
+            mark("RELEASE_RETURNED");
+        }
+    }
+
     /** One guest-local button; finally always drains an outstanding hold. */
     static final class Pointer implements AutoCloseable {
         private final PointerDevice device;
@@ -187,11 +234,14 @@ public final class SwingGuestSerialDisplay {
         boolean mapped = false;
         ReusableCapture cached = null;
         if (x11 == null) frame(robot, width, height);
-        try (Pointer pointer = new Pointer(new PointerDevice() {
+        PointerDevice device = new PointerDevice() {
             public void move(int x, int y) { robot.mouseMove(x, y); }
             public void press() { robot.mousePress(InputEvent.BUTTON1_DOWN_MASK); }
             public void release() { robot.mouseRelease(InputEvent.BUTTON1_DOWN_MASK); }
-        }, tall)) {
+        };
+        ClickTrace trace = x11 != null && Boolean.getBoolean("apkc.fixture.pointerTrace")
+            ? new ClickTrace(device, System.out::println) : null;
+        try (Pointer pointer = new Pointer(trace == null ? device : trace, tall)) {
             for (String line; (line = command(System.in)) != null;) {
                 String[] words = line.split(" ");
                 if (x11 != null && !mapped) {
@@ -211,7 +261,7 @@ public final class SwingGuestSerialDisplay {
                     case "M":
                     case "R":
                     case "X":
-                        if (!pointer.apply(words)) continue;
+                        if (!(trace == null ? pointer.apply(words) : trace.apply(pointer, words))) continue;
                         break;
                     case "T":
                         pointer.requireIdle();
