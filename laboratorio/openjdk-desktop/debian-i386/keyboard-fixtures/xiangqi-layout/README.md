@@ -50,3 +50,39 @@ Esto confirma que las coordenadas visibles alcanzan las casillas
 correctas y que la partida original sí admite esa jugada con clics
 nativos. No explica aún por qué la corrida anterior no la observó
 con toque de Chromium, y no demuestra que el juego entero funcione.
+
+## Comparador posterior: dos clics reales del navegador
+
+```sh
+bash build-chrome-fixture.sh /ruta/browser.jar
+CHROME=/ruta/chromium node verify-chrome.cjs http://127.0.0.1:8765 /ruta/browser.jar /ruta/xiangqi.jar mouse
+```
+
+El nuevo JAR auxiliar no crea Robot, no llama a
+`dispatchEvent` y no toca la posición de las piezas. Abre el
+tablero con su botón y sólo observa los eventos. El arnés espera
+una pieza inicial visible, hace dos clics externos en las mismas
+coordenadas, y separa una posible selección amarilla (celda
+completa 65 × 65) del cambio de modelo. El resultado distingue
+si el orden de los destinatarios fue exactamente el JLabel
+origen seguido por el JLabel destino. El modo opcional `touch`
+debe comenzar en un huésped limpio; sus resultados no se deducen
+del modo `mouse`.
+
+En la corrida real de `mouse`, el origen tenía 257 píxeles rojos,
+el destino 0 y no se observó el aro amarillo en ocho muestras
+tras la primera pulsación. La salida exacta fue:
+
+```text
+FIRST_CHROMIUM_CLICK mouse {"initial":[{"red":257,"yellow":0},{"red":0,"yellow":0}],"selected":null}
+XIANGQI_CHROMIUM_ORACLE mouse {"initial":true,"hitFrom":true,"hitTo":true,"browserClicks":false,"browserLabelClicks":false,"browserMoved":false,"exactOrderedLabels":false}
+CLOSED
+```
+
+El resultado no dice si llegó uno de los clics o ninguno. No se
+registró el par exacto de `mouseClicked` y el soldado no cambió de
+casilla. El oráculo Robot anterior sí movió esa misma pieza.
+No se ha demostrado si la diferencia se origina en el navegador,
+el foco X11, el puente o una interacción con el programa.
+No se ejecutó el modo toque en esta tanda. El arnés publicado se
+ejecutó de principio a fin; no se incluye captura ni binario.
