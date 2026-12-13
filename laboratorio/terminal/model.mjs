@@ -368,8 +368,35 @@ export class TerminalModel {
     for(let y=y1;y<y2;y++)screen.grid[y].fill(cell,x1,x2);
     // DECERA/DECFRA leave cursor, margins and wrap-pending untouched.
   }
+  copyRectText(seq){
+    if(!/^[0-9]{0,4}(?:;[0-9]{0,4}){0,7}\$$/.test(seq))return;
+    const [pt,pl,pb,pr,source,dt,dl,target]=seq.slice(0,-1).split(";").map(Number);
+    // Only the current screen is exposed. Do not interpret page parameters
+    // as another terminal buffer or as a browser surface/resource.
+    if((source||1)!==1||(target||1)!==1)return;
+    const b=this.screen,origin=b.origin?b.top:0;
+    const top=(pt||1)-1,left=(pl||1)-1,bottom=(pb||this.rows-origin)-1,right=(pr||this.cols)-1;
+    if(top>bottom||left>right)return;
+    const sy=Math.min(top+origin,this.rows-1),sx=Math.min(left,this.cols-1);
+    const ty=(dt||1)-1+origin,tx=(dl||1)-1;
+    if(ty>=this.rows||tx>=this.cols)return;
+    const h=Math.min(Math.min(bottom+origin+1,this.rows)-sy,this.rows-ty);
+    const w=Math.min(Math.min(right+1,this.cols)-sx,this.cols-tx);
+    const cost=2*w*h;
+    if(cost>this.rectangleWork)return;
+    this.rectangleWork-=cost;
+    const rows=[];
+    for(let y=0;y<h;y++)rows.push(b.grid[sy+y].slice(sx,sx+w));
+    if(b.images.length)this.eraseImages(tx,tx+w,ty,ty+h);
+    for(let y=0;y<h;y++)for(let x=0;x<w;x++)b.grid[ty+y][tx+x]=rows[y][x];
+    // Read all source cells before writing any target cell to support overlap.
+  }
   csi(final,replies){
     const seq=this.sequence;
+    if(final==="v"&&seq.endsWith("$")){
+      this.copyRectText(seq);
+      return;
+    }
     if((final==="x"||final==="z")&&seq.endsWith("$")){
       this.rectText(seq,final==="x");
       return;

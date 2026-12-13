@@ -329,3 +329,9 @@ virtual y el relleno toma el color actual y el conjunto GL disponible.
 El borrado quita atributos de las celdas; no es borrado selectivo DEC.
 Se limita el trabajo por envío a cuatro pantallas virtuales máximas.
 Referencia: [manual VT520](https://vt100.net/dec/ek-vt520-rm.pdf#page=206).
+
+DECCRA copia texto y atributos entre rectángulos de la pantalla actual,
+incluido el solapamiento. Recorta el destino al borde, respeta DECOM y no
+mueve el cursor. No copia imágenes ni permite acceder a la otra pantalla.
+Comparte el presupuesto acotado de las demás operaciones rectangulares.
+Referencia: [manual VT420](https://vt100.net/mirror/mds-199909/cd3/term/vt420rm2.pdf#page=184).

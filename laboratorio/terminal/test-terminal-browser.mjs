@@ -549,6 +549,14 @@ try{
   assert.equal(await visibleRows.nth(3).getByText("XXXXXXX",{exact:true}).evaluate(n=>getComputedStyle(n).color),"rgb(255, 0, 0)");
   console.log("APKC_CHROMIUM_DEC_RECTANGULAR_FILL_ERASE_FRAGMENTED_OK");
   await page.evaluate(()=>{
+    const e=new TextEncoder(),t=window.apkcTerminalFixture;
+    for(const s of ["\x1bc\x1b[?25l\x1b[38;2;255;0;0mABCDE\x1b[2;1HFGHIJ\x1b[m\x1b[1;1;2;4;1;", "2;3;1$v"])t.output(e.encode(s));
+  });
+  await visibleRows.nth(2).getByText("FGHI",{exact:true}).waitFor();
+  assert.match(await visibleRows.nth(1).innerText(),/^FGABCD/);
+  assert.equal(await visibleRows.nth(2).getByText("FGHI",{exact:true}).evaluate(n=>getComputedStyle(n).color),"rgb(255, 0, 0)");
+  console.log("APKC_CHROMIUM_VT_DECCRA_OVERLAP_RENDERED_OK");
+  await page.evaluate(()=>{
     const e=new TextEncoder(),term=window.apkcTerminalFixture;
     term.finish();
     term.output(e.encode("\x1b[5n"));
