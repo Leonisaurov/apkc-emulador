@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Official ARM64 Android guest reference; TCG, not an APKC or x86 translation run."""
 import hashlib, json, os, pathlib, re, shutil, subprocess, sys, time, traceback, signal
+import xml.etree.ElementTree as ET
 E=pathlib.Path("evidence-godot").resolve()
 E.mkdir(exist_ok=True)
 T=pathlib.Path(os.environ["RUNNER_TEMP"])
@@ -47,7 +48,6 @@ def resolve_system_anr(run, attempt):
         adb("shell","uiautomator","dump",target,limit=90,required=False)
         xml=adb("shell","cat",target,limit=45,required=False)
         (run/f"anr-{attempt}.xml").write_text(xml)
-        import xml.etree.ElementTree as ET
         nodes=list(ET.fromstring(xml).iter("node"))
         texts=" ".join(n.get("text","") for n in nodes)
         # Never close an app and never dismiss an ANR attributed to the game.
@@ -169,6 +169,38 @@ def main():
     # Android airplane mode (not disabling system packages) reduces activity.
     adb("shell","cmd","connectivity","airplane-mode","enable",name="airplane-mode.txt",limit=90,required=False)
     adb("shell","settings","get","global","airplane_mode_on",name="airplane-mode-confirm.txt",limit=60,required=False)
+    # Slow-device timeouts: official AOSP property, deliberately separate
+    # from stock baseline. Do not suppress ANR dialogs or change APK.
+    stage="slow-device-timeouts"
+    old_multiplier=prop("ro.hw_timeout_multiplier")
+    record("timeout-multiplier-before.txt",old_multiplier)
+    if not old_multiplier:
+        original_system=adb("shell","pidof","system_server",limit=30)
+        record("system-server-before.txt",original_system)
+        cmd([ADB,"root"],"adb-root.txt",limit=60,required=False)
+        adb("wait-for-device",limit=120)
+        adb("shell","setprop","ro.hw_timeout_multiplier","5",name="set-timeout-multiplier.txt",limit=60,required=False)
+        got=prop("ro.hw_timeout_multiplier")
+        record("timeout-multiplier-after.txt",got)
+        if got=="5":
+            adb("shell","stop",name="framework-stop.txt",limit=90)
+            adb("shell","start",name="framework-start.txt",limit=90)
+            deadline=time.monotonic()+900
+            while time.monotonic()<deadline:
+                try:
+                    new_system=adb("shell","pidof","system_server",limit=20,required=False)
+                    if new_system and new_system!=original_system and prop("sys.boot_completed")=="1":
+                        size=adb("shell","wm","size",limit=30,required=False)
+                        if "size:" in size:
+                            record("system-server-after.txt",new_system)
+                            break
+                except (RuntimeError,subprocess.TimeoutExpired): pass
+                time.sleep(5)
+            else: raise RuntimeError("framework did not restart within 900 s")
+        cmd([ADB,"unroot"],"adb-unroot.txt",limit=60,required=False)
+        adb("wait-for-device",limit=120)
+    else:
+        record("timeout-multiplier-after.txt",old_multiplier)
     time.sleep(60)
     stage="install"
     installed=adb("install",str(apk),name="install.txt",limit=300)
@@ -180,7 +212,9 @@ def main():
         run=E/f"godot-run-{n}"
         run.mkdir()
         def save(name,s): (run/name).write_text(s+"\n")
-        if "Success" not in adb("shell","pm","clear",PKG,limit=120): raise RuntimeError("pm clear failed")
+        cleared=adb("shell","pm","clear",PKG,limit=120)
+        save("pm-clear.txt",cleared)
+        if "Success" not in cleared: raise RuntimeError("pm clear failed")
         adb("shell","am","force-stop",PKG,limit=60)
         for attempt in range(1,4):
             if not resolve_system_anr(run,f"pre-{attempt}"): break
@@ -208,8 +242,11 @@ def main():
             # Screenshot is retained for manual verification before claiming interaction.
             w,h=before["width"],before["height"]
             if w>h:
-                x,y=int(w*.50),int(h*.47)
-                save("gesture.txt",f"tap {x} {y}; first button in observed menu; review images")
+                # F-Droid build commit 88e9beb649e52ed2a4e8bb9bcc6db10ac7e2ef49:
+                # NewGame bounds x=174..627, y=290..391 in a 1280x720 canvas.
+                # Center x=640 is the gap between New Game and Continue.
+                x,y=round(w*400.5/1280),round(h*340.5/720)
+                save("gesture.txt",f"tap {x} {y}; New Game center from exact source; review images and New game pressed log")
                 tap(x,y)
                 for i,wait in enumerate([5,15,30]):
                     time.sleep(wait)
@@ -221,12 +258,20 @@ def main():
         images.append(capture(run,"after-tap.png"))
         save("activity-after.txt",adb("shell","dumpsys","activity","activities",limit=90))
         save("pid.txt",adb("shell","pidof",PKG,required=False))
-        save("logcat.txt",adb("logcat","-d","-v","threadtime",limit=120,required=False))
+        raw_log=adb("logcat","-d","-v","threadtime",limit=120,required=False)
+        save("logcat.txt",raw_log)
+        pid=(run/"pid.txt").read_text().strip()
+        if pid.isdigit():
+            app_log=adb("logcat","-d","-v","threadtime","--pid",pid,limit=90,required=False)
+            save("logcat-pid.txt",app_log)
+            save("new-game-event.txt","\n".join(line for line in app_log.splitlines() if "New game pressed" in line) or "Not observed")
+        else:
+            save("new-game-event.txt","No app PID confirmed")
         save("surfaceflinger.txt",adb("shell","dumpsys","SurfaceFlinger",limit=90,required=False))
         save("layers.txt",adb("shell","dumpsys","SurfaceFlinger","--list",limit=60,required=False))
         save("gfxinfo.txt",adb("shell","dumpsys","gfxinfo",PKG,"framestats",limit=90,required=False))
         results.append({"run":n,"captures":images,"launch_output":start_out})
-    record("manifest.json",json.dumps({"variant":"reduced resolution 360x640, 2 cores, standard airplane mode; no app modification; ANR Wait only if observed","apk_sha256":actual,"device":props,"runs":results,"status":"COLLECTED_REVIEW_REQUIRED","timing":"TCG software CPU and Vulkan software GPU; not comparable to real device"},indent=2))
+    record("manifest.json",json.dumps({"variant":"reduced resolution 360x640, 2 cores, airplane mode, slow-device timeout multiplier attempted if unset; exact New Game center; no APK change; ANR Wait only if observed","apk_sha256":actual,"device":props,"runs":results,"status":"COLLECTED_REVIEW_REQUIRED","timing":"TCG software CPU and Vulkan software GPU; not comparable to real device"},indent=2))
     record("classification.txt","COLLECTED_REVIEW_REQUIRED")
 try:
     main()
