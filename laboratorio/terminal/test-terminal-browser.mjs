@@ -121,6 +121,15 @@ try{
   await visibleRows.nth(0).getByText("D").waitFor();
   assert.equal((await visibleRows.nth(0).textContent()).trimEnd(),"A    D      C",
     "programmed tabs align output and back-tab returns to the previous custom stop");
+  // Fragmented terminfo-style REP through the real touch-layout DOM renderer.
+  await page.evaluate(()=>{
+    const e=new TextEncoder(),term=window.apkcTerminalFixture;
+    term.output(e.encode("\x1bc\x1b[32m-\x1b[1"));
+    term.output(e.encode("2bDONE"));
+  });
+  await visibleRows.nth(0).getByText("-------------DONE").waitFor();
+  assert.equal(await visibleRows.nth(0).getByText("-------------DONE").evaluate(n=>getComputedStyle(n).color),
+    "rgb(124, 203, 126)");
   await page.evaluate(()=>window.apkcTerminalFixture.destroy());
   assert.equal(await surface.count(),0);
   assert.deepEqual(errors,[]);

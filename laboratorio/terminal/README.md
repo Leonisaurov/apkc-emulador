@@ -21,7 +21,8 @@ misma vista a una JVM en el invitado preparado con PTY.
   inserción y eliminación de líneas
   (las filas recién borradas conservan el color de fondo activo como xterm BCE),
   16 colores, texto brillante/inverso, cursor visible/oculto
-  Dibujo DEC ACS para bordes de aplicaciones curses (G0/G1, SI/SO),
+  y repetición del último carácter gráfico (CSI REP), hasta 240 copias por
+  comando. Dibujo DEC ACS para bordes de aplicaciones curses (G0/G1, SI/SO),
   y pantalla alterna. El modo DEC DECAWM activa o desactiva el salto
   automático al final de una fila. OSC, DCS, APC, PM y SOS se descartan; no activan
   enlaces, portapapeles ni scripts. No hay HTML interpretado.
@@ -187,3 +188,10 @@ La terminal mantiene sus propias tabulaciones: comienza con un salto cada ocho
 columnas, y las TUI pueden establecer (HTS), borrar (TBC) y recorrer (HT,
 CHT/CBT) sus paradas sin imprimir espacios ni mover otras filas. Cambiar de
 pantalla o ajustar el ancho no recrea paradas eliminadas; el reinicio sí.
+
+Para comprobar REP con una aplicación de terminal nativa, ejecuta
+`node laboratorio/terminal/test-ncurses-rep.mjs` desde la raíz. Captura la
+salida de Python/ncurses con el terminfo xterm, exige que la aplicación
+emita la secuencia y compara toda la fila que dibuja la terminal APKC.
+Esta prueba no abre un huésped v86 ni usa la red. Véase
+[la documentación de XTerm sobre CSI](https://invisible-island.net/xterm/ctlseqs/ctlseqs.html).

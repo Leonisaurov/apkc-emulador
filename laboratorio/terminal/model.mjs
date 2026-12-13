@@ -35,7 +35,7 @@ export class TerminalModel {
     }
     this.cursor(x,b.y);
   }
-  resetParser(){this.state="text";this.sequence="";this.osc=false;this.designation=null;}
+  resetParser(){this.state="text";this.sequence="";this.osc=false;this.designation=null;this.lastGraphic=null;}
   reset(){
     this.main=this.newScreen();
     this.alt=null;
@@ -211,6 +211,12 @@ export class TerminalModel {
     }
     const b=this.screen, n=p[0]||1, x=b.x, y=b.y;
     switch(final){
+      case "b":
+        // REP expands at most one maximum-width row per command. Keep the
+        // terminal's normal attributes, charset mapping, wrapping and scroll.
+        if(p.length===1&&this.lastGraphic!==null)
+          for(let i=0;i<Math.min(n,MAX_COLUMNS);i++)this.put(this.lastGraphic);
+        break;
       case "A":this.cursor(x,y-n);break;
       case "B":this.cursor(x,y+n);break;
       case "C":this.cursor(x+n,y);break;
@@ -248,17 +254,20 @@ export class TerminalModel {
       this.state=n===27?"stringEsc":"string";
       return;
     }
-    if(n===27){this.state="esc";this.sequence="";this.designation=null;return;}
+    if(n===27){
+      if(this.state!=="text")this.lastGraphic=null;
+      this.state="esc";this.sequence="";this.designation=null;return;
+    }
     if(this.state==="esc"||this.state==="escIntermediate"){
       if(n>=32&&n<=47){
         this.designation=this.state==="esc"&&(ch==="("||ch===")")?ch:null;
         this.state="escIntermediate";return;
       }
-      const direct=this.state==="esc", designation=this.designation;
+      const direct=this.state==="esc", designation=this.designation, graphic=this.lastGraphic;
       this.resetParser();
       if(designation&&(ch==="0"||ch==="B"))this.screen[designation==="("?"g0":"g1"]=ch==="0";
       if(!direct)return;
-      if(ch==="["){this.state="csi";return;}
+      if(ch==="["){this.state="csi";this.lastGraphic=graphic;return;}
       if("]P_^X".includes(ch)){this.state="string";this.osc=ch==="]";return;}
       if(ch==="7")this.save(true);
       else if(ch==="8")this.restore(true);
@@ -281,12 +290,13 @@ export class TerminalModel {
       return;
     }
     if(n===0x9b){this.state="csi";return;}
+    if(n>=32&&(n<127||n>=160)){this.put(ch);this.lastGraphic=ch;return;}
+    this.lastGraphic=null;
     if([0x90,0x98,0x9d,0x9e,0x9f].includes(n)){this.state="string";this.osc=n===0x9d;return;}
     if(n===14||n===15)this.screen.gl=n===14?1:0;
     else if(n===13)this.cursor(0,this.screen.y);
     else if(n===10||n===11||n===12)this.linefeed();
     else if(n===8)this.cursor(this.screen.x-1,this.screen.y);
     else if(n===9)this.tab(1,true);
-    else if(n>=32&&(n<127||n>=160))this.put(ch);
   }
 }
