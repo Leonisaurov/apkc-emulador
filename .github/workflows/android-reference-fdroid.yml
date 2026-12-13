@@ -194,10 +194,25 @@ jobs:
         run: |
           set -euo pipefail
           export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$(dirname "$AVDMANAGER"):$PATH"
-          echo no | "$AVDMANAGER" create avd --force \
+          # MobileLab uses a common explicit AVD home for both command-line tools.
+          export ANDROID_USER_HOME="$RUNNER_TEMP/apkc-android-user"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          unset ANDROID_SDK_HOME
+          printf 'ANDROID_USER_HOME=%s\nANDROID_AVD_HOME=%s\n' "$ANDROID_USER_HOME" "$ANDROID_AVD_HOME" >> "$GITHUB_ENV"
+          printf 'ANDROID_USER_HOME=%s\nANDROID_AVD_HOME=%s\n' "$ANDROID_USER_HOME" "$ANDROID_AVD_HOME" > evidence/avd-paths.txt
+          echo no | timeout 180s "$AVDMANAGER" create avd --force \
             --name APKC_FDroid_Reference_x86_64 \
+            --path "$ANDROID_AVD_HOME/APKC_FDroid_Reference_x86_64.avd" \
             --package "$ANDROID_SYSTEM_IMAGE" \
             > evidence/avd-create.txt 2>&1
+          ls -la "$ANDROID_AVD_HOME" >> evidence/avd-paths.txt
+          timeout 30s emulator -list-avds > evidence/emulator-avds.txt 2>&1
+          if ! grep -Fxq APKC_FDroid_Reference_x86_64 evidence/emulator-avds.txt; then
+            cat evidence/avd-create.txt evidence/avd-paths.txt evidence/emulator-avds.txt
+            echo 'NO EJECUTABLE: emulator cannot discover the created AVD' | tee evidence/avd-boot-status.txt
+            exit 20
+          fi
           # Keep this independent runtime accelerator probe even after KVM open/ioctl preflight.
           if ! emulator -accel-check > evidence/emulator-accel-check.txt 2>&1; then
             cat evidence/emulator-accel-check.txt
@@ -215,7 +230,11 @@ jobs:
           APKC_ADB_START_TIMEOUT_SECONDS=30 \
           APKC_ADB_WAIT_TIMEOUT_SECONDS=120 \
           APKC_ADB_QUERY_TIMEOUT_SECONDS=5 \
-            bash laboratorio/android-reference/boot-avd-bounded.sh
+            bash laboratorio/android-reference/boot-avd-bounded.sh || {
+              rc=$?
+              tail -100 evidence/emulator.log || true
+              exit "$rc"
+            }
 
           adb_bounded() {
             timeout --foreground --signal=TERM --kill-after=3s 10s adb "$@"

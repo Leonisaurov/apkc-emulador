@@ -11,6 +11,9 @@ preflight = (root / "laboratorio/android-reference/preflight.sh").read_text()
 
 prepare = (root / "laboratorio/android-reference/prepare-github-kvm.sh").read_text()
 checks = {
+    "AVD manager and emulator share explicit isolated home": 'export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"' in workflow and '--path "$ANDROID_AVD_HOME/APKC_FDroid_Reference_x86_64.avd"' in workflow,
+    "AVD discovery checked before boot": workflow.index("emulator -list-avds") < workflow.index("emulator -avd APKC_FDroid_Reference_x86_64") and "grep -Fxq APKC_FDroid_Reference_x86_64" in workflow,
+    "emulator log printed on bounded boot failure": "tail -100 evidence/emulator.log" in workflow,
     "push scoped to dedicated reference branch": "branches: [chatgpt/android-reference-fdroid]" in workflow and "refs/heads/chatgpt/android-reference-fdroid" in workflow,
     "push API defaults to 35": "inputs.api_level || '35'" in workflow,
     "public repository guard": "github.event.repository.private == false" in workflow,
