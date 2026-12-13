@@ -316,3 +316,9 @@ secuencia en curso sin comerse el texto siguiente. Un SIXEL interrumpido
 no dibuja. Al cancelar un registro iTerm o Kitty se descartan también las
 partes pendientes de ese protocolo, sin afectar imágenes ya dibujadas.
 No se emite el glifo de sustitución histórico de DEC para SUB.
+
+IND, NEL, HTS y RI también aceptan sus equivalentes C1 (U+0084,
+U+0085, U+0088, U+008D) al llegar en UTF-8, incluso si un envío
+se divide a mitad de carácter. Comparten la misma lógica que
+[ESC D/E/H/M](https://invisible-island.net/xterm/ctlseqs/ctlseqs.html#h2-C1-_8-Bit_-Control-Characters).
+No se admite un modo Latin-1 de bytes C1 crudos.

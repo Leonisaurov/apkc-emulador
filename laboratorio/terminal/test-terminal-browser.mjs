@@ -530,6 +530,16 @@ try{
   await page.locator("#receipt").evaluate(n=>n.textContent="no reply");
   console.log("APKC_CHROMIUM_ANSI_LNM_PHYSICAL_AND_TOUCH_ENTER_BYTES_OK");
   await page.evaluate(()=>{
+    const t=window.apkcTerminalFixture;
+    const bytes=new TextEncoder().encode("\x1bc\x1b[?25l\x1b[20h\x1b[1;4H\u0084IND\u0085NEL\u008d\x1b[2;7H\u0088\r\tHTS");
+    for(let i=0;i<bytes.length;i++)t.output(bytes.slice(i,i+1));
+  });
+  await visibleRows.nth(1).getByText(/INDHTS/).waitFor();
+  await visibleRows.nth(2).getByText("NEL",{exact:true}).waitFor();
+  assert.match(await visibleRows.nth(1).innerText(),/^ {3}INDHTS/);
+  assert.match(await visibleRows.nth(2).innerText(),/^NEL/);
+  console.log("APKC_CHROMIUM_C1_UTF8_FRAGMENTED_MOVEMENT_HTS_OK");
+  await page.evaluate(()=>{
     const e=new TextEncoder(),term=window.apkcTerminalFixture;
     term.finish();
     term.output(e.encode("\x1b[5n"));

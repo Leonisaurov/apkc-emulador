@@ -517,3 +517,19 @@ assert.deepEqual(encodeKey({key:"Enter"},false,false,lnm.newLineMode),e.encode("
 lnmOut("\x1b[20h\x1b[?1049h");assert(lnm.newLineMode,"standard mode spans both buffers");
 lnmOut("\x1bc");assert(!lnm.newLineMode);
 console.log("APKC_TERMINAL_LNM_LINE_POSITION_RETURN_BYTES_AND_RESET_OK");
+
+// C1 code points encoded in the terminal's UTF-8 PTY stream, not raw Latin-1.
+const movement7="\x1b[2;4r\x1b[20h\x1b[2;3H\x1bDA\x1bEB\x1bH\x1bM\x1b[3g\x1b[3;4H\x1bH\r\tC";
+const movement8=movement7.replace(/\x1b([DEHM])/g,(_,v)=>String.fromCharCode(v.charCodeAt(0)+64));
+const c1=new TerminalModel(10,5), esc=new TerminalModel(10,5);
+send(movement7,esc);
+for(const byte of e.encode(movement8))c1.write(Uint8Array.of(byte));
+assert.deepEqual(c1.screen,esc.screen);
+assert.deepEqual(c1.tabs,esc.tabs);
+assert.equal(row(2,c1)[2],"A","IND ignored LNM and kept original column");
+assert.equal(row(2,c1)[3],"C","HTS selected the new fourth cell");
+const raw=new TerminalModel(6,2);
+raw.write(Uint8Array.of(0x84,0x41));
+assert.equal(raw.screen.y,0,"unpaired legacy 8-bit byte not executed");
+assert.equal(row(0,raw).slice(0,2),"�A");
+console.log("APKC_UTF8_C1_MOVEMENT_TAB_AND_SCROLL_MATCH_ESC_ALIASES_OK");

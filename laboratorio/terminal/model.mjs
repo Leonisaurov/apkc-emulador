@@ -477,6 +477,14 @@ export class TerminalModel {
       case "u":this.restore();break;
     }
   }
+  indexControl(code){
+    if(code===0x84)this.linefeed();                   // IND ignores LNM.
+    else if(code===0x85){this.cursor(0,this.screen.y);this.linefeed();}
+    else if(code===0x88)this.tabs[this.screen.x]=1;   // HTS
+    else if(code===0x8d)this.reverseIndex();
+    else return false;
+    return true;
+  }
   consume(ch,replies=null){
     const n=ch.codePointAt(0);
     if(n===0x18||n===0x1a){
@@ -515,10 +523,7 @@ export class TerminalModel {
       if(ch==="7")this.save(true);
       else if(ch==="8")this.restore(true);
       else if(ch==="="||ch===">")this.applicationKeypad=ch==="=";
-      else if(ch==="D")this.linefeed();
-      else if(ch==="M")this.reverseIndex();
-      else if(ch==="E"){this.cursor(0,this.screen.y);this.linefeed();}
-      else if(ch==="H")this.tabs[this.screen.x]=1;
+      else if(this.indexControl(n+64))return;
       else if(ch==="c"){this.resetGraphicTransfers();this.resetTabs();this.main=this.newScreen();this.alt=null;this.attr=normal;this.cursorVisible=true;this.cursorStyle=2;this.applicationCursor=false;this.applicationKeypad=false;this.bracketedPaste=false;this.autoWrap=true;this.insertMode=false;this.newLineMode=false;}
       return;
     }
@@ -535,6 +540,7 @@ export class TerminalModel {
     if(n===0x9b){this.state="csi";return;}
     if(n>=32&&(n<127||n>=160)){this.put(ch);this.lastGraphic=ch;return;}
     this.lastGraphic=null;
+    if(this.indexControl(n))return;
     if([0x90,0x98,0x9d,0x9e,0x9f].includes(n)){this.startString({0x90:"dcs",0x9d:"osc",0x9f:"apc"}[n]??null);return;}
     if(n===14||n===15)this.screen.gl=n===14?1:0;
     else if(n===13)this.cursor(0,this.screen.y);
