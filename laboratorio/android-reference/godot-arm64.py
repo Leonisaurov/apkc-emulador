@@ -1,0 +1,176 @@
+#!/usr/bin/env python3
+"""Official ARM64 Android guest reference; TCG, not an APKC or x86 translation run."""
+import hashlib, json, os, pathlib, re, shutil, subprocess, sys, time, traceback, signal
+E=pathlib.Path("evidence-godot").resolve()
+E.mkdir(exist_ok=True)
+T=pathlib.Path(os.environ["RUNNER_TEMP"])
+PKG="com.yepgoryo.EggReturnsHome"
+COMP=PKG+"/com.godot.game.GodotAppLauncher"
+HASH="74220e46faec9517e49d4472720577904ed80152d6d757d83bfd66a8ed4801b9"
+EMU=None
+stage="host"
+def record(name, value):
+    (E/name).write_text(str(value)+"\n")
+def cmd(args, name=None, limit=30, required=True, stdin=None):
+    args=list(map(str,args))
+    print("+", " ".join(args), flush=True)
+    p=subprocess.run(args,input=stdin,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=limit)
+    s=p.stdout.decode("utf-8","replace")
+    if name: record(name,s)
+    if required and p.returncode: raise RuntimeError(f"rc={p.returncode}: {args}: {s[-3000:]}")
+    return s.strip()
+def adb(*args, **kw):
+    return cmd([ADB,"-s","emulator-5554",*args],**kw)
+def prop(key):
+    return adb("shell","getprop",key,limit=30)
+def capture(d,name):
+    p=subprocess.run([ADB,"-s","emulator-5554","exec-out","screencap","-p"],stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=90)
+    if p.returncode or p.stdout[:8]!=b"\x89PNG\r\n\x1a\n":
+        raise RuntimeError("screencap failed: "+p.stderr.decode(errors="replace"))
+    f=d/name
+    f.write_bytes(p.stdout)
+    return {"name":name,"sha256":hashlib.sha256(p.stdout).hexdigest(),"bytes":len(p.stdout),"width":int.from_bytes(p.stdout[16:20],"big"),"height":int.from_bytes(p.stdout[20:24],"big")}
+def main():
+    global ADB,EMU,stage
+    arch=cmd(["uname","-m"],"host-arch.txt")
+    if arch!="arm64": raise RuntimeError("host must be native arm64: "+arch)
+    cmd(["sysctl","kern.hv_support"],"hypervisor.txt",required=False)
+    cmd(["df","-h"],"disk.txt")
+    old=pathlib.Path(os.environ.get("ANDROID_HOME",str(pathlib.Path.home()/"Library/Android/sdk")))
+    managers=list(old.glob("cmdline-tools/*/bin/sdkmanager"))
+    sdkmanager=old/"cmdline-tools/latest/bin/sdkmanager"
+    if not sdkmanager.exists():
+        if not managers: raise RuntimeError("No preinstalled official SDK manager")
+        sdkmanager=sorted(managers)[-1]
+    stage="apk"
+    apk=T/"egg-original.apk"
+    cmd(["curl","-fL","--retry","2","--max-time","240","https://f-droid.org/repo/com.yepgoryo.EggReturnsHome_1.apk","-o",apk],"apk-download.txt",limit=260)
+    actual=hashlib.sha256(apk.read_bytes()).hexdigest()
+    record("apk-sha256.txt",actual)
+    if actual!=HASH: raise RuntimeError("original APK hash mismatch")
+    stage="sdk"
+    sdk=T/"apkc-sdk-next"
+    sdk.mkdir(exist_ok=True)
+    if (old/"licenses").is_dir(): shutil.copytree(old/"licenses",sdk/"licenses",dirs_exist_ok=True)
+    os.environ.update(ANDROID_HOME=str(sdk),ANDROID_SDK_ROOT=str(sdk),ANDROID_I_WANT_MY_TCG="yes")
+    os.environ.pop("ANDROID_SDK_HOME",None)
+    listing=cmd([sdkmanager,"--sdk_root="+str(sdk),"--channel=3","--list"],"sdk-list.txt",limit=180)
+    ids={line.split("|")[0].strip() for line in listing.splitlines() if "|" in line}
+    image=next((x for x in ["system-images;android-37.0;default;arm64-v8a","system-images;android-37;default;arm64-v8a","system-images;android-37.0;google_apis;arm64-v8a","system-images;android-35;google_apis;arm64-v8a"] if x in ids),None)
+    if not image or "emulators;latest" not in ids: raise RuntimeError("official preview package or suitable ARM64 image not listed")
+    record("selected-packages.txt",f"emulators;latest\n{image}")
+    cmd([sdkmanager,"--sdk_root="+str(sdk),"--channel=3","--licenses"],"licenses.txt",limit=120,required=False,stdin=b"y\n"*200)
+    if (old/"platform-tools/adb").exists():
+        (sdk/"platform-tools").symlink_to(old/"platform-tools",target_is_directory=True)
+    else:
+        cmd([sdkmanager,"--sdk_root="+str(sdk),"platform-tools"],"platform-tools-install.txt",limit=300)
+    ADB=str(sdk/"platform-tools/adb")
+    cmd([sdkmanager,"--sdk_root="+str(sdk),"--channel=3","emulators;latest",image],"sdk-install.txt",limit=1200)
+    em=sdk/"emulators/latest/emulator"
+    qemu=sdk/"emulators/latest/bin/qemu-system-aarch64"
+    if not em.exists() or not qemu.exists(): raise RuntimeError("preview binaries missing")
+    cmd([qemu,"--version"],"qemu-version.txt")
+    cmd(["file",qemu],"qemu-architecture.txt")
+    stage="avd"
+    user=T/"android-user"
+    home=user/"avd"
+    d=home/"APKC_Godot_ARM64.avd"
+    d.mkdir(parents=True)
+    os.environ.update(ANDROID_USER_HOME=str(user),ANDROID_AVD_HOME=str(home),PATH=str(sdk/"platform-tools")+":"+os.environ["PATH"])
+    _,api,tag,abi=image.split(";")
+    (home/"APKC_Godot_ARM64.ini").write_text("avd.ini.encoding=UTF-8\npath="+str(d)+"\npath.rel=avd/APKC_Godot_ARM64.avd\ntarget="+api+"\n")
+    (d/"config.ini").write_text("\n".join(["AvdId=APKC_Godot_ARM64","avd.ini.displayname=APKC_Godot_ARM64","image.sysdir.1="+image.replace(";","/")+"/","target="+api,"tag.id="+tag,"abi.type="+abi,"hw.cpu.arch=arm64","hw.ramSize=4096","disk.dataPartition.size=6G","hw.lcd.width=720","hw.lcd.height=1280","hw.lcd.density=320","hw.gpu.enabled=yes","hw.keyboard=yes"])+"\n")
+    shutil.copyfile(d/"config.ini",E/"avd-config.ini")
+    shutil.copyfile(home/"APKC_Godot_ARM64.ini",E/"avd-location.ini")
+    stage="boot"
+    cmd([ADB,"start-server"],"adb-start.txt",limit=45)
+    args=[str(em),"-avd","APKC_Godot_ARM64","-port","5554","-accel","off","-gpu","lavapipe","-no-window","-no-audio","-no-boot-anim","-no-snapshot","-wipe-data","-cores","3","-memory","4096","-verbose","-show-kernel"]
+    record("emulator-command.txt"," ".join(args))
+    with (E/"emulator.log").open("wb") as log:
+        EMU=subprocess.Popen(args,stdout=log,stderr=subprocess.STDOUT,start_new_session=True)
+        start=time.monotonic()
+        while time.monotonic()-start<1200:
+            if EMU.poll() is not None: raise RuntimeError(f"emulator exited {EMU.returncode}")
+            try:
+                boot=adb("shell","getprop","sys.boot_completed",limit=20,required=False)
+                if boot=="1":
+                    size=adb("shell","wm","size",limit=30,required=False)
+                    if "size:" in size: break
+            except subprocess.TimeoutExpired: pass
+            time.sleep(5)
+        else: raise RuntimeError("guest boot did not complete within 1200 s")
+    record("boot-seconds.txt",time.monotonic()-start)
+    stage="device"
+    props={k:prop(k) for k in ["ro.build.fingerprint","ro.build.version.sdk","ro.product.cpu.abi","ro.product.cpu.abilist","ro.kernel.qemu","ro.hardware","ro.opengles.version","ro.hardware.vulkan","ro.dalvik.vm.native.bridge"]}
+    props["uname"]=adb("shell","uname","-m")
+    record("device.json",json.dumps(props,indent=2))
+    if props["ro.product.cpu.abi"]!="arm64-v8a" or props["uname"]!="aarch64": raise RuntimeError("guest is not actual ARM64")
+    if int(props["ro.build.version.sdk"])<35: raise RuntimeError("guest API below 35")
+    adb("shell","dumpsys","SurfaceFlinger",name="surfaceflinger.txt",limit=90)
+    vk=adb("shell","cmd","gpu","vkjson",name="vulkan.txt",limit=120,required=False)
+    adb("shell","pm","list","features",name="features.txt",limit=60)
+    try: parsed=json.loads(vk)
+    except Exception: raise RuntimeError("Vulkan vkjson is not valid JSON")
+    def apis(o):
+        if isinstance(o,dict):
+            for k,v in o.items():
+                if k=="apiVersion" and isinstance(v,int): yield v
+                yield from apis(v)
+        elif isinstance(o,list):
+            for v in o: yield from apis(v)
+    versions=list(apis(parsed))
+    record("vulkan-versions.txt",versions)
+    if not versions or max(versions)<0x400003: raise RuntimeError("Vulkan physical device version not verified")
+    capture(E,"android-home.png")
+    stage="install"
+    installed=adb("install",str(apk),name="install.txt",limit=300)
+    if "Success" not in installed: raise RuntimeError("installation not confirmed")
+    adb("shell","dumpsys","package",PKG,name="package.txt",limit=90)
+    stage="launch"
+    results=[]
+    for n in (1,2):
+        run=E/f"godot-run-{n}"
+        run.mkdir()
+        def save(name,s): (run/name).write_text(s+"\n")
+        if "Success" not in adb("shell","pm","clear",PKG,limit=120): raise RuntimeError("pm clear failed")
+        adb("shell","am","force-stop",PKG,limit=60)
+        adb("logcat","-c",limit=30)
+        capture(run,"before-launch.png")
+        started=time.monotonic()
+        start_out=adb("shell","am","start","-W","-n",COMP,limit=240,required=False)
+        save("am-start-W.txt",start_out)
+        images=[]
+        for i,wait in enumerate([1,5,15,30]):
+            time.sleep(wait)
+            m=capture(run,f"screen-{i+1}.png")
+            m["elapsed_ms"]=round((time.monotonic()-started)*1000,1)
+            images.append(m)
+        save("activity-before.txt",adb("shell","dumpsys","activity","activities",limit=90))
+        size=adb("shell","wm","size")
+        w,h=map(int,re.findall(r"(\d+)x(\d+)",size)[-1])
+        adb("shell","input","tap",str(w//2),str(h//2),limit=90,required=False)
+        time.sleep(5)
+        images.append(capture(run,"after-tap.png"))
+        save("activity-after.txt",adb("shell","dumpsys","activity","activities",limit=90))
+        save("pid.txt",adb("shell","pidof",PKG,required=False))
+        save("logcat.txt",adb("logcat","-d","-v","threadtime",limit=120,required=False))
+        save("surfaceflinger.txt",adb("shell","dumpsys","SurfaceFlinger",limit=90,required=False))
+        save("layers.txt",adb("shell","dumpsys","SurfaceFlinger","--list",limit=60,required=False))
+        save("gfxinfo.txt",adb("shell","dumpsys","gfxinfo",PKG,"framestats",limit=90,required=False))
+        results.append({"run":n,"captures":images,"launch_output":start_out})
+    record("manifest.json",json.dumps({"apk_sha256":actual,"device":props,"runs":results,"status":"COLLECTED_REVIEW_REQUIRED","timing":"TCG software CPU and Vulkan software GPU; not comparable to real device"},indent=2))
+    record("classification.txt","COLLECTED_REVIEW_REQUIRED")
+try:
+    main()
+except Exception as exc:
+    traceback.print_exc()
+    record("classification.txt",f"NO EJECUTABLE / REVIEW REQUIRED — stage={stage}: {exc}")
+    if (E/"emulator.log").exists():
+        print((E/"emulator.log").read_text(errors="replace")[-6000:])
+    sys.exit(20)
+finally:
+    if EMU is not None and EMU.poll() is None:
+        try: os.killpg(EMU.pid,signal.SIGTERM); EMU.wait(timeout=10)
+        except Exception:
+            try: os.killpg(EMU.pid,signal.SIGKILL)
+            except ProcessLookupError: pass
