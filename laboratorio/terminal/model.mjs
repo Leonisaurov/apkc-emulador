@@ -1,6 +1,8 @@
 import {decodeSixel,SIXEL_MAX_BYTES} from "./sixel.mjs";
 import {decodeItermImage,MAX_ITERM_OSC_CHARS} from "./iterm-image.mjs";
-import {decodeKittyImage,MAX_KITTY_APC_CHARS} from "./kitty-image.mjs";
+import {MAX_KITTY_APC_CHARS} from "./kitty-image.mjs";
+import {ItermMultipart} from "./iterm-multipart.mjs";
+import {createKittyAssembler} from "./kitty-multipart.mjs";
 
 export const MAX_TERMINAL_CHUNK=65536;
 export const DIRECT_COLOR=0x1000000;
@@ -32,6 +34,8 @@ export class TerminalModel {
     this.cursorVisible=true;this.applicationCursor=false;this.autoWrap=true;
     this.resetTabs();
     this.decoder=new TextDecoder("utf-8");
+    this.itermMultipart=new ItermMultipart();
+    this.kittyMultipart=createKittyAssembler();
     this.resetParser();
   }
   newRow(cell=blank){return Array(this.cols).fill(cell);}
@@ -56,12 +60,16 @@ export class TerminalModel {
   }
   resetParser(){
     this.state="text";this.sequence="";this.osc=false;this.designation=null;this.lastGraphic=null;
-    this.graphicMode=null;this.graphicHead="";this.graphicPayload="";
+    this.graphicMode=null;this.graphicFamily=null;this.graphicHead="";this.graphicPayload="";
+  }
+  resetGraphicTransfers(){
+    this.itermMultipart.reset();
+    this.kittyMultipart.reset();
   }
   startString(mode){
     this.state="string";
     this.osc=mode==="osc";
-    this.graphicMode=mode;
+    this.graphicMode=mode;this.graphicFamily=mode;
     this.graphicHead="";
     this.graphicPayload="";
   }
@@ -88,10 +96,22 @@ export class TerminalModel {
   }
   finishGraphic(){
     const mode=this.graphicMode;
-    if(!this.graphicPayload||mode===null||this.remainingGraphics===0)return;
-    this.remainingGraphics--;
-    const decoded=mode==="sixel"?decodeSixel(this.graphicHead,this.graphicPayload):
-      mode==="osc"?decodeItermImage(this.graphicPayload):mode==="apc"?decodeKittyImage(this.graphicPayload):null;
+    if(!this.graphicPayload||mode===null){
+      if(this.graphicFamily==="osc")this.itermMultipart.reset();
+      if(this.graphicFamily==="apc")this.kittyMultipart.reset();
+      return;
+    }
+    const payload=this.graphicPayload;
+    // Parts don't decode an image. Spend a decode allowance only on an
+    // atomic record or a terminator that can publish an entire raster.
+    const piece=mode==="osc"?payload.startsWith("MultipartFile=")||payload.startsWith("FilePart="):
+      mode==="apc"&&/(?:^|,)m=1(?:[,;]|$)/.test(payload.slice(0,payload.indexOf(";")+1));
+    if(!piece&&this.remainingGraphics===0){this.resetGraphicTransfers();return;}
+    if(!piece)this.remainingGraphics--;
+    let decoded=null;
+    if(mode==="sixel")decoded=decodeSixel(this.graphicHead,payload);
+    else if(mode==="osc")decoded=this.itermMultipart.record(payload)??(payload.startsWith("File=")?decodeItermImage(payload):null);
+    else if(mode==="apc")decoded=this.kittyMultipart.push(payload);
     if(!decoded)return;
     const {width,height}=decoded, pixels=width*height;
     if(!Number.isSafeInteger(pixels)||pixels<1||pixels>MAX_IMAGE_PIXELS)return;
@@ -116,6 +136,7 @@ export class TerminalModel {
     this.attr=normal;
     this.cursorVisible=true;this.applicationCursor=false;this.autoWrap=true;
     this.resetTabs();
+    this.resetGraphicTransfers();
     this.decoder=new TextDecoder("utf-8");
     this.resetParser();
   }
@@ -143,6 +164,7 @@ export class TerminalModel {
   }
   finish(){
     for(const ch of this.decoder.decode())this.consume(ch);
+    this.resetGraphicTransfers();
     this.resetParser();
   }
   put(ch){
@@ -241,6 +263,7 @@ export class TerminalModel {
         if(b.images.length)this.eraseImages(range[0],range[1],b.y,b.y+1);
       }
     }else if(mode===0||mode===1||mode===2){
+      if(mode===2)this.resetGraphicTransfers();
       if(b.images.length){
         if(mode===2)this.eraseImages(0,this.cols,0,this.rows,true);
         else if(mode===0){
@@ -328,8 +351,8 @@ export class TerminalModel {
           }
         }else if(code===25)this.cursorVisible=enabled;
         else if(code===1049){
-          if(enabled&&!this.alt){this.mainAltAttr=this.attr;this.alt=this.newScreen();this.attr=normal;}
-          if(!enabled&&this.alt){this.alt=null;this.attr=this.mainAltAttr??normal;this.mainAltAttr=null;}
+          if(enabled&&!this.alt){this.resetGraphicTransfers();this.mainAltAttr=this.attr;this.alt=this.newScreen();this.attr=normal;}
+          if(!enabled&&this.alt){this.resetGraphicTransfers();this.alt=null;this.attr=this.mainAltAttr??normal;this.mainAltAttr=null;}
         }
       }
       return;
@@ -375,6 +398,7 @@ export class TerminalModel {
     if(this.state==="string"||this.state==="stringEsc"){
       if(n===0x9c||(this.osc&&n===7)||(this.state==="stringEsc"&&ch==="\\")){
         if(this.state!=="stringEsc"||ch==="\\")this.finishGraphic();
+        else this.resetGraphicTransfers();
         this.resetParser();return;
       }
       if(this.state==="stringEsc"){this.graphicMode=null;this.graphicPayload="";}
@@ -403,7 +427,7 @@ export class TerminalModel {
       else if(ch==="M")this.reverseIndex();
       else if(ch==="E"){this.cursor(0,this.screen.y);this.linefeed();}
       else if(ch==="H")this.tabs[this.screen.x]=1;
-      else if(ch==="c"){this.resetTabs();this.main=this.newScreen();this.alt=null;this.attr=normal;this.cursorVisible=true;this.applicationCursor=false;this.autoWrap=true;}
+      else if(ch==="c"){this.resetGraphicTransfers();this.resetTabs();this.main=this.newScreen();this.alt=null;this.attr=normal;this.cursorVisible=true;this.applicationCursor=false;this.autoWrap=true;}
       return;
     }
     if(this.state==="csi"||this.state==="csiDiscard"){

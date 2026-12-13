@@ -5,7 +5,7 @@ import {readFile} from "node:fs/promises";
 import {createRequire} from "node:module";
 const {chromium}=createRequire(import.meta.url)("playwright");
 const root=new URL("./",import.meta.url);
-const types={"/fixture.html":"text/html","/terminal.css":"text/css","/view.mjs":"text/javascript","/model.mjs":"text/javascript","/wire.mjs":"text/javascript","/sixel.mjs":"text/javascript","/iterm-image.mjs":"text/javascript","/kitty-image.mjs":"text/javascript"};
+const types={"/fixture.html":"text/html","/terminal.css":"text/css","/view.mjs":"text/javascript","/model.mjs":"text/javascript","/wire.mjs":"text/javascript","/sixel.mjs":"text/javascript","/iterm-image.mjs":"text/javascript","/kitty-image.mjs":"text/javascript","/iterm-multipart.mjs":"text/javascript","/kitty-multipart.mjs":"text/javascript"};
 const server=http.createServer(async(req,res)=>{
   if(req.method!=="GET"||!Object.hasOwn(types,req.url)){res.writeHead(404).end();return;}
   const payload=await readFile(new URL(req.url.slice(1),root));
@@ -203,8 +203,46 @@ try{
     await images.nth(2).waitFor();
     await page.evaluate(()=>window.apkcTerminalFixture.output(new TextEncoder().encode("\x1b[2J")));
     await page.waitForFunction(()=>!document.querySelector(".apkc-terminal-image"));
+    const oscBody=value=>"\x1b]1337;"+value+"\x07";
+    const escG=value=>"\x1b_G"+value+"\x1b\\";
+    const supplied=process.env.APKC_REAL_IMGCAT_MULTIPART;
+    const pngBytes=png.toString("base64");
+    const split=pngBytes.match(/.{1,24}/g);
+    const oscParts=split.map(value=>oscBody("FilePart="+value)).join("");
+    const first=oscBody("MultipartFile=inline=1;size="+png.length)+"\x1b[2;2H"+oscParts;
+    const final=oscBody("FileEnd");
+    const rawMultipart=[14,153,208,255,9,240,18,111];
+    const kittyStart=escG("a=T,t=d,f=32,s=2,v=1,q=2,m=1;"+Buffer.from(rawMultipart.slice(0,3)).toString("base64"));
+    const kittyEnd=escG("m=0;"+Buffer.from(rawMultipart.slice(3)).toString("base64"));
+    await page.evaluate(({first,kittyStart})=>{
+      const e=new TextEncoder(),t=window.apkcTerminalFixture;
+      t.output(e.encode(first));t.output(e.encode(kittyStart));
+    },{first,kittyStart});
+    assert.equal(await images.count(),0,"neither incomplete image may paint");
+    await page.evaluate(({final,kittyEnd})=>{
+      const e=new TextEncoder(),t=window.apkcTerminalFixture;
+      t.output(e.encode(final));t.output(e.encode("\x1b[4;4H"));
+      for(const ch of kittyEnd)t.output(e.encode(ch));
+    },{final,kittyEnd});
+    await page.waitForFunction(()=>[...document.querySelectorAll(".apkc-terminal-image")].length===2&&
+      document.querySelector(".apkc-terminal-image").getContext("2d").getImageData(0,0,1,1).data[3]===255);
+    assert.deepEqual(await read(0),sourceRGBA);
+    const assembled=await read(1);
+    assert.ok(assembled.every((n,i)=>Math.abs(n-rawMultipart[i])<=2));
+    assert.equal(await images.nth(1).evaluate(c=>c.style.left),"3ch","Kitty anchors at final chunk cursor");
+    if(supplied){
+      const official=(await readFile(supplied)).toString("ascii");
+      assert.match(official,/^\x1b\]1337;MultipartFile=/);
+      await page.evaluate(data=>window.apkcTerminalFixture.output(new TextEncoder().encode("\x1b[2J\x1b[2;2H"+data)),official);
+      await page.waitForFunction(()=>document.querySelectorAll(".apkc-terminal-image").length===1&&
+        document.querySelector(".apkc-terminal-image").getContext("2d").getImageData(0,0,1,1).data[3]===255);
+      const actual=await read(0);
+      assert.deepEqual(actual,[255,0,0,255,0,0,255,127]);
+      console.log("APKC_TERMINAL_CHROMIUM_REAL_DEFAULT_IMGCAT_EXACT_OK");
+    }
     assert.equal(await surface.locator("script,img,a").count(),0);
     console.log("APKC_TERMINAL_CHROMIUM_SIXEL_ITERM_KITTY_EXACT_PIXELS_OK");
+    console.log("APKC_TERMINAL_CHROMIUM_MULTIPART_ITERM_KITTY_ATOMIC_PIXELS_OK");
   }
   await page.evaluate(()=>window.apkcTerminalFixture.destroy());
   assert.equal(await surface.count(),0);

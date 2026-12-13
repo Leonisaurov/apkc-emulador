@@ -210,8 +210,8 @@ terminal externo ni convertir la salida invitada en HTML o URLs:
 | Secuencia | Ruta probada |
 | --- | --- |
 | DEC SIXEL (DCS) | Imágenes raster RGB/HLS con transparencias, repetición, bandas y repintado. Hasta 512 × 512 píxeles. |
-| iTerm2 OSC 1337 | Imagen PNG estática en un único registro `File=inline=1` y hasta 128 KiB. Para el `imgcat` oficial usa `imgcat --legacy imagen.png`; el modo multipartes no se admite. |
-| Kitty APC | Imagen directa de un solo bloque `a=T,t=d`, píxeles RGB24/RGBA32 y hasta 4096 caracteres base64. No equivale al modo predeterminado de `kitty +kitten icat`. |
+| iTerm2 OSC 1337 | PNG estático inline de hasta 128 KiB, tanto `imgcat` actual (multipartes acotado) como `imgcat --legacy`. |
+| Kitty APC | Imagen directa `a=T,t=d` de 1 o varios bloques, RGB24/RGBA32. Hasta 4096 caracteres base64 por bloque y 128 KiB de píxeles. No equivale a todos los modos de `kitty +kitten icat`. |
 
 Las imágenes se anclan a la celda actual; conservan su tamaño en píxeles y no
 mueven el cursor. No se interpretan aún dimensiones de presentación, relación
@@ -227,10 +227,13 @@ compatibilidad total con DEC VT, xterm, iTerm2 o Kitty.
 node laboratorio/terminal/test-graphics-model.mjs
 node laboratorio/terminal/test-sixel.mjs --imagemagick
 node laboratorio/terminal/test-iterm-image.mjs
+node laboratorio/terminal/test-iterm-multipart.mjs
 node laboratorio/terminal/test-kitty-image.mjs
+node laboratorio/terminal/test-kitty-multipart.mjs
 CHROME=/path/to/chromium node laboratorio/terminal/test-terminal-browser.mjs --graphics
 ```
 
 La última prueba usa Chromium en modo táctil emulado comparando píxeles
-exactos de dos imágenes generadas con ImageMagick y una trama Kitty local.
+exactos de dos imágenes generadas con ImageMagick y tramas Kitty locales.
+También acepta una captura real OSC por `APKC_REAL_IMGCAT_MULTIPART` para la sonda opcional de PNG 2 × 1 de referencia.
 No arranca Java, el invitado ni un teléfono real en esa prueba.
