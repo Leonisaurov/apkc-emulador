@@ -12,7 +12,7 @@ Usa una distribución local preparada con
 [`--local-jar-v2`](../../LOCAL-JAR.md). Con el servidor real ya activo:
 
 ```sh
-APKC_IMAGEJ_V2_URL=http://127.0.0.1:8765/java-desktop/ CHROME=/ruta/chromium \
+APKC_IMAGEJ_URL=http://127.0.0.1:8765/java-desktop/ CHROME=/ruta/chromium \
   node probar-imagej-v2.cjs "$WORK" "" /ruta/ij137v.jar
 ```
 
@@ -61,3 +61,23 @@ Si el huésped tarda, espera a observar cada estado antes de escribir el
 clic siguiente. Los refrescos pueden devolver un fotograma previo a
 la acción. El arnés guarda capturas, pero no compara el recorte por sí
 solo.
+
+### Crear una imagen local desde el menú
+
+En `df341d5db43f4fbe65307ba49a155bbeffdc1891` (misma imagen V2),
+**File → New → Image…** abrió el diálogo original. Con los valores que
+mostraba, 400 × 400, 8 bits y relleno blanco, **OK** abrió otra ventana
+cuyo subtítulo decía «400x400 pixels; 8-bit; 156K». El área dibujada estaba
+al 75 %: los 90.000 píxeles del recorte de lienzo (10,120)–(310,420)
+eran blancos opacos. El borde de esta área era negro en (9,270),
+(310,270), (160,119) y (160,420), de modo que no era el fondo.
+
+La secuencia observada usó clics en (133,44), (210,66), (353,67) y
+(315,295). Deja avanzar los fotogramas entre ellos hasta ver el menú,
+el submenú, el diálogo o la imagen correspondiente. Si sirves una
+distribución sin página principal, inicia antes `servir.py DIST
+--java-desktop-only --port 8765` y usa `APKC_IMAGEJ_URL` como arriba.
+
+Esta ejecución creó y mostró la imagen dentro del huésped. No se
+verificó un resultado de **Measure**, una extracción del documento
+ni su persistencia.
