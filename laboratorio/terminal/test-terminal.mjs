@@ -448,3 +448,13 @@ assert.equal(queryGraphics("\x1b[?2;4S\x1b[6n".repeat(40)).length,8);
 assert.equal(graphics.screen.images.length,0);
 assert.equal(graphics.screen.grid[0][0].ch," ");
 console.log("APKC_TERMINAL_SIXEL_GRAPHICS_QUERIES_TRUTHFUL_AND_BOUNDED_OK");
+
+const pane=new TerminalModel(20,10);
+pane.setImageCellMetrics(7.5,19.5);
+assert.deepEqual(send("\x1b[1",pane),[]);
+assert.deepEqual(send("4t\x1b[16t\x1b[18t",pane),["\x1b[4;195;150t","\x1b[6;20;8t","\x1b[8;10;20t"]);
+assert.deepEqual(send("\x1b[14;2t\x1b[13t\x1b[15t\x1b[8;40;50t\x1b[21t",pane),[]);
+assert.equal(pane.cols,20);assert.equal(pane.rows,10);
+assert(pane.resize(32,18));
+assert.deepEqual(send("\x1b[18t\x1b[14t\x1b[5n",pane),["\x1b[8;18;32t","\x1b[4;351;240t","\x1b[0n"]);
+console.log("APKC_XTERM_VIRTUAL_PANE_GEOMETRY_NO_WINDOW_ACTIONS_OK");

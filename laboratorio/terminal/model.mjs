@@ -397,6 +397,15 @@ export class TerminalModel {
     }
     const b=this.screen, n=p[0]||1, x=b.x, y=b.y;
     switch(final){
+      case "t":
+        // Read-only geometry of the virtual terminal, not the browser window
+        // or the physical screen. Never service xterm's window actions.
+        if(replies&&replies.length<MAX_TERMINAL_REPLY_BURST){
+          if(seq==="14")replies.push(`\x1b[4;${Math.round(this.rows*this.cellHeight)};${Math.round(this.cols*this.cellWidth)}t`);
+          if(seq==="16")replies.push(`\x1b[6;${Math.round(this.cellHeight)};${Math.round(this.cellWidth)}t`);
+          if(seq==="18")replies.push(`\x1b[8;${this.rows};${this.cols}t`);
+        }
+        break;
       case "n":
         // Only standard status/position requests (ECMA-48 8.3.35). Form the
         // reply here so later output from the same UART chunk cannot change it.

@@ -277,3 +277,10 @@ Las aplicaciones también pueden consultar SIXEL con
 el emulador devuelve 256 registros y la geometría disponible sin superar
 512 × 512 píxeles. No acepta cambios de esos límites ni promete ReGIS.
 Los informes comparten el límite de ráfaga con las respuestas del cursor.
+
+Las consultas XTWINOPS 14, 16 y 18 de
+[xterm](https://invisible-island.net/xterm/ctlseqs/ctlseqs.html) devuelven
+el área virtual del texto (píxeles y caracteres) y el tamaño de celda.
+La ventana, la pantalla física y sus operaciones no se consultan ni se
+modifican. El canal del invitado limita estas respuestas junto con DSR
+y las consultas SIXEL.

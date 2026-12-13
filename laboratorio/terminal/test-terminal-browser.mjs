@@ -420,6 +420,26 @@ try{
   });
   assert.deepEqual(reports,["\x1b[?2;0;512;512S\x1b[?1;0;256S\x1b[0n","\x1b[?2;0;512;512S".repeat(5),"no reply"]);
   console.log("APKC_TERMINAL_CHROMIUM_SIXEL_QUERIES_SHARE_BOUNDED_PTY_INPUT_OK");
+  const paneGeometry=await page.evaluate(()=>{
+    const e=new TextEncoder(),term=window.apkcTerminalFixture,receipt=document.querySelector("#receipt");
+    const cell=document.querySelector(".apkc-terminal-cell-probe").getBoundingClientRect();
+    const now=window.performance.now()+4000;
+    Object.defineProperty(window.performance,"now",{configurable:true,value:()=>now});
+    const read=()=>String.fromCharCode(...receipt.textContent.slice(7).split(" ").map(s=>parseInt(s,16)));
+    try{
+      term.resize(68,22);
+      term.output(e.encode("\x1b[14t\x1b[16t\x1b[18t"));
+      const actual=read();
+      const expected=`\x1b[4;${Math.round(22*cell.height)};${Math.round(68*cell.width)}t`+
+          `\x1b[6;${Math.round(cell.height)};${Math.round(cell.width)}t\x1b[8;22;68t`;
+      receipt.textContent="no reply";
+      term.output(e.encode("\x1b[14;2t\x1b[15t\x1b[13t\x1b[21t\x1b[8;70;230t"));
+      return [actual,expected,receipt.textContent];
+    }finally{delete window.performance.now;}
+  });
+  assert.equal(paneGeometry[0],paneGeometry[1]);
+  assert.equal(paneGeometry[2],"no reply");
+  console.log("APKC_CHROMIUM_TACTILE_VIRTUAL_PANE_GEOMETRY_OK");
   await page.evaluate(()=>{
     const e=new TextEncoder(),term=window.apkcTerminalFixture;
     term.finish();
