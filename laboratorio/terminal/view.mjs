@@ -1,4 +1,4 @@
-import {TerminalModel,DIRECT_COLOR,MAX_DSR_BURST} from "./model.mjs";
+import {TerminalModel,DIRECT_COLOR,MAX_TERMINAL_REPLY_BURST} from "./model.mjs";
 import {MAX_TERMINAL_INPUT} from "./wire.mjs";
 
 const ANSI_KEYS={
@@ -70,15 +70,15 @@ export function encodeKey(event,applicationCursor=false,applicationKeypad=false)
 
 // A per-session bucket, independent of parser resets and UART chunk sizes.
 // No timers and no retry queue: an abusive stream cannot defer replies past
-// finish or grow them without bound. At most 72 ASCII bytes per call.
+// finish or grow them without bound. Eight bounded reports share the same input queue ceiling.
 export function terminalReplyBudget(now){
   const period=125;
-  let tokens=MAX_DSR_BURST, last=now();
+  let tokens=MAX_TERMINAL_REPLY_BURST, last=now();
   return count=>{
     const time=now(), elapsed=time-last;
     if(elapsed>=period){
       const periods=Math.floor(elapsed/period);
-      tokens=Math.min(MAX_DSR_BURST,tokens+periods);
+      tokens=Math.min(MAX_TERMINAL_REPLY_BURST,tokens+periods);
       last+=periods*period;
     }
     const allowed=Math.min(count,tokens);

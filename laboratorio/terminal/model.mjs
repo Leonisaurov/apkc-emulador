@@ -1,4 +1,4 @@
-import {decodeSixel,SIXEL_MAX_BYTES} from "./sixel.mjs";
+import {decodeSixel,SIXEL_MAX_BYTES,SIXEL_MAX_DIMENSION,SIXEL_COLOR_REGISTERS} from "./sixel.mjs";
 import {decodeItermImage,MAX_ITERM_OSC_CHARS} from "./iterm-image.mjs";
 import {MAX_KITTY_APC_CHARS} from "./kitty-image.mjs";
 import {ItermMultipart} from "./iterm-multipart.mjs";
@@ -14,7 +14,8 @@ function directColor(rgb){
   return r===null||g===null||b===null?null:DIRECT_COLOR+((r<<16)|(g<<8)|b);
 }
 const MAX_COLUMNS=240, MAX_ROWS=80, MAX_CSI_CHARS=48, MAX_PARAMS=16;
-export const MAX_DSR_BURST=8;
+export const MAX_TERMINAL_REPLY_BURST=8;
+export const MAX_DSR_BURST=MAX_TERMINAL_REPLY_BURST; // existing status-report test/API alias
 const MAX_IMAGES=4, MAX_IMAGE_PIXELS=262144;
 const blank=Object.freeze({ch:" ",fg:-1,bg:-1,bold:false,faint:false,inverse:false,italic:false,underline:false,strike:false});
 const normal=Object.freeze({fg:-1,bg:-1,bold:false,faint:false,inverse:false,italic:false,underline:false,strike:false});
@@ -355,6 +356,24 @@ export class TerminalModel {
     if(parts.length>MAX_PARAMS)return;
     const p=parts.map(x=>clamp(Number(x),0,9999));
     if(priv){
+      // XTSMGRAPHICS: reply with local SIXEL capability only, never mutate
+      // registers, size, viewport, images, or budget from the guest.
+      if(final==="S"){
+        if(!replies||replies.length>=MAX_TERMINAL_REPLY_BURST||
+            !/^\?[0-9]{1,2};[0-9]{1,2}(?:;[0-9]{0,4}){0,2}$/.test(seq))return;
+        const [item,action]=p;
+        let status=0, value="";
+        if(item!==1&&item!==2)status=1;
+        else if(action!==1&&action!==4)status=2;
+        else if(item===1)value=`;${SIXEL_COLOR_REGISTERS}`;
+        else{
+          const w=action===4?SIXEL_MAX_DIMENSION:Math.min(SIXEL_MAX_DIMENSION,Math.floor(this.cols*this.cellWidth));
+          const h=action===4?SIXEL_MAX_DIMENSION:Math.min(SIXEL_MAX_DIMENSION,Math.floor(this.rows*this.cellHeight));
+          value=`;${w};${h}`;
+        }
+        replies.push(`\x1b[?${item};${status}${value}S`);
+        return;
+      }
       if(!"hl".includes(final))return;
       const enabled=final==="h";
       for(const code of p){
@@ -381,7 +400,7 @@ export class TerminalModel {
       case "n":
         // Only standard status/position requests (ECMA-48 8.3.35). Form the
         // reply here so later output from the same UART chunk cannot change it.
-        if(replies&&replies.length<MAX_DSR_BURST&&p.length===1){
+        if(replies&&replies.length<MAX_TERMINAL_REPLY_BURST&&p.length===1){
           if(p[0]===5)replies.push("\x1b[0n");
           if(p[0]===6)replies.push(`\x1b[${y-(b.origin?b.top:0)+1};${x+1}R`);
         }

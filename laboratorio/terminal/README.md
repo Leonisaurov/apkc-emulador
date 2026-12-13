@@ -271,3 +271,9 @@ color del texto con su fondo visible, después de invertir colores si
 corresponde; el fondo y el cursor conservan su tratamiento. Se verifica
 con la salida de `tput -T xterm-256color`, secuencias fragmentadas y la
 vista táctil de Chromium. No implica implementar todos los códigos SGR.
+
+Las aplicaciones también pueden consultar SIXEL con
+[XTSMGRAPHICS de xterm](https://invisible-island.net/xterm/ctlseqs/ctlseqs.html):
+el emulador devuelve 256 registros y la geometría disponible sin superar
+512 × 512 píxeles. No acepta cambios de esos límites ni promete ReGIS.
+Los informes comparten el límite de ráfaga con las respuestas del cursor.

@@ -3,6 +3,7 @@
 // Isolated picture decoder. No terminal state, persistence, I/O or markup.
 export const SIXEL_MAX_BYTES = 256 * 1024;
 export const SIXEL_MAX_DIMENSION = 512;
+export const SIXEL_COLOR_REGISTERS = 256;
 const DRAW_BUDGET = 1_572_864; // at most one full 512² raster of dense sixel columns, plus overprinting
 const MACRO_VERTICAL = [2,2,5,3,3,2,2,1,1,1];
 const percent = n => Math.round(n * 255 / 100);
@@ -49,7 +50,7 @@ function scan(payload, initialAspect, draw) {
     let code = payload.charCodeAt(i++), repeat = 1;
     if (code === 0x23) { // # color index or definition
       const f = fields(5);
-      if (!f || ![1,5].includes(f.length) || f.some(n => n === null) || f[0] > 255) return null;
+      if (!f || ![1,5].includes(f.length) || f.some(n => n === null) || f[0] >= SIXEL_COLOR_REGISTERS) return null;
       register = f[0];
       if (f.length === 5) {
         const [,space,a,b,c] = f;

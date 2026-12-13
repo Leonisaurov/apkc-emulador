@@ -432,3 +432,19 @@ assert.deepEqual(strikeRow.slice(1,3).map(c=>[c.ch,c.bold,c.faint,c.underline,c.
 ]);
 assert(strikeRow.slice(3).every(c=>!c.strike&&!c.underline),"erasure cannot add a strikethrough");
 console.log("APKC_TERMINAL_SGR_FAINT_STRIKE_DEC_SAVE_ERASE_OK");
+
+const graphics=new TerminalModel(20,10), graphicsEncode=new TextEncoder();
+const queryGraphics=s=>graphics.write(graphicsEncode.encode(s));
+assert.deepEqual(queryGraphics("\x1b[?2;"),[]);
+assert.deepEqual(queryGraphics("1;0S\x1b[?2;4S\x1b[?1;1;0S\x1b[?1;4S\x1b[5n"),[
+  "\x1b[?2;0;160;180S","\x1b[?2;0;512;512S","\x1b[?1;0;256S","\x1b[?1;0;256S","\x1b[0n"
+]);
+assert.equal(graphics.resize(240,80),true);
+assert.deepEqual(queryGraphics("\x1b[?3;1S\x1b[?1;2S\x1b[?2;3;4;8S\x1b[?2;1S"),[
+  "\x1b[?3;1S","\x1b[?1;2S","\x1b[?2;2S","\x1b[?2;0;512;512S"
+]);
+assert.deepEqual(queryGraphics("\x1b[?2:1S\x1b[?;1S\x1b[?2;1;99999S"),[]);
+assert.equal(queryGraphics("\x1b[?2;4S\x1b[6n".repeat(40)).length,8);
+assert.equal(graphics.screen.images.length,0);
+assert.equal(graphics.screen.grid[0][0].ch," ");
+console.log("APKC_TERMINAL_SIXEL_GRAPHICS_QUERIES_TRUTHFUL_AND_BOUNDED_OK");

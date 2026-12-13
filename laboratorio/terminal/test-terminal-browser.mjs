@@ -402,6 +402,24 @@ try{
   // Host scheduling between Playwright calls may replenish, never past 8.
   assert.ok(flood[0]>=24&&flood[0]<=32&&flood[0]%4===0);
   assert.equal(flood[1],"no reply","same-turn reset cannot refill response budget");
+  const reports=await page.evaluate(()=>{
+    const e=new TextEncoder(),term=window.apkcTerminalFixture,receipt=document.querySelector("#receipt");
+    const now=window.performance.now()+2000;
+    Object.defineProperty(window.performance,"now",{configurable:true,value:()=>now});
+    const read=()=>String.fromCharCode(...receipt.textContent.slice(7).split(" ").map(s=>parseInt(s,16)));
+    try {
+      term.output(e.encode("\x1b[?2;4;"));
+      term.output(e.encode("0S\x1b[?1;1;0S\x1b[5n"));
+      const ordered=read();
+      term.output(e.encode("\x1b[?2;4;0S".repeat(12)));
+      const remaining=read();
+      receipt.textContent="no reply";
+      term.output(e.encode("\x1b[6n\x1b[?1;1S"));
+      return [ordered,remaining,receipt.textContent];
+    }finally{delete window.performance.now;}
+  });
+  assert.deepEqual(reports,["\x1b[?2;0;512;512S\x1b[?1;0;256S\x1b[0n","\x1b[?2;0;512;512S".repeat(5),"no reply"]);
+  console.log("APKC_TERMINAL_CHROMIUM_SIXEL_QUERIES_SHARE_BOUNDED_PTY_INPUT_OK");
   await page.evaluate(()=>{
     const e=new TextEncoder(),term=window.apkcTerminalFixture;
     term.finish();
