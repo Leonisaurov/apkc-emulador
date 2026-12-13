@@ -1,4 +1,4 @@
-import {TerminalModel} from "./model.mjs";
+import {TerminalModel,DIRECT_COLOR} from "./model.mjs";
 import {MAX_TERMINAL_INPUT} from "./wire.mjs";
 
 const ANSI_KEYS={
@@ -19,6 +19,12 @@ const PALETTE=[...PALETTE16,...Array.from({length:216},(_,i)=>
 })];
 const DEFAULT_FG="#e4e9f0",DEFAULT_BG="#10151d";
 const enc=new TextEncoder();
+function displayColor(color,fallback){
+  if(color<0)return fallback;
+  if(color>=DIRECT_COLOR&&color<2*DIRECT_COLOR)
+    return `rgb(${(color>>>16)&255},${(color>>>8)&255},${color&255})`;
+  return PALETTE[color]??fallback;
+}
 const boundedSize=(n,min,max)=>Number.isFinite(n)?Math.min(max,Math.max(min,Math.trunc(n))):min;
 
 export function encodeTerminalText(text){
@@ -115,7 +121,7 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
   }
 
   function style(a,cursor){
-    let fg=a.fg<0?DEFAULT_FG:PALETTE[a.fg],bg=a.bg<0?DEFAULT_BG:PALETTE[a.bg];
+    let fg=displayColor(a.fg,DEFAULT_FG),bg=displayColor(a.bg,DEFAULT_BG);
     if(a.inverse)[fg,bg]=[bg,fg];
     if(cursor)[fg,bg]=[DEFAULT_BG,DEFAULT_FG];
     return {fg,bg,bold:a.bold,italic:a.italic,underline:a.underline,cursor};

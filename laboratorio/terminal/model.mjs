@@ -3,6 +3,13 @@ import {decodeItermImage,MAX_ITERM_OSC_CHARS} from "./iterm-image.mjs";
 import {decodeKittyImage,MAX_KITTY_APC_CHARS} from "./kitty-image.mjs";
 
 export const MAX_TERMINAL_CHUNK=65536;
+export const DIRECT_COLOR=0x1000000;
+const sample=s=>/^[0-9]{1,3}$/.test(s)&&Number(s)<=255?Number(s):null;
+function directColor(rgb){
+  if(rgb.length!==3)return null;
+  const [r,g,b]=rgb.map(sample);
+  return r===null||g===null||b===null?null:DIRECT_COLOR+((r<<16)|(g<<8)|b);
+}
 const MAX_COLUMNS=240, MAX_ROWS=80, MAX_CSI_CHARS=48, MAX_PARAMS=16;
 const MAX_IMAGES=4, MAX_IMAGE_PIXELS=262144;
 // Image tiles use an explicit 8×18-pixel logical grid. CSS keeps the anchor
@@ -255,6 +262,19 @@ export class TerminalModel {
     let attr={...this.attr};
     for(let i=0;i<params.length;i++){
       const p=params[i];
+      if(parts[i].includes(":")){
+        const field=parts[i].split(":");
+        const [code,mode,first]=field;
+        if(code!=="38"&&code!=="48")continue;
+        let color=null;
+        if(mode==="5"&&field.length===3)color=sample(first);
+        if(mode==="2"){
+          if(field.length===5)color=directColor(field.slice(2));
+          else if(field.length===6&&(first===""||first==="0"))color=directColor(field.slice(3));
+        }
+        if(color!==null)attr[code==="38"?"fg":"bg"]=color;
+        continue;
+      }
       if(p===0)attr={...normal};
       else if(p===1)attr.bold=true;
       else if(p===22)attr.bold=false;
@@ -275,16 +295,20 @@ export class TerminalModel {
           const index=params[i+2];
           if(parts[i+2]&&index<=255)attr[p===38?"fg":"bg"]=index;
           i+=2;
-        }else if(params[i+1]===2)i+=4;
-        else break;
+        }else if(params[i+1]===2){
+          const color=directColor(parts.slice(i+2,i+5));
+          if(color!==null)attr[p===38?"fg":"bg"]=color;
+          i+=4;
+        }else break;
       }
     }
     this.attr=attr;
   }
   csi(final){
     const seq=this.sequence;
-    if(!/^\??[0-9;]*$/.test(seq))return;
+    if(!/^\??[0-9;:]*$/.test(seq))return;
     const priv=seq.startsWith("?");
+    if(seq.includes(":")&&(priv||final!=="m"))return;
     const parts=(priv?seq.slice(1):seq).split(";");
     if(parts.length>MAX_PARAMS)return;
     const p=parts.map(x=>clamp(Number(x),0,9999));

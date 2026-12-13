@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import {TerminalModel,MAX_TERMINAL_CHUNK} from "./model.mjs";
+import {TerminalModel,MAX_TERMINAL_CHUNK,DIRECT_COLOR} from "./model.mjs";
 import {encodeKey,encodeTerminalText} from "./view.mjs";
 const e=new TextEncoder(), m=new TerminalModel(8,4);
 const send=(value,terminal=m)=>terminal.write(e.encode(value));
@@ -354,9 +354,21 @@ colorOut("196;48;5;25mA\x1b[38;5;256;48;5;99999;3mB\x1b[38;5;;48;5mC");
 colorOut("\x1b[39mD\x1b[49mE\x1b[0;38;5;255;48;5;0mF\x1b[38;2;0;3;4mG");
 assert.deepEqual(colors(0,7),[
   ["A",196,25,false,false],["B",196,25,true,false],["C",196,25,true,false],
-  ["D",-1,25,true,false],["E",-1,-1,true,false],["F",255,0,false,false],["G",255,0,false,false]
+  ["D",-1,25,true,false],["E",-1,-1,true,false],["F",255,0,false,false],["G",DIRECT_COLOR+0x0304,0,false,false]
 ]);
 colorOut("\x1b[2;1H\x1b[48;5;232m\x1b[K\x1b[0m\x1b[3;1H");
-assert.deepEqual(colors(1,16),Array(16).fill([" ",255,232,false,false]));
+assert.deepEqual(colors(1,16),Array(16).fill([" ",DIRECT_COLOR+0x0304,232,false,false]));
 assert.deepEqual(colors(2,1),[[" ",-1,-1,false,false]]);
 console.log("APKC_TERMINAL_INDEXED_COLORS_FRAGMENTED_RESETS_BCE_AND_BOUNDS_OK");
+
+const rgb=new TerminalModel(12,4), rgbOut=s=>send(s,rgb);
+rgbOut("\x1b[38;2;3;4;");rgbOut("255mA\x1b[48:2::255:0:13mB\x1b[38:5:196mC");
+rgbOut("\x1b[38:2:2:1:2:3mD\x1b[38;2;256;4;4mE\x1b[38;2;;4;0mF");
+rgbOut("\x1b[39mG\x1b[49mH");
+const paint=rgb.screen.grid[0].slice(0,8).map(c=>[c.fg,c.bg,c.italic,c.underline]);
+assert.deepEqual(paint,[
+ [DIRECT_COLOR+0x0304ff,-1,false,false],[DIRECT_COLOR+0x0304ff,DIRECT_COLOR+0xff000d,false,false],
+ ...Array(4).fill([196,DIRECT_COLOR+0xff000d,false,false]),
+ [-1,DIRECT_COLOR+0xff000d,false,false],[-1,-1,false,false]
+]);
+console.log("APKC_TERMINAL_RGB_EXTENDED_SGR_BOUNDS_AND_RESETS_OK");

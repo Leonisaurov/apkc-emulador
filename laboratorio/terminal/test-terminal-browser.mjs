@@ -159,6 +159,13 @@ try{
     ["Done","rgb(228, 233, 240)","rgb(16, 21, 29)"]
   ]);
   console.log("APKC_TERMINAL_CHROMIUM_MOBILE_INDEXED_PALETTE_OK");
+  await page.evaluate(()=>window.apkcTerminalFixture.output(new TextEncoder().encode(
+    "\x1bc\x1b[?25l\x1b[38;2;4;136;251;48:2::255:91:0mRGB\x1b[0mRESET")));
+  const direct=visibleRows.nth(0).getByText("RGB",{exact:true});
+  await direct.waitFor();
+  assert.deepEqual(await direct.evaluate(n=>[getComputedStyle(n).color,getComputedStyle(n).backgroundColor]),
+    ["rgb(4, 136, 251)","rgb(255, 91, 0)"]);
+  console.log("APKC_TERMINAL_CHROMIUM_RGB_TEXT_DIRECT_COLOR_OK");
   if(process.argv.includes("--graphics")) {
     // Independent encoder outputs. In Chromium the terminal must paint each
     // RGBA pixel; the reference is the PPM source, not our decoder.
