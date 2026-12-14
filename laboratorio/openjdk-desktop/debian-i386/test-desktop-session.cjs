@@ -42,6 +42,23 @@ const load = name => import('data:text/javascript;base64,' +
   advance(100);
   assert.equal(calls.length,5);
   assert.equal(tasks.size,0);
+  // Looking for a window retains the old cadence. Once the guest says it
+  // has mapped one, an expensive first PNG may still take multiple deadlines.
+  const slowCalls=[];
+  const slow=desktopRefresh(()=>slowCalls.push(time),opts);
+  for(let t=100;t<=122;t+=2){advance(t);slow.request();}
+  assert.deepEqual(slowCalls,[100,110,120],"discovery retains fast bounded retries");
+  slow.mapped();
+  for(let t=124;t<=222;t+=2){advance(t);slow.request();}
+  assert.deepEqual(slowCalls,[100,110,120,142,182,222],"mapped guest does not queue shots every 10ms");
+  slow.mapped(); // duplicate marker must not reset the watchdog
+  advance(228);slow.frame();
+  assert.deepEqual(slowCalls,[100,110,120,142,182,222,228]);
+  slow.request();
+  advance(238);assert.equal(slowCalls.at(-1),238,"returns to normal cadence after presentation");
+  slow.close();
+  advance(300);assert.equal(tasks.size,0);
+  console.log("APKC_X11_MAPPED_FIRST_FRAME_BACKOFF_NO_DISCOVERY_DELAY_OK");
   const events = new Map(), canvasEvents = new Map(), images = [], frames = [], output = [];
   global.Image = class { constructor(){images.push(this); this.width=640; this.height=480;} };
   const vm = {

@@ -3,6 +3,16 @@
 // not at the UI's faster polling rate. This is not an input queue.
 export function desktopRefresh(send, {schedule=setTimeout,cancel=clearTimeout,watchdogMs=12_000}={}) {
   let waiting=false, pending=false, ticket=null, closed=false;
+  let mapped=false, firstFrame=false, startupMisses=0;
+  function arm() {
+    const delay=watchdogMs*(mapped&&!firstFrame ? 2**startupMisses : 1);
+    const expiry=schedule(()=>{
+      if (ticket!==expiry) return;
+      if(mapped&&!firstFrame)startupMisses=Math.min(2,startupMisses+1);
+      finish();
+    },delay);
+    ticket=expiry;
+  }
   function finish() {
     if (closed || !waiting) return;
     waiting=false;
@@ -20,14 +30,23 @@ export function desktopRefresh(send, {schedule=setTimeout,cancel=clearTimeout,wa
       return;
     }
     waiting=true;
-    const expiry=schedule(()=>{
-      if (ticket!==expiry) return;
-      finish();
-    },watchdogMs);
-    ticket=expiry;
+    arm();
     send();
   }
-  return {request,frame:finish,close(){
+  return {request,frame(){
+    firstFrame=true;
+    finish();
+  }, mapped(){
+    if(closed||mapped||firstFrame)return;
+    mapped=true;
+    // The guest found a window and is preparing the first PNG. Give that
+    // capture time; do not build a queue of screenshots ahead of input.
+    startupMisses=1;
+    if(ticket!==null){
+      cancel(ticket);
+      arm();
+    }
+  },close(){
     closed=true;
     waiting=pending=false;
     if(ticket!==null)cancel(ticket);
@@ -143,6 +162,7 @@ export function desktopPanel(vm, canvas, session, onMarker, onFrame, {tall=false
       if (complete === "APKC_LOCAL_JAR_CTRL_V1" && session.acceptsFrame()) ctrlSupported = true;
       if (complete === "APKC_LOCAL_JAR_FRAME_REUSE_V1" && session.acceptsFrame()) canReuse = true;
       if (complete) onMarker(complete);
+      if (complete === "APKC_LOCAL_JAR_WINDOW_MAPPED" && session.acceptsFrame()) refresh.mapped();
       return;
     }
     if (!screenReady || !session.acceptsFrame() || data.length > 188000 || !/^[A-Za-z0-9+/=]+$/.test(data)) return;
