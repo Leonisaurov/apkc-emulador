@@ -50,6 +50,12 @@ más una letra, Tab, Mayús + Tab y Esc mediante botones. No demuestra
 compatibilidad universal, arranque
 rápido, OpenGL, audio, impresoras o portapapeles.
 
+La presentación X11 negocia un acuse para cada clic cuando el puente invitado lo permite.
+La segunda captura se programa después de presentar la primera captura de ese clic, no al
+ponerlo en cola en el navegador. Las capturas de arranque no cuentan como acuse. El puente
+anterior sigue usando los clics y el refresco de siempre. Una captura puede confirmar que
+el puente recibió el clic, no que la aplicación visitante lo aceptó.
+
 ## Puntero del puente serie
 
 Una vez disponible el Canvas, el invitado acepta `P 1 x y` (presionar),

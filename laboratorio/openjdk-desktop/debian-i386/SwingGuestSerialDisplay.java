@@ -226,6 +226,12 @@ public final class SwingGuestSerialDisplay {
         }
     }
 
+    static int clickReceipt(String line) {
+        if (!line.matches("C2 [1-9][0-9]{0,9} [0-9]{1,3} [0-9]{1,3}"))
+            throw new IllegalArgumentException("invalid negotiated click");
+        return Integer.parseInt(line.split(" ")[1]);
+    }
+
     private static void frames(Robot robot, X11VisibleWindow x11, String pinnedTitle, boolean tall) throws Exception {
         final int width = tall ? 800 : WIDTH, height = tall ? 600 : HEIGHT;
         if (tall && !GraphicsEnvironment.getLocalGraphicsEnvironment().getDefaultScreenDevice()
@@ -250,12 +256,22 @@ public final class SwingGuestSerialDisplay {
                     System.out.println("APKC_LOCAL_JAR_WINDOW_MAPPED");
                     if (tall) System.out.println("APKC_LOCAL_JAR_SCREEN_800_600_V1");
                     System.out.println("APKC_LOCAL_JAR_POINTER_V1");
+                    System.out.println("APKC_LOCAL_JAR_CLICK_RECEIPT_V1");
                     System.out.println("APKC_LOCAL_JAR_FRAME_REUSE_V1");
                     System.out.println("APKC_LOCAL_JAR_CTRL_V1");
                     System.out.println("APKC_LOCAL_JAR_SPECIAL_KEYS_V1");
                     System.out.println("APKC_LOCAL_JAR_PATH_TEXT_V1");
                 }
                 switch (words[0]) {
+                    case "C2": {
+                        if (x11 == null) throw new IllegalArgumentException("unexpected negotiated click");
+                        int receipt = clickReceipt(line);
+                        String[] click = {"C", words[2], words[3]};
+                        if (trace == null) pointer.apply(click);
+                        else trace.apply(pointer, click);
+                        System.out.println("SWING_FRAME_CLICK " + receipt + " " + png(capture(robot, width, height)));
+                        continue;
+                    }
                     case "C":
                     case "P":
                     case "M":

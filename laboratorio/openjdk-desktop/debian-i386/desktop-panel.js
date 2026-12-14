@@ -50,7 +50,24 @@ export function desktopPanel(vm, canvas, session, onMarker, onFrame, {tall=false
     refreshTimers = [650, 1900].map(ms => setTimeout(refresh.request, ms));
   }
   function send(msg) { if (!closed) vm.serial_send_bytes(1, encoder.encode(msg + "\n")); }
-  let canReuse=false, displayed=0;
+  let canReuse=false, displayed=0, clickReceipts=false, clickID=0, waitingClick=0, clickTimeout=null;
+  function clickSettled(receipt) {
+    if (closed || receipt===0 || receipt!==waitingClick) return;
+    waitingClick=0;
+    clearTimeout(clickTimeout);
+    clickTimeout=null;
+    if(!document?.hidden) settle();
+  }
+  function tap(target) {
+    if(!clickReceipts || clickID===0x7fffffff){send("C " + target);settle();return;}
+    refreshTimers.forEach(clearTimeout);
+    refreshTimers=[];
+    clearTimeout(clickTimeout);
+    const receipt=++clickID;
+    waitingClick=receipt;
+    clickTimeout=setTimeout(()=>clickSettled(receipt),120_000);
+    send("C2 " + receipt + " " + target);
+  }
   const refresh=desktopRefresh(()=>send(canReuse ? "S2 " + (drawn===frame ? displayed : 0) : "S"));
   function presented() {
     dragProbe = false;
@@ -99,9 +116,16 @@ export function desktopPanel(vm, canvas, session, onMarker, onFrame, {tall=false
           drawn===frame && session.acceptsFrame() && session.activeFrame()) presented();
       return;
     }
-    let data, pictureID=0;
+    let data, pictureID=0, receipt=0;
     if (complete.startsWith("SWING_FRAME_PNG ")) {
       data = complete.slice(16);
+    } else if (complete.startsWith("SWING_FRAME_CLICK ")) {
+      if(!clickReceipts) return;
+      const boundary=complete.indexOf(" ",18);
+      if(boundary<0) return;
+      receipt=version(complete.slice(18,boundary));
+      if(receipt===0 || receipt!==waitingClick) return;
+      data=complete.slice(boundary+1);
     } else if (complete.startsWith("SWING_FRAME_PNG_V2 ")) {
       if (!canReuse) return;
       const boundary=complete.indexOf(" ",19);
@@ -113,6 +137,7 @@ export function desktopPanel(vm, canvas, session, onMarker, onFrame, {tall=false
       if (complete === "APKC_LOCAL_JAR_SCREEN_800_600_V1" && tall && session.acceptsFrame() &&
           canvas.width === 800 && canvas.height === 600) screenReady = true;
       if (complete === "APKC_LOCAL_JAR_POINTER_V1" && session.acceptsFrame()) dragSupported = true;
+      if (complete === "APKC_LOCAL_JAR_CLICK_RECEIPT_V1" && session.acceptsFrame()) clickReceipts = true;
       if (complete === "APKC_LOCAL_JAR_SPECIAL_KEYS_V1" && session.acceptsFrame()) specialSupported = true;
       if (complete === "APKC_LOCAL_JAR_PATH_TEXT_V1" && session.acceptsFrame()) pathTextSupported = true;
       if (complete === "APKC_LOCAL_JAR_CTRL_V1" && session.acceptsFrame()) ctrlSupported = true;
@@ -124,14 +149,20 @@ export function desktopPanel(vm, canvas, session, onMarker, onFrame, {tall=false
     const sequence = ++frame;
     const img = new Image();
     img.onload = () => {
+      if (receipt!==0 && receipt!==waitingClick) return;
       if (closed || !session.acceptsFrame() || sequence <= drawn ||
-          img.width !== canvas.width || img.height !== canvas.height) return;
+          img.width !== canvas.width || img.height !== canvas.height) {
+        if (!closed && session.acceptsFrame()) clickSettled(receipt);
+        return;
+      }
       if (!session.activeFrame()) return;
       drawn = sequence;
       displayed=pictureID;
       context.drawImage(img, 0, 0);
       presented();
+      clickSettled(receipt);
     };
+    img.onerror=()=>{if(session.acceptsFrame())clickSettled(receipt);};
     img.src = "data:image/png;base64," + data;
   }
   function point(ev) {
@@ -217,7 +248,7 @@ export function desktopPanel(vm, canvas, session, onMarker, onFrame, {tall=false
     clearTimeout(dragTimer); dragTimer = undefined;
     if (active.held) { send("R 1 " + target); settle(); }
     else if (!active.moved && Math.hypot(ev.clientX - active.x, ev.clientY - active.y) <= 8) {
-      send("C " + target); settle();
+      tap(target);
     }
   }
   function pressEnter() {
@@ -282,6 +313,8 @@ export function desktopPanel(vm, canvas, session, onMarker, onFrame, {tall=false
       refresh.close();
       closed = true;
       refreshTimers.forEach(clearTimeout);
+      waitingClick=0;
+      clearTimeout(clickTimeout);
       vm.remove_listener("serial0-output-byte", serial);
       for (const [event, handler] of Object.entries(pointers)) canvas.removeEventListener(event, handler);
       canvas.removeEventListener("keydown", keydown);

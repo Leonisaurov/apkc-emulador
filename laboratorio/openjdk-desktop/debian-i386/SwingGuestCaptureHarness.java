@@ -18,6 +18,12 @@ public class SwingGuestCaptureHarness {
         check(restored.getRGB(19, 33) == color);
     }
     public static void main(String[] args) throws Exception {
+        check(SwingGuestSerialDisplay.clickReceipt("C2 1 206 457")==1);
+        check(SwingGuestSerialDisplay.clickReceipt("C2 2147483647 0 599")==Integer.MAX_VALUE);
+        for (String invalid : new String[]{"C2 0 0 0","C2 2147483648 0 0","C2 1  0 0","C2 2 0 -1","C2 3 0 0 tail"}) {
+            try { SwingGuestSerialDisplay.clickReceipt(invalid); throw new AssertionError("bad click accepted"); }
+            catch (IllegalArgumentException expected) {}
+        }
         BufferedImage shot = new BufferedImage(640, 480, BufferedImage.TYPE_INT_RGB);
         var first = new SwingGuestSerialDisplay.ReusableCapture();
         full(first.sample(shot, 0), 1, 0xff000000);
