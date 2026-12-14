@@ -350,3 +350,10 @@ incluido el solapamiento. Recorta el destino al borde, respeta DECOM y no
 mueve el cursor. No copia imágenes ni permite acceder a la otra pantalla.
 Comparte el presupuesto acotado de las demás operaciones rectangulares.
 Referencia: [manual VT420](https://vt100.net/mirror/mds-199909/cd3/term/vt420rm2.pdf#page=184).
+
+Los controles C0 admitidos (por ejemplo CR, LF, TAB, BS y SO/SI) se aplican
+en el orden de recepción incluso dentro de ESC y CSI; el análisis continúa
+después del control. NUL y DEL no consumen la secuencia. CAN y SUB siguen
+cancelándola. No se ejecutan controles de cursor incrustados en los datos
+de OSC, DCS o APC. Referencia: [guía VT100 de Digital, capítulos 3 y
+apéndice A](https://oldmanprogrammer.net/webapps/vt100/doc/vt100-ug/chapter3.html).

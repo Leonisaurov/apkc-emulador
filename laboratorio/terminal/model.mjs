@@ -571,6 +571,16 @@ export class TerminalModel {
     else return false;
     return true;
   }
+  c0(n){
+    if(n===14||n===15)this.screen.gl=n===14?1:0;
+    else if(n===13)this.cursor(0,this.screen.y);
+    else if(n===10||n===11||n===12){
+      if(this.newLineMode)this.cursor(0,this.screen.y);
+      this.linefeed();
+    }
+    else if(n===8)this.cursor(this.screen.x-1,this.screen.y);
+    else if(n===9)this.tab(1,true);
+  }
   consume(ch,replies=null){
     const n=ch.codePointAt(0);
     if(n===0x18||n===0x1a){
@@ -594,6 +604,14 @@ export class TerminalModel {
     if(n===27){
       if(this.state!=="text")this.lastGraphic=null;
       this.state="esc";this.sequence="";this.designation=null;return;
+    }
+    // VT100 executes embedded C0 controls without consuming the ESC/CSI.
+    // Strings, CAN/SUB and ESC restart are handled above, and DEL is inert.
+    if(n===127)return;
+    if(n<32){
+      if(n>=8&&n<=15)this.lastGraphic=null;
+      this.c0(n);
+      return;
     }
     if(this.state==="esc"||this.state==="escIntermediate"){
       if(n>=32&&n<=47){
@@ -628,13 +646,5 @@ export class TerminalModel {
     this.lastGraphic=null;
     if(this.indexControl(n))return;
     if([0x90,0x98,0x9d,0x9e,0x9f].includes(n)){this.startString({0x90:"dcs",0x9d:"osc",0x9f:"apc"}[n]??null);return;}
-    if(n===14||n===15)this.screen.gl=n===14?1:0;
-    else if(n===13)this.cursor(0,this.screen.y);
-    else if(n===10||n===11||n===12){
-      if(this.newLineMode)this.cursor(0,this.screen.y);
-      this.linefeed();
-    }
-    else if(n===8)this.cursor(this.screen.x-1,this.screen.y);
-    else if(n===9)this.tab(1,true);
   }
 }

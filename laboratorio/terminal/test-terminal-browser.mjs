@@ -615,6 +615,15 @@ try{
   console.log("APKC_CHROMIUM_DECSTR_KEEPS_SCREEN_AND_RESETS_INPUT_AND_RENDITION_OK");
 
   await page.evaluate(()=>{
+    const t=window.apkcTerminalFixture,e=new TextEncoder();
+    for(const s of ["\x1bc\x1b[?25lTOP\x1b[3;", "\n\x00\x7f", "4HOK"])t.output(e.encode(s));
+  });
+  await visibleRows.nth(2).getByText("OK",{exact:true}).waitFor();
+  assert.equal((await visibleRows.nth(0).innerText()).slice(0,5),"TOP  ");
+  assert.equal((await visibleRows.nth(2).innerText()).slice(0,5),"   OK");
+  console.log("APKC_CHROMIUM_FRAGMENTED_C0_DEL_CURSOR_ADDRESS_OK");
+
+  await page.evaluate(()=>{
     const e=new TextEncoder(),term=window.apkcTerminalFixture;
     term.finish();
     term.output(e.encode("\x1b[5n"));
