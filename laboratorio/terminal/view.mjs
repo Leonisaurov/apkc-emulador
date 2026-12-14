@@ -218,20 +218,28 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
           cells.every((cell,x)=>cell===old.cells[x]))continue;
       const line=doc.createElement("div");
       line.className="apkc-terminal-row";
-      let span=null,previous="",text="";
+      let textSpan=null,previous="",text="";
       for(let x=0;x<model.cols;x++){
         const look=style(cells[x],x===cursor?cursorStyle:0,reverse);
-        const id=[look.fg,look.bg,+look.bold,+look.italic,+look.underline,+look.strike,+look.overline,look.cursorStyle].join("/");
+        const id=[look.fg,look.bg,+look.bold,+look.italic,look.underline||0,+look.strike,+look.overline,look.cursorStyle].join("/");
         if(id!==previous){
-          if(span)span.textContent=text;
+          if(textSpan)textSpan.textContent=text;
           text="";
-          span=doc.createElement("span");
+          const span=doc.createElement("span");
+          textSpan=span;
           span.style.color=look.fg;
           span.style.backgroundColor=look.bg;
           if(look.bold)span.style.fontWeight="bold";
           if(look.italic)span.style.fontStyle="italic";
-          if(look.underline||look.strike||look.overline)
-            span.style.textDecorationLine=[look.underline?"underline":"",look.strike?"line-through":"",look.overline?"overline":""].filter(Boolean).join(" ");
+          if(look.underline===true||look.strike||look.overline)
+            span.style.textDecorationLine=[look.underline===true?"underline":"",look.strike?"line-through":"",look.overline?"overline":""].filter(Boolean).join(" ");
+          if(typeof look.underline==="string"){
+            // A styled underline must not double or wave the strike/overline.
+            textSpan=doc.createElement("span");
+            textSpan.style.textDecorationLine="underline";
+            textSpan.style.textDecorationStyle=look.underline;
+            span.append(textSpan);
+          }
           if(look.cursorStyle){
             span.className="apkc-terminal-cursor";
             span.dataset.cursorStyle=look.cursorStyle;
@@ -247,7 +255,7 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
         // No glyph in the DOM also keeps selections/accessibility from revealing it.
         text+=cells[x].conceal?" ":cells[x].ch;
       }
-      if(span)span.textContent=text;
+      if(textSpan)textSpan.textContent=text;
       if(old)old.line.replaceWith(line);
       else display.append(line);
       painted[y]={line,cells:cells.slice(),cursor,cursorStyle};

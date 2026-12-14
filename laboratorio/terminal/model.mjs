@@ -20,6 +20,7 @@ const MAX_IMAGES=4, MAX_IMAGE_PIXELS=262144;
 const blank=Object.freeze({ch:" ",fg:-1,bg:-1,bold:false,faint:false,inverse:false,italic:false,underline:false,strike:false,overline:false,conceal:false});
 const normal=Object.freeze({fg:-1,bg:-1,bold:false,faint:false,inverse:false,italic:false,underline:false,strike:false,overline:false,conceal:false});
 const MAX_STYLE_STACK=10;
+const UNDERLINE_STYLES=Object.freeze([false,true,"double","wavy","dotted","dashed"]);
 const styleFields=new Map([[1,"bold"],[2,"faint"],[3,"italic"],[4,"underline"],[7,"inverse"],[8,"conceal"],[9,"strike"],[30,"fg"],[31,"bg"]]);
 const specialGraphics=Array.from("◆▒␉␌␍␊°±␤␋┘┐┌└┼⎺⎻─⎼⎽├┤┴┬│≤≥π≠£·");
 const clamp=(n,min,max)=>Math.min(max,Math.max(min,n));
@@ -337,6 +338,11 @@ export class TerminalModel {
       if(parts[i].includes(":")){
         const field=parts[i].split(":");
         const [code,mode,first]=field;
+        if(code==="4"){
+          const value=field.length===2?mode:field.length===3&&mode===""?first:null;
+          if(value!==null&&/^[0-5]$/.test(value))attr.underline=UNDERLINE_STYLES[Number(value)];
+          continue;
+        }
         if(code!=="38"&&code!=="48")continue;
         let color=null;
         if(mode==="5"&&field.length===3)color=sample(first);
@@ -352,7 +358,7 @@ export class TerminalModel {
       else if(p===2)attr.faint=true;
       else if(p===22){attr.bold=false;attr.faint=false;}
       else if(p===3||p===23)attr.italic=p===3;
-      else if(p===4||p===24)attr.underline=p===4;
+      else if(p===4||p===21||p===24)attr.underline=p===21?"double":p===4;
       else if(p===7)attr.inverse=true;
       else if(p===27)attr.inverse=false;
       else if(p===8||p===28)attr.conceal=p===8;

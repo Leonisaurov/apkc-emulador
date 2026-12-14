@@ -434,6 +434,16 @@ assert.deepEqual(overline.screen.grid[0].slice(0,4).map(c=>[
     ["C",true,false,false,false],["D",false,false,false,false]]);
 send("\x1b[53m\x1b[K",overline);
 assert(overline.screen.grid[0].slice(4).every(c=>!c.overline),"erase cannot add overlines");
+const underlineKinds=new TerminalModel(16,3);
+for (const byte of new TextEncoder().encode("\x1b[1;9;53;21mA\x1b7\x1b[24mB\x1b8\x1b[4::3mC\x1b[4:2:3mD\x1b[4:9mE\x1b[4:4mF\x1b[4:5mG\x1b[4:0mH\x1b[4:1mI\x1b[0mJ"))
+  underlineKinds.write(Uint8Array.of(byte));
+assert.deepEqual(underlineKinds.screen.grid[0].slice(0,9).map(c=>[c.ch,c.underline,c.bold,c.strike,c.overline]),[
+  ["A","double",true,true,true],["C","wavy",true,true,true],["D","wavy",true,true,true],
+  ["E","wavy",true,true,true],["F","dotted",true,true,true],["G","dashed",true,true,true],
+  ["H",false,true,true,true],["I",true,true,true,true],["J",false,false,false,false]
+]);
+send("\x1b[4:2m\x1b[K",underlineKinds);
+assert(underlineKinds.screen.grid[0].slice(9).every(c=>!c.underline),"erase doesn't inherit styled underline");
 const strike=new TerminalModel(12,3);
 strike.write(new TextEncoder().encode("\x1b[1;2;4;9mA\x1b7\x1b[22mB\x1b[29mC\x1b[2K\x1b8D\x1b[0mE"));
 const strikeRow=strike.screen.grid[0];

@@ -203,6 +203,29 @@ try{
     ["","none"],["C","overline"],["D","none"]
   ]);
   console.log("APKC_TERMINAL_CHROMIUM_ECMA48_OVERLINE_OK");
+  const smulx=n=>execFileSync("tput",["-T","tmux-256color","Smulx",String(n)]);
+  const styled=Buffer.concat([
+    Buffer.from("\x1bc\x1b[?25l\x1b[9;53m"),
+    ...[0,1,2,3,4,5].flatMap((n)=>[smulx(n),Buffer.from(String(n))]),Buffer.from("\x1b[8mX\x1b[0mStyled")
+  ]);
+  await page.evaluate(bytes=>{
+    for(const byte of bytes)window.apkcTerminalFixture.output(Uint8Array.of(byte));
+  },[...styled]);
+  await visibleRows.nth(0).getByText("Styled",{exact:true}).waitFor();
+  const styledRows=await visibleRows.nth(0).locator(":scope > span").evaluateAll(nodes=>nodes.map(node=>{
+    const outer=getComputedStyle(node),inner=node.firstElementChild;
+    const normalized=s=>s.split(" ").sort().join(" ");
+    return [node.textContent.trimEnd(),normalized(outer.textDecorationLine),outer.textDecorationStyle,
+      inner?getComputedStyle(inner).textDecorationStyle:null];
+  }));
+  assert.deepEqual(styledRows.slice(0,7),[
+    ["0","line-through overline","solid",null],["1","line-through overline underline","solid",null],
+    ...["double","wavy","dotted","dashed"].map((style,i)=>[String(i+2),"line-through overline","solid",style]),
+    [" Styled","none","solid",null]
+  ]);
+  assert(!(await visibleRows.nth(0).textContent()).includes("X"));
+  console.log("APKC_CHROMIUM_REAL_NCURSES_SMULX_STYLE_AND_DECORATION_ISOLATION_OK");
+
   // The installed xterm terminfo supplies the faint and strike sequences.
   const tputAttr=name=>execFileSync("tput",["-T","xterm-256color",name]);
   const hidden=Buffer.concat([Buffer.from("\x1bc\x1b[?25l\x1b[44;4;9m["),
