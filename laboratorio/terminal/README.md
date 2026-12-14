@@ -28,7 +28,10 @@ misma vista a una JVM en el invitado preparado con PTY.
   256 colores indexados (SGR con punto y coma), texto brillante, inverso, cursiva y subrayado (SGR),
   cursor visible/oculto y repetición del último carácter gráfico (CSI REP), hasta 240 copias por
   comando. Dibujo DEC ACS para bordes de aplicaciones curses (G0/G1, SI/SO),
-  y pantalla alterna. El modo DEC DECAWM activa o desactiva el salto
+  y pantalla alterna. [DECSTR](https://invisible-island.net/xterm/manpage/xterm.html)
+  restablece los modos VT admitidos sin vaciar el búfer actual; conserva
+  los tabuladores y sigue el valor inicial de autowrap de la vista.
+  El modo DEC DECAWM activa o desactiva el salto
   automático al final de una fila. OSC, DCS, APC, PM y SOS se descartan; no activan
   enlaces, portapapeles ni scripts. No hay HTML interpretado.
 - [ECMA-48 DSR](https://ecma-international.org/wp-content/uploads/ECMA-48_5th_edition_june_1991.pdf#page=53):

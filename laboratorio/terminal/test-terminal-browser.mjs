@@ -600,6 +600,21 @@ try{
   assert.equal((await visibleRows.nth(3).innerText()).slice(0,9),"  B     C");
   console.log("APKC_CHROMIUM_FRAGMENTED_ALTERNATE_CURSOR_ADDRESS_AND_TAB_RESET_OK");
   await page.evaluate(()=>{
+    const t=window.apkcTerminalFixture,e=new TextEncoder();
+    for(const s of ["\x1bc\x1b[1;2H\x1b[31mKEEP\x1b[?25l\x1b[?1h\x1b[4h\x1b[3;4H\x1b[!", "pNEW"])t.output(e.encode(s));
+  });
+  await visibleRows.nth(0).getByText("KEEP",{exact:true}).waitFor();
+  await visibleRows.nth(2).getByText("NEW",{exact:true}).waitFor();
+  assert.equal(await visibleRows.nth(0).getByText("KEEP",{exact:true}).evaluate(n=>getComputedStyle(n).color),"rgb(224, 91, 98)");
+  assert.equal(await visibleRows.nth(2).getByText("NEW",{exact:true}).evaluate(n=>getComputedStyle(n).color),"rgb(228, 233, 240)");
+  assert.equal(await surface.locator(".apkc-terminal-cursor").count(),1);
+  await surface.focus();
+  await page.keyboard.press("ArrowUp");
+  assert.equal(await page.locator("#receipt").innerText(),"bytes: 1b 5b 41");
+  await page.locator("#receipt").evaluate(n=>n.textContent="no reply");
+  console.log("APKC_CHROMIUM_DECSTR_KEEPS_SCREEN_AND_RESETS_INPUT_AND_RENDITION_OK");
+
+  await page.evaluate(()=>{
     const e=new TextEncoder(),term=window.apkcTerminalFixture;
     term.finish();
     term.output(e.encode("\x1b[5n"));

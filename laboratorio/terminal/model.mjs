@@ -393,8 +393,20 @@ export class TerminalModel {
     for(let y=0;y<h;y++)for(let x=0;x<w;x++)b.grid[ty+y][tx+x]=rows[y][x];
     // Read all source cells before writing any target cell to support overlap.
   }
+  softReset(){
+    // Reset the supported VT controls to this terminal's defaults without
+    // replacing the active page, its text/images, custom tabs or live cursor.
+    const b=this.screen;
+    this.attr=normal;this.cursorVisible=true;this.cursorStyle=2;
+    this.applicationCursor=false;this.applicationKeypad=false;
+    this.insertMode=false;this.autoWrap=true;
+    b.origin=false;b.top=0;b.bottom=this.rows-1;b.wrap=false;
+    b.g0=false;b.g1=false;b.gl=0;
+    b.saved={x:0,y:0,attr:normal,g0:false,g1:false,gl:0,origin:false};
+  }
   csi(final,replies){
     const seq=this.sequence;
+    if(final==="p"&&seq==="!"){this.softReset();return;}
     if(final==="v"&&seq.endsWith("$")){
       this.copyRectText(seq);
       return;
