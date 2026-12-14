@@ -8,12 +8,14 @@ const served=new Map([
 ]);
 for(const f of fs.readdirSync(toolkit))if(/^[a-z-]+\.(css|mjs)$/.test(f))served.set('/terminal/'+f,path.join(toolkit,f));
 let capability=false;
+const wide=process.argv.includes("--wide");
 const server=http.createServer((q,r)=>{
   if(q.method!=="GET")return r.writeHead(405).end();
   if(q.url==='/sizes'){
     const profile={kernel:1,boot:2,disk:3,ttyVersion:1};
     profile.ttyArgvVersion=1;profile.x11WideVersion=1;
     if(capability)profile.mixedX11Version=1;
+    if(wide)profile.mixedX11WideVersion=1;
     return r.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify(profile));
   }
   if(!served.has(q.url))return r.writeHead(404).end();
@@ -68,7 +70,8 @@ const server=http.createServer((q,r)=>{
     await page.reload();
     await page.locator("#executable-mode").waitFor();
     assert.equal(await page.locator("#executable-mode").inputValue(),"mixed");
-    assert(await page.locator("#wide-desktop-label").isHidden());
+    assert.equal(await page.locator("#wide-desktop-label").isVisible(),wide);
+    if(wide)await page.locator("#wide-desktop").check();
     assert(await page.locator("#launch-args-panel").isHidden());
     await page.locator("#jar-file").setInputFiles(fixture);
     await page.locator("#boot-jar").tap();
@@ -85,7 +88,8 @@ const server=http.createServer((q,r)=>{
     assert(options.uart1&&options.uart2&&options.net_device.type==="none");
     assert.match(options.cmdline,/ apkc\.mixed=1/);
     assert.match(options.cmdline,/ 8250\.share_irqs=1(?: |$)/);
-    assert.doesNotMatch(options.cmdline,/apkc\.(terminal|x11-screen|javafx|xcalc)/);
+    assert.doesNotMatch(options.cmdline,/apkc\.(terminal|javafx|xcalc)/);
+    assert.equal(options.cmdline.includes("apkc.x11-screen=1024x768"),wide);
     await page.evaluate(()=>{
       line(2,"APKC_TTY_READY 24 80");
       line(2,"APKC_TTY_DATA "+btoa("first-local-line"));
@@ -105,7 +109,12 @@ const server=http.createServer((q,r)=>{
       line(0,png(64,48)); // wrong geometry
     });
     assert(await canvas.isHidden());
-    await page.evaluate(()=>line(0,png()));
+    if(wide){
+      await page.evaluate(()=>line(0,png(1024,768)));
+      assert(await canvas.isHidden(),"wide frame without the guest geometry marker");
+      await page.evaluate(()=>line(0,"APKC_LOCAL_JAR_SCREEN_1024_768_V1"));
+    }
+    await page.evaluate(wide=>line(0,wide?png(1024,768):png()),wide);
     await visible(canvas,true);
     await visible(terminal,false);
     assert.equal(await toggle.textContent(),"Ver consola");
@@ -134,7 +143,7 @@ const server=http.createServer((q,r)=>{
     await page.getByText("final-hidden-line",{exact:true}).waitFor();
     assert.equal(await page.evaluate(()=>vmCount),1);
     assert.deepEqual(bad,[]);
-    console.log("APKC_MIXED_MOBILE_ONE_VM_TWO_UARTS_VALID_FRAME_TOGGLE_AND_HISTORY_OK");
+    console.log("APKC_MIXED_MOBILE_ONE_VM_TWO_UARTS_VALID_FRAME_TOGGLE_AND_HISTORY_OK",wide?"1024x768":"640x480");
   }catch(error){console.error("fixture",await page.locator("#status").textContent(),bad);throw error;}
   finally{await browser.close();await new Promise(r=>server.close(r));}
 })().catch(e=>{console.error(e);server.close();process.exitCode=1;});

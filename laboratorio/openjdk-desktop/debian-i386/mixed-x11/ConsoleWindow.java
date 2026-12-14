@@ -13,7 +13,7 @@ public final class ConsoleWindow {
         var clicks = new AtomicInteger();
         console.printf("MIXED_START %d%n", pid);
         String first = console.readLine("MIXED_COMMAND> ");
-        if ("window".equals(first)) {
+        if ("window".equals(first) || "wide".equals(first)) {
             EventQueue.invokeAndWait(() -> {
                 var frame = new JFrame("APKC Mixed Mode");
                 frame.setDefaultCloseOperation(JFrame.DISPOSE_ON_CLOSE);
@@ -26,7 +26,8 @@ public final class ConsoleWindow {
                     System.out.printf("MIXED_CLICK %d %d%n", pid, clicks.incrementAndGet());
                 });
                 frame.add(button);
-                frame.setBounds(50, 80, 250, 120);
+                if ("wide".equals(first)) frame.setBounds(760, 540, 220, 120);
+                else frame.setBounds(50, 80, 250, 120);
                 frame.setVisible(true);
             });
         } else if (!"cli".equals(first)) {

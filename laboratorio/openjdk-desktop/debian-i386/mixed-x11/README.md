@@ -10,7 +10,10 @@ disco; no permite activar el modo en otro disco. Instala los recursos con
 `laboratorio/preparar-java-desktop.py` y arranca `laboratorio/servir.py`.
 Selecciona el modo experimental y abre el JAR. En el invitado hay que
 arrancar con `apkc.mixed=1 8250.share_irqs=1`, sin combinar opciones de terminal independiente,
-ELF, D8, JavaFX, argumentos o geometría alternativa.
+ELF, D8, JavaFX ni argumentos. Para 1024 × 768 prepara la imagen con
+`--local-x11-wide` y verifica también `mixed-x11-wide-profile.sha256`; solo
+ese disco permite combinarlo con `apkc.x11-screen=1024x768`. No se admiten
+otros tamaños en el modo combinado.
 
 | Canal | Navegador → invitado | Invitado → navegador |
 |---|---|---|
@@ -23,12 +26,16 @@ IRQ4 en el v86 fijado. El invitado devuelve
 `APKC_LOCAL_JAR_MIXED_X11_V1` por UART0. Los datos del JAR se encapsulan por
 UART2 como datos de la PTY y no pueden anunciar una ventana. Como para el
 modo gráfico existente, la detección requiere un marcador de ventana
-visible **y** un frame actual descodificado. La prueba queda en 640 × 480.
+visible **y** un frame actual descodificado. La geometría por defecto es
+640 × 480; cuando se pide el perfil de 1024 × 768, el detector confirma
+que la raíz X11 autenticada tenga ese tamaño antes de buscar la ventana.
 
 Compila el JAR de prueba con Java 17 (`jar cfe console-window.jar
 ConsoleWindow ConsoleWindow.class`). Primero debe aparecer `MIXED_START
 <PID>` en la consola. Envía `window` y Enter: el botón Swing aparece y
 un clic lo vuelve verde; la cola PTY original recibe `MIXED_CLICK <PID> 1`.
+En el perfil ancho, envía `wide` en vez de `window` para ubicar el botón
+íntegramente fuera del rectángulo de 640 × 480.
 Al volver a consola, envía por ejemplo `México` y Enter; aparece
 `MIXED_END <PID> 1 México`, con el mismo PID, antes de salir. En otro
 arranque con `cli` no debe aparecer ninguna ventana y la terminal debe
@@ -72,8 +79,14 @@ Compila `IdleViewsProbe.java` y empaquétalo con
 `jar cfe idle-views.jar IdleViewsProbe IdleViewsProbe.class`. Ejecuta:
 
     CHROME=/ruta/a/chromium node verify-idle-views.cjs http://127.0.0.1:PUERTO idle-views.jar
+    CHROME=/ruta/a/chromium node verify-idle-views.cjs http://127.0.0.1:PUERTO idle-views.jar --wide
 
 El perfil estándar debe elegir este modo sin cambiar el selector. Esta
 prueba comprueba que no se modifica el DOM de la terminal tapada, que
 no se solicitan ni dibujan capturas con X11 tapado y que ambos estados
 se recuperan en un mismo PID.
+
+
+Con `--wide` la prueba abre una ventana completamente fuera de los
+primeros 640 × 480 píxeles, comprueba su color real y repite el cambio
+entre consola y ventana sin reiniciar Java.

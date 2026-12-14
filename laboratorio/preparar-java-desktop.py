@@ -85,6 +85,13 @@ def main():
                     or x11_wide.read_text(encoding='ascii') != digest(assets['guest-disk']) + '\n'):
                 raise ValueError('el perfil X11 amplio no corresponde al disco')
             assets['x11-wide-profile.sha256'] = x11_wide
+        mixed_wide = args.artifacts / 'mixed-x11-wide-profile.sha256'
+        if mixed_wide.is_file():
+            if ('mixed-x11-profile.sha256' not in assets or 'x11-wide-profile.sha256' not in assets
+                    or mixed_wide.stat().st_size != 65
+                    or mixed_wide.read_text(encoding='ascii') != mixed.read_text(encoding='ascii')):
+                raise ValueError('el perfil mixto amplio no corresponde al disco mixto X11')
+            assets['mixed-x11-wide-profile.sha256'] = mixed_wide
         (dest / 'x11-wide-profile.sha256').unlink(missing_ok=True)
         jar_intake = args.artifacts / 'jar-intake-v2.sha256'
         if jar_intake.is_file():
@@ -98,6 +105,7 @@ def main():
         (dest / 'terminal-profile.sha256').unlink(missing_ok=True)
         (dest / 'terminal-argv-profile.sha256').unlink(missing_ok=True)
         (dest / 'mixed-x11-profile.sha256').unlink(missing_ok=True)
+        (dest / 'mixed-x11-wide-profile.sha256').unlink(missing_ok=True)
         for name, source in assets.items():
             tmp = dest / ('.staging-' + name)
             try:

@@ -391,6 +391,17 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
       }
     }else onInput(enc.encode(mouseWire(press.button,cell??press.cell,true)));
   }
+  function onWheel(event){
+    if(destroyed||finished||suspended||!model.sgrMouseButtons||!event.isTrusted||
+       event.shiftKey||event.ctrlKey||event.metaKey||!Number.isFinite(event.deltaY)||
+       Math.abs(event.deltaY)<=Math.abs(event.deltaX))return;
+    const cell=mouseCell(event);
+    if(!cell)return;
+    // Wheel movement is a press-only SGR event. Send one bounded pulse per
+    // browser event without exposing magnitude, pixel position or device kind.
+    const button=(event.deltaY<0?64:65)|(event.altKey?8:0);
+    if(onInput(enc.encode(mouseWire(button,cell,false)))!==false)event.preventDefault();
+  }
   function onMouseMenu(event){
     if(!destroyed&&!finished&&!suspended&&model.sgrMouseButtons&&event.isTrusted&&!event.shiftKey&&mouseCell(event))event.preventDefault();
   }
@@ -400,6 +411,7 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
   display.addEventListener("pointercancel",onPointerEnd);
   display.addEventListener("lostpointercapture",onPointerEnd);
   display.addEventListener("contextmenu",onMouseMenu);
+  display.addEventListener("wheel",onWheel,{passive:false});
   function reportFocus(event){
     // Limit reporting to changes on this terminal's input surface. Do not
     // expose window focus/visibility, relatedTarget or unsolicited state.
@@ -475,6 +487,7 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
       display.removeEventListener("pointercancel",onPointerEnd);
       display.removeEventListener("lostpointercapture",onPointerEnd);
       display.removeEventListener("contextmenu",onMouseMenu);
+      display.removeEventListener("wheel",onWheel);
       screen.removeEventListener("keydown",input);
       screen.removeEventListener("paste",paste);
       screen.removeEventListener("focus",reportFocus);

@@ -202,8 +202,9 @@ def main():
     if args.local_x11_wide and (not args.local_jar_loader or args.local_javafx_packages or args.builtin_d8_proof):
         parser.error("wide X11 requires the local JAR loader, without the isolated JavaFX/D8 profiles")
     if args.local_mixed_x11 and (not (args.local_tty and args.local_jar_loader and args.offline)
-            or args.local_javafx_packages or args.builtin_d8_proof):
-        parser.error("mixed X11 requires the offline standard local JAR and PTY, without JavaFX or D8")
+            or args.local_javafx_packages or args.builtin_d8_proof
+            or args.local_x11_fixture or args.local_x11_xcalc):
+        parser.error("mixed X11 requires the offline standard local JAR and PTY, without native ELF, JavaFX or D8")
     if args.local_tty_terminfo and (not args.local_tty or args.builtin_d8_proof or args.local_javafx_packages):
         parser.error("APKC terminfo requires the standard local PTY, without JavaFX or D8")
     if args.builtin_d8_proof:
@@ -301,6 +302,10 @@ def main():
                 wide_marker = root / "opt/apkc-x11-screen-wide-v1"
                 wide_marker.write_text("1024x768\n", encoding="ascii")
                 wide_marker.chmod(0o444)
+                if args.local_mixed_x11:
+                    combined = root / "opt/apkc-mixed-x11-wide-v1"
+                    combined.write_text("1024x768\n", encoding="ascii")
+                    combined.chmod(0o444)
             if args.local_x11_xcalc:
                 xcalc = Path(working, "xcalc")
                 subprocess.run(["dpkg-deb", "-x", str(args.local_x11_xcalc), str(xcalc)], check=True)
@@ -374,8 +379,10 @@ def main():
         (args.output / "terminal-profile.sha256").write_text(pin, encoding="ascii")
         (args.output / "terminal-argv-profile.sha256").write_text(pin, encoding="ascii")
     if args.local_mixed_x11:
-        (args.output / "mixed-x11-profile.sha256").write_text(
-            sha256(args.output / "desktop.ext2") + "\n", encoding="ascii")
+        pin = sha256(args.output / "desktop.ext2") + "\n"
+        (args.output / "mixed-x11-profile.sha256").write_text(pin, encoding="ascii")
+        if args.local_x11_wide:
+            (args.output / "mixed-x11-wide-profile.sha256").write_text(pin, encoding="ascii")
     if args.builtin_d8_proof:
         (args.output / "d8-proof.sha256").write_text(
             sha256(args.output / "desktop.ext2") + "\n" + D8_PIN + "\n", encoding="ascii")

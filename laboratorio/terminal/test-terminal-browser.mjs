@@ -981,10 +981,45 @@ assert sorted(events)==sorted([curses.BUTTON1_PRESSED,curses.BUTTON1_RELEASED])
       await output([...txctl(false),...txctl(true)]);
       await mark();await mpage.mouse.up();
       assert.equal(await status(),"quiet","a stale release cannot reach the new tracking mode");
+      await mpage.locator(".apkc-terminal-grid").evaluate(el=>el.dispatchEvent(new WheelEvent("wheel",{
+        clientX:20, clientY:20, deltaY:-120, cancelable:true})));
+      assert.equal(await status(),"quiet","forged wheel is not forwarded");
+      for(const [dy,btn] of [[-120,64],[120,65]]){
+        await mark();
+        await mpage.mouse.wheel(0,dy);
+        await mpage.waitForFunction(want=>document.querySelector("#receipt").textContent===want,textBytes(txclick(btn,true)),{timeout:3000});
+        const report=Buffer.from((await status()).slice(7).replaceAll(" ",""),"hex");
+        execFileSync("python3",["-c",`
+import curses, sys
+w=curses.initscr()
+w.keypad(True)
+curses.mousemask(curses.ALL_MOUSE_EVENTS)
+assert w.getch()==curses.KEY_MOUSE
+_,x,y,z,flags=curses.getmouse()
+assert (x,y,z)==(4,3,0)
+assert flags==getattr(curses, "BUTTON"+sys.argv[1]+"_PRESSED")
+`,String(btn===64?4:5)],{input:report,timeout:3000,env:{...process.env,
+          TERM:"xterm-256color",LINES:"24",COLUMNS:"80"}});
+      }
+      await mark();await mpage.mouse.wheel(100,0);
+      await mpage.waitForTimeout(100);
+      assert.equal(await status(),"quiet","horizontal wheel stays local");
+      await mpage.keyboard.down("Shift");
+      await mpage.mouse.wheel(0,-120);
+      await mpage.waitForTimeout(100);
+      assert.equal(await status(),"quiet","Shift wheel stays local");
+      await mpage.keyboard.up("Shift");
+      console.log("APKC_CHROMIUM_SGR_WHEEL_POSITIONS_ACCEPTED_BY_REAL_NCURSES_OK");
+
     }
     await output(txctl(false));
     await mark();await tap();
     assert.equal(await status(),"quiet","disable leaves pointer local again");
+    if(!mobile){
+      await mpage.mouse.wheel(0,-120);
+      await mpage.waitForTimeout(100);
+      assert.equal(await status(),"quiet","disabled wheel stays local");
+    }
     await mpage.close();
   }
   console.log("APKC_CHROMIUM_DESKTOP_AND_TOUCH_SGR_MOUSE_REAL_TERMINFO_XM_AND_NCURSES_OK");

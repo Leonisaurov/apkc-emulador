@@ -93,13 +93,15 @@ public final class SwingGuestSerialDisplay {
         if (args.length == 0) {
             frames(robot, null, null, WIDTH, HEIGHT);
         } else {
-            try (X11VisibleWindow x11 = X11VisibleWindow.open(Path.of("/tmp/xauth"), Path.of("/tmp/.X11-unix/X81"))) {
+            int width = args[0].equals("--external-wide") ? 1024 : args[0].equals("--external-tall") ? 800 : WIDTH;
+            int height = args[0].equals("--external-wide") ? 768 : args[0].equals("--external-tall") ? 600 : HEIGHT;
+            try (X11VisibleWindow x11 = X11VisibleWindow.open(
+                    Path.of("/tmp/xauth"), Path.of("/tmp/.X11-unix/X81"), width, height)) {
                 frames(robot, x11, switch (args[0]) {
                     case "--external-native" -> "APKC Native Main";
                     case "--external-xcalc" -> "Calculator";
                     default -> null;
-                }, args[0].equals("--external-wide") ? 1024 : args[0].equals("--external-tall") ? 800 : WIDTH,
-                    args[0].equals("--external-wide") ? 768 : args[0].equals("--external-tall") ? 600 : HEIGHT);
+                }, width, height);
             } catch (Exception error) {
                 System.out.println("APKC_LOCAL_JAR_DISPLAY_FAILED");
                 throw error;

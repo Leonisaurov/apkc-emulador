@@ -1,6 +1,7 @@
 const {chromium}=require('playwright');
 const assert=require('node:assert/strict'),crypto=require('node:crypto'),fs=require('node:fs');
-const [origin,jar]=process.argv.slice(2);
+const [origin,jar,profile]=process.argv.slice(2);
+const wide=profile==="--wide";
 assert(/^http:\/\/127\.0\.0\.1:\d+$/.test(origin));
 const jarSHA=crypto.createHash('sha256').update(fs.readFileSync(jar)).digest('hex');
 (async()=>{
@@ -41,10 +42,10 @@ const jarSHA=crypto.createHash('sha256').update(fs.readFileSync(jar)).digest('he
   const texts=Array.from(document.querySelectorAll('#guest-terminal .apkc-terminal-row'),r=>r.textContent.trimEnd()).join('\n');
   return new RegExp(pattern).test(texts)?texts:null;
  },pattern,{timeout:150000});
- const color=rgb=>page.waitForFunction(rgb=>{
-  const c=document.querySelector('#openjdk'),p=c.getContext('2d').getImageData(110,155,1,1).data;
+ const color=rgb=>page.waitForFunction(({rgb,wide})=>{
+  const c=document.querySelector('#openjdk'),p=c.getContext('2d').getImageData(wide?800:110,wide?625:155,1,1).data;
   return !c.hidden&&rgb.every((v,i)=>p[i]===v)&&p[3]===255;
- },rgb,{timeout:150000});
+ },{rgb,wide},{timeout:150000});
  const typeLine=async value=>{
   await page.locator('#terminal-text').fill(value);
   await page.locator('#terminal-send').tap();
@@ -59,6 +60,7 @@ const jarSHA=crypto.createHash('sha256').update(fs.readFileSync(jar)).digest('he
   if(process.env.VIEWS_PROGRESS)reporter=setInterval(async()=>{try{
    console.log('PROGRESS',await page.evaluate(()=>({status:document.querySelector('#status').textContent,c:window.counts})));
   }catch{}},15000);
+  if(wide)await page.locator("#wide-desktop").check();
   await page.getByLabel('JAR local',{exact:true}).setInputFiles(jar);
   await page.getByRole('button',{name:'Abrir JAR',exact:true}).tap();
   await term.waitFor({timeout:300000});assert(await canvas.isHidden());
@@ -67,7 +69,11 @@ const jarSHA=crypto.createHash('sha256').update(fs.readFileSync(jar)).digest('he
   const serial=await page.evaluate(()=>window.serial||"");
   for(const marker of ['APKC_LOCAL_JAR_NIC_FREE','APKC_LOCAL_JAR_CD_READ_ONLY','APKC_LOCAL_JAR_SHA256 '+jarSHA,'APKC_LOCAL_JAR_MIXED_X11_V1'])assert(serial.includes(marker),marker);
   console.log('APKC_DEFAULT_MODE_FIRST_SHOWS_TTY',pid);
-  await typeLine('ventana');await canvas.waitFor({timeout:150000});assert(await term.isHidden());
+  await typeLine(wide?'ventana amplia':'ventana');await canvas.waitFor({timeout:150000});assert(await term.isHidden());
+  assert.equal(await canvas.getAttribute('width'),wide?'1024':'640');
+  assert.equal(await canvas.getAttribute('height'),wide?'768':'480');
+  await color([38,73,186]);
+  if(wide)console.log('APKC_REAL_WIDE_WINDOW_OUTSIDE_640_BOUND_OK');
   const hidden=await snapshot(),oldText=await contents();
   await page.waitForFunction(old=>window.counts.uart2Rx>=old+2,hidden.uart2Rx,{timeout:20000});
   assert.equal((await snapshot()).mutations,hidden.mutations,'hidden terminal did not update the DOM');

@@ -39,9 +39,25 @@ with TemporaryDirectory() as directory:
             assert 'x11WideVersion' not in sizes()
             wide.write_bytes(sidecar.read_bytes())
             assert sizes()['x11WideVersion'] == sizes()['x11TallVersion'] == 1
+            pin = sidecar.read_bytes()
+            mixed = base / 'mixed-x11-profile.sha256'
+            mixed_wide = base / 'mixed-x11-wide-profile.sha256'
+            terminal = base / 'terminal-profile.sha256'
+            mixed.write_bytes(pin)
+            terminal.write_bytes(pin)
+            assert sizes()['mixedX11Version'] == 1
+            assert 'mixedX11WideVersion' not in sizes()
+            mixed_wide.write_bytes(b'0' * 64 + b'\n')
+            assert 'mixedX11WideVersion' not in sizes()
+            mixed_wide.write_bytes(pin)
+            assert sizes()['mixedX11WideVersion'] == 1
+            wide.unlink()
+            assert 'mixedX11WideVersion' not in sizes()
+            wide.write_bytes(pin)
             (base / 'guest-disk').write_bytes(b'other')
             assert 'x11WideVersion' not in sizes()
             assert 'x11TallVersion' not in sizes()
+            assert 'mixedX11WideVersion' not in sizes()
         finally:
             server.shutdown()
             thread.join()

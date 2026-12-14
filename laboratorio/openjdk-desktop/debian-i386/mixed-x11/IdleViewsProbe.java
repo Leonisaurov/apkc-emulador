@@ -7,7 +7,9 @@ public final class IdleViewsProbe {
         if (terminal == null) throw new IllegalStateException("needs a real PTY");
         long pid = ProcessHandle.current().pid();
         terminal.printf("VIEWS_START pid=%d%n",pid).flush();
-        if (!"ventana".equals(terminal.readLine("Comando: "))) throw new IllegalArgumentException();
+        var command = terminal.readLine("Comando: ");
+        boolean wide = "ventana amplia".equals(command);
+        if (!wide && !"ventana".equals(command)) throw new IllegalArgumentException();
         var marker = new JPanel();
         var window = new JFrame[1];
         var heartbeat = new Timer(2100, event -> System.out.printf("VIEWS_GUI_LOG pid=%d%n",pid).flush());
@@ -20,7 +22,7 @@ public final class IdleViewsProbe {
             title.setForeground(Color.WHITE);title.setBounds(30,20,145,40);p.add(title);
             marker.setBounds(30,75,80,45);
             marker.setBackground(new Color(38,73,186));p.add(marker);
-            f.setContentPane(p);f.setBounds(70,70,220,155);f.setVisible(true);heartbeat.start();
+            f.setContentPane(p);f.setBounds(wide ? 760 : 70, wide ? 540 : 70,220,155);f.setVisible(true);heartbeat.start();
         });
         if (!"cambiar".equals(terminal.readLine("Comando: "))) throw new IllegalArgumentException();
         SwingUtilities.invokeAndWait(() -> {heartbeat.stop();marker.setBackground(new Color(191,45,166));});

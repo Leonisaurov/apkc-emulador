@@ -59,8 +59,11 @@ misma vista a una JVM en el invitado preparado con PTY.
   con el [protocolo SGR](https://invisible-island.net/xterm/ctlseqs/ctlseqs.html#h3-Extended-coordinates)
   cuando el programa habilita tanto 1000 como 1006 (`XM` de terminfo). Un toque
   envía una pulsación izquierda completa; un gesto de desplazamiento no.
-  Mayúsculas deja el ratón a la página para seleccionar texto. No se informa
-  movimiento, rueda ni ninguna coordenada de pantalla o fuera de la rejilla.
+  Mayúsculas deja el ratón a la página para seleccionar texto. La rueda
+  vertical envía pulsos SGR 64/65 dentro de la rejilla; Ctrl/Mayúsculas, la
+  rueda horizontal y los gestos táctiles de desplazamiento quedan en el
+  navegador. No se informa movimiento ni coordenadas de pantalla o fuera
+  de la rejilla.
 - «Salida anterior» conserva en memoria hasta 160 líneas desplazadas por salto de
   línea o ajuste automático de la pantalla principal completa. No captura la
   pantalla alterna, el contenido oculto, imágenes ni desplazamientos de una

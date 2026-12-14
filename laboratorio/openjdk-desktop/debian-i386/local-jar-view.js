@@ -108,12 +108,17 @@ async function readiness() {
     status.textContent = "No está preparada la imagen local de Java. Instala los recursos siguiendo el README del laboratorio. No se descargó la imagen.";
   }
 }
+function canUseWideDesktop() {
+  return images?.x11WideVersion === 1 && !validPin(images.javafxSha256) &&
+    (mode.value === "jar" || (mode.value === "mixed" && images.mixedX11Version === 1 &&
+      images.ttyVersion === 1 && images.mixedX11WideVersion === 1));
+}
 function updateTallDesktop() {
   const allowed = images?.x11TallVersion === 1 && mode.value === "jar" && !validPin(images.javafxSha256);
   tallDesktopLabel.hidden = !allowed;
   tallDesktop.disabled = !allowed || !!active || stopping;
   if (!allowed) tallDesktop.checked = false;
-  const wideAllowed = images?.x11WideVersion === 1 && mode.value === "jar" && !validPin(images.javafxSha256);
+  const wideAllowed = canUseWideDesktop();
   wideDesktopLabel.hidden = !wideAllowed;
   wideDesktop.disabled = !wideAllowed || !!active || stopping;
   if (!wideAllowed) wideDesktop.checked = false;
@@ -391,8 +396,7 @@ async function openDesktop(builtin) {
   const terminal = !builtin && mode.value === "terminal";
   const mixed = !builtin && mode.value === "mixed";
   const javafx = !builtin && mode.value === "javafx";
-  const wide = !builtin && mode.value === "jar" && images.x11WideVersion === 1 &&
-    !wideDesktop.disabled && wideDesktop.checked;
+  const wide = !builtin && canUseWideDesktop() && !wideDesktop.disabled && wideDesktop.checked;
   const tall = !wide && !builtin && mode.value === "jar" && images.x11TallVersion === 1 &&
     !tallDesktop.disabled && tallDesktop.checked;
   const wideMain = !builtin && !native && !javafx && images.jarIntakeVersion === 2;

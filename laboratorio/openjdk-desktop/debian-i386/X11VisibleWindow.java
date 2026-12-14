@@ -3,18 +3,24 @@ import java.net.UnixDomainSocketAddress;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.channels.SocketChannel;
+import java.nio.channels.ByteChannel;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.charset.StandardCharsets;
 
 /** Minimal read-only probe of mapped input/output windows on the private guest Xvfb. */
 final class X11VisibleWindow implements AutoCloseable {
-    private final SocketChannel socket;
-    private final int root;
+    private final ByteChannel socket;
+    private final int root, screenWidth, screenHeight;
 
-    private X11VisibleWindow(SocketChannel channel, int root) { this.socket = channel; this.root = root; }
+    private X11VisibleWindow(ByteChannel channel, int root, int screenWidth, int screenHeight) {
+        this.socket = channel;
+        this.root = root;
+        this.screenWidth = screenWidth;
+        this.screenHeight = screenHeight;
+    }
 
-    static X11VisibleWindow open(Path authority, Path display) throws IOException {
+    static X11VisibleWindow open(Path authority, Path display, int width, int height) throws IOException {
         byte[] name = "MIT-MAGIC-COOKIE-1".getBytes(StandardCharsets.US_ASCII);
         if (Files.size(authority) > 8192) throw new IOException("oversized Xauthority");
         ByteBuffer records = ByteBuffer.wrap(Files.readAllBytes(authority));
@@ -35,23 +41,33 @@ final class X11VisibleWindow implements AutoCloseable {
         if (cookie == null) throw new IOException("missing guest Xauthority cookie");
         SocketChannel ch = SocketChannel.open(UnixDomainSocketAddress.of(display));
         try {
-            ByteBuffer hello = little(48);
-            hello.put((byte) 'l').put((byte) 0).putShort((short) 11).putShort((short) 0)
-                 .putShort((short) name.length).putShort((short) cookie.length).putShort((short) 0)
-                 .put(name).putShort((short) 0).put(cookie);
-            write(ch, hello.flip());
-            ByteBuffer prefix = read(ch, 8);
-            if (prefix.get(0) != 1) throw new IOException("guest X11 authentication failed");
-            ByteBuffer setup = read(ch, Short.toUnsignedInt(prefix.getShort(6)) * 4);
-            if (setup.capacity() < 36 || setup.get(20) != 1) throw new IOException("unsupported Xvfb setup");
-            int vendor = Short.toUnsignedInt(setup.getShort(16));
-            int screenOffset = 32 + ((vendor + 3) & ~3) + 8 * Byte.toUnsignedInt(setup.get(21));
-            if (screenOffset + 4 > setup.capacity()) throw new IOException("truncated X11 screen");
-            return new X11VisibleWindow(ch, setup.getInt(screenOffset));
+            return handshake(ch, name, cookie, width, height);
         } catch (IOException | RuntimeException e) {
             ch.close();
             throw e;
         }
+    }
+
+    static X11VisibleWindow handshake(ByteChannel ch, byte[] name, byte[] cookie, int width, int height) throws IOException {
+        ByteBuffer hello = little(48);
+        hello.put((byte) 'l').put((byte) 0).putShort((short) 11).putShort((short) 0)
+             .putShort((short) name.length).putShort((short) cookie.length).putShort((short) 0)
+             .put(name).putShort((short) 0).put(cookie);
+        write(ch, hello.flip());
+        ByteBuffer prefix = read(ch, 8);
+        if (prefix.get(0) != 1) throw new IOException("guest X11 authentication failed");
+        ByteBuffer setup = read(ch, Short.toUnsignedInt(prefix.getShort(6)) * 4);
+        if (setup.capacity() < 36 || setup.get(20) != 1) throw new IOException("unsupported Xvfb setup");
+        int vendor = Short.toUnsignedInt(setup.getShort(16));
+        int screenOffset = 32 + ((vendor + 3) & ~3) + 8 * Byte.toUnsignedInt(setup.get(21));
+        // The fixed profile and authenticated Xvfb root must agree.
+        // Setup roots contain a fixed 40-byte header; dimensions are CARD16.
+        if (screenOffset + 40 > setup.capacity()) throw new IOException("truncated X11 screen");
+        int rootWidth = Short.toUnsignedInt(setup.getShort(screenOffset + 20));
+        int rootHeight = Short.toUnsignedInt(setup.getShort(screenOffset + 22));
+        if (rootWidth != width || rootHeight != height)
+            throw new IOException("unexpected X11 screen dimensions");
+        return new X11VisibleWindow(ch, setup.getInt(screenOffset), rootWidth, rootHeight);
     }
 
     private static byte[] field(ByteBuffer in) throws IOException {
@@ -95,7 +111,7 @@ final class X11VisibleWindow implements AutoCloseable {
             int height = Short.toUnsignedInt(bounds.getShort(18));
             // Do not mistake toolkit focus/clipboard helper windows or a
             // fully off-screen mapped window for actual presentation.
-            if (width <= 1 || height <= 1 || x >= 640 || y >= 480 || x + width <= 0 || y + height <= 0)
+            if (width <= 1 || height <= 1 || x >= screenWidth || y >= screenHeight || x + width <= 0 || y + height <= 0)
                 continue;
             if (pinnedTitle == null || isPinnedMain(child, pinnedTitle)) return true;
             if (depth > 0 && budget[0] > 0 && hasMappedWindow(child, pinnedTitle, depth - 1, budget,
@@ -125,12 +141,12 @@ final class X11VisibleWindow implements AutoCloseable {
         write(socket, little(8).put((byte) op).put((byte) 0).putShort((short) 2).putInt(id).flip());
     }
     private static ByteBuffer little(int n) { return ByteBuffer.allocate(n).order(ByteOrder.LITTLE_ENDIAN); }
-    private static ByteBuffer read(SocketChannel ch, int n) throws IOException {
+    private static ByteBuffer read(ByteChannel ch, int n) throws IOException {
         ByteBuffer out = little(n);
         while (out.hasRemaining()) if (ch.read(out) < 0) throw new IOException("closed X11 socket");
         return out.flip();
     }
-    private static void write(SocketChannel ch, ByteBuffer b) throws IOException {
+    private static void write(ByteChannel ch, ByteBuffer b) throws IOException {
         while (b.hasRemaining()) ch.write(b);
     }
     @Override public void close() throws IOException { socket.close(); }

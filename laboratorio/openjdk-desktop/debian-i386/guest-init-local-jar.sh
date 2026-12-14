@@ -88,7 +88,12 @@ reject_mixed() { echo APKC_LOCAL_JAR_DISPLAY_FAILED; exec $B sleep 3600; }
 case "$cmdline" in
  *" apkc.mixed=1 "*)
    case "$cmdline" in
-     *" apkc.d8="*|*" apkc.xcalc="*|*" apkc.javafx="*|*" apkc.terminal="*|*" apkc.terminal-argv="*|*" apkc.x11-screen="*) reject_mixed ;;
+     *" apkc.d8="*|*" apkc.xcalc="*|*" apkc.javafx="*|*" apkc.terminal="*|*" apkc.terminal-argv="*) reject_mixed ;;
+     *" apkc.x11-screen="*" apkc.x11-screen="*) reject_mixed ;;
+     *" apkc.x11-screen=1024x768 "*)
+       [ ! -L /opt/apkc-mixed-x11-wide-v1 ] && [ -f /opt/apkc-mixed-x11-wide-v1 ] &&
+        [ "$($B cat /opt/apkc-mixed-x11-wide-v1)" = 1024x768 ] || reject_mixed ;;
+     *" apkc.x11-screen="*) reject_mixed ;;
    esac
    [ ! -L /opt/apkc-mixed-x11-v1 ] && [ -f /opt/apkc-mixed-x11-v1 ] &&
     [ "$($B cat /opt/apkc-mixed-x11-v1)" = 1 ] && [ -x /opt/apkc-tty ] || reject_mixed
@@ -264,6 +269,7 @@ case "$cmdline" in
  *" apkc.x11-screen=1024x768 "*)
    case "$cmdline" in *" apkc.terminal=1 "*) echo APKC_LOCAL_JAR_DISPLAY_FAILED; exec $B sleep 3600 ;; esac
    [ "$native" = 0 ] && [ "$javafx" = 0 ] &&
+    [ ! -L /opt/apkc-x11-screen-wide-v1 ] &&
     [ -f /opt/apkc-x11-screen-wide-v1 ] &&
     [ "$($B cat /opt/apkc-x11-screen-wide-v1)" = 1024x768 ] || {
      echo APKC_LOCAL_JAR_DISPLAY_FAILED; exec $B sleep 3600
@@ -331,7 +337,7 @@ if [ "$mixed" = 1 ]; then
  setup_tty /dev/ttyS2 || reject_mixed
  prepare_terminal_terminfo || echo APKC_TTY_TERMINFO_UNAVAILABLE
  "$JAVA" -Xint -XX:ActiveProcessorCount=1 -Xmx96m -Djava.awt.headless=false \
-  -jar /opt/swing-frame.jar --external < /dev/ttyS1 &
+  -jar /opt/swing-frame.jar "$bridge" < /dev/ttyS1 &
  capture_pid=$!
  echo APKC_LOCAL_JAR_MIXED_X11_V1
  set -- --mixed-x11
