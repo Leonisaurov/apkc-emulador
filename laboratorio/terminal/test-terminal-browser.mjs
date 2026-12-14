@@ -573,6 +573,23 @@ try{
   assert.match(await visibleRows.nth(1).innerText(),/^FGABCD/);
   assert.equal(await visibleRows.nth(2).getByText("FGHI",{exact:true}).evaluate(n=>getComputedStyle(n).color),"rgb(255, 0, 0)");
   console.log("APKC_CHROMIUM_VT_DECCRA_OVERLAP_RENDERED_OK");
+  const ttyBytes=(cap,n)=>[...execFileSync("tput",["-T","xterm-256color",cap,String(n)])];
+  const up=ttyBytes("indn",2),down=ttyBytes("rin",1);
+  assert.deepEqual(up,[27,91,50,83]);
+  assert.deepEqual(down,[27,91,49,84]);
+  await page.evaluate(()=>window.apkcTerminalFixture.output(new TextEncoder().encode(
+    "\x1bc\x1b[?25lTOP\x1b[2;1HAAA\x1b[3;1HBBB\x1b[4;1HCCC\x1b[5;1HDDD\x1b[6;1HBOTTOM\x1b[2;5r\x1b[6;9H\x1b[44m"
+  )));
+  await emit(up.slice(0,-1));await emit(up.slice(-1));
+  await visibleRows.nth(1).getByText("CCC",{exact:true}).waitFor();
+  assert.deepEqual((await visibleRows.allTextContents()).slice(0,6).map(r=>r.trim()),["TOP","CCC","DDD","","","BOTTOM"]);
+  assert.equal(await visibleRows.nth(4).locator("span").evaluate(n=>getComputedStyle(n).backgroundColor),"rgb(106, 155, 224)");
+  await emit(down);
+  await visibleRows.nth(2).getByText("CCC",{exact:true}).waitFor();
+  assert.deepEqual((await visibleRows.allTextContents()).slice(0,6).map(r=>r.trim()),["TOP","","CCC","DDD","","BOTTOM"]);
+  await page.evaluate(()=>window.apkcTerminalFixture.output(new TextEncoder().encode("\x1b[0m!")));
+  await page.waitForFunction(()=>document.querySelectorAll(".apkc-terminal-row")[5]?.textContent.startsWith("BOTTOM  !"));
+  console.log("APKC_CHROMIUM_REAL_TERMINFO_SU_SD_FIXED_MARGINS_CURSOR_AND_BCE_OK");
   await page.evaluate(()=>{
     const e=new TextEncoder(),term=window.apkcTerminalFixture;
     term.finish();

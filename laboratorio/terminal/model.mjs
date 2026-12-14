@@ -172,6 +172,7 @@ export class TerminalModel {
       throw new TypeError("Expected a Uint8Array of at most 64 KiB.");
     this.remainingGraphics=8;
     this.rectangleWork=4*MAX_COLUMNS*MAX_ROWS;
+    this.explicitScrollWork=8*MAX_COLUMNS*MAX_ROWS;
     const replies=[];
     for(const ch of this.decoder.decode(bytes,{stream:true}))this.consume(ch,replies);
     return replies;
@@ -521,6 +522,16 @@ export class TerminalModel {
       case "d":this.addressCursor(x,n-1);break;
       case "H":case "f":this.addressCursor((p[1]||1)-1,n-1);break;
       case "r":this.setMargins(p);break;
+      case "S":case "T":case "^":{
+        // SU/SD operate on the active scrolling region, not at the cursor.
+        // In particular, xterm's five-parameter CSI T is not a scroll.
+        if(p.length!==1)break;
+        const cost=(b.bottom-b.top+1)*this.cols;
+        if(cost>this.explicitScrollWork)break;
+        this.explicitScrollWork-=cost;
+        this.shiftLines(b.top,b.bottom,n,final!=="S");
+        break;
+      }
       case "L":case "M":
         if(y>=b.top&&y<=b.bottom){this.shiftLines(y,b.bottom,n,final==="L");b.wrap=false;}
         break;

@@ -18,7 +18,8 @@ misma vista a una JVM en el invitado preparado con PTY.
 - CSI básico: posición y desplazamiento del cursor, borrado de línea y
   pantalla, inserción/eliminación/borrado de caracteres en una fila,
   región de desplazamiento vertical con posición relativa del cursor (DEC DECOM),
-  inserción y eliminación de líneas
+  inserción y eliminación de líneas, y desplazamiento de la región sin mover el cursor
+  (SU: `CSI S`; SD: `CSI T` o `CSI ^`; no activa seguimiento del ratón),
   (las filas recién borradas conservan el color de fondo activo como xterm BCE),
   256 colores indexados (SGR con punto y coma), texto brillante, inverso, cursiva y subrayado (SGR),
   cursor visible/oculto y repetición del último carácter gráfico (CSI REP), hasta 240 copias por
