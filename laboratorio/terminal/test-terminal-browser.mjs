@@ -624,6 +624,18 @@ try{
   console.log("APKC_CHROMIUM_FRAGMENTED_C0_DEL_CURSOR_ADDRESS_OK");
 
   await page.evaluate(()=>{
+    const e=new TextEncoder(),t=window.apkcTerminalFixture;
+    for(const s of ["\x1bc\x1b[?25l\x1b[31m\x1b[1",'"qLOCK\x1b[0m\x1b[2"q\x1b[44mtest',
+      "\x1b[1;5H\x1b[?","0K"])t.output(e.encode(s));
+  });
+  const locked=visibleRows.nth(0).getByText("LOCK",{exact:true});
+  await locked.waitFor();
+  assert.equal(await locked.evaluate(n=>getComputedStyle(n).color),"rgb(224, 91, 98)");
+  assert.equal((await visibleRows.nth(0).innerText()).trim(),"LOCK");
+  assert.equal(await visibleRows.nth(0).locator("span").nth(1).evaluate(n=>getComputedStyle(n).backgroundColor),"rgb(106, 155, 224)");
+  console.log("APKC_CHROMIUM_SELECTIVE_ERASE_PRESERVES_PROTECTED_LABEL_AND_RENDITION_OK");
+
+  await page.evaluate(()=>{
     const e=new TextEncoder(),term=window.apkcTerminalFixture;
     term.finish();
     term.output(e.encode("\x1b[5n"));

@@ -357,3 +357,10 @@ después del control. NUL y DEL no consumen la secuencia. CAN y SUB siguen
 cancelándola. No se ejecutan controles de cursor incrustados en los datos
 de OSC, DCS o APC. Referencia: [guía VT100 de Digital, capítulos 3 y
 apéndice A](https://oldmanprogrammer.net/webapps/vt100/doc/vt100-ug/chapter3.html).
+
+Las pantallas de texto pueden proteger etiquetas fijas con DECSCA y borrar
+sólo celdas no protegidas con DECSEL, DECSED o DECSERA. El borrado selectivo
+conserva los atributos visuales de las celdas borradas, y no borra imágenes.
+El borrado ANSI corriente aún puede borrar el texto protegido. La terminal
+no anuncia un modelo VT específico ni implementa protección ISO SPA/EPA.
+Referencia: [manual VT520 de DEC](https://vt100.net/dec/ek-vt520-rm.pdf#page=275).

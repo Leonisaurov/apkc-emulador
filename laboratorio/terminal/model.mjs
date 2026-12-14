@@ -43,7 +43,7 @@ export class TerminalModel {
     // BCE keeps the active background, without adding decoration to erased cells.
     return this.attr===normal?blank:{ch:" ",...this.attr,italic:false,underline:false,strike:false};
   }
-  newScreen(){return {grid:Array.from({length:this.rows},()=>this.newRow()),x:0,y:0,wrap:false,saved:null,top:0,bottom:this.rows-1,origin:false,g0:false,g1:false,gl:0,images:[]};}
+  newScreen(){return {grid:Array.from({length:this.rows},()=>this.newRow()),x:0,y:0,wrap:false,saved:null,top:0,bottom:this.rows-1,origin:false,g0:false,g1:false,gl:0,protectedText:false,images:[]};}
   get screen(){return this.alt??this.main;}
   resetTabs(){
     this.tabs=new Uint8Array(MAX_COLUMNS);
@@ -172,6 +172,7 @@ export class TerminalModel {
       throw new TypeError("Expected a Uint8Array of at most 64 KiB.");
     this.remainingGraphics=8;
     this.rectangleWork=4*MAX_COLUMNS*MAX_ROWS;
+    this.selectiveEraseWork=4*MAX_COLUMNS*MAX_ROWS;
     this.explicitScrollWork=8*MAX_COLUMNS*MAX_ROWS;
     const replies=[];
     for(const ch of this.decoder.decode(bytes,{stream:true}))this.consume(ch,replies);
@@ -190,9 +191,14 @@ export class TerminalModel {
       ch=code===0x5f?" ":specialGraphics[code-0x60];
     if(this.insertMode)this.editCharacters("@",1);
     else if(b.images.length)this.eraseImages(b.x,b.x+1,b.y,b.y+1);
-    b.grid[b.y][b.x]={ch,...this.attr};
+    b.grid[b.y][b.x]=this.printCell(ch);
     if(b.x<this.cols-1)b.x++;
     else b.wrap=this.autoWrap;
+  }
+  printCell(ch){
+    const cell={ch,...this.attr};
+    if(this.screen.protectedText)cell.protectedText=true;
+    return cell;
   }
   linefeed(){
     const b=this.screen;
@@ -247,12 +253,12 @@ export class TerminalModel {
   }
   save(dec=false){
     const b=this.screen;
-    b.saved={x:b.x,y:b.y,attr:this.attr,g0:b.g0,g1:b.g1,gl:b.gl,origin:dec?b.origin:null};
+    b.saved={x:b.x,y:b.y,attr:this.attr,g0:b.g0,g1:b.g1,gl:b.gl,origin:dec?b.origin:null,protectedText:dec?b.protectedText:null};
   }
   restore(dec=false){
     const b=this.screen,v=b.saved;
     if(v){
-      if(dec&&v.origin!==null)b.origin=v.origin;
+      if(dec&&v.origin!==null){b.origin=v.origin;b.protectedText=v.protectedText;}
       this.cursor(v.x,v.y);this.attr=v.attr;b.g0=v.g0;b.g1=v.g1;b.gl=v.gl;
     }
   }
@@ -296,6 +302,26 @@ export class TerminalModel {
       }
     }
     b.wrap=false;
+  }
+  selectiveErase(mode,display){
+    const b=this.screen;
+    const y0=display&&mode!==0?0:b.y, y1=display&&mode!==1?this.rows:b.y+1;
+    const cost=(y1-y0)*this.cols;
+    if(cost>this.selectiveEraseWork)return;
+    this.selectiveEraseWork-=cost;
+    for(let y=y0;y<y1;y++){
+      const x0=y===b.y&&mode===0?b.x:0, x1=y===b.y&&mode===1?b.x+1:this.cols;
+      this.eraseUnprotected(b.grid[y],x0,x1);
+    }
+    // Selective erase is a text operation. Graphics protocols keep their own lifecycle.
+    b.wrap=false;
+  }
+  eraseUnprotected(row,x0,x1){
+    for(let x=x0;x<x1;x++){
+      const cell=row[x];
+      // DEC's selective erase preserves the old attributes, not the current SGR.
+      if(!cell.protectedText&&cell.ch!==" ")row[x]={...cell,ch:" "};
+    }
   }
   sgr(params,parts){
     let attr={...this.attr};
@@ -346,7 +372,7 @@ export class TerminalModel {
     }
     this.attr=attr;
   }
-  rectText(seq,fill){
+  rectText(seq,fill,selective=false){
     if(!/^[0-9]{0,4}(?:;[0-9]{0,4}){0,4}\$$/.test(seq))return;
     const params=seq.slice(0,-1).split(";").map(Number), screen=this.screen;
     let cell=blank;
@@ -355,7 +381,7 @@ export class TerminalModel {
       if(code<32||code>126)return; // the implemented GL character sets only
       const special=screen.gl===0?screen.g0:screen.g1;
       const ch=special&&code>=0x5f?(code===0x5f?" ":specialGraphics[code-0x60]):String.fromCharCode(code);
-      cell={ch,...this.attr};
+      cell=this.printCell(ch);
     }
     if(params.length>4)return;
     const [pt,pl,pb,pr]=params, origin=screen.origin?screen.top:0;
@@ -366,8 +392,11 @@ export class TerminalModel {
     const cost=(x2-x1)*(y2-y1);
     if(cost>this.rectangleWork)return;
     this.rectangleWork-=cost;
-    if(screen.images.length)this.eraseImages(x1,x2,y1,y2);
-    for(let y=y1;y<y2;y++)screen.grid[y].fill(cell,x1,x2);
+    if(!selective&&screen.images.length)this.eraseImages(x1,x2,y1,y2);
+    for(let y=y1;y<y2;y++){
+      if(selective)this.eraseUnprotected(screen.grid[y],x1,x2);
+      else screen.grid[y].fill(cell,x1,x2);
+    }
     // DECERA/DECFRA leave cursor, margins and wrap-pending untouched.
   }
   copyRectText(seq){
@@ -401,18 +430,26 @@ export class TerminalModel {
     this.applicationCursor=false;this.applicationKeypad=false;
     this.insertMode=false;this.autoWrap=true;
     b.origin=false;b.top=0;b.bottom=this.rows-1;b.wrap=false;
-    b.g0=false;b.g1=false;b.gl=0;
-    b.saved={x:0,y:0,attr:normal,g0:false,g1:false,gl:0,origin:false};
+    b.g0=false;b.g1=false;b.gl=0;b.protectedText=false;
+    b.saved={x:0,y:0,attr:normal,g0:false,g1:false,gl:0,origin:false,protectedText:false};
   }
   csi(final,replies){
     const seq=this.sequence;
     if(final==="p"&&seq==="!"){this.softReset();return;}
+    if(final==="q"&&/^[0-2]?"$/.test(seq)){
+      this.screen.protectedText=seq==='1"'; // DECSCA is separate from SGR.
+      return;
+    }
+    if((final==="J"||final==="K")&&/^\?[0-2]?$/.test(seq)){
+      this.selectiveErase(Number(seq.slice(1)),final==="J");
+      return;
+    }
     if(final==="v"&&seq.endsWith("$")){
       this.copyRectText(seq);
       return;
     }
-    if((final==="x"||final==="z")&&seq.endsWith("$")){
-      this.rectText(seq,final==="x");
+    if((final==="x"||final==="z"||final==="{")&&seq.endsWith("$")){
+      this.rectText(seq,final==="x",final==="{");
       return;
     }
     // XTerm/VT520 DECSCUSR has exactly one SP intermediate before q.
