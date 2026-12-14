@@ -53,6 +53,7 @@ assert.equal(sha,'f86e30fffd10d2b13b8caa8d4b237a7ee61f2ffccf5b1941de718b765d235b
     if(mode==='help'&&process.env.APKC_CHECK_HISTORY==="1"){
       await page.getByText("Salida anterior",{exact:true}).tap();
       const earlier=page.getByLabel("Texto de la salida anterior",{exact:true});
+      await page.waitForFunction(()=>/Usage: picocli\.AutoComplete/.test(document.querySelector(".apkc-terminal-history[open] pre")?.textContent??""),null,{timeout:6000});
       const prior=await earlier.textContent();
       assert.match(prior,/Usage: picocli\.AutoComplete/);
       await page.getByRole("button",{name:"Borrar salida anterior"}).tap();
