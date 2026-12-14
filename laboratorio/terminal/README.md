@@ -364,3 +364,9 @@ conserva los atributos visuales de las celdas borradas, y no borra imágenes.
 El borrado ANSI corriente aún puede borrar el texto protegido. La terminal
 no anuncia un modelo VT específico ni implementa protección ISO SPA/EPA.
 Referencia: [manual VT520 de DEC](https://vt100.net/dec/ek-vt520-rm.pdf#page=275).
+
+Se pueden designar ASCII o gráficos DEC también en G2/G3. SS2/SS3
+aplican ese juego de caracteres por una sola posición y LS2/LS3 lo
+mantienen hasta otro cambio. No se cambia el alfabeto Unicode ni se
+emulan los juegos GR o las fuentes descargables del terminal.
+Referencia: [guía VT240 de Digital](https://vt100.net/dec/ek-vt240-hr-002.pdf#page=33).

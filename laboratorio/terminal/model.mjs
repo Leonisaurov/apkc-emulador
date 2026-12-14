@@ -43,7 +43,7 @@ export class TerminalModel {
     // BCE keeps the active background, without adding decoration to erased cells.
     return this.attr===normal?blank:{ch:" ",...this.attr,italic:false,underline:false,strike:false};
   }
-  newScreen(){return {grid:Array.from({length:this.rows},()=>this.newRow()),x:0,y:0,wrap:false,saved:null,top:0,bottom:this.rows-1,origin:false,g0:false,g1:false,gl:0,protectedText:false,images:[]};}
+  newScreen(){return {grid:Array.from({length:this.rows},()=>this.newRow()),x:0,y:0,wrap:false,saved:null,top:0,bottom:this.rows-1,origin:false,g0:false,g1:false,g2:false,g3:false,gl:0,singleShift:null,protectedText:false,images:[]};}
   get screen(){return this.alt??this.main;}
   resetTabs(){
     this.tabs=new Uint8Array(MAX_COLUMNS);
@@ -183,12 +183,15 @@ export class TerminalModel {
     this.resetGraphicTransfers();
     this.resetParser();
   }
+  mapGraphic(ch,set){
+    const code=ch.codePointAt(0);
+    return this.screen["g"+set]&&code>=0x5f&&code<=0x7e
+      ? code===0x5f?" ":specialGraphics[code-0x60]
+      :ch;
+  }
   put(ch){
     const b=this.screen;
     if(b.wrap){b.x=0;this.linefeed();}
-    const code=ch.codePointAt(0);
-    if((b.gl===0?b.g0:b.g1)&&code>=0x5f&&code<=0x7e)
-      ch=code===0x5f?" ":specialGraphics[code-0x60];
     if(this.insertMode)this.editCharacters("@",1);
     else if(b.images.length)this.eraseImages(b.x,b.x+1,b.y,b.y+1);
     b.grid[b.y][b.x]=this.printCell(ch);
@@ -253,13 +256,13 @@ export class TerminalModel {
   }
   save(dec=false){
     const b=this.screen;
-    b.saved={x:b.x,y:b.y,attr:this.attr,g0:b.g0,g1:b.g1,gl:b.gl,origin:dec?b.origin:null,protectedText:dec?b.protectedText:null};
+    b.saved={x:b.x,y:b.y,attr:this.attr,g0:b.g0,g1:b.g1,g2:b.g2,g3:b.g3,gl:b.gl,origin:dec?b.origin:null,protectedText:dec?b.protectedText:null};
   }
   restore(dec=false){
     const b=this.screen,v=b.saved;
     if(v){
       if(dec&&v.origin!==null){b.origin=v.origin;b.protectedText=v.protectedText;}
-      this.cursor(v.x,v.y);this.attr=v.attr;b.g0=v.g0;b.g1=v.g1;b.gl=v.gl;
+      this.cursor(v.x,v.y);this.attr=v.attr;b.g0=v.g0;b.g1=v.g1;b.g2=v.g2;b.g3=v.g3;b.gl=v.gl;
     }
   }
   editCharacters(command,count){
@@ -379,9 +382,7 @@ export class TerminalModel {
     if(fill){
       const code=params.shift();
       if(code<32||code>126)return; // the implemented GL character sets only
-      const special=screen.gl===0?screen.g0:screen.g1;
-      const ch=special&&code>=0x5f?(code===0x5f?" ":specialGraphics[code-0x60]):String.fromCharCode(code);
-      cell=this.printCell(ch);
+      cell=this.printCell(this.mapGraphic(String.fromCharCode(code),screen.gl));
     }
     if(params.length>4)return;
     const [pt,pl,pb,pr]=params, origin=screen.origin?screen.top:0;
@@ -430,8 +431,8 @@ export class TerminalModel {
     this.applicationCursor=false;this.applicationKeypad=false;
     this.insertMode=false;this.autoWrap=true;
     b.origin=false;b.top=0;b.bottom=this.rows-1;b.wrap=false;
-    b.g0=false;b.g1=false;b.gl=0;b.protectedText=false;
-    b.saved={x:0,y:0,attr:normal,g0:false,g1:false,gl:0,origin:false,protectedText:false};
+    b.g0=false;b.g1=false;b.g2=false;b.g3=false;b.gl=0;b.singleShift=null;b.protectedText=false;
+    b.saved={x:0,y:0,attr:normal,g0:false,g1:false,g2:false,g3:false,gl:0,origin:false,protectedText:false};
   }
   csi(final,replies){
     const seq=this.sequence;
@@ -555,7 +556,8 @@ export class TerminalModel {
         break;
       case "b":
         // REP expands at most one maximum-width row per command. Keep the
-        // terminal's normal attributes, charset mapping, wrapping and scroll.
+        // terminal's current attributes, wrapping and scroll; the saved glyph
+        // is already mapped, even if it arrived under a one-character shift.
         if(p.length===1&&this.lastGraphic!==null)
           for(let i=0;i<Math.min(n,MAX_COLUMNS);i++)this.put(this.lastGraphic);
         break;
@@ -599,6 +601,11 @@ export class TerminalModel {
       case "s":this.save();break;
       case "u":this.restore();break;
     }
+  }
+  singleShiftControl(code){
+    if(code!==0x8e&&code!==0x8f)return false;
+    this.screen.singleShift=code-0x8c;
+    return true;
   }
   indexControl(code){
     if(code===0x84)this.linefeed();                   // IND ignores LNM.
@@ -652,19 +659,20 @@ export class TerminalModel {
     }
     if(this.state==="esc"||this.state==="escIntermediate"){
       if(n>=32&&n<=47){
-        this.designation=this.state==="esc"&&(ch==="("||ch===")")?ch:null;
+        this.designation=this.state==="esc"&&"()*+".includes(ch)?ch:null;
         this.state="escIntermediate";return;
       }
       const direct=this.state==="esc", designation=this.designation, graphic=this.lastGraphic;
       this.resetParser();
-      if(designation&&(ch==="0"||ch==="B"))this.screen[designation==="("?"g0":"g1"]=ch==="0";
+      if(designation&&(ch==="0"||ch==="B"))this.screen["g"+"()*+".indexOf(designation)]=ch==="0";
       if(!direct)return;
       if(ch==="["){this.state="csi";this.lastGraphic=graphic;return;}
       if("]P_^X".includes(ch)){this.startString({"]":"osc",P:"dcs",_:"apc"}[ch]??null);return;}
       if(ch==="7")this.save(true);
       else if(ch==="8")this.restore(true);
       else if(ch==="="||ch===">")this.applicationKeypad=ch==="=";
-      else if(this.indexControl(n+64))return;
+      else if(ch==="n"||ch==="o")this.screen.gl=ch==="n"?2:3;
+      else if(this.singleShiftControl(n+64)||this.indexControl(n+64))return;
       else if(ch==="c"){this.resetGraphicTransfers();this.resetTabs();this.main=this.newScreen();this.alt=null;this.attr=normal;this.cursorVisible=true;this.cursorStyle=2;this.applicationCursor=false;this.applicationKeypad=false;this.bracketedPaste=false;this.autoWrap=true;this.insertMode=false;this.newLineMode=false;this.backarrowSendsBs=false;}
       return;
     }
@@ -679,9 +687,14 @@ export class TerminalModel {
       return;
     }
     if(n===0x9b){this.state="csi";return;}
-    if(n>=32&&(n<127||n>=160)){this.put(ch);this.lastGraphic=ch;return;}
+    if(n>=32&&(n<127||n>=160)){
+      const b=this.screen;
+      const graphic=this.mapGraphic(ch,b.singleShift??b.gl);
+      b.singleShift=null;
+      this.put(graphic);this.lastGraphic=graphic;return;
+    }
     this.lastGraphic=null;
-    if(this.indexControl(n))return;
+    if(this.singleShiftControl(n)||this.indexControl(n))return;
     if([0x90,0x98,0x9d,0x9e,0x9f].includes(n)){this.startString({0x90:"dcs",0x9d:"osc",0x9f:"apc"}[n]??null);return;}
   }
 }

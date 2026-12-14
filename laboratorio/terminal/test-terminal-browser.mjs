@@ -636,6 +636,18 @@ try{
   console.log("APKC_CHROMIUM_SELECTIVE_ERASE_PRESERVES_PROTECTED_LABEL_AND_RENDITION_OK");
 
   await page.evaluate(()=>{
+    const e=new TextEncoder(),t=window.apkcTerminalFixture;
+    for(const s of ["\x1bc\x1b[?25l\x1b*", "0\x1b+0\x1b", "Nlq"])
+      t.output(e.encode(s));
+    const shift=e.encode("\u008f");
+    t.output(shift.slice(0,1));t.output(shift.slice(1));
+    t.output(e.encode("qx\x1bnqx\x0fq"));
+  });
+  await visibleRows.nth(0).getByText("┌q─x─│q").waitFor();
+  assert.equal((await visibleRows.nth(0).innerText()).trim(),"┌q─x─│q");
+  console.log("APKC_CHROMIUM_G2_G3_FRAGMENTED_SINGLE_AND_LOCKING_SHIFTS_OK");
+
+  await page.evaluate(()=>{
     const e=new TextEncoder(),term=window.apkcTerminalFixture;
     term.finish();
     term.output(e.encode("\x1b[5n"));
