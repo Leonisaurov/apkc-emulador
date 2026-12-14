@@ -591,6 +591,15 @@ try{
   await page.waitForFunction(()=>document.querySelectorAll(".apkc-terminal-row")[5]?.textContent.startsWith("BOTTOM  !"));
   console.log("APKC_CHROMIUM_REAL_TERMINFO_SU_SD_FIXED_MARGINS_CURSOR_AND_BCE_OK");
   await page.evaluate(()=>{
+    const t=window.apkcTerminalFixture,e=new TextEncoder();
+    for(const s of ["\x1bc\x1b[?25l\x1b[2;5r\x1b[?6h\x1b[1;3H\x1b[2","aA\x1b[2e",
+      "\x1b[3"+String.fromCharCode(96)+"B\x1b[3g\x1b[?5W\r\tC"])t.output(e.encode(s));
+  });
+  await visibleRows.nth(3).getByText("B C").waitFor();
+  assert.equal((await visibleRows.nth(1).innerText()).slice(0,5),"    A");
+  assert.equal((await visibleRows.nth(3).innerText()).slice(0,9),"  B     C");
+  console.log("APKC_CHROMIUM_FRAGMENTED_ALTERNATE_CURSOR_ADDRESS_AND_TAB_RESET_OK");
+  await page.evaluate(()=>{
     const e=new TextEncoder(),term=window.apkcTerminalFixture;
     term.finish();
     term.output(e.encode("\x1b[5n"));

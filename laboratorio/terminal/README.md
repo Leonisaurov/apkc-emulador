@@ -15,7 +15,9 @@ misma vista a una JVM en el invitado preparado con PTY.
   Ctrl+A–Z y un carácter sencillo. Flechas, Inicio y Fin respetan el
   modo de cursor que activa la aplicación (DEC DECCKM), también en el
   teclado en pantalla para las cuatro flechas. Mayúsculas + Escape libera el foco.
-- CSI básico: posición y desplazamiento del cursor, borrado de línea y
+- CSI básico: posición y desplazamiento del cursor (incluidas las variantes HPA,
+  HPR y VPR), reinicio de tabulaciones cada ocho columnas con DECST8C,
+  borrado de línea y
   pantalla, inserción/eliminación/borrado de caracteres en una fila,
   región de desplazamiento vertical con posición relativa del cursor (DEC DECOM),
   inserción y eliminación de líneas, y desplazamiento de la región sin mover el cursor

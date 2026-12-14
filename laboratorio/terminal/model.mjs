@@ -435,6 +435,7 @@ export class TerminalModel {
     if(parts.length>MAX_PARAMS)return;
     const p=parts.map(x=>clamp(Number(x),0,9999));
     if(priv){
+      if(final==="W"&&seq==="?5"){this.resetTabs();return;} // DECST8C
       // XTSMGRAPHICS: reply with local SIXEL capability only, never mutate
       // registers, size, viewport, images, or budget from the guest.
       if(final==="S"){
@@ -508,7 +509,9 @@ export class TerminalModel {
           for(let i=0;i<Math.min(n,MAX_COLUMNS);i++)this.put(this.lastGraphic);
         break;
       case "A":this.cursor(x,y-n);break;
+      case "e":if(p.length!==1)break; // VPR
       case "B":this.cursor(x,y+n);break;
+      case "a":if(p.length!==1)break; // HPR
       case "C":this.cursor(x+n,y);break;
       case "D":this.cursor(x-n,y);break;
       case "E":this.cursor(0,y+n);break;
@@ -518,6 +521,7 @@ export class TerminalModel {
         if(p.length===1&&p[0]===0)this.tabs[x]=0;
         if(p.length===1&&p[0]===3)this.tabs.fill(0);
         break;
+      case "`":if(p.length!==1)break; // HPA
       case "G":this.cursor(n-1,y);break;
       case "d":this.addressCursor(x,n-1);break;
       case "H":case "f":this.addressCursor((p[1]||1)-1,n-1);break;

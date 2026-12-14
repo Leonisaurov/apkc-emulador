@@ -615,3 +615,23 @@ send("\x1b[T".repeat(8)+"\x1b[80;1HEND\x1b[80S",scrollFlood);
 assert.equal(row(79,scrollFlood).trim(),"END","excess scrolls in one chunk are discarded");
 send("\x1b[80S",scrollFlood);
 assert.equal(row(79,scrollFlood).trim(),"","a later chunk may scroll again");
+
+const positioned=new TerminalModel(10,6), posCmd=s=>send(s,positioned);
+posCmd("\x1b[2;5r\x1b[?6h\x1b[1;3H\x1b[2");posCmd("aA\x1b[2e\x1b[2"+String.fromCharCode(96)+"B");
+assert.equal(row(1,positioned),"    A     ");
+assert.equal(row(3,positioned)," B        ");
+assert.deepEqual(posCmd("\x1b[6n"),["\x1b[3;3R"]);
+posCmd("\x1b[1;2a\x1b[2;3e\x1b[1;2"+String.fromCharCode(96));
+assert.deepEqual(posCmd("\x1b[6n"),["\x1b[3;3R"],"multi-parameter variants are inert");
+posCmd("\x1b[9999a\x1b[9999eX"); // clamp inside the origin area
+assert.equal(row(4,positioned),"         X");
+posCmd("\x1b["+String.fromCharCode(96)+"Y"); // bare HPA cancels pending wrap
+assert.equal(row(4,positioned),"Y        X");
+assert.equal(row(3,positioned)," B        ");
+posCmd("\x1b[3g\x1bH\x1b[5;1H\tZ"); // currently only column two has a tab
+assert.equal(row(4,positioned)[1],"Z");
+posCmd("\x1b[?4W\x1b[5;1H\tQ");
+assert.equal(row(4,positioned)[1],"Q","other private W commands are inert");
+posCmd("\x1b[?5W\x1b[5;1H\tT");
+assert.equal(row(4,positioned)[8],"T","DECST8C restores the eight-column tab stops");
+console.log("APKC_TERMINAL_ALTERNATE_CURSOR_ADDRESSES_AND_DEC_TAB_RESET_OK");
