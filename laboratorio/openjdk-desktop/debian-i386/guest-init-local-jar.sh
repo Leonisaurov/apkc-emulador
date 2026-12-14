@@ -19,6 +19,13 @@ $B chmod 700 /tmp/runtime
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin
 export HOME=/tmp XDG_RUNTIME_DIR=/tmp/runtime XDG_CACHE_HOME=/tmp/cache DISPLAY=:81 XAUTHORITY=/tmp/xauth
 export LANG=C.UTF-8 LC_ALL=C.UTF-8
+if [ -d /opt/apkc-locale/C.utf8 ] && [ ! -L /opt/apkc-locale ] && [ ! -L /opt/apkc-locale/C.utf8 ]; then
+ $B chown 0:0 /opt
+ $B chmod 0755 /opt
+ $B chown -R 0:0 /opt/apkc-locale
+ $B chmod -R go-w /opt/apkc-locale
+ export LOCPATH=/opt/apkc-locale
+fi
 export FONTCONFIG_FILE=/etc/fonts/fonts.conf FONTCONFIG_PATH=/etc/fonts
 JAVA=/usr/lib/jvm/java-17-openjdk-i386/bin/java
 $B uname -m
@@ -106,7 +113,7 @@ reject_mixed() { echo APKC_LOCAL_JAR_DISPLAY_FAILED; exec $B sleep 3600; }
 case "$cmdline" in
  *" apkc.mixed=1 "*)
    case "$cmdline" in
-     *" apkc.d8="*|*" apkc.xcalc="*|*" apkc.javafx="*|*" apkc.terminal="*|*" apkc.terminal-argv="*) reject_mixed ;;
+     *" apkc.d8="*|*" apkc.xcalc="*|*" apkc.javafx="*|*" apkc.terminal="*) reject_mixed ;;
      *" apkc.x11-screen="*" apkc.x11-screen="*) reject_mixed ;;
      *" apkc.x11-screen=1024x768 "*)
        [ ! -L /opt/apkc-mixed-x11-wide-v1 ] && [ -f /opt/apkc-mixed-x11-wide-v1 ] &&
@@ -188,13 +195,20 @@ $B chown 1000:1000 /tmp/apkc-user
 $B chmod 700 /tmp/apkc-user
 terminal_argv=
 case "$cmdline" in
+ *" apkc.terminal-argv="*" apkc.terminal-argv="*) reject_jar ;;
  *" apkc.terminal-argv=1 "*)
-  case "$cmdline" in *" apkc.terminal=1 "*) ;; *) reject_jar ;; esac
+  if [ "$mixed" = 1 ]; then
+   [ -f /opt/apkc-mixed-x11-argv-v1 ] && [ ! -L /opt/apkc-mixed-x11-argv-v1 ] &&
+    [ "$($B cat /opt/apkc-mixed-x11-argv-v1)" = 1 ] || reject_jar
+  else
+   case "$cmdline" in *" apkc.terminal=1 "*) ;; *) reject_jar ;; esac
+  fi
   [ "$builtin_xcalc" = 0 ] && [ "$javafx" = 0 ] &&
    [ ! -e /mnt/apkc-input/app.elf ] &&
    [ -f /opt/apkc-terminal-argv-v1 ] && [ ! -L /opt/apkc-terminal-argv-v1 ] &&
    [ "$($B cat /opt/apkc-terminal-argv-v1)" = 1 ] || reject_jar
   terminal_argv=argv ;;
+ *" apkc.terminal-argv="*) reject_jar ;;
  *)
   [ ! -e /mnt/apkc-input/apkcargv.bin ] && [ ! -L /mnt/apkc-input/apkcargv.bin ] || reject_jar ;;
 esac
@@ -361,6 +375,7 @@ if [ "$mixed" = 1 ]; then
   -jar /opt/swing-frame.jar "$bridge" 9< /dev/ttyS1 &
  capture_pid=$!
  set -- --mixed-x11
+ if [ -n "$terminal_argv" ]; then set -- "$@" --terminal-argv; fi
  if [ -n "$module" ]; then set -- "$@" "$module"; fi
  # Exactly one admitted application launch, by the PTY broker. The bridge
  # above only samples the private display; it never launches the JAR.

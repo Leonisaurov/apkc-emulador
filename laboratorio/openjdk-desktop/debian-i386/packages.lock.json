@@ -208,6 +208,14 @@
     "URL": "https://deb.debian.org/debian/pool/main/b/bzip2/libbz2-1.0_1.0.8-5+b1_i386.deb"
   },
   {
+    "Package": "libc-bin",
+    "Version": "2.36-9+deb12u15",
+    "Architecture": "i386",
+    "Size": 635796,
+    "SHA256": "101bb716b4cdcba2fecd2ca0fdf44dcf051a217e6478149a90377eee827a9826",
+    "URL": "https://deb.debian.org/debian-security/pool/updates/main/g/glibc/libc-bin_2.36-9+deb12u15_i386.deb"
+  },
+  {
     "Package": "libc6",
     "Version": "2.36-9+deb12u15",
     "Architecture": "i386",

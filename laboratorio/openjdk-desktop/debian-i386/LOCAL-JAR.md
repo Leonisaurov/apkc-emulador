@@ -248,7 +248,16 @@ argumento por línea, sin sintaxis de shell: por ejemplo, una sola línea
 `--help`. Se conservan los espacios y cada línea llega después del nombre
 del JAR o del módulo. Los datos viajan solo en el CD virtual local en un
 archivo fijo de hasta 1 KiB; nunca en la línea de arranque ni en la red.
-Una imagen de terminal anterior sigue abriendo JAR sin argumentos.
+Una imagen de terminal anterior sigue abriendo JAR sin argumentos. El modo
+normal de consola y ventanas ofrece el mismo campo si el disco acredita
+el perfil mixto de argumentos. Abrir una ventana después no reinicia Java
+ni vuelve a preprocesar argumentos. Los discos mixtos anteriores conservan
+su comportamiento sin argumentos.
+Al preparar un disco nuevo, el almacén sin conexión necesita también
+`libc-bin.deb` del registro fijado. Solo se copian los datos `C.utf8`
+de Debian i386, no sus programas ni scripts de instalación. El lanzador
+nativo de Java necesita esos datos para interpretar argumentos UTF-8;
+`file.encoding` por sí solo no cambia la codificación de argv.
 
 Compila el puente con `compile-bridge.py`; la lista del archivo incluye
 el inspector de JAR y su clase interna, el visor X11 y todas las clases
@@ -484,3 +493,11 @@ pulsación X11 por acción (`N up/down/left/right`). No se envían al PTY,
 no se repiten al mantenerlas pulsadas y un invitado anterior no las
 recibe. La consola, una ventana oculta o los cuadros no aceptados
 conservan sus reglas actuales de entrada.
+
+Para la prueba mixta real, compila `mixed-x11/MixedArgvWitness.java` con
+OpenJDK 17 (o `javac --release 17 -encoding UTF-8`), crea un JAR cuyo Main-Class es
+`MixedArgvWitness` y usa el servidor local con el disco nuevo:
+`node mixed-x11/test-argv-chromium.cjs http://127.0.0.1:PUERTO /ruta/witness.jar`.
+Comprueba siete argumentos exactos (espacios, UTF-8, vacío, un literal
+`@archivo` y uno con forma de opción JVM), una ventana Swing real y el
+mismo proceso al volver a la consola.

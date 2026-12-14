@@ -68,6 +68,13 @@ def main():
                     or mixed.read_text(encoding='ascii') != terminal.read_text(encoding='ascii')):
                 raise ValueError('el perfil mixto no corresponde al disco de terminal')
             assets['mixed-x11-profile.sha256'] = mixed
+        mixed_argv = args.artifacts / 'mixed-x11-argv-profile.sha256'
+        if mixed_argv.is_file():
+            if ('mixed-x11-profile.sha256' not in assets or 'terminal-argv-profile.sha256' not in assets
+                    or mixed_argv.stat().st_size != 65
+                    or mixed_argv.read_text(encoding='ascii') != mixed.read_text(encoding='ascii')):
+                raise ValueError('perfil de argumentos mixtos no corresponde al disco mixto X11')
+            assets['mixed-x11-argv-profile.sha256'] = mixed_argv
         fx = args.artifacts / 'javafx-profile.sha256'
         if fx.is_file():
             if terminal.is_file() or pin.is_file() or fx.stat().st_size != 130:
@@ -106,6 +113,7 @@ def main():
         (dest / 'terminal-argv-profile.sha256').unlink(missing_ok=True)
         (dest / 'mixed-x11-profile.sha256').unlink(missing_ok=True)
         (dest / 'mixed-x11-wide-profile.sha256').unlink(missing_ok=True)
+        (dest / 'mixed-x11-argv-profile.sha256').unlink(missing_ok=True)
         for name, source in assets.items():
             tmp = dest / ('.staging-' + name)
             try:

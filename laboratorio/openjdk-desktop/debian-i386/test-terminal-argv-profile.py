@@ -35,8 +35,23 @@ with tempfile.TemporaryDirectory() as work:
         terminal.write_text('0' * 64 + '\n')
         assert 'ttyArgvVersion' not in sizes()
         terminal.write_text(sha)
+        mixed = base / 'mixed-x11-profile.sha256'
+        mixed_argv = base / 'mixed-x11-argv-profile.sha256'
+        mixed_argv.write_text(sha)
+        assert 'mixedX11ArgvVersion' not in sizes(), 'an argv pin alone does not enable mixed'
+        mixed_argv.unlink()
+        mixed.write_text(sha)
+        assert sizes()['mixedX11Version'] == 1 and 'mixedX11ArgvVersion' not in sizes()
+        mixed_argv.write_text('0' * 64 + '\n')
+        assert 'mixedX11ArgvVersion' not in sizes(), 'wrong mixed argv image'
+        mixed_argv.write_text(sha)
+        assert sizes()['mixedX11ArgvVersion'] == 1
+        profile.unlink()
+        assert 'mixedX11ArgvVersion' not in sizes(), 'both argv capabilities required'
+        profile.write_text(sha)
         (base / 'guest-disk').write_bytes(b'otherdisk')
         assert 'ttyArgvVersion' not in sizes(), 'a stale pin must not enable argv'
+        assert 'mixedX11ArgvVersion' not in sizes(), 'disk changed underneath both pins'
     finally:
         proc.terminate()
         proc.wait(timeout=5)

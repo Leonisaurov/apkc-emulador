@@ -8,10 +8,14 @@ const dependencies = document.getElementById("jar-deps");
 const form = document.getElementById("open-jar");
 const launchArgs = document.getElementById("launch-args");
 const launchArgsPanel = document.getElementById("launch-args-panel");
+function allowsLaunchArgs(info, value) {
+  return info?.ttyArgvVersion === 1 && info.ttyVersion === 1 && (value === "terminal" ||
+    value === "mixed" && info.mixedX11Version === 1 && info.mixedX11ArgvVersion === 1);
+}
 function updateLaunchArgs() {
   // The staged profile must explicitly attest support. A legacy disk still
   // runs its old console flow and cannot be given a new optical member.
-  const enabled = images?.ttyArgvVersion === 1 && images.ttyVersion === 1 && mode.value === "terminal";
+  const enabled = allowsLaunchArgs(images, mode.value);
   launchArgsPanel.hidden = !enabled;
   launchArgs.disabled = !enabled || !!active || stopping;
   if (!enabled) {
@@ -429,7 +433,7 @@ async function openDesktop(builtin) {
   const tall = !wide && !builtin && mode.value === "jar" && images.x11TallVersion === 1 &&
     !tallDesktop.disabled && tallDesktop.checked;
   const wideMain = !builtin && !native && !javafx && images.jarIntakeVersion === 2;
-  const argv = terminal && images.ttyArgvVersion === 1 && !launchArgs.disabled && launchArgs.value !== ""
+  const argv = !builtin && allowsLaunchArgs(images, mode.value) && !launchArgs.disabled && launchArgs.value !== ""
     ? launchArgs.value.replace(/\r\n/g,"\n").split("\n") : null;
   if (javafx !== validPin(images.javafxSha256) || (native && mode.querySelector('option[value="elf"]').disabled)
       || (terminal && images.ttyVersion !== 1) || (mixed && images.mixedX11Version !== 1)) return;
@@ -496,7 +500,7 @@ async function openDesktop(builtin) {
       cmdline: [
         "tsc=reliable random.trust_cpu=on console=tty0 console=ttyS0 rdinit=/init",
         mixed ? "apkc.mixed=1 8250.share_irqs=1" : terminal ? "apkc.terminal=1" : javafx ? "apkc.javafx=1" : builtin ? "apkc.xcalc=1" : "",
-        terminal && argv!==null ? "apkc.terminal-argv=1" : "",
+        argv!==null ? "apkc.terminal-argv=1" : "",
         wideMain ? "apkc.jar-intake=2" : "",
         wide ? "apkc.x11-screen=1024x768" : tall ? "apkc.x11-screen=800x600" : "",
       ].filter(Boolean).join(" "),

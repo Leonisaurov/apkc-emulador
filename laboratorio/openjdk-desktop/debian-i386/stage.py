@@ -258,6 +258,13 @@ def main():
         root = Path(working, "root")
         root.mkdir()
         for archive in archives:
+            if archive.name == "libc-bin.deb":
+                if args.local_jar_loader:
+                    # Read the pinned target locale without installing binaries, scripts or config.
+                    unpack = Path(working, "locale-only")
+                    subprocess.run(["dpkg-deb", "-x", str(archive), str(unpack)], check=True)
+                    shutil.copytree(unpack / "usr/lib/locale/C.utf8", root / "opt/apkc-locale/C.utf8")
+                continue
             subprocess.run(["dpkg-deb", "-x", str(archive), str(root)], check=True)
         for directory in ("proc", "sys", "dev", "tmp", "run", "opt", "root", "etc/fonts"):
             (root / directory).mkdir(exist_ok=True, parents=True)
@@ -282,6 +289,9 @@ def main():
                     feature = root / "opt/apkc-mixed-x11-v1"
                     feature.write_text("1\n", encoding="ascii")
                     feature.chmod(0o444)
+                    marker = root / "opt/apkc-mixed-x11-argv-v1"
+                    marker.write_text("1\n", encoding="ascii")
+                    marker.chmod(0o444)
                 if args.local_tty_terminfo:
                     stage_terminal_terminfo(root)
                 if not args.builtin_d8_proof:
@@ -381,6 +391,7 @@ def main():
     if args.local_mixed_x11:
         pin = sha256(args.output / "desktop.ext2") + "\n"
         (args.output / "mixed-x11-profile.sha256").write_text(pin, encoding="ascii")
+        (args.output / "mixed-x11-argv-profile.sha256").write_text(pin, encoding="ascii")
         if args.local_x11_wide:
             (args.output / "mixed-x11-wide-profile.sha256").write_text(pin, encoding="ascii")
     if args.builtin_d8_proof:

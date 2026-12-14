@@ -312,6 +312,10 @@ func terminalCommand(argv []string) ([]string, bool) {
 	if !ok {
 		return nil, false
 	}
+	return readTerminalJavaArgs(args)
+}
+
+func readTerminalJavaArgs(args []string) ([]string, bool) {
 	file, err := os.OpenFile(terminalArgvPath, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return nil, false
@@ -389,10 +393,20 @@ func terminalTypeEnv(root string, owner uint32, pinnedD8 bool) []string {
 
 func launchConfig(argv []string) (args []string, mixed bool, ok bool) {
 	if len(argv) > 0 && argv[0] == "--mixed-x11" {
-		if !validAppModule(argv[1:]) {
+		app := argv[1:]
+		withArgs := len(app) > 0 && app[0] == "--terminal-argv"
+		if withArgs {
+			app = app[1:]
+		}
+		if !validAppModule(app) {
 			return nil, true, false
 		}
-		return javaDisplayArgs("/mnt/apkc-input/app.jar", true, argv[1:]...), true, true
+		fixed := javaDisplayArgs("/mnt/apkc-input/app.jar", true, app...)
+		if withArgs {
+			args, ok := readTerminalJavaArgs(fixed)
+			return args, true, ok
+		}
+		return fixed, true, true
 	}
 	args, ok = terminalCommand(argv)
 	return args, false, ok
@@ -401,6 +415,9 @@ func launchConfig(argv []string) (args []string, mixed bool, ok bool) {
 func launchEnvironment(mixed, pinnedD8 bool) []string {
 	env := []string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin", "HOME=/tmp/apkc-user", "TMPDIR=/tmp/apkc-user",
 		"LANG=C.UTF-8", "LC_ALL=C.UTF-8"}
+	if st, err := os.Stat("/opt/apkc-locale/C.utf8"); err == nil && st.IsDir() {
+		env = append(env, "LOCPATH=/opt/apkc-locale")
+	}
 	if mixed {
 		env = append(env, "DISPLAY=:81", "XAUTHORITY=/tmp/apkc-user/.Xauthority")
 	}
@@ -413,7 +430,8 @@ func main() {
 	args, mixed, ok := launchConfig(os.Args[1:])
 	if !ok {
 		reason := "module"
-		if len(os.Args) > 1 && os.Args[1] == "--terminal-argv" {
+		if len(os.Args) > 1 && (os.Args[1] == "--terminal-argv" ||
+			len(os.Args) > 2 && os.Args[1] == "--mixed-x11" && os.Args[2] == "--terminal-argv") {
 			reason = "argv"
 		}
 		fmt.Println("APKC_TTY_ERROR " + reason)

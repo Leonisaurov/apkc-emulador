@@ -226,8 +226,13 @@ func TestTerminalArgv(t *testing.T) {
 
 // Optional host witness: unchanged Maven artifact, no v86 or browser evidence.
 func TestTerminalArgvNeverChangesJavaPrefix(t *testing.T) {
-	for _, module := range [][]string{nil, {"proof.named"}} {
-		prefix := javaArgs("/mnt/apkc-input/app.jar", module...)
+	for _, form := range []struct {
+		mixed  bool
+		module []string
+	}{
+		{false, nil}, {false, []string{"proof.named"}}, {true, nil}, {true, []string{"proof.named"}},
+	} {
+		prefix := javaDisplayArgs("/mnt/apkc-input/app.jar", form.mixed, form.module...)
 		raw := []byte{'A', 'R', 'G', 'V', '1', 2, 0, 2, '@', 'x', 0, 2, '-', 'X'}
 		got, ok := appendTerminalJavaArgs(prefix, raw)
 		if !ok || len(got) != len(prefix)+2 || strings.Join(got[:len(prefix)], "|") != strings.Join(prefix, "|") ||
@@ -400,7 +405,8 @@ func TestMixedX11LaunchIsExplicitAndFixed(t *testing.T) {
 		"/mnt/apkc-input/app.jar", "--module", "example.valid"}) {
 		t.Fatalf("unexpected mixed module invocation: %v", args)
 	}
-	for _, argv := range [][]string{{"--mixed-x11", "--pinned-d8"}, {"--mixed-x11", "--terminal-argv"},
+	for _, argv := range [][]string{{"--mixed-x11", "--pinned-d8"}, {"--mixed-x11", "--terminal-argv", "--pinned-d8"},
+		{"--mixed-x11", "--terminal-argv", "--terminal-argv"},
 		{"--mixed-x11", "-Djava.home=/tmp"}, {"--mixed-x11", "/tmp/path.jar"},
 		{"--mixed-x11", "one.module", "other.module"}, {"--terminal-argv", "--mixed-x11"}} {
 		if _, _, ok := launchConfig(argv); ok {

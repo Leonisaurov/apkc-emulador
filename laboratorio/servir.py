@@ -111,6 +111,11 @@ class Handler(SimpleHTTPRequestHandler):
                     fingerprint = (stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)
                     if mixed.read_text(encoding='ascii') == disk_sha256(disk, fingerprint) + '\n':
                         sizes['mixedX11Version'] = 1
+                        mixed_argv = base / 'mixed-x11-argv-profile.sha256'
+                        if (sizes.get('ttyArgvVersion') == 1 and mixed_argv.is_file()
+                                and mixed_argv.stat().st_size == 65
+                                and mixed_argv.read_text(encoding='ascii') == mixed.read_text(encoding='ascii')):
+                            sizes['mixedX11ArgvVersion'] = 1
                         mixed_wide = base / 'mixed-x11-wide-profile.sha256'
                         if (sizes.get('x11WideVersion') == 1 and sizes.get('ttyVersion') == 1
                                 and mixed_wide.is_file() and mixed_wide.stat().st_size == 65
