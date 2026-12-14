@@ -59,6 +59,7 @@ Compila `TerminfoProof.java` a un JAR con `Main-Class: TerminfoProof`, sirve
 esa imagen local por loopback y ejecuta:
 
 ```sh
+bash laboratorio/terminal/compat-picocli/build-fixture.sh termdb /ruta/probe.jar
 node laboratorio/terminal/compat-picocli/browser.cjs http://127.0.0.1:8765 /ruta/probe.jar termdb
 ```
 

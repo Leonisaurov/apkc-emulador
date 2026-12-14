@@ -39,6 +39,7 @@ que declare `Main-Class: CliModeBench` y `Class-Path: picocli.jar`. Conserva
 la copia del JAR oficial como `picocli.jar` y ejecuta:
 
 ```sh
+bash laboratorio/terminal/compat-picocli/build-fixture.sh bench /ruta/bench.jar
 node laboratorio/terminal/compat-picocli/browser.cjs http://127.0.0.1:8765 /ruta/bench.jar bench /ruta/picocli.jar
 ```
 
