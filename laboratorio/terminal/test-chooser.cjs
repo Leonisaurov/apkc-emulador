@@ -39,7 +39,7 @@ const server=http.createServer((q,r)=>{
  let file;
  if(q.url==="/"){file=path.join(dir,"local-jar-view.html");}
  else if(js.includes(q.url.slice(1)))file=path.join(dir,q.url.slice(1));
- else if(/^\/terminal\/(model|wire|view)\.mjs$|^\/terminal\/terminal\.css$/.test(q.url))file=path.join(__dirname,path.basename(q.url));
+ else if(/^\/terminal\/(model|wire|view|sixel|iterm-image|iterm-multipart|kitty-image|kitty-multipart|image-geometry)\.mjs$|^\/terminal\/terminal\.css$/.test(q.url))file=path.join(__dirname,path.basename(q.url));
  else {r.writeHead(404).end();return;}
  const type=file.endsWith(".css")?"text/css":file.endsWith(".html")?"text/html":"text/javascript";
  r.writeHead(200,{"Content-Type":type}).end(fs.readFileSync(file));
@@ -139,7 +139,7 @@ const server=http.createServer((q,r)=>{
 
   await txt.fill("🙂".repeat(49));
   await mobile.getByRole("button",{name:"Enviar texto"}).tap();
-  await mobile.getByText("Usa hasta 192 bytes UTF‑8 de texto sin teclas de control.").waitFor();
+  await mobile.getByText("Texto de una línea: hasta 192 bytes UTF‑8 (180 en modo pegado), sin controles.").waitFor();
   assert.equal(await txt.inputValue(),"🙂".repeat(49),"over-budget paste isn't silently truncated");
   await txt.fill("test\u001b");
   await mobile.getByRole("button",{name:"Enviar texto"}).tap();
@@ -162,6 +162,20 @@ const server=http.createServer((q,r)=>{
     uart("\x03"),uart("\x1b[D"),[1,"R 18 48\n"]]);
   // Feed guest output through the real UART adapter; tap actual chooser keypad.
   const guestOutput=data=>mobile.evaluate(data=>fakeRuns[0].line("APKC_TTY_DATA "+btoa(data)),data);
+  const backspace=mobile.getByRole("button",{name:"Retroceso",exact:true});
+  assert((await backspace.boundingBox()).height>=44);
+  const beforeBackspace=(await calls()).length;
+  await backspace.tap();
+  await guestOutput("\x1b[?67");await guestOutput("h");
+  await backspace.tap();
+  await termMobile.focus();
+  await termMobile.press("Backspace");
+  await guestOutput("\x1b[?67l");
+  await backspace.tap();
+  assert.deepEqual((await calls()).slice(beforeBackspace),[
+    uart("\x7f"),uart("\b"),uart("\b"),uart("\x7f"),
+  ]);
+  console.log("APKC_CHOOSER_TOUCH_AND_PHYSICAL_DECBKM_EXACT_WIRE_OK");
   const beforeCursorMode=(await calls()).length;
   await guestOutput("\x1b[?");
   await guestOutput("1h");

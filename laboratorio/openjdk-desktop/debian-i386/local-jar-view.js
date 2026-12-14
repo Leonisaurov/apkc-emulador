@@ -223,7 +223,7 @@ terminalText.addEventListener("keydown", event => {
   if (!event.repeat) sendTerminalText();
 });
 for (const [id,key,ctrlKey=false] of [
-  ["terminal-enter","Enter"],["terminal-escape","Escape"],["terminal-tab","Tab"],
+  ["terminal-enter","Enter"],["terminal-escape","Escape"],["terminal-tab","Tab"],["terminal-backspace","Backspace"],
   ["terminal-left","ArrowLeft"],["terminal-up","ArrowUp"],["terminal-down","ArrowDown"],["terminal-right","ArrowRight"],
   ["terminal-interrupt","c",true],
 ]) {

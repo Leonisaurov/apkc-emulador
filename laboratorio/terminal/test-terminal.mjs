@@ -635,3 +635,17 @@ assert.equal(row(4,positioned)[1],"Q","other private W commands are inert");
 posCmd("\x1b[?5W\x1b[5;1H\tT");
 assert.equal(row(4,positioned)[8],"T","DECST8C restores the eight-column tab stops");
 console.log("APKC_TERMINAL_ALTERNATE_CURSOR_ADDRESSES_AND_DEC_TAB_RESET_OK");
+
+const bkModel=new TerminalModel(10,6), bk=s=>send(s,bkModel);
+const backBytes=()=>[...encodeKey({key:"Backspace"},false,false,false,bkModel.backarrowSendsBs)];
+assert.deepEqual(backBytes(),[127]);
+assert.deepEqual(bk("\x1b[?67$p"),["\x1b[?67;2$y"]);
+bk("\x1b[?6");bk("7h");
+assert.deepEqual(backBytes(),[8]);
+assert.deepEqual(bk("\x1b[?67$p"),["\x1b[?67;1$y"]);
+assert.deepEqual([...encodeKey({key:"Delete"},false,false,false,bkModel.backarrowSendsBs)],[27,91,51,126]);
+bk("AB\bZ");assert.equal(row(0,bkModel),"AZ        ","guest BS still moves the cursor");
+bk("\x1b[?67l");assert.deepEqual(backBytes(),[127]);
+bk("\x1b[?67h\x1bc");assert.deepEqual(backBytes(),[127]);
+bk("\x1b[?67h");bkModel.reset();assert.deepEqual(backBytes(),[127]);
+console.log("APKC_TERMINAL_DECBKM_BACKSPACE_BYTES_QUERY_AND_RESET_OK");

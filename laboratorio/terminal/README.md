@@ -14,7 +14,9 @@ misma vista a una JVM en el invitado preparado con PTY.
   8–80 filas. Teclas de flecha, desplazamiento, Enter, Tab, Backspace,
   Ctrl+A–Z y un carácter sencillo. Flechas, Inicio y Fin respetan el
   modo de cursor que activa la aplicación (DEC DECCKM), también en el
-  teclado en pantalla para las cuatro flechas. Mayúsculas + Escape libera el foco.
+  teclado en pantalla para las cuatro flechas. Retroceso envía DEL por defecto;
+  con DECBKM envía BS, tanto en teclado físico como con el botón ⌫.
+  Mayúsculas + Escape libera el foco.
 - CSI básico: posición y desplazamiento del cursor (incluidas las variantes HPA,
   HPR y VPR), reinicio de tabulaciones cada ocho columnas con DECST8C,
   borrado de línea y
