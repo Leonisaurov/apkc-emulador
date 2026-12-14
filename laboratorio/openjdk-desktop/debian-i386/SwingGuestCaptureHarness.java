@@ -24,9 +24,19 @@ public class SwingGuestCaptureHarness {
             try { SwingGuestSerialDisplay.clickReceipt(invalid); throw new AssertionError("bad click accepted"); }
             catch (IllegalArgumentException expected) {}
         }
+        check(java.util.Arrays.equals(SwingGuestSerialDisplay.refreshReceipt("S3 2147483647 0"),
+                new int[]{Integer.MAX_VALUE,0}));
+        for (String invalid : new String[]{"S3 0 0","S3 1 00","S3 1 +1","S3 1 2147483648","S3 1 9 tail"}) {
+            try { SwingGuestSerialDisplay.refreshReceipt(invalid); throw new AssertionError("bad refresh accepted"); }
+            catch (IllegalArgumentException expected) {}
+        }
         BufferedImage shot = new BufferedImage(640, 480, BufferedImage.TYPE_INT_RGB);
         var first = new SwingGuestSerialDisplay.ReusableCapture();
-        full(first.sample(shot, 0), 1, 0xff000000);
+        String sample = first.sample(shot, 0);
+        full(sample, 1, 0xff000000);
+        check(SwingGuestSerialDisplay.correlateSample(42,sample).equals("SWING_FRAME_REFRESH_PNG 42 " +
+                sample.substring("SWING_FRAME_PNG_V2 ".length())));
+        check(SwingGuestSerialDisplay.correlateSample(43,first.sample(shot, 1)).equals("SWING_FRAME_REFRESH_SAME 43 1"));
         for (int i = 0; i < 100; i++) check("SWING_FRAME_SAME 1".equals(first.sample(shot, 1)));
         full(first.sample(shot, 0), 2, 0xff000000);
         check("SWING_FRAME_SAME 1".equals(first.sample(shot, 1)));

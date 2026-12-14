@@ -45,19 +45,20 @@ const serv = spawn('python3', [server, path.join(work, 'dist'), '--port', '0'],
       watch=n=>{
         length++;
         if (n===10) {
-          if (prefix.startsWith("SWING_FRAME_PNG_V2 ")) { stats.full++; stats.frameBytes+=length; }
+          if ((prefix.startsWith("SWING_FRAME_PNG_V2 ") || prefix.startsWith("SWING_FRAME_REFRESH_PNG "))) { stats.full++; stats.frameBytes+=length; }
           else if (prefix.startsWith("SWING_FRAME_PNG ")) stats.legacy++;
-          else if (prefix.startsWith("SWING_FRAME_SAME ")) { stats.same++; stats.receiptBytes+=length; }
+          else if ((prefix.startsWith("SWING_FRAME_SAME ") || prefix.startsWith("SWING_FRAME_REFRESH_SAME "))) { stats.same++; stats.receiptBytes+=length; }
           prefix="";length=0;
         } else if (prefix.length<32) prefix+=String.fromCharCode(n);
       };
       vm.add_listener("serial0-output-byte",watch);
       const original=vm.serial_send_bytes.bind(vm);
       vm.serial_send_bytes=(port,raw)=>{
-        if (port===1 && raw[0]===83 && raw[1]===50) {
+        if (port===1 && raw[0]===83 && (raw[1]===50 || raw[1]===51)) {
+          const fields=new TextDecoder().decode(raw).trim().split(" ");
           stats.request++;
           if(stats.requestedVersions.length<100)
-            stats.requestedVersions.push(Number(new TextDecoder().decode(raw).slice(3).trim()));
+            stats.requestedVersions.push(Number(fields.at(-1)));
         }
         return original(port,raw);
       };

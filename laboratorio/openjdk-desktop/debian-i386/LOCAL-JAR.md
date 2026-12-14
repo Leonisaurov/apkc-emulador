@@ -310,9 +310,9 @@ varios módulos, nuevas versiones de Java ni servicios nativos.
 
 ### Refresco sin pérdida con recibo de versión
 
-El puente anuncia `APKC_LOCAL_JAR_FRAME_REUSE_V1` después del mapa válido.
-El panel sólo envía `S2 <versión visible>` si recibió ese anuncio; antes,
-y con un disco antiguo, usa `S` como siempre. El puente compara los
+Un puente antiguo anuncia `APKC_LOCAL_JAR_FRAME_REUSE_V1` después del mapa
+válido. El panel envía `S2 <versión visible>` si recibió ese anuncio; antes
+usa `S` como siempre. El puente compara los
 307200 píxeles RGB antes de repetir el PNG: si son iguales al cuadro que
 el navegador dice haber mostrado, responde `SWING_FRAME_SAME <versión>`.
 Si cambió algún píxel, el navegador solicita versión 0 o ya se olvidó
@@ -327,8 +327,21 @@ El panel sólo acepta el recibo si corresponde al cuadro realmente pintado
 en la sesión actual y no hay otro PNG aún en decodificación. Un cuadro
 de entrada con formato anterior invalida esa referencia. Un recibo válido
 indica progreso sin repintar; un recibo antiguo, inválido o previo a la
-decodificación no lo hace. El temporizador de recuperación normal permite
-pedir un PNG entero de nuevo.
+decodificación no lo hace. En el puente antiguo el temporizador de
+recuperación permite pedir un PNG entero de nuevo.
+
+El puente nuevo negocia `APKC_LOCAL_JAR_REFRESH_RECEIPT_V1` al arrancar,
+antes de comprobar si la ventana ya está disponible. El panel manda
+`S3 <recibo> <versión visible>` y conserva solo una solicitud sin responder
+más una petición posterior agrupada. Solo `SWING_FRAME_REFRESH_DONE <recibo>`
+libera esa solicitud; la respuesta puede traer antes un PNG o SAME con el
+mismo recibo, o solo DONE si todavía no hay ventana. Un cuadro de entrada,
+un recibo anterior, un PNG sin etiqueta o una espera larga no autorizan
+otro refresco. Se mantiene el límite de arranque y el cierre de sesión;
+una conexión que deja de responder no se inunda con reintentos. No retira
+los comandos compatibles enviados antes de negociar.
+`node test-desktop-refresh-receipt.cjs` prueba esta carrera en las tres
+resoluciones sin iniciar v86.
 
 Pruebas locales: `node test-desktop-session.cjs` cubre los controles del
 protocolo, incluyendo disco antiguo, recibo inválido y sesión cerrada;

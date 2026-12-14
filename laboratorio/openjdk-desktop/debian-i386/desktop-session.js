@@ -36,6 +36,7 @@ export function desktopSession() {
       }
       return null;
     },
+    acceptsBridge() { return started && !ended; },
     acceptsFrame() { return mapped && !ended; },
     activeFrame() { decoded = mapped && !ended; return decoded; },
     terminate() { ended = true; },

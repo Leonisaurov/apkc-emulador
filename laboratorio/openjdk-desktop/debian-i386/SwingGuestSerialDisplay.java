@@ -235,6 +235,22 @@ public final class SwingGuestSerialDisplay {
         return Integer.parseInt(line.split(" ")[1]);
     }
 
+    static int[] refreshReceipt(String line) {
+        if (!line.matches("S3 [1-9][0-9]{0,9} (0|[1-9][0-9]{0,9})"))
+            throw new IllegalArgumentException("invalid refresh receipt");
+        String[] fields = line.split(" ");
+        return new int[]{Integer.parseInt(fields[1]), Integer.parseInt(fields[2])};
+    }
+
+    static String correlateSample(int ticket, String sample) {
+        int split = sample.indexOf(' ');
+        String tag = sample.substring(0, split);
+        if (!tag.equals("SWING_FRAME_SAME") && !tag.equals("SWING_FRAME_PNG_V2"))
+            throw new IllegalArgumentException("invalid cached frame");
+        return ("SWING_FRAME_" + (tag.equals("SWING_FRAME_SAME") ? "REFRESH_SAME " : "REFRESH_PNG "))
+                + ticket + sample.substring(split);
+    }
+
     private static void frames(Robot robot, X11VisibleWindow x11, String pinnedTitle, int width, int height) throws Exception {
         if (width != WIDTH && !GraphicsEnvironment.getLocalGraphicsEnvironment().getDefaultScreenDevice()
                 .getDefaultConfiguration().getBounds().equals(new Rectangle(0, 0, width, height)))
@@ -242,6 +258,8 @@ public final class SwingGuestSerialDisplay {
         boolean mapped = false;
         ReusableCapture cached = null;
         if (x11 == null) frame(robot, width, height);
+        else System.out.println("APKC_LOCAL_JAR_REFRESH_RECEIPT_V1");
+        int lastRefreshReceipt = 0;
         PointerDevice device = new PointerDevice() {
             public void move(int x, int y) { robot.mouseMove(x, y); }
             public void press() { robot.mousePress(InputEvent.BUTTON1_DOWN_MASK); }
@@ -252,8 +270,19 @@ public final class SwingGuestSerialDisplay {
         try (Pointer pointer = new Pointer(trace == null ? device : trace, width, height)) {
             for (String line; (line = command(System.in)) != null;) {
                 String[] words = line.split(" ");
+                int[] refresh = null;
+                if (words[0].equals("S3")) {
+                    if (x11 == null) throw new IllegalArgumentException("unexpected refresh receipt");
+                    refresh = refreshReceipt(line);
+                    if (refresh[0] <= lastRefreshReceipt) continue;
+                    lastRefreshReceipt = refresh[0];
+                }
                 if (x11 != null && !mapped) {
-                    if (!line.equals("S") || !x11.hasMappedWindow(pinnedTitle)) continue;
+                    if (refresh == null && !line.equals("S")) continue;
+                    if (!x11.hasMappedWindow(pinnedTitle)) {
+                        if (refresh != null) System.out.println("SWING_FRAME_REFRESH_DONE " + refresh[0]);
+                        continue;
+                    }
                     mapped = true;
                     System.out.println("APKC_LOCAL_JAR_WINDOW_MAPPED");
                     if (width != WIDTH) System.out.println("APKC_LOCAL_JAR_SCREEN_" + width + "_" + height + "_V1");
@@ -263,6 +292,12 @@ public final class SwingGuestSerialDisplay {
                     System.out.println("APKC_LOCAL_JAR_CTRL_V1");
                     System.out.println("APKC_LOCAL_JAR_SPECIAL_KEYS_V1");
                     System.out.println("APKC_LOCAL_JAR_PATH_TEXT_V1");
+                }
+                if (refresh != null) {
+                    if (cached == null) cached = new ReusableCapture(width, height);
+                    System.out.println(correlateSample(refresh[0], cached.sample(capture(robot, width, height), refresh[1])));
+                    System.out.println("SWING_FRAME_REFRESH_DONE " + refresh[0]);
+                    continue;
                 }
                 switch (words[0]) {
                     case "C2": {

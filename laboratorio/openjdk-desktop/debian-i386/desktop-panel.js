@@ -4,6 +4,7 @@
 export function desktopRefresh(send, {schedule=setTimeout,cancel=clearTimeout,watchdogMs=12_000}={}) {
   let waiting=false, pending=false, ticket=null, closed=false, inputPending=false;
   let mapped=false, firstFrame=false, startupMisses=0;
+  let correlated=false, requestID=0, activeID=0;
   function arm() {
     const delay=watchdogMs*(mapped&&!firstFrame ? 2**startupMisses : 1);
     const expiry=schedule(()=>{
@@ -16,6 +17,7 @@ export function desktopRefresh(send, {schedule=setTimeout,cancel=clearTimeout,wa
   function finish() {
     if (closed || !waiting) return;
     waiting=false;
+    activeID=0;
     if (ticket!==null) cancel(ticket);
     ticket=null;
     if (pending) {
@@ -29,9 +31,11 @@ export function desktopRefresh(send, {schedule=setTimeout,cancel=clearTimeout,wa
       pending=true;
       return;
     }
+    if (correlated && requestID===0x7fffffff) return;
     waiting=true;
-    arm();
-    send();
+    if (correlated) activeID=++requestID;
+    else arm();
+    send(activeID);
   }
   return {request, holdForInput(){
     // The guest reads capture and input requests on one sequential wire.
@@ -42,7 +46,20 @@ export function desktopRefresh(send, {schedule=setTimeout,cancel=clearTimeout,wa
     inputPending=false;
   },frame(){
     firstFrame=true;
-    finish();
+    if (!correlated) finish();
+  }, negotiate(){
+    if (closed || correlated) return;
+    correlated=true;
+    // A legacy probe already sent before the bridge started may still
+    // display, but cannot finish a new request. No speculative tagged retries.
+    if (ticket!==null) cancel(ticket);
+    ticket=null;
+    waiting=pending=false;
+    request();
+  }, matches(id){
+    return !closed && correlated && waiting && id!==0 && id===activeID;
+  }, done(id){
+    if (!closed && correlated && waiting && id!==0 && id===activeID) finish();
   }, mapped(){
     if(closed||mapped||firstFrame)return;
     mapped=true;
@@ -102,7 +119,10 @@ export function desktopPanel(vm, canvas, session, onMarker, onFrame, {tall=false
     clickTimeout=setTimeout(()=>clickSettled(receipt),wide ? 180_000 : 120_000);
     send("C2 " + receipt + " " + target);
   }
-  const refresh=desktopRefresh(()=>send(canReuse ? "S2 " + (drawn===frame ? displayed : 0) : "S"));
+  const refresh=desktopRefresh(id=>{
+    const known=drawn===frame ? displayed : 0;
+    send(id ? "S3 " + id + " " + known : canReuse ? "S2 " + known : "S");
+  });
   function presented() {
     dragProbe = false;
     onFrame();
@@ -144,6 +164,16 @@ export function desktopPanel(vm, canvas, session, onMarker, onFrame, {tall=false
     const complete = overflow ? "" : line;
     line = "";
     overflow = false;
+    if (complete.startsWith("SWING_FRAME_REFRESH_DONE ")) {
+      refresh.done(version(complete.slice("SWING_FRAME_REFRESH_DONE ".length)));
+      return;
+    }
+    if (complete.startsWith("SWING_FRAME_REFRESH_SAME ")) {
+      const match=/^SWING_FRAME_REFRESH_SAME ([1-9][0-9]{0,9}) ([1-9][0-9]{0,9})$/.exec(complete);
+      if (match && refresh.matches(version(match[1])) && version(match[2])===displayed && displayed!==0 &&
+          drawn===frame && session.acceptsFrame() && session.activeFrame()) presented();
+      return;
+    }
     if (complete.startsWith("SWING_FRAME_SAME ")) {
       const confirmed=version(complete.slice(17));
       if (canReuse && confirmed!==0 && confirmed===displayed &&
@@ -151,7 +181,14 @@ export function desktopPanel(vm, canvas, session, onMarker, onFrame, {tall=false
       return;
     }
     let data, pictureID=0, receipt=0;
-    if (complete.startsWith("SWING_FRAME_PNG ")) {
+    if (complete.startsWith("SWING_FRAME_REFRESH_PNG ")) {
+      const at="SWING_FRAME_REFRESH_PNG ".length;
+      const first=complete.indexOf(" ",at),last=first<0?-1:complete.indexOf(" ",first+1);
+      if(last<0 || !refresh.matches(version(complete.slice(at,first))))return;
+      pictureID=version(complete.slice(first+1,last));
+      if(pictureID===0)return;
+      data=complete.slice(last+1);
+    } else if (complete.startsWith("SWING_FRAME_PNG ")) {
       data = complete.slice(16);
     } else if (complete.startsWith("SWING_FRAME_CLICK ")) {
       if(!clickReceipts) return;
@@ -176,6 +213,7 @@ export function desktopPanel(vm, canvas, session, onMarker, onFrame, {tall=false
       if (complete === "APKC_LOCAL_JAR_PATH_TEXT_V1" && session.acceptsFrame()) pathTextSupported = true;
       if (complete === "APKC_LOCAL_JAR_CTRL_V1" && session.acceptsFrame()) ctrlSupported = true;
       if (complete === "APKC_LOCAL_JAR_FRAME_REUSE_V1" && session.acceptsFrame()) canReuse = true;
+      if (complete === "APKC_LOCAL_JAR_REFRESH_RECEIPT_V1" && (session.acceptsBridge?.() ?? session.acceptsFrame())) refresh.negotiate();
       if (complete) onMarker(complete);
       if (complete === "APKC_LOCAL_JAR_WINDOW_MAPPED" && session.acceptsFrame()) refresh.mapped();
       return;
