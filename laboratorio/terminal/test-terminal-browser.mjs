@@ -758,6 +758,30 @@ try{
   assert.equal(await visibleRows.nth(5).getByText("Q",{exact:true}).count(),0);
   console.log("APKC_TOUCH_CHROMIUM_DEC1048_RESTORES_CURSOR_AND_RENDITION_OK");
 
+  await surface.focus();
+  const blink=ncurses("blink");
+  assert.deepEqual(blink,[27,91,53,109]);
+  await emit([...new TextEncoder().encode("\x1bc\x1b[44;4m"),...blink,89,
+    ...new TextEncoder().encode("\x1b[25mN")]);
+  const blinking=surface.locator(".apkc-terminal-text-blink");
+  await blinking.filter({hasText:"Y"}).waitFor();
+  assert.equal(await blinking.count(),1);
+  assert.equal(await surface.getByText("N",{exact:true}).count(),1);
+  assert.deepEqual(await blinking.evaluate(n=>{
+    const a=n.getAnimations()[0], outer=n.parentElement;
+    if(!a)return null;
+    a.pause();
+    a.currentTime=100;
+    const shown=+getComputedStyle(n).opacity, bg=getComputedStyle(outer).backgroundColor;
+    a.currentTime=900;
+    return [shown,+getComputedStyle(n).opacity,bg,getComputedStyle(outer).backgroundColor,
+      getComputedStyle(n).textDecorationLine];
+  }),[1,0,"rgb(106, 155, 224)","rgb(106, 155, 224)","underline"]);
+  await page.emulateMedia({reducedMotion:"reduce"});
+  assert.equal(await blinking.evaluate(n=>getComputedStyle(n).animationName),"none");
+  assert.equal(await blinking.evaluate(n=>+getComputedStyle(n).opacity),1);
+  await page.emulateMedia({reducedMotion:"no-preference"});
+  console.log("APKC_TERMINAL_CHROMIUM_NCURSES_BLINK_GLYPH_ONLY_AND_REDUCED_MOTION_OK");
   await page.evaluate(()=>{
     const e=new TextEncoder(),term=window.apkcTerminalFixture;
     term.finish();

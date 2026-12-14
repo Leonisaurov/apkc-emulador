@@ -199,7 +199,7 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
     const cellFg=fg,cellBg=bg;
     if(cursorStyle===1||cursorStyle===2)[fg,bg]=[defaultBg,defaultFg];
     const underlineColor=!a.conceal&&a.underline&&a.ul>=0?displayColor(a.ul,fg,reverse):"";
-    return {fg,bg,cellFg,cellBg,underlineColor,bold:a.bold,italic:a.italic,underline:!a.conceal&&a.underline,strike:!a.conceal&&a.strike,overline:!a.conceal&&a.overline,cursorStyle};
+    return {fg,bg,cellFg,cellBg,underlineColor,bold:a.bold,italic:a.italic,underline:!a.conceal&&a.underline,strike:!a.conceal&&a.strike,overline:!a.conceal&&a.overline,blink:!a.conceal&&a.blink,cursorStyle};
   }
   function paint(){
     frame=null;
@@ -222,26 +222,33 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
       let textSpan=null,previous="",text="";
       for(let x=0;x<model.cols;x++){
         const look=style(cells[x],x===cursor?cursorStyle:0,reverse);
-        const id=[look.fg,look.bg,+look.bold,+look.italic,look.underline||0,look.underlineColor,+look.strike,+look.overline,look.cursorStyle].join("/");
+        const id=[look.fg,look.bg,+look.bold,+look.italic,look.underline||0,look.underlineColor,+look.strike,+look.overline,+look.blink,look.cursorStyle].join("/");
         if(id!==previous){
           if(textSpan)textSpan.textContent=text;
           text="";
           const span=doc.createElement("span");
-          textSpan=span;
+          let glyph=span;
+          if(look.blink){
+            // Blink the glyphs and their decorations, not the cell or cursor.
+            glyph=doc.createElement("span");
+            glyph.className="apkc-terminal-text-blink";
+            span.append(glyph);
+          }
+          textSpan=glyph;
           span.style.color=look.fg;
           span.style.backgroundColor=look.bg;
           if(look.bold)span.style.fontWeight="bold";
           if(look.italic)span.style.fontStyle="italic";
           const separateUnderline=typeof look.underline==="string"||Boolean(look.underlineColor);
           if((look.underline===true&&!separateUnderline)||look.strike||look.overline)
-            span.style.textDecorationLine=[look.underline===true&&!separateUnderline?"underline":"",look.strike?"line-through":"",look.overline?"overline":""].filter(Boolean).join(" ");
+            glyph.style.textDecorationLine=[look.underline===true&&!separateUnderline?"underline":"",look.strike?"line-through":"",look.overline?"overline":""].filter(Boolean).join(" ");
           if(separateUnderline){
             // Underline color/style must not affect strike or overline.
             textSpan=doc.createElement("span");
             textSpan.style.textDecorationLine="underline";
             if(typeof look.underline==="string")textSpan.style.textDecorationStyle=look.underline;
             if(look.underlineColor)textSpan.style.textDecorationColor=look.underlineColor;
-            span.append(textSpan);
+            glyph.append(textSpan);
           }
           if(look.cursorStyle){
             span.className="apkc-terminal-cursor";

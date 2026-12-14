@@ -31,7 +31,14 @@
   50%, 100% { color: var(--apkc-cursor-cell-fg); background-color: var(--apkc-cursor-cell-bg); }
 }
 @keyframes apkc-cursor-line { 50%, 100% { box-shadow: none; } }
+@keyframes apkc-terminal-blink {
+  50%, 100% { opacity: 0; }
+}
 @media (prefers-reduced-motion: no-preference) {
+  /* Use one slow cadence for SGR 5 and 6; don't animate unattended panes. */
+  .apkc-terminal:focus .apkc-terminal-text-blink {
+    animation: apkc-terminal-blink 1.2s step-end infinite;
+  }
   .apkc-terminal:focus .apkc-terminal-cursor[data-cursor-style="1"] {
     animation: apkc-cursor-block 1.2s step-end infinite;
   }

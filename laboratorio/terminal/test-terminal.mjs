@@ -21,7 +21,7 @@ console.log("APKC_TERMINAL_DECSCUSR_BOUNDED_SPLIT_MODES_AND_RESET_OK");
 
 send("red\x1b[31");
 send(";44;1m!\x1b[0m\r\nsecond");
-assert.deepEqual(m.screen.grid[0][3],{ch:"!",fg:1,bg:4,ul:-1,bold:true,faint:false,inverse:false,italic:false,underline:false,strike:false,overline:false,conceal:false});
+assert.deepEqual(m.screen.grid[0][3],{ch:"!",fg:1,bg:4,ul:-1,bold:true,faint:false,inverse:false,italic:false,underline:false,strike:false,overline:false,blink:false,conceal:false});
 assert.equal(row(1),"second  ");
 send("\x1b[2D?\x1b[K");
 assert.equal(row(1),"seco?   ");
@@ -837,3 +837,13 @@ assert.equal(kdKey("0","Numpad0"),"0");
 assert.equal(kdKey("ArrowUp","ArrowUp"),"\x1bOA");
 assert.deepEqual(kd("\x1b[?66h\x1b[!p\x1b[?66$p"),["\x1b[?66;2$y"]);
 console.log("APKC_VT420_DECNKM_EXACT_KEYS_QUERY_RESET_OK");
+
+
+// SGR 5/6 mark new cells, 25 disables just blink; save/restore and BCE remain independent.
+const blinking=new TerminalModel(12,2);
+send("\x1b[5;4;44mA\x1b7\x1b[25mB\x1b8\x1b[6mC\x1b[25mD\x1b[5m\x1b[K",blinking);
+assert.deepEqual(blinking.screen.grid[0].slice(0,3).map(c=>[c.ch,c.blink,c.underline,c.bg]),[
+  ["A",true,true,4],["C",true,true,4],["D",false,true,4]
+]);
+assert(blinking.screen.grid[0].slice(3).every(c=>!c.blink&&!c.underline&&c.bg===4));
+console.log("APKC_TERMINAL_SGR_BLINK_SAVE_RESTORE_AND_ERASE_OK");
