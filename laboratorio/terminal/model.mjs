@@ -34,7 +34,7 @@ export class TerminalModel {
     this.alt=null;
     this.attr=normal;
     this.styleStack=[];this.styleOverflow=0;
-    this.cursorVisible=true;this.cursorStyle=2;this.applicationCursor=false;this.applicationKeypad=false;this.bracketedPaste=false;this.autoWrap=true;this.insertMode=false;this.newLineMode=false;this.backarrowSendsBs=false;
+    this.cursorVisible=true;this.cursorStyle=2;this.applicationCursor=false;this.applicationKeypad=false;this.bracketedPaste=false;this.autoWrap=true;this.insertMode=false;this.newLineMode=false;this.backarrowSendsBs=false;this.reverseScreen=false;
     this.resetTabs();
     this.decoder=new TextDecoder("utf-8");
     this.itermMultipart=new ItermMultipart();
@@ -149,7 +149,7 @@ export class TerminalModel {
     this.alt=null;
     this.attr=normal;
     this.styleStack=[];this.styleOverflow=0;
-    this.cursorVisible=true;this.cursorStyle=2;this.applicationCursor=false;this.applicationKeypad=false;this.bracketedPaste=false;this.autoWrap=true;this.insertMode=false;this.newLineMode=false;this.backarrowSendsBs=false;
+    this.cursorVisible=true;this.cursorStyle=2;this.applicationCursor=false;this.applicationKeypad=false;this.bracketedPaste=false;this.autoWrap=true;this.insertMode=false;this.newLineMode=false;this.backarrowSendsBs=false;this.reverseScreen=false;
     this.resetTabs();
     this.resetGraphicTransfers();
     this.decoder=new TextDecoder("utf-8");
@@ -494,6 +494,7 @@ export class TerminalModel {
       }
       if(dec)switch(code){
         case 1:mode=this.applicationCursor;break;
+        case 5:mode=this.reverseScreen;break;
         case 6:mode=this.screen.origin;break;
         case 7:mode=this.autoWrap;break;
         case 25:mode=this.cursorVisible;break;
@@ -534,6 +535,7 @@ export class TerminalModel {
       const enabled=final==="h";
       for(const code of p){
         if(code===1)this.applicationCursor=enabled;
+        else if(code===5)this.reverseScreen=enabled;
         else if(code===6){
           this.screen.origin=enabled;
           this.addressCursor(0,0);
@@ -698,7 +700,7 @@ export class TerminalModel {
       else if(ch==="="||ch===">")this.applicationKeypad=ch==="=";
       else if(ch==="n"||ch==="o")this.screen.gl=ch==="n"?2:3;
       else if(this.singleShiftControl(n+64)||this.indexControl(n+64))return;
-      else if(ch==="c"){this.resetGraphicTransfers();this.resetTabs();this.main=this.newScreen();this.alt=null;this.attr=normal;this.styleStack=[];this.styleOverflow=0;this.cursorVisible=true;this.cursorStyle=2;this.applicationCursor=false;this.applicationKeypad=false;this.bracketedPaste=false;this.autoWrap=true;this.insertMode=false;this.newLineMode=false;this.backarrowSendsBs=false;}
+      else if(ch==="c"){this.resetGraphicTransfers();this.resetTabs();this.main=this.newScreen();this.alt=null;this.attr=normal;this.styleStack=[];this.styleOverflow=0;this.cursorVisible=true;this.cursorStyle=2;this.applicationCursor=false;this.applicationKeypad=false;this.bracketedPaste=false;this.autoWrap=true;this.insertMode=false;this.newLineMode=false;this.backarrowSendsBs=false;this.reverseScreen=false;}
       return;
     }
     if(this.state==="csi"||this.state==="csiDiscard"){

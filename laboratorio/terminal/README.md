@@ -376,3 +376,10 @@ en menús anidados (XTPUSHSGR/XTPOPSGR y sus alias), con un límite de diez
 entradas. Se pueden guardar sólo los atributos que ya admite este modelo
 o todos a la vez. No guarda el cursor, la pantalla, la paleta ni las imágenes.
 Referencia: [secuencias de control de XTerm](https://invisible-island.net/xterm/ctlseqs/ctlseqs.html).
+
+DECSCNM (modo DEC privado 5) cambia fondo y texto predeterminados sin
+reescribir las celdas. Como XTerm, intercambia las entradas neutras de
+la paleta (0/7 y 8/15), conserva las demás y sigue respetando la inversión
+SGR de cada celda. No recolorea las imágenes. DECSTR no desconecta el modo;
+RIS lo restablece.
+Referencia: [modo de pantalla del VT520](https://vt100.net/dec/ek-vt520-rm.pdf#page=277).

@@ -756,3 +756,19 @@ assert.deepEqual(styleStackModel.screen.grid[2].slice(0,2).map(c=>c.fg),[3,1],"a
 sty("\x1bc\x1b[#}C");
 assert.equal(styleStackModel.screen.grid[0][0].fg,-1,"hard reset clears the stack");
 console.log("APKC_TERMINAL_XT_SGR_STACK_NESTING_SELECTIVE_RGB_AND_CAP_OK");
+
+const reverseModel=new TerminalModel(12,4), rev=s=>send(s,reverseModel);
+rev("BASE\x1b[7mE\x1b[27m");
+const stored=reverseModel.screen.grid[0].slice();
+assert.deepEqual(rev("\x1b[?5$p"),["\x1b[?5;2$y"]);
+rev("\x1b[?");rev("5h");
+assert.deepEqual(rev("\x1b[?5$p"),["\x1b[?5;1$y"]);
+assert.deepEqual(reverseModel.screen.grid[0],stored,"reverse screen is visual, not a rewrite");
+rev("\x1b[!p\x1b[?1049h\x1b[?1049l");
+assert.deepEqual(rev("\x1b[?5$p"),["\x1b[?5;1$y"]);
+rev("\x1b[?5l");
+assert.deepEqual(reverseModel.screen.grid[0],stored);
+rev("\x1b[?5h\x1bc");
+assert.deepEqual(rev("\x1b[?5$p"),["\x1b[?5;2$y"]);
+reverseModel.reset();assert.equal(reverseModel.reverseScreen,false);
+console.log("APKC_TERMINAL_DECSCNM_QUERY_RESET_AND_STORED_TEXT_OK");

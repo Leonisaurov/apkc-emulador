@@ -24,11 +24,12 @@ const PALETTE=[...PALETTE16,...Array.from({length:216},(_,i)=>
 })];
 const DEFAULT_FG="#e4e9f0",DEFAULT_BG="#10151d";
 const enc=new TextEncoder();
-function displayColor(color,fallback){
+const INVERSE_NEUTRALS=new Map([[0,7],[7,0],[8,15],[15,8]]);
+function displayColor(color,fallback,reverse=false){
   if(color<0)return fallback;
   if(color>=DIRECT_COLOR&&color<2*DIRECT_COLOR)
     return `rgb(${(color>>>16)&255},${(color>>>8)&255},${color&255})`;
-  return PALETTE[color]??fallback;
+  return PALETTE[(reverse?INVERSE_NEUTRALS.get(color):undefined)??color]??fallback;
 }
 // Inputs come only from displayColor (fixed palette/defaults or bounded RGB).
 function faintForeground(fg,bg){
@@ -127,7 +128,7 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
   target.append(screen);
   let destroyed=false,finished=false,frame=null;
   const replyBudget=terminalReplyBudget(()=>win.performance.now());
-  let painted=[], renderedImages=null, renderedGeometry="", renderedNodes=new Map(), bitmapsInFlight=0;
+  let painted=[], paintedReverse=null, renderedImages=null, renderedGeometry="", renderedNodes=new Map(), bitmapsInFlight=0;
   const requestedBitmap=new WeakSet();
   function pumpBitmaps(){
     if(destroyed||typeof win.createImageBitmap!=="function")return;
@@ -190,30 +191,36 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
     pumpBitmaps();
   }
 
-  function style(a,cursorStyle){
-    let fg=displayColor(a.fg,DEFAULT_FG),bg=displayColor(a.bg,DEFAULT_BG);
+  function style(a,cursorStyle,reverse){
+    const defaultFg=reverse?DEFAULT_BG:DEFAULT_FG, defaultBg=reverse?DEFAULT_FG:DEFAULT_BG;
+    let fg=displayColor(a.fg,defaultFg,reverse),bg=displayColor(a.bg,defaultBg,reverse);
     if(a.inverse)[fg,bg]=[bg,fg];
     if(a.faint)fg=faintForeground(fg,bg);
     const cellFg=fg,cellBg=bg;
-    if(cursorStyle===1||cursorStyle===2)[fg,bg]=[DEFAULT_BG,DEFAULT_FG];
+    if(cursorStyle===1||cursorStyle===2)[fg,bg]=[defaultBg,defaultFg];
     return {fg,bg,cellFg,cellBg,bold:a.bold,italic:a.italic,underline:!a.conceal&&a.underline,strike:!a.conceal&&a.strike,cursorStyle};
   }
   function paint(){
     frame=null;
     if(destroyed)return;
-    const data=model.screen;
+    const data=model.screen, reverse=model.reverseScreen;
+    const needsRepaint=paintedReverse!==reverse;
+    if(needsRepaint){
+      screen.style.backgroundColor=reverse?DEFAULT_FG:DEFAULT_BG;
+      paintedReverse=reverse;
+    }
     for(let y=0;y<model.rows;y++){
       const cells=data.grid[y];
       const cursor=model.cursorVisible&&y===data.y?data.x:-1;
       const cursorStyle=cursor<0?0:model.cursorStyle;
       const old=painted[y];
-      if(old?.cursor===cursor&&old.cursorStyle===cursorStyle&&old.cells.length===cells.length&&
+      if(!needsRepaint&&old?.cursor===cursor&&old.cursorStyle===cursorStyle&&old.cells.length===cells.length&&
           cells.every((cell,x)=>cell===old.cells[x]))continue;
       const line=doc.createElement("div");
       line.className="apkc-terminal-row";
       let span=null,previous="",text="";
       for(let x=0;x<model.cols;x++){
-        const look=style(cells[x],x===cursor?cursorStyle:0);
+        const look=style(cells[x],x===cursor?cursorStyle:0,reverse);
         const id=[look.fg,look.bg,+look.bold,+look.italic,+look.underline,+look.strike,look.cursorStyle].join("/");
         if(id!==previous){
           if(span)span.textContent=text;

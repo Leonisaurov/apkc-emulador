@@ -660,6 +660,30 @@ try{
   console.log("APKC_CHROMIUM_SGR_STACK_RESTORES_ONLY_SELECTED_ATTRS_OK");
 
   await page.evaluate(()=>{
+    const e=new TextEncoder(),t=window.apkcTerminalFixture;
+    t.output(e.encode("\x1bc\x1b[?25lBASE\x1b[31;44mCOLOR\x1b[0;7mINV\x1b[0;30;107mBW\x1b[0m"));
+  });
+  const rendition=txt=>visibleRows.nth(0).getByText(txt,{exact:true}).evaluate(n=>{
+    const css=getComputedStyle(n);return [css.color,css.backgroundColor];
+  });
+  const baseColors=await rendition("BASE"),colorColors=await rendition("COLOR");
+  const invertedColors=await rendition("INV"),bwColors=await rendition("BW");
+  await page.evaluate(()=>{
+    const t=window.apkcTerminalFixture,e=new TextEncoder();
+    t.output(e.encode("\x1b[?"));t.output(e.encode("5h\x1b[?5h"));
+  });
+  await page.waitForFunction(()=>getComputedStyle(document.querySelector(".apkc-terminal")).backgroundColor==="rgb(228, 233, 240)");
+  assert.deepEqual(await rendition("BASE"),[...baseColors].reverse());
+  assert.deepEqual(await rendition("COLOR"),colorColors,"chromatic palette entries do not flip");
+  assert.deepEqual(await rendition("INV"),[...invertedColors].reverse());
+  assert.deepEqual(await rendition("BW"),["rgb(203, 213, 223)","rgb(105, 119, 138)"]);
+  await page.evaluate(()=>window.apkcTerminalFixture.output(new TextEncoder().encode("\x1b[?5l")));
+  await page.waitForFunction(()=>getComputedStyle(document.querySelector(".apkc-terminal")).backgroundColor==="rgb(16, 21, 29)");
+  assert.deepEqual(await rendition("BASE"),baseColors);
+  assert.deepEqual(await rendition("BW"),bwColors);
+  console.log("APKC_CHROMIUM_DECSCNM_REPAINTS_STORED_TEXT_AND_NEUTRAL_PALETTE_OK");
+
+  await page.evaluate(()=>{
     const e=new TextEncoder(),term=window.apkcTerminalFixture;
     term.finish();
     term.output(e.encode("\x1b[5n"));
