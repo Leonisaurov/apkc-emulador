@@ -96,7 +96,10 @@ export function desktopPanel(vm, canvas, session, onMarker, onFrame, {tall=false
     const receipt=++clickID;
     waitingClick=receipt;
     refresh.holdForInput();
-    clickTimeout=setTimeout(()=>clickSettled(receipt),120_000);
+    // Large guest captures can take more than two minutes to drain after
+    // an older request is already on the wire. Keep the existing bound on
+    // smaller screens and a separate finite deadline for the wide profile.
+    clickTimeout=setTimeout(()=>clickSettled(receipt),wide ? 180_000 : 120_000);
     send("C2 " + receipt + " " + target);
   }
   const refresh=desktopRefresh(()=>send(canReuse ? "S2 " + (drawn===frame ? displayed : 0) : "S"));

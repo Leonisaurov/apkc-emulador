@@ -26,7 +26,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
     serial_send_bytes:(port,bin)=>{assert.equal(port,1);sends.push([now,Buffer.from(bin).toString("ascii").trim()]);}};
   const rx=line=>Buffer.from(line+"\n").forEach(n=>listener?.(n));
   let images=[];
-  global.Image=class {set src(value){images.push(this);this.width=640;this.height=480;}};
+  global.Image=class {set src(value){images.push(this);this.width=canvas.width;this.height=canvas.height;}};
   const paint=(fail=false)=>{const image=images.shift();assert(image);if(fail)image.onerror();else image.onload();};
   const tap=(x=206,y=457)=>{
     for(const name of ["pointerdown","pointerup"]){
@@ -94,5 +94,26 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   advance(650);
   assert.equal(sent().at(-1),"S");
   legacy.close();
+  canvas.width=1024;canvas.height=768;
+  const wide=desktopPanel(vm,canvas,session,()=>{},()=>{},{wide:true});
+  rx("APKC_LOCAL_JAR_SCREEN_1024_768_V1");
+  rx("APKC_LOCAL_JAR_FRAME_REUSE_V1");
+  rx("APKC_LOCAL_JAR_CLICK_RECEIPT_V1");
+  const wideStart=sent().length;
+  tap(100,100);
+  assert.match(sent().at(-1),/^C2 1 /);
+  advance(134_000);
+  assert.equal(sent().length,wideStart+1,"wide profile still quarantines earlier refreshes at the measured delay");
+  rx("SWING_FRAME_CLICK 1 AA==");
+  paint();
+  advance(650);
+  assert.equal(sent().at(-1),"S2 0","wide late receipt still presents and requests a useful sample");
+  rx("SWING_FRAME_PNG_V2 1 AA==");paint();
+  tap(100,100);
+  advance(180_649);
+  assert.match(sent().at(-1),/^C2 2 /,"wide watchdog remains finite");
+  advance(1);
+  assert.equal(sent().at(-1),"S2 1");
+  wide.close();
   console.log("APKC_X11_DELAYED_CLICK_RECEIPT_SETTLES_AFTER_PAINT_NOT_QUEUE_OK");
 })().catch(error=>{console.error(error);process.exitCode=1;});
