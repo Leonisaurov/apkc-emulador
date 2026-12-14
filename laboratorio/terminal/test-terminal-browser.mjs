@@ -66,6 +66,18 @@ try{
   assert.equal(await page.locator("#receipt").innerText(),"bytes: 0d");
   await emit(ncurses("rmkx"));
   console.log("APKC_TERMINAL_CHROMIUM_NCURSES_REAL_KEYPAD_CODES_OK");
+  const decBytes=txt=>emit([...new TextEncoder().encode(txt)]);
+  await decBytes("\x1b[?6");await decBytes("6h");
+  await page.keyboard.press("Numpad7");
+  assert.equal(await page.locator("#receipt").innerText(),keyBytes("ka1"));
+  await page.keyboard.press("NumpadEnter");
+  assert.equal(await page.locator("#receipt").innerText(),keyBytes("kent"));
+  await page.keyboard.press("Enter");
+  assert.equal(await page.locator("#receipt").innerText(),"bytes: 0d");
+  await decBytes("\x1b[?66l");
+  await page.keyboard.press("NumpadEnter");
+  assert.equal(await page.locator("#receipt").innerText(),"bytes: 0d");
+  console.log("APKC_TOUCH_CHROMIUM_DECNKM_KEYPAD_AND_PRIMARY_ENTER_OK");
   await page.keyboard.press("ArrowLeft");
   assert.equal(await page.locator("#receipt").innerText(),"bytes: 1b 5b 44");
   await page.keyboard.press("Control+c");

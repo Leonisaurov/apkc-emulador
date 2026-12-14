@@ -498,6 +498,7 @@ export class TerminalModel {
         case 6:mode=this.screen.origin;break;
         case 7:mode=this.autoWrap;break;
         case 25:mode=this.cursorVisible;break;
+        case 66:mode=this.applicationKeypad;break;
         case 67:mode=this.backarrowSendsBs;break;
         case 1049:mode=!!this.alt;break;
         case 2004:mode=this.bracketedPaste;break;
@@ -546,6 +547,7 @@ export class TerminalModel {
             if(this.alt)this.alt.wrap=false;
           }
         }else if(code===25)this.cursorVisible=enabled;
+        else if(code===66)this.applicationKeypad=enabled;
         else if(code===67)this.backarrowSendsBs=enabled;
         else if(code===2004)this.bracketedPaste=enabled;
         else if(code===1048){if(enabled)this.save(true);else this.restore(true);}

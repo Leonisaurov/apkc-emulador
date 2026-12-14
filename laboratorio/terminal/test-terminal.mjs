@@ -790,3 +790,18 @@ d48("\x1b[?1049l");
 assert.equal(row(0,dec1048).trim(),"BASE");
 assert.equal(row(2,dec1048).trim(),"Q");
 console.log("APKC_TERMINAL_DEC1048_SAVES_CURSOR_STYLE_ORIGIN_WITHOUT_SWITCHING_OK");
+
+const keypadDec=new TerminalModel(12,8), kd=s=>send(s,keypadDec);
+const kdKey=(key,code)=>new TextDecoder().decode(encodeKey({key,code},keypadDec.applicationCursor,keypadDec.applicationKeypad));
+kd("\x1b[?1h\x1b[?6");kd("6h");
+assert.equal(kdKey("0","Numpad0"),"\x1bOp");
+assert.equal(kdKey("Enter","NumpadEnter"),"\x1bOM");
+assert.equal(kdKey("Enter","Enter"),"\r");
+assert.equal(kdKey("ArrowUp","ArrowUp"),"\x1bOA");
+assert.deepEqual(kd("\x1b[?66$p"),["\x1b[?66;1$y"]);
+assert.deepEqual(kd("\x1b>\x1b[?66$p"),["\x1b[?66;2$y"]);
+kd("\x1b=\x1b[?66l");
+assert.equal(kdKey("0","Numpad0"),"0");
+assert.equal(kdKey("ArrowUp","ArrowUp"),"\x1bOA");
+assert.deepEqual(kd("\x1b[?66h\x1b[!p\x1b[?66$p"),["\x1b[?66;2$y"]);
+console.log("APKC_VT420_DECNKM_EXACT_KEYS_QUERY_RESET_OK");
