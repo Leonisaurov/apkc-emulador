@@ -71,3 +71,10 @@ compuesto
 `a65b4b863aa9bb7d5fa4d45a49ec65ac3855ca43e20ed72240fa51915b731cb6`,
 57 956 bytes locales de superposición. El SHA del disco base
 se comprobó otra vez al cerrar y fue idéntico.
+
+Para la comparación siguiente, añade `mouse paced` al final de la orden
+de `verify.cjs`. Sólo enviará el destino si el lector invitado confirma
+en orden RX, movimiento, pulsación y liberación del primer gesto. Anota
+si la UI mostró el aro y espera también el recibo del segundo gesto.
+La política se probó con `node test-pace.cjs`; la variante con espera
+aún no ha sido comprobada en el invitado.

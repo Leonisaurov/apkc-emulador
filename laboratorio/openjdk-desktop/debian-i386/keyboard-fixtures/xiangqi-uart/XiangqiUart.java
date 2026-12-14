@@ -57,7 +57,7 @@ public final class XiangqiUart {
         final int hitFrom=square(from),hitTo=square(to);
         Runnable report=()->result(initial?1:0,hitFrom,hitTo,depthClicks==2?1:0,
             labels==2?1:0,moved(board)?1:0,exactHits==2?1:0,presses>0?1:0,releases>0?1:0,allClicks>0?1:0,exactPointer());
-        Timer watchdog=new Timer(90000,e->report.run());
+        Timer watchdog=new Timer(180000,e->report.run());
         watchdog.setRepeats(false);
         Toolkit.getDefaultToolkit().addAWTEventListener(evt->{
            if(evt instanceof MouseEvent m){

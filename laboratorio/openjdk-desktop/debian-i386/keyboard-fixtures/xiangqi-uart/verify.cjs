@@ -1,6 +1,8 @@
 const {chromium}=require('playwright');
+const {pacedPair}=require('./pace.cjs');
 const assert=require('node:assert/strict'),crypto=require('node:crypto'),fs=require('node:fs');
-const [origin,jar,dependency,mode="mouse"]=process.argv.slice(2);
+const [origin,jar,dependency,mode="mouse",timing="unpaced"]=process.argv.slice(2);
+assert(['unpaced','paced'].includes(timing));
 assert(/^http:\/\/127\.0\.0\.1:\d+$/.test(origin));
 assert(['mouse','touch'].includes(mode));
 const sha=crypto.createHash('sha256').update(fs.readFileSync(jar)).digest('hex');
@@ -81,16 +83,21 @@ assert.equal(crypto.createHash("sha256").update(fs.readFileSync(dependency)).dig
    if(mode==="touch")await page.touchscreen.tap(a,b);else await page.mouse.click(a,b);
   }
   await page.evaluate(()=>window.apkcClickTrace.length=0);
-  await input(206,457);
-  let selected=null;
-  for(let i=0;i<8;i++){
-   const marks=await cells();
-   if(marks[0].yellow>20){selected=marks;break;}
-   if(i===3||i===6)await refresh.tap();
-   await page.waitForTimeout(2500);
+  if(timing==="paced"){
+   const report=await pacedPair({input,serial,cells,pause:ms=>page.waitForTimeout(ms)},[[206,457],[206,390]]);
+   console.log("XIANGQI_PACED_PAIR",JSON.stringify({initial,...report}));
+  }else{
+   await input(206,457);
+   let selected=null;
+   for(let i=0;i<8;i++){
+    const marks=await cells();
+    if(marks[0].yellow>20){selected=marks;break;}
+    if(i===3||i===6)await refresh.tap();
+    await page.waitForTimeout(2500);
+   }
+   console.log("FIRST_CHROMIUM_CLICK",mode,JSON.stringify({initial,selected}));
+   await input(206,390);
   }
-  console.log("FIRST_CHROMIUM_CLICK",mode,JSON.stringify({initial,selected}));
-  await input(206,390);
   console.log("BROWSER_INPUT_ROUTE",JSON.stringify(await page.evaluate(()=>window.apkcClickTrace.splice(0))));
   const flags=await waitFor(async()=>canvas.evaluate(c=>{
    const ctx=c.getContext('2d'),w=c.width,h=c.height;
