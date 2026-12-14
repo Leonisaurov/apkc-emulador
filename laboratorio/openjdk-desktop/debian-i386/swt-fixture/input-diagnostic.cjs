@@ -5,7 +5,7 @@ assert(/^http:\/\/127\.0\.0\.1:\d+$/.test(origin) && dir);
 const tag='APKC_REAL_SWT49_GTK2_I386_X11_EXACT_KEYBOARD_CANVAS_OK';
 const click={field:[70,51],apply:[70,81]};
 const send='function send(msg) { if (!closed) vm.serial_send_bytes(1, encoder.encode(msg + "\\n")); }';
-const traced='function send(msg) { if (!closed) { vm.serial_send_bytes(1, encoder.encode(msg + "\\n")); if (/^(?:C [0-9]+ [0-9]+|T [a-z0-9]{1,12})$/.test(msg) && globalThis.__swtTrace.length<64) globalThis.__swtTrace.push(msg); } }';
+const traced='function send(msg) { if (!closed) { vm.serial_send_bytes(1, encoder.encode(msg + "\\n")); if (/^(?:C(?:2 [1-9][0-9]*)? [0-9]+ [0-9]+|T [a-z0-9]{1,12})$/.test(msg) && globalThis.__swtTrace.length<64) globalThis.__swtTrace.push(msg.replace(/^C2 [1-9][0-9]* /,"C ")); } }';
 function instrument(source) {
  assert.equal(source.split(send).length,2,'exact lab input sender');
  assert.equal(source.split('function presented() {').length,2,'exact lab frame presenter');

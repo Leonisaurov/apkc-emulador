@@ -51,7 +51,7 @@ const source=url.endsWith("/")?url:url+"/";
         window.pointerReceipt=[];
         const original=window.vm.serial_send_bytes.bind(window.vm);
         window.vm.serial_send_bytes=(port,bytes)=>{
-          const line=new TextDecoder().decode(bytes).trim();
+          const line=new TextDecoder().decode(bytes).trim().replace(/^C2 [1-9][0-9]* /,"C ");
           if(port===1&&/^[CPMRX](?: |$)/.test(line))window.pointerReceipt.push(line);
           original(port,bytes);
         };

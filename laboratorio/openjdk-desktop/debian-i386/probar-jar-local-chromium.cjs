@@ -107,17 +107,18 @@ for (const sample of [
           window.testClicks=[];
           const original=window.vm.serial_send_bytes.bind(window.vm);
           window.vm.serial_send_bytes=(port,bytes)=>{
-            const cmd=Array.from(bytes);
-            if(port===1&&cmd[0]===67&&cmd[1]===32)window.testClicks.push(new TextDecoder().decode(bytes).trim());
+            const command=new TextDecoder().decode(bytes).trim();
+            if(port===1&&/^(?:C|C2 [1-9][0-9]*) [0-9]+ [0-9]+$/.test(command))
+              window.testClicks.push(command);
             original(port,bytes);
           };
         });
         const box=await canvas.boundingBox();
         await page.touchscreen.tap(box.x+sample.click[0]*box.width/640,box.y+sample.click[1]*box.height/480);
         const sent=await page.evaluate(()=>window.testClicks);
-        const [x,y]=sent[0]?.split(" ").slice(1).map(Number)??[];
+        const [x,y]=sent[0]?.split(" ").slice(-2).map(Number)??[];
         assert(sent.length===1&&Math.abs(x-sample.click[0])<=2&&Math.abs(y-sample.click[1])<=2,
-          "expected exactly one scaled C serial command, got "+JSON.stringify(sent));
+          "expected exactly one scaled click serial command, got "+JSON.stringify(sent));
         console.log("APKC_MOBILE_REAL_GUEST_CLICK_SERIAL",sent[0]);
         // v86 may need multiple screenshots to reveal the application's repaint.
         // Refresh only; never retry input. Require changed exact pixels as before.

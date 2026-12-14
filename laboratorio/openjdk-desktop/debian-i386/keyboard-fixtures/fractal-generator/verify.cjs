@@ -72,7 +72,7 @@ assert.equal(crypto.createHash('sha256').update(bytes).digest('hex'),sha);
    window.fractalPointer=[];
    const send=window.vm.serial_send_bytes.bind(window.vm);
    window.vm.serial_send_bytes=(port,bytes)=>{
-    const line=new TextDecoder().decode(bytes).trim();
+    const line=new TextDecoder().decode(bytes).trim().replace(/^C2 [1-9][0-9]* /,"C ");
     if(port===1&&/^[CPMRX](?: |$)/.test(line))window.fractalPointer.push(line);
     send(port,bytes);
    };

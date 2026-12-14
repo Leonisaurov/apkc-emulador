@@ -52,7 +52,7 @@ const serv = spawn('python3', [server, path.join(work, 'dist'), '--port', '0'],
       target.addEventListener('pointerdown',e=>window.imagejTouch.push(e.pointerType));
       const send=window.vm.serial_send_bytes.bind(window.vm);
       window.vm.serial_send_bytes=(uart,bytes)=>{
-        const line=new TextDecoder().decode(bytes).trim();
+        const line=new TextDecoder().decode(bytes).trim().replace(/^C2 [1-9][0-9]* /,"C ");
         if(uart===1&&/^[CPMRX](?: |$)/.test(line)) window.imagejPointerWire.push(line);
         return send(uart,bytes);
       };

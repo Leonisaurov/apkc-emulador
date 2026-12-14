@@ -20,7 +20,7 @@ assert.equal(crypto.createHash("sha256").update(fs.readFileSync(dependency)).dig
    if(!next||typeof next.serial_send_bytes!=="function")return;
    const send=next.serial_send_bytes;
    next.serial_send_bytes=function(port,data){
-    const text=new TextDecoder().decode(data);
+    const text=new TextDecoder().decode(data).replace(/^C2 [1-9][0-9]* /,"C ");
     if(port===1&&/^[CPMRX]( |\n)/.test(text))records.push({serial:text.trim(),port});
     return send.call(this,port,data);
    };
