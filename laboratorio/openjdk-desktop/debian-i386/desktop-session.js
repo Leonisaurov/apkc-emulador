@@ -46,9 +46,11 @@ export function desktopSession() {
 // A slow boot must not use up the time for an application that already
 // started or a mapped window whose first screenshot is still in transit.
 export function desktopStartup(onTimeout, {
-  schedule=setTimeout,cancel=clearTimeout,bootMs=210_000,appMs=90_000,frameMs=90_000,
+  schedule=setTimeout,cancel=clearTimeout,now=()=>performance.now(),bootMs=210_000,appMs=120_000,frameMs=90_000,
 }={}) {
   let phase=0,ticket=null;
+  const bootFloor=now()+bootMs;
+  const grace=own=>Math.max(own,bootFloor-now());
   const arm=(next,delay)=>{
     if(ticket!==null)cancel(ticket);
     phase=next;
@@ -62,8 +64,8 @@ export function desktopStartup(onTimeout, {
   };
   arm(0,bootMs);
   return {
-    started(){if(phase===0)arm(1,appMs);},
-    mapped(){if(phase===1)arm(2,frameMs);},
+    started(){if(phase===0)arm(1,grace(appMs));},
+    mapped(){if(phase===1)arm(2,grace(frameMs));},
     close(){
       phase=3;
       if(ticket!==null)cancel(ticket);

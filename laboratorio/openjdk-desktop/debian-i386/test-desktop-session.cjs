@@ -61,7 +61,7 @@ const load = name => import('data:text/javascript;base64,' +
   console.log("APKC_X11_MAPPED_FIRST_FRAME_BACKOFF_NO_DISCOVERY_DELAY_OK");
   const namedResults=[];
   const startTime=time;
-  const budget={...opts,bootMs:210,appMs:90,frameMs:90};
+  const budget={...opts,now:()=>time,bootMs:210,appMs:90,frameMs:90};
   const lifetime=desktopStartup(phase=>namedResults.push(phase),budget);
   const originalBoot=id;
   advance(startTime+170);lifetime.started();
@@ -80,7 +80,8 @@ const load = name => import('data:text/javascript;base64,' +
   consoleLife.mapped(); // unverified out of order is ignored
   advance(phase2Time+100);consoleLife.started();
   advance(phase2Time+150);consoleLife.started();
-  advance(phase2Time+190);assert.deepEqual(namedResults,[2,1]);
+  advance(phase2Time+190);assert.deepEqual(namedResults,[2],"early receipt cannot shorten original boot allowance");
+  advance(phase2Time+210);assert.deepEqual(namedResults,[2,1]);
   const closed=desktopStartup(phase=>namedResults.push(phase),budget);
   closed.close();advance(time+300);assert.deepEqual(namedResults,[2,1]);
   assert.equal(tasks.size,0);
