@@ -1,6 +1,7 @@
 const {chromium}=require("playwright");
 const assert=require("node:assert/strict");
 const http=require("node:http");
+const {execFileSync}=require("node:child_process");
 const fs=require("node:fs");
 const path=require("node:path");
 const dir=path.resolve(__dirname,"../openjdk-desktop/debian-i386");
@@ -160,6 +161,23 @@ const server=http.createServer((q,r)=>{
   assert.deepEqual(await calls(),[uart(composed),uart("🙂".repeat(48)),uart("\x1b"),uart("\t"),
     uart("\x1b[D"),uart("\x1b[A"),uart("\x1b[B"),uart("\x1b[C"),uart("\x03"),
     uart("\x03"),uart("\x1b[D"),[1,"R 18 48\n"]]);
+  const fn=name=>mobile.getByRole("button",{name,exact:true});
+  assert.equal(await fn("F1").isVisible(),false);
+  const beforeFunctionKeys=(await calls()).length;
+  await mobile.getByText("Teclas F1–F12",{exact:true}).tap();
+  for(const n of [1,4,5,12]){
+    assert((await fn("F"+n).boundingBox()).height>=44);
+    await fn("F"+n).tap();
+  }
+  await termMobile.focus();
+  await termMobile.press("Shift+F2");
+  await termMobile.press("Control+F7");
+  await termMobile.press("Control+Shift+F12");
+  const terminfo=n=>uart(execFileSync("tput",["-T","xterm-256color","kf"+n]));
+  assert.deepEqual((await calls()).slice(beforeFunctionKeys),[1,4,5,12,14,31,48].map(terminfo));
+  await mobile.getByText("Teclas F1–F12",{exact:true}).tap();
+  assert.equal(await fn("F12").isVisible(),false);
+  console.log("APKC_MOBILE_CHOOSER_NCURSES_FUNCTION_KEYS_UART_OK");
   // Feed guest output through the real UART adapter; tap actual chooser keypad.
   const guestOutput=data=>mobile.evaluate(data=>fakeRuns[0].line("APKC_TTY_DATA "+btoa(data)),data);
   const backspace=mobile.getByRole("button",{name:"Retroceso",exact:true});

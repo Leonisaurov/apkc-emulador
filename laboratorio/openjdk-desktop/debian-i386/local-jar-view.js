@@ -275,6 +275,13 @@ for (const [id,key,ctrlKey=false] of [
 ]) {
   document.getElementById(id).addEventListener("click", () => active?.terminalView?.pressKey(key,ctrlKey));
 }
+for(let i=1;i<=12;i++){
+  const key="F"+i, button=document.createElement("button");
+  button.type="button";
+  button.textContent=key;
+  button.addEventListener("click",()=>active?.terminalView?.pressKey(key));
+  document.getElementById("terminal-function-keys").append(button);
+}
 terminalSize.addEventListener("change", () => {
   const size = {normal:[80,24], compact:[48,18], large:[100,30]}[terminalSize.value];
   if (size) active?.terminalView?.resize(...size);

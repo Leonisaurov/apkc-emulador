@@ -6,6 +6,8 @@ const ANSI_KEYS={
   Home:"\x1b[H",End:"\x1b[F",PageUp:"\x1b[5~",PageDown:"\x1b[6~",Insert:"\x1b[2~",Delete:"\x1b[3~",
   Enter:"\r",Backspace:"\x7f",Escape:"\x1b",Tab:"\t",
 };
+const FUNCTION_KEYS=Object.freeze(Array.from({length:12},(_,i)=>"F"+(i+1)));
+const FUNCTION_CSI=[15,17,18,19,20,21,23,24];
 const APPLICATION_CURSOR={ArrowUp:"A",ArrowDown:"B",ArrowRight:"C",ArrowLeft:"D",Home:"H",End:"F"};
 const EDITING_KEY_CODES={Insert:2,Delete:3,PageUp:5,PageDown:6};
 const APPLICATION_KEYPAD={
@@ -67,6 +69,15 @@ export function encodeTerminalPaste(text,bracketed=false){
 export function encodeKey(event,applicationCursor=false,applicationKeypad=false,newLineMode=false,backarrowSendsBs=false){
   if(event.isComposing||event.keyCode===229||event.metaKey||event.altKey)return null;
   const key=event.key;
+  const functionIndex=FUNCTION_KEYS.indexOf(key);
+  if(functionIndex>=0){
+    const modifier=1+(event.shiftKey?1:0)+(event.ctrlKey?4:0);
+    if(functionIndex<4){
+      const final="PQRS"[functionIndex];
+      return enc.encode(modifier===1?"\x1bO"+final:`\x1b[1;${modifier}${final}`);
+    }
+    return enc.encode(`\x1b[${FUNCTION_CSI[functionIndex-4]}${modifier===1?"":";"+modifier}~`);
+  }
   if((event.shiftKey||event.ctrlKey)&&!event.code?.startsWith("Numpad")){
     const modifier=1+(event.shiftKey?1:0)+(event.ctrlKey?4:0);
     if(Object.hasOwn(APPLICATION_CURSOR,key))return enc.encode(`\x1b[1;${modifier}${APPLICATION_CURSOR[key]}`);

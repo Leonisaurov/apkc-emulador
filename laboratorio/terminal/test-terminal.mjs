@@ -1,3 +1,4 @@
+import {execFileSync} from "node:child_process";
 import assert from "node:assert/strict";
 import {TerminalModel,MAX_TERMINAL_CHUNK,DIRECT_COLOR,MAX_DSR_BURST} from "./model.mjs";
 import {encodeKey,encodeTerminalText,encodeTerminalPaste,terminalReplyBudget} from "./view.mjs";
@@ -997,3 +998,14 @@ assert.equal(encodeKey({key:"ArrowLeft",code:"ArrowLeft",metaKey:true,ctrlKey:tr
 assert.equal(encodeKey({key:"ArrowLeft",code:"ArrowLeft",isComposing:true,shiftKey:true}),null);
 assert.equal(encodeKey({key:"ArrowLeft",code:"Numpad4",ctrlKey:true},true,true),null);
 console.log("APKC_TERMINAL_XTERM_MODIFIED_NAVIGATION_RETAINS_MODIFIERS_AND_OWNERSHIP_OK");
+
+// System ncurses xterm terminfo is an independent oracle for each wire key.
+for(const [shiftKey,ctrlKey,offset] of [[false,false,0],[true,false,12],[false,true,24],[true,true,36]])
+  for(let i=1;i<=12;i++){
+    const expected=execFileSync("tput",["-T","xterm-256color","kf"+(i+offset)]);
+    for(const cursor of [false,true])
+      assert.deepEqual(Buffer.from(encodeKey({key:"F"+i,shiftKey,ctrlKey},cursor)),expected);
+  }
+for(const event of [{key:"F13"},{key:"F2",altKey:true},{key:"F2",metaKey:true},{key:"F2",isComposing:true}])
+  assert.equal(encodeKey(event),null);
+console.log("APKC_TERMINAL_NCURSES_48_FUNCTION_KEYS_OK");

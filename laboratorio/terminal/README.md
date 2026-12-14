@@ -418,3 +418,13 @@ la paleta (0/7 y 8/15), conserva las demás y sigue respetando la inversión
 SGR de cada celda. No recolorea las imágenes. DECSTR no desconecta el modo;
 RIS lo restablece.
 Referencia: [modo de pantalla del VT520](https://vt100.net/dec/ek-vt520-rm.pdf#page=277).
+
+### Teclas de función
+
+La vista de consola acepta F1–F12 con teclado físico, también con
+Mayús, Ctrl y Mayús+Ctrl, mientras la terminal tiene el foco. En equipos
+táctiles se pueden pulsar las teclas sin modificadores desde «Teclas
+F1–F12», cerrado al inicio. Los 48 resultados se comparan con
+`tput -T xterm-256color kf1`…`kf48`; la prueba Chromium móvil valida el
+selector real y los bytes que entrega a un sustituto de UART. No es una
+prueba de teclado físico ni del invitado v86.
