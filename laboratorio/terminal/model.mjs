@@ -548,6 +548,7 @@ export class TerminalModel {
         }else if(code===25)this.cursorVisible=enabled;
         else if(code===67)this.backarrowSendsBs=enabled;
         else if(code===2004)this.bracketedPaste=enabled;
+        else if(code===1048){if(enabled)this.save(true);else this.restore(true);}
         else if(code===1049){
           if(enabled&&!this.alt){this.resetGraphicTransfers();this.mainAltAttr=this.attr;this.alt=this.newScreen();this.attr=normal;}
           if(!enabled&&this.alt){this.resetGraphicTransfers();this.alt=null;this.attr=this.mainAltAttr??normal;this.mainAltAttr=null;}

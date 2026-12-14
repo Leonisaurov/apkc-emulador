@@ -684,6 +684,17 @@ try{
   console.log("APKC_CHROMIUM_DECSCNM_REPAINTS_STORED_TEXT_AND_NEUTRAL_PALETTE_OK");
 
   await page.evaluate(()=>{
+    const t=window.apkcTerminalFixture,e=new TextEncoder();
+    for(const part of ["\x1bc\x1b[?25lBASE\x1b[2;6r\x1b[?6h\x1b[2;3H\x1b[31m\x1b[?",
+        "1048h\x1b[?6l\x1b[6;8H\x1b[32m\x1b[?1048","lQ"])t.output(e.encode(part));
+  });
+  assert.equal(await visibleRows.nth(0).getByText("BASE",{exact:true}).count(),1);
+  const savedQ=visibleRows.nth(2).getByText("Q",{exact:true});
+  assert.equal(await savedQ.evaluate(n=>getComputedStyle(n).color),"rgb(224, 91, 98)");
+  assert.equal(await visibleRows.nth(5).getByText("Q",{exact:true}).count(),0);
+  console.log("APKC_TOUCH_CHROMIUM_DEC1048_RESTORES_CURSOR_AND_RENDITION_OK");
+
+  await page.evaluate(()=>{
     const e=new TextEncoder(),term=window.apkcTerminalFixture;
     term.finish();
     term.output(e.encode("\x1b[5n"));
