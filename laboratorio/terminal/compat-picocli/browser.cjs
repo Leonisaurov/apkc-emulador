@@ -1,10 +1,11 @@
 const { chromium }=require('playwright');
 const assert=require('node:assert/strict'),fs=require('node:fs'),crypto=require('node:crypto');
-const [origin,jar,mode='help']=process.argv.slice(2);
+const [origin,jar,mode='help',dependency]=process.argv.slice(2);
 assert(/^http:\/\/127\.0\.0\.1:[0-9]+$/.test(origin));
-assert(['help','empty','literal'].includes(mode));
-const sha=crypto.createHash('sha256').update(fs.readFileSync(jar)).digest('hex');
-assert.equal(sha,'f86e30fffd10d2b13b8caa8d4b237a7ee61f2ffccf5b1941de718b765d235bf8');
+assert(['help','empty','literal','bench'].includes(mode));
+const digest=file=>crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+const sha=digest(jar), picocliSha='f86e30fffd10d2b13b8caa8d4b237a7ee61f2ffccf5b1941de718b765d235bf8';
+if(mode==='bench')assert.equal(digest(dependency),picocliSha);else assert.equal(sha,picocliSha);
 (async()=>{
   const browser=await chromium.launch({executablePath:process.env.CHROME||undefined,args:['--disable-background-networking']});
   const page=await browser.newPage({viewport:{width:390,height:720},isMobile:true,hasTouch:true});
@@ -35,7 +36,9 @@ assert.equal(sha,'f86e30fffd10d2b13b8caa8d4b237a7ee61f2ffccf5b1941de718b765d235b
     await page.goto(origin+'/java-desktop/');
     await page.locator('#executable-mode').selectOption('terminal');
     await page.getByLabel('JAR local',{exact:true}).setInputFiles(jar);
-    if(mode!=='empty'){
+    if(mode==='bench')await page.locator('#jar-deps').setInputFiles(dependency);
+    const hasArgs=mode==='help'||mode==='literal';
+    if(hasArgs){
       await page.getByText('Argumentos de consola',{exact:true}).tap();
       await page.getByLabel('Un argumento por línea').fill(mode==='help'?'--help':'--help extra');
     }
@@ -45,10 +48,17 @@ assert.equal(sha,'f86e30fffd10d2b13b8caa8d4b237a7ee61f2ffccf5b1941de718b765d235b
     for(const exact of ['APKC_LOCAL_JAR_NIC_FREE','APKC_LOCAL_JAR_CD_READ_ONLY',
       'APKC_LOCAL_JAR_SHA256 '+sha,'APKC_LOCAL_JAR_UID_CAPS_GUARD_OK','APKC_LOCAL_JAR_CONTROLLING_TTY_READY',
       'APKC_TTY_READY 24 80','APKC_TTY_EXIT 0'])assert(lines.includes(exact),exact);
-    assert.equal(lines.includes('APKC_LOCAL_JAR_ARGV_VALIDATED'),mode!=='empty');
+    assert.equal(lines.includes('APKC_LOCAL_JAR_ARGV_VALIDATED'),hasArgs);
     const out=Buffer.concat(lines.filter(s=>s.startsWith('APKC_TTY_DATA ')).map(s=>Buffer.from(s.slice(14),'base64')))
       .toString('utf8').replace(/\x1b\[[0-9;]*m/g,'');
-    assert.equal(out.includes("Missing required parameter: '<commandLineFQCN>'"),mode!=='help',out);
+    if(mode!=='bench')assert.equal(out.includes("Missing required parameter: '<commandLineFQCN>'"),mode!=='help',out);
+    if(mode==='bench'){
+      const records=[...out.matchAll(/APKC_PICOCLI_MODE_(INT|C1) (\d+) ([a-f0-9]{64})/g)];
+      assert.deepEqual(records.map(x=>x[1]),["INT","C1","C1","INT","INT","C1"],out);
+      assert.equal(new Set(records.map(x=>x[3])).size,1,out);
+      assert(out.includes("APKC_PICOCLI_MODES_SIX_EXACT_OUTPUTS_OK"),out);
+      console.log("APKC_PICOCLI_COMPARABLE_C1_INT_ON_REAL_I386_PTY_OK",records.map(x=>[x[1],Number(x[2])]));
+    }
     if(mode==='help')assert(out.includes('Generates a bash completion script for the specified command class.'),out);
     if(mode==='help'&&process.env.APKC_CHECK_HISTORY==="1"){
       await page.getByText("Salida anterior",{exact:true}).tap();
@@ -61,7 +71,7 @@ assert.equal(sha,'f86e30fffd10d2b13b8caa8d4b237a7ee61f2ffccf5b1941de718b765d235b
       console.log("APKC_PICOCLI_REAL_TTY_USAGE_SCROLLBACK_SURVIVES_EXIT_OK");
     }
     assert.deepEqual([blocked,errors],[[],[]]);
-    console.log('APKC_PICOCLI_REAL_TACTILE_TERMINAL_ARGV_OK',mode,out.length);
+    if(mode!=='bench')console.log('APKC_PICOCLI_REAL_TACTILE_TERMINAL_ARGV_OK',mode,out.length);
   }catch(e){
     const receipt=await page.evaluate(()=>({status:document.querySelector('#status')?.textContent,
       lines:window.ptyProof.filter(x=>!x.startsWith('APKC_TTY_DATA ')).slice(-32),
