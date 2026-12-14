@@ -800,6 +800,19 @@ try{
       Math.abs(width(3,5)-width(5,6))<0.3,Math.abs(width(0,6)-width(0,1)*5)<0.5];
   }),["Cafe\u0301Z","rgb(224, 91, 98)",true,true]);
   console.log("APKC_CHROMIUM_DECOMPOSED_ACCENT_ONE_CELL_WITH_STYLE_AND_TEXT_OK");
+  const historyToggle=page.getByText("Salida anterior",{exact:true});
+  const history=page.locator(".apkc-terminal-history");
+  const historyText=history.getByLabel("Texto de la salida anterior");
+  const clearHistory=history.getByRole("button",{name:"Borrar salida anterior"});
+  await decBytes("\x1bcUsage: demo\r\n<img src=x onerror=alert(1)>\r\n"+Array.from({length:42},(_,i)=>"Opción "+i+"\r\n").join(""));
+  await historyToggle.tap();
+  await historyText.filter({hasText:"Usage: demo"}).waitFor();
+  assert.match(await historyText.textContent(),/<img src=x onerror=alert\(1\)>/);
+  assert.equal(await history.locator("img,script,a").count(),0);
+  assert((await historyToggle.boundingBox()).height>=44);
+  assert((await clearHistory.boundingBox()).height>=44);
+  console.log("APKC_CHROMIUM_MOBILE_SCROLLBACK_RETAINS_HELP_HEADER_WITH_INERT_TEXT_OK");
+
   await page.evaluate(()=>{
     const e=new TextEncoder(),term=window.apkcTerminalFixture;
     term.finish();
@@ -807,8 +820,14 @@ try{
   });
   assert.equal(await page.locator("#receipt").innerText(),"no reply","finished sessions never answer");
   console.log("APKC_TERMINAL_CHROMIUM_REAL_TERMINFO_DSR_RETURNS_BOUNDED_INPUT_OK");
+  assert.match(await historyText.textContent(),/^Usage: demo/,"history persists after terminal exit");
+  await clearHistory.tap();
+  await historyText.filter({hasText:"Todavía no hay salida anterior."}).waitFor();
+  assert(await clearHistory.isDisabled());
+  console.log("APKC_CHROMIUM_SCROLLBACK_INSPECTABLE_AFTER_EXIT_AND_EXPLICIT_CLEAR_OK");
   await page.evaluate(()=>window.apkcTerminalFixture.destroy());
   assert.equal(await surface.count(),0);
+  assert.equal(await history.count(),0);
   assert.deepEqual(errors,[]);
   assert.deepEqual(blocked,[]);
   console.log("APKC_TERMINAL_CHROMIUM_ACTUAL_VIEW_KEYS_RESIZE_SAFE_TEXT_OK");

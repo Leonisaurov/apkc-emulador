@@ -20,7 +20,7 @@ export const MAX_DSR_BURST=MAX_TERMINAL_REPLY_BURST; // existing status-report t
 const MAX_IMAGES=4, MAX_IMAGE_PIXELS=262144;
 const blank=Object.freeze({ch:" ",fg:-1,bg:-1,ul:-1,bold:false,faint:false,inverse:false,italic:false,underline:false,strike:false,overline:false,blink:false,conceal:false});
 const normal=Object.freeze({fg:-1,bg:-1,ul:-1,bold:false,faint:false,inverse:false,italic:false,underline:false,strike:false,overline:false,blink:false,conceal:false});
-const MAX_STYLE_STACK=10;
+const MAX_STYLE_STACK=10, MAX_SCROLLBACK=160;
 const UNDERLINE_STYLES=Object.freeze([false,true,"double","wavy","dotted","dashed"]);
 const styleFields=new Map([[1,"bold"],[2,"faint"],[3,"italic"],[4,"underline"],[5,"blink"],[6,"blink"],[7,"inverse"],[8,"conceal"],[9,"strike"],[30,"fg"],[31,"bg"]]);
 // A cell can absorb marks but can never accumulate an unbounded string.
@@ -38,6 +38,7 @@ export class TerminalModel {
     this.rows=dim(rows,MAX_ROWS);
     this.main=this.newScreen();
     this.alt=null;
+    this.historyVersion=0;this.clearScrollback();
     this.attr=normal;
     this.styleStack=[];this.styleOverflow=0;
     this.cursorVisible=true;this.cursorStyle=2;this.applicationCursor=false;this.applicationKeypad=false;this.bracketedPaste=false;this.autoWrap=true;this.insertMode=false;this.newLineMode=false;this.backarrowSendsBs=false;this.reverseScreen=false;
@@ -46,6 +47,22 @@ export class TerminalModel {
     this.itermMultipart=new ItermMultipart();
     this.kittyMultipart=createKittyAssembler();
     this.resetParser();
+  }
+  clearScrollback(){
+    this.history=new Array(MAX_SCROLLBACK);
+    this.historyStart=0;this.historyLength=0;this.historyVersion++;
+  }
+  previousOutput(){
+    return Array.from({length:this.historyLength},(_,i)=>this.history[(this.historyStart+i)%MAX_SCROLLBACK]);
+  }
+  archiveLine(row){
+    // Only text as seen in the terminal. Concealed characters never enter history.
+    const text=row.map(cell=>cell.conceal?" ":cell.ch).join("").replace(/ +$/,"");
+    const at=(this.historyStart+this.historyLength)%MAX_SCROLLBACK;
+    this.history[at]=text;
+    if(this.historyLength===MAX_SCROLLBACK)this.historyStart=(this.historyStart+1)%MAX_SCROLLBACK;
+    else this.historyLength++;
+    this.historyVersion++;
   }
   newRow(cell=blank){return Array(this.cols).fill(cell);}
   eraseCell(){
@@ -151,6 +168,7 @@ export class TerminalModel {
     if(survivors.length!==b.images.length)b.images=survivors;
   }
   reset(){
+    this.clearScrollback();
     this.main=this.newScreen();
     this.alt=null;
     this.attr=normal;
@@ -202,7 +220,7 @@ export class TerminalModel {
   }
   put(ch){
     const b=this.screen;
-    if(b.wrap){b.x=0;this.linefeed();}
+    if(b.wrap){b.x=0;this.linefeed(true);}
     if(this.insertMode)this.editCharacters("@",1);
     else if(b.images.length)this.eraseImages(b.x,b.x+1,b.y,b.y+1);
     const cell=this.printCell(ch);
@@ -232,10 +250,13 @@ export class TerminalModel {
     if(this.screen.protectedText)cell.protectedText=true;
     return cell;
   }
-  linefeed(){
+  linefeed(natural=false){
     const b=this.screen;
     b.wrap=false;
-    if(b.y===b.bottom)this.shiftLines(b.top,b.bottom,1,false);
+    if(b.y===b.bottom){
+      if(natural&&b===this.main&&b.top===0&&b.bottom===this.rows-1)this.archiveLine(b.grid[0]);
+      this.shiftLines(b.top,b.bottom,1,false);
+    }
     else if(b.y<this.rows-1)b.y++;
   }
   reverseIndex(){
@@ -664,7 +685,10 @@ export class TerminalModel {
       case "@":case "P":case "X":
         if(p.length===1)this.editCharacters(final,n);
         break;
-      case "J":this.erase(p[0],true);break;
+      case "J":
+        if(p.length===1&&p[0]===3){if(this.screen===this.main)this.clearScrollback();}
+        else this.erase(p[0],true);
+        break;
       case "K":this.erase(p[0],false);break;
       case "m":this.sgr(p,parts);break;
       case "s":this.save();break;
@@ -689,7 +713,7 @@ export class TerminalModel {
     else if(n===13)this.cursor(0,this.screen.y);
     else if(n===10||n===11||n===12){
       if(this.newLineMode)this.cursor(0,this.screen.y);
-      this.linefeed();
+      this.linefeed(n===10);
     }
     else if(n===8)this.cursor(this.screen.x-1,this.screen.y);
     else if(n===9)this.tab(1,true);
@@ -744,7 +768,7 @@ export class TerminalModel {
       else if(ch==="="||ch===">")this.applicationKeypad=ch==="=";
       else if(ch==="n"||ch==="o")this.screen.gl=ch==="n"?2:3;
       else if(this.singleShiftControl(n+64)||this.indexControl(n+64))return;
-      else if(ch==="c"){this.resetGraphicTransfers();this.resetTabs();this.main=this.newScreen();this.alt=null;this.attr=normal;this.styleStack=[];this.styleOverflow=0;this.cursorVisible=true;this.cursorStyle=2;this.applicationCursor=false;this.applicationKeypad=false;this.bracketedPaste=false;this.autoWrap=true;this.insertMode=false;this.newLineMode=false;this.backarrowSendsBs=false;this.reverseScreen=false;}
+      else if(ch==="c"){this.clearScrollback();this.resetGraphicTransfers();this.resetTabs();this.main=this.newScreen();this.alt=null;this.attr=normal;this.styleStack=[];this.styleOverflow=0;this.cursorVisible=true;this.cursorStyle=2;this.applicationCursor=false;this.applicationKeypad=false;this.bracketedPaste=false;this.autoWrap=true;this.insertMode=false;this.newLineMode=false;this.backarrowSendsBs=false;this.reverseScreen=false;}
       return;
     }
     if(this.state==="csi"||this.state==="csiDiscard"){

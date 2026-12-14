@@ -125,7 +125,35 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
   page.className="apkc-terminal-page";
   page.append(display,images);
   screen.append(page);
-  target.append(screen);
+  const history=doc.createElement("details");
+  history.className="apkc-terminal-history";
+  const historyToggle=doc.createElement("summary");
+  historyToggle.textContent="Salida anterior";
+  const historyText=doc.createElement("pre");
+  historyText.tabIndex=0;
+  historyText.setAttribute("aria-label","Texto de la salida anterior");
+  const clearHistory=doc.createElement("button");
+  clearHistory.type="button";
+  clearHistory.textContent="Borrar salida anterior";
+  history.append(historyToggle,historyText,clearHistory);
+  target.append(screen,history);
+  let historyRevision=-1;
+  function paintHistory(){
+    if(!history.open||historyRevision===model.historyVersion)return;
+    // Bounded, plain text; never interpret the terminal output as markup.
+    const rows=model.previousOutput();
+    historyText.textContent=rows.length?rows.join("\n"):"Todavía no hay salida anterior.";
+    clearHistory.disabled=!rows.length;
+    historyRevision=model.historyVersion;
+  }
+  function toggleHistory(){
+    historyRevision=-1;
+    if(history.open)paintHistory();
+    else historyText.textContent="";
+  }
+  function clearPreviousOutput(){model.clearScrollback();paintHistory();}
+  history.addEventListener("toggle",toggleHistory);
+  clearHistory.addEventListener("click",clearPreviousOutput);
   let destroyed=false,finished=false,frame=null;
   const replyBudget=terminalReplyBudget(()=>win.performance.now());
   let painted=[], paintedReverse=null, renderedImages=null, renderedGeometry="", renderedNodes=new Map(), bitmapsInFlight=0;
@@ -272,10 +300,11 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
     }
     while(painted.length>model.rows)painted.pop().line.remove();
     paintGraphics(data.images);
+    paintHistory();
   }
   function schedule(){if(!destroyed&&frame===null)frame=win.requestAnimationFrame(paint);}
   function input(event){
-    if(destroyed||doc.activeElement!==screen)return;
+    if(destroyed||finished||doc.activeElement!==screen)return;
     // Keep Ctrl+V as a terminal key; Ctrl+Shift+V may invoke the browser's
     // explicit paste command, whose trusted event supplies plain text.
     if(event.ctrlKey&&event.shiftKey&&!event.altKey&&!event.metaKey&&event.key.toLowerCase()==="v")return;
@@ -333,6 +362,10 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
       screen.removeEventListener("keydown",input);
       screen.removeEventListener("paste",paste);
       win.removeEventListener("resize",schedule);
+      history.removeEventListener("toggle",toggleHistory);
+      clearHistory.removeEventListener("click",clearPreviousOutput);
+      model.clearScrollback();
+      history.remove();
       screen.remove();
     },
   };

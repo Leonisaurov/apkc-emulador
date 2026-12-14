@@ -50,6 +50,15 @@ assert.equal(sha,'f86e30fffd10d2b13b8caa8d4b237a7ee61f2ffccf5b1941de718b765d235b
       .toString('utf8').replace(/\x1b\[[0-9;]*m/g,'');
     assert.equal(out.includes("Missing required parameter: '<commandLineFQCN>'"),mode!=='help',out);
     if(mode==='help')assert(out.includes('Generates a bash completion script for the specified command class.'),out);
+    if(mode==='help'&&process.env.APKC_CHECK_HISTORY==="1"){
+      await page.getByText("Salida anterior",{exact:true}).tap();
+      const earlier=page.getByLabel("Texto de la salida anterior",{exact:true});
+      const prior=await earlier.textContent();
+      assert.match(prior,/Usage: picocli\.AutoComplete/);
+      await page.getByRole("button",{name:"Borrar salida anterior"}).tap();
+      assert.equal(await earlier.textContent(),"Todavía no hay salida anterior.");
+      console.log("APKC_PICOCLI_REAL_TTY_USAGE_SCROLLBACK_SURVIVES_EXIT_OK");
+    }
     assert.deepEqual([blocked,errors],[[],[]]);
     console.log('APKC_PICOCLI_REAL_TACTILE_TERMINAL_ARGV_OK',mode,out.length);
   }catch(e){

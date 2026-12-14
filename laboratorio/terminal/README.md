@@ -44,7 +44,12 @@ misma vista a una JVM en el invitado preparado con PTY.
   lógica; hasta cuatro marcas no espaciadoras o envolventes contiguas se adjuntan
   al glifo anterior, sin avanzar. Se omiten selectores de variación y teclas emoji.
   El ancho doble, los grafemas complejos,
-  la composición IME directa en la rejilla, el color directo RGB, el ratón y el historial quedan pendientes.
+  la composición IME directa en la rejilla y el ratón quedan pendientes.
+- «Salida anterior» conserva en memoria hasta 160 líneas desplazadas por salto de
+  línea o ajuste automático de la pantalla principal completa. No captura la
+  pantalla alterna, el contenido oculto, imágenes ni desplazamientos de una
+  región. Sigue disponible cuando termina la consola y se borra por botón,
+  reinicio (RIS) o `CSI 3 J` en la pantalla principal. No hay persistencia.
 
 ## Ejecutar desde el selector
 

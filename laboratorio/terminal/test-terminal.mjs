@@ -878,3 +878,31 @@ assert.equal(combining.screen.grid[2][0].ch,"1","resize invalidates attachment")
 send("\r\n\u0301",combining);
 assert.equal(combining.screen.grid[2][0].ch," ","linefeed clears the anchor even at scrolling margins");
 console.log("APKC_TERMINAL_COMBINING_MARKS_BOUNDED_UTF8_REP_WRAP_ERASE_AND_CURSOR_OK");
+
+// Scrollback has its own plain-text ring: main full-height natural output only.
+const history=new TerminalModel(8,3);
+send("first\r\n\x1b[8mSECRET\x1b[28m\r\nthird\r\nfourth\r\n",history);
+assert.deepEqual(history.previousOutput(),["first",""],"concealed data is never archived");
+const prior=history.previousOutput();
+send("\x1b[2S\x1b[2T\x1b[1;1H\x1b[1M\x1b[1L",history);
+assert.deepEqual(history.previousOutput(),prior,"CSI scroll and insert/delete are not natural output");
+send("\x1b[2;3r\x1b[3;1Hpartial\r\npartial\r\n",history);
+assert.deepEqual(history.previousOutput(),prior,"no capture in partial-height scrolling region");
+send("\x1b[?1049hALT\r\nALT\r\nALT\r\nALT\r\n\x1b[3J\x1b[?1049l",history);
+assert.deepEqual(history.previousOutput(),prior,"alternate output and its ED3 cannot change main scrollback");
+send("\x1b[3J",history);
+assert.deepEqual(history.previousOutput(),[],"ED3 clears only scrollback");
+assert(history.screen.grid.flat().some(c=>c.ch==="p"),"ED3 does not erase current text");
+const capped=new TerminalModel(10,2);
+for(let i=0;i<180;i++)send("L"+String(i).padStart(3,"0")+"\r\n",capped);
+assert.deepEqual([capped.previousOutput().length,capped.previousOutput()[0],capped.previousOutput().at(-1)],[160,"L019","L178"]);
+capped.finish();
+assert.equal(capped.previousOutput().length,160,"finish leaves history selectable");
+send("\x1bc",capped);
+assert.deepEqual(capped.previousOutput(),[],"RIS clears the ring");
+const wrappingHistory=new TerminalModel(4,2);
+send("ABCDEFGHX",wrappingHistory);
+assert.deepEqual(wrappingHistory.previousOutput(),["ABCD"],"printing past the right margin is captured");
+wrappingHistory.clearScrollback();
+assert.deepEqual(wrappingHistory.previousOutput(),[]);
+console.log("APKC_TERMINAL_SCROLLBACK_MAIN_NATURAL_REDACTED_LIMIT_CLEAR_AND_EXIT_OK");

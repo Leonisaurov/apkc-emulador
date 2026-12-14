@@ -63,3 +63,9 @@
 .apkc-terminal-image { position: absolute; image-rendering: pixelated; }
 
 .apkc-terminal-cell-probe { position: absolute; width: 1ch; height: 1.25em; visibility: hidden; }
+
+.apkc-terminal-history { margin-block-start: .5rem; min-width: 0; }
+.apkc-terminal-history > summary { cursor: pointer; padding-block: .75rem; min-height: 44px; box-sizing: border-box; }
+.apkc-terminal-history > pre { direction: ltr; unicode-bidi: isolate; white-space: pre; overflow: auto; max-height: min(16rem, 45vh); padding: .5rem;
+  border: 1px solid #526579; border-radius: .35rem; background: #10151d; color: #e4e9f0; }
+.apkc-terminal-history > button { min-height: 44px; }
