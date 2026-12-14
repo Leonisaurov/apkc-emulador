@@ -42,11 +42,12 @@ assert.equal(crypto.createHash("sha256").update(fs.readFileSync(dependency)).dig
    let gray=0;
    for(let i=0;i<window.length;i+=4)
     if(window[i]===238&&window[i+1]===238&&window[i+2]===238)gray++;
-   return {badge:idx,gray};
+   const [cr,cg,cb]=ctx.getImageData(773,54,1,1).data;
+   return {badge:idx,gray,calibrated:(cr*65536+cg*256+cb)===0x16a06e};
   });}
   const first=await waitFor(async()=>{
    const probe=await view();
-   if(probe.badge>=0&&probe.gray>300000)return probe;
+   if(probe.badge>=0&&probe.calibrated&&probe.gray>300000)return probe;
   },"Neither CharMap4 window nor EDT receipt became visible");
   const series=[first];
   console.log("AWT_FIRST_PROBE",JSON.stringify(first));

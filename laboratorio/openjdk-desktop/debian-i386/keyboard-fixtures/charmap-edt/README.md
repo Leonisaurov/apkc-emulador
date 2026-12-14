@@ -7,9 +7,12 @@ se ejecuta en el anfitrión. El JAR auxiliar invoca su `main`
 normal y una sonda que puede reutilizarse con otro `main`
 explícitamente autorizado.
 
-El observador publica a lo sumo un latido pendiente en la cola
-Swing y toma una muestra acotada de estado del EDT con
-`ThreadMXBean`. No arranca otra JVM, no usa Attach ni activa
+El observador arranca con un `invokeAndWait` que comprueba un
+latido positivo antes de abrir CharMap. La segunda insignia
+permanece verde solo si se completó ese control. Después registra
+el objeto Thread que ejecuta cada latido, descarta un hilo muerto
+y vuelve a buscar una cola activa; toma sólo una muestra acotada
+de la pila propia. La cola admite un latido pendiente por hilo. No arranca otra JVM, no usa Attach ni activa
 un puerto. El testigo abre una ventana mínima en el Xvfb
 privado mediante la misma autorización existente, sin
 escribir archivos ni leer pilas de otros procesos. Solo publica
@@ -33,7 +36,7 @@ causalidad sobre un solo stack. Permite contrastar si la ventana
 mapeada no pinta mientras su hilo trabaja, con un control
 independiente de composición visible en la misma captura.
 
-## Corrida observada
+## Primera corrida, antes de calibrar
 
 Las siete muestras mostraron el testigo independiente de X11
 en `badge:0` y `gray:350000` sobre la ventana completa de CharMap4.
@@ -50,3 +53,17 @@ a interpretar el color 0, conviene readquirir el ID cuando
 desaparezca y obtener primero un control positivo de latido
 con una aplicación simple. No se confirma el bloqueo por fuente
 ni se descarta un problema de pintura específico de CharMap4.
+
+## Corrida calibrada
+
+Con el JAR original de CharMap4 y el disco invitado intactos,
+el control positivo se dibujó primero en verde. Las siete
+capturas posteriores mostraron al mismo tiempo el control
+calibrado, el estado 2 (hilo Swing activo en fuente/pintado)
+y los 350 000 píxeles grises de la ventana de CharMap4.
+La sesión cerró con «CLOSED» y código cero.
+
+Estas muestras sitúan la demora observada en el trabajo de
+fuentes que ocurre durante el pintado; no prueban un bloqueo
+permanente, ni cubren otras aplicaciones, la selección de
+caracteres o el portapapeles.

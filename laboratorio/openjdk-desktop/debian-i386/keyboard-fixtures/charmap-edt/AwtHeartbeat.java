@@ -1,8 +1,5 @@
 import java.awt.EventQueue;
 import java.io.IOException;
-import java.lang.management.ManagementFactory;
-import java.lang.management.ThreadInfo;
-import java.lang.management.ThreadMXBean;
 import java.net.UnixDomainSocketAddress;
 import java.nio.*;
 import java.nio.channels.SocketChannel;
@@ -10,56 +7,79 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.util.Arrays;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.atomic.AtomicLong;
 
 /** Fixture-only probe; reports categories, never names, stack frames or file contents. */
 public final class AwtHeartbeat {
     private static final int[] COLORS={0x2c3caf,0x16a06e,0xe87521,0x964ac7,0xb8223c,0x559ca6};
-    public static void main(String[] args) {
+    private static final AtomicReference<Thread> edt=new AtomicReference<>();
+    private static final AtomicLong acknowledged=new AtomicLong();
+    private static final AtomicInteger pending=new AtomicInteger();
+    private static volatile boolean calibrated;
+
+    public static void main(String[] args) throws Exception {
+        // Positive control on the same Swing queue, before opening the app.
+        EventQueue.invokeAndWait(()->{
+            acknowledge();
+            calibrated=EventQueue.isDispatchThread();
+        });
+        if(!calibrated)throw new IllegalStateException("missing Swing calibration");
         Thread watch=new Thread(AwtHeartbeat::watch,"fixture-awt-watch");
         watch.setDaemon(true);
         watch.start();
         CharMap4.main(new String[0]);
     }
 
-    private static int category(ThreadInfo state,boolean recent){
-        if(state==null)return 0;
+    private static void acknowledge(){
+        edt.set(Thread.currentThread());
+        acknowledged.set(System.nanoTime());
+        pending.set(0);
+    }
+
+    private static Thread reacquire(){
+        Thread registered=edt.get();
+        if(registered!=null&&registered.isAlive())return registered;
+        if(registered!=null&&edt.compareAndSet(registered,null)){
+            pending.set(0);
+            acknowledged.set(0);
+        }
+        // If the queue was recreated, the next acknowledgement pins its exact
+        // Thread. The bounded fallback can classify an already busy queue.
+        Thread[] group=new Thread[128];
+        int count=Thread.enumerate(group);
+        for(int i=0;i<count;i++){
+            Thread t=group[i];
+            if(t.isAlive()&&t.getName().startsWith("AWT-EventQueue-"))return t;
+        }
+        return null;
+    }
+
+    private static int category(Thread thread,boolean recent){
+        if(thread==null||!thread.isAlive())return 0;
         if(recent)return 1;
         boolean font=false,paint=false;
-        for(StackTraceElement frame:state.getStackTrace()){
+        for(StackTraceElement frame:thread.getStackTrace()){
             String c=frame.getClassName();
             font |= c.startsWith("sun.font.") || c.equals("java.awt.Font");
             paint |= frame.getMethodName().equals("paintComponent") || c.equals("javax.swing.RepaintManager");
         }
-        if(state.getThreadState()==Thread.State.RUNNABLE && paint)return font?2:3;
-        return state.getThreadState()==Thread.State.BLOCKED || state.getThreadState()==Thread.State.WAITING ||
-            state.getThreadState()==Thread.State.TIMED_WAITING ? 4:5;
+        if(thread.getState()==Thread.State.RUNNABLE && paint)return font?2:3;
+        return thread.getState()==Thread.State.BLOCKED || thread.getState()==Thread.State.WAITING ||
+            thread.getState()==Thread.State.TIMED_WAITING ? 4:5;
     }
 
     private static void watch(){
-        final AtomicLong acknowledged=new AtomicLong();
-        final AtomicInteger pending=new AtomicInteger();
-        try(Badge badge=new Badge()){
-            ThreadMXBean mx=ManagementFactory.getThreadMXBean();
-            long candidate=-1;
+        try(Badge status=new Badge(15);Badge check=new Badge(43)){
+            check.color(0x16a06e);
             int shown=-1;
             for(int i=0;i<180;i++){
                 Thread.sleep(1000);
-                if(candidate<0){
-                    long[] ids=mx.getAllThreadIds();
-                    for(ThreadInfo t:mx.getThreadInfo(Arrays.copyOf(ids,Math.min(ids.length,128)))){
-                        if(t!=null&&t.getThreadName().startsWith("AWT-EventQueue-")){
-                            candidate=t.getThreadId();break;
-                        }
-                    }
-                }
-                if(candidate<0)continue;
-                if(pending.compareAndSet(0,1)){
-                    EventQueue.invokeLater(()->{acknowledged.set(System.nanoTime());pending.set(0);});
-                }
+                Thread t=reacquire();
+                if(pending.compareAndSet(0,1))EventQueue.invokeLater(AwtHeartbeat::acknowledge);
                 long tick=acknowledged.get();
-                int next=category(mx.getThreadInfo(candidate,32),tick!=0&&System.nanoTime()-tick<2_500_000_000L);
-                if(next!=shown){badge.color(COLORS[next]);shown=next;}
+                int next=category(t,calibrated&&tick!=0&&System.nanoTime()-tick<2_500_000_000L);
+                if(next!=shown){status.color(COLORS[next]);shown=next;}
             }
         } catch (Exception e) {
             // App stdout remains private, and this failure does not change application behavior.
@@ -70,12 +90,13 @@ public final class AwtHeartbeat {
     /** Writes one tiny independent window on the same existing guest Xvfb. */
     private static final class Badge implements AutoCloseable {
         private final SocketChannel ch;
-        private final int root,id;
+        private final int root,id,y;
         private boolean mapped;
         private static final Path SOCKET=Path.of("/tmp/.X11-unix/X81");
         private static final Path AUTH=Path.of("/tmp/apkc-user/.Xauthority");
 
-        Badge() throws IOException {
+        Badge(int y) throws IOException {
+            this.y=y;
             if(!":81".equals(System.getenv("DISPLAY"))||!AUTH.toString().equals(System.getenv("XAUTHORITY"))||
                 Files.size(AUTH)>8192)throw new IOException("unexpected private display");
             byte[] mime="MIT-MAGIC-COOKIE-1".getBytes(StandardCharsets.US_ASCII);
@@ -121,7 +142,7 @@ public final class AwtHeartbeat {
         void color(int rgb) throws IOException {
             if(!mapped){
                 put(little(36).put((byte)1).put((byte)0).putShort((short)9).putInt(id).putInt(root)
-                    .putShort((short)760).putShort((short)15).putShort((short)28).putShort((short)24)
+                    .putShort((short)760).putShort((short)y).putShort((short)28).putShort((short)24)
                     .putShort((short)0).putShort((short)1).putInt(0).putInt(2).putInt(rgb));
                 put(little(8).put((byte)8).put((byte)0).putShort((short)2).putInt(id));
                 mapped=true;
