@@ -45,6 +45,26 @@ jobs:
           git worktree add --detach "$RUNNER_TEMP/candidate" 971ddb3d9e91ee1435c592462d811ed9f21d6cd8
           base64 -d ci/d2115-legacy-fixture.b64 > "$RUNNER_TEMP/candidate/laboratorio/fixtures/d211-diagnostic-temp.py"
           git -C "$RUNNER_TEMP/candidate" add -f laboratorio/fixtures/d211-diagnostic-temp.py
+          # The recovered ZIP tree has explicit Git mode bits. Verify every blob first;
+          # normalize only those mode bits, never substitute or ignore differing bytes.
+          python3 - "$RUNNER_TEMP/candidate" "$GITHUB_WORKSPACE/ci/d2128-base-tree.txt" <<'PY'
+          import pathlib, subprocess, sys
+          root=pathlib.Path(sys.argv[1]); expected={}
+          for line in pathlib.Path(sys.argv[2]).read_text().splitlines():
+              meta,path=line.split('\t',1); mode,kind,sha=meta.split(); assert kind=='blob'; expected[path]=(mode,sha)
+          actual={}
+          for line in subprocess.check_output(['git','-C',str(root),'ls-files','-s'],text=True).splitlines():
+              meta,path=line.split('\t',1); mode,sha,stage=meta.split(); assert stage=='0'; actual[path]=(mode,sha)
+          differences=[(path,expected.get(path),actual.get(path)) for path in sorted(set(expected)|set(actual)) if path not in expected or path not in actual or expected[path][1]!=actual[path][1]]
+          if differences:
+              print('BASE CONTENT MISMATCH',differences,flush=True); raise SystemExit(1)
+          for path,(mode,sha) in expected.items():
+              if actual[path][0]!=mode:
+                  print('Normalize mode',path,actual[path][0],mode,flush=True)
+                  p=root/path; p.chmod(0o755 if mode=='100755' else 0o644)
+                  subprocess.run(['git','-C',str(root),'update-index','--chmod='+('+x' if mode=='100755' else '-x'),'--',path],check=True)
+          print('Exact base blob identities verified:',len(expected),flush=True)
+          PY
           test "$(git -C "$RUNNER_TEMP/candidate" write-tree)" = 567dbba3ee953700dc88f06575fab2804b2ce14d
           git -C "$RUNNER_TEMP/candidate" apply --index --check "$RUNNER_TEMP/candidate.patch"
           git -C "$RUNNER_TEMP/candidate" apply --index "$RUNNER_TEMP/candidate.patch"
