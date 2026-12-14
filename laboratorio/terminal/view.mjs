@@ -198,7 +198,7 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
     if(a.faint)fg=faintForeground(fg,bg);
     const cellFg=fg,cellBg=bg;
     if(cursorStyle===1||cursorStyle===2)[fg,bg]=[defaultBg,defaultFg];
-    return {fg,bg,cellFg,cellBg,bold:a.bold,italic:a.italic,underline:!a.conceal&&a.underline,strike:!a.conceal&&a.strike,cursorStyle};
+    return {fg,bg,cellFg,cellBg,bold:a.bold,italic:a.italic,underline:!a.conceal&&a.underline,strike:!a.conceal&&a.strike,overline:!a.conceal&&a.overline,cursorStyle};
   }
   function paint(){
     frame=null;
@@ -221,7 +221,7 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
       let span=null,previous="",text="";
       for(let x=0;x<model.cols;x++){
         const look=style(cells[x],x===cursor?cursorStyle:0,reverse);
-        const id=[look.fg,look.bg,+look.bold,+look.italic,+look.underline,+look.strike,look.cursorStyle].join("/");
+        const id=[look.fg,look.bg,+look.bold,+look.italic,+look.underline,+look.strike,+look.overline,look.cursorStyle].join("/");
         if(id!==previous){
           if(span)span.textContent=text;
           text="";
@@ -230,8 +230,8 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
           span.style.backgroundColor=look.bg;
           if(look.bold)span.style.fontWeight="bold";
           if(look.italic)span.style.fontStyle="italic";
-          if(look.underline||look.strike)
-            span.style.textDecorationLine=[look.underline?"underline":"",look.strike?"line-through":""].filter(Boolean).join(" ");
+          if(look.underline||look.strike||look.overline)
+            span.style.textDecorationLine=[look.underline?"underline":"",look.strike?"line-through":"",look.overline?"overline":""].filter(Boolean).join(" ");
           if(look.cursorStyle){
             span.className="apkc-terminal-cursor";
             span.dataset.cursorStyle=look.cursorStyle;

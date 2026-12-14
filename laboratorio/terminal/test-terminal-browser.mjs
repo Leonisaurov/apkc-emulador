@@ -188,6 +188,21 @@ try{
     return [node.textContent.trimEnd(),style.fontStyle,style.textDecorationLine];
   }));
   assert.deepEqual(decorations,[["Both","italic","underline"],["Under","normal","underline"],["Plain","normal","none"]]);
+  // ECMA-48 overline, independent of adjacent SGR styles and concealment.
+  await page.evaluate(()=>{
+    const e=new TextEncoder(),term=window.apkcTerminalFixture;
+    term.output(e.encode("\x1bc\x1b[?25l\x1b[4;9;5"));
+    term.output(e.encode("3mA\x1b[55mB\x1b[53;8mX\x1b[28;24;29mC\x1b[0mD"));
+  });
+  await visibleRows.nth(0).getByText("C",{exact:true}).waitFor();
+  const overlined=await visibleRows.nth(0).locator("span").evaluateAll(nodes=>nodes.map(node=>[
+    node.textContent.trimEnd(),getComputedStyle(node).textDecorationLine.split(" ").sort().join(" ")
+  ]));
+  assert.deepEqual(overlined.slice(0,5),[
+    ["A","line-through overline underline"],["B","line-through underline"],
+    ["","none"],["C","overline"],["D","none"]
+  ]);
+  console.log("APKC_TERMINAL_CHROMIUM_ECMA48_OVERLINE_OK");
   // The installed xterm terminfo supplies the faint and strike sequences.
   const tputAttr=name=>execFileSync("tput",["-T","xterm-256color",name]);
   const hidden=Buffer.concat([Buffer.from("\x1bc\x1b[?25l\x1b[44;4;9m["),

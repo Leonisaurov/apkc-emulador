@@ -17,8 +17,8 @@ const MAX_COLUMNS=240, MAX_ROWS=80, MAX_CSI_CHARS=48, MAX_PARAMS=16;
 export const MAX_TERMINAL_REPLY_BURST=8;
 export const MAX_DSR_BURST=MAX_TERMINAL_REPLY_BURST; // existing status-report test/API alias
 const MAX_IMAGES=4, MAX_IMAGE_PIXELS=262144;
-const blank=Object.freeze({ch:" ",fg:-1,bg:-1,bold:false,faint:false,inverse:false,italic:false,underline:false,strike:false,conceal:false});
-const normal=Object.freeze({fg:-1,bg:-1,bold:false,faint:false,inverse:false,italic:false,underline:false,strike:false,conceal:false});
+const blank=Object.freeze({ch:" ",fg:-1,bg:-1,bold:false,faint:false,inverse:false,italic:false,underline:false,strike:false,overline:false,conceal:false});
+const normal=Object.freeze({fg:-1,bg:-1,bold:false,faint:false,inverse:false,italic:false,underline:false,strike:false,overline:false,conceal:false});
 const MAX_STYLE_STACK=10;
 const styleFields=new Map([[1,"bold"],[2,"faint"],[3,"italic"],[4,"underline"],[7,"inverse"],[8,"conceal"],[9,"strike"],[30,"fg"],[31,"bg"]]);
 const specialGraphics=Array.from("◆▒␉␌␍␊°±␤␋┘┐┌└┼⎺⎻─⎼⎽├┤┴┬│≤≥π≠£·");
@@ -44,7 +44,7 @@ export class TerminalModel {
   newRow(cell=blank){return Array(this.cols).fill(cell);}
   eraseCell(){
     // BCE keeps the active background, without adding decoration to erased cells.
-    return this.attr===normal?blank:{ch:" ",...this.attr,italic:false,underline:false,strike:false};
+    return this.attr===normal?blank:{ch:" ",...this.attr,italic:false,underline:false,strike:false,overline:false};
   }
   newScreen(){return {grid:Array.from({length:this.rows},()=>this.newRow()),x:0,y:0,wrap:false,saved:null,top:0,bottom:this.rows-1,origin:false,g0:false,g1:false,g2:false,g3:false,gl:0,singleShift:null,protectedText:false,images:[]};}
   get screen(){return this.alt??this.main;}
@@ -357,6 +357,7 @@ export class TerminalModel {
       else if(p===27)attr.inverse=false;
       else if(p===8||p===28)attr.conceal=p===8;
       else if(p===9||p===29)attr.strike=p===9;
+      else if(p===53||p===55)attr.overline=p===53;
       else if(p===39)attr.fg=-1;
       else if(p===49)attr.bg=-1;
       else if(p>=30&&p<=37)attr.fg=p-30;

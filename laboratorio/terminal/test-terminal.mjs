@@ -21,7 +21,7 @@ console.log("APKC_TERMINAL_DECSCUSR_BOUNDED_SPLIT_MODES_AND_RESET_OK");
 
 send("red\x1b[31");
 send(";44;1m!\x1b[0m\r\nsecond");
-assert.deepEqual(m.screen.grid[0][3],{ch:"!",fg:1,bg:4,bold:true,faint:false,inverse:false,italic:false,underline:false,strike:false,conceal:false});
+assert.deepEqual(m.screen.grid[0][3],{ch:"!",fg:1,bg:4,bold:true,faint:false,inverse:false,italic:false,underline:false,strike:false,overline:false,conceal:false});
 assert.equal(row(1),"second  ");
 send("\x1b[2D?\x1b[K");
 assert.equal(row(1),"seco?   ");
@@ -424,6 +424,16 @@ assert.equal(replyCredit(9),0);
 now=5_000;assert.equal(replyCredit(80),8,"refill remains bounded");
 console.log("APKC_TERMINAL_STANDARD_DSR_ORDER_DECOM_RESET_AND_LIMITS_OK");
 
+// ECMA-48 §8.3.117: 53 and 55 change only the overline.
+const overline=new TerminalModel(12,3);
+send("\x1b[4;9;5",overline);
+send("3mA\x1b7\x1b[55mB\x1b8\x1b[8mX\x1b[28;24;29mC\x1b[0mD",overline);
+assert.deepEqual(overline.screen.grid[0].slice(0,4).map(c=>[
+  c.ch,Boolean(c.overline),c.underline,c.strike,c.conceal
+]),[["A",true,true,true,false],["X",true,true,true,true],
+    ["C",true,false,false,false],["D",false,false,false,false]]);
+send("\x1b[53m\x1b[K",overline);
+assert(overline.screen.grid[0].slice(4).every(c=>!c.overline),"erase cannot add overlines");
 const strike=new TerminalModel(12,3);
 strike.write(new TextEncoder().encode("\x1b[1;2;4;9mA\x1b7\x1b[22mB\x1b[29mC\x1b[2K\x1b8D\x1b[0mE"));
 const strikeRow=strike.screen.grid[0];
