@@ -1,5 +1,5 @@
 import {localJarIso, localPinnedElfIso, MAX_LOCAL_DEPENDENCIES, MAX_LOCAL_JAR, MAX_MAIN_JAR_V2, MAX_LOCAL_COMPRESSED, XCALC_I386_SHA256} from "./local-jar-iso.js";
-import {desktopSession} from "./desktop-session.js";
+import {desktopSession, desktopStartup} from "./desktop-session.js";
 import {desktopPanel} from "./desktop-panel.js";
 
 const mode = document.getElementById("executable-mode");
@@ -55,7 +55,6 @@ guestCtrl.addEventListener("click", () => {
 });
 for (const [key,button] of guestSpecialButtons)
   button.addEventListener("click", () => active?.panel?.specialKey(key));
-const STARTUP_BUDGET_MS = 210_000;
 let active = null, stopping = false;
 const max = 512 * 1024 * 1024;
 const base = new URL("./", import.meta.url);
@@ -139,7 +138,7 @@ async function end(run, reason, keepTerminal = false) {
   stopping = true;
   run.lifecycle.terminate();
   clearInterval(run.pulse);
-  clearTimeout(run.timeout);
+  run.startup?.close();
   clearTimeout(run.closeTimeout);
   run.panel?.close();
   if (run.terminalListener) run.vm.remove_listener("serial0-output-byte", run.terminalListener);
@@ -244,6 +243,8 @@ function observeBoot(run, line) {
   }
   const reason = run.lifecycle.marker(line);
   if (reason) { void end(run, reason); return false; }
+  if (line === "APKC_LOCAL_JAR_STARTED_AS_UID_1000") run.startup?.started();
+  if (line === "APKC_LOCAL_JAR_WINDOW_MAPPED" && run.lifecycle.acceptsFrame()) run.startup?.mapped();
   return true;
 }
 
@@ -258,7 +259,7 @@ function attachTerminal(run, mountTerminal, createTerminalWire) {
         return;
       }
       run.ready = true;
-      clearTimeout(run.timeout);
+      run.startup?.close();
       run.terminalView = mountTerminal(terminalSurface,{rows,cols,
         onInput:bytes=>wire.input(bytes),onResize:geometry=>wire.resize(geometry)});
       terminalSize.value = "normal";
@@ -324,10 +325,11 @@ async function openDesktop(builtin) {
   button.disabled = input.disabled = mode.disabled = dependencies.disabled = xcalcButton.disabled = true;
   stop.hidden = false;
   status.textContent = builtin ? "Preparando XCalc local…" : native ? "Validando el ELF local…" : "Preparando el JAR local…";
-  run.timeout = setTimeout(() => void end(run, run.starting ? (terminal ?
-    "La aplicación no abrió una consola a tiempo. Puedes volver a intentarlo." :
-    "La aplicación no mostró una ventana X11 a tiempo. Puedes volver a intentarlo.") :
-    "La máquina de Java no arrancó a tiempo. Puedes volver a intentarlo."), STARTUP_BUDGET_MS);
+  run.startup = desktopStartup(phase => void end(run, phase === 0
+    ? "La máquina de Java no arrancó a tiempo. Puedes volver a intentarlo."
+    : terminal ? "La aplicación no abrió una consola a tiempo. Puedes volver a intentarlo."
+    : phase === 1 ? "La aplicación no mostró una ventana X11 a tiempo. Puedes volver a intentarlo."
+    : "La ventana X11 abrió, pero no se recibió la imagen a tiempo. Puedes volver a intentarlo."));
   try {
     if (!builtin) {
       const file = input.files[0];
@@ -390,7 +392,7 @@ async function openDesktop(builtin) {
     }
     run.panel = desktopPanel(run.vm, canvas, run.lifecycle, line => {
       if (!observeBoot(run,line)) return;
-      if (line === "APKC_LOCAL_JAR_STARTED_AS_UID_1000") {
+      if (line === "APKC_LOCAL_JAR_STARTED_AS_UID_1000" && !run.starting) {
         run.starting = true;
         screen.hidden = true;
         status.textContent = "Esperando la primera ventana X11 de la aplicación…";
@@ -405,7 +407,7 @@ async function openDesktop(builtin) {
       if (run.ready) return;
       run.ready = true;
       clearInterval(run.pulse);
-      clearTimeout(run.timeout);
+      run.startup?.close();
       refresh.hidden = canvas.hidden = guestKeys.hidden = false;
       run.panel.settle();
       status.textContent = "Ventana X11 de la aplicación lista.";

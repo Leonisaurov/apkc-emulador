@@ -5,7 +5,7 @@ const {join} = require('node:path');
 const load = name => import('data:text/javascript;base64,' +
   readFileSync(join(__dirname,name)).toString('base64'));
 (async () => {
-  const {desktopSession} = await load('desktop-session.js');
+  const {desktopSession,desktopStartup} = await load('desktop-session.js');
   const {desktopPanel,desktopRefresh} = await load('desktop-panel.js');
   let id=0,time=0;
   const calls=[], tasks=new Map(), callbackHistory=new Map();
@@ -59,6 +59,32 @@ const load = name => import('data:text/javascript;base64,' +
   slow.close();
   advance(300);assert.equal(tasks.size,0);
   console.log("APKC_X11_MAPPED_FIRST_FRAME_BACKOFF_NO_DISCOVERY_DELAY_OK");
+  const namedResults=[];
+  const startTime=time;
+  const budget={...opts,bootMs:210,appMs:90,frameMs:90};
+  const lifetime=desktopStartup(phase=>namedResults.push(phase),budget);
+  const originalBoot=id;
+  advance(startTime+170);lifetime.started();
+  lifetime.started(); // duplicated ready markers cannot extend the lifetime
+  lifetime.mapped();
+  advance(startTime+211);
+  callbackHistory.get(originalBoot)();
+  assert.deepEqual(namedResults,[]);
+  lifetime.mapped();lifetime.started();
+  advance(startTime+260);
+  assert.deepEqual(namedResults,[2]);
+  lifetime.mapped();lifetime.started();
+  advance(startTime+1000);assert.deepEqual(namedResults,[2]);
+  const phase2Time=time;
+  const consoleLife=desktopStartup(phase=>namedResults.push(phase),budget);
+  consoleLife.mapped(); // unverified out of order is ignored
+  advance(phase2Time+100);consoleLife.started();
+  advance(phase2Time+150);consoleLife.started();
+  advance(phase2Time+190);assert.deepEqual(namedResults,[2,1]);
+  const closed=desktopStartup(phase=>namedResults.push(phase),budget);
+  closed.close();advance(time+300);assert.deepEqual(namedResults,[2,1]);
+  assert.equal(tasks.size,0);
+  console.log("APKC_X11_STARTUP_PHASE_DEADLINES_NO_DUPLICATE_EXTENSION_OK");
   const events = new Map(), canvasEvents = new Map(), images = [], frames = [], output = [];
   global.Image = class { constructor(){images.push(this); this.width=640; this.height=480;} };
   const vm = {

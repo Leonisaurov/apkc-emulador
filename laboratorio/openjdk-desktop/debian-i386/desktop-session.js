@@ -41,3 +41,33 @@ export function desktopSession() {
     terminate() { ended = true; },
   };
 }
+
+
+// A slow boot must not use up the time for an application that already
+// started or a mapped window whose first screenshot is still in transit.
+export function desktopStartup(onTimeout, {
+  schedule=setTimeout,cancel=clearTimeout,bootMs=210_000,appMs=90_000,frameMs=90_000,
+}={}) {
+  let phase=0,ticket=null;
+  const arm=(next,delay)=>{
+    if(ticket!==null)cancel(ticket);
+    phase=next;
+    const expiry=schedule(()=>{
+      if(ticket!==expiry||phase!==next)return;
+      ticket=null;
+      phase=3;
+      onTimeout(next);
+    },delay);
+    ticket=expiry;
+  };
+  arm(0,bootMs);
+  return {
+    started(){if(phase===0)arm(1,appMs);},
+    mapped(){if(phase===1)arm(2,frameMs);},
+    close(){
+      phase=3;
+      if(ticket!==null)cancel(ticket);
+      ticket=null;
+    },
+  };
+}
