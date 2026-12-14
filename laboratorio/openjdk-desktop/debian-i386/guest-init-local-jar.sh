@@ -46,6 +46,7 @@ as_user() {
  /usr/bin/setpriv --reuid=1000 --regid=1000 --clear-groups --no-new-privs    --inh-caps=-all --ambient-caps=-all --bounding-set=-all "$@"
 }
 setup_tty() {
+  local control="${1:-/dev/ttyS1}"
   $B chown 0:0 /opt /opt/apkc-tty
   $B chmod 0755 /opt
   $B chmod 0555 /opt/apkc-tty
@@ -62,9 +63,9 @@ setup_tty() {
   fi
   $B chown 1000:1000 /dev/tty
   $B chmod 0600 /dev/tty
-  $B chown 0:0 /dev/ttyS1
-  $B chmod 0600 /dev/ttyS1
-  $B stty -F /dev/ttyS1 raw -echo ispeed 115200 ospeed 115200
+  $B chown 0:0 "$control" &&
+   $B chmod 0600 "$control" &&
+   $B stty -F "$control" raw -echo ispeed 115200 ospeed 115200 || return 1
   echo APKC_LOCAL_JAR_CONTROLLING_TTY_READY
   echo APKC_LOCAL_JAR_STARTED_AS_UID_1000
 }
@@ -81,6 +82,20 @@ prepare_terminal_terminfo() {
    $B chmod 0444 "$dir/v1.sha256" "$dir/a/apkc-256color"
 }
 # Separate build, no user media or dependency/profile widening.
+# Mixed mode is explicit and only available on the reviewed standard-JAR disk.
+mixed=0
+reject_mixed() { echo APKC_LOCAL_JAR_DISPLAY_FAILED; exec $B sleep 3600; }
+case "$cmdline" in
+ *" apkc.mixed=1 "*)
+   case "$cmdline" in
+     *" apkc.d8="*|*" apkc.xcalc="*|*" apkc.javafx="*|*" apkc.terminal="*|*" apkc.terminal-argv="*|*" apkc.x11-screen="*) reject_mixed ;;
+   esac
+   [ ! -L /opt/apkc-mixed-x11-v1 ] && [ -f /opt/apkc-mixed-x11-v1 ] &&
+    [ "$($B cat /opt/apkc-mixed-x11-v1)" = 1 ] && [ -x /opt/apkc-tty ] || reject_mixed
+   mixed=1
+   ;;
+ *" apkc.mixed="*) reject_mixed ;;
+esac
 d8_profile=/opt/apkc-d8
 reject_d8() { echo APKC_D8_PROFILE_REJECTED; exec $B sleep 3600; }
 case "$cmdline" in
@@ -307,6 +322,27 @@ $B chmod 600 "$XAUTHORITY" "$user_authority"
 $B chown 1000:1000 "$user_authority"
 $B chgrp 1000 /tmp/.X11-unix/X81
 $B chmod 660 /tmp/.X11-unix/X81
+if [ "$mixed" = 1 ]; then
+ # COM3 is exclusive to the PTY protocol. Neither client nor X11 reads
+ # this device; only the broker inherits one input and one output FD.
+ [ "$native" = 0 ] && [ "$javafx" = 0 ] || reject_mixed
+ [ -c /dev/ttyS2 ] || $B mknod -m 600 /dev/ttyS2 c 4 66 || reject_mixed
+ $B stty -F /dev/ttyS1 raw -echo ispeed 115200 ospeed 115200 || reject_mixed
+ setup_tty /dev/ttyS2 || reject_mixed
+ prepare_terminal_terminfo || echo APKC_TTY_TERMINFO_UNAVAILABLE
+ "$JAVA" -Xint -XX:ActiveProcessorCount=1 -Xmx96m -Djava.awt.headless=false \
+  -jar /opt/swing-frame.jar --external < /dev/ttyS1 &
+ capture_pid=$!
+ echo APKC_LOCAL_JAR_MIXED_X11_V1
+ set -- --mixed-x11
+ if [ -n "$module" ]; then set -- "$@" "$module"; fi
+ # Exactly one admitted application launch, by the PTY broker. The bridge
+ # above only samples the private display; it never launches the JAR.
+ as_user /opt/apkc-tty "$@" < /dev/ttyS2 > /dev/ttyS2 || echo APKC_TTY_ERROR bridge
+ $B kill "$capture_pid" "$xvfb" 2>/dev/null || true
+ wait "$capture_pid" "$xvfb" 2>/dev/null || true
+ exec $B sleep 3600
+fi
 (
  export HOME=/tmp/apkc-user TMPDIR=/tmp/apkc-user XDG_CACHE_HOME=/tmp/apkc-user
  export XAUTHORITY="$user_authority"

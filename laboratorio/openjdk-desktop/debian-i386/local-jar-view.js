@@ -22,6 +22,7 @@ function updateLaunchArgs() {
 const input = document.getElementById("jar-file");
 const button = document.getElementById("boot-jar");
 const xcalcButton = document.getElementById("boot-xcalc");
+const mixedToggle = document.getElementById("toggle-mixed-view");
 const refresh = document.getElementById("refresh-frame");
 const status = document.getElementById("status");
 const stop = document.getElementById("stop-jar");
@@ -93,12 +94,13 @@ async function readiness() {
     if (info.elfSha256 === XCALC_I386_SHA256)
       mode.querySelector('option[value="elf"]').textContent = "X11 i386 · XCalc (Debian)";
     const canTerminal = !canFx && info.ttyVersion === 1;
-    for (const [value,available] of [["jar",!canFx],["elf",canElf],["terminal",canTerminal],["javafx",canFx]]) {
+    const canMixed = !canFx && info.mixedX11Version === 1;
+    for (const [value,available] of [["jar",!canFx],["elf",canElf],["terminal",canTerminal],["mixed",canMixed],["javafx",canFx]]) {
       const option = mode.querySelector(`option[value="${value}"]`);
       option.hidden = option.disabled = !available;
     }
     mode.value = canFx ? "javafx" : "jar";
-    mode.hidden = document.getElementById("executable-mode-label").hidden = !canElf && !canTerminal && !canFx;
+    mode.hidden = document.getElementById("executable-mode-label").hidden = !canElf && !canTerminal && !canMixed && !canFx;
     button.disabled = false;
     xcalcButton.hidden = xcalcButton.disabled = !canOpenXcalc();
     updateMode(canFx);
@@ -164,12 +166,13 @@ async function end(run, reason, keepTerminal = false) {
   run.startup?.close();
   clearTimeout(run.closeTimeout);
   run.panel?.close();
-  if (run.terminalListener) run.vm.remove_listener("serial0-output-byte", run.terminalListener);
+  if (run.terminalListener) run.vm.remove_listener(run.terminalPort, run.terminalListener);
   if (keepTerminal && run.terminalView) {
     run.terminalView.finish();
     run.terminalView.element.blur();
     run.terminalView.element.tabIndex = -1;
     retainedTerminal = run.terminalView;
+    terminalArea.hidden = false;
   } else {
     run.terminalView?.destroy();
     terminalArea.hidden = true;
@@ -182,6 +185,7 @@ async function end(run, reason, keepTerminal = false) {
   guestCtrl.hidden = guestCtrl.disabled = true;
   showGuestSpecial(false);
   showPathText(false);
+  mixedToggle.hidden = true;
   stop.hidden = refresh.hidden = canvas.hidden = screen.hidden = guestKeys.hidden = true;
   guestText.value = "";
   canvas.width = 640; canvas.height = 480;
@@ -257,6 +261,23 @@ terminalSize.addEventListener("change", () => {
   if (size) active?.terminalView?.resize(...size);
 });
 
+function mixedView(run, graphical, focus = false) {
+  if (active !== run || !run.mixed || !run.terminalView || (graphical && !run.graphicsReady)) return;
+  run.graphical = graphical;
+  terminalArea.hidden = terminalInput.hidden = graphical;
+  refresh.hidden = canvas.hidden = guestKeys.hidden = !graphical;
+  mixedToggle.hidden = !run.graphicsReady;
+  mixedToggle.textContent = graphical ? "Ver consola" : "Ver ventana";
+  status.textContent = graphical ? "Ventana X11 de la aplicación lista." : "Consola Java lista.";
+  if (focus) {
+    if (graphical) canvas.focus({preventScroll:true});
+    else run.terminalView.focus();
+  }
+}
+mixedToggle.addEventListener("click", () => {
+  if (active?.mixed && active.graphicsReady && !active.closing) mixedView(active, !active.graphical, true);
+});
+
 function observeBoot(run, line) {
   if (active !== run) return false;
   if (!line.startsWith("APKC_TTY_DATA ")) window.serial = (window.serial + line + "\n").slice(-16384);
@@ -265,20 +286,41 @@ function observeBoot(run, line) {
     run.media = null;
     run.vm.set_cdrom({buffer:media});
   }
+  if (run.mixed) {
+    if (line === "APKC_LOCAL_JAR_NIC_FREE") run.nicFree = true;
+    if (line === "APKC_LOCAL_JAR_CD_READ_ONLY") run.readOnly = true;
+    if (line === "APKC_LOCAL_JAR_STARTED_AS_UID_1000") run.unprivileged = true;
+    if (line === "APKC_LOCAL_JAR_MIXED_X11_V1" && run.unprivileged && run.nicFree && run.readOnly) {
+      run.mixedMarker = true;
+      // The bridge observes mapping when it receives a probe. Poll before
+      // WINDOW_MAPPED, without applying an X11 timeout to a console-only JAR.
+      if (!run.graphicsReady && !run.pulse)
+        run.pulse = setInterval(() => run.panel.pollStartup(), 2000);
+    }
+    // Completion of the real process travels over the PTY protocol so
+    // its final queued output, exit status and history aren't discarded.
+    if (/^APKC_LOCAL_JAR_EXITED (\d{1,3})$/.test(line)) return true;
+  }
   const reason = run.lifecycle.marker(line);
   if (reason) { void end(run, reason); return false; }
   if (line === "APKC_LOCAL_JAR_STARTED_AS_UID_1000") run.startup?.started();
-  if (line === "APKC_LOCAL_JAR_WINDOW_MAPPED" && run.lifecycle.acceptsFrame()) run.startup?.mapped();
+  if (line === "APKC_LOCAL_JAR_WINDOW_MAPPED" && run.lifecycle.acceptsFrame()) {
+    if (!run.mixed) run.startup?.mapped();
+  }
   return true;
 }
 
 function attachTerminal(run, mountTerminal, createTerminalWire) {
   let line="",overflow=false,unprivileged=false,nicFree=false,readOnly=false;
+  run.terminalPort = run.mixed ? "serial2-output-byte" : "serial0-output-byte";
   const wire=createTerminalWire({
-    sendLine:message=>{if(active===run)run.vm.serial_send_bytes(1,terminalEncoder.encode(message));},
+    sendLine:message=>{if(active===run)run.vm.serial_send_bytes(run.mixed?2:1,terminalEncoder.encode(message));},
     onReady:({rows,cols})=>{
       if(active!==run)return;
-      if(!unprivileged||!nicFree||!readOnly) {
+      const admitted = run.mixed
+        ? run.mixedMarker && run.unprivileged && run.nicFree && run.readOnly
+        : unprivileged && nicFree && readOnly;
+      if(!admitted) {
         void end(run, "No se pudo comprobar el aislamiento de la consola.");
         return;
       }
@@ -289,7 +331,9 @@ function attachTerminal(run, mountTerminal, createTerminalWire) {
       terminalSize.value = "normal";
       terminalArea.hidden = terminalInput.hidden = false;
       status.textContent = "Consola Java lista.";
-      run.terminalView.focus();
+      if (run.mixed) {
+        mixedView(run, run.graphicsReady, run.graphicsReady);
+      } else run.terminalView.focus();
     },
     onData:bytes=>{if(active===run)run.terminalView?.output(bytes);},
     onExit:code=>void end(run, run.closing ? CLOSED : `La consola Java terminó. Código: ${code}.`, !run.closing),
@@ -298,6 +342,7 @@ function attachTerminal(run, mountTerminal, createTerminalWire) {
   run.terminalWire=wire;
   run.terminalListener=byte=>{
     if(active!==run)return;
+    if(run.mixed) {wire.byte(byte);return;}
     if(byte===10){
       const observed=line;
       line="";
@@ -318,7 +363,7 @@ function attachTerminal(run, mountTerminal, createTerminalWire) {
     }
     wire.byte(byte);
   };
-  run.vm.add_listener("serial0-output-byte",run.terminalListener);
+  run.vm.add_listener(run.terminalPort,run.terminalListener);
 }
 
 form.addEventListener("submit", event => {
@@ -331,6 +376,7 @@ async function openDesktop(builtin) {
   if (active || stopping || !images || (builtin ? !canOpenXcalc() : input.files.length !== 1)) return;
   const native = !builtin && mode.value === "elf";
   const terminal = !builtin && mode.value === "terminal";
+  const mixed = !builtin && mode.value === "mixed";
   const javafx = !builtin && mode.value === "javafx";
   const wide = !builtin && mode.value === "jar" && images.x11WideVersion === 1 &&
     !wideDesktop.disabled && wideDesktop.checked;
@@ -340,11 +386,11 @@ async function openDesktop(builtin) {
   const argv = terminal && images.ttyArgvVersion === 1 && !launchArgs.disabled && launchArgs.value !== ""
     ? launchArgs.value.replace(/\r\n/g,"\n").split("\n") : null;
   if (javafx !== validPin(images.javafxSha256) || (native && mode.querySelector('option[value="elf"]').disabled)
-      || (terminal && images.ttyVersion !== 1)) return;
+      || (terminal && images.ttyVersion !== 1) || (mixed && images.mixedX11Version !== 1)) return;
   retainedTerminal?.destroy();
   retainedTerminal = null;
   terminalArea.hidden = true;
-  const run = {lifecycle:desktopSession(), starting:false, ready:false, media:null};
+  const run = {lifecycle:desktopSession(), starting:false, ready:false, media:null, mixed};
   active = run;
   updateTallDesktop();
   updateLaunchArgs();
@@ -356,7 +402,7 @@ async function openDesktop(builtin) {
   status.textContent = builtin ? "Preparando XCalc local…" : native ? "Validando el ELF local…" : "Preparando el JAR local…";
   run.startup = desktopStartup(phase => void end(run, phase === 0
     ? "La máquina de Java no arrancó a tiempo. Puedes volver a intentarlo."
-    : terminal ? "La aplicación no abrió una consola a tiempo. Puedes volver a intentarlo."
+    : (terminal || mixed) ? "La aplicación no abrió una consola a tiempo. Puedes volver a intentarlo."
     : phase === 1 ? "La aplicación no mostró una ventana X11 a tiempo. Puedes volver a intentarlo."
     : "La ventana X11 abrió, pero no se recibió la imagen a tiempo. Puedes volver a intentarlo."));
   try {
@@ -385,7 +431,7 @@ async function openDesktop(builtin) {
       if (active !== run) return;
     }
     const info = images;
-    const terminalParts = terminal ? await loadTerminal() : null;
+    const terminalParts = (terminal || mixed) ? await loadTerminal() : null;
     await loadEngine();
     if (active !== run) return;
     status.textContent = "Arrancando la máquina aislada…";
@@ -393,17 +439,17 @@ async function openDesktop(builtin) {
     display.className = "guest-boot-display";
     display.append(document.createElement("div"), document.createElement("canvas"));
     screen.replaceChildren(display);
-    screen.hidden = terminal;
+    screen.hidden = terminal || mixed;
     run.vm = window.vm = new V86({
       wasm_path: asset("v86.wasm"), memory_size: 512 * 1024 * 1024, vga_memory_size: 8 * 1024 * 1024,
-      uart1: true, disable_keyboard:true, disable_mouse:true, disable_speaker:true, net_device: {type: "none"}, screen_container: display,
+      uart1: true, ...(mixed ? {uart2:true} : {}), disable_keyboard:true, disable_mouse:true, disable_speaker:true, net_device: {type: "none"}, screen_container: display,
       bios: {url: asset("seabios.bin")}, vga_bios: {url: asset("vgabios.bin")},
       bzimage: {url:asset("guest-kernel"), size:info.kernel, async:false},
       initrd: {url:asset("guest-initrd"), size:info.boot, async:false},
       hda: {url:asset("guest-disk"), size:info.disk, async:true},
       cmdline: [
         "tsc=reliable random.trust_cpu=on console=tty0 console=ttyS0 rdinit=/init",
-        terminal ? "apkc.terminal=1" : javafx ? "apkc.javafx=1" : builtin ? "apkc.xcalc=1" : "",
+        mixed ? "apkc.mixed=1 8250.share_irqs=1" : terminal ? "apkc.terminal=1" : javafx ? "apkc.javafx=1" : builtin ? "apkc.xcalc=1" : "",
         terminal && argv!==null ? "apkc.terminal-argv=1" : "",
         wideMain ? "apkc.jar-intake=2" : "",
         wide ? "apkc.x11-screen=1024x768" : tall ? "apkc.x11-screen=800x600" : "",
@@ -423,15 +469,17 @@ async function openDesktop(builtin) {
     });
     if (terminalParts) {
       attachTerminal(run, terminalParts[0].mountTerminal, terminalParts[1].createTerminalWire);
-      return;
+      if (!mixed) return;
     }
     run.panel = desktopPanel(run.vm, canvas, run.lifecycle, line => {
       if (!observeBoot(run,line)) return;
       if (line === "APKC_LOCAL_JAR_STARTED_AS_UID_1000" && !run.starting) {
         run.starting = true;
         screen.hidden = true;
-        status.textContent = "Esperando la primera ventana X11 de la aplicación…";
-        run.pulse = setInterval(() => run.panel.pollStartup(), 2000);
+        if (!mixed) {
+          status.textContent = "Esperando la primera ventana X11 de la aplicación…";
+          run.pulse = setInterval(() => run.panel.pollStartup(), 2000);
+        }
       }
     }, () => {
       if (active !== run) return;
@@ -439,6 +487,14 @@ async function openDesktop(builtin) {
       guestCtrl.hidden = guestCtrl.disabled = !run.panel.supportsCtrl();
       showGuestSpecial(run.panel.supportsSpecial());
       showPathText(run.panel.supportsPathText(), run.panel.supportsCaseText());
+      if (mixed) {
+        if (!run.mixedMarker || run.graphicsReady) return;
+        run.graphicsReady = true;
+        clearInterval(run.pulse);
+        run.panel.warmup();
+        if (run.terminalView && !run.closing) mixedView(run, true, true);
+        return;
+      }
       if (run.ready) return;
       run.ready = true;
       clearInterval(run.pulse);

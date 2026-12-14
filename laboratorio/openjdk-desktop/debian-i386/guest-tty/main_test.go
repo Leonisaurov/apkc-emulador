@@ -380,3 +380,44 @@ func TestOptionalTerminfoProfile(t *testing.T) {
 		})
 	}
 }
+
+func TestMixedX11LaunchIsExplicitAndFixed(t *testing.T) {
+	t.Setenv("DISPLAY", "hostile:42")
+	t.Setenv("XAUTHORITY", "/arbitrary-host-file")
+	ordinary, mixed, ok := launchConfig(nil)
+	if !ok || mixed || !slices.Contains(ordinary, "-Djava.awt.headless=true") {
+		t.Fatalf("ordinary PTY changed: %t %t %v", mixed, ok, ordinary)
+	}
+	args, mixed, ok := launchConfig([]string{"--mixed-x11"})
+	want := []string{"-Xint", "-XX:ActiveProcessorCount=1", "-Xmx96m", "-Djava.awt.headless=false",
+		"-Dfile.encoding=UTF-8", "-Dsun.stdout.encoding=UTF-8", "-Dsun.stderr.encoding=UTF-8",
+		"-jar", "/mnt/apkc-input/app.jar"}
+	if !ok || !mixed || !slices.Equal(args, want) {
+		t.Fatalf("unexpected mixed JVM invocation: %v", args)
+	}
+	args, mixed, ok = launchConfig([]string{"--mixed-x11", "example.valid"})
+	if !ok || !mixed || !slices.Equal(args[len(args)-4:], []string{"--module-path",
+		"/mnt/apkc-input/app.jar", "--module", "example.valid"}) {
+		t.Fatalf("unexpected mixed module invocation: %v", args)
+	}
+	for _, argv := range [][]string{{"--mixed-x11", "--pinned-d8"}, {"--mixed-x11", "--terminal-argv"},
+		{"--mixed-x11", "-Djava.home=/tmp"}, {"--mixed-x11", "/tmp/path.jar"},
+		{"--mixed-x11", "one.module", "other.module"}, {"--terminal-argv", "--mixed-x11"}} {
+		if _, _, ok := launchConfig(argv); ok {
+			t.Fatalf("unsafe mixed argument accepted: %q", argv)
+		}
+	}
+	mixedEnv, ordinaryEnv := launchEnvironment(true, false), launchEnvironment(false, false)
+	for _, value := range []string{"DISPLAY=:81", "XAUTHORITY=/tmp/apkc-user/.Xauthority"} {
+		if !slices.Contains(mixedEnv, value) || slices.Contains(ordinaryEnv, value) {
+			t.Fatalf("incorrect X11 mode env: %s", value)
+		}
+	}
+	for _, entries := range [][]string{mixedEnv, ordinaryEnv} {
+		for _, env := range entries {
+			if strings.Contains(env, "hostile") || strings.Contains(env, "arbitrary-host") {
+				t.Fatal("inherited untrusted display")
+			}
+		}
+	}
+}

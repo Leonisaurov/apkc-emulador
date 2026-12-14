@@ -1,0 +1,127 @@
+// Real mobile Chromium UI and PNG decode; V86 is a serial-routing double.
+const assert=require('node:assert/strict'),fs=require('node:fs'),http=require('node:http'),path=require('node:path');
+const {chromium}=require('playwright');
+const toolkit=path.resolve(__dirname,'../../terminal');
+const served=new Map([
+  ['/','local-jar-view.html'],['/local-jar-view.js','local-jar-view.js'],['/local-jar.css','local-jar.css'],
+  ['/local-jar-iso.js','local-jar-iso.js'],['/desktop-session.js','desktop-session.js'],['/desktop-panel.js','desktop-panel.js'],
+]);
+for(const f of fs.readdirSync(toolkit))if(/^[a-z-]+\.(css|mjs)$/.test(f))served.set('/terminal/'+f,path.join(toolkit,f));
+let capability=false;
+const server=http.createServer((q,r)=>{
+  if(q.method!=="GET")return r.writeHead(405).end();
+  if(q.url==='/sizes'){
+    const profile={kernel:1,boot:2,disk:3,ttyVersion:1};
+    profile.ttyArgvVersion=1;profile.x11WideVersion=1;
+    if(capability)profile.mixedX11Version=1;
+    return r.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify(profile));
+  }
+  if(!served.has(q.url))return r.writeHead(404).end();
+  const name=served.get(q.url);
+  const type=name.endsWith('.css')?'text/css':name.endsWith('.html')?'text/html':'text/javascript';
+  r.writeHead(200,{'Content-Type':type,'X-Content-Type-Options':'nosniff'}).end(fs.readFileSync(path.resolve(__dirname,name)));
+});
+(async()=>{
+  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+  const origin='http://127.0.0.1:'+server.address().port;
+  const browser=await chromium.launch({executablePath:process.env.CHROME||undefined,args:['--disable-background-networking']});
+  const page=await browser.newPage({viewport:{width:390,height:720},isMobile:true,hasTouch:true});
+  const bad=[];
+  page.on('pageerror',e=>bad.push(String(e)));
+  page.on('response',response=>{if(response.status()>=400)bad.push(response.url()+" "+response.status());});
+  await page.route('**/*',r=>r.request().url().startsWith(origin+'/')&&r.request().method()==='GET'?r.continue():(bad.push(r.request().url()),r.abort()));
+  await page.addInitScript(()=>{
+    window.vmCount=0;
+    window.sent=[];
+    window.V86=class {
+      constructor(options){window.capturedOptions=options;this.listeners={};window.vmCount++;}
+      add_listener(event,cb){this.listeners[event]=cb;}
+      remove_listener(event){delete this.listeners[event];}
+      set_cdrom(){}
+      serial_send_bytes(port,bytes){window.sent.push([port,new TextDecoder().decode(bytes)]);}
+    };
+    window.line=(port,text)=>{
+      for(const byte of new TextEncoder().encode(text+"\n"))vm.listeners["serial"+port+"-output-byte"](byte);
+    };
+    window.png=(w=640,h=480)=>{
+      const canvas=document.createElement("canvas");
+      canvas.width=w;canvas.height=h;
+      const ctx=canvas.getContext("2d");ctx.fillStyle="#294abc";ctx.fillRect(0,0,w,h);
+      return "SWING_FRAME_PNG "+canvas.toDataURL().split(",")[1];
+    };
+  });
+  const terminal=page.locator("#guest-terminal"), canvas=page.locator("#openjdk");
+  const toggle=page.locator("#toggle-mixed-view");
+  const fixture={name:"fixture.jar",mimeType:"application/java-archive",buffer:Buffer.from([80,75,3,4,9])};
+  const visible=async(locator,state)=>await locator.waitFor({state:state?"visible":"hidden"});
+  try{
+    await page.goto(origin);
+    await page.locator("#executable-mode").waitFor();
+    assert(await page.locator('option[value="mixed"]').isDisabled());
+    capability=true;
+    await page.goto(origin);
+    await page.locator("#executable-mode").selectOption("mixed");
+    assert(await page.locator("#wide-desktop-label").isHidden());
+    assert(await page.locator("#launch-args-panel").isHidden());
+    await page.locator("#jar-file").setInputFiles(fixture);
+    await page.locator("#boot-jar").tap();
+    await page.waitForFunction(()=>window.vm?.listeners["serial0-output-byte"]&&vm.listeners["serial2-output-byte"]);
+    await page.evaluate(()=>{
+      for(const line0 of ["APKC_LOCAL_JAR_NIC_FREE","APKC_LOCAL_JAR_CD_READ_ONLY","APKC_LOCAL_JAR_STARTED_AS_UID_1000","APKC_LOCAL_JAR_MIXED_X11_V1"])
+        line(0,line0);
+      line(0,"APKC_TTY_READY 24 80"); // incorrect lane is inert
+      line(0,png());                // pixels alone cannot authorize desktop
+    });
+    assert(await terminal.isHidden());
+    assert(await canvas.isHidden());
+    const options=await page.evaluate(()=>capturedOptions);
+    assert(options.uart1&&options.uart2&&options.net_device.type==="none");
+    assert.match(options.cmdline,/ apkc\.mixed=1/);
+    assert.match(options.cmdline,/ 8250\.share_irqs=1(?: |$)/);
+    assert.doesNotMatch(options.cmdline,/apkc\.(terminal|x11-screen|javafx|xcalc)/);
+    await page.evaluate(()=>{
+      line(2,"APKC_TTY_READY 24 80");
+      line(2,"APKC_TTY_DATA "+btoa("first-local-line"));
+      line(2,"APKC_LOCAL_JAR_WINDOW_MAPPED"); // incorrect lane
+      line(0,png());
+    });
+    await visible(terminal,true);
+    await page.getByText("first-local-line",{exact:true}).waitFor();
+    assert(await canvas.isHidden() && await toggle.isHidden());
+    await page.locator("#terminal-enter").tap();
+    assert(await page.evaluate(()=>sent.some(([port,msg])=>port===2&&msg==="I DQ==\n")));
+    // A real bridge checks mapping in response to a probe, not before.
+    await page.waitForFunction(()=>sent.some(([port,msg])=>port===1&&/^S(?:[23])?(?: |\n)/.test(msg)),
+      null,{timeout:5000});
+    await page.evaluate(()=>{
+      line(0,"APKC_LOCAL_JAR_WINDOW_MAPPED");
+      line(0,png(64,48)); // wrong geometry
+    });
+    assert(await canvas.isHidden());
+    await page.evaluate(()=>line(0,png()));
+    await visible(canvas,true);
+    await visible(terminal,false);
+    assert.equal(await toggle.textContent(),"Ver consola");
+    await toggle.tap();
+    await visible(terminal,true);
+    await page.getByText("first-local-line",{exact:true}).waitFor();
+    await page.evaluate(()=>{
+      line(2,"APKC_TTY_DATA "+btoa("\nsecond-local-line"));
+      line(0,png());
+    });
+    await page.getByText("second-local-line",{exact:true}).waitFor();
+    assert(await canvas.isHidden(),"redraw cannot auto-switch twice");
+    await toggle.tap();
+    await visible(canvas,true);
+    await page.locator("#refresh-frame").tap();
+    assert(await page.evaluate(()=>sent.some(([port,msg])=>port===1&&/^S(?:[23])?(?: |\n)/.test(msg))));
+    await page.evaluate(()=>line(2,"APKC_TTY_EXIT 0"));
+    await visible(terminal,true);
+    assert(await canvas.isHidden()&&await toggle.isHidden());
+    await page.getByText("second-local-line",{exact:true}).waitFor();
+    assert.equal(await page.evaluate(()=>vmCount),1);
+    assert.deepEqual(bad,[]);
+    console.log("APKC_MIXED_MOBILE_ONE_VM_TWO_UARTS_VALID_FRAME_TOGGLE_AND_HISTORY_OK");
+  }catch(error){console.error("fixture",await page.locator("#status").textContent(),bad);throw error;}
+  finally{await browser.close();await new Promise(r=>server.close(r));}
+})().catch(e=>{console.error(e);server.close();process.exitCode=1;});

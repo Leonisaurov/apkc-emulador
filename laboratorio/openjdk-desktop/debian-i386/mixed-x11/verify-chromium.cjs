@@ -1,0 +1,91 @@
+const {chromium}=require('playwright');
+const assert=require('node:assert/strict'),crypto=require('node:crypto'),fs=require('node:fs');
+const [origin, jar, variant='gui']=process.argv.slice(2);
+assert(/^http:\/\/127\.0\.0\.1:\d+$/.test(origin)&&['gui','cli'].includes(variant));
+const digest=crypto.createHash('sha256').update(fs.readFileSync(jar)).digest('hex');
+(async()=>{
+ const browser=await chromium.launch({executablePath:process.env.CHROME,args:['--disable-background-networking']});
+ const page=await browser.newPage({viewport:{width:425,height:825},isMobile:true,hasTouch:true});
+ await page.addInitScript(()=>{
+  let inst;
+  window.proof={boots:0, tx:[], tty:[]};
+  Object.defineProperty(window,'vm',{configurable:true,get:()=>inst,set(vm){
+   inst=vm;if(!vm?.serial_send_bytes)return;
+   window.proof.boots++;
+   const send=vm.serial_send_bytes;
+   vm.serial_send_bytes=function(port,bytes){
+    if(port===1||port===2)window.proof.tx.push([port,new TextDecoder().decode(bytes).trim()]);
+    return send.call(this,port,bytes);
+   };
+   let line='';
+   vm.add_listener('serial2-output-byte', byte=>{
+    if(byte===10){if(line.length<350)window.proof.tty.push(line);line='';}
+    else if(byte!==13&&line.length<350)line+=String.fromCharCode(byte);
+   });
+  }});
+ });
+ const errors=[],blocked=[];
+ page.on('pageerror',e=>errors.push(String(e)));page.on('websocket',w=>blocked.push(w.url()));
+ await page.route('**/*',route=>{
+  const r=route.request();
+  if(r.url().startsWith(origin+'/java-desktop/')&&r.method()==='GET'&&r.postData()===null)return route.continue();
+  blocked.push(r.url());return route.abort();
+ });
+ const term=page.locator('#guest-terminal'),canvas=page.locator('#openjdk');
+ const visibleText=pattern=>page.waitForFunction(pattern=>{
+  const texts=Array.from(document.querySelectorAll('#guest-terminal .apkc-terminal-row'),r=>r.textContent.trimEnd()).join('\n');
+  return new RegExp(pattern).test(texts)?texts:null;
+ },pattern,{timeout:250000});
+ const typeLine=async value=>{
+  await page.locator('#terminal-text').fill(value);
+  await page.locator('#terminal-send').tap();
+  await page.locator('#terminal-enter').tap();
+ };
+ const color=rgb=>page.waitForFunction(rgb=>{
+  const c=document.querySelector('#openjdk'), p=c.getContext('2d').getImageData(110,155,1,1).data;
+  return !c.hidden&&rgb.every((v,i)=>p[i]===v)&&p[3]===255;
+ },rgb,{timeout:200000});
+ let debugTimer;
+ try {
+  if(process.env.MIXED_PROGRESS)debugTimer=setInterval(async()=>{try{console.log("PROGRESS",await page.evaluate(()=>({s:document.querySelector("#status")?.textContent, t:window.proof?.tty?.length,x:window.proof?.tx?.slice(-4),markers:(window.serial||"").split("\n").filter(x=>x.startsWith("APKC")).slice(-5)})));}catch{}},12000);
+  await page.goto(origin+'/java-desktop/');
+  await page.waitForFunction(()=>!document.querySelector('option[value="mixed"]').disabled&&!document.querySelector('option[value="mixed"]').hidden);
+  await page.locator('#executable-mode').selectOption('mixed');
+  await page.getByLabel('JAR local',{exact:true}).setInputFiles(jar);
+  await page.getByRole('button',{name:'Abrir JAR',exact:true}).tap();
+  await term.waitFor({timeout:300000});
+  const started=await (await visibleText('MIXED_START pid=\\d+ count=1')).jsonValue();
+  const pid=started.match(/MIXED_START pid=(\d+) count=1/)[1];
+  console.log('APKC_MIXED_PTY_STARTED',pid);
+  assert(await canvas.isHidden());
+  const serial=await page.evaluate(()=>window.serial||'');
+  for(const marker of ['APKC_LOCAL_JAR_NIC_FREE','APKC_LOCAL_JAR_CD_READ_ONLY','APKC_LOCAL_JAR_UID_CAPS_GUARD_OK','APKC_LOCAL_JAR_SHA256 '+digest,'APKC_LOCAL_JAR_MIXED_X11_V1'])assert(serial.includes(marker), marker);
+  if(variant==='gui'){
+   await typeLine('ventana');
+   await canvas.waitFor({timeout:250000});assert(await term.isHidden());
+   await color([38,73,186]);
+   console.log('APKC_MIXED_GUI_AUTO_VISIBLE',pid);
+   await canvas.scrollIntoViewIfNeeded();
+   const b=await canvas.boundingBox();assert(b);
+   await page.touchscreen.tap(b.x+(160.5/640)*b.width,b.y+(110.5/480)*b.height);
+   await color([42,165,76]);
+   await page.getByRole('button',{name:'Ver consola',exact:true}).tap();
+   await term.waitFor();assert(await canvas.isHidden());
+   await visibleText('MIXED_FROM_GUI pid='+pid+' count=2');
+   await typeLine('volver');await visibleText('MIXED_RESUMED pid='+pid+' count=2');
+  }else{
+   await typeLine('solo');await visibleText('MIXED_STAYS_TERMINAL pid='+pid+' count=1');
+   await page.waitForTimeout(8000);assert(await canvas.isHidden());assert(await term.isVisible());
+   await typeLine('salir');await visibleText('MIXED_TERMINAL_EXIT pid='+pid);
+  }
+  const proof=await page.evaluate(()=>window.proof);
+  assert.equal(proof.boots,1);
+  assert(proof.tx.some(([port,data])=>port===2&&/^I [A-Za-z0-9+/]+=*$/.test(data)));
+  assert(!proof.tx.some(([port,data])=>port===1&&/^I [A-Za-z0-9+/]+=*$/.test(data)));
+  if(variant==='gui')assert(proof.tx.some(([port,data])=>port===1&&/^C2 1 /.test(data)));
+  assert.deepEqual([errors,blocked],[[],[]]);
+  console.log(variant==='gui'?'APKC_REAL_MIXED_ONE_PID_PTY_TOUCH_RETURN_OK':'APKC_REAL_MIXED_CLI_STAYS_TERMINAL_OK',pid,proof.boots);
+ }catch(e){
+  console.error(await page.evaluate(()=>({status:document.querySelector('#status')?.textContent,serial:(window.serial||'').split('\n').filter(x=>!x.startsWith('SWING_FRAME_')).slice(-19),proof:window.proof,screenHidden:document.querySelector('#openjdk')?.hidden,term:document.querySelector('#guest-terminal')?.textContent?.slice(-2000)}))); throw e;
+ }finally {clearInterval(debugTimer);await browser.close()}
+})().catch(e=>{console.error(e);process.exitCode=1});

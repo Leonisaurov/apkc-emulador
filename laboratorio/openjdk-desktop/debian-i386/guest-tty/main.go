@@ -233,12 +233,25 @@ func run(control io.Reader, dest io.Writer, cmd *exec.Cmd, deadline time.Duratio
 }
 
 func javaArgs(jar string, module ...string) []string {
-	base := []string{"-Xint", "-XX:ActiveProcessorCount=1", "-Xmx96m", "-Djava.awt.headless=true",
+	return javaDisplayArgs(jar, false, module...)
+}
+
+func javaDisplayArgs(jar string, mixed bool, module ...string) []string {
+	headless := "-Djava.awt.headless=true"
+	if mixed {
+		headless = "-Djava.awt.headless=false"
+	}
+	base := []string{"-Xint", "-XX:ActiveProcessorCount=1", "-Xmx96m", headless,
 		"-Dfile.encoding=UTF-8", "-Dsun.stdout.encoding=UTF-8", "-Dsun.stderr.encoding=UTF-8"}
 	if len(module) == 1 {
 		return append(base, "--module-path", jar, "--module", module[0])
 	}
 	return append(base, "-jar", jar)
+}
+
+func validAppModule(argv []string) bool {
+	return len(argv) == 0 || (len(argv) == 1 && len(argv[0]) <= 128 &&
+		regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*$`).MatchString(argv[0]))
 }
 
 func admittedJavaArgs(argv []string) ([]string, bool) {
@@ -248,8 +261,7 @@ func admittedJavaArgs(argv []string) ([]string, bool) {
 		return []string{"-Xint", "-XX:ActiveProcessorCount=1", "-Xmx160m", "-Djava.awt.headless=true",
 			"-cp", "/opt/apkc-d8/witness.jar:/opt/apkc-d8/r8lib.jar", "D8GuestWitness"}, true
 	}
-	if len(argv) > 1 || (len(argv) == 1 && (len(argv[0]) > 128 ||
-		!regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*$`).MatchString(argv[0]))) {
+	if !validAppModule(argv) {
 		return nil, false
 	}
 	return javaArgs("/mnt/apkc-input/app.jar", argv...), true
@@ -375,10 +387,30 @@ func terminalTypeEnv(root string, owner uint32, pinnedD8 bool) []string {
 	return []string{"TERM=apkc-256color", "TERMINFO=" + root}
 }
 
+func launchConfig(argv []string) (args []string, mixed bool, ok bool) {
+	if len(argv) > 0 && argv[0] == "--mixed-x11" {
+		if !validAppModule(argv[1:]) {
+			return nil, true, false
+		}
+		return javaDisplayArgs("/mnt/apkc-input/app.jar", true, argv[1:]...), true, true
+	}
+	args, ok = terminalCommand(argv)
+	return args, false, ok
+}
+
+func launchEnvironment(mixed, pinnedD8 bool) []string {
+	env := []string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin", "HOME=/tmp/apkc-user", "TMPDIR=/tmp/apkc-user",
+		"LANG=C.UTF-8", "LC_ALL=C.UTF-8"}
+	if mixed {
+		env = append(env, "DISPLAY=:81", "XAUTHORITY=/tmp/apkc-user/.Xauthority")
+	}
+	return append(env, terminalTypeEnv(terminfoPath, 0, pinnedD8)...)
+}
+
 func main() {
 	// No arbitrary executable or flags. env is preselected, and the only
 	// executable JAR path was admitted by the existing root bootstrap.
-	args, ok := terminalCommand(os.Args[1:])
+	args, mixed, ok := launchConfig(os.Args[1:])
 	if !ok {
 		reason := "module"
 		if len(os.Args) > 1 && os.Args[1] == "--terminal-argv" {
@@ -389,9 +421,7 @@ func main() {
 	}
 	cmd := exec.Command("/usr/lib/jvm/java-17-openjdk-i386/bin/java", args...)
 	cmd.Dir = "/tmp/apkc-user"
-	cmd.Env = []string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin", "HOME=/tmp/apkc-user", "TMPDIR=/tmp/apkc-user",
-		"LANG=C.UTF-8", "LC_ALL=C.UTF-8"}
 	pinnedD8 := len(os.Args) == 2 && os.Args[1] == "--pinned-d8"
-	cmd.Env = append(cmd.Env, terminalTypeEnv(terminfoPath, 0, pinnedD8)...)
+	cmd.Env = launchEnvironment(mixed, pinnedD8)
 	run(os.Stdin, os.Stdout, cmd, 10*time.Minute)
 }

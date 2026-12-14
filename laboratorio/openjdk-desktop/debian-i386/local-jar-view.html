@@ -14,6 +14,7 @@ Solo usa JAR de confianza en esta vista experimental.</p>
 <select id="executable-mode" hidden><option value="jar">Java (.jar)</option>
 <option value="elf" hidden disabled>X11 i386 (prueba aprobada)</option>
 <option value="terminal" hidden disabled>Java en consola (.jar)</option>
+<option value="mixed" hidden disabled>Java: consola y ventanas (.jar)</option>
 <option value="javafx" hidden disabled>JavaFX · demo FxColor</option></select>
 <label for="jar-file">JAR local</label>
 <input type="file" id="jar-file" accept=".jar,application/java-archive" required>
@@ -35,6 +36,7 @@ Solo usa JAR de confianza en esta vista experimental.</p>
 <noscript>Activa JavaScript para usar este modo local.</noscript>
 <div class="session-actions">
 <button id="stop-jar" type="button" hidden>Cerrar sesión</button>
+<button id="toggle-mixed-view" type="button" hidden>Ver consola</button>
 <button id="refresh-frame" type="button" hidden>Actualizar pantalla</button>
 </div>
 <div id="screen" hidden><div></div><canvas></canvas></div>

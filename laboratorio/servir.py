@@ -103,6 +103,16 @@ class Handler(SimpleHTTPRequestHandler):
                             sizes[key] = 1
                 except (OSError, UnicodeError):
                     pass
+            mixed = base / 'mixed-x11-profile.sha256'
+            try:
+                if 'javafxSha256' not in sizes and mixed.is_file() and mixed.stat().st_size == 65:
+                    disk = base / 'guest-disk'
+                    stat = disk.stat()
+                    fingerprint = (stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)
+                    if mixed.read_text(encoding='ascii') == disk_sha256(disk, fingerprint) + '\n':
+                        sizes['mixedX11Version'] = 1
+            except (OSError, UnicodeError):
+                pass
             data = json.dumps(sizes).encode()
             self.send_response(200)
             self.send_header('Content-Type', 'application/json')

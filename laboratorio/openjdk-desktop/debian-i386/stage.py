@@ -178,6 +178,8 @@ def main():
     parser.add_argument("--local-x11-twm", type=Path, help="official Debian i386 twm_1.0.10-1 archive")
     parser.add_argument("--local-tty", action="store_true",
                         help="build the original i386 PTY broker for local JARs")
+    parser.add_argument("--local-mixed-x11", action="store_true",
+                        help="enable an explicit fixed-size PTY+X11 experiment, not the default launcher")
     parser.add_argument("--local-tty-terminfo", action="store_true",
                         help="opt-in APKC terminal capabilities; requires host tic at build time")
     parser.add_argument("--local-javafx-packages", type=Path,
@@ -190,6 +192,9 @@ def main():
     args = parser.parse_args()
     if args.local_x11_wide and (not args.local_jar_loader or args.local_javafx_packages or args.builtin_d8_proof):
         parser.error("wide X11 requires the local JAR loader, without the isolated JavaFX/D8 profiles")
+    if args.local_mixed_x11 and (not (args.local_tty and args.local_jar_loader and args.offline)
+            or args.local_javafx_packages or args.builtin_d8_proof):
+        parser.error("mixed X11 requires the offline standard local JAR and PTY, without JavaFX or D8")
     if args.local_tty_terminfo and (not args.local_tty or args.builtin_d8_proof or args.local_javafx_packages):
         parser.error("APKC terminfo requires the standard local PTY, without JavaFX or D8")
     if args.builtin_d8_proof:
@@ -263,6 +268,10 @@ def main():
                 feature.write_text("2\n", encoding="ascii")
                 feature.chmod(0o444)
             if args.local_tty:
+                if args.local_mixed_x11:
+                    feature = root / "opt/apkc-mixed-x11-v1"
+                    feature.write_text("1\n", encoding="ascii")
+                    feature.chmod(0o444)
                 if args.local_tty_terminfo:
                     stage_terminal_terminfo(root)
                 if not args.builtin_d8_proof:
@@ -355,6 +364,9 @@ def main():
         pin = sha256(args.output / "desktop.ext2") + "\n"
         (args.output / "terminal-profile.sha256").write_text(pin, encoding="ascii")
         (args.output / "terminal-argv-profile.sha256").write_text(pin, encoding="ascii")
+    if args.local_mixed_x11:
+        (args.output / "mixed-x11-profile.sha256").write_text(
+            sha256(args.output / "desktop.ext2") + "\n", encoding="ascii")
     if args.builtin_d8_proof:
         (args.output / "d8-proof.sha256").write_text(
             sha256(args.output / "desktop.ext2") + "\n" + D8_PIN + "\n", encoding="ascii")
