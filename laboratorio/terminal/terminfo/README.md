@@ -18,7 +18,7 @@ negrita, teclado de cursor y restauración de pantalla. La prueba comprueba
 que el nombre no existía antes de compilarlo y que capacidades ajenas no
 producen bytes. No requiere instalar nada en el invitado.
 
-## Perfil de invitado (aún no habilitado)
+## Perfil de invitado opcional de compilación
 
 Una inspección de la imagen Debian inicial encontró `libtinfo.so.6` pero
 ninguna de las bases `/lib/terminfo`, `/usr/share/terminfo` o
@@ -30,18 +30,28 @@ desde el índice firmado, contiene `x/xterm` (3832 bytes) y
 declaran capacidades que esta terminal no expone. Las utilidades
 `ncurses-bin` no son una dependencia del invitado para leer la base.
 
-Si se integra posteriormente, el compilador de imagen puede usar `tic`
-en el anfitrión sobre esta única entrada y copiar solo el archivo
-`a/apkc-256color` (más su recibo de perfil) a un directorio raíz de solo
-lectura. Ningún comando `tic`, `tput` ni shell nuevo se ejecuta al iniciar
-la app. Mantén `TERM=xterm` en las imágenes anteriores. Para la nueva,
-el lanzador fija `TERMINFO` a ese directorio y `TERM=apkc-256color` solo
-cuando el perfil y su archivo están presentes; no acepta variables,
-rutas o un nombre de terminal del JAR. Antes de anunciarlo por omisión,
-valida una aplicación que realmente consulta libtinfo y otra biblioteca
-Java que solo conoce nombres como `xterm` (por ejemplo JLine/Lanterna).
-El perfil no es el valor por defecto. Falta comparar JLine/Lanterna sin
-cambiar el entorno normal de los JAR.
+Para preparar una imagen de prueba añade `--local-tty-terminfo` al
+comando de `stage.py --local-jar-loader --local-tty`. Se requiere `tic`
+solo en el anfitrión; la imagen recibe la única entrada bajo
+`/opt/apkc-terminfo/a/apkc-256color` y un recibo SHA‑256, no ejecutables
+de ncurses. No se admite en los perfiles D8 o JavaFX. El arranque
+normaliza el propietario porque ext2 conserva el dueño de los archivos
+del anfitrión; el broker comprueba el propietario raíz, permisos de solo
+lectura, tipo, tamaño, formato y hash antes de exportar el nombre fijo y
+`TERMINFO`. Si falta o falla algo, o si se ejecuta D8, conserva
+`TERM=xterm` sin `TERMINFO`. No se acepta ningún nombre de terminal,
+ruta o variable del JAR o del navegador.
+
+No lo habilites como perfil general por ahora. [JLine](https://github.com/jline/jline3/wiki/Terminals)
+conoce nombres integrados como `xterm`; un nombre no integrado puede
+requerir `infocmp` y caer a ANSI si este no existe. Este perfil no añade
+esa utilidad y no afirma compatibilidad con JLine ni Lanterna.
+Está pensado para pruebas optativas de aplicaciones que leen
+directamente la base ncurses. La matriz Java sigue pendiente.
+
+```sh
+python3 laboratorio/openjdk-desktop/debian-i386/test-terminfo-stage.py
+```
 
 ## Prueba real de datos dentro del invitado i386
 

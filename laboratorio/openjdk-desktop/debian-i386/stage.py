@@ -49,6 +49,32 @@ def prepare_package(row, cache, offline):
     return destination
 
 
+def stage_terminal_terminfo(root):
+    """Stage only the compiled APKC data and its receipt, not ncurses tools."""
+    source = HERE.parents[1] / "terminal/terminfo/apkc-256color.ti"
+    with tempfile.TemporaryDirectory(prefix="apkc-terminfo-build-") as work:
+        out = Path(work)
+        env = {"PATH": os.environ.get("PATH", os.defpath), "HOME": work, "LC_ALL": "C"}
+        subprocess.run(["tic", "-x", "-o", work, str(source)], env=env, check=True)
+        entry = out / "a/apkc-256color"
+        if ({file.relative_to(out).as_posix() for file in out.rglob("*")} !=
+                {"a", "a/apkc-256color"} or (out / "a").is_symlink() or
+                entry.is_symlink() or not entry.is_file() or not 2 <= entry.stat().st_size <= 4096 or
+                entry.read_bytes()[:2] != b"\x1e\x02"):
+            raise ValueError("tic did not produce exactly the intended APKC terminfo record")
+        profile = root / "opt/apkc-terminfo"
+        profile.mkdir()
+        (profile / "a").mkdir()
+        staged = profile / "a/apkc-256color"
+        shutil.copyfile(entry, staged)
+        marker = profile / "v1.sha256"
+        marker.write_text(sha256(staged) + "\n", encoding="ascii")
+        for file in (staged, marker):
+            file.chmod(0o444)
+        for directory in (profile / "a", profile):
+            directory.chmod(0o555)
+
+
 def javafx_packages(directory):
     """Resolve only the two archive pins recorded from Debian's signed index."""
     rows = (HERE / "javafx-fixture/debs.lock").read_text().splitlines()
@@ -152,6 +178,8 @@ def main():
     parser.add_argument("--local-x11-twm", type=Path, help="official Debian i386 twm_1.0.10-1 archive")
     parser.add_argument("--local-tty", action="store_true",
                         help="build the original i386 PTY broker for local JARs")
+    parser.add_argument("--local-tty-terminfo", action="store_true",
+                        help="opt-in APKC terminal capabilities; requires host tic at build time")
     parser.add_argument("--local-javafx-packages", type=Path,
                         help="dedicated FxColor demo image using two pinned offline Debian packages")
     parser.add_argument("--javafx-javac", default="javac", help="compiler for the authored FxColor demo only")
@@ -162,6 +190,8 @@ def main():
     args = parser.parse_args()
     if args.local_x11_wide and (not args.local_jar_loader or args.local_javafx_packages or args.builtin_d8_proof):
         parser.error("wide X11 requires the local JAR loader, without the isolated JavaFX/D8 profiles")
+    if args.local_tty_terminfo and (not args.local_tty or args.builtin_d8_proof or args.local_javafx_packages):
+        parser.error("APKC terminfo requires the standard local PTY, without JavaFX or D8")
     if args.builtin_d8_proof:
         if not (args.local_jar_loader and args.local_tty and args.offline) or (
                 args.local_javafx_packages or args.local_x11_xcalc or args.local_x11_fixture or args.local_jar_v2):
@@ -233,6 +263,8 @@ def main():
                 feature.write_text("2\n", encoding="ascii")
                 feature.chmod(0o444)
             if args.local_tty:
+                if args.local_tty_terminfo:
+                    stage_terminal_terminfo(root)
                 if not args.builtin_d8_proof:
                     marker = root / "opt/apkc-terminal-argv-v1"
                     marker.write_text("1\n", encoding="ascii")

@@ -8,6 +8,8 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -287,6 +289,93 @@ func TestPicocliArgvThroughPTY(t *testing.T) {
 			files, err := os.ReadDir(dir)
 			if err != nil || len(files) != 0 {
 				t.Fatal("CLI emitted files")
+			}
+		})
+	}
+}
+
+func TestOptionalTerminfoProfile(t *testing.T) {
+	for _, name := range []string{"valid", "absent", "missing-marker", "bad-digest", "bad-data",
+		"writable-marker", "writable-data", "writable-directory", "linked-marker", "linked-data",
+		"linked-directory", "wrong-owner", "oversize-data", "pinned-D8"} {
+		t.Run(name, func(t *testing.T) {
+			root := filepath.Join(t.TempDir(), "apkc-terminfo")
+			owner := uint32(os.Getuid())
+			pinned := name == "pinned-D8"
+			want := []string{"TERM=xterm"}
+			if name == "valid" {
+				want = []string{"TERM=apkc-256color", "TERMINFO=" + root}
+			}
+			if name != "absent" {
+				dir := filepath.Join(root, "a")
+				if err := os.MkdirAll(dir, 0755); err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() {
+					os.Chmod(root, 0755)
+					os.Chmod(dir, 0755)
+				})
+				data := filepath.Join(dir, "apkc-256color")
+				marker := filepath.Join(root, "v1.sha256")
+				raw := []byte{0x1e, 0x02, 0x03} // fixture shape only; native tic tested separately
+				if name == "bad-data" {
+					raw[0] = 0
+				}
+				if name == "oversize-data" {
+					raw = append(raw, make([]byte, 4096)...)
+				}
+				receipt := fmt.Sprintf("%x\n", sha256.Sum256(raw))
+				if name == "bad-digest" {
+					receipt = strings.Repeat("0", 64) + "\n"
+				}
+				write := func(path string, bytes []byte, mode os.FileMode, link bool) {
+					t.Helper()
+					target := path
+					if link {
+						target = path + ".target"
+					}
+					if err := os.WriteFile(target, bytes, mode); err != nil {
+						t.Fatal(err)
+					}
+					if link {
+						if err := os.Symlink(target, path); err != nil {
+							t.Fatal(err)
+						}
+					}
+				}
+				dataMode, markerMode := os.FileMode(0444), os.FileMode(0444)
+				if name == "writable-data" {
+					dataMode = 0644
+				}
+				if name == "writable-marker" {
+					markerMode = 0644
+				}
+				write(data, raw, dataMode, name == "linked-data")
+				if name != "missing-marker" {
+					write(marker, []byte(receipt), markerMode, name == "linked-marker")
+				}
+				if name == "linked-directory" {
+					if err := os.Rename(dir, dir+".target"); err != nil {
+						t.Fatal(err)
+					}
+					if err := os.Symlink(dir+".target", dir); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if name != "writable-directory" {
+					if err := os.Chmod(dir, 0555); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if err := os.Chmod(root, 0555); err != nil {
+					t.Fatal(err)
+				}
+				if name == "wrong-owner" {
+					owner++
+				}
+			}
+			if got := terminalTypeEnv(root, owner, pinned); !slices.Equal(got, want) {
+				t.Fatalf("terminal env = %q, want %q", got, want)
 			}
 		})
 	}

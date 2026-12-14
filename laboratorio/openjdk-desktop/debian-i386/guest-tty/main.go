@@ -4,6 +4,7 @@ package main
 
 import (
 	"bufio"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/binary"
 	"errors"
@@ -11,6 +12,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -325,6 +327,54 @@ func appendTerminalJavaArgs(fixed []string, raw []byte) ([]string, bool) {
 	return append(append([]string(nil), fixed...), app...), true
 }
 
+// Both paths are fixed in production. An older, missing or damaged profile
+// deliberately falls back to the identity clients already use.
+const terminfoPath = "/opt/apkc-terminfo"
+
+func isOwnedBy(info os.FileInfo, owner uint32) bool {
+	st, ok := info.Sys().(*syscall.Stat_t)
+	return ok && st.Uid == owner
+}
+
+func readTerminfoFile(path string, max int64, owner uint32) ([]byte, bool) {
+	file, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, false
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0444 ||
+		!isOwnedBy(info, owner) || info.Size() < 1 || info.Size() > max {
+		return nil, false
+	}
+	raw, err := io.ReadAll(io.LimitReader(file, max+1))
+	return raw, err == nil && int64(len(raw)) == info.Size()
+}
+
+func terminalTypeEnv(root string, owner uint32, pinnedD8 bool) []string {
+	legacy := []string{"TERM=xterm"}
+	if pinnedD8 {
+		return legacy
+	}
+	dir := filepath.Join(root, "a")
+	for _, path := range []string{root, dir} {
+		info, err := os.Lstat(path)
+		if err != nil || !info.IsDir() || info.Mode().Perm() != 0555 || !isOwnedBy(info, owner) {
+			return legacy
+		}
+	}
+	receipt, ok := readTerminfoFile(filepath.Join(root, "v1.sha256"), 65, owner)
+	if !ok {
+		return legacy
+	}
+	raw, ok := readTerminfoFile(filepath.Join(dir, "apkc-256color"), 4096, owner)
+	if !ok || len(raw) < 2 || raw[0] != 0x1e || raw[1] != 0x02 ||
+		string(receipt) != fmt.Sprintf("%x\n", sha256.Sum256(raw)) {
+		return legacy
+	}
+	return []string{"TERM=apkc-256color", "TERMINFO=" + root}
+}
+
 func main() {
 	// No arbitrary executable or flags. env is preselected, and the only
 	// executable JAR path was admitted by the existing root bootstrap.
@@ -340,6 +390,8 @@ func main() {
 	cmd := exec.Command("/usr/lib/jvm/java-17-openjdk-i386/bin/java", args...)
 	cmd.Dir = "/tmp/apkc-user"
 	cmd.Env = []string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin", "HOME=/tmp/apkc-user", "TMPDIR=/tmp/apkc-user",
-		"TERM=xterm", "LANG=C.UTF-8", "LC_ALL=C.UTF-8"}
+		"LANG=C.UTF-8", "LC_ALL=C.UTF-8"}
+	pinnedD8 := len(os.Args) == 2 && os.Args[1] == "--pinned-d8"
+	cmd.Env = append(cmd.Env, terminalTypeEnv(terminfoPath, 0, pinnedD8)...)
 	run(os.Stdin, os.Stdout, cmd, 10*time.Minute)
 }

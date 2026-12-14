@@ -68,6 +68,18 @@ setup_tty() {
   echo APKC_LOCAL_JAR_CONTROLLING_TTY_READY
   echo APKC_LOCAL_JAR_STARTED_AS_UID_1000
 }
+prepare_terminal_terminfo() {
+  # mke2fs copies host ownership. Normalize the fixed trusted image paths
+  # before starting the JAR (opt and its descendants cannot be JAR input).
+  local dir=/opt/apkc-terminfo
+  [ ! -L "$dir" ] && [ -d "$dir" ] &&
+   [ ! -L "$dir/a" ] && [ -d "$dir/a" ] &&
+   [ ! -L "$dir/v1.sha256" ] && [ -f "$dir/v1.sha256" ] &&
+   [ ! -L "$dir/a/apkc-256color" ] && [ -f "$dir/a/apkc-256color" ] || return 0
+  $B chown 0:0 "$dir" "$dir/a" "$dir/v1.sha256" "$dir/a/apkc-256color" &&
+   $B chmod 0555 "$dir" "$dir/a" &&
+   $B chmod 0444 "$dir/v1.sha256" "$dir/a/apkc-256color"
+}
 # Separate build, no user media or dependency/profile widening.
 d8_profile=/opt/apkc-d8
 reject_d8() { echo APKC_D8_PROFILE_REJECTED; exec $B sleep 3600; }
@@ -253,6 +265,7 @@ case "$cmdline" in
    exec $B sleep 3600
   fi
   setup_tty
+  prepare_terminal_terminfo || echo APKC_TTY_TERMINFO_UNAVAILABLE
   set --
   if [ -n "$terminal_argv" ]; then set -- --terminal-argv; fi
   if [ -n "$module" ]; then set -- "$@" "$module"; fi
