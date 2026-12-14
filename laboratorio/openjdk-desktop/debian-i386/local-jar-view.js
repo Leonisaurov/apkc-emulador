@@ -29,6 +29,10 @@ const canvas = document.getElementById("openjdk");
 const screen = document.getElementById("screen");
 const tallDesktop = document.getElementById("tall-desktop");
 const tallDesktopLabel = document.getElementById("tall-desktop-label");
+const wideDesktop = document.getElementById("wide-desktop");
+const wideDesktopLabel = document.getElementById("wide-desktop-label");
+tallDesktop.addEventListener("change",()=>{if(tallDesktop.checked) wideDesktop.checked=false;});
+wideDesktop.addEventListener("change",()=>{if(wideDesktop.checked) tallDesktop.checked=false;});
 const guestKeys = document.getElementById("guest-keys");
 const guestText = document.getElementById("guest-text");
 const guestKeyHint = document.getElementById("guest-key-hint");
@@ -106,6 +110,10 @@ function updateTallDesktop() {
   tallDesktopLabel.hidden = !allowed;
   tallDesktop.disabled = !allowed || !!active || stopping;
   if (!allowed) tallDesktop.checked = false;
+  const wideAllowed = images?.x11WideVersion === 1 && mode.value === "jar" && !validPin(images.javafxSha256);
+  wideDesktopLabel.hidden = !wideAllowed;
+  wideDesktop.disabled = !wideAllowed || !!active || stopping;
+  if (!wideAllowed) wideDesktop.checked = false;
 }
 function updateMode(clearFiles) {
   updateTallDesktop();
@@ -323,7 +331,9 @@ async function openDesktop(builtin) {
   const native = !builtin && mode.value === "elf";
   const terminal = !builtin && mode.value === "terminal";
   const javafx = !builtin && mode.value === "javafx";
-  const tall = !builtin && mode.value === "jar" && images.x11TallVersion === 1 &&
+  const wide = !builtin && mode.value === "jar" && images.x11WideVersion === 1 &&
+    !wideDesktop.disabled && wideDesktop.checked;
+  const tall = !wide && !builtin && mode.value === "jar" && images.x11TallVersion === 1 &&
     !tallDesktop.disabled && tallDesktop.checked;
   const wideMain = !builtin && !native && !javafx && images.jarIntakeVersion === 2;
   const argv = terminal && images.ttyArgvVersion === 1 && !launchArgs.disabled && launchArgs.value !== ""
@@ -337,7 +347,7 @@ async function openDesktop(builtin) {
   active = run;
   updateTallDesktop();
   updateLaunchArgs();
-  canvas.width = tall ? 800 : 640; canvas.height = tall ? 600 : 480;
+  canvas.width = wide ? 1024 : tall ? 800 : 640; canvas.height = wide ? 768 : tall ? 600 : 480;
   window.serial = "";
   window.frames = 0;
   button.disabled = input.disabled = mode.disabled = dependencies.disabled = xcalcButton.disabled = true;
@@ -390,7 +400,13 @@ async function openDesktop(builtin) {
       bzimage: {url:asset("guest-kernel"), size:info.kernel, async:false},
       initrd: {url:asset("guest-initrd"), size:info.boot, async:false},
       hda: {url:asset("guest-disk"), size:info.disk, async:true},
-      cmdline:"tsc=reliable random.trust_cpu=on console=tty0 console=ttyS0 rdinit=/init" + (terminal ? " apkc.terminal=1" + (argv!==null ? " apkc.terminal-argv=1" : "") : javafx ? " apkc.javafx=1" : builtin ? " apkc.xcalc=1" : "") + (wideMain ? " apkc.jar-intake=2" : "") + (tall ? " apkc.x11-screen=800x600" : ""),
+      cmdline: [
+        "tsc=reliable random.trust_cpu=on console=tty0 console=ttyS0 rdinit=/init",
+        terminal ? "apkc.terminal=1" : javafx ? "apkc.javafx=1" : builtin ? "apkc.xcalc=1" : "",
+        terminal && argv!==null ? "apkc.terminal-argv=1" : "",
+        wideMain ? "apkc.jar-intake=2" : "",
+        wide ? "apkc.x11-screen=1024x768" : tall ? "apkc.x11-screen=800x600" : "",
+      ].filter(Boolean).join(" "),
       autostart:false,
     });
     const vm = run.vm;
@@ -429,7 +445,7 @@ async function openDesktop(builtin) {
       refresh.hidden = canvas.hidden = guestKeys.hidden = false;
       run.panel.settle();
       status.textContent = "Ventana X11 de la aplicación lista.";
-    }, {tall});
+    }, {tall,wide});
   } catch (err) {
     await end(run, err instanceof Error ? err.message : "No se pudo abrir el archivo.");
   }

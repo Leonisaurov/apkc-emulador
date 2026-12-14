@@ -12,7 +12,7 @@ const server=http.createServer((q,r)=>{
   if(q.method!=="GET")return r.writeHead(405).end();
   if(q.url==='/sizes'){
     const profile={kernel:1,boot:2,disk:3,ttyVersion:1};
-    if(capability)profile.ttyArgvVersion=1;
+    if(capability){profile.ttyArgvVersion=1;profile.x11WideVersion=1;}
     return r.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify(profile));
   }
   if(!served.has(q.url))return r.writeHead(404).end();
@@ -47,11 +47,15 @@ const server=http.createServer((q,r)=>{
     await fill();assert(!await page.locator('#launch-args-panel').isVisible());
     assert(await page.locator('#launch-args').isDisabled());
     capability=true;await fill();
+    assert(!await page.locator('#wide-desktop-label').isVisible());
+    assert(await page.locator('#wide-desktop').isDisabled());
     await page.getByText('Argumentos de consola',{exact:true}).tap();
     const input=page.getByLabel('Un argumento por línea',{exact:true});
     await input.fill('--help\ndos palabras\nMéxico🙂\n@archivo');
     await page.locator('#executable-mode').selectOption('jar');
     assert(!await page.locator('#launch-args-panel').isVisible());
+    assert(await page.locator('#wide-desktop-label').isVisible());
+    await page.locator('#wide-desktop').check();
     await page.locator('#executable-mode').selectOption('terminal');
     await page.getByText('Argumentos de consola',{exact:true}).tap();
     assert.equal(await input.inputValue(),'');
@@ -73,6 +77,7 @@ const server=http.createServer((q,r)=>{
     });
     const [cmd,records]=result;
     assert(cmd.includes('apkc.terminal=1 apkc.terminal-argv=1'));
+    assert(!cmd.includes('apkc.x11-screen'));
     for(const text of ['--help','dos palabras','México','@archivo'])assert(!cmd.includes(text));
     assert.deepEqual(records.map(x=>x[0]),['APP.JAR;1','APKCARGV.BIN;1']);
     const raw=Buffer.from(records[1][1]);

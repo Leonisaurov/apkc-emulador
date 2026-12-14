@@ -92,16 +92,17 @@ class Handler(SimpleHTTPRequestHandler):
                         sizes['jarIntakeVersion'] = 2
             except (OSError, UnicodeError):
                 pass
-            screen = base / 'x11-tall-profile.sha256'
-            try:
-                if 'javafxSha256' not in sizes and screen.is_file() and screen.stat().st_size == 65:
-                    disk = base / 'guest-disk'
-                    stat = disk.stat()
-                    fingerprint = (stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)
-                    if screen.read_text(encoding='ascii') == disk_sha256(disk, fingerprint) + '\n':
-                        sizes['x11TallVersion'] = 1
-            except (OSError, UnicodeError):
-                pass
+            for suffix, key in (('tall', 'x11TallVersion'), ('wide', 'x11WideVersion')):
+                screen = base / f'x11-{suffix}-profile.sha256'
+                try:
+                    if 'javafxSha256' not in sizes and screen.is_file() and screen.stat().st_size == 65:
+                        disk = base / 'guest-disk'
+                        stat = disk.stat()
+                        fingerprint = (stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)
+                        if screen.read_text(encoding='ascii') == disk_sha256(disk, fingerprint) + '\n':
+                            sizes[key] = 1
+                except (OSError, UnicodeError):
+                    pass
             data = json.dumps(sizes).encode()
             self.send_response(200)
             self.send_header('Content-Type', 'application/json')

@@ -17,6 +17,7 @@ select, button, input { min-height: 44px; max-width: 100%; font: inherit; }
 .session-actions { display: flex; flex-wrap: wrap; gap: .5rem; margin-block: .5rem; }
 #openjdk { display: block; width: 640px; margin-block: .6rem; touch-action: none; }
 #openjdk[width="800"] { width: 800px; }
+#openjdk[width="1024"] { width: 1024px; }
 #openjdk:focus-visible { outline-width: 3px; }
 .guest-keys { display: grid; grid-template-columns: minmax(0, 1fr); max-width: 36rem; }
 .guest-key-row { display: flex; gap: .5rem; }

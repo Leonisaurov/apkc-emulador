@@ -222,7 +222,7 @@ else
  fi
 fi
 
-tall=0
+screen_bridge=
 geometry=640x480x24
 case "$cmdline" in
  *" apkc.x11-screen=800x600 "*)
@@ -232,8 +232,18 @@ case "$cmdline" in
     [ "$($B cat /opt/apkc-x11-screen-v1)" = 800x600 ] || {
      echo APKC_LOCAL_JAR_DISPLAY_FAILED; exec $B sleep 3600
    }
-   tall=1
+   screen_bridge=--external-tall
    geometry=800x600x24 ;;
+ *" apkc.x11-screen=1024x768 "*)
+   case "$cmdline" in *" apkc.terminal=1 "*) echo APKC_LOCAL_JAR_DISPLAY_FAILED; exec $B sleep 3600 ;; esac
+   [ "$native" = 0 ] && [ "$javafx" = 0 ] &&
+    [ -f /opt/apkc-x11-screen-wide-v1 ] &&
+    [ "$($B cat /opt/apkc-x11-screen-wide-v1)" = 1024x768 ] || {
+     echo APKC_LOCAL_JAR_DISPLAY_FAILED; exec $B sleep 3600
+   }
+   screen_bridge=--external-wide
+   geometry=1024x768x24 ;;
+ *" apkc.x11-screen="*) echo APKC_LOCAL_JAR_DISPLAY_FAILED; exec $B sleep 3600 ;;
 esac
 
 case "$cmdline" in
@@ -276,7 +286,7 @@ if [ "$native" = 1 ] && [ -x /usr/bin/twm ] && [ -f /opt/apkc-test-twmrc ]; then
 fi
 bridge=--external
 [ "$native" = 0 ] || bridge=$native_bridge
-[ "$tall" = 0 ] || bridge=--external-tall
+[ -z "$screen_bridge" ] || bridge=$screen_bridge
 # The same per-session cookie in two private authority files. Never use xhost or TCP.
 user_authority=/tmp/apkc-user/.Xauthority
 $B cp "$XAUTHORITY" "$user_authority"

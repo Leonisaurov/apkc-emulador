@@ -134,6 +134,14 @@ public final class SwingGuestPointerHarness {
             rejects(() -> send(p, "C 0 -1"));
         }
         check(tall.calls.equals(List.of("m799,599","p","r")));
+        Fake wide = new Fake();
+        try (var p = new SwingGuestSerialDisplay.Pointer(wide, 1024, 768)) {
+            check(send(p, "C 1023 767"));
+            rejects(() -> send(p, "C 1024 767"));
+            rejects(() -> send(p, "C 1023 768"));
+        }
+        check(wide.calls.equals(List.of("m1023,767","p","r")));
+        System.out.println("SWING_GUEST_WIDE_POINTER_EXACT_BOUNDARY_OK");
         serialTrace();
         System.out.println("SWING_GUEST_TALL_POINTER_EXACT_BOUNDARY_OK");
         System.out.println("SWING_GUEST_POINTER_HOLD_RELEASE_CANCEL_OK");

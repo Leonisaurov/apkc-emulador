@@ -147,6 +147,8 @@ def main():
                      help="official Debian x11-apps_7.7+9_i386.deb; enable only XCalc")
     x11.add_argument("--local-x11-fixture", action="store_true",
                         help="also approve only the authored libX11 executable for the local selector")
+    parser.add_argument("--local-x11-wide", action="store_true",
+                        help="allow fixed 1024x768 only for local Java window sessions")
     parser.add_argument("--local-x11-twm", type=Path, help="official Debian i386 twm_1.0.10-1 archive")
     parser.add_argument("--local-tty", action="store_true",
                         help="build the original i386 PTY broker for local JARs")
@@ -158,6 +160,8 @@ def main():
     parser.add_argument("--builtin-d8-proof", type=Path,
                         help="dedicated offline disk for the exact official D8 8.3.37 .class witness")
     args = parser.parse_args()
+    if args.local_x11_wide and (not args.local_jar_loader or args.local_javafx_packages or args.builtin_d8_proof):
+        parser.error("wide X11 requires the local JAR loader, without the isolated JavaFX/D8 profiles")
     if args.builtin_d8_proof:
         if not (args.local_jar_loader and args.local_tty and args.offline) or (
                 args.local_javafx_packages or args.local_x11_xcalc or args.local_x11_fixture or args.local_jar_v2):
@@ -243,6 +247,10 @@ def main():
                 subprocess.run(["go", "build", "-trimpath", "-ldflags=-s -w",
                                 "-o", str(root / "opt/apkc-tty"), str(HERE / "guest-tty/main.go")],
                                env=env,check=True)
+            if args.local_x11_wide:
+                wide_marker = root / "opt/apkc-x11-screen-wide-v1"
+                wide_marker.write_text("1024x768\n", encoding="ascii")
+                wide_marker.chmod(0o444)
             if args.local_x11_xcalc:
                 xcalc = Path(working, "xcalc")
                 subprocess.run(["dpkg-deb", "-x", str(args.local_x11_xcalc), str(xcalc)], check=True)
@@ -302,6 +310,9 @@ def main():
                        check=True)
         subprocess.run([args.mke2fs, "-q", "-t", "ext2", "-F", "-b", "4096", "-I", "256", "-m", "0",
                         "-d", str(root), str(args.output / "desktop.ext2"), "114688"], check=True)
+    if args.local_x11_wide:
+        (args.output / "x11-wide-profile.sha256").write_text(
+            sha256(args.output / "desktop.ext2") + "\n", encoding="ascii")
     if args.local_jar_v2:
         (args.output / "jar-intake-v2.sha256").write_text(
             sha256(args.output / "desktop.ext2") + "\n", encoding="ascii")

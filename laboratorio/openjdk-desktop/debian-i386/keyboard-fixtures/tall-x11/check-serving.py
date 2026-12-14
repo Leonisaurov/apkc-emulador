@@ -20,6 +20,7 @@ with TemporaryDirectory() as directory:
                  'v86.wasm', 'seabios.bin', 'vgabios.bin'):
         (base / name).write_bytes(b'test')
     sidecar = base / 'x11-tall-profile.sha256'
+    wide = base / 'x11-wide-profile.sha256'
     handler = functools.partial(app.Handler, directory=directory)
     with app.ThreadingHTTPServer(('127.0.0.1', 0), handler) as server:
         thread = Thread(target=server.serve_forever)
@@ -33,7 +34,13 @@ with TemporaryDirectory() as directory:
             assert 'x11TallVersion' not in sizes()
             sidecar.write_text(hashlib.sha256(b'test').hexdigest() + '\n')
             assert sizes()['x11TallVersion'] == 1
+            assert 'x11WideVersion' not in sizes()
+            wide.write_text('0' * 64 + '\n')
+            assert 'x11WideVersion' not in sizes()
+            wide.write_bytes(sidecar.read_bytes())
+            assert sizes()['x11WideVersion'] == sizes()['x11TallVersion'] == 1
             (base / 'guest-disk').write_bytes(b'other')
+            assert 'x11WideVersion' not in sizes()
             assert 'x11TallVersion' not in sizes()
         finally:
             server.shutdown()

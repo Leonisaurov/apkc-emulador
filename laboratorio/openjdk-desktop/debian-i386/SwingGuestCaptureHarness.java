@@ -51,6 +51,19 @@ public class SwingGuestCaptureHarness {
         check("SWING_FRAME_SAME 1".equals(tall.sample(tallShot, 1)));
         tallShot.setRGB(799, 599, 0xff1234ee);
         check(tall.sample(tallShot, 1).startsWith("SWING_FRAME_PNG_V2 2 "));
+        var wide = new SwingGuestSerialDisplay.ReusableCapture(1024, 768);
+        try { wide.sample(tallShot, 0); throw new AssertionError("800×600 admitted by wide capture"); }
+        catch (IllegalArgumentException expected) {}
+        BufferedImage wideShot = new BufferedImage(1024, 768, BufferedImage.TYPE_INT_RGB);
+        wideShot.setRGB(1023, 767, 0xff7788aa);
+        String wideFirst = wide.sample(wideShot, 0);
+        check(wideFirst.startsWith(prefix));
+        BufferedImage wideDecoded = ImageIO.read(new ByteArrayInputStream(Base64.getDecoder()
+                .decode(wideFirst.substring(prefix.length()))));
+        check(wideDecoded.getWidth() == 1024 && wideDecoded.getHeight() == 768);
+        check(wideDecoded.getRGB(1023, 767) == 0xff7788aa);
+        check("SWING_FRAME_SAME 1".equals(wide.sample(wideShot, 1)));
+        System.out.println("X11_CAPTURE_WIDE_FIRST_FRAME_EXACT_CORNER_OK");
         System.out.println("X11_CAPTURE_TALL_REUSE_INCLUDES_LAST_ROW_AND_COLUMN_OK");
         System.out.println("X11_CAPTURE_REUSE_EXACT_RGB_STALE_AND_RESTART_OK");
     }

@@ -28,3 +28,24 @@ ninguno de los ejes del modo 640 × 480 y comprueba el cambio de color
 en una región distante. Al cerrar, la página vuelve a su dimensión
 inicial. El caso de servidor de prueba usa recursos artificiales de
 cuatro bytes y no abre una VM.
+
+## Pantalla grande (1024 × 768)
+
+Este perfil opcional de JAR admite ventanas mayores a 800 × 600.
+Con el mismo puente y arranque, agrega el archivo de solo lectura
+`/opt/apkc-x11-screen-wide-v1` con `1024x768` y salto de línea.
+El servidor anuncia el perfil «Pantalla X11 grande» solo si
+`x11-wide-profile.sha256` corresponde al disco. Las modalidades
+640 × 480 y 800 × 600 siguen disponibles con sus perfiles originales;
+las dos opciones grandes son excluyentes al iniciar una sesión.
+
+El perfil requiere una señal nueva de geometría y rechaza las
+capturas de otros tamaños. No aumenta el presupuesto existente de
+PNG/UART: una escena de 1024 × 768 cuya captura lo exceda no se
+entrega. No cambia el acceso a la red ni a archivos. Las pruebas de
+escritorio verifican la negociación y un toque escalado hasta el
+último píxel, no el arranque de este perfil en v86.
+
+Para preparar el perfil 1024 × 768 con la vía normal, agrega
+`--local-x11-wide` a `stage.py --local-jar-loader`. El instalador local comprueba
+la huella del disco antes de copiar la capacidad de pantalla.

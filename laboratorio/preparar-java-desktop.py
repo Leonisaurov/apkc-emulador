@@ -73,6 +73,13 @@ def main():
                     or demo_pin != digest(demo)):
                 raise ValueError('el perfil JavaFX no corresponde al disco y al demo')
             assets['javafx-profile.sha256'] = fx
+        x11_wide = args.artifacts / 'x11-wide-profile.sha256'
+        if x11_wide.is_file():
+            if (fx.is_file() or x11_wide.stat().st_size != 65
+                    or x11_wide.read_text(encoding='ascii') != digest(assets['guest-disk']) + '\n'):
+                raise ValueError('el perfil X11 amplio no corresponde al disco')
+            assets['x11-wide-profile.sha256'] = x11_wide
+        (dest / 'x11-wide-profile.sha256').unlink(missing_ok=True)
         jar_intake = args.artifacts / 'jar-intake-v2.sha256'
         if jar_intake.is_file():
             if (fx.is_file() or jar_intake.stat().st_size != 65

@@ -58,9 +58,10 @@ public final class SwingGuestSerialDisplay {
         private final int[] current;
 
         ReusableCapture() { this(false); }
-        ReusableCapture(boolean tall) {
-            width = tall ? 800 : WIDTH;
-            height = tall ? 600 : HEIGHT;
+        ReusableCapture(boolean tall) { this(tall ? 800 : WIDTH, tall ? 600 : HEIGHT); }
+        ReusableCapture(int width, int height) {
+            this.width = width;
+            this.height = height;
             current = new int[width * height];
         }
         String sample(BufferedImage image, int displayed) throws Exception {
@@ -84,20 +85,21 @@ public final class SwingGuestSerialDisplay {
 
     public static void main(String[] args) throws Exception {
         if (args.length == 0) OpenJdkSwingDesktop.main(new String[0]);
-        else if (args.length != 1 || !(args[0].equals("--external") || args[0].equals("--external-tall") || args[0].equals("--external-native") || args[0].equals("--external-xcalc")))
+        else if (args.length != 1 || !(args[0].equals("--external") || args[0].equals("--external-tall") || args[0].equals("--external-wide") || args[0].equals("--external-native") || args[0].equals("--external-xcalc")))
             throw new IllegalArgumentException();
         if (GraphicsEnvironment.isHeadless()) throw new IllegalStateException("expected X11");
         Robot robot = new Robot();
         robot.setAutoDelay(20);
         if (args.length == 0) {
-            frames(robot, null, null, false);
+            frames(robot, null, null, WIDTH, HEIGHT);
         } else {
             try (X11VisibleWindow x11 = X11VisibleWindow.open(Path.of("/tmp/xauth"), Path.of("/tmp/.X11-unix/X81"))) {
                 frames(robot, x11, switch (args[0]) {
                     case "--external-native" -> "APKC Native Main";
                     case "--external-xcalc" -> "Calculator";
                     default -> null;
-                }, args[0].equals("--external-tall"));
+                }, args[0].equals("--external-wide") ? 1024 : args[0].equals("--external-tall") ? 800 : WIDTH,
+                    args[0].equals("--external-wide") ? 768 : args[0].equals("--external-tall") ? 600 : HEIGHT);
             } catch (Exception error) {
                 System.out.println("APKC_LOCAL_JAR_DISPLAY_FAILED");
                 throw error;
@@ -164,10 +166,11 @@ public final class SwingGuestSerialDisplay {
         private final int width, height;
 
         Pointer(PointerDevice device) { this(device, false); }
-        Pointer(PointerDevice device, boolean tall) {
+        Pointer(PointerDevice device, boolean tall) { this(device, tall ? 800 : WIDTH, tall ? 600 : HEIGHT); }
+        Pointer(PointerDevice device, int width, int height) {
             this.device = device;
-            width = tall ? 800 : WIDTH;
-            height = tall ? 600 : HEIGHT;
+            this.width = width;
+            this.height = height;
         }
 
         private void move(String[] words, int at) {
@@ -232,9 +235,8 @@ public final class SwingGuestSerialDisplay {
         return Integer.parseInt(line.split(" ")[1]);
     }
 
-    private static void frames(Robot robot, X11VisibleWindow x11, String pinnedTitle, boolean tall) throws Exception {
-        final int width = tall ? 800 : WIDTH, height = tall ? 600 : HEIGHT;
-        if (tall && !GraphicsEnvironment.getLocalGraphicsEnvironment().getDefaultScreenDevice()
+    private static void frames(Robot robot, X11VisibleWindow x11, String pinnedTitle, int width, int height) throws Exception {
+        if (width != WIDTH && !GraphicsEnvironment.getLocalGraphicsEnvironment().getDefaultScreenDevice()
                 .getDefaultConfiguration().getBounds().equals(new Rectangle(0, 0, width, height)))
             throw new IllegalArgumentException("screen geometry mismatch");
         boolean mapped = false;
@@ -247,14 +249,14 @@ public final class SwingGuestSerialDisplay {
         };
         ClickTrace trace = x11 != null && Boolean.getBoolean("apkc.fixture.pointerTrace")
             ? new ClickTrace(device, System.out::println) : null;
-        try (Pointer pointer = new Pointer(trace == null ? device : trace, tall)) {
+        try (Pointer pointer = new Pointer(trace == null ? device : trace, width, height)) {
             for (String line; (line = command(System.in)) != null;) {
                 String[] words = line.split(" ");
                 if (x11 != null && !mapped) {
                     if (!line.equals("S") || !x11.hasMappedWindow(pinnedTitle)) continue;
                     mapped = true;
                     System.out.println("APKC_LOCAL_JAR_WINDOW_MAPPED");
-                    if (tall) System.out.println("APKC_LOCAL_JAR_SCREEN_800_600_V1");
+                    if (width != WIDTH) System.out.println("APKC_LOCAL_JAR_SCREEN_" + width + "_" + height + "_V1");
                     System.out.println("APKC_LOCAL_JAR_POINTER_V1");
                     System.out.println("APKC_LOCAL_JAR_CLICK_RECEIPT_V1");
                     System.out.println("APKC_LOCAL_JAR_FRAME_REUSE_V1");
@@ -328,7 +330,7 @@ public final class SwingGuestSerialDisplay {
                         if (x11 == null || words.length != 2 || !words[1].matches("0|[1-9][0-9]{0,9}"))
                             throw new IllegalArgumentException("invalid negotiated refresh");
                         int displayed = Integer.parseInt(words[1]);
-                        if (cached == null) cached = new ReusableCapture(tall);
+                        if (cached == null) cached = new ReusableCapture(width, height);
                         System.out.println(cached.sample(capture(robot, width, height), displayed));
                         continue;
                     case "S":

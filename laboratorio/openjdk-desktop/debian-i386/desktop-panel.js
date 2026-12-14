@@ -54,11 +54,14 @@ export function desktopRefresh(send, {schedule=setTimeout,cancel=clearTimeout,wa
   }};
 }
 
-export function desktopPanel(vm, canvas, session, onMarker, onFrame, {tall=false}={}) {
+export function desktopPanel(vm, canvas, session, onMarker, onFrame, {tall=false,wide=false}={}) {
   const context = canvas.getContext("2d");
   const encoder = new TextEncoder();
   const document = canvas.ownerDocument, window = document?.defaultView;
-  let screenReady = !tall;
+  if (tall && wide) throw new Error("ambiguous X11 screen");
+  const screen = wide ? [1024,768] : tall ? [800,600] : null;
+  const screenMarker = screen && "APKC_LOCAL_JAR_SCREEN_" + screen.join("_") + "_V1";
+  let screenReady = !screen;
   let closed = false, line = "", overflow = false, pending = "", timer, enter = false;
   let frame = 0, drawn = 0, pointer = null;
   let refreshTimers = [], dragTimer, dragProbe = false, dragSampleAt = 0, dragSupported = false, ctrlSupported = false, specialSupported = false, pathTextSupported = false;
@@ -153,8 +156,8 @@ export function desktopPanel(vm, canvas, session, onMarker, onFrame, {tall=false
       if (pictureID===0) return;
       data=complete.slice(boundary+1);
     } else {
-      if (complete === "APKC_LOCAL_JAR_SCREEN_800_600_V1" && tall && session.acceptsFrame() &&
-          canvas.width === 800 && canvas.height === 600) screenReady = true;
+      if (complete === screenMarker && screen && session.acceptsFrame() &&
+          canvas.width === screen[0] && canvas.height === screen[1]) screenReady = true;
       if (complete === "APKC_LOCAL_JAR_POINTER_V1" && session.acceptsFrame()) dragSupported = true;
       if (complete === "APKC_LOCAL_JAR_CLICK_RECEIPT_V1" && session.acceptsFrame()) clickReceipts = true;
       if (complete === "APKC_LOCAL_JAR_SPECIAL_KEYS_V1" && session.acceptsFrame()) specialSupported = true;
