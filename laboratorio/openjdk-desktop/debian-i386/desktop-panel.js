@@ -36,8 +36,21 @@ export function desktopRefresh(send, {schedule=setTimeout,cancel=clearTimeout,wa
     if (correlated) activeID=++requestID;
     else arm();
     send(activeID);
+    return activeID;
   }
-  return {request, holdForInput(){
+  return {request, isCorrelated:()=>correlated, passive(){
+    if (!correlated || closed || inputPending) return null;
+    if (waiting) return {id:activeID,started:false};
+    const id=request();
+    return id!==undefined ? {id,started:true} : null;
+  }, poll(decoding=false){
+    // Startup polling observes readiness, it does not express a new
+    // demand for another screenshot. In a negotiated session a poll
+    // while S3 is on the wire cannot tell us anything yet. A valid PNG
+    // can also still be decoding after its DONE is received.
+    if (correlated && (waiting || firstFrame || decoding)) return;
+    request();
+  }, holdForInput(){
     // The guest reads capture and input requests on one sequential wire.
     // Do not dispatch a queued retry in front of the matched click frame.
     inputPending=true;
@@ -87,9 +100,36 @@ export function desktopPanel(vm, canvas, session, onMarker, onFrame, {tall=false
   const screenMarker = screen && "APKC_LOCAL_JAR_SCREEN_" + screen.join("_") + "_V1";
   let screenReady = !screen;
   let closed = false, line = "", overflow = false, pending = "", timer, enter = false;
-  let frame = 0, drawn = 0, pointer = null;
+  let frame = 0, drawn = 0, decoding = 0, pointer = null;
   let refreshTimers = [], dragTimer, dragProbe = false, dragSampleAt = 0, dragSupported = false, ctrlSupported = false, specialSupported = false, pathTextSupported = false;
+  let warmupTimer, warmupID=0, warmupStage=0, warmupDecode=false;
+  function cancelWarmup() {
+    clearTimeout(warmupTimer);
+    warmupTimer=undefined;
+    warmupID=warmupStage=0;
+    warmupDecode=false;
+  }
+  function armWarmup() {
+    // A mapped window may first show a blank/partial paint. Give it up
+    // to two samples, but leave a usable input window between them.
+    if (decoding!==0) {warmupDecode=true;return;}
+    warmupTimer=setTimeout(()=>{
+      warmupTimer=undefined;
+      if (closed || document?.hidden) {cancelWarmup();return;}
+      if (decoding!==0) {warmupDecode=true;return;}
+      const sample=refresh.passive();
+      if (!sample) return;
+      warmupID=sample.id;
+      if (sample.started) warmupStage++;
+    },warmupStage===0 ? 650 : 1900);
+  }
+  function warmup() {
+    if (!refresh.isCorrelated()) {settle();return;}
+    cancelWarmup();
+    armWarmup();
+  }
   function settle() {
+    cancelWarmup();
     // Robot's EDT belongs to the viewer, not to the JAR. Sample again after
     // giving the other process time to handle input and paint its own window.
     refreshTimers.forEach(clearTimeout);
@@ -109,6 +149,7 @@ export function desktopPanel(vm, canvas, session, onMarker, onFrame, {tall=false
     if(!clickReceipts || clickID===0x7fffffff){send("C " + target);settle();return;}
     refreshTimers.forEach(clearTimeout);
     refreshTimers=[];
+    cancelWarmup();
     clearTimeout(clickTimeout);
     const receipt=++clickID;
     waitingClick=receipt;
@@ -131,6 +172,12 @@ export function desktopPanel(vm, canvas, session, onMarker, onFrame, {tall=false
       if (!document?.hidden) { send("E"); settle(); }
     }
     refresh.frame();
+  }
+  function finishDecode() {
+    if (--decoding===0 && warmupDecode) {
+      warmupDecode=false;
+      armWarmup();
+    }
   }
   function version(raw) {
     if (!/^[1-9][0-9]{0,9}$/.test(raw)) return 0;
@@ -165,7 +212,13 @@ export function desktopPanel(vm, canvas, session, onMarker, onFrame, {tall=false
     line = "";
     overflow = false;
     if (complete.startsWith("SWING_FRAME_REFRESH_DONE ")) {
-      refresh.done(version(complete.slice("SWING_FRAME_REFRESH_DONE ".length)));
+      const id=version(complete.slice("SWING_FRAME_REFRESH_DONE ".length));
+      const warmed=id!==0&&id===warmupID&&refresh.matches(id);
+      refresh.done(id);
+      if(warmed){
+        warmupID=0;
+        if(warmupStage<2)armWarmup();
+      }
       return;
     }
     if (complete.startsWith("SWING_FRAME_REFRESH_SAME ")) {
@@ -220,8 +273,10 @@ export function desktopPanel(vm, canvas, session, onMarker, onFrame, {tall=false
     }
     if (!screenReady || !session.acceptsFrame() || data.length > 188000 || !/^[A-Za-z0-9+/=]+$/.test(data)) return;
     const sequence = ++frame;
+    decoding++;
     const img = new Image();
     img.onload = () => {
+      finishDecode();
       if (receipt!==0 && receipt!==waitingClick) return;
       if (closed || !session.acceptsFrame() || sequence <= drawn ||
           img.width !== canvas.width || img.height !== canvas.height) {
@@ -235,7 +290,10 @@ export function desktopPanel(vm, canvas, session, onMarker, onFrame, {tall=false
       presented();
       clickSettled(receipt);
     };
-    img.onerror=()=>{if(session.acceptsFrame())clickSettled(receipt);};
+    img.onerror=()=>{
+      finishDecode();
+      if(session.acceptsFrame())clickSettled(receipt);
+    };
     img.src = "data:image/png;base64," + data;
   }
   function point(ev) {
@@ -289,6 +347,7 @@ export function desktopPanel(vm, canvas, session, onMarker, onFrame, {tall=false
       flush();
       if (enter) { enter = false; send("E"); }
       refreshTimers.forEach(clearTimeout);
+      cancelWarmup();
       dragSampleAt = -Infinity;
       dragProbe = false;
       pointer.held = true;
@@ -308,6 +367,7 @@ export function desktopPanel(vm, canvas, session, onMarker, onFrame, {tall=false
     enter = false;
   }
   function loseFocus() {
+    cancelWarmup();
     dropQueuedKeys();
     abandonPointer();
   }
@@ -378,8 +438,9 @@ export function desktopPanel(vm, canvas, session, onMarker, onFrame, {tall=false
   window?.addEventListener("blur", loseFocus);
   document?.addEventListener("visibilitychange", onVisibility);
   return {
-    probe: refresh.request,
-    settle, typeText, pressEnter, ctrlLetter, supportsCtrl:()=>ctrlSupported&&!closed,
+    probe: () => {cancelWarmup();refresh.request();},
+    pollStartup: () => refresh.poll(decoding!==0),
+    warmup, settle, typeText, pressEnter, ctrlLetter, supportsCtrl:()=>ctrlSupported&&!closed,
     specialKey, supportsPathText:()=>pathTextSupported&&!closed, supportsSpecial:()=>specialSupported&&!closed,
     close() {
       loseFocus();

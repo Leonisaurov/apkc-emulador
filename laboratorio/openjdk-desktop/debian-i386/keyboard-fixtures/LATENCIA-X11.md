@@ -92,3 +92,29 @@ Un siguiente candidato es reconocer cuadros con los mismos píxeles antes de
 comprimir y enviar un comprobante breve, conservando el PNG íntegro para
 cualquier cambio. Requeriría un contrato explícito para distinguir ese
 comprobante de un cuadro perdido y medición real de repetición.
+
+## Primer dibujo con recibos S3
+
+Un sondeo automático de arranque observa si hay ventana; no reserva otra
+captura detrás de una orden ya enviada o de un PNG aún por descodificar.
+Cuando llega el primer cuadro, el panel conserva hasta dos muestras de
+calentamiento por si la aplicación sigue dibujando. La segunda espera el
+recibo exacto y la descodificación de la primera y deja 1,9 s para la
+entrada. Un clic o un refresco explícito cancela cualquier calentamiento
+pendiente; no puede adelantar una captura que ya está en el invitado. Los
+puentes sin S3 mantienen el comportamiento anterior.
+
+El modelo reproducible comprueba la espera con una demora artificial de
+60 s, recibos desfasados, recuperación tras un PNG inválido, expiración de
+sondeos al dibujar la primera imagen y conservación del refresco explícito.
+No mide el rendimiento en navegador ni presupone un tiempo máximo de
+respuesta en el invitado.
+
+En dos ejecuciones de la misma prueba WideEdge, con OpenJDK dentro de
+Chromium/v86 (viewport táctil 425 × 825, escritorio 1024 × 768), el toque
+se inyectó al detectar el píxel azul de la aplicación. Antes del cambio,
+la captura automática S3 #6 ya estaba en curso: el acuse C2 tardó
+27,535 ms. Con el cambio S3 #5 ya había terminado y #6 no se había enviado;
+el acuse tardó 7,066 ms y el píxel cambió al verde previsto. Es el tiempo
+del toque al acuse, no el arranque total, y no es una garantía para otras
+aplicaciones ni para teléfonos físicos.

@@ -430,7 +430,7 @@ async function openDesktop(builtin) {
         run.starting = true;
         screen.hidden = true;
         status.textContent = "Esperando la primera ventana X11 de la aplicación…";
-        run.pulse = setInterval(() => run.panel.probe(), 2000);
+        run.pulse = setInterval(() => run.panel.pollStartup(), 2000);
       }
     }, () => {
       if (active !== run) return;
@@ -443,7 +443,7 @@ async function openDesktop(builtin) {
       clearInterval(run.pulse);
       run.startup?.close();
       refresh.hidden = canvas.hidden = guestKeys.hidden = false;
-      run.panel.settle();
+      run.panel.warmup();
       status.textContent = "Ventana X11 de la aplicación lista.";
     }, {tall,wide});
   } catch (err) {

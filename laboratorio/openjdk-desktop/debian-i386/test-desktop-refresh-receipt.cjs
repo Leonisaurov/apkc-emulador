@@ -72,5 +72,114 @@ const load=name=>import('data:text/javascript;base64,'+readFileSync(join(__dirna
     panel.close();
     assert.equal(events.size,0);
   }
+  // Startup pulses are observational: do not bank a slow initial capture
+  // ahead of the first touch, even when DONE beats the PNG decode.
+  {
+    const output=[],images=[],events=new Map();
+    global.Image=class{constructor(){this.width=640;this.height=480;images.push(this);}};
+    const vm={add_listener:(name,fn)=>events.set(name,fn),remove_listener:name=>events.delete(name),
+      serial_send_bytes:(uart,bytes)=>output.push(Buffer.from(bytes).toString())};
+    const canvas={width:640,height:480,getContext:()=>({drawImage(){},clearRect(){}}),
+      addEventListener(){},removeEventListener(){}};
+    const session=desktopSession();
+    let frames=0;
+    const panel=desktopPanel(vm,canvas,session,line=>session.marker(line),()=>frames++);
+    const send=line=>{for(const byte of Buffer.from(line+'\n'))events.get('serial0-output-byte')(byte);};
+    send('APKC_LOCAL_JAR_STARTED_AS_UID_1000');send('APKC_LOCAL_JAR_REFRESH_RECEIPT_V1');
+    for(let n=0;n<35;n++)panel.pollStartup();
+    send('SWING_FRAME_REFRESH_DONE 1'); // no window yet
+    assert.deepEqual(output,['S3 1 0\n']);
+    panel.pollStartup();
+    assert.deepEqual(output,['S3 1 0\n','S3 2 0\n']);
+    send('APKC_LOCAL_JAR_WINDOW_MAPPED');
+    send('SWING_FRAME_REFRESH_PNG 2 1 AAAA');
+    send('SWING_FRAME_REFRESH_DONE 2');
+    panel.pollStartup();
+    assert.equal(output.length,2,"DONE cannot turn in-progress PNG decode into another startup capture");
+    images[0].onerror();
+    panel.pollStartup();
+    assert.equal(output.at(-1),'S3 3 0\n',"bad image must not stall startup");
+    send('SWING_FRAME_REFRESH_PNG 3 2 AAAA');
+    for(let n=0;n<35;n++)panel.pollStartup();
+    images[1].onload();
+    send('SWING_FRAME_REFRESH_DONE 3');
+    panel.pollStartup();
+    assert.equal(output.length,3,"the first shown frame must not flush an obsolete startup pulse");
+    assert.equal(frames,1);
+    panel.probe(); // explicit refresh must still be allowed after readiness
+    assert.equal(output.at(-1),'S3 4 2\n');
+    panel.probe();
+    send('SWING_FRAME_REFRESH_DONE 4');
+    assert.equal(output.at(-1),'S3 5 2\n',"explicit trailing refresh is kept");
+    panel.close();
+  }
+  {
+    const sent=[];
+    const legacy=desktopRefresh(id=>sent.push(id),{schedule:()=>99,cancel:()=>{}});
+    legacy.poll();
+    legacy.poll();
+    legacy.frame();
+    assert.deepEqual(sent,[0,0],"older bridge keeps original polling behavior");
+    legacy.close();
+  }
+  {
+    let now=0,next=0;
+    const timers=new Map(),output=[],images=[],events=new Map();
+    const saved=[global.setTimeout,global.clearTimeout];
+    global.setTimeout=(fn,delay)=>{timers.set(++next,{fn,at:now+delay});return next;};
+    global.clearTimeout=id=>timers.delete(id);
+    const advance=time=>{
+      now=time;
+      for(const [id,timer] of [...timers])if(timer.at<=now && timers.delete(id))timer.fn();
+    };
+    global.Image=class{constructor(){this.width=640;this.height=480;images.push(this);}};
+    const vm={add_listener:(name,fn)=>events.set(name,fn),remove_listener:name=>events.delete(name),
+      serial_send_bytes:(uart,bytes)=>output.push(Buffer.from(bytes).toString())};
+    const canvas={width:640,height:480,getContext:()=>({drawImage(){},clearRect(){}}),
+      addEventListener(){},removeEventListener(){}};
+    const session=desktopSession();
+    let frames=0;
+    try {
+      const panel=desktopPanel(vm,canvas,session,line=>session.marker(line),()=>{
+        if (++frames===1) panel.warmup(); // same on-first-present entry point as the page
+      });
+      const send=line=>{for(const byte of Buffer.from(line+'\n'))events.get('serial0-output-byte')(byte);};
+      send('APKC_LOCAL_JAR_STARTED_AS_UID_1000');send('APKC_LOCAL_JAR_REFRESH_RECEIPT_V1');
+      send('APKC_LOCAL_JAR_WINDOW_MAPPED');
+      send('SWING_FRAME_REFRESH_PNG 1 1 AAAA');images[0].onload();
+      advance(650);
+      assert.deepEqual(output,['S3 1 0\n'],"first-paint warmup cannot queue behind its initial receipt");
+      send('SWING_FRAME_REFRESH_DONE 1');
+      advance(1300);
+      assert.equal(output.at(-1),'S3 2 1\n');
+      advance(30_000);
+      send('SWING_FRAME_REFRESH_DONE 1');
+      advance(60_000);
+      assert.equal(output.length,2,"second warmup needs exact receipt of first after long guest delay");
+      send('SWING_FRAME_REFRESH_PNG 2 2 AAAA');
+      send('SWING_FRAME_REFRESH_DONE 2');
+      advance(70_000);
+      assert.equal(output.length,2,"warmup spacing starts after decode too");
+      images[1].onload();
+      advance(71_899);
+      assert.equal(output.length,2,"usable input window after first warmup");
+      advance(71_900);
+      assert.equal(output.at(-1),'S3 3 2\n');
+      send('SWING_FRAME_REFRESH_DONE 3');
+      advance(80_000);
+      assert.equal(output.length,3,"warmup never loops after two samples");
+      panel.warmup();
+      panel.probe();
+      assert.equal(output.at(-1),'S3 4 2\n',"explicit button remains immediate");
+      send('SWING_FRAME_REFRESH_DONE 4');
+      advance(90_000);
+      assert.equal(output.length,4,"old warmup cannot jump ahead after explicit user action");
+      panel.close();
+      assert.equal(timers.size,0);
+    } finally {
+      [global.setTimeout,global.clearTimeout]=saved;
+    }
+  }
   console.log('APKC_X11_TAGGED_REFRESH_SINGLE_OUTSTANDING_AND_FRESHNESS_OK');
+  console.log('APKC_X11_STARTUP_POLLS_AND_BOUNDED_TWO_STAGE_WARMUP_OK');
 })().catch(error=>{console.error(error);process.exitCode=1;});
