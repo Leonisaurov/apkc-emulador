@@ -518,8 +518,8 @@ console.log("APKC_TERMINAL_XTERM_BRACKETED_PASTE_EXACT_AND_ATOMIC_OK");
 
 const modes=new TerminalModel(24,8),modeOut=s=>send(s,modes);
 assert.deepEqual(modeOut("\x1b[?20"),[]);
-assert.deepEqual(modeOut("04$p\x1b[?2004h\x1b[?2004$p\x1b[?2004l\x1b[?2004$p\x1b[4$p\x1b[?1000$p"),
- ["\x1b[?2004;2$y","\x1b[?2004;1$y","\x1b[?2004;2$y","\x1b[4;2$y","\x1b[?1000;0$y"]);
+assert.deepEqual(modeOut("04$p\x1b[?2004h\x1b[?2004$p\x1b[?2004l\x1b[?2004$p\x1b[4$p\x1b[?1003$p"),
+ ["\x1b[?2004;2$y","\x1b[?2004;1$y","\x1b[?2004;2$y","\x1b[4;2$y","\x1b[?1003;0$y"]);
 assert.deepEqual(modeOut("\x1b[?1;6h\x1b[?7;25l\x1b[?1$p\x1b[?6$p\x1b[?7$p\x1b[?25$p\x1b[?1049h\x1b[?6$p\x1b[?1049$p\x1b[?1049l\x1b[?6$p\x1b[?1049$p"),
  ["\x1b[?1;1$y","\x1b[?6;1$y","\x1b[?7;2$y","\x1b[?25;2$y","\x1b[?6;2$y","\x1b[?1049;1$y","\x1b[?6;1$y","\x1b[?1049;2$y"]);
 assert.deepEqual(modeOut("\x1b[?$p\x1b[?1;25$p\x1b[?1:$p\x1b[?10000$p\x1b[?7$$p\x1b]0;\x1b[?1$p\x07"),[]);
@@ -958,3 +958,22 @@ assert.deepEqual(send("\x1b[?1049h\x1b[?1049l\x1b[?1004$p",focusMode),["\x1b[?10
 assert.deepEqual(send("\x1b[?1004l\x1b[?1004$p",focusMode),["\x1b[?1004;2$y"]);
 assert.deepEqual(send("\x1b[?1004h\x1bc\x1b[?1004$p",focusMode),["\x1b[?1004;2$y"]);
 console.log("APKC_TERMINAL_FOCUS_REPORTING_MODE_SPLIT_QUERY_AND_RIS_OK");
+
+const mouseMode=new TerminalModel(8,4);
+assert.equal(mouseMode.sgrMouseButtons,false);
+assert.deepEqual(send("\x1b[?1000$p\x1b[?1006$p",mouseMode),["\x1b[?1000;2$y","\x1b[?1006;2$y"]);
+send("\x1b[?1006;10",mouseMode);
+assert.equal(mouseMode.sgrMouseButtons,false);
+send("00h",mouseMode);
+assert.equal(mouseMode.sgrMouseButtons,true);
+const priorMouseVersion=mouseMode.mouseModeVersion;
+send("\x1b[?1006;1000h",mouseMode);
+assert.equal(mouseMode.mouseModeVersion,priorMouseVersion,"idempotent mode setup retains active browser press");
+send("\x1b[?1000l\x1b[?1000h",mouseMode);
+assert.equal(mouseMode.sgrMouseButtons,true);
+assert.equal(mouseMode.mouseModeVersion,priorMouseVersion+2,"disable then enable invalidates active browser press");
+send("\x1b[?1006l",mouseMode);
+assert.equal(mouseMode.sgrMouseButtons,false,"normal tracking without SGR is not forwarded");
+send("\x1b[?1006h\x1bc",mouseMode);
+assert.equal(mouseMode.sgrMouseButtons,false,"RIS clears guest subscription");
+console.log("APKC_TERMINAL_SGR_MOUSE_SPLIT_MODES_QUERY_AND_RESET_OK");

@@ -565,7 +565,7 @@ try{
       receipt.textContent="no reply";
       term.output(e.encode("\x1b[?200"));
       const before=receipt.textContent;
-      term.output(e.encode("4$p\x1b[?2004h\x1b[?2004$p\x1b[?1000$p\x1b[5n"));
+      term.output(e.encode("4$p\x1b[?2004h\x1b[?2004$p\x1b[?1003$p\x1b[5n"));
       const ordered=read();
       term.output(e.encode("\x1b[?25$p".repeat(20)));
       const remaining=read();
@@ -574,7 +574,7 @@ try{
       return [before,ordered,remaining,receipt.textContent];
     }finally{delete window.performance.now;}
   });
-  assert.deepEqual(modeReplies,["no reply","\x1b[?2004;2$y\x1b[?2004;1$y\x1b[?1000;0$y\x1b[0n","\x1b[?25;1$y".repeat(4),"no reply"]);
+  assert.deepEqual(modeReplies,["no reply","\x1b[?2004;2$y\x1b[?2004;1$y\x1b[?1003;0$y\x1b[0n","\x1b[?25;1$y".repeat(4),"no reply"]);
   console.log("APKC_CHROMIUM_DECRQM_SHARED_PTY_REPLY_BUDGET_OK");
   const devices=["vt100","xterm-256color"].map(term=>[...execFileSync("tput",["-T",term,"u9"])]);
   assert.deepEqual(devices,[[27,90],[27,91,99]]);
@@ -918,6 +918,76 @@ try{
   assert.deepEqual(errors,[]);
   assert.deepEqual(blocked,[]);
   console.log("APKC_TERMINAL_CHROMIUM_ACTUAL_VIEW_KEYS_RESIZE_SAFE_TEXT_OK");
+  const txctl=enabled=>[...execFileSync("tput",["-T","xterm-256color","XM",String(+enabled)])];
+  const txclick=(left,down)=>[...new TextEncoder().encode(`\x1b[<${left};5;4${down?"M":"m"}`)];
+  const textBytes=bytes=>"bytes: "+bytes.map(v=>v.toString(16).padStart(2,"0")).join(" ");
+  assert.deepEqual(new Uint8Array(txctl(true)),new TextEncoder().encode("\x1b[?1006;1000h"));
+  assert.deepEqual(new Uint8Array(txctl(false)),new TextEncoder().encode("\x1b[?1006;1000l"));
+  for(const mobile of [false,true]){
+    const mpage=await browser.newPage({viewport:{width:mobile?420:900,height:720},isMobile:mobile,hasTouch:mobile});
+    await mpage.route("**/*",route=>{
+      if(route.request().url().startsWith(url+"/")&&route.request().method()==="GET")return route.continue();
+      throw new Error("Unexpected network in mouse fixture");
+    });
+    await mpage.goto(url+"/fixture.html");
+    await mpage.getByText("Vista de terminal ANSI").waitFor();
+    const receipt=mpage.locator("#receipt");
+    const mark=()=>receipt.evaluate(node=>node.textContent="quiet");
+    const status=()=>receipt.innerText();
+    const output=bytes=>mpage.evaluate(v=>window.apkcTerminalFixture.output(Uint8Array.from(v)),bytes);
+    const hit=await mpage.locator(".apkc-terminal-grid").evaluate(el=>{
+      const rect=el.getBoundingClientRect();
+      const size=el.parentElement.querySelector(".apkc-terminal-cell-probe").getBoundingClientRect();
+      return [rect.left+size.width*4.5,rect.top+size.height*3.5];
+    });
+    const tap=()=>mobile?mpage.touchscreen.tap(...hit):mpage.mouse.click(...hit);
+    await mark();
+    await tap();
+    assert.equal(await status(),"quiet","normal pointer interaction is silent when guest didn't opt in");
+    await output(txctl(true));
+    await mpage.locator(".apkc-terminal-grid").evaluate(el=>el.dispatchEvent(new PointerEvent("pointerdown",{
+      pointerId:9, isPrimary:true, clientX:20, clientY:20, button:0})));
+    assert.equal(await status(),"quiet","untrusted JavaScript PointerEvent is never forwarded");
+    if(mobile){
+      await tap();
+      assert.equal(await status(),textBytes([...txclick(0,true),...txclick(0,false)]));
+      // Feed the bytes emitted by Chromium to actual ncurses SCREEN parsing.
+      const reports=Buffer.from((await status()).slice(7).replaceAll(" ",""),"hex");
+      execFileSync("python3",["-c",`
+import curses
+w=curses.initscr()
+w.keypad(True)
+curses.mouseinterval(0)
+curses.mousemask(curses.BUTTON1_PRESSED | curses.BUTTON1_RELEASED)
+events=[]
+for _ in range(2):
+    w.getch()
+    _, x, y, z, state=curses.getmouse()
+    assert (x,y,z)==(4,3,0)
+    events.append(state)
+assert sorted(events)==sorted([curses.BUTTON1_PRESSED,curses.BUTTON1_RELEASED])
+`],{input:reports,timeout:3000,env:{...process.env,TERM:"xterm-256color",LINES:"24",COLUMNS:"80"}});
+
+    }else{
+      await mpage.mouse.move(...hit);
+      await mpage.mouse.down();
+      assert.equal(await status(),textBytes(txclick(0,true)));
+      await mpage.mouse.up();
+      assert.equal(await status(),textBytes(txclick(0,false)));
+      await mpage.keyboard.down("Shift");
+      await mark();await tap();assert.equal(await status(),"quiet","Shift leaves text interaction local");
+      await mpage.keyboard.up("Shift");
+      await mpage.mouse.down();
+      await output([...txctl(false),...txctl(true)]);
+      await mark();await mpage.mouse.up();
+      assert.equal(await status(),"quiet","a stale release cannot reach the new tracking mode");
+    }
+    await output(txctl(false));
+    await mark();await tap();
+    assert.equal(await status(),"quiet","disable leaves pointer local again");
+    await mpage.close();
+  }
+  console.log("APKC_CHROMIUM_DESKTOP_AND_TOUCH_SGR_MOUSE_REAL_TERMINFO_XM_AND_NCURSES_OK");
 }finally{
   if(browser)await browser.close();
   server.close();

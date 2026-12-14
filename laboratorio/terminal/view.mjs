@@ -326,6 +326,68 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
     event.preventDefault();
     pasteText(event.clipboardData.getData("text/plain"));
   }
+  let mousePress=null;
+  function mouseCell(event){
+    const box=display.getBoundingClientRect(), cell=cellProbe.getBoundingClientRect();
+    if(!cell.width||!cell.height)return null;
+    const col=1+Math.floor((event.clientX-box.left)/cell.width);
+    const row=1+Math.floor((event.clientY-box.top)/cell.height);
+    return col>=1&&col<=model.cols&&row>=1&&row<=model.rows?[col,row]:null;
+  }
+  function mouseWire(button,[col,row],release){
+    return `\x1b[<${button};${col};${row}${release?"m":"M"}`;
+  }
+  function onPointerDown(event){
+    if(destroyed||finished||!model.sgrMouseButtons||!event.isTrusted||
+       !event.isPrimary||event.shiftKey||event.metaKey||mousePress||event.button<0||event.button>2)return;
+    const cell=mouseCell(event);
+    if(!cell)return;
+    const touch=event.pointerType==="touch";
+    const button=event.button|(event.altKey?8:0)|(event.ctrlKey?16:0);
+    mousePress={id:event.pointerId,version:model.mouseModeVersion,cell,button,touch,x:event.clientX,y:event.clientY};
+    if(touch)return; // Let the browser scroll a touch drag. Only send completed taps.
+    event.preventDefault();
+    screen.focus({preventScroll:true});
+    const claim=mousePress;
+    if(!claim||claim.version!==model.mouseModeVersion)return;
+    if(onInput(enc.encode(mouseWire(button,cell,false)))===false){mousePress=null;return;}
+    try{display.setPointerCapture(event.pointerId);}
+    catch{ // Ownership disappeared during dispatch; do not leave a press pending.
+      if(mousePress===claim){
+        mousePress=null;
+        if(!destroyed&&!finished&&claim.version===model.mouseModeVersion)
+          onInput(enc.encode(mouseWire(button,cell,true)));
+      }
+    }
+  }
+  function onPointerMove(event){
+    const press=mousePress;
+    if(press?.touch&&event.isTrusted&&press.id===event.pointerId
+       &&(Math.abs(event.clientX-press.x)>8||Math.abs(event.clientY-press.y)>8))mousePress=null;
+  }
+  function onPointerEnd(event){
+    const press=mousePress;
+    if(!press||press.id!==event.pointerId||!event.isTrusted)return;
+    mousePress=null;
+    if(destroyed||finished||!model.sgrMouseButtons||press.version!==model.mouseModeVersion)return;
+    const up=event.type==="pointerup", cell=up?mouseCell(event):null;
+    if(press.touch){
+      if(cell&&cell[0]===press.cell[0]&&cell[1]===press.cell[1]){
+        screen.focus({preventScroll:true});
+        if(!finished&&!destroyed&&press.version===model.mouseModeVersion)
+          onInput(enc.encode(mouseWire(press.button,cell,false)+mouseWire(press.button,cell,true)));
+      }
+    }else onInput(enc.encode(mouseWire(press.button,cell??press.cell,true)));
+  }
+  function onMouseMenu(event){
+    if(!destroyed&&!finished&&model.sgrMouseButtons&&event.isTrusted&&!event.shiftKey&&mouseCell(event))event.preventDefault();
+  }
+  display.addEventListener("pointerdown",onPointerDown);
+  display.addEventListener("pointermove",onPointerMove);
+  display.addEventListener("pointerup",onPointerEnd);
+  display.addEventListener("pointercancel",onPointerEnd);
+  display.addEventListener("lostpointercapture",onPointerEnd);
+  display.addEventListener("contextmenu",onMouseMenu);
   function reportFocus(event){
     // Limit reporting to changes on this terminal's input surface. Do not
     // expose window focus/visibility, relatedTarget or unsolicited state.
@@ -351,6 +413,7 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
     output(bytes){
       if(destroyed)return;
       const replies=model.write(bytes);
+      if(mousePress&&mousePress.version!==model.mouseModeVersion)mousePress=null;
       if(!finished&&replies.length){
         const encoded=enc.encode(replies.slice(0,replyBudget(replies.length)).join(""));
         if(encoded.length&&encoded.length<=MAX_TERMINAL_INPUT)onInput(encoded);
@@ -361,7 +424,7 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
       if(destroyed||!model.resize(...bounded(newCols,newRows)))return false;
       onResize({cols:model.cols,rows:model.rows});schedule();return true;
     },
-    finish(){if(!destroyed){finished=true;model.finish();schedule();}},
+    finish(){if(!destroyed){finished=true;mousePress=null;model.finish();schedule();}},
     focus(){if(!destroyed)screen.focus();},
     destroy(){
       if(destroyed)return;
@@ -369,6 +432,13 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
       if(frame!==null)win.cancelAnimationFrame(frame);
       painted=[];
       renderedNodes.clear();renderedImages=null;
+      mousePress=null;
+      display.removeEventListener("pointerdown",onPointerDown);
+      display.removeEventListener("pointermove",onPointerMove);
+      display.removeEventListener("pointerup",onPointerEnd);
+      display.removeEventListener("pointercancel",onPointerEnd);
+      display.removeEventListener("lostpointercapture",onPointerEnd);
+      display.removeEventListener("contextmenu",onMouseMenu);
       screen.removeEventListener("keydown",input);
       screen.removeEventListener("paste",paste);
       screen.removeEventListener("focus",reportFocus);

@@ -43,12 +43,17 @@ export class TerminalModel {
     this.attr=normal;
     this.styleStack=[];this.styleOverflow=0;
     this.cursorVisible=true;this.cursorStyle=2;this.applicationCursor=false;this.applicationKeypad=false;this.bracketedPaste=false;this.focusReporting=false;this.autoWrap=true;this.insertMode=false;this.newLineMode=false;this.backarrowSendsBs=false;this.reverseScreen=false;
+    this.mouseModeVersion=0;this.resetMouseModes();
     this.resetTabs();
     this.decoder=new TextDecoder("utf-8");
     this.itermMultipart=new ItermMultipart();
     this.kittyMultipart=createKittyAssembler();
     this.resetParser();
   }
+  resetMouseModes(){
+    this.mouseNormal=false;this.mouseSgr=false;this.mouseModeVersion++;
+  }
+  get sgrMouseButtons(){return this.mouseNormal&&this.mouseSgr;}
   clearScrollback(){
     this.history=new Array(MAX_SCROLLBACK);
     this.historyStart=0;this.historyLength=0;this.historyVersion++;
@@ -174,7 +179,7 @@ export class TerminalModel {
     this.clearAlternate();
     this.attr=normal;
     this.styleStack=[];this.styleOverflow=0;
-    this.cursorVisible=true;this.cursorStyle=2;this.applicationCursor=false;this.applicationKeypad=false;this.bracketedPaste=false;this.focusReporting=false;this.autoWrap=true;this.insertMode=false;this.newLineMode=false;this.backarrowSendsBs=false;this.reverseScreen=false;
+    this.cursorVisible=true;this.cursorStyle=2;this.applicationCursor=false;this.applicationKeypad=false;this.bracketedPaste=false;this.focusReporting=false;this.resetMouseModes();this.autoWrap=true;this.insertMode=false;this.newLineMode=false;this.backarrowSendsBs=false;this.reverseScreen=false;
     this.resetTabs();
     this.resetGraphicTransfers();
     this.decoder=new TextDecoder("utf-8");
@@ -590,7 +595,9 @@ export class TerminalModel {
         case 66:mode=this.applicationKeypad;break;
         case 67:mode=this.backarrowSendsBs;break;
         case 47:case 1049:mode=this.alternateMode===code;break;
+        case 1000:mode=this.mouseNormal;break;
         case 1004:mode=this.focusReporting;break;
+        case 1006:mode=this.mouseSgr;break;
         case 2004:mode=this.bracketedPaste;break;
       }
       replies.push(`\x1b[${dec?"?":""}${code};${mode===undefined?0:mode?1:2}$y`);
@@ -644,7 +651,14 @@ export class TerminalModel {
         }else if(code===25)this.cursorVisible=enabled;
         else if(code===66)this.applicationKeypad=enabled;
         else if(code===67)this.backarrowSendsBs=enabled;
-        else if(code===1004)this.focusReporting=enabled;
+        else if(code===1000||code===1006){
+          const key=code===1000?"mouseNormal":"mouseSgr";
+          if(this[key]!==enabled){this[key]=enabled;this.mouseModeVersion++;}
+        }else if(enabled&&[9,1001,1002,1003].includes(code)&&this.mouseNormal){
+          this.mouseNormal=false;this.mouseModeVersion++;
+        }else if(enabled&&[1005,1015,1016].includes(code)&&this.mouseSgr){
+          this.mouseSgr=false;this.mouseModeVersion++;
+        }else if(code===1004)this.focusReporting=enabled;
         else if(code===2004)this.bracketedPaste=enabled;
         else if(code===1048){if(enabled)this.save(true);else this.restore(true);}
         // Legacy xterm-r6/rxvt terminfo preserves the bounded alternate page
@@ -804,7 +818,7 @@ export class TerminalModel {
       else if(ch==="="||ch===">")this.applicationKeypad=ch==="=";
       else if(ch==="n"||ch==="o")this.screen.gl=ch==="n"?2:3;
       else if(this.singleShiftControl(n+64)||this.indexControl(n+64))return;
-      else if(ch==="c"){this.clearScrollback();this.resetGraphicTransfers();this.resetTabs();this.main=this.newScreen();this.clearAlternate();this.attr=normal;this.styleStack=[];this.styleOverflow=0;this.cursorVisible=true;this.cursorStyle=2;this.applicationCursor=false;this.applicationKeypad=false;this.bracketedPaste=false;this.focusReporting=false;this.autoWrap=true;this.insertMode=false;this.newLineMode=false;this.backarrowSendsBs=false;this.reverseScreen=false;}
+      else if(ch==="c"){this.clearScrollback();this.resetGraphicTransfers();this.resetTabs();this.main=this.newScreen();this.clearAlternate();this.attr=normal;this.styleStack=[];this.styleOverflow=0;this.cursorVisible=true;this.cursorStyle=2;this.applicationCursor=false;this.applicationKeypad=false;this.bracketedPaste=false;this.focusReporting=false;this.resetMouseModes();this.autoWrap=true;this.insertMode=false;this.newLineMode=false;this.backarrowSendsBs=false;this.reverseScreen=false;}
       return;
     }
     if(this.state==="csi"||this.state==="csiDiscard"){
