@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"crypto/sha256"
 	"encoding/base64"
 	"fmt"
 	"io"
@@ -184,5 +185,109 @@ func TestPinnedD8HasNoUserArguments(t *testing.T) {
 	if args, ok := admittedJavaArgs([]string{"sample.mod"}); !ok ||
 		strings.Join(args[len(args)-4:], " ") != "--module-path /mnt/apkc-input/app.jar --module sample.mod" {
 		t.Fatalf("module intake changed %v", args)
+	}
+}
+
+func TestTerminalArgv(t *testing.T) {
+	frame := func(args ...string) []byte {
+		raw := append([]byte("ARGV1"), byte(len(args)))
+		for _, a := range args {
+			raw = append(raw, byte(len(a)>>8), byte(len(a)))
+			raw = append(raw, []byte(a)...)
+		}
+		return raw
+	}
+	want := []string{"--help", "", "@file", " two words ", "México🙂", strings.Repeat("x", 192), "$(echo not-shell)", "-Xmx1g"}
+	got, ok := parseTerminalArgv(frame(want...))
+	if !ok || len(got) != len(want) {
+		t.Fatalf("valid ARGV1 refused: %q", got)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("argument %d changed: %q != %q", i, got[i], want[i])
+		}
+	}
+	controls := [][]byte{nil, frame(), frame("\n"), frame("\x00"), frame("\u0085"),
+		frame("\xff"), frame("\xed\xa0\x80"), frame(strings.Repeat("x", 193)), frame("x")[:8],
+		append(frame("x"), 0), frame("", "", "", "", "", "", "", "", ""),
+		frame(strings.Repeat("x", 192), strings.Repeat("x", 192), strings.Repeat("x", 192),
+			strings.Repeat("x", 192), strings.Repeat("x", 192), strings.Repeat("x", 192))}
+	for i, raw := range controls {
+		if _, ok := parseTerminalArgv(raw); ok {
+			t.Fatalf("bad frame %d admitted", i)
+		}
+	}
+	if _, ok := terminalCommand([]string{"--terminal-argv", "--pinned-d8"}); ok {
+		t.Fatal("arguments accepted by dedicated D8")
+	}
+}
+
+// Optional host witness: unchanged Maven artifact, no v86 or browser evidence.
+func TestTerminalArgvNeverChangesJavaPrefix(t *testing.T) {
+	for _, module := range [][]string{nil, {"proof.named"}} {
+		prefix := javaArgs("/mnt/apkc-input/app.jar", module...)
+		raw := []byte{'A', 'R', 'G', 'V', '1', 2, 0, 2, '@', 'x', 0, 2, '-', 'X'}
+		got, ok := appendTerminalJavaArgs(prefix, raw)
+		if !ok || len(got) != len(prefix)+2 || strings.Join(got[:len(prefix)], "|") != strings.Join(prefix, "|") ||
+			got[len(prefix)] != "@x" || got[len(prefix)+1] != "-X" {
+			t.Fatalf("launcher boundary changed: %q", got)
+		}
+	}
+}
+
+func TestPicocliArgvThroughPTY(t *testing.T) {
+	java, jar := os.Getenv("APKC_TTY_TEST_JAVA"), os.Getenv("APKC_TTY_TEST_PICOCLI")
+	if java == "" || jar == "" {
+		t.Skip("set OpenJDK and pinned Picocli paths")
+	}
+	info, err := os.Stat(jar)
+	if err != nil || info.Size() != 417640 {
+		t.Fatal("unexpected Picocli size")
+	}
+	contents, err := os.ReadFile(jar)
+	if err != nil || fmt.Sprintf("%x", sha256.Sum256(contents)) != "f86e30fffd10d2b13b8caa8d4b237a7ee61f2ffccf5b1941de718b765d235bf8" {
+		t.Fatal("unexpected Picocli digest")
+	}
+	for _, test := range []struct {
+		name        string
+		args        []string
+		wantMissing bool
+	}{
+		{"no-argv", javaArgs(jar), true},
+		{"help", nil, false},
+		{"literal-space", nil, true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			args := test.args
+			if args == nil {
+				arg := "--help"
+				if test.name == "literal-space" {
+					arg += " extra"
+				}
+				wire := append([]byte("ARGV1\x01\x00"), byte(len(arg)))
+				var ok bool
+				args, ok = appendTerminalJavaArgs(javaArgs(jar), append(wire, arg...))
+				if !ok {
+					t.Fatal("valid frame rejected")
+				}
+			}
+			dir := t.TempDir()
+			cmd := exec.Command(java, args...)
+			cmd.Dir = dir
+			cmd.Env = []string{"PATH=/usr/bin:/bin", "HOME=" + dir, "TMPDIR=" + dir, "LANG=C.UTF-8", "TERM=xterm"}
+			p := startTestPeer(t, cmd, 10*time.Second)
+			if m := p.next(t); m != "APKC_TTY_READY 24 80" {
+				t.Fatal(m)
+			}
+			p.expect(t, "Generates a bash completion script for the specified command class.")
+			p.exit(t, "APKC_TTY_EXIT 0")
+			if got := strings.Contains(p.bytes.String(), "Missing required parameter: '<commandLineFQCN>'"); got != test.wantMissing {
+				t.Fatalf("argument distinction missing=%v, output=%q", got, p.bytes.String())
+			}
+			files, err := os.ReadDir(dir)
+			if err != nil || len(files) != 0 {
+				t.Fatal("CLI emitted files")
+			}
+		})
 	}
 }

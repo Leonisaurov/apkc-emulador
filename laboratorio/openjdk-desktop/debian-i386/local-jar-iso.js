@@ -9,7 +9,35 @@ export const MAX_LOCAL_COMPRESSED = 13 * MAX_LOCAL_JAR;
 
 export const MAX_LOCAL_DEPENDENCIES = 12;
 const dependencyName = /^[a-z0-9][a-z0-9._-]{0,22}\.jar$/;
-export function localJarIso(bytes, dependencies = [], wideMain = false) {
+// Host and guest independently enforce a fixed bounded UTF-8 protocol. Each
+// record is one literal app argument, never code or a Java launcher option.
+export function terminalArgvBytes(args) {
+  if (!Array.isArray(args) || !args.length || args.length > 8)
+    throw new Error("Añade entre 1 y 8 argumentos de consola.");
+  const encoder = new TextEncoder();
+  const records = args.map(arg => {
+    if (typeof arg !== "string" || arg.length > 192 || /[\x00-\x1f\x7f-\x9f\ud800-\udfff]/u.test(arg))
+      throw new Error("Cada argumento debe tener hasta 192 bytes UTF-8, sin caracteres de control.");
+    const bytes = encoder.encode(arg);
+    if (bytes.length > 192)
+      throw new Error("Cada argumento debe tener hasta 192 bytes UTF-8.");
+    return bytes;
+  });
+  const length = records.reduce((n, record) => n + 2 + record.length, 6);
+  if (length > 1024) throw new Error("Los argumentos de consola no pueden superar 1 KiB en total.");
+  const out = new Uint8Array(length);
+  out.set(encoder.encode("ARGV1"));
+  out[5] = records.length;
+  let at = 6;
+  for (const bytes of records) {
+    out[at++] = bytes.length >>> 8;
+    out[at++] = bytes.length & 255;
+    out.set(bytes, at);
+    at += bytes.length;
+  }
+  return out;
+}
+export function localJarIso(bytes, dependencies = [], wideMain = false, argv = null) {
   const mainCap = wideMain === true ? MAX_MAIN_JAR_V2 : MAX_LOCAL_JAR;
   function validateZip(zip, cap) {
     if (!(zip instanceof Uint8Array) || zip.length < 4 || zip.length > cap ||
@@ -33,6 +61,7 @@ export function localJarIso(bytes, dependencies = [], wideMain = false) {
     known.add(dep.name);
     entries.push({bytes:dep.bytes, id:dep.name.toUpperCase()+";1"});
   }
+  if (argv !== null) entries.push({bytes:terminalArgvBytes(argv), id:"APKCARGV.BIN;1"});
   return localDisc(entries, "APKC_LOCAL_JAR");
 }
 

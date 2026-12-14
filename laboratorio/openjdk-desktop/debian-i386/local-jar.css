@@ -22,3 +22,7 @@ select, button, input { min-height: 44px; max-width: 100%; font: inherit; }
 .guest-key-row { display: flex; gap: .5rem; }
 #guest-text { min-width: 0; width: 100%; }
 #guest-key-hint { max-width: 58ch; }
+
+#launch-args-panel { flex: 1 1 100%; }
+#launch-args-panel label, #launch-args-panel small { display: block; margin-block: .3rem; }
+#launch-args { box-sizing: border-box; width: min(100%, 35rem); font: inherit; }

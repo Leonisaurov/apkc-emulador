@@ -240,6 +240,13 @@ Swing (arrastre, cancelación, nuevo arrastre y liberación).
 
 ## Un solo disco para escritorio y consola
 
+En una imagen nueva de terminal aparece «Argumentos de consola». Escribe un
+argumento por línea, sin sintaxis de shell: por ejemplo, una sola línea
+`--help`. Se conservan los espacios y cada línea llega después del nombre
+del JAR o del módulo. Los datos viajan solo en el CD virtual local en un
+archivo fijo de hasta 1 KiB; nunca en la línea de arranque ni en la red.
+Una imagen de terminal anterior sigue abriendo JAR sin argumentos.
+
 Compila el puente con `compile-bridge.py`; la lista del archivo incluye
 el inspector de JAR y su clase interna, el visor X11 y todas las clases
 del puntero. Con el mismo `bridge.jar` prepara el invitado combinado:

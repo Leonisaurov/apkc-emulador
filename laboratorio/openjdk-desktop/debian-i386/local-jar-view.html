@@ -20,6 +20,13 @@ Solo usa JAR de confianza en esta vista experimental.</p>
 <label for="jar-deps" id="jar-deps-label">Bibliotecas JAR (opcional)</label>
 <input type="file" id="jar-deps" accept=".jar,application/java-archive" multiple>
 <label id="tall-desktop-label" hidden><input id="tall-desktop" type="checkbox" disabled> Pantalla X11 amplia (800 × 600)</label>
+<details id="launch-args-panel" hidden>
+<summary>Argumentos de consola</summary>
+<label for="launch-args">Un argumento por línea</label>
+<textarea id="launch-args" rows="3" maxlength="1536" disabled autocomplete="off"
+ autocapitalize="off" spellcheck="false" aria-describedby="launch-args-hint"></textarea>
+<small id="launch-args-hint">Hasta 8. Los espacios se conservan y no se usan comillas de shell. Déjalo vacío para iniciar sin argumentos.</small>
+</details>
 <button id="boot-jar" type="submit" disabled>Abrir JAR</button>
 </form>
 <button id="boot-xcalc" type="button" hidden disabled>Abrir XCalc</button>

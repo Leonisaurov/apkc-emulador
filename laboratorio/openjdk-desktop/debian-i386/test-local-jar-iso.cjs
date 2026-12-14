@@ -4,7 +4,7 @@ const assert = require("node:assert/strict");
 
 (async () => {
   const js = fs.readFileSync(path.join(__dirname, "local-jar-iso.js"));
-  const {localJarIso, MAX_LOCAL_JAR, MAX_MAIN_JAR_V2, MAX_LOCAL_COMPRESSED} = await import("data:text/javascript;base64," + js.toString("base64"));
+  const {localJarIso, terminalArgvBytes, MAX_LOCAL_JAR, MAX_MAIN_JAR_V2, MAX_LOCAL_COMPRESSED} = await import("data:text/javascript;base64," + js.toString("base64"));
   for (const bytes of [new Uint8Array(0), Uint8Array.of(0,0,0,0), new Uint8Array(MAX_LOCAL_JAR+1)]) {
     assert.throws(() => localJarIso(bytes));
   }
@@ -31,5 +31,26 @@ const assert = require("node:assert/strict");
   assert.equal(localJarIso(big,deps,true).byteLength,MAX_LOCAL_COMPRESSED+21*block);
   assert.throws(()=>localJarIso(big,[...deps,{name:"extra.jar",bytes:zip(4)}],true),/13 MiB/);
   assert.throws(()=>localJarIso(big,[{name:"bad.jar",bytes:zip(MAX_LOCAL_JAR+1)}],true));
+  const argv = ["--help","dos palabras","","México🙂","; \$PATH * > file"];
+  const args = Buffer.from(terminalArgvBytes(argv));
+  assert.equal(args.toString("ascii",0,5),"ARGV1");assert.equal(args[5],argv.length);
+  let at=6;
+  for(const arg of argv){
+    const n=args.readUInt16BE(at);at+=2;
+    assert.deepEqual(args.subarray(at,at+n),Buffer.from(arg));at+=n;
+  }
+  assert.equal(at,args.length);
+  const withArgs=Buffer.from(localJarIso(input,[],false,argv));
+  const argEntry=entry+withArgs[entry];
+  assert.equal(withArgs.toString("ascii",argEntry+33,argEntry+33+withArgs[argEntry+32]),"APKCARGV.BIN;1");
+  const start=withArgs.readUInt32LE(argEntry+2)*block;
+  assert.deepEqual(withArgs.subarray(start,start+withArgs.readUInt32LE(argEntry+10)),args);
+  assert.deepEqual(Buffer.from(localJarIso(input,[],false,null)),image,"legacy ISO is byte identical");
+  for(const bad of ["--help",[],Array(9).fill(""),["a\x00b"],["a\nb"],["\x85"],["\ud800"],
+    ["é".repeat(97)], [...Array(5).fill("a".repeat(192)),"b".repeat(47)]]) {
+    assert.throws(()=>terminalArgvBytes(bad));
+  }
+  assert.equal(terminalArgvBytes([...Array(5).fill("a".repeat(192)),"b".repeat(46)]).length,1024);
+  console.log("LOCAL_JAR_TERMINAL_ARGV_FIXED_FILE_LITERAL_UTF8_AND_LIMITS_OK");
   console.log("LOCAL_JAR_RAM_ISO_BOUNDED_FIXED_NAME_EXACT_OK");
 })().catch(error=>{console.error(error);process.exitCode=1;});

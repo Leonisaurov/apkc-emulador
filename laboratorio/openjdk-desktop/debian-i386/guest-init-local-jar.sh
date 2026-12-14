@@ -74,7 +74,7 @@ reject_d8() { echo APKC_D8_PROFILE_REJECTED; exec $B sleep 3600; }
 case "$cmdline" in
  *" apkc.d8=1 "*)
   case "$cmdline" in
-   *" apkc.xcalc=1 "*|*" apkc.javafx=1 "*|*" apkc.terminal=1 "*|*" apkc.jar-intake=2 "*) reject_d8 ;;
+   *" apkc.xcalc=1 "*|*" apkc.javafx=1 "*|*" apkc.terminal=1 "*|*" apkc.jar-intake=2 "*|*" apkc.terminal-argv=1 "*) reject_d8 ;;
   esac
   [ ! -L "$d8_profile" ] && [ -d "$d8_profile" ] && [ -x /opt/apkc-tty ] || reject_d8
   for file in r8lib.jar witness.jar Hello.class; do
@@ -136,6 +136,18 @@ elif [ -e "$fx_profile/demo.sha256" ]; then
 fi
 $B chown 1000:1000 /tmp/apkc-user
 $B chmod 700 /tmp/apkc-user
+terminal_argv=
+case "$cmdline" in
+ *" apkc.terminal-argv=1 "*)
+  case "$cmdline" in *" apkc.terminal=1 "*) ;; *) reject_jar ;; esac
+  [ "$builtin_xcalc" = 0 ] && [ "$javafx" = 0 ] &&
+   [ ! -e /mnt/apkc-input/app.elf ] &&
+   [ -f /opt/apkc-terminal-argv-v1 ] && [ ! -L /opt/apkc-terminal-argv-v1 ] &&
+   [ "$($B cat /opt/apkc-terminal-argv-v1)" = 1 ] || reject_jar
+  terminal_argv=argv ;;
+ *)
+  [ ! -e /mnt/apkc-input/apkcargv.bin ] && [ ! -L /mnt/apkc-input/apkcargv.bin ] || reject_jar ;;
+esac
 reject_native() { echo APKC_LOCAL_ELF_REJECTED; exec $B sleep 3600; }
 if [ "$builtin_xcalc" = 1 ] || [ -f /mnt/apkc-input/app.elf ]; then
  native=1
@@ -191,11 +203,14 @@ else
   [ "${digest%% *}" = "$expected_fx" ] || reject_javafx
  fi
  guard=/tmp/apkc-jar-admission
- if ! as_user "$JAVA" -Xint -XX:ActiveProcessorCount=1 -Xmx64m -cp /opt/swing-frame.jar LocalJarGuard ${intake:+"$intake"} > "$guard"; then
+ if ! as_user "$JAVA" -Xint -XX:ActiveProcessorCount=1 -Xmx64m -cp /opt/swing-frame.jar LocalJarGuard ${intake:+"$intake"} ${terminal_argv:+"$terminal_argv"} > "$guard"; then
   $B cat "$guard"
   exec $B sleep 3600
  fi
  $B cat "$guard"
+ if [ -n "$terminal_argv" ]; then
+  $B grep -qx APKC_LOCAL_JAR_ARGV_VALIDATED "$guard" || reject_jar
+ fi
  if [ -n "$intake" ]; then
   $B grep -qx APKC_LOCAL_JAR_INTAKE_V2 "$guard" || reject_jar
  fi
@@ -228,11 +243,10 @@ case "$cmdline" in
    exec $B sleep 3600
   fi
   setup_tty
-  if [ -n "$module" ]; then
-   as_user /opt/apkc-tty "$module" < /dev/ttyS1 || echo APKC_TTY_ERROR bridge
-  else
-   as_user /opt/apkc-tty < /dev/ttyS1 || echo APKC_TTY_ERROR bridge
-  fi
+  set --
+  if [ -n "$terminal_argv" ]; then set -- --terminal-argv; fi
+  if [ -n "$module" ]; then set -- "$@" "$module"; fi
+  as_user /opt/apkc-tty "$@" < /dev/ttyS1 || echo APKC_TTY_ERROR bridge
   exec $B sleep 3600
   ;;
 esac

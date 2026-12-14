@@ -1,10 +1,11 @@
 // The trusted, guest-only Linux PTY broker. It takes no command, paths or
-// environment from the browser. The JVM receives only the slave PTY.
+// environment from the browser, only explicit optional application arguments. The JVM receives only the slave PTY.
 package main
 
 import (
 	"bufio"
 	"encoding/base64"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
@@ -16,6 +17,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+	"unicode"
+	"unicode/utf8"
 	"unsafe"
 )
 
@@ -250,12 +253,88 @@ func admittedJavaArgs(argv []string) ([]string, bool) {
 	return javaArgs("/mnt/apkc-input/app.jar", argv...), true
 }
 
+const terminalArgvPath = "/mnt/apkc-input/apkcargv.bin"
+
+func parseTerminalArgv(raw []byte) ([]string, bool) {
+	if len(raw) < 8 || len(raw) > 1024 || string(raw[:5]) != "ARGV1" || raw[5] < 1 || raw[5] > 8 {
+		return nil, false
+	}
+	argc := int(raw[5])
+	raw = raw[6:]
+	args := make([]string, 0, argc)
+	for i := 0; i < argc; i++ {
+		if len(raw) < 2 {
+			return nil, false
+		}
+		n := int(binary.BigEndian.Uint16(raw[:2]))
+		raw = raw[2:]
+		if n > 192 || len(raw) < n || !utf8.Valid(raw[:n]) {
+			return nil, false
+		}
+		arg := string(raw[:n])
+		for _, r := range arg {
+			if unicode.IsControl(r) {
+				return nil, false
+			}
+		}
+		args = append(args, arg)
+		raw = raw[n:]
+	}
+	if len(raw) != 0 {
+		return nil, false
+	}
+	return args, true
+}
+
+func terminalCommand(argv []string) ([]string, bool) {
+	if len(argv) == 0 || argv[0] != "--terminal-argv" {
+		return admittedJavaArgs(argv)
+	}
+	argv = argv[1:]
+	if len(argv) > 0 && argv[0] == "--pinned-d8" {
+		return nil, false
+	}
+	args, ok := admittedJavaArgs(argv)
+	if !ok {
+		return nil, false
+	}
+	file, err := os.OpenFile(terminalArgvPath, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, false
+	}
+	defer file.Close()
+	st, err := file.Stat()
+	if err != nil || !st.Mode().IsRegular() || st.Size() < 8 || st.Size() > 1024 {
+		return nil, false
+	}
+	raw, err := io.ReadAll(io.LimitReader(file, 1025))
+	if err != nil {
+		return nil, false
+	}
+	return appendTerminalJavaArgs(args, raw)
+}
+
+func appendTerminalJavaArgs(fixed []string, raw []byte) ([]string, bool) {
+	app, ok := parseTerminalArgv(raw)
+	if !ok {
+		return nil, false
+	}
+	// OpenJDK's launcher stops preprocessing after the already-admitted
+	// -jar/--module target (libjli/args.c, JLI_PreprocessArg). Do not use
+	// --disable-@files: the pinned Debian OpenJDK 17 rejects that flag.
+	return append(append([]string(nil), fixed...), app...), true
+}
+
 func main() {
 	// No arbitrary executable or flags. env is preselected, and the only
 	// executable JAR path was admitted by the existing root bootstrap.
-	args, ok := admittedJavaArgs(os.Args[1:])
+	args, ok := terminalCommand(os.Args[1:])
 	if !ok {
-		fmt.Println("APKC_TTY_ERROR module")
+		reason := "module"
+		if len(os.Args) > 1 && os.Args[1] == "--terminal-argv" {
+			reason = "argv"
+		}
+		fmt.Println("APKC_TTY_ERROR " + reason)
 		return
 	}
 	cmd := exec.Command("/usr/lib/jvm/java-17-openjdk-i386/bin/java", args...)

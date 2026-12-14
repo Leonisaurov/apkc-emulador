@@ -53,6 +53,18 @@ class Handler(SimpleHTTPRequestHandler):
                     sizes['ttyVersion'] = 1
             except (OSError, UnicodeError):
                 pass
+            tty_argv = base / 'terminal-argv-profile.sha256'
+            try:
+                if sizes.get('ttyVersion') == 1 and tty_argv.is_file() and tty_argv.stat().st_size == 65:
+                    disk = base / 'guest-disk'
+                    stat = disk.stat()
+                    fingerprint = (stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)
+                    matched = disk_sha256(disk, fingerprint) + '\n'
+                    if (tty_argv.read_text(encoding='ascii') == matched
+                            and terminal.read_text(encoding='ascii') == matched):
+                        sizes['ttyArgvVersion'] = 1
+            except (OSError, UnicodeError):
+                pass
             fx = base / 'javafx-profile.sha256'
             try:
                 if fx.is_file() and fx.stat().st_size == 130:
@@ -67,6 +79,7 @@ class Handler(SimpleHTTPRequestHandler):
                             sizes.pop('elfSha256', None)
                             sizes.pop('xcalcBuiltIn', None)
                             sizes.pop('ttyVersion', None)
+                            sizes.pop('ttyArgvVersion', None)
             except (OSError, UnicodeError):
                 pass
             intake = base / 'jar-intake-v2.sha256'

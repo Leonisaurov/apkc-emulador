@@ -1,6 +1,8 @@
 import java.io.IOException;
 import java.lang.module.ModuleDescriptor;
 import java.lang.module.ModuleFinder;
+import java.nio.ByteBuffer;
+import java.nio.charset.CharacterCodingException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.charset.StandardCharsets;
@@ -17,6 +19,7 @@ import java.util.zip.ZipException;
 public final class LocalJarGuard {
     private static final Path MEDIA = Path.of("/mnt/apkc-input");
     private static final String MAIN = "app.jar";
+    private static final String ARGV = "apkcargv.bin";
     private static final int MAX_LIBRARIES = 12;
     private static final long MAX_ARCHIVE_BYTES = 1_048_576;
     private static final long MAX_MAIN_V2_BYTES = 2 * MAX_ARCHIVE_BYTES;
@@ -122,11 +125,41 @@ public final class LocalJarGuard {
         }
     }
 
+    private static void checkArgv(Path file) throws IOException {
+        if (Files.isSymbolicLink(file) || !Files.isRegularFile(file)) throw new IntakeProblem("argv");
+        byte[] raw;
+        try (var in = Files.newInputStream(file)) {
+            raw = in.readNBytes(1025);
+        }
+        if (raw.length < 8 || raw.length > 1024 ||
+                !new String(raw, 0, 5, StandardCharsets.US_ASCII).equals("ARGV1") ||
+                raw[5] < 1 || raw[5] > 8) throw new IntakeProblem("argv");
+        int at = 6;
+        for (int i = 0; i < raw[5]; i++) {
+            if (raw.length - at < 2) throw new IntakeProblem("argv");
+            int size = (Byte.toUnsignedInt(raw[at]) << 8) | Byte.toUnsignedInt(raw[at + 1]);
+            at += 2;
+            if (size > 192 || raw.length - at < size) throw new IntakeProblem("argv");
+            try {
+                var arg = StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(raw, at, size));
+                if (arg.codePoints().anyMatch(Character::isISOControl)) throw new IntakeProblem("argv");
+            } catch (CharacterCodingException invalid) {
+                throw new IntakeProblem("argv");
+            }
+            at += size;
+        }
+        if (at != raw.length) throw new IntakeProblem("argv");
+    }
+
     static Admission checkBundle(Path media) throws IOException {
         return checkBundle(media, false);
     }
 
     static Admission checkBundle(Path media, boolean wideMain) throws IOException {
+        return checkBundle(media, wideMain, false);
+    }
+
+    static Admission checkBundle(Path media, boolean wideMain, boolean terminalArgv) throws IOException {
         Path main = media.resolve(MAIN);
         long compressed = archiveSize(main, wideMain ? MAX_MAIN_V2_BYTES : MAX_ARCHIVE_BYTES);
         CheckedJar app = check(main, true);
@@ -144,12 +177,16 @@ public final class LocalJarGuard {
         var actual = new HashSet<String>();
         try (var stream = Files.list(media)) {
             for (var it = stream.iterator(); it.hasNext();) {
-                if (!actual.add(it.next().getFileName().toString()) || actual.size() > MAX_LIBRARIES + 1)
+                if (!actual.add(it.next().getFileName().toString()) || actual.size() > MAX_LIBRARIES + 1 + (terminalArgv ? 1 : 0))
                     throw new IntakeProblem("classpath");
             }
         }
         var expected = new HashSet<>(libraries);
         expected.add(MAIN);
+        if (terminalArgv) {
+            expected.add(ARGV);
+            checkArgv(media.resolve(ARGV));
+        }
         if (!actual.equals(expected)) throw new IntakeProblem("classpath");
         long expanded = app.expandedBytes();
         int entries = app.entries();
@@ -178,10 +215,14 @@ public final class LocalJarGuard {
             }
             System.out.println("APKC_LOCAL_JAR_UID_CAPS_GUARD_OK");
             phase = "bundle";
-            if (args.length > 1 || (args.length == 1 && !args[0].equals("2")))
+            boolean wide = args.length > 0 && args[0].equals("2");
+            int index = wide ? 1 : 0;
+            boolean terminalArgv = args.length > index && args[index].equals("argv");
+            if (args.length != index + (terminalArgv ? 1 : 0))
                 throw new IllegalArgumentException("mode");
-            Admission admission = checkBundle(MEDIA, args.length == 1);
-            if (args.length == 1) System.out.println("APKC_LOCAL_JAR_INTAKE_V2");
+            Admission admission = checkBundle(MEDIA, wide, terminalArgv);
+            if (wide) System.out.println("APKC_LOCAL_JAR_INTAKE_V2");
+            if (terminalArgv) System.out.println("APKC_LOCAL_JAR_ARGV_VALIDATED");
             System.out.println("APKC_LOCAL_JAR_LOCAL_LIBRARIES " + admission.libraries());
             if (!admission.module().isEmpty()) System.out.println("APKC_LOCAL_JAR_MODULE " + admission.module());
             System.out.println("APKC_LOCAL_JAR_VALIDATED");

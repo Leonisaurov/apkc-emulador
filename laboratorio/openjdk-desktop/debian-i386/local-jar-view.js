@@ -6,6 +6,19 @@ const mode = document.getElementById("executable-mode");
 const label = document.querySelector('label[for="jar-file"]');
 const dependencies = document.getElementById("jar-deps");
 const form = document.getElementById("open-jar");
+const launchArgs = document.getElementById("launch-args");
+const launchArgsPanel = document.getElementById("launch-args-panel");
+function updateLaunchArgs() {
+  // The staged profile must explicitly attest support. A legacy disk still
+  // runs its old console flow and cannot be given a new optical member.
+  const enabled = images?.ttyArgvVersion === 1 && images.ttyVersion === 1 && mode.value === "terminal";
+  launchArgsPanel.hidden = !enabled;
+  launchArgs.disabled = !enabled || !!active || stopping;
+  if (!enabled) {
+    launchArgs.value = "";
+    launchArgsPanel.open = false;
+  }
+}
 const input = document.getElementById("jar-file");
 const button = document.getElementById("boot-jar");
 const xcalcButton = document.getElementById("boot-xcalc");
@@ -96,6 +109,7 @@ function updateTallDesktop() {
 }
 function updateMode(clearFiles) {
   updateTallDesktop();
+  updateLaunchArgs();
   const native = mode.value === "elf", javafx = mode.value === "javafx";
   if (clearFiles) input.value = dependencies.value = "";
   dependencies.hidden = document.getElementById("jar-deps-label").hidden = native || javafx;
@@ -175,6 +189,7 @@ async function end(run, reason, keepTerminal = false) {
     stopping = false;
     input.disabled = mode.disabled = dependencies.disabled = false;
     updateTallDesktop();
+    updateLaunchArgs();
     xcalcButton.disabled = !canOpenXcalc();
     button.disabled = !images;
   }
@@ -311,6 +326,8 @@ async function openDesktop(builtin) {
   const tall = !builtin && mode.value === "jar" && images.x11TallVersion === 1 &&
     !tallDesktop.disabled && tallDesktop.checked;
   const wideMain = !builtin && !native && !javafx && images.jarIntakeVersion === 2;
+  const argv = terminal && images.ttyArgvVersion === 1 && !launchArgs.disabled && launchArgs.value !== ""
+    ? launchArgs.value.replace(/\r\n/g,"\n").split("\n") : null;
   if (javafx !== validPin(images.javafxSha256) || (native && mode.querySelector('option[value="elf"]').disabled)
       || (terminal && images.ttyVersion !== 1)) return;
   retainedTerminal?.destroy();
@@ -319,6 +336,7 @@ async function openDesktop(builtin) {
   const run = {lifecycle:desktopSession(), starting:false, ready:false, media:null};
   active = run;
   updateTallDesktop();
+  updateLaunchArgs();
   canvas.width = tall ? 800 : 640; canvas.height = tall ? 600 : 480;
   window.serial = "";
   window.frames = 0;
@@ -352,7 +370,7 @@ async function openDesktop(builtin) {
       if (active !== run) return;
       const extra = await Promise.all(libraries.map(async lib=>({name:lib.name,bytes:new Uint8Array(await lib.arrayBuffer())})));
       if (active !== run) return;
-      run.media = native ? await localPinnedElfIso(bytes, images.elfSha256) : localJarIso(bytes, extra, wideMain);
+      run.media = native ? await localPinnedElfIso(bytes, images.elfSha256) : localJarIso(bytes, extra, wideMain, argv);
       if (active !== run) return;
     }
     const info = images;
@@ -372,7 +390,7 @@ async function openDesktop(builtin) {
       bzimage: {url:asset("guest-kernel"), size:info.kernel, async:false},
       initrd: {url:asset("guest-initrd"), size:info.boot, async:false},
       hda: {url:asset("guest-disk"), size:info.disk, async:true},
-      cmdline:"tsc=reliable random.trust_cpu=on console=tty0 console=ttyS0 rdinit=/init" + (terminal ? " apkc.terminal=1" : javafx ? " apkc.javafx=1" : builtin ? " apkc.xcalc=1" : "") + (wideMain ? " apkc.jar-intake=2" : "") + (tall ? " apkc.x11-screen=800x600" : ""),
+      cmdline:"tsc=reliable random.trust_cpu=on console=tty0 console=ttyS0 rdinit=/init" + (terminal ? " apkc.terminal=1" + (argv!==null ? " apkc.terminal-argv=1" : "") : javafx ? " apkc.javafx=1" : builtin ? " apkc.xcalc=1" : "") + (wideMain ? " apkc.jar-intake=2" : "") + (tall ? " apkc.x11-screen=800x600" : ""),
       autostart:false,
     });
     const vm = run.vm;

@@ -229,6 +229,10 @@ def main():
                 feature.write_text("2\n", encoding="ascii")
                 feature.chmod(0o444)
             if args.local_tty:
+                if not args.builtin_d8_proof:
+                    marker = root / "opt/apkc-terminal-argv-v1"
+                    marker.write_text("1\n", encoding="ascii")
+                    marker.chmod(0o444)
                 # The only stty staged is the already pinned BusyBox applet.
                 # Guest boot checks the applet before advertising it to a JAR.
                 stty = root / "bin/stty"
@@ -305,8 +309,9 @@ def main():
         (args.output / "xcalc-profile.sha256").write_text(
             sha256(args.output / "desktop.ext2") + "\n", encoding="ascii")
     if args.local_tty and not args.builtin_d8_proof:
-        (args.output / "terminal-profile.sha256").write_text(
-            sha256(args.output / "desktop.ext2") + "\n", encoding="ascii")
+        pin = sha256(args.output / "desktop.ext2") + "\n"
+        (args.output / "terminal-profile.sha256").write_text(pin, encoding="ascii")
+        (args.output / "terminal-argv-profile.sha256").write_text(pin, encoding="ascii")
     if args.builtin_d8_proof:
         (args.output / "d8-proof.sha256").write_text(
             sha256(args.output / "desktop.ext2") + "\n" + D8_PIN + "\n", encoding="ascii")

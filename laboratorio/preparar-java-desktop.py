@@ -56,6 +56,12 @@ def main():
                 terminal.read_text(encoding='ascii') != digest(assets['guest-disk']) + '\n'):
                 raise ValueError('perfil de terminal no corresponde al disco')
             assets['terminal-profile.sha256'] = terminal
+        argv = args.artifacts / 'terminal-argv-profile.sha256'
+        if argv.is_file():
+            if ('terminal-profile.sha256' not in assets or argv.stat().st_size != 65
+                    or argv.read_text(encoding='ascii') != terminal.read_text(encoding='ascii')):
+                raise ValueError('el perfil de argumentos no corresponde al disco de terminal')
+            assets['terminal-argv-profile.sha256'] = argv
         fx = args.artifacts / 'javafx-profile.sha256'
         if fx.is_file():
             if terminal.is_file() or pin.is_file() or fx.stat().st_size != 130:
@@ -77,6 +83,7 @@ def main():
         # While replacing a disk, do not advertise stale optional profiles.
         (dest / 'javafx-profile.sha256').unlink(missing_ok=True)
         (dest / 'terminal-profile.sha256').unlink(missing_ok=True)
+        (dest / 'terminal-argv-profile.sha256').unlink(missing_ok=True)
         for name, source in assets.items():
             tmp = dest / ('.staging-' + name)
             try:
