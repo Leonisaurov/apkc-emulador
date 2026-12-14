@@ -173,6 +173,12 @@ CHROME=/ruta/a/chromium node laboratorio/terminal/probar-2048-publicado.cjs \
   http://127.0.0.1:8765 /ruta/2048.jar
 ```
 
+Con una imagen estándar de consola + ventana, añade `--mixed`. Al elegir
+Lanterna, el JAR original detecta X11 y abre su ventana Swing. La prueba
+comprueba que una flecha táctil cambia la posición de fichas de colores,
+y que al volver a consola sigue visible el saludo original. No certifica
+que todas las aplicaciones Lanterna elijan el mismo backend.
+
 ### Aventura de texto con dependencias vacías
 
 El JAR original de [Mike’s Text Adventure](https://github.com/kaledev/MikesTextAdventure/tree/dcbc1b433b1576516d0362eedefbc1fc369a8f0b)
