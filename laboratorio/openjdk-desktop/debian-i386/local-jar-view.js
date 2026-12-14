@@ -51,6 +51,12 @@ function showGuestSpecial(show) {
   guestSpecial.hidden = !show;
   for (const [,key] of guestSpecialButtons) key.disabled = !show;
 }
+const guestNavigation = document.getElementById("guest-navigation");
+const guestArrowButtons = ["up","down","left","right"].map(key=>[key, document.getElementById("guest-"+key)]);
+function showGuestNavigation(show) {
+  guestNavigation.hidden = !show;
+  for (const [,button] of guestArrowButtons) button.disabled = !show;
+}
 const terminalArea = document.getElementById("guest-terminal");
 const terminalSurface = document.getElementById("terminal-surface");
 const terminalInput = document.getElementById("terminal-input");
@@ -74,6 +80,8 @@ guestCtrl.addEventListener("click", () => {
 });
 for (const [key,button] of guestSpecialButtons)
   button.addEventListener("click", () => active?.panel?.specialKey(key));
+for (const [key,button] of guestArrowButtons)
+  button.addEventListener("click", () => active?.panel?.navigationKey(key));
 let active = null, stopping = false;
 const max = 512 * 1024 * 1024;
 const base = new URL("./", import.meta.url);
@@ -194,6 +202,7 @@ async function end(run, reason, keepTerminal = false) {
   terminalTextError.hidden = true;
   guestCtrl.hidden = guestCtrl.disabled = true;
   showGuestSpecial(false);
+  showGuestNavigation(false);
   showPathText(false);
   mixedToggle.hidden = true;
   stop.hidden = refresh.hidden = canvas.hidden = screen.hidden = guestKeys.hidden = true;
@@ -286,7 +295,9 @@ function mixedView(run, graphical, focus = false) {
   mixedToggle.hidden = !run.graphicsReady;
   mixedToggle.textContent = graphical ? "Ver consola" : "Ver ventana";
   mixedToggle.setAttribute("aria-controls", graphical ? "guest-terminal" : "openjdk");
-  status.textContent = graphical ? "Ventana X11 de la aplicación lista." : "Consola Java lista.";
+  status.textContent = graphical ? "Ventana X11 de la aplicación lista." : run.graphicsFailed
+    ? "La ventana X11 dejó de estar disponible. La consola Java sigue activa."
+    : "Consola Java lista.";
   if (focus) {
     if (graphical) canvas.focus({preventScroll:true});
     else run.terminalView.focus();
@@ -314,6 +325,17 @@ function observeBoot(run, line) {
       // WINDOW_MAPPED, without applying an X11 timeout to a console-only JAR.
       if (!run.graphicsReady && !run.pulse)
         run.pulse = setInterval(() => run.panel.pollStartup(), 2000);
+    }
+    if (line === "APKC_LOCAL_JAR_DISPLAY_FAILED" && run.mixedMarker) {
+      // The authenticated mixed boot runs X11 and PTY on different lanes.
+      // A failed capture bridge no longer discards the still-live app or
+      // its console. Before admission the same marker remains fatal.
+      run.graphicsFailed = true;
+      run.graphicsReady = false;
+      clearInterval(run.pulse);
+      run.panel?.close();
+      if (run.terminalView && !run.closing) mixedView(run, false, true);
+      return false;
     }
     // Completion of the real process travels over the PTY protocol so
     // its final queued output, exit status and history aren't discarded.
@@ -503,9 +525,10 @@ async function openDesktop(builtin) {
       window.frames++;
       guestCtrl.hidden = guestCtrl.disabled = !run.panel.supportsCtrl();
       showGuestSpecial(run.panel.supportsSpecial());
+      showGuestNavigation(run.panel.supportsNavigation());
       showPathText(run.panel.supportsPathText(), run.panel.supportsCaseText());
       if (mixed) {
-        if (!run.mixedMarker || run.graphicsReady) return;
+        if (!run.mixedMarker || run.graphicsFailed || run.graphicsReady) return;
         run.graphicsReady = true;
         clearInterval(run.pulse);
         run.panel.warmup();

@@ -7,6 +7,7 @@ const ANSI_KEYS={
   Enter:"\r",Backspace:"\x7f",Escape:"\x1b",Tab:"\t",
 };
 const APPLICATION_CURSOR={ArrowUp:"A",ArrowDown:"B",ArrowRight:"C",ArrowLeft:"D",Home:"H",End:"F"};
+const EDITING_KEY_CODES={Insert:2,Delete:3,PageUp:5,PageDown:6};
 const APPLICATION_KEYPAD={
   Numpad0:"p",Numpad1:"q",Numpad2:"r",Numpad3:"s",Numpad4:"t",Numpad5:"u",Numpad6:"v",
   Numpad7:"w",Numpad8:"x",Numpad9:"y",NumpadMultiply:"j",NumpadAdd:"k",NumpadComma:"l",
@@ -66,6 +67,11 @@ export function encodeTerminalPaste(text,bracketed=false){
 export function encodeKey(event,applicationCursor=false,applicationKeypad=false,newLineMode=false,backarrowSendsBs=false){
   if(event.isComposing||event.keyCode===229||event.metaKey||event.altKey)return null;
   const key=event.key;
+  if((event.shiftKey||event.ctrlKey)&&!event.code?.startsWith("Numpad")){
+    const modifier=1+(event.shiftKey?1:0)+(event.ctrlKey?4:0);
+    if(Object.hasOwn(APPLICATION_CURSOR,key))return enc.encode(`\x1b[1;${modifier}${APPLICATION_CURSOR[key]}`);
+    if(Object.hasOwn(EDITING_KEY_CODES,key))return enc.encode(`\x1b[${EDITING_KEY_CODES[key]};${modifier}~`);
+  }
   if(event.ctrlKey){
     const c=/^[A-Za-z]$/.test(key)?key.toUpperCase().charCodeAt(0):0;
     const code=c>=65&&c<=90?c-64:{" ":"\0","@":"\0","[":"\x1b","\\":"\x1c","]":"\x1d","^":"\x1e","_":"\x1f","?":"\x7f"}[key];

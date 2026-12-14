@@ -30,6 +30,14 @@ public class SwingGuestCaptureHarness {
             try { SwingGuestSerialDisplay.refreshReceipt(invalid); throw new AssertionError("bad refresh accepted"); }
             catch (IllegalArgumentException expected) {}
         }
+        check(SwingGuestSerialDisplay.navigationCode("N up")==java.awt.event.KeyEvent.VK_UP);
+        check(SwingGuestSerialDisplay.navigationCode("N down")==java.awt.event.KeyEvent.VK_DOWN);
+        check(SwingGuestSerialDisplay.navigationCode("N left")==java.awt.event.KeyEvent.VK_LEFT);
+        check(SwingGuestSerialDisplay.navigationCode("N right")==java.awt.event.KeyEvent.VK_RIGHT);
+        for (String invalid : new String[]{"N", "N a", "N return", "N Up", "N  up", "N up ", "N up left"}) {
+            try { SwingGuestSerialDisplay.navigationCode(invalid); throw new AssertionError("bad navigation accepted"); }
+            catch (IllegalArgumentException expected) {}
+        }
         BufferedImage shot = new BufferedImage(640, 480, BufferedImage.TYPE_INT_RGB);
         var first = new SwingGuestSerialDisplay.ReusableCapture();
         String sample = first.sample(shot, 0);

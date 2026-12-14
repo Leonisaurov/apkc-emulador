@@ -1,0 +1,76 @@
+// Real Chromium input and the production button markup; the guest UART is a stub.
+const {chromium}=require("playwright");
+const assert=require("node:assert/strict"),fs=require("node:fs"),http=require("node:http"),path=require("node:path");
+const read=file=>fs.readFileSync(path.join(__dirname,file));
+const buttons=read("local-jar-view.html").toString().match(/<div id="guest-navigation"[^>]*>[\s\S]*?<\/div>/)[0];
+const html='<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">'+
+  '<link rel="stylesheet" href="/local-jar.css"><main><button id="other">Otro</button>'+
+  '<canvas id="openjdk" tabindex="0" width="640" height="480"></canvas>'+buttons+'</main>';
+const server=http.createServer((req,res)=>{
+  if(req.url==="/")return res.writeHead(200,{"Content-Type":"text/html"}).end(html);
+  if(!["/desktop-panel.js","/desktop-session.js","/local-jar.css"].includes(req.url))return res.writeHead(404).end();
+  res.writeHead(200,{"Content-Type":req.url.endsWith(".css")?"text/css":"text/javascript"}).end(read(req.url.slice(1)));
+});
+(async()=>{
+  await new Promise(resolve=>server.listen(0,"127.0.0.1",resolve));
+  const browser=await chromium.launch({executablePath:process.env.CHROME||undefined,args:["--disable-background-networking"]});
+  try {
+    const page=await browser.newPage({isMobile:true,hasTouch:true,viewport:{width:390,height:720}});
+    const errors=[];
+    page.on("pageerror",e=>errors.push(String(e)));
+    await page.goto("http://127.0.0.1:"+server.address().port);
+    await page.evaluate(async()=>{
+      const {desktopPanel}=await import("/desktop-panel.js"),{desktopSession}=await import("/desktop-session.js");
+      const canvas=document.querySelector("canvas"),session=desktopSession();
+      const group=document.querySelector("#guest-navigation"),buttons=group.querySelectorAll("button");
+      let listener;
+      const sent=window.sent=[];
+      const vm={add_listener(_,cb){listener=cb;},remove_listener(){listener=null;},
+        serial_send_bytes(port,bytes){sent.push([port,new TextDecoder().decode(bytes).trim()]);}};
+      function shown(){
+        group.hidden=!panel.supportsNavigation();
+        for(const b of buttons)b.disabled=group.hidden;
+      }
+      const panel=window.panel=desktopPanel(vm,canvas,session,line=>session.marker(line),shown);
+      for(const b of buttons)b.onclick=()=>panel.navigationKey(b.id.slice(6));
+      window.rx=line=>{for(const byte of new TextEncoder().encode(line+"\n"))listener(byte);};
+      window.paint=()=>{
+        const pic=document.createElement("canvas");pic.width=640;pic.height=480;
+        const ctx=pic.getContext("2d");ctx.fillStyle="blue";ctx.fillRect(0,0,640,480);
+        rx("SWING_FRAME_PNG "+pic.toDataURL().split(",")[1]);
+      };
+      rx("APKC_LOCAL_JAR_STARTED_AS_UID_1000");
+      rx("APKC_LOCAL_JAR_WINDOW_MAPPED");
+      rx("APKC_LOCAL_JAR_SPECIAL_KEYS_V1");
+      paint();
+    });
+    const canvas=page.locator("#openjdk"), group=page.getByRole("group",{name:"Flechas de la ventana"});
+    const commands=()=>page.evaluate(()=>sent.filter(([,msg])=>msg.startsWith("N ")));
+    await canvas.focus();
+    await page.keyboard.press("ArrowLeft");
+    assert.deepEqual(await commands(),[]);
+    assert(await group.isHidden());
+    await page.evaluate(()=>{rx("APKC_LOCAL_JAR_NAVIGATION_KEYS_V1");paint();});
+    await group.waitFor();
+    await canvas.focus();
+    await page.keyboard.down("ArrowDown");await page.keyboard.down("ArrowDown");await page.keyboard.up("ArrowDown");
+    await page.keyboard.press("Shift+ArrowLeft");
+    await page.keyboard.press("Control+ArrowLeft");
+    await page.getByRole("button",{name:"Otro"}).focus();await page.keyboard.press("ArrowRight");
+    assert.deepEqual(await commands(),[[1,"N down"]]);
+    for(const [name,code] of [["Flecha izquierda","left"],["Flecha arriba","up"],["Flecha abajo","down"],["Flecha derecha","right"]]){
+      const b=group.getByRole("button",{name});
+      const bounds=await b.boundingBox();assert(bounds&&bounds.width>=44&&bounds.height>=44);
+      await b.tap();assert.deepEqual((await commands()).at(-1),[1,"N "+code]);
+    }
+    assert.equal(await page.evaluate(()=>panel.navigationKey("escape")),false);
+    await page.evaluate(()=>panel.suspendPresentation());
+    await canvas.focus();await page.keyboard.press("ArrowLeft");
+    await group.getByRole("button",{name:"Flecha arriba"}).tap();
+    await page.evaluate(()=>panel.close());
+    assert.equal(await page.evaluate(()=>panel.navigationKey("up")),false);
+    assert.deepEqual(await commands(),[[1,"N down"],[1,"N left"],[1,"N up"],[1,"N down"],[1,"N right"]]);
+    assert.deepEqual(errors,[]);
+    console.log("APKC_X11_MOBILE_NAVIGATION_GATE_ACTUAL_TOUCH_FOCUS_AND_STALE_INPUT_OK");
+  }finally{await browser.close();await new Promise(resolve=>server.close(resolve));}
+})().catch(e=>{console.error(e);server.close();process.exitCode=1;});

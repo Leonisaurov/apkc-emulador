@@ -253,6 +253,16 @@ public final class SwingGuestSerialDisplay {
                 + ticket + sample.substring(split);
     }
 
+    static int navigationCode(String line) {
+        return switch (line) {
+            case "N up" -> KeyEvent.VK_UP;
+            case "N down" -> KeyEvent.VK_DOWN;
+            case "N left" -> KeyEvent.VK_LEFT;
+            case "N right" -> KeyEvent.VK_RIGHT;
+            default -> throw new IllegalArgumentException("invalid navigation key");
+        };
+    }
+
     private static void frames(Robot robot, X11VisibleWindow x11, String pinnedTitle, int width, int height) throws Exception {
         if (width != WIDTH && !GraphicsEnvironment.getLocalGraphicsEnvironment().getDefaultScreenDevice()
                 .getDefaultConfiguration().getBounds().equals(new Rectangle(0, 0, width, height)))
@@ -293,6 +303,7 @@ public final class SwingGuestSerialDisplay {
                     System.out.println("APKC_LOCAL_JAR_FRAME_REUSE_V1");
                     System.out.println("APKC_LOCAL_JAR_CTRL_V1");
                     System.out.println("APKC_LOCAL_JAR_SPECIAL_KEYS_V1");
+                    System.out.println("APKC_LOCAL_JAR_NAVIGATION_KEYS_V1");
                     System.out.println("APKC_LOCAL_JAR_PATH_TEXT_V1");
                     System.out.println("APKC_LOCAL_JAR_CASE_TEXT_V1");
                 }
@@ -363,6 +374,11 @@ public final class SwingGuestSerialDisplay {
                             case "escape": key(robot, KeyEvent.VK_ESCAPE); break;
                             default: throw new IllegalArgumentException("invalid special key");
                         }
+                        break;
+                    case "N":
+                        if (x11 == null) throw new IllegalArgumentException("unexpected navigation key");
+                        pointer.requireIdle();
+                        key(robot, navigationCode(line));
                         break;
                     case "S2":
                         if (x11 == null || words.length != 2 || !words[1].matches("0|[1-9][0-9]{0,9}"))

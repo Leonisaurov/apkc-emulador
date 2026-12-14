@@ -941,6 +941,29 @@ try{
       return [rect.left+size.width*4.5,rect.top+size.height*3.5];
     });
     const tap=()=>mobile?mpage.touchscreen.tap(...hit):mpage.mouse.click(...hit);
+    // Real hardware-style keyboard events in both browser profiles. The
+    // system's installed terminfo supplies the wire oracle, not our encoder.
+    await mpage.getByRole("region",{name:"Terminal Java"}).focus();
+    const reports=[];
+    for(const appCursor of [false,true]){
+      await output([...new TextEncoder().encode(appCursor?"\x1b[?1h":"\x1b[?1l")]);
+      for(const [key,cap] of [
+        ["Control+ArrowLeft","kLFT5"],["Shift+ArrowLeft","kLFT"],
+        ["Control+Shift+ArrowLeft","kLFT6"],["Control+PageDown","kNXT5"]]){
+        const expected=[...execFileSync("tput",["-T","xterm-256color",cap])];
+        await mpage.keyboard.press(key);
+        assert.equal(await status(),textBytes(expected));
+        reports.push(Buffer.from((await status()).slice(7).replaceAll(" ",""),"hex"));
+      }
+    }
+    execFileSync("python3",["-c",`
+import curses
+w=curses.initscr()
+w.keypad(True)
+expected=[b'kLFT5',b'KEY_SLEFT',b'kLFT6',b'kNXT5']*2
+assert [curses.keyname(w.getch()) for _ in expected]==expected
+`],{input:Buffer.concat(reports),timeout:3000,env:{...process.env,TERM:"xterm-256color",LINES:"24",COLUMNS:"80"}});
+
     await mark();
     await tap();
     assert.equal(await status(),"quiet","normal pointer interaction is silent when guest didn't opt in");
@@ -1023,6 +1046,7 @@ assert flags==getattr(curses, "BUTTON"+sys.argv[1]+"_PRESSED")
     await mpage.close();
   }
   console.log("APKC_CHROMIUM_DESKTOP_AND_TOUCH_SGR_MOUSE_REAL_TERMINFO_XM_AND_NCURSES_OK");
+  console.log("APKC_CHROMIUM_DESKTOP_MOBILE_MODIFIED_NAVIGATION_ACCEPTED_BY_REAL_NCURSES_OK");
   // This is a fresh terminal instance; no coincidental earlier terminal work
   // can satisfy the paint and device response assertions.
   const parked=await browser.newPage({viewport:{width:420,height:720},isMobile:true,hasTouch:true});

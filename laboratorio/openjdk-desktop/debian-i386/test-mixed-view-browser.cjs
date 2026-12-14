@@ -9,6 +9,7 @@ const served=new Map([
 for(const f of fs.readdirSync(toolkit))if(/^[a-z-]+\.(css|mjs)$/.test(f))served.set('/terminal/'+f,path.join(toolkit,f));
 let capability=false;
 const wide=process.argv.includes("--wide");
+const bridgeFailure=process.argv.includes("--bridge-failure");
 const server=http.createServer((q,r)=>{
   if(q.method!=="GET")return r.writeHead(405).end();
   if(q.url==='/sizes'){
@@ -133,6 +134,24 @@ const server=http.createServer((q,r)=>{
     await visible(canvas,true);
     await page.locator("#refresh-frame").tap();
     assert(await page.evaluate(()=>sent.some(([port,msg])=>port===1&&/^S(?:[23])?(?: |\n)/.test(msg))));
+    if(bridgeFailure){
+      await page.evaluate(()=>{
+        line(2,"APKC_TTY_DATA "+btoa("\nstill-in-same-console"));
+        line(0,"APKC_LOCAL_JAR_DISPLAY_FAILED");
+      });
+      await visible(terminal,true);
+      assert(await canvas.isHidden()&&await toggle.isHidden());
+      await page.getByText("still-in-same-console",{exact:true}).waitFor();
+      assert.match(await page.locator("#status").textContent(),/consola Java sigue activa/);
+      assert(await page.evaluate(()=>vmCount===1 && !vm.listeners["serial0-output-byte"] && !!vm.listeners["serial2-output-byte"]));
+      assert(await page.evaluate(()=>document.activeElement.closest("#guest-terminal")!==null));
+      const requests=await page.evaluate(()=>sent.length);
+      await page.locator("#terminal-text").fill("Después");
+      await page.locator("#terminal-send").tap();
+      assert.deepEqual(await page.evaluate(requests=>sent.slice(requests),requests),
+          [[2,"I "+Buffer.from("Después").toString("base64")+"\n"]]);
+      console.log("APKC_MIXED_MOBILE_BRIDGE_FAILURE_RETURNS_TO_LIVE_ORIGINAL_TTY_OK");
+    }
     await page.evaluate(()=>{
       line(2,"APKC_TTY_DATA "+btoa("\nfinal-hidden-line"));
       line(2,"APKC_TTY_EXIT 0");
@@ -142,6 +161,20 @@ const server=http.createServer((q,r)=>{
     await page.getByText("second-local-line",{exact:true}).waitFor();
     await page.getByText("final-hidden-line",{exact:true}).waitFor();
     assert.equal(await page.evaluate(()=>vmCount),1);
+    if(bridgeFailure){
+      for(const mode of ["mixed","jar"]){
+        await page.goto(origin);
+        await page.locator("#executable-mode").selectOption(mode);
+        await page.locator("#jar-file").setInputFiles(fixture);
+        await page.locator("#boot-jar").tap();
+        await page.waitForFunction(()=>window.vm?.listeners["serial0-output-byte"]);
+        await page.evaluate(()=>line(0,"APKC_LOCAL_JAR_DISPLAY_FAILED"));
+        await page.waitForFunction(()=>window.vm===null);
+        assert(await terminal.isHidden()&&await canvas.isHidden());
+        assert.match(await page.locator("#status").textContent(),/No se pudo abrir la pantalla X11/);
+      }
+      console.log("APKC_X11_EARLY_UNADMITTED_AND_LEGACY_DISPLAY_FAILURE_STILL_FATAL_OK");
+    }
     assert.deepEqual(bad,[]);
     console.log("APKC_MIXED_MOBILE_ONE_VM_TWO_UARTS_VALID_FRAME_TOGGLE_AND_HISTORY_OK",wide?"1024x768":"640x480");
   }catch(error){console.error("fixture",await page.locator("#status").textContent(),bad);throw error;}

@@ -69,6 +69,24 @@ setup_tty() {
   echo APKC_LOCAL_JAR_CONTROLLING_TTY_READY
   echo APKC_LOCAL_JAR_STARTED_AS_UID_1000
 }
+watch_mixed_capture() {
+  local closing="$1" child= cancelled=0
+  shift
+  stop_capture() {
+    $B kill "$child" 2>/dev/null || true
+    wait "$child" 2>/dev/null || true
+    exit 0
+  }
+  trap 'if [ -n "$child" ]; then stop_capture; else cancelled=1; fi' TERM
+  # Background launch itself must be checked too (e.g. a JVM cannot start).
+  # Explicit stdin avoids the default /dev/null for an async command.
+  "$@" <&9 9<&- &
+  child=$!
+  [ "$cancelled" = 0 ] || stop_capture
+  wait "$child" || true
+  # A crashed producer can leave a partial frame on UART0.
+  [ -f "$closing" ] || printf '\nAPKC_LOCAL_JAR_DISPLAY_FAILED\n'
+}
 prepare_terminal_terminfo() {
   # mke2fs copies host ownership. Normalize the fixed trusted image paths
   # before starting the JAR (opt and its descendants cannot be JAR input).
@@ -336,17 +354,22 @@ if [ "$mixed" = 1 ]; then
  $B stty -F /dev/ttyS1 raw -echo ispeed 115200 ospeed 115200 || reject_mixed
  setup_tty /dev/ttyS2 || reject_mixed
  prepare_terminal_terminfo || echo APKC_TTY_TERMINFO_UNAVAILABLE
- "$JAVA" -Xint -XX:ActiveProcessorCount=1 -Xmx96m -Djava.awt.headless=false \
-  -jar /opt/swing-frame.jar "$bridge" < /dev/ttyS1 &
- capture_pid=$!
+ capture_state=$($B mktemp -d /tmp/apkc-mixed.XXXXXX) || reject_mixed
  echo APKC_LOCAL_JAR_MIXED_X11_V1
+ watch_mixed_capture "$capture_state/closing" \
+  "$JAVA" -Xint -XX:ActiveProcessorCount=1 -Xmx96m -Djava.awt.headless=false \
+  -jar /opt/swing-frame.jar "$bridge" 9< /dev/ttyS1 &
+ capture_pid=$!
  set -- --mixed-x11
  if [ -n "$module" ]; then set -- "$@" "$module"; fi
  # Exactly one admitted application launch, by the PTY broker. The bridge
  # above only samples the private display; it never launches the JAR.
  as_user /opt/apkc-tty "$@" < /dev/ttyS2 > /dev/ttyS2 || echo APKC_TTY_ERROR bridge
+ : > "$capture_state/closing"
  $B kill "$capture_pid" "$xvfb" 2>/dev/null || true
  wait "$capture_pid" "$xvfb" 2>/dev/null || true
+ $B rm -f "$capture_state/closing"
+ $B rmdir "$capture_state"
  exec $B sleep 3600
 fi
 (

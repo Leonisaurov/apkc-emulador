@@ -75,6 +75,12 @@ terminal, pero no redibuja su DOM ni sube imágenes al canvas. Las
 respuestas del protocolo necesarias para que el proceso no se bloquee
 siguen limitadas. Nada pausa el proceso huésped.
 
+Si el puente X11 informa un fallo después de admitir el modo combinado,
+la vista gráfica se cierra y la consola conserva la sesión y su entrada.
+Antes de validar el arranque aislado o en el modo solo gráfico, el mismo
+fallo sigue cerrando la sesión. Esto no recupera el puente X11 ni relanza
+el JAR.
+
 Compila `IdleViewsProbe.java` y empaquétalo con
 `jar cfe idle-views.jar IdleViewsProbe IdleViewsProbe.class`. Ejecuta:
 

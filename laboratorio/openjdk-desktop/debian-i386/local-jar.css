@@ -21,6 +21,8 @@ select, button, input { min-height: 44px; max-width: 100%; font: inherit; }
 #openjdk:focus-visible { outline-width: 3px; }
 .guest-keys { display: grid; grid-template-columns: minmax(0, 1fr); max-width: 36rem; }
 .guest-key-row { display: flex; gap: .5rem; }
+#guest-navigation { flex-wrap: wrap; }
+#guest-navigation button { min-width: 44px; }
 #guest-text { min-width: 0; width: 100%; }
 #guest-key-hint { max-width: 58ch; }
 

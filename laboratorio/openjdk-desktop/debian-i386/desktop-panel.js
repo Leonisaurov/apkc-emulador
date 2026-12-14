@@ -110,7 +110,7 @@ export function desktopPanel(vm, canvas, session, onMarker, onFrame, {tall=false
   let frame = 0, drawn = 0, decoding = 0, pointer = null;
   let suspended=false, epoch=0, captureEpoch=0, forceFresh=false, resumeAfterClick=false;
   const inputBlocked=()=>closed||suspended||(forceFresh&&refresh.isCorrelated());
-  let refreshTimers = [], dragTimer, dragProbe = false, dragSampleAt = 0, dragSupported = false, ctrlSupported = false, specialSupported = false, pathTextSupported = false, caseTextSupported = false;
+  let refreshTimers = [], dragTimer, dragProbe = false, dragSampleAt = 0, dragSupported = false, ctrlSupported = false, specialSupported = false, navigationSupported = false, pathTextSupported = false, caseTextSupported = false;
   let warmupTimer, warmupID=0, warmupStage=0, warmupDecode=false;
   function cancelWarmup() {
     clearTimeout(warmupTimer);
@@ -281,6 +281,7 @@ export function desktopPanel(vm, canvas, session, onMarker, onFrame, {tall=false
       if (complete === "APKC_LOCAL_JAR_POINTER_V1" && session.acceptsFrame()) dragSupported = true;
       if (complete === "APKC_LOCAL_JAR_CLICK_RECEIPT_V1" && session.acceptsFrame()) clickReceipts = true;
       if (complete === "APKC_LOCAL_JAR_SPECIAL_KEYS_V1" && session.acceptsFrame()) specialSupported = true;
+      if (complete === "APKC_LOCAL_JAR_NAVIGATION_KEYS_V1" && session.acceptsFrame()) navigationSupported = true;
       if (complete === "APKC_LOCAL_JAR_PATH_TEXT_V1" && session.acceptsFrame()) pathTextSupported = true;
       if (complete === "APKC_LOCAL_JAR_CASE_TEXT_V1" && session.acceptsFrame()) caseTextSupported = true;
       if (complete === "APKC_LOCAL_JAR_CTRL_V1" && session.acceptsFrame()) ctrlSupported = true;
@@ -445,8 +446,22 @@ export function desktopPanel(vm, canvas, session, onMarker, onFrame, {tall=false
     settle();
     return true;
   }
+  const navigationKeys={ArrowUp:"up",ArrowDown:"down",ArrowLeft:"left",ArrowRight:"right"};
+  function navigationKey(key) {
+    if (inputBlocked() || !screenReady || !navigationSupported || canvas.hidden || document?.hidden || pointer || enter ||
+        !session.acceptsFrame() || !["up","down","left","right"].includes(key)) return false;
+    clearTimeout(timer);
+    flush();
+    send("N " + key);
+    settle();
+    return true;
+  }
   function keydown(ev) {
     if (inputBlocked() || !screenReady || canvas.hidden || document?.hidden || pointer?.held || ev.isComposing || ev.altKey || ev.ctrlKey || ev.metaKey) return;
+    if (Object.hasOwn(navigationKeys, ev.key)) {
+      if (!ev.repeat && !ev.shiftKey && navigationKey(navigationKeys[ev.key])) ev.preventDefault();
+      return;
+    }
     if (ev.key === "Enter") {
       ev.preventDefault();
       if (!ev.repeat) pressEnter();
@@ -486,7 +501,7 @@ export function desktopPanel(vm, canvas, session, onMarker, onFrame, {tall=false
       refresh.resume();
     },
     warmup, settle, typeText, pressEnter, ctrlLetter, supportsCtrl:()=>ctrlSupported&&!closed,
-    specialKey, supportsCaseText:()=>caseTextSupported&&!closed, supportsPathText:()=>pathTextSupported&&!closed, supportsSpecial:()=>specialSupported&&!closed,
+    specialKey, navigationKey, supportsNavigation:()=>navigationSupported&&!closed, supportsCaseText:()=>caseTextSupported&&!closed, supportsPathText:()=>pathTextSupported&&!closed, supportsSpecial:()=>specialSupported&&!closed,
     close() {
       loseFocus();
       refresh.close();

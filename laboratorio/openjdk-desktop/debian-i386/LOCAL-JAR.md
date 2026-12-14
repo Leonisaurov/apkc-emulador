@@ -476,3 +476,11 @@ final. El botón Swing debe cambiar de azul a verde únicamente si la JVM
 puede leer ese recurso. Pasar `1` al empaquetador genera el control de
 1 MiB, también válido para una imagen sin v2. No uses el JAR de prueba
 en la JVM del host; el arnés lo abre mediante el selector en Chromium.
+
+
+Con `APKC_LOCAL_JAR_NAVIGATION_KEYS_V1`, las cuatro flechas sin
+modificadores del Canvas y los botones táctiles rotulados envían una sola
+pulsación X11 por acción (`N up/down/left/right`). No se envían al PTY,
+no se repiten al mantenerlas pulsadas y un invitado anterior no las
+recibe. La consola, una ventana oculta o los cuadros no aceptados
+conservan sus reglas actuales de entrada.

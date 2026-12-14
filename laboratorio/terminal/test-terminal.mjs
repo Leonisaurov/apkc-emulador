@@ -977,3 +977,23 @@ assert.equal(mouseMode.sgrMouseButtons,false,"normal tracking without SGR is not
 send("\x1b[?1006h\x1bc",mouseMode);
 assert.equal(mouseMode.sgrMouseButtons,false,"RIS clears guest subscription");
 console.log("APKC_TERMINAL_SGR_MOUSE_SPLIT_MODES_QUERY_AND_RESET_OK");
+
+
+// Modified xterm navigation never drops the modifier or falls into C0.
+for(const applicationCursor of [false,true]){
+  for(const [event,expected] of [
+    [{key:"ArrowLeft",code:"ArrowLeft",shiftKey:true},"\x1b[1;2D"],
+    [{key:"ArrowUp",code:"ArrowUp",ctrlKey:true},"\x1b[1;5A"],
+    [{key:"Home",code:"Home",ctrlKey:true,shiftKey:true},"\x1b[1;6H"],
+    [{key:"End",code:"End",shiftKey:true},"\x1b[1;2F"],
+    [{key:"Insert",code:"Insert",ctrlKey:true},"\x1b[2;5~"],
+    [{key:"Delete",code:"Delete",ctrlKey:true,shiftKey:true},"\x1b[3;6~"],
+    [{key:"PageUp",code:"PageUp",shiftKey:true},"\x1b[5;2~"],
+    [{key:"PageDown",code:"PageDown",ctrlKey:true},"\x1b[6;5~"],
+  ])assert.deepEqual(encodeKey(event,applicationCursor),e.encode(expected));
+}
+assert.equal(encodeKey({key:"ArrowLeft",code:"ArrowLeft",altKey:true}),null);
+assert.equal(encodeKey({key:"ArrowLeft",code:"ArrowLeft",metaKey:true,ctrlKey:true}),null);
+assert.equal(encodeKey({key:"ArrowLeft",code:"ArrowLeft",isComposing:true,shiftKey:true}),null);
+assert.equal(encodeKey({key:"ArrowLeft",code:"Numpad4",ctrlKey:true},true,true),null);
+console.log("APKC_TERMINAL_XTERM_MODIFIED_NAVIGATION_RETAINS_MODIFIERS_AND_OWNERSHIP_OK");
