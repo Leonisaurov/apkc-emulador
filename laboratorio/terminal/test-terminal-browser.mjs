@@ -576,6 +576,31 @@ try{
   });
   assert.deepEqual(modeReplies,["no reply","\x1b[?2004;2$y\x1b[?2004;1$y\x1b[?1000;0$y\x1b[0n","\x1b[?25;1$y".repeat(4),"no reply"]);
   console.log("APKC_CHROMIUM_DECRQM_SHARED_PTY_REPLY_BUDGET_OK");
+  const devices=["vt100","xterm-256color"].map(term=>[...execFileSync("tput",["-T",term,"u9"])]);
+  assert.deepEqual(devices,[[27,90],[27,91,99]]);
+  const identification=await page.evaluate(([decid,da1])=>{
+    const e=new TextEncoder(),term=window.apkcTerminalFixture,receipt=document.querySelector("#receipt");
+    const read=()=>String.fromCharCode(...receipt.textContent.slice(7).split(" ").map(s=>parseInt(s,16)));
+    const now=window.performance.now()+12000;
+    Object.defineProperty(window.performance,"now",{configurable:true,value:()=>now});
+    try{
+      term.output(e.encode("\x1bc\x1b[?25l\x1b[31mKEEP"));
+      receipt.textContent="no reply";
+      term.output(Uint8Array.from(decid.slice(0,1)));
+      const incomplete=receipt.textContent;
+      term.output(Uint8Array.from([...decid.slice(1),...da1,...e.encode("\x1b[5n")]));
+      const ordered=read();
+      term.output(e.encode("\x1b[c".repeat(20)));
+      const remaining=read();
+      receipt.textContent="no reply";
+      term.output(e.encode("\x1b[?1;0c\x1b[>c\x1b[=c"+ "\x1b[c"));
+      return [incomplete,ordered,remaining,receipt.textContent];
+    }finally{delete window.performance.now;}
+  },devices);
+  assert.deepEqual(identification,["no reply","\x1b[?1;0c\x1b[?1;0c\x1b[0n","\x1b[?1;0c".repeat(5),"no reply"]);
+  await visibleRows.first().getByText("KEEP",{exact:true}).waitFor();
+  assert.equal(await visibleRows.first().getByText("KEEP",{exact:true}).evaluate(n=>getComputedStyle(n).color),"rgb(224, 91, 98)");
+  console.log("APKC_TOUCH_CHROMIUM_REAL_TERMINFO_DA1_DECID_STATIC_REPLY_OK");
   const irm=["smir","rmir"].map(cap=>[...execFileSync("tput",["-T","vt220",cap])]);
   assert.deepEqual(irm,[[27,91,52,104],[27,91,52,108]]);
   await page.evaluate(([on,off])=>{

@@ -423,7 +423,7 @@ assert.deepEqual(reportOut("\x1b[3;7r\x1b[?6h\x1b[2;8H\x1b[6n\x1b[?6l\x1b[6n"),
   ["\x1b[2;8R","\x1b[1;1R"],"origin mode counts from top margin; resetting homes");
 assert.deepEqual(reportOut("\x1b[3;7r\x1b[?6h\x1b[4;2H\x1b[?1049h\x1b[6n\x1b[?1049l\x1b[6n\x1bc\x1b[6n"),
   ["\x1b[1;1R","\x1b[4;2R","\x1b[1;1R"],"alternate screen and RIS use current cursor only");
-const silence="\x1b[?6n\x1b[?15n\x1b[6;5n\x1b[6:n\x1b[6 n\x1b[1n\x1b[c\x1b]52;c;?\x07\x1b[6\x18n";
+const silence="\x1b[?6n\x1b[?15n\x1b[6;5n\x1b[6:n\x1b[6 n\x1b[1n\x1b[>c\x1b]52;c;?\x07\x1b[6\x18n";
 assert.deepEqual(reportOut(silence),[],"reply allowlist excludes private and host state");
 assert.equal(reportOut("\x1b[5n".repeat(1000)).length,MAX_DSR_BURST,"bounded single-chunk queue");
 let now=0;const replyCredit=terminalReplyBudget(()=>now);
@@ -937,3 +937,15 @@ assert.equal(row(0,legacy).trim(),"");
 send("OTHER\x1b[?47l\x1bc\x1b[?47h",legacy);
 assert.equal(row(0,legacy).trim(),"");
 console.log("APKC_TERMINAL_LEGACY_ALT_PAGE_RETAIN_RESIZE_ISOLATE_RESET_OK");
+
+const identify=new TerminalModel(8,4);
+const basic="\x1b[?1;0c";
+send("\x1b[31mMARK",identify);
+assert.deepEqual(send("\x1b",identify),[]);
+assert.deepEqual(send("Z\x1b[c\x1b[0c",identify),[basic,basic,basic]);
+assert.deepEqual(send("\x1b[?1;0c\x1b[>c\x1b[=c\x1b[1c\x1b[;c\x1b[00c\x1b[0;0c\x1b)Z\x1b[\x18c",identify),[]);
+assert.equal(row(0,identify),"MARKc   ");
+assert.equal(identify.screen.grid[0][4].fg,1);
+const burst=send("\x1b[c\x1b[5n".repeat(MAX_DSR_BURST),identify);
+assert.deepEqual(burst,Array.from({length:MAX_DSR_BURST},(_,i)=>i%2?"\x1b[0n":basic));
+console.log("APKC_TERMINAL_DA1_DECID_STATIC_NO_ECHO_AND_SHARED_BOUND_OK");

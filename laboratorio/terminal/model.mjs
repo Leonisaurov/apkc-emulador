@@ -17,6 +17,7 @@ function directColor(rgb){
 const MAX_COLUMNS=240, MAX_ROWS=80, MAX_CSI_CHARS=48, MAX_PARAMS=16;
 export const MAX_TERMINAL_REPLY_BURST=8;
 export const MAX_DSR_BURST=MAX_TERMINAL_REPLY_BURST; // existing status-report test/API alias
+const BASIC_DEVICE_ATTRIBUTES="\x1b[?1;0c"; // VT100 class, no optional hardware/extensions.
 const MAX_IMAGES=4, MAX_IMAGE_PIXELS=262144;
 const blank=Object.freeze({ch:" ",fg:-1,bg:-1,ul:-1,bold:false,faint:false,inverse:false,italic:false,underline:false,strike:false,overline:false,blink:false,conceal:false});
 const normal=Object.freeze({fg:-1,bg:-1,ul:-1,bold:false,faint:false,inverse:false,italic:false,underline:false,strike:false,overline:false,blink:false,conceal:false});
@@ -537,8 +538,12 @@ export class TerminalModel {
     const frame=this.styleStack.pop();
     if(frame)this.attr={...this.attr,...frame};
   }
+  reportDeviceAttributes(replies){
+    if(replies&&replies.length<MAX_TERMINAL_REPLY_BURST)replies.push(BASIC_DEVICE_ATTRIBUTES);
+  }
   csi(final,replies){
     const seq=this.sequence;
+    if(final==="c"&&(seq===""||seq==="0")){this.reportDeviceAttributes(replies);return;}
     if(final==="p"&&seq==="!"){this.softReset();return;}
     if((final==="{"||final==="p")&&seq.endsWith("#")){
       this.pushStyle(seq.slice(0,-1));
@@ -791,7 +796,8 @@ export class TerminalModel {
       if(!direct)return;
       if(ch==="["){this.state="csi";this.lastGraphic=graphic;return;}
       if("]P_^X".includes(ch)){this.startString({"]":"osc",P:"dcs",_:"apc"}[ch]??null);return;}
-      if(ch==="7")this.save(true);
+      if(ch==="Z")this.reportDeviceAttributes(replies); // legacy DECID (vt100 u9)
+      else if(ch==="7")this.save(true);
       else if(ch==="8")this.restore(true);
       else if(ch==="="||ch===">")this.applicationKeypad=ch==="=";
       else if(ch==="n"||ch==="o")this.screen.gl=ch==="n"?2:3;
