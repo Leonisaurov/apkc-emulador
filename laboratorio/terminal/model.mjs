@@ -37,7 +37,7 @@ export class TerminalModel {
     this.cols=dim(cols,MAX_COLUMNS);
     this.rows=dim(rows,MAX_ROWS);
     this.main=this.newScreen();
-    this.alt=null;
+    this.clearAlternate();
     this.historyVersion=0;this.clearScrollback();
     this.attr=normal;
     this.styleStack=[];this.styleOverflow=0;
@@ -170,7 +170,7 @@ export class TerminalModel {
   reset(){
     this.clearScrollback();
     this.main=this.newScreen();
-    this.alt=null;
+    this.clearAlternate();
     this.attr=normal;
     this.styleStack=[];this.styleOverflow=0;
     this.cursorVisible=true;this.cursorStyle=2;this.applicationCursor=false;this.applicationKeypad=false;this.bracketedPaste=false;this.autoWrap=true;this.insertMode=false;this.newLineMode=false;this.backarrowSendsBs=false;this.reverseScreen=false;
@@ -179,13 +179,36 @@ export class TerminalModel {
     this.decoder=new TextDecoder("utf-8");
     this.resetParser();
   }
+  clearAlternate(){
+    this.alt=null;this.alternateMode=0;this.parkedAlternate=null;
+    this.mainAltAttr=null;this.parkedAltAttr=null;
+  }
+  setAlternate(mode,enabled){
+    if(enabled){
+      if(this.alt)return;
+      this.resetGraphicTransfers();
+      this.mainAltAttr=this.attr;
+      this.alt=(mode===47?this.parkedAlternate:null)??this.newScreen();
+      this.attr=(mode===47?this.parkedAltAttr:null)??normal;
+      this.alternateMode=mode;
+      this.parkedAlternate=null;this.parkedAltAttr=null;
+    }else if(this.alternateMode===mode){
+      this.resetGraphicTransfers();
+      if(mode===47){
+        this.parkedAlternate=this.alt;
+        this.parkedAltAttr=this.attr;
+      }
+      this.alt=null;this.alternateMode=0;
+      this.attr=this.mainAltAttr??normal;this.mainAltAttr=null;
+    }
+  }
   resize(cols,rows){
     cols=dim(cols,MAX_COLUMNS);rows=dim(rows,MAX_ROWS);
     if(cols===this.cols&&rows===this.rows)return false;
     this.lastCell=null;
     const heightChanged=rows!==this.rows;
     this.cols=cols;this.rows=rows;
-    for(const b of [this.main,this.alt]){
+    for(const b of [this.main,this.alt,this.parkedAlternate]){
       if(!b)continue;
       b.grid=b.grid.slice(0,rows).map(row=>row.slice(0,cols).concat(Array(Math.max(0,cols-row.length)).fill(blank)));
       while(b.grid.length<rows)b.grid.push(this.newRow());
@@ -561,7 +584,7 @@ export class TerminalModel {
         case 25:mode=this.cursorVisible;break;
         case 66:mode=this.applicationKeypad;break;
         case 67:mode=this.backarrowSendsBs;break;
-        case 1049:mode=!!this.alt;break;
+        case 47:case 1049:mode=this.alternateMode===code;break;
         case 2004:mode=this.bracketedPaste;break;
       }
       replies.push(`\x1b[${dec?"?":""}${code};${mode===undefined?0:mode?1:2}$y`);
@@ -606,6 +629,7 @@ export class TerminalModel {
           if(!enabled){
             this.main.wrap=false;
             if(this.alt)this.alt.wrap=false;
+            if(this.parkedAlternate)this.parkedAlternate.wrap=false;
           }
         }else if(code===12){
           // AT&T 610 cursor blink: preserve its DECSCUSR shape and DECTCEM visibility.
@@ -616,10 +640,9 @@ export class TerminalModel {
         else if(code===67)this.backarrowSendsBs=enabled;
         else if(code===2004)this.bracketedPaste=enabled;
         else if(code===1048){if(enabled)this.save(true);else this.restore(true);}
-        else if(code===1049){
-          if(enabled&&!this.alt){this.resetGraphicTransfers();this.mainAltAttr=this.attr;this.alt=this.newScreen();this.attr=normal;}
-          if(!enabled&&this.alt){this.resetGraphicTransfers();this.alt=null;this.attr=this.mainAltAttr??normal;this.mainAltAttr=null;}
-        }
+        // Legacy xterm-r6/rxvt terminfo preserves the bounded alternate page
+        // on ?47l; the modern ?1049 path still opens a fresh empty page.
+        else if(code===47||code===1049)this.setAlternate(code,enabled);
       }
       return;
     }
@@ -773,7 +796,7 @@ export class TerminalModel {
       else if(ch==="="||ch===">")this.applicationKeypad=ch==="=";
       else if(ch==="n"||ch==="o")this.screen.gl=ch==="n"?2:3;
       else if(this.singleShiftControl(n+64)||this.indexControl(n+64))return;
-      else if(ch==="c"){this.clearScrollback();this.resetGraphicTransfers();this.resetTabs();this.main=this.newScreen();this.alt=null;this.attr=normal;this.styleStack=[];this.styleOverflow=0;this.cursorVisible=true;this.cursorStyle=2;this.applicationCursor=false;this.applicationKeypad=false;this.bracketedPaste=false;this.autoWrap=true;this.insertMode=false;this.newLineMode=false;this.backarrowSendsBs=false;this.reverseScreen=false;}
+      else if(ch==="c"){this.clearScrollback();this.resetGraphicTransfers();this.resetTabs();this.main=this.newScreen();this.clearAlternate();this.attr=normal;this.styleStack=[];this.styleOverflow=0;this.cursorVisible=true;this.cursorStyle=2;this.applicationCursor=false;this.applicationKeypad=false;this.bracketedPaste=false;this.autoWrap=true;this.insertMode=false;this.newLineMode=false;this.backarrowSendsBs=false;this.reverseScreen=false;}
       return;
     }
     if(this.state==="csi"||this.state==="csiDiscard"){

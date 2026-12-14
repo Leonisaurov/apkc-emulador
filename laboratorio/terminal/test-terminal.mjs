@@ -918,3 +918,22 @@ assert.deepEqual(wrappingHistory.previousOutput(),["ABCD"],"printing past the ri
 wrappingHistory.clearScrollback();
 assert.deepEqual(wrappingHistory.previousOutput(),[]);
 console.log("APKC_TERMINAL_SCROLLBACK_MAIN_NATURAL_REDACTED_LIMIT_CLEAR_AND_EXIT_OK");
+
+const legacy=new TerminalModel(8,4);
+send("MAIN\x1b[31m\x1b7\x1b[?4",legacy);send("7hALT",legacy);
+assert.equal(row(0,legacy).trim(),"ALT");
+assert.deepEqual(send("\x1b[?47$p\x1b[?1049$p",legacy),["\x1b[?47;1$y","\x1b[?1049;2$y"]);
+send("\x1b[?47h\x1b[?1049l",legacy);
+assert.equal(row(0,legacy).trim(),"ALT");
+send("\x1b[?47l\x1b8!",legacy);
+assert.equal(row(0,legacy).trim(),"MAIN!");
+assert.equal(legacy.screen.grid[0][4].fg,1);
+legacy.resize(6,3);
+send("\x1b[?47h",legacy);
+assert.equal(row(0,legacy),"ALT   ");
+assert.equal(legacy.screen.grid.length,3);
+send("\x1b[?47l\x1b[?1049hFRESH\x1b[?1049l\x1b[?47h",legacy);
+assert.equal(row(0,legacy).trim(),"");
+send("OTHER\x1b[?47l\x1bc\x1b[?47h",legacy);
+assert.equal(row(0,legacy).trim(),"");
+console.log("APKC_TERMINAL_LEGACY_ALT_PAGE_RETAIN_RESIZE_ISOLATE_RESET_OK");

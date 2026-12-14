@@ -774,6 +774,21 @@ try{
   assert.match(await visibleRows.first().innerText(),/^TEXT/);
   assert.equal(await modeCursor.evaluate(n=>getComputedStyle(n).color),"rgb(224, 91, 98)");
   console.log("APKC_TOUCH_CHROMIUM_TERMINFO_CVVIS_CNORM_CONTROL_CURSOR_BLINK_OK");
+  const legacyCap=cap=>[...execFileSync("tput",["-T","xterm-r6",cap])];
+  const enterLegacy=legacyCap("smcup"),exitLegacy=legacyCap("rmcup");
+  assert.deepEqual(enterLegacy,[27,55,27,91,63,52,55,104]);
+  assert.deepEqual(exitLegacy,[27,91,50,74,27,91,63,52,55,108,27,56]);
+  await emit([...new TextEncoder().encode("\x1bc\x1b[?25lMAIN"),...enterLegacy.slice(0,-1)]);
+  await emit([...enterLegacy.slice(-1),...new TextEncoder().encode("\x1b[34mMENU")]);
+  await visibleRows.first().getByText("MENU",{exact:true}).waitFor();
+  assert.doesNotMatch(await visibleRows.first().innerText(),/MAIN/);
+  await emit([...exitLegacy,33]);
+  await page.waitForFunction(()=>document.querySelector(".apkc-terminal-row")?.textContent.startsWith("MAIN!"));
+  await emit(enterLegacy);
+  await page.waitForFunction(()=>!document.querySelector(".apkc-terminal-row")?.textContent.trim());
+  await emit(exitLegacy);
+  await page.waitForFunction(()=>document.querySelector(".apkc-terminal-row")?.textContent.startsWith("MAIN!"));
+  console.log("APKC_TOUCH_CHROMIUM_XTERM_R6_REAL_ALT_PAGE_ENTRY_AND_EXIT_OK");
   const blink=ncurses("blink");
   assert.deepEqual(blink,[27,91,53,109]);
   await emit([...new TextEncoder().encode("\x1bc\x1b[44;4m"),...blink,89,
