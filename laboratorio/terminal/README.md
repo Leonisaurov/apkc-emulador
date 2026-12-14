@@ -272,6 +272,13 @@ corresponde; el fondo y el cursor conservan su tratamiento. Se verifica
 con la salida de `tput -T xterm-256color`, secuencias fragmentadas y la
 vista táctil de Chromium. No implica implementar todos los códigos SGR.
 
+La vista oculta las celdas marcadas con SGR 8 (terminfo `invis`) y vuelve
+a mostrar las celdas nuevas desde SGR 28 o reset. Conserva ancho, fondo
+y cursor, pero no pinta subrayado, tachado ni el glifo oculto. La prueba
+táctil de Chromium verifica que ese glifo no está en el DOM. Es sólo
+una presentación visual: el texto original permanece en el modelo
+y no se trata como secreto cifrado.
+
 Las aplicaciones también pueden consultar SIXEL con
 [XTSMGRAPHICS de xterm](https://invisible-island.net/xterm/ctlseqs/ctlseqs.html):
 el emulador devuelve 256 registros y la geometría disponible sin superar

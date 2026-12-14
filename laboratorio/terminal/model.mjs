@@ -17,8 +17,8 @@ const MAX_COLUMNS=240, MAX_ROWS=80, MAX_CSI_CHARS=48, MAX_PARAMS=16;
 export const MAX_TERMINAL_REPLY_BURST=8;
 export const MAX_DSR_BURST=MAX_TERMINAL_REPLY_BURST; // existing status-report test/API alias
 const MAX_IMAGES=4, MAX_IMAGE_PIXELS=262144;
-const blank=Object.freeze({ch:" ",fg:-1,bg:-1,bold:false,faint:false,inverse:false,italic:false,underline:false,strike:false});
-const normal=Object.freeze({fg:-1,bg:-1,bold:false,faint:false,inverse:false,italic:false,underline:false,strike:false});
+const blank=Object.freeze({ch:" ",fg:-1,bg:-1,bold:false,faint:false,inverse:false,italic:false,underline:false,strike:false,conceal:false});
+const normal=Object.freeze({fg:-1,bg:-1,bold:false,faint:false,inverse:false,italic:false,underline:false,strike:false,conceal:false});
 const specialGraphics=Array.from("◆▒␉␌␍␊°±␤␋┘┐┌└┼⎺⎻─⎼⎽├┤┴┬│≤≥π≠£·");
 const clamp=(n,min,max)=>Math.min(max,Math.max(min,n));
 const dim=(n,max)=>Number.isFinite(n)?clamp(Math.trunc(n),1,max):1;
@@ -321,6 +321,7 @@ export class TerminalModel {
       else if(p===4||p===24)attr.underline=p===4;
       else if(p===7)attr.inverse=true;
       else if(p===27)attr.inverse=false;
+      else if(p===8||p===28)attr.conceal=p===8;
       else if(p===9||p===29)attr.strike=p===9;
       else if(p===39)attr.fg=-1;
       else if(p===49)attr.bg=-1;

@@ -195,7 +195,7 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
     if(a.faint)fg=faintForeground(fg,bg);
     const cellFg=fg,cellBg=bg;
     if(cursorStyle===1||cursorStyle===2)[fg,bg]=[DEFAULT_BG,DEFAULT_FG];
-    return {fg,bg,cellFg,cellBg,bold:a.bold,italic:a.italic,underline:a.underline,strike:a.strike,cursorStyle};
+    return {fg,bg,cellFg,cellBg,bold:a.bold,italic:a.italic,underline:!a.conceal&&a.underline,strike:!a.conceal&&a.strike,cursorStyle};
   }
   function paint(){
     frame=null;
@@ -235,7 +235,9 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
           line.append(span);
           previous=id;
         }
-        text+=cells[x].ch;
+        // Conceal hides only the rendered glyph, not its cell or background.
+        // No glyph in the DOM also keeps selections/accessibility from revealing it.
+        text+=cells[x].conceal?" ":cells[x].ch;
       }
       if(span)span.textContent=text;
       if(old)old.line.replaceWith(line);

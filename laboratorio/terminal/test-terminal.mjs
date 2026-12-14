@@ -21,7 +21,7 @@ console.log("APKC_TERMINAL_DECSCUSR_BOUNDED_SPLIT_MODES_AND_RESET_OK");
 
 send("red\x1b[31");
 send(";44;1m!\x1b[0m\r\nsecond");
-assert.deepEqual(m.screen.grid[0][3],{ch:"!",fg:1,bg:4,bold:true,faint:false,inverse:false,italic:false,underline:false,strike:false});
+assert.deepEqual(m.screen.grid[0][3],{ch:"!",fg:1,bg:4,bold:true,faint:false,inverse:false,italic:false,underline:false,strike:false,conceal:false});
 assert.equal(row(1),"second  ");
 send("\x1b[2D?\x1b[K");
 assert.equal(row(1),"seco?   ");
@@ -580,3 +580,12 @@ assert.equal(row(3,copy),"  XY     ");
 csend("\x1b[?1049l");
 assert.deepEqual(copy.screen.grid,savedCopy,"alternate page and main page stay isolated");
 console.log("APKC_VT_DECCRA_OVERLAP_CLIP_ORIGIN_RENDITION_AND_PAGE_OK");
+
+const concealed=new TerminalModel(12,3);
+send("\x1b[41;4;9;8mQ\x1b7\x1b[28mA\x1b8S\x1b[0m!\x1b[8mN\x1b[?1049hV\x1b[?1049lO",concealed);
+assert.deepEqual(concealed.screen.grid[0].slice(0,5).map(c=>[c.ch,c.conceal,c.bg,c.underline,c.strike]),[
+  ["Q",true,1,true,true],["S",true,1,true,true],["!",false,-1,false,false],["N",true,-1,false,false],["O",true,-1,false,false]
+]);
+send("\x1b[28mP",concealed);
+assert.equal(concealed.screen.grid[0][5].conceal,false);
+console.log("APKC_TERMINAL_SGR_CONCEAL_STATE_OK");

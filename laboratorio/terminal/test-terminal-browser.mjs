@@ -178,6 +178,23 @@ try{
   assert.deepEqual(decorations,[["Both","italic","underline"],["Under","normal","underline"],["Plain","normal","none"]]);
   // The installed xterm terminfo supplies the faint and strike sequences.
   const tputAttr=name=>execFileSync("tput",["-T","xterm-256color",name]);
+  const hidden=Buffer.concat([Buffer.from("\x1bc\x1b[?25l\x1b[44;4;9m["),
+    tputAttr("invis"),Buffer.from("probe\x1b[28m]\x1b[0mDone")]);
+  await page.evaluate(bytes=>{
+    for(const byte of bytes)window.apkcTerminalFixture.output(Uint8Array.of(byte));
+  },[...hidden]);
+  await visibleRows.nth(0).getByText("Done",{exact:true}).waitFor();
+  const conceal=await visibleRows.nth(0).locator("span").evaluateAll(nodes=>nodes.map(node=>{
+    const style=getComputedStyle(node);
+    return [node.textContent,style.backgroundColor,style.textDecorationLine];
+  }));
+  assert.deepEqual(conceal.slice(0,3),[
+    ["[","rgb(106, 155, 224)","underline line-through"],
+    ["     ","rgb(106, 155, 224)","none"],
+    ["]","rgb(106, 155, 224)","underline line-through"]
+  ]);
+  assert(!(await visibleRows.nth(0).textContent()).includes("probe"));
+  console.log("APKC_TERMINAL_CHROMIUM_REAL_TERMINFO_CONCEAL_PRESERVES_BACKGROUND_OK");
   const contrast=Buffer.concat([Buffer.from("\x1bc\x1b[?25l\x1b[1;31;44;4m"),
     tputAttr("dim"),tputAttr("smxx"),Buffer.from("A\x1b[22mB"),
     tputAttr("rmxx"),Buffer.from("C\x1b[2;7mD\x1b[0mE")]);
