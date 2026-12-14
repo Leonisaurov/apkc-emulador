@@ -101,7 +101,7 @@ export function desktopPanel(vm, canvas, session, onMarker, onFrame, {tall=false
   let screenReady = !screen;
   let closed = false, line = "", overflow = false, pending = "", timer, enter = false;
   let frame = 0, drawn = 0, decoding = 0, pointer = null;
-  let refreshTimers = [], dragTimer, dragProbe = false, dragSampleAt = 0, dragSupported = false, ctrlSupported = false, specialSupported = false, pathTextSupported = false;
+  let refreshTimers = [], dragTimer, dragProbe = false, dragSampleAt = 0, dragSupported = false, ctrlSupported = false, specialSupported = false, pathTextSupported = false, caseTextSupported = false;
   let warmupTimer, warmupID=0, warmupStage=0, warmupDecode=false;
   function cancelWarmup() {
     clearTimeout(warmupTimer);
@@ -186,7 +186,8 @@ export function desktopPanel(vm, canvas, session, onMarker, onFrame, {tall=false
   }
   function validText(text) {
     return typeof text==="string" && text.length>=1 && text.length<=12 &&
-      !(pathTextSupported ? /[^a-z0-9.\/-]/ : /[^a-z0-9]/).test(text);
+      !(pathTextSupported ? /[^a-zA-Z0-9.\/-]/ : /[^a-zA-Z0-9]/).test(text) &&
+      (caseTextSupported || !/[A-Z]/.test(text));
   }
   function sendText(text) {
     send((/[.\/-]/.test(text) ? "T2 " : "T ") + text);
@@ -264,6 +265,7 @@ export function desktopPanel(vm, canvas, session, onMarker, onFrame, {tall=false
       if (complete === "APKC_LOCAL_JAR_CLICK_RECEIPT_V1" && session.acceptsFrame()) clickReceipts = true;
       if (complete === "APKC_LOCAL_JAR_SPECIAL_KEYS_V1" && session.acceptsFrame()) specialSupported = true;
       if (complete === "APKC_LOCAL_JAR_PATH_TEXT_V1" && session.acceptsFrame()) pathTextSupported = true;
+      if (complete === "APKC_LOCAL_JAR_CASE_TEXT_V1" && session.acceptsFrame()) caseTextSupported = true;
       if (complete === "APKC_LOCAL_JAR_CTRL_V1" && session.acceptsFrame()) ctrlSupported = true;
       if (complete === "APKC_LOCAL_JAR_FRAME_REUSE_V1" && session.acceptsFrame()) canReuse = true;
       if (complete === "APKC_LOCAL_JAR_REFRESH_RECEIPT_V1" && (session.acceptsBridge?.() ?? session.acceptsFrame())) refresh.negotiate();
@@ -390,7 +392,8 @@ export function desktopPanel(vm, canvas, session, onMarker, onFrame, {tall=false
     if (pending) { enter = true; flush(); }
     else if (!enter) { send("E"); settle(); }
   }
-  function typeText(text) {
+  function typeText(text, legacyFold=false) {
+    if (legacyFold && !caseTextSupported && typeof text==="string") text=text.toLowerCase();
     if (!screenReady || closed || canvas.hidden || document?.hidden || pointer?.held || !validText(text)) return false;
     clearTimeout(timer);
     flush();
@@ -441,7 +444,7 @@ export function desktopPanel(vm, canvas, session, onMarker, onFrame, {tall=false
     probe: () => {cancelWarmup();refresh.request();},
     pollStartup: () => refresh.poll(decoding!==0),
     warmup, settle, typeText, pressEnter, ctrlLetter, supportsCtrl:()=>ctrlSupported&&!closed,
-    specialKey, supportsPathText:()=>pathTextSupported&&!closed, supportsSpecial:()=>specialSupported&&!closed,
+    specialKey, supportsCaseText:()=>caseTextSupported&&!closed, supportsPathText:()=>pathTextSupported&&!closed, supportsSpecial:()=>specialSupported&&!closed,
     close() {
       loseFocus();
       refresh.close();

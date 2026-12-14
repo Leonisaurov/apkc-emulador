@@ -292,6 +292,7 @@ public final class SwingGuestSerialDisplay {
                     System.out.println("APKC_LOCAL_JAR_CTRL_V1");
                     System.out.println("APKC_LOCAL_JAR_SPECIAL_KEYS_V1");
                     System.out.println("APKC_LOCAL_JAR_PATH_TEXT_V1");
+                    System.out.println("APKC_LOCAL_JAR_CASE_TEXT_V1");
                 }
                 if (refresh != null) {
                     if (cached == null) cached = new ReusableCapture(width, height);
@@ -318,16 +319,16 @@ public final class SwingGuestSerialDisplay {
                         break;
                     case "T":
                         pointer.requireIdle();
-                        if (words.length != 2 || !words[1].matches("[a-z0-9]{1,12}"))
+                        if (words.length != 2 || !line.equals("T " + words[1]))
                             throw new IllegalArgumentException("invalid text");
-                        for (char c : words[1].toCharArray()) key(robot, KeyEvent.getExtendedKeyCodeForChar(c));
+                        typeText(words[1], false, x11 != null, robot::keyPress, robot::keyRelease);
                         break;
                     case "T2":
                         pointer.requireIdle();
                         // Bounded X11 keyboard input only, not a filesystem API or shell.
-                        if (x11 == null || words.length != 2 || !line.equals("T2 " + words[1]) || !words[1].matches("[a-z0-9./-]{1,12}"))
+                        if (x11 == null || words.length != 2 || !line.equals("T2 " + words[1]))
                             throw new IllegalArgumentException("invalid path text");
-                        for (char c : words[1].toCharArray()) key(robot, KeyEvent.getExtendedKeyCodeForChar(c));
+                        typeText(words[1], true, true, robot::keyPress, robot::keyRelease);
                         break;
                     case "E":
                         pointer.requireIdle();
@@ -375,6 +376,24 @@ public final class SwingGuestSerialDisplay {
                         throw new IllegalArgumentException("unknown fixture event");
                 }
                 frame(robot, width, height);
+            }
+        }
+    }
+
+    static void typeText(String text, boolean path, boolean preserveCase,
+                         java.util.function.IntConsumer press, java.util.function.IntConsumer release) {
+        String letters = preserveCase ? "a-zA-Z" : "a-z";
+        if (!text.matches("[" + letters + (path ? "0-9./-" : "0-9") + "]{1,12}"))
+            throw new IllegalArgumentException("invalid typed text");
+        for (char c : text.toCharArray()) {
+            boolean upper = c >= 'A' && c <= 'Z';
+            int code = KeyEvent.getExtendedKeyCodeForChar(c);
+            if (upper) press.accept(KeyEvent.VK_SHIFT);
+            try {
+                press.accept(code);
+                release.accept(code);
+            } finally {
+                if (upper) release.accept(KeyEvent.VK_SHIFT);
             }
         }
     }

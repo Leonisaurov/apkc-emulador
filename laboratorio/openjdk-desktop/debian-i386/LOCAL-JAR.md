@@ -212,7 +212,10 @@ botón sin emitir otro clic. El desplazamiento normal sigue disponible
 
 Para escribir, toca primero el campo dentro de la ventana X11 y luego usa
 **Escribir en la ventana** para abrir el teclado del navegador. **Enviar** pasa
-hasta 12 letras sin acentos o números por vez; el protocolo convierte las letras
+hasta 12 letras ASCII o números por vez. Cuando el puente X11 anuncia
+`APKC_LOCAL_JAR_CASE_TEXT_V1`, tanto el formulario táctil como el teclado sobre
+el lienzo respetan mayúsculas y minúsculas; el puente suelta Mayús después de
+cada letra mayúscula. Con un puente antiguo el formulario conserva su conversión
 a minúsculas. **Enter** envía esa tecla a la ventana. Para un atajo, escribe
 una letra y pulsa **Ctrl + letra**; por ejemplo, `m` envía Ctrl+M a la ventana
 activa de X11. El botón solo aparece si el puente del invitado lo anuncia.

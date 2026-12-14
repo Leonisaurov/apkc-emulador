@@ -36,10 +36,11 @@ wideDesktop.addEventListener("change",()=>{if(wideDesktop.checked) tallDesktop.c
 const guestKeys = document.getElementById("guest-keys");
 const guestText = document.getElementById("guest-text");
 const guestKeyHint = document.getElementById("guest-key-hint");
-function showPathText(show) {
+function showPathText(show, preserveCase=false) {
   guestText.pattern = show ? "[a-zA-Z0-9.\\x2f\\x2d]{1,12}" : "[a-zA-Z0-9]{1,12}";
   guestKeyHint.textContent = (show ? "Letras sin acento, números y . / -" : "Letras sin acento y números") +
-    ", hasta 12 por envío. Toca primero el campo dentro de la ventana.";
+    ", hasta 12 por envío." + (preserveCase ? " Se conservan las mayúsculas." : "") +
+    " Toca primero el campo dentro de la ventana.";
 }
 const guestEnter = document.getElementById("guest-enter");
 const guestCtrl = document.getElementById("guest-ctrl");
@@ -61,7 +62,7 @@ let terminalCSS;
 
 guestKeys.addEventListener("submit", event => {
   event.preventDefault();
-  if (active?.panel?.typeText(guestText.value.toLowerCase())) guestText.value = "";
+  if (active?.panel?.typeText(guestText.value, true)) guestText.value = "";
 });
 guestEnter.addEventListener("click", () => active?.panel?.pressEnter());
 guestCtrl.addEventListener("click", () => {
@@ -437,7 +438,7 @@ async function openDesktop(builtin) {
       window.frames++;
       guestCtrl.hidden = guestCtrl.disabled = !run.panel.supportsCtrl();
       showGuestSpecial(run.panel.supportsSpecial());
-      showPathText(run.panel.supportsPathText());
+      showPathText(run.panel.supportsPathText(), run.panel.supportsCaseText());
       if (run.ready) return;
       run.ready = true;
       clearInterval(run.pulse);
