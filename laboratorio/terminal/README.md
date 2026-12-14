@@ -370,3 +370,9 @@ aplican ese juego de caracteres por una sola posición y LS2/LS3 lo
 mantienen hasta otro cambio. No se cambia el alfabeto Unicode ni se
 emulan los juegos GR o las fuentes descargables del terminal.
 Referencia: [guía VT240 de Digital](https://vt100.net/dec/ek-vt240-hr-002.pdf#page=33).
+
+La pila de atributos XTerm permite guardar y restaurar el estilo del texto
+en menús anidados (XTPUSHSGR/XTPOPSGR y sus alias), con un límite de diez
+entradas. Se pueden guardar sólo los atributos que ya admite este modelo
+o todos a la vez. No guarda el cursor, la pantalla, la paleta ni las imágenes.
+Referencia: [secuencias de control de XTerm](https://invisible-island.net/xterm/ctlseqs/ctlseqs.html).

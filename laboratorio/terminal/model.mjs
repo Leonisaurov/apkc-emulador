@@ -19,6 +19,8 @@ export const MAX_DSR_BURST=MAX_TERMINAL_REPLY_BURST; // existing status-report t
 const MAX_IMAGES=4, MAX_IMAGE_PIXELS=262144;
 const blank=Object.freeze({ch:" ",fg:-1,bg:-1,bold:false,faint:false,inverse:false,italic:false,underline:false,strike:false,conceal:false});
 const normal=Object.freeze({fg:-1,bg:-1,bold:false,faint:false,inverse:false,italic:false,underline:false,strike:false,conceal:false});
+const MAX_STYLE_STACK=10;
+const styleFields=new Map([[1,"bold"],[2,"faint"],[3,"italic"],[4,"underline"],[7,"inverse"],[8,"conceal"],[9,"strike"],[30,"fg"],[31,"bg"]]);
 const specialGraphics=Array.from("◆▒␉␌␍␊°±␤␋┘┐┌└┼⎺⎻─⎼⎽├┤┴┬│≤≥π≠£·");
 const clamp=(n,min,max)=>Math.min(max,Math.max(min,n));
 const dim=(n,max)=>Number.isFinite(n)?clamp(Math.trunc(n),1,max):1;
@@ -31,6 +33,7 @@ export class TerminalModel {
     this.main=this.newScreen();
     this.alt=null;
     this.attr=normal;
+    this.styleStack=[];this.styleOverflow=0;
     this.cursorVisible=true;this.cursorStyle=2;this.applicationCursor=false;this.applicationKeypad=false;this.bracketedPaste=false;this.autoWrap=true;this.insertMode=false;this.newLineMode=false;this.backarrowSendsBs=false;
     this.resetTabs();
     this.decoder=new TextDecoder("utf-8");
@@ -145,6 +148,7 @@ export class TerminalModel {
     this.main=this.newScreen();
     this.alt=null;
     this.attr=normal;
+    this.styleStack=[];this.styleOverflow=0;
     this.cursorVisible=true;this.cursorStyle=2;this.applicationCursor=false;this.applicationKeypad=false;this.bracketedPaste=false;this.autoWrap=true;this.insertMode=false;this.newLineMode=false;this.backarrowSendsBs=false;
     this.resetTabs();
     this.resetGraphicTransfers();
@@ -434,9 +438,30 @@ export class TerminalModel {
     b.g0=false;b.g1=false;b.g2=false;b.g3=false;b.gl=0;b.singleShift=null;b.protectedText=false;
     b.saved={x:0,y:0,attr:normal,g0:false,g1:false,g2:false,g3:false,gl:0,origin:false,protectedText:false};
   }
+  pushStyle(seq){
+    if(!/^\d{1,4}(;\d{1,4}){0,15}$/.test(seq)&&seq!=="")return;
+    if(this.styleStack.length===MAX_STYLE_STACK){
+      // Track extra pushes without allocating frames, so they balance pops.
+      this.styleOverflow=Math.min(Number.MAX_SAFE_INTEGER,this.styleOverflow+1);
+      return;
+    }
+    const fields=seq===""?Object.keys(normal):seq.split(";").map(p=>styleFields.get(Number(p))).filter(Boolean);
+    const frame=Object.fromEntries(fields.map(key=>[key,this.attr[key]]));
+    this.styleStack.push(frame);
+  }
+  popStyle(){
+    if(this.styleOverflow){this.styleOverflow--;return;}
+    const frame=this.styleStack.pop();
+    if(frame)this.attr={...this.attr,...frame};
+  }
   csi(final,replies){
     const seq=this.sequence;
     if(final==="p"&&seq==="!"){this.softReset();return;}
+    if((final==="{"||final==="p")&&seq.endsWith("#")){
+      this.pushStyle(seq.slice(0,-1));
+      return;
+    }
+    if((final==="}"||final==="q")&&seq==="#"){this.popStyle();return;}
     if(final==="q"&&/^[0-2]?"$/.test(seq)){
       this.screen.protectedText=seq==='1"'; // DECSCA is separate from SGR.
       return;
@@ -673,7 +698,7 @@ export class TerminalModel {
       else if(ch==="="||ch===">")this.applicationKeypad=ch==="=";
       else if(ch==="n"||ch==="o")this.screen.gl=ch==="n"?2:3;
       else if(this.singleShiftControl(n+64)||this.indexControl(n+64))return;
-      else if(ch==="c"){this.resetGraphicTransfers();this.resetTabs();this.main=this.newScreen();this.alt=null;this.attr=normal;this.cursorVisible=true;this.cursorStyle=2;this.applicationCursor=false;this.applicationKeypad=false;this.bracketedPaste=false;this.autoWrap=true;this.insertMode=false;this.newLineMode=false;this.backarrowSendsBs=false;}
+      else if(ch==="c"){this.resetGraphicTransfers();this.resetTabs();this.main=this.newScreen();this.alt=null;this.attr=normal;this.styleStack=[];this.styleOverflow=0;this.cursorVisible=true;this.cursorStyle=2;this.applicationCursor=false;this.applicationKeypad=false;this.bracketedPaste=false;this.autoWrap=true;this.insertMode=false;this.newLineMode=false;this.backarrowSendsBs=false;}
       return;
     }
     if(this.state==="csi"||this.state==="csiDiscard"){

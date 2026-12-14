@@ -739,3 +739,20 @@ assert.equal(row(4,shifted).slice(0,2),"qq","DECSTR resets designations and pend
 sh("\x1b[6;1H\x1b+0\x1bOéq\x1b+Z\x1bOxq");
 assert.equal(row(5,shifted).slice(0,4),"éq│q","Unicode unaffected and unsupported designations are inert");
 console.log("APKC_TERMINAL_DEC_G2_G3_SINGLE_AND_LOCKING_SHIFTS_OK");
+
+const styleStackModel=new TerminalModel(16,4), sty=s=>send(s,styleStackModel);
+sty("\x1b[1;31;44m\x1b[#");sty("{\x1b[0;32mX\x1b[30;3#p\x1b[3;33;45mY\x1b[#qZ\x1b[#}Q");
+const [sx,sy,sz,sq]=styleStackModel.screen.grid[0];
+assert.deepEqual([sx.fg,sx.bg,sx.bold,sx.italic],[2,-1,false,false]);
+assert.deepEqual([sy.fg,sy.bg,sy.bold,sy.italic],[3,5,false,true]);
+assert.deepEqual([sz.fg,sz.bg,sz.bold,sz.italic],[2,5,false,false],"selectively restore only foreground and italic");
+assert.deepEqual([sq.fg,sq.bg,sq.bold,sq.italic],[1,4,true,false],"restore all saved rendition");
+sty("\x1b[1#}\x1b[#}W");
+assert.equal(styleStackModel.screen.grid[0][4].fg,1,"invalid pop and underflow leave rendition");
+sty("\x1b[2;1H\x1b[38;2;1;2;3m\x1b[30#{\x1b[39m\x1b[#}D");
+assert.equal(styleStackModel.screen.grid[1][0].fg,DIRECT_COLOR+0x010203,"restore RGB exactly");
+sty("\x1b[3;1H\x1b[31m"+"\x1b[#{".repeat(10)+"\x1b[32m\x1b[#{\x1b[33m\x1b[#}A\x1b[#}B");
+assert.deepEqual(styleStackModel.screen.grid[2].slice(0,2).map(c=>c.fg),[3,1],"an over-capacity push balances a later pop without storing attributes");
+sty("\x1bc\x1b[#}C");
+assert.equal(styleStackModel.screen.grid[0][0].fg,-1,"hard reset clears the stack");
+console.log("APKC_TERMINAL_XT_SGR_STACK_NESTING_SELECTIVE_RGB_AND_CAP_OK");

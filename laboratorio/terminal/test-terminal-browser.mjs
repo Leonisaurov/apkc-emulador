@@ -648,6 +648,18 @@ try{
   console.log("APKC_CHROMIUM_G2_G3_FRAGMENTED_SINGLE_AND_LOCKING_SHIFTS_OK");
 
   await page.evaluate(()=>{
+    const e=new TextEncoder(),t=window.apkcTerminalFixture;
+    for(const s of ["\x1bc\x1b[?25l\x1b[31m\x1b[30#", "{\x1b[32;4mNEW",
+      "\x1b[#", "}OLD"])t.output(e.encode(s));
+  });
+  const oldStyle=visibleRows.nth(0).getByText("OLD",{exact:true});
+  await oldStyle.waitFor();
+  assert.equal(await oldStyle.evaluate(n=>getComputedStyle(n).color),"rgb(224, 91, 98)");
+  assert.equal(await oldStyle.evaluate(n=>getComputedStyle(n).textDecorationLine),"underline");
+  assert.equal(await visibleRows.nth(0).getByText("NEW",{exact:true}).evaluate(n=>getComputedStyle(n).color),"rgb(124, 203, 126)");
+  console.log("APKC_CHROMIUM_SGR_STACK_RESTORES_ONLY_SELECTED_ATTRS_OK");
+
+  await page.evaluate(()=>{
     const e=new TextEncoder(),term=window.apkcTerminalFixture;
     term.finish();
     term.output(e.encode("\x1b[5n"));
