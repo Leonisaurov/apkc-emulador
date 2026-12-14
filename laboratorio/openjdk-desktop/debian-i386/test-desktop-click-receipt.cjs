@@ -69,6 +69,25 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   panel.close();advance(240_000);
   assert.equal(sent().length,count,"no callbacks after teardown");
   assert.equal(timers.size,0);
+  // Model the real wide-screen queue: an ordinary frame is on the wire
+  // and another refresh was queued just before the tap. Neither that old
+  // frame nor repeated manual/watchdog probes may put a capture ahead of
+  // the click confirmation. Resume only once the matching frame paints.
+  const backlog=desktopPanel(vm,canvas,session,()=>{},()=>{});
+  rx("APKC_LOCAL_JAR_FRAME_REUSE_V1");
+  rx("APKC_LOCAL_JAR_CLICK_RECEIPT_V1");
+  const start=sent().length;
+  backlog.probe();backlog.probe();
+  tap();
+  advance(30_000);
+  for(let i=0;i<15;i++)backlog.probe();
+  rx("SWING_FRAME_PNG_V2 1 AA==");paint();
+  advance(50_000);backlog.probe();
+  assert.deepEqual(sent().slice(start),["S2 0","C2 1 206 457"],"old capture and manual probes cannot queue ahead of click");
+  rx("SWING_FRAME_CLICK 1 AA==");paint();
+  advance(650);
+  assert.deepEqual(sent().slice(start),["S2 0","C2 1 206 457","S2 0"],"one useful follow-up after click");
+  backlog.close();
   const legacy=desktopPanel(vm,canvas,session,()=>{},()=>{});
   tap();
   assert.equal(sent().at(-1),"C 206 457");

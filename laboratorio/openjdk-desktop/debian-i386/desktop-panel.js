@@ -2,7 +2,7 @@
 // frame. Keep just one trailing request, and then recover on a watchdog,
 // not at the UI's faster polling rate. This is not an input queue.
 export function desktopRefresh(send, {schedule=setTimeout,cancel=clearTimeout,watchdogMs=12_000}={}) {
-  let waiting=false, pending=false, ticket=null, closed=false;
+  let waiting=false, pending=false, ticket=null, closed=false, inputPending=false;
   let mapped=false, firstFrame=false, startupMisses=0;
   function arm() {
     const delay=watchdogMs*(mapped&&!firstFrame ? 2**startupMisses : 1);
@@ -24,7 +24,7 @@ export function desktopRefresh(send, {schedule=setTimeout,cancel=clearTimeout,wa
     }
   }
   function request() {
-    if (closed) return;
+    if (closed || inputPending) return;
     if (waiting) {
       pending=true;
       return;
@@ -33,7 +33,14 @@ export function desktopRefresh(send, {schedule=setTimeout,cancel=clearTimeout,wa
     arm();
     send();
   }
-  return {request,frame(){
+  return {request, holdForInput(){
+    // The guest reads capture and input requests on one sequential wire.
+    // Do not dispatch a queued retry in front of the matched click frame.
+    inputPending=true;
+    pending=false;
+  }, releaseInput(){
+    inputPending=false;
+  },frame(){
     firstFrame=true;
     finish();
   }, mapped(){
@@ -76,6 +83,7 @@ export function desktopPanel(vm, canvas, session, onMarker, onFrame, {tall=false
   function clickSettled(receipt) {
     if (closed || receipt===0 || receipt!==waitingClick) return;
     waitingClick=0;
+    refresh.releaseInput();
     clearTimeout(clickTimeout);
     clickTimeout=null;
     if(!document?.hidden) settle();
@@ -87,6 +95,7 @@ export function desktopPanel(vm, canvas, session, onMarker, onFrame, {tall=false
     clearTimeout(clickTimeout);
     const receipt=++clickID;
     waitingClick=receipt;
+    refresh.holdForInput();
     clickTimeout=setTimeout(()=>clickSettled(receipt),120_000);
     send("C2 " + receipt + " " + target);
   }
