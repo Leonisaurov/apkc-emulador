@@ -855,6 +855,35 @@ try{
       Math.abs(width(3,5)-width(5,6))<0.3,Math.abs(width(0,6)-width(0,1)*5)<0.5];
   }),["Cafe\u0301Z","rgb(224, 91, 98)",true,true]);
   console.log("APKC_CHROMIUM_DECOMPOSED_ACCENT_ONE_CELL_WITH_STYLE_AND_TEXT_OK");
+  const focusCaps=["fe","fd"].map(cap=>[...execFileSync("tput",["-T","xterm-256color",cap])]);
+  assert.deepEqual(focusCaps,[[27,91,63,49,48,48,52,104],[27,91,63,49,48,48,52,108]]);
+  const previousReceipt=await page.locator("#receipt").innerText();
+  const noFocusReport=()=>page.evaluate(()=>{document.querySelector("#receipt").textContent="quiet";});
+  const focusReport=()=>page.locator("#receipt").innerText();
+  await surface.focus();
+  await decBytes("\x1bc");
+  await noFocusReport();
+  await emit(focusCaps[0]);
+  assert.equal(await focusReport(),"quiet","enabling does not send an unsolicited report");
+  await surface.evaluate(el=>el.dispatchEvent(new FocusEvent("blur")));
+  assert.equal(await focusReport(),"quiet","synthetic focus notification is not trusted");
+  await page.keyboard.press("Shift+Escape");
+  assert.equal(await focusReport(),"bytes: 1b 5b 4f");
+  await surface.tap({position:{x:10,y:10}});
+  assert.equal(await focusReport(),"bytes: 1b 5b 49");
+  await noFocusReport();
+  await emit(focusCaps[1]);
+  await page.keyboard.press("Shift+Escape");
+  await surface.focus();
+  assert.equal(await focusReport(),"quiet","unsubscribed guest sees no focus transitions");
+  await emit(focusCaps[0]);
+  await decBytes("\x1bc");
+  await page.keyboard.press("Shift+Escape");
+  await surface.focus();
+  assert.equal(await focusReport(),"quiet","full reset clears the subscription");
+  await page.evaluate(text=>{document.querySelector("#receipt").textContent=text;},previousReceipt);
+  console.log("APKC_CHROMIUM_MOBILE_TERMINAL_FOCUS_TERMINFO_FE_FD_OK");
+
   const historyToggle=page.getByText("Salida anterior",{exact:true});
   const history=page.locator(".apkc-terminal-history");
   const historyText=history.getByLabel("Texto de la salida anterior");
@@ -870,7 +899,10 @@ try{
 
   await page.evaluate(()=>{
     const e=new TextEncoder(),term=window.apkcTerminalFixture;
+    term.output(e.encode("\x1b[?1004h"));
     term.finish();
+    term.focus();
+    term.element.blur();
     term.output(e.encode("\x1b[5n"));
   });
   assert.equal(await page.locator("#receipt").innerText(),"no reply","finished sessions never answer");

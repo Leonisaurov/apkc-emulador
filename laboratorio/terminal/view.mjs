@@ -326,6 +326,16 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
     event.preventDefault();
     pasteText(event.clipboardData.getData("text/plain"));
   }
+  function reportFocus(event){
+    // Limit reporting to changes on this terminal's input surface. Do not
+    // expose window focus/visibility, relatedTarget or unsolicited state.
+    if(destroyed||finished||!model.focusReporting||!event.isTrusted||
+       event.target!==screen)return;
+    const focused=event.type==="focus";
+    onInput(enc.encode(focused?"\x1b[I":"\x1b[O"));
+  }
+  screen.addEventListener("focus",reportFocus);
+  screen.addEventListener("blur",reportFocus);
   screen.addEventListener("paste",paste);
   screen.addEventListener("keydown",input);
   win.addEventListener("resize",schedule);
@@ -361,6 +371,8 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
       renderedNodes.clear();renderedImages=null;
       screen.removeEventListener("keydown",input);
       screen.removeEventListener("paste",paste);
+      screen.removeEventListener("focus",reportFocus);
+      screen.removeEventListener("blur",reportFocus);
       win.removeEventListener("resize",schedule);
       history.removeEventListener("toggle",toggleHistory);
       clearHistory.removeEventListener("click",clearPreviousOutput);

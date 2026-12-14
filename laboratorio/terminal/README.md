@@ -16,7 +16,12 @@ misma vista a una JVM en el invitado preparado con PTY.
   modo de cursor que activa la aplicación (DEC DECCKM), también en el
   teclado en pantalla para las cuatro flechas. Retroceso envía DEL por defecto;
   con DECBKM envía BS, tanto en teclado físico como con el botón ⌫.
-  Mayúsculas + Escape libera el foco.
+  Mayúsculas + Escape libera el foco. Si un programa activa
+  [FocusIn/FocusOut](https://invisible-island.net/xterm/ctlseqs/ctlseqs.html#h3-FocusIn-FocusOut)
+  (terminfo extendido `fe`/`fd`, modo 1004), el PTY recibe `CSI I` al
+  entrar a la superficie de entrada y `CSI O` al salir. No notifica el
+  foco/visibilidad de la ventana o pestaña del navegador, ni informa del
+  foco inicial al habilitar el modo.
 - CSI básico: posición y desplazamiento del cursor (incluidas las variantes HPA,
   HPR y VPR), reinicio de tabulaciones cada ocho columnas con DECST8C,
   borrado de línea y
@@ -318,7 +323,7 @@ portapapeles en segundo plano. Se acepta una sola línea sin controles:
 [DECRQM de xterm](https://invisible-island.net/xterm/ctlseqs/ctlseqs.html):
 `CSI ? Ps $ p` devuelve el estado de los modos implementados (cursores de
 aplicación, origen, ajuste de línea, visibilidad, pantalla alternativa 1049
-y pegado delimitado). También devuelve el modos ANSI de inserción (4) y salto de línea (20), sin
+foco de la terminal (1004) y pegado delimitado). También devuelve los modos ANSI de inserción (4) y salto de línea (20), sin
 `?`; los modos que la terminal no implementa responden 0 (no reconocido). Consultar no cambia el estado ni accede al
 anfitrión. Comparte el mismo presupuesto de respuestas que DSR y SIXEL.
 

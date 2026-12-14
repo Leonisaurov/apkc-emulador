@@ -949,3 +949,12 @@ assert.equal(identify.screen.grid[0][4].fg,1);
 const burst=send("\x1b[c\x1b[5n".repeat(MAX_DSR_BURST),identify);
 assert.deepEqual(burst,Array.from({length:MAX_DSR_BURST},(_,i)=>i%2?"\x1b[0n":basic));
 console.log("APKC_TERMINAL_DA1_DECID_STATIC_NO_ECHO_AND_SHARED_BOUND_OK");
+
+const focusMode=new TerminalModel(8,4);
+assert.deepEqual(send("\x1b[?1004$p",focusMode),["\x1b[?1004;2$y"]);
+assert.deepEqual(send("\x1b[?10",focusMode),[]);
+assert.deepEqual(send("04h\x1b[?1004$p",focusMode),["\x1b[?1004;1$y"]);
+assert.deepEqual(send("\x1b[?1049h\x1b[?1049l\x1b[?1004$p",focusMode),["\x1b[?1004;1$y"]);
+assert.deepEqual(send("\x1b[?1004l\x1b[?1004$p",focusMode),["\x1b[?1004;2$y"]);
+assert.deepEqual(send("\x1b[?1004h\x1bc\x1b[?1004$p",focusMode),["\x1b[?1004;2$y"]);
+console.log("APKC_TERMINAL_FOCUS_REPORTING_MODE_SPLIT_QUERY_AND_RIS_OK");
