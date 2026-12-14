@@ -19,6 +19,18 @@ send("\x1bc",c);assert.equal(c.cursorStyle,2);assert.equal(c.cursorVisible,true)
 send("\x1b[6 q",c);c.reset();assert.equal(c.cursorStyle,2);
 console.log("APKC_TERMINAL_DECSCUSR_BOUNDED_SPLIT_MODES_AND_RESET_OK");
 
+for(const [steady,blinking] of [[2,1],[4,3],[6,5]]){
+  send(`\x1b[${steady} q\x1b[?25l\x1b[?12;2`,c);send("5h",c);
+  assert.equal(c.cursorStyle,blinking);assert.equal(c.cursorVisible,true);
+  assert.deepEqual(send("\x1b[?12$p",c),["\x1b[?12;1$y"]);
+  send("\x1b[?25l\x1b[?12l",c);
+  assert.equal(c.cursorStyle,steady);assert.equal(c.cursorVisible,false);
+  assert.deepEqual(send("\x1b[?12$p",c),["\x1b[?12;2$y"]);
+}
+send("\x1b[?12h\x1b[!p",c);
+assert.equal(c.cursorStyle,2);assert.equal(c.cursorVisible,true);
+console.log("APKC_TERMINAL_ATT610_CURSOR_BLINK_PRESERVES_SHAPE_AND_VISIBILITY_OK");
+
 send("red\x1b[31");
 send(";44;1m!\x1b[0m\r\nsecond");
 assert.deepEqual(m.screen.grid[0][3],{ch:"!",fg:1,bg:4,ul:-1,bold:true,faint:false,inverse:false,italic:false,underline:false,strike:false,overline:false,blink:false,conceal:false});

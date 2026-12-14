@@ -759,6 +759,21 @@ try{
   console.log("APKC_TOUCH_CHROMIUM_DEC1048_RESTORES_CURSOR_AND_RENDITION_OK");
 
   await surface.focus();
+  const cvvis=ncurses("cvvis"),cnorm=ncurses("cnorm"),civis=ncurses("civis");
+  assert.deepEqual(cvvis,[27,91,63,49,50,59,50,53,104]);
+  assert.deepEqual(cnorm,[27,91,63,49,50,108,27,91,63,50,53,104]);
+  const modeCursor=surface.locator(".apkc-terminal-cursor");
+  await emit([...new TextEncoder().encode("\x1bc\x1b[4 q\x1b[31mTEXT\r"),...civis]);
+  await modeCursor.waitFor({state:"detached"});
+  await emit(cvvis.slice(0,-1));await emit(cvvis.slice(-1));
+  await modeCursor.and(surface.locator('[data-cursor-style="3"]')).waitFor();
+  assert.equal(await modeCursor.evaluate(n=>getComputedStyle(n).animationName),"apkc-cursor-line");
+  await emit(cnorm);
+  await modeCursor.and(surface.locator('[data-cursor-style="4"]')).waitFor();
+  assert.equal(await modeCursor.evaluate(n=>getComputedStyle(n).animationName),"none");
+  assert.match(await visibleRows.first().innerText(),/^TEXT/);
+  assert.equal(await modeCursor.evaluate(n=>getComputedStyle(n).color),"rgb(224, 91, 98)");
+  console.log("APKC_TOUCH_CHROMIUM_TERMINFO_CVVIS_CNORM_CONTROL_CURSOR_BLINK_OK");
   const blink=ncurses("blink");
   assert.deepEqual(blink,[27,91,53,109]);
   await emit([...new TextEncoder().encode("\x1bc\x1b[44;4m"),...blink,89,

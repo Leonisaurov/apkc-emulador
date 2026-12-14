@@ -557,6 +557,7 @@ export class TerminalModel {
         case 5:mode=this.reverseScreen;break;
         case 6:mode=this.screen.origin;break;
         case 7:mode=this.autoWrap;break;
+        case 12:mode=(this.cursorStyle%2)===1;break;
         case 25:mode=this.cursorVisible;break;
         case 66:mode=this.applicationKeypad;break;
         case 67:mode=this.backarrowSendsBs;break;
@@ -606,6 +607,10 @@ export class TerminalModel {
             this.main.wrap=false;
             if(this.alt)this.alt.wrap=false;
           }
+        }else if(code===12){
+          // AT&T 610 cursor blink: preserve its DECSCUSR shape and DECTCEM visibility.
+          const steady=this.cursorStyle+(this.cursorStyle%2);
+          this.cursorStyle=steady-(enabled?1:0);
         }else if(code===25)this.cursorVisible=enabled;
         else if(code===66)this.applicationKeypad=enabled;
         else if(code===67)this.backarrowSendsBs=enabled;
