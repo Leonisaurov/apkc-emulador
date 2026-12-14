@@ -78,6 +78,20 @@ try{
   await page.keyboard.press("NumpadEnter");
   assert.equal(await page.locator("#receipt").innerText(),"bytes: 0d");
   console.log("APKC_TOUCH_CHROMIUM_DECNKM_KEYPAD_AND_PRIMARY_ENTER_OK");
+  // Exact Setulc bytes emitted by tmux's RGB terminfo extension, fragmented as over a PTY.
+  await decBytes("\x1b[?25l\x1b[9;53;32;4:3m\x1b[58::2::12:");
+  await decBytes("34:56mRGB\x1b[58:5:196mINDEX\x1b[59mDEFAULT");
+  const underlineDecorations=async label=>surface.getByText(label,{exact:true}).evaluate(n=>{
+    const inline=getComputedStyle(n),outer=getComputedStyle(n.parentElement);
+    return [inline.color,inline.textDecorationColor,inline.textDecorationStyle,inline.textDecorationLine,
+      outer.textDecorationColor,outer.textDecorationLine];
+  });
+  const green="rgb(124, 203, 126)";
+  assert.deepEqual(await underlineDecorations("RGB"),[green,"rgb(12, 34, 56)","wavy","underline",green,"overline line-through"]);
+  assert.deepEqual(await underlineDecorations("INDEX"),[green,"rgb(255, 0, 0)","wavy","underline",green,"overline line-through"]);
+  assert.deepEqual(await underlineDecorations("DEFAULT"),[green,green,"wavy","underline",green,"overline line-through"]);
+  await decBytes("\x1b[0m\x1b[?25h");
+  console.log("APKC_TOUCH_CHROMIUM_TMUX_UNDERLINE_COLOR_INDEPENDENT_OK");
   await page.keyboard.press("ArrowLeft");
   assert.equal(await page.locator("#receipt").innerText(),"bytes: 1b 5b 44");
   await page.keyboard.press("Control+c");

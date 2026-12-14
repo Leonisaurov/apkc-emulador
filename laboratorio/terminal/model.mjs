@@ -7,6 +7,7 @@ import {terminalImageGeometry} from "./image-geometry.mjs";
 
 export const MAX_TERMINAL_CHUNK=65536;
 export const DIRECT_COLOR=0x1000000;
+const colorFields=new Map([["38","fg"],["48","bg"],["58","ul"]]);
 const sample=s=>/^[0-9]{1,3}$/.test(s)&&Number(s)<=255?Number(s):null;
 function directColor(rgb){
   if(rgb.length!==3)return null;
@@ -17,8 +18,8 @@ const MAX_COLUMNS=240, MAX_ROWS=80, MAX_CSI_CHARS=48, MAX_PARAMS=16;
 export const MAX_TERMINAL_REPLY_BURST=8;
 export const MAX_DSR_BURST=MAX_TERMINAL_REPLY_BURST; // existing status-report test/API alias
 const MAX_IMAGES=4, MAX_IMAGE_PIXELS=262144;
-const blank=Object.freeze({ch:" ",fg:-1,bg:-1,bold:false,faint:false,inverse:false,italic:false,underline:false,strike:false,overline:false,conceal:false});
-const normal=Object.freeze({fg:-1,bg:-1,bold:false,faint:false,inverse:false,italic:false,underline:false,strike:false,overline:false,conceal:false});
+const blank=Object.freeze({ch:" ",fg:-1,bg:-1,ul:-1,bold:false,faint:false,inverse:false,italic:false,underline:false,strike:false,overline:false,conceal:false});
+const normal=Object.freeze({fg:-1,bg:-1,ul:-1,bold:false,faint:false,inverse:false,italic:false,underline:false,strike:false,overline:false,conceal:false});
 const MAX_STYLE_STACK=10;
 const UNDERLINE_STYLES=Object.freeze([false,true,"double","wavy","dotted","dashed"]);
 const styleFields=new Map([[1,"bold"],[2,"faint"],[3,"italic"],[4,"underline"],[7,"inverse"],[8,"conceal"],[9,"strike"],[30,"fg"],[31,"bg"]]);
@@ -45,7 +46,7 @@ export class TerminalModel {
   newRow(cell=blank){return Array(this.cols).fill(cell);}
   eraseCell(){
     // BCE keeps the active background, without adding decoration to erased cells.
-    return this.attr===normal?blank:{ch:" ",...this.attr,italic:false,underline:false,strike:false,overline:false};
+    return this.attr===normal?blank:{ch:" ",...this.attr,italic:false,underline:false,ul:-1,strike:false,overline:false};
   }
   newScreen(){return {grid:Array.from({length:this.rows},()=>this.newRow()),x:0,y:0,wrap:false,saved:null,top:0,bottom:this.rows-1,origin:false,g0:false,g1:false,g2:false,g3:false,gl:0,singleShift:null,protectedText:false,images:[]};}
   get screen(){return this.alt??this.main;}
@@ -337,20 +338,24 @@ export class TerminalModel {
       const p=params[i];
       if(parts[i].includes(":")){
         const field=parts[i].split(":");
-        const [code,mode,first]=field;
+        const code=field[0];
+        // tmux's Setulc extension emits 58::2::r:g:b.
+        if(code==="58"&&field.length===7&&field[1]===""&&field[2]==="2"&&field[3]==="")field.splice(1,1);
+        const [,mode,first]=field;
         if(code==="4"){
           const value=field.length===2?mode:field.length===3&&mode===""?first:null;
           if(value!==null&&/^[0-5]$/.test(value))attr.underline=UNDERLINE_STYLES[Number(value)];
           continue;
         }
-        if(code!=="38"&&code!=="48")continue;
+        const colorField=colorFields.get(code);
+        if(!colorField)continue;
         let color=null;
         if(mode==="5"&&field.length===3)color=sample(first);
         if(mode==="2"){
           if(field.length===5)color=directColor(field.slice(2));
           else if(field.length===6&&(first===""||first==="0"))color=directColor(field.slice(3));
         }
-        if(color!==null)attr[code==="38"?"fg":"bg"]=color;
+        if(color!==null)attr[colorField]=color;
         continue;
       }
       if(p===0)attr={...normal};
@@ -366,20 +371,22 @@ export class TerminalModel {
       else if(p===53||p===55)attr.overline=p===53;
       else if(p===39)attr.fg=-1;
       else if(p===49)attr.bg=-1;
+      else if(p===59)attr.ul=-1;
       else if(p>=30&&p<=37)attr.fg=p-30;
       else if(p>=40&&p<=47)attr.bg=p-40;
       else if(p>=90&&p<=97)attr.fg=p-82;
       else if(p>=100&&p<=107)attr.bg=p-92;
-      else if(p===38||p===48){
+      else if(p===38||p===48||p===58){
+        const colorField=colorFields.get(String(p));
         // Consume the entire color group even when invalid/unsupported; its
         // operands are not separate renditions (e.g. 3 is not italic).
         if(params[i+1]===5){
-          const index=params[i+2];
-          if(parts[i+2]&&index<=255)attr[p===38?"fg":"bg"]=index;
+          const index=sample(parts[i+2]??"");
+          if(index!==null)attr[colorField]=index;
           i+=2;
         }else if(params[i+1]===2){
           const color=directColor(parts.slice(i+2,i+5));
-          if(color!==null)attr[p===38?"fg":"bg"]=color;
+          if(color!==null)attr[colorField]=color;
           i+=4;
         }else break;
       }

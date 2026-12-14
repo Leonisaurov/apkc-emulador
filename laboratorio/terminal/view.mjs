@@ -198,7 +198,8 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
     if(a.faint)fg=faintForeground(fg,bg);
     const cellFg=fg,cellBg=bg;
     if(cursorStyle===1||cursorStyle===2)[fg,bg]=[defaultBg,defaultFg];
-    return {fg,bg,cellFg,cellBg,bold:a.bold,italic:a.italic,underline:!a.conceal&&a.underline,strike:!a.conceal&&a.strike,overline:!a.conceal&&a.overline,cursorStyle};
+    const underlineColor=!a.conceal&&a.underline&&a.ul>=0?displayColor(a.ul,fg,reverse):"";
+    return {fg,bg,cellFg,cellBg,underlineColor,bold:a.bold,italic:a.italic,underline:!a.conceal&&a.underline,strike:!a.conceal&&a.strike,overline:!a.conceal&&a.overline,cursorStyle};
   }
   function paint(){
     frame=null;
@@ -221,7 +222,7 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
       let textSpan=null,previous="",text="";
       for(let x=0;x<model.cols;x++){
         const look=style(cells[x],x===cursor?cursorStyle:0,reverse);
-        const id=[look.fg,look.bg,+look.bold,+look.italic,look.underline||0,+look.strike,+look.overline,look.cursorStyle].join("/");
+        const id=[look.fg,look.bg,+look.bold,+look.italic,look.underline||0,look.underlineColor,+look.strike,+look.overline,look.cursorStyle].join("/");
         if(id!==previous){
           if(textSpan)textSpan.textContent=text;
           text="";
@@ -231,13 +232,15 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
           span.style.backgroundColor=look.bg;
           if(look.bold)span.style.fontWeight="bold";
           if(look.italic)span.style.fontStyle="italic";
-          if(look.underline===true||look.strike||look.overline)
-            span.style.textDecorationLine=[look.underline===true?"underline":"",look.strike?"line-through":"",look.overline?"overline":""].filter(Boolean).join(" ");
-          if(typeof look.underline==="string"){
-            // A styled underline must not double or wave the strike/overline.
+          const separateUnderline=typeof look.underline==="string"||Boolean(look.underlineColor);
+          if((look.underline===true&&!separateUnderline)||look.strike||look.overline)
+            span.style.textDecorationLine=[look.underline===true&&!separateUnderline?"underline":"",look.strike?"line-through":"",look.overline?"overline":""].filter(Boolean).join(" ");
+          if(separateUnderline){
+            // Underline color/style must not affect strike or overline.
             textSpan=doc.createElement("span");
             textSpan.style.textDecorationLine="underline";
-            textSpan.style.textDecorationStyle=look.underline;
+            if(typeof look.underline==="string")textSpan.style.textDecorationStyle=look.underline;
+            if(look.underlineColor)textSpan.style.textDecorationColor=look.underlineColor;
             span.append(textSpan);
           }
           if(look.cursorStyle){

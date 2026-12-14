@@ -21,7 +21,7 @@ console.log("APKC_TERMINAL_DECSCUSR_BOUNDED_SPLIT_MODES_AND_RESET_OK");
 
 send("red\x1b[31");
 send(";44;1m!\x1b[0m\r\nsecond");
-assert.deepEqual(m.screen.grid[0][3],{ch:"!",fg:1,bg:4,bold:true,faint:false,inverse:false,italic:false,underline:false,strike:false,overline:false,conceal:false});
+assert.deepEqual(m.screen.grid[0][3],{ch:"!",fg:1,bg:4,ul:-1,bold:true,faint:false,inverse:false,italic:false,underline:false,strike:false,overline:false,conceal:false});
 assert.equal(row(1),"second  ");
 send("\x1b[2D?\x1b[K");
 assert.equal(row(1),"seco?   ");
@@ -434,6 +434,18 @@ assert.deepEqual(overline.screen.grid[0].slice(0,4).map(c=>[
     ["C",true,false,false,false],["D",false,false,false,false]]);
 send("\x1b[53m\x1b[K",overline);
 assert(overline.screen.grid[0].slice(4).every(c=>!c.overline),"erase cannot add overlines");
+const underlineColors=new TerminalModel(20,2);
+for(const byte of e.encode("\x1b[4;32m\x1b[58::2::12:34:56mA\x1b7\x1b[58:5:98mB"+
+  "\x1b[58;2;91;92;93mC\x1b[58:2:2:8:9:10mD\x1b[58;5;999mE"+
+  "\x1b[59mF\x1b8Z\x1b[0mG\x1b[58;5;25;4mH\x1b[K"))underlineColors.write(Uint8Array.of(byte));
+assert.deepEqual(underlineColors.screen.grid[0].slice(0,6).map(c=>[c.ch,c.ul,c.fg,c.underline]),[
+  ["A",DIRECT_COLOR+0x0c2238,2,true],["Z",DIRECT_COLOR+0x0c2238,2,true],["G",-1,-1,false],["H",25,-1,true],[" ",-1,-1,false],[" ",-1,-1,false],
+]);
+const malformedUnderline=new TerminalModel(10,1);
+send("\x1b[58:5:11mA\x1b[58:2:1:2:3:4mB\x1b[58;2;256;0;3mC\x1b[58;5;4:2mD\x1b[59mE",malformedUnderline);
+assert.deepEqual(malformedUnderline.screen.grid[0].slice(0,5).map(c=>[c.ul,c.italic,c.fg]),[
+  [11,false,-1],[11,false,-1],[11,false,-1],[11,false,-1],[-1,false,-1],
+]);
 const underlineKinds=new TerminalModel(16,3);
 for (const byte of new TextEncoder().encode("\x1b[1;9;53;21mA\x1b7\x1b[24mB\x1b8\x1b[4::3mC\x1b[4:2:3mD\x1b[4:9mE\x1b[4:4mF\x1b[4:5mG\x1b[4:0mH\x1b[4:1mI\x1b[0mJ"))
   underlineKinds.write(Uint8Array.of(byte));
