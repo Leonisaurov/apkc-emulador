@@ -847,3 +847,34 @@ assert.deepEqual(blinking.screen.grid[0].slice(0,3).map(c=>[c.ch,c.blink,c.under
 ]);
 assert(blinking.screen.grid[0].slice(3).every(c=>!c.blink&&!c.underline&&c.bg===4));
 console.log("APKC_TERMINAL_SGR_BLINK_SAVE_RESTORE_AND_ERASE_OK");
+
+// Nonspacing/enclosing marks belong to the immediately printed cell, not to the cursor.
+const combining=new TerminalModel(5,3);
+send("\x1b[31;1me",combining);
+const mark=new TextEncoder().encode("\u0301");
+combining.write(mark.slice(0,1));
+assert.equal(combining.screen.x,1);
+combining.write(mark.slice(1));
+assert.deepEqual([combining.screen.grid[0][0].ch,combining.screen.grid[0][0].fg,
+  combining.screen.grid[0][0].bold,combining.screen.x],["e\u0301",1,true,1]);
+send("\x1b[2bZ",combining);
+assert.deepEqual(combining.screen.grid[0].slice(0,4).map(c=>c.ch),["e\u0301","e\u0301","e\u0301","Z"]);
+send("a\u0300",combining);
+assert.deepEqual([combining.screen.x,combining.screen.y,combining.screen.wrap,combining.screen.grid[0][4].ch],[4,0,true,"a\u0300"]);
+send("Y",combining);
+assert.deepEqual([combining.screen.x,combining.screen.y,combining.screen.grid[1][0].ch],[1,1,"Y"]);
+send("\x1b[1;1H\u0301\x1b[2;1H\x1b[2K\u0301",combining);
+assert.equal(combining.screen.grid[0][0].ch,"e\u0301","motion cannot append to a previous location");
+assert.equal(combining.screen.grid[1][0].ch," ","erase cannot revive a former base");
+send("b\u20dd\u0301\u0300\u0302\u0303\u0304",combining);
+assert.equal(combining.screen.grid[1][0].ch,"b\u20dd\u0301\u0300\u0302","at most four marks, including Me");
+send("\x1b[?1049h\u0301Q\x1b[?1049l\u0301",combining);
+assert.equal(combining.screen.grid[1][0].ch,"b\u20dd\u0301\u0300\u0302","cannot cross screen switches");
+send("\x1b[3;1H1\ufe0f\u20e3",combining);
+assert.deepEqual([combining.screen.grid[2][0].ch,combining.screen.x],["1",1],"skip emoji presentation marks without adding cells");
+combining.resize(6,3);
+send("\u0301",combining);
+assert.equal(combining.screen.grid[2][0].ch,"1","resize invalidates attachment");
+send("\r\n\u0301",combining);
+assert.equal(combining.screen.grid[2][0].ch," ","linefeed clears the anchor even at scrolling margins");
+console.log("APKC_TERMINAL_COMBINING_MARKS_BOUNDED_UTF8_REP_WRAP_ERASE_AND_CURSOR_OK");

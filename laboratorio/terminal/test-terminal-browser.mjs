@@ -782,6 +782,24 @@ try{
   assert.equal(await blinking.evaluate(n=>+getComputedStyle(n).opacity),1);
   await page.emulateMedia({reducedMotion:"no-preference"});
   console.log("APKC_TERMINAL_CHROMIUM_NCURSES_BLINK_GLYPH_ONLY_AND_REDUCED_MOTION_OK");
+  // JVM text can arrive as decomposed UTF-8, even across transport chunks.
+  const accent=[...new TextEncoder().encode("\u0301")];
+  await decBytes("\x1bc\x1b[?25l\x1b[31mCafe");
+  await emit(accent.slice(0,1));await emit(accent.slice(1));
+  await decBytes("Z");
+  const decomposed=surface.locator(".apkc-terminal-row").first().locator("span").first();
+  await decomposed.filter({hasText:"Cafe\u0301Z"}).waitFor();
+  assert.deepEqual(await decomposed.evaluate(el=>{
+    const node=el.firstChild;
+    const width=(from,to)=>{
+      const range=document.createRange();
+      range.setStart(node,from);range.setEnd(node,to);
+      return range.getBoundingClientRect().width;
+    };
+    return [node.textContent,getComputedStyle(el).color,
+      Math.abs(width(3,5)-width(5,6))<0.3,Math.abs(width(0,6)-width(0,1)*5)<0.5];
+  }),["Cafe\u0301Z","rgb(224, 91, 98)",true,true]);
+  console.log("APKC_CHROMIUM_DECOMPOSED_ACCENT_ONE_CELL_WITH_STYLE_AND_TEXT_OK");
   await page.evaluate(()=>{
     const e=new TextEncoder(),term=window.apkcTerminalFixture;
     term.finish();

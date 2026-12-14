@@ -40,8 +40,10 @@ misma vista a una JVM en el invitado preparado con PTY.
   y reutilizan el canal del PTY; no esperan a un redibujo ni necesitan foco.
   Se permiten ocho respuestas de ráfaga y luego una cada 125 ms; el excedente
   se descarta sin cola. No se responde a consultas privadas, de portapapeles o datos del anfitrión.
-- No es un emulador VT completo: cada escalar Unicode ocupa una celda
-  lógica; el ancho doble, los grafemas compuestos,
+- No es un emulador VT completo: cada escalar visible usa una celda
+  lógica; hasta cuatro marcas no espaciadoras o envolventes contiguas se adjuntan
+  al glifo anterior, sin avanzar. Se omiten selectores de variación y teclas emoji.
+  El ancho doble, los grafemas complejos,
   la composición IME directa en la rejilla, el color directo RGB, el ratón y el historial quedan pendientes.
 
 ## Ejecutar desde el selector

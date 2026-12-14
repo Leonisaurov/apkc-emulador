@@ -23,6 +23,10 @@ const normal=Object.freeze({fg:-1,bg:-1,ul:-1,bold:false,faint:false,inverse:fal
 const MAX_STYLE_STACK=10;
 const UNDERLINE_STYLES=Object.freeze([false,true,"double","wavy","dotted","dashed"]);
 const styleFields=new Map([[1,"bold"],[2,"faint"],[3,"italic"],[4,"underline"],[5,"blink"],[6,"blink"],[7,"inverse"],[8,"conceal"],[9,"strike"],[30,"fg"],[31,"bg"]]);
+// A cell can absorb marks but can never accumulate an unbounded string.
+const MAX_COMBINING_MARKS=4;
+const combiningMark=/^[\p{Mn}\p{Me}]$/u;
+const emojiVariation=code=>code===0x20e3||(code>=0xfe00&&code<=0xfe0f)||(code>=0xe0100&&code<=0xe01ef);
 const specialGraphics=Array.from("◆▒␉␌␍␊°±␤␋┘┐┌└┼⎺⎻─⎼⎽├┤┴┬│≤≥π≠£·");
 const clamp=(n,min,max)=>Math.min(max,Math.max(min,n));
 const dim=(n,max)=>Number.isFinite(n)?clamp(Math.trunc(n),1,max):1;
@@ -64,7 +68,7 @@ export class TerminalModel {
     this.cursor(x,b.y);
   }
   resetParser(){
-    this.state="text";this.sequence="";this.osc=false;this.designation=null;this.lastGraphic=null;
+    this.state="text";this.sequence="";this.osc=false;this.designation=null;this.lastGraphic=null;this.lastCell=null;
     this.graphicMode=null;this.graphicFamily=null;this.graphicHead="";this.graphicPayload="";
   }
   resetGraphicTransfers(){
@@ -160,6 +164,7 @@ export class TerminalModel {
   resize(cols,rows){
     cols=dim(cols,MAX_COLUMNS);rows=dim(rows,MAX_ROWS);
     if(cols===this.cols&&rows===this.rows)return false;
+    this.lastCell=null;
     const heightChanged=rows!==this.rows;
     this.cols=cols;this.rows=rows;
     for(const b of [this.main,this.alt]){
@@ -200,9 +205,27 @@ export class TerminalModel {
     if(b.wrap){b.x=0;this.linefeed();}
     if(this.insertMode)this.editCharacters("@",1);
     else if(b.images.length)this.eraseImages(b.x,b.x+1,b.y,b.y+1);
-    b.grid[b.y][b.x]=this.printCell(ch);
+    const cell=this.printCell(ch);
+    b.grid[b.y][b.x]=cell;
+    this.lastCell={screen:b,x:b.x,y:b.y,cell,marks:0};
     if(b.x<this.cols-1)b.x++;
     else b.wrap=this.autoWrap;
+  }
+  combine(ch,code){
+    // These marks change emoji presentation or width. They never get
+    // their own cell in the bounded nonspacing-mark path.
+    if(emojiVariation(code))return;
+    const last=this.lastCell, b=this.screen;
+    if(!last||last.screen!==b||b.grid[last.y][last.x]!==last.cell||
+        /^\s|[\p{Cf}]/u.test(last.cell.ch)){
+      this.lastGraphic=null;
+      return;
+    }
+    if(last.marks===MAX_COMBINING_MARKS)return;
+    const next={...last.cell,ch:last.cell.ch+ch};
+    b.grid[last.y][last.x]=next;
+    last.cell=next;last.marks++;
+    this.lastGraphic=next.ch;
   }
   printCell(ch){
     const cell={ch,...this.attr};
@@ -692,6 +715,7 @@ export class TerminalModel {
       return;
     }
     if(n===27){
+      this.lastCell=null;
       if(this.state!=="text")this.lastGraphic=null;
       this.state="esc";this.sequence="";this.designation=null;return;
     }
@@ -699,6 +723,7 @@ export class TerminalModel {
     // Strings, CAN/SUB and ESC restart are handled above, and DEL is inert.
     if(n===127)return;
     if(n<32){
+      this.lastCell=null;
       if(n>=8&&n<=15)this.lastGraphic=null;
       this.c0(n);
       return;
@@ -732,14 +757,15 @@ export class TerminalModel {
       }
       return;
     }
-    if(n===0x9b){this.state="csi";return;}
+    if(n===0x9b){this.lastCell=null;this.state="csi";return;}
     if(n>=32&&(n<127||n>=160)){
+      if(combiningMark.test(ch)){this.combine(ch,n);return;}
       const b=this.screen;
       const graphic=this.mapGraphic(ch,b.singleShift??b.gl);
       b.singleShift=null;
       this.put(graphic);this.lastGraphic=graphic;return;
     }
-    this.lastGraphic=null;
+    this.lastGraphic=null;this.lastCell=null;
     if(this.singleShiftControl(n)||this.indexControl(n))return;
     if([0x90,0x98,0x9d,0x9e,0x9f].includes(n)){this.startString({0x90:"dcs",0x9d:"osc",0x9f:"apc"}[n]??null);return;}
   }
