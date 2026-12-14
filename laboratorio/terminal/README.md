@@ -9,6 +9,11 @@ misma vista a una JVM en el invitado preparado con PTY.
   `output(bytes)` consume trozos UTF‑8 (`Uint8Array`, máximo 64 KiB por
   llamada), conservando caracteres y secuencias partidos. `finish()`
   drena el decodificador; `destroy()` retira la vista y el teclado.
+  `suspend()` oculta la rejilla y el historial, cancela el redibujo y
+  desconecta la entrada local; termina una pulsación de ratón ya enviada.
+  No pausa el parser, el historial ni las respuestas acotadas del PTY:
+  una aplicación gráfica puede seguir escribiendo o consultando la terminal.
+  `resume()` muestra el último estado en un solo redibujo, sin robar el foco.
 - `onInput(bytes)` entrega pulsaciones y las respuestas DSR acotadas; `resize(cols, rows)` ajusta ambas
   pantallas y emite `onResize({cols, rows})` dentro de 16–240 columnas y
   8–80 filas. Teclas de flecha, desplazamiento, Enter, Tab, Backspace,

@@ -178,8 +178,11 @@ def main():
     parser.add_argument("--local-x11-twm", type=Path, help="official Debian i386 twm_1.0.10-1 archive")
     parser.add_argument("--local-tty", action="store_true",
                         help="build the original i386 PTY broker for local JARs")
-    parser.add_argument("--local-mixed-x11", action="store_true",
-                        help="enable an explicit fixed-size PTY+X11 experiment, not the default launcher")
+    java_views = parser.add_mutually_exclusive_group()
+    java_views.add_argument("--local-mixed-x11", action="store_true",
+                            help="explicitly enable the unified PTY+X11 launcher on a compatible offline disk")
+    java_views.add_argument("--legacy-java-views", action="store_true",
+                            help="keep the separate launch modes on a standard offline JAR disk")
     parser.add_argument("--local-tty-terminfo", action="store_true",
                         help="opt-in APKC terminal capabilities; requires host tic at build time")
     parser.add_argument("--local-javafx-packages", type=Path,
@@ -190,6 +193,12 @@ def main():
     parser.add_argument("--builtin-d8-proof", type=Path,
                         help="dedicated offline disk for the exact official D8 8.3.37 .class witness")
     args = parser.parse_args()
+    standard_java = (args.offline and args.local_jar_loader and not (
+        args.local_javafx_packages or args.builtin_d8_proof or
+        args.local_x11_fixture or args.local_x11_xcalc))
+    if standard_java and not args.legacy_java_views:
+        args.local_mixed_x11 = True
+        args.local_tty = True
     if args.local_x11_wide and (not args.local_jar_loader or args.local_javafx_packages or args.builtin_d8_proof):
         parser.error("wide X11 requires the local JAR loader, without the isolated JavaFX/D8 profiles")
     if args.local_mixed_x11 and (not (args.local_tty and args.local_jar_loader and args.offline)

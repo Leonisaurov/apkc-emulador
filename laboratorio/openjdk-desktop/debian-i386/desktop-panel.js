@@ -2,7 +2,7 @@
 // frame. Keep just one trailing request, and then recover on a watchdog,
 // not at the UI's faster polling rate. This is not an input queue.
 export function desktopRefresh(send, {schedule=setTimeout,cancel=clearTimeout,watchdogMs=12_000}={}) {
-  let waiting=false, pending=false, ticket=null, closed=false, inputPending=false;
+  let waiting=false, pending=false, ticket=null, closed=false, inputPending=false, suspended=false;
   let mapped=false, firstFrame=false, startupMisses=0;
   let correlated=false, requestID=0, activeID=0;
   function arm() {
@@ -26,7 +26,7 @@ export function desktopRefresh(send, {schedule=setTimeout,cancel=clearTimeout,wa
     }
   }
   function request() {
-    if (closed || inputPending) return;
+    if (closed || suspended || inputPending) return;
     if (waiting) {
       pending=true;
       return;
@@ -38,8 +38,15 @@ export function desktopRefresh(send, {schedule=setTimeout,cancel=clearTimeout,wa
     send(activeID);
     return activeID;
   }
-  return {request, isCorrelated:()=>correlated, passive(){
-    if (!correlated || closed || inputPending) return null;
+  return {request, isCorrelated:()=>correlated, suspend(){
+    suspended=true;
+    pending=false; // forget demand, not the command already on the wire
+  }, resume(){
+    if (closed || !suspended) return;
+    suspended=false;
+    request();
+  }, passive(){
+    if (!correlated || closed || suspended || inputPending) return null;
     if (waiting) return {id:activeID,started:false};
     const id=request();
     return id!==undefined ? {id,started:true} : null;
@@ -101,6 +108,8 @@ export function desktopPanel(vm, canvas, session, onMarker, onFrame, {tall=false
   let screenReady = !screen;
   let closed = false, line = "", overflow = false, pending = "", timer, enter = false;
   let frame = 0, drawn = 0, decoding = 0, pointer = null;
+  let suspended=false, epoch=0, captureEpoch=0, forceFresh=false, resumeAfterClick=false;
+  const inputBlocked=()=>closed||suspended||(forceFresh&&refresh.isCorrelated());
   let refreshTimers = [], dragTimer, dragProbe = false, dragSampleAt = 0, dragSupported = false, ctrlSupported = false, specialSupported = false, pathTextSupported = false, caseTextSupported = false;
   let warmupTimer, warmupID=0, warmupStage=0, warmupDecode=false;
   function cancelWarmup() {
@@ -112,10 +121,11 @@ export function desktopPanel(vm, canvas, session, onMarker, onFrame, {tall=false
   function armWarmup() {
     // A mapped window may first show a blank/partial paint. Give it up
     // to two samples, but leave a usable input window between them.
+    if (closed || suspended) return;
     if (decoding!==0) {warmupDecode=true;return;}
     warmupTimer=setTimeout(()=>{
       warmupTimer=undefined;
-      if (closed || document?.hidden) {cancelWarmup();return;}
+      if (closed || suspended || document?.hidden) {cancelWarmup();return;}
       if (decoding!==0) {warmupDecode=true;return;}
       const sample=refresh.passive();
       if (!sample) return;
@@ -130,6 +140,7 @@ export function desktopPanel(vm, canvas, session, onMarker, onFrame, {tall=false
   }
   function settle() {
     cancelWarmup();
+    if (closed || suspended) return;
     // Robot's EDT belongs to the viewer, not to the JAR. Sample again after
     // giving the other process time to handle input and paint its own window.
     refreshTimers.forEach(clearTimeout);
@@ -143,7 +154,10 @@ export function desktopPanel(vm, canvas, session, onMarker, onFrame, {tall=false
     refresh.releaseInput();
     clearTimeout(clickTimeout);
     clickTimeout=null;
-    if(!document?.hidden) settle();
+    if(resumeAfterClick&&!suspended){
+      resumeAfterClick=false;
+      refresh.request();
+    } else if(!suspended&&!document?.hidden) settle();
   }
   function tap(target) {
     if(!clickReceipts || clickID===0x7fffffff){send("C " + target);settle();return;}
@@ -161,7 +175,8 @@ export function desktopPanel(vm, canvas, session, onMarker, onFrame, {tall=false
     send("C2 " + receipt + " " + target);
   }
   const refresh=desktopRefresh(id=>{
-    const known=drawn===frame ? displayed : 0;
+    captureEpoch=epoch;
+    const known=!forceFresh&&drawn===frame ? displayed : 0;
     send(id ? "S3 " + id + " " + known : canReuse ? "S2 " + known : "S");
   });
   function presented() {
@@ -193,7 +208,7 @@ export function desktopPanel(vm, canvas, session, onMarker, onFrame, {tall=false
     send((/[.\/-]/.test(text) ? "T2 " : "T ") + text);
   }
   function flush() {
-    if (document?.hidden) { dropQueuedKeys(); return; }
+    if (inputBlocked() || document?.hidden) { dropQueuedKeys(); return; }
     if (!pending) return;
     const text = pending;
     pending = "";
@@ -224,21 +239,23 @@ export function desktopPanel(vm, canvas, session, onMarker, onFrame, {tall=false
     }
     if (complete.startsWith("SWING_FRAME_REFRESH_SAME ")) {
       const match=/^SWING_FRAME_REFRESH_SAME ([1-9][0-9]{0,9}) ([1-9][0-9]{0,9})$/.exec(complete);
-      if (match && refresh.matches(version(match[1])) && version(match[2])===displayed && displayed!==0 &&
+      if (!suspended && !forceFresh && match && captureEpoch===epoch &&
+          refresh.matches(version(match[1])) && version(match[2])===displayed && displayed!==0 &&
           drawn===frame && session.acceptsFrame() && session.activeFrame()) presented();
       return;
     }
     if (complete.startsWith("SWING_FRAME_SAME ")) {
       const confirmed=version(complete.slice(17));
-      if (canReuse && confirmed!==0 && confirmed===displayed &&
+      if (!suspended && !forceFresh && canReuse && confirmed!==0 && confirmed===displayed &&
           drawn===frame && session.acceptsFrame() && session.activeFrame()) presented();
       return;
     }
-    let data, pictureID=0, receipt=0;
+    let data, pictureID=0, receipt=0, tagged=false;
     if (complete.startsWith("SWING_FRAME_REFRESH_PNG ")) {
       const at="SWING_FRAME_REFRESH_PNG ".length;
       const first=complete.indexOf(" ",at),last=first<0?-1:complete.indexOf(" ",first+1);
-      if(last<0 || !refresh.matches(version(complete.slice(at,first))))return;
+      if(suspended || captureEpoch!==epoch || last<0 || !refresh.matches(version(complete.slice(at,first))))return;
+      tagged=true;
       pictureID=version(complete.slice(first+1,last));
       if(pictureID===0)return;
       data=complete.slice(last+1);
@@ -274,13 +291,19 @@ export function desktopPanel(vm, canvas, session, onMarker, onFrame, {tall=false
       return;
     }
     if (!screenReady || !session.acceptsFrame() || data.length > 188000 || !/^[A-Za-z0-9+/=]+$/.test(data)) return;
-    const sequence = ++frame;
+    if (suspended || (forceFresh && refresh.isCorrelated() && !tagged)) {
+      // Even a hidden/stale click receipt may unlock the one pending
+      // fresh capture; never decode its image or draw it into the canvas.
+      clickSettled(receipt);
+      return;
+    }
+    const imageEpoch=epoch, sequence=++frame;
     decoding++;
     const img = new Image();
     img.onload = () => {
       finishDecode();
       if (receipt!==0 && receipt!==waitingClick) return;
-      if (closed || !session.acceptsFrame() || sequence <= drawn ||
+      if (closed || suspended || imageEpoch!==epoch || !session.acceptsFrame() || sequence <= drawn ||
           img.width !== canvas.width || img.height !== canvas.height) {
         if (!closed && session.acceptsFrame()) clickSettled(receipt);
         return;
@@ -288,6 +311,7 @@ export function desktopPanel(vm, canvas, session, onMarker, onFrame, {tall=false
       if (!session.activeFrame()) return;
       drawn = sequence;
       displayed=pictureID;
+      forceFresh=false;
       context.drawImage(img, 0, 0);
       presented();
       clickSettled(receipt);
@@ -314,7 +338,7 @@ export function desktopPanel(vm, canvas, session, onMarker, onFrame, {tall=false
     if (canvas.hasPointerCapture(active.id)) canvas.releasePointerCapture(active.id);
   }
   function down(ev) {
-    if (!screenReady || canvas.hidden || ev.button !== 0 || !session.acceptsFrame()) return;
+    if (inputBlocked() || !screenReady || canvas.hidden || ev.button !== 0 || !session.acceptsFrame()) return;
     if (!ev.isPrimary) { abandonPointer(); return; }
     if (pointer) return;
     const origin = point(ev);
@@ -387,14 +411,14 @@ export function desktopPanel(vm, canvas, session, onMarker, onFrame, {tall=false
     }
   }
   function pressEnter() {
-    if (!screenReady || closed || canvas.hidden || document?.hidden || pointer?.held) return;
+    if (inputBlocked() || !screenReady || canvas.hidden || document?.hidden || pointer?.held) return;
     clearTimeout(timer);
     if (pending) { enter = true; flush(); }
     else if (!enter) { send("E"); settle(); }
   }
   function typeText(text, legacyFold=false) {
     if (legacyFold && !caseTextSupported && typeof text==="string") text=text.toLowerCase();
-    if (!screenReady || closed || canvas.hidden || document?.hidden || pointer?.held || !validText(text)) return false;
+    if (inputBlocked() || !screenReady || canvas.hidden || document?.hidden || pointer?.held || !validText(text)) return false;
     clearTimeout(timer);
     flush();
     sendText(text);
@@ -403,7 +427,7 @@ export function desktopPanel(vm, canvas, session, onMarker, onFrame, {tall=false
   }
   // An explicit in-page control works on touch and never hijacks browser Ctrl shortcuts.
   function ctrlLetter(letter) {
-    if (!screenReady || !ctrlSupported || closed || canvas.hidden || document?.hidden || pointer || enter ||
+    if (inputBlocked() || !screenReady || !ctrlSupported || canvas.hidden || document?.hidden || pointer || enter ||
         !session.acceptsFrame() || !/^[a-z]$/.test(letter)) return false;
     clearTimeout(timer);
     flush();
@@ -413,7 +437,7 @@ export function desktopPanel(vm, canvas, session, onMarker, onFrame, {tall=false
   }
   // Explicit controls: physical Tab and Escape retain their normal browser behavior.
   function specialKey(key) {
-    if (!screenReady || !specialSupported || closed || canvas.hidden || document?.hidden || pointer || enter ||
+    if (inputBlocked() || !screenReady || !specialSupported || canvas.hidden || document?.hidden || pointer || enter ||
         !session.acceptsFrame() || !["tab","backtab","escape"].includes(key)) return false;
     clearTimeout(timer);
     flush();
@@ -422,7 +446,7 @@ export function desktopPanel(vm, canvas, session, onMarker, onFrame, {tall=false
     return true;
   }
   function keydown(ev) {
-    if (!screenReady || canvas.hidden || document?.hidden || pointer?.held || ev.isComposing || ev.altKey || ev.ctrlKey || ev.metaKey) return;
+    if (inputBlocked() || !screenReady || canvas.hidden || document?.hidden || pointer?.held || ev.isComposing || ev.altKey || ev.ctrlKey || ev.metaKey) return;
     if (ev.key === "Enter") {
       ev.preventDefault();
       if (!ev.repeat) pressEnter();
@@ -443,6 +467,24 @@ export function desktopPanel(vm, canvas, session, onMarker, onFrame, {tall=false
   return {
     probe: () => {cancelWarmup();refresh.request();},
     pollStartup: () => refresh.poll(decoding!==0),
+    suspendPresentation() {
+      if (closed || suspended) return;
+      suspended=true;
+      epoch++;
+      resumeAfterClick=false;
+      refresh.suspend();
+      refreshTimers.forEach(clearTimeout);
+      refreshTimers=[];
+      dragProbe=false;
+      loseFocus(); // release any held X11 button and erase pending text
+    },
+    resumePresentation() {
+      if (closed || !suspended) return;
+      suspended=false;
+      forceFresh=true;
+      resumeAfterClick=waitingClick!==0;
+      refresh.resume();
+    },
     warmup, settle, typeText, pressEnter, ctrlLetter, supportsCtrl:()=>ctrlSupported&&!closed,
     specialKey, supportsCaseText:()=>caseTextSupported&&!closed, supportsPathText:()=>pathTextSupported&&!closed, supportsSpecial:()=>specialSupported&&!closed,
     close() {

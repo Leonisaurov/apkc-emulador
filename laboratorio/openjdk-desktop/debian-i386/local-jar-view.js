@@ -99,7 +99,7 @@ async function readiness() {
       const option = mode.querySelector(`option[value="${value}"]`);
       option.hidden = option.disabled = !available;
     }
-    mode.value = canFx ? "javafx" : "jar";
+    mode.value = canFx ? "javafx" : canMixed ? "mixed" : "jar";
     mode.hidden = document.getElementById("executable-mode-label").hidden = !canElf && !canTerminal && !canMixed && !canFx;
     button.disabled = false;
     xcalcButton.hidden = xcalcButton.disabled = !canOpenXcalc();
@@ -131,7 +131,9 @@ function updateMode(clearFiles) {
   status.textContent = javafx ? "Selecciona fxcolor.jar, el demo que se generó con este disco." : native ? (images.elfSha256 === XCALC_I386_SHA256
     ? "Selecciona el ejecutable XCalc i386 original de Debian."
     : "Selecciona el ELF i386 aprobado para este laboratorio.") : mode.value === "terminal"
-    ? `Selecciona un JAR de consola de hasta ${mainMiB} MiB.` : `Selecciona un JAR de hasta ${mainMiB} MiB.`;
+    ? `Selecciona un JAR de consola de hasta ${mainMiB} MiB.` : mode.value === "mixed"
+    ? `Selecciona un JAR de hasta ${mainMiB} MiB. Empieza en consola y cambia a la ventana cuando se abra.`
+    : `Selecciona un JAR de hasta ${mainMiB} MiB.`;
 }
 await readiness();
 mode.addEventListener("change", () => updateMode(true));
@@ -168,6 +170,9 @@ async function end(run, reason, keepTerminal = false) {
   run.panel?.close();
   if (run.terminalListener) run.vm.remove_listener(run.terminalPort, run.terminalListener);
   if (keepTerminal && run.terminalView) {
+    // If the process exits in its window, reveal the final PTY output
+    // rather than retaining an invisible suspended surface.
+    run.terminalView.resume();
     run.terminalView.finish();
     run.terminalView.element.blur();
     run.terminalView.element.tabIndex = -1;
@@ -263,11 +268,19 @@ terminalSize.addEventListener("change", () => {
 
 function mixedView(run, graphical, focus = false) {
   if (active !== run || !run.mixed || !run.terminalView || (graphical && !run.graphicsReady)) return;
+  // A first window still needs to be detected while text is visible.
+  // After admission, only the selected view paints; neither side relaunches
+  // or pauses the guest process.
+  if (graphical) run.terminalView.suspend();
+  else if (run.graphicsReady) run.panel.suspendPresentation();
   run.graphical = graphical;
   terminalArea.hidden = terminalInput.hidden = graphical;
   refresh.hidden = canvas.hidden = guestKeys.hidden = !graphical;
+  if (graphical) run.panel.resumePresentation();
+  else run.terminalView.resume();
   mixedToggle.hidden = !run.graphicsReady;
   mixedToggle.textContent = graphical ? "Ver consola" : "Ver ventana";
+  mixedToggle.setAttribute("aria-controls", graphical ? "guest-terminal" : "openjdk");
   status.textContent = graphical ? "Ventana X11 de la aplicación lista." : "Consola Java lista.";
   if (focus) {
     if (graphical) canvas.focus({preventScroll:true});

@@ -988,6 +988,112 @@ assert sorted(events)==sorted([curses.BUTTON1_PRESSED,curses.BUTTON1_RELEASED])
     await mpage.close();
   }
   console.log("APKC_CHROMIUM_DESKTOP_AND_TOUCH_SGR_MOUSE_REAL_TERMINFO_XM_AND_NCURSES_OK");
+  // This is a fresh terminal instance; no coincidental earlier terminal work
+  // can satisfy the paint and device response assertions.
+  const parked=await browser.newPage({viewport:{width:420,height:720},isMobile:true,hasTouch:true});
+  await parked.addInitScript(()=>{
+    const originalRequest=window.requestAnimationFrame;
+    const originalRect=Element.prototype.getBoundingClientRect;
+    const originalPut=CanvasRenderingContext2D.prototype.putImageData;
+    window.terminalCosts={frames:0,metrics:0,rasters:0};
+    window.requestAnimationFrame=function(...args){
+      terminalCosts.frames++;return originalRequest.apply(this,args);
+    };
+    Element.prototype.getBoundingClientRect=function(...args){
+      if(this.matches(".apkc-terminal-cell-probe"))terminalCosts.metrics++;
+      return originalRect.apply(this,args);
+    };
+    CanvasRenderingContext2D.prototype.putImageData=function(...args){
+      terminalCosts.rasters++;return originalPut.apply(this,args);
+    };
+  });
+  await parked.goto(url+"/fixture.html");
+  const parkedScreen=parked.locator(".apkc-terminal"),parkedReceipt=parked.locator("#receipt");
+  await parkedScreen.getByText("Vista de terminal ANSI").waitFor();
+  await parked.evaluate(bytes=>apkcTerminalFixture.output(Uint8Array.from(bytes)),txctl(true));
+  const firstCell=await parked.locator(".apkc-terminal-grid").evaluate(el=>{
+    const b=el.getBoundingClientRect();return [b.left+3,b.top+3];
+  });
+  await parked.mouse.move(...firstCell);
+  await parked.mouse.down();
+  assert.equal(await parkedReceipt.innerText(),"bytes: 1b 5b 3c 30 3b 31 3b 31 4d");
+
+  assert.deepEqual(await parked.evaluate(()=>{
+    const t=apkcTerminalFixture; t.focus();
+    return [t.suspend(),t.suspend(),document.activeElement===t.element,t.element.hidden];
+  }),[true,false,false,true]);
+  assert(await parkedScreen.isHidden());
+  assert.equal(await parkedReceipt.innerText(),"bytes: 1b 5b 3c 30 3b 31 3b 31 6d",
+    "suspend releases a sent press before yielding input ownership");
+  await parkedReceipt.evaluate(n=>n.textContent="quiet");
+  await parked.mouse.up();
+  assert.equal(await parkedReceipt.innerText(),"quiet","old pointerup is ignored after suspension");
+
+  const before=await parked.evaluate(()=>({...terminalCosts,screen:apkcTerminalFixture.element.textContent}));
+  const after=await parked.evaluate(()=>{
+    const e=new TextEncoder(), t=apkcTerminalFixture, write=s=>t.output(e.encode(s));
+    for(let i=0;i<35;i++)write("historia "+i+"\r\n");
+    write("\x1b[?1049h\x1b[?25lNUEVO");
+    const multibyte=e.encode(" México");t.output(multibyte.slice(0,3));t.output(multibyte.slice(3));
+    write("\x1b[4;2H\x1bPq#0;2;100;0;0#0~~\x1b\\");
+    write("\x1b[5;8H");
+    const resized=t.resize(100,32);
+    write("\x1b[6n");
+    const receipt=document.querySelector("#receipt").textContent;
+    t.pressKey("A");t.focus();
+    const paste=t.pasteText("no se envía");
+    window.dispatchEvent(new Event("resize"));
+    return {resized,receipt,paste,active:document.activeElement===t.element,
+      still:receipt===document.querySelector("#receipt").textContent};
+  });
+  assert.deepEqual(after,{resized:true,receipt:"bytes: 1b 5b 35 3b 38 52",paste:"not-ready",active:false,still:true});
+  await parked.keyboard.press("q");
+  await parked.waitForTimeout(120);
+  assert.equal(await parkedReceipt.innerText(),after.receipt);
+  assert.deepEqual(await parked.evaluate(()=>({...terminalCosts,screen:apkcTerminalFixture.element.textContent})),before,
+    "hidden output, resize and window events schedule no frames, layouts, raster uploads or text writes");
+  assert.deepEqual(await parked.evaluate(()=>[apkcTerminalFixture.resume(),apkcTerminalFixture.resume()]),[true,false]);
+  assert(await parkedScreen.isVisible());
+  await parkedScreen.getByText("NUEVO México").waitFor();
+  await parkedScreen.getByRole("img",{name:"Imagen SIXEL"}).waitFor();
+  assert.deepEqual(await parked.evaluate(()=>terminalCosts),{
+    frames:before.frames+1,metrics:before.metrics+1,rasters:before.rasters+1});
+  assert.equal(await parkedScreen.locator(".apkc-terminal-row").count(),32);
+  await parked.evaluate(()=>apkcTerminalFixture.output(new TextEncoder().encode("\x1b[?1049l")));
+  await parked.getByText("Salida anterior",{exact:true}).tap();
+  await parked.getByLabel("Texto de la salida anterior").filter({hasText:"historia 0"}).waitFor();
+  console.log("APKC_CHROMIUM_SUSPENDED_TERMINAL_NO_DOM_LAYOUT_RASTER_AND_FRESH_RESUME_OK");
+
+  // An actual PNG decoding may already be in flight when terminal rendering
+  // is suspended. Let it finish while hidden, then demand authentic pixels.
+  await parked.evaluate(()=>{
+    const original=window.createImageBitmap;
+    window.decodeCount=0;
+    window.drawCount=0;
+    const originalDraw=CanvasRenderingContext2D.prototype.drawImage;
+    CanvasRenderingContext2D.prototype.drawImage=function(...args){
+      window.drawCount++;return originalDraw.apply(this,args);
+    };
+    window.createImageBitmap=(...args)=>{
+      window.decodeCount++;
+      if(window.decodeCount!==1)return original(...args);
+      return new Promise((resolve,reject)=>{window.releaseDecode=()=>original(...args).then(resolve,reject);});
+    };
+    const png="iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAADklEQVR4nGP4z8AAQvUAD3kDfRVnCwAAAAAASUVORK5CYII=";
+    apkcTerminalFixture.output(new TextEncoder().encode("\x1b[1;1H\x1b_Ga=T,t=d,f=100,q=2;"+png+"\x1b\\"));
+  });
+  await parked.waitForFunction(()=>decodeCount===1);
+  await parked.evaluate(async()=>{apkcTerminalFixture.suspend();await window.releaseDecode();});
+  await parked.waitForTimeout(100);
+  assert.deepEqual(await parked.evaluate(()=>[decodeCount,drawCount]),[1,0]);
+  await parked.evaluate(()=>apkcTerminalFixture.resume());
+  await parked.waitForFunction(()=>drawCount===1);
+  assert.deepEqual(await parked.evaluate(()=>[
+    decodeCount,drawCount,...document.querySelector(".apkc-terminal-image").getContext("2d").getImageData(0,0,1,1).data
+  ]),[2,1,255,0,0,255]);
+  await parked.close();
+  console.log("APKC_CHROMIUM_SUSPENDED_INFLIGHT_BITMAP_DISCARDED_AND_RETRIED_OK");
+
 }finally{
   if(browser)await browser.close();
   server.close();

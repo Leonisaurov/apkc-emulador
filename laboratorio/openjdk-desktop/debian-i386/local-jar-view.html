@@ -10,11 +10,12 @@
 <p>El JAR se abre en un Linux aislado dentro de esta pestaña; no se sube a un servidor.
 Solo usa JAR de confianza en esta vista experimental.</p>
 <form id="open-jar">
-<label for="executable-mode" id="executable-mode-label" hidden>Formato</label>
-<select id="executable-mode" hidden><option value="jar">Java (.jar)</option>
-<option value="elf" hidden disabled>X11 i386 (prueba aprobada)</option>
-<option value="terminal" hidden disabled>Java en consola (.jar)</option>
+<label for="executable-mode" id="executable-mode-label" hidden>Modo de inicio</label>
+<select id="executable-mode" hidden>
 <option value="mixed" hidden disabled>Java: consola y ventanas (.jar)</option>
+<option value="jar">Java: solo ventanas (.jar)</option>
+<option value="elf" hidden disabled>X11 i386 (prueba aprobada)</option>
+<option value="terminal" hidden disabled>Java: solo consola (.jar)</option>
 <option value="javafx" hidden disabled>JavaFX · demo FxColor</option></select>
 <label for="jar-file">JAR local</label>
 <input type="file" id="jar-file" accept=".jar,application/java-archive" required>
@@ -36,7 +37,7 @@ Solo usa JAR de confianza en esta vista experimental.</p>
 <noscript>Activa JavaScript para usar este modo local.</noscript>
 <div class="session-actions">
 <button id="stop-jar" type="button" hidden>Cerrar sesión</button>
-<button id="toggle-mixed-view" type="button" hidden>Ver consola</button>
+<button id="toggle-mixed-view" type="button" aria-controls="guest-terminal" hidden>Ver consola</button>
 <button id="refresh-frame" type="button" hidden>Actualizar pantalla</button>
 </div>
 <div id="screen" hidden><div></div><canvas></canvas></div>

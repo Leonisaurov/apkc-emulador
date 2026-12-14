@@ -1,10 +1,11 @@
 # Prueba local Java: consola y una ventana en el mismo proceso
 
-El selector muestra **Java: consola y ventanas (.jar)** únicamente
-para una imagen local preparada con este perfil. Prepara una imagen
-local revisada con `stage.py --offline --local-jar-loader --local-tty
---local-mixed-x11` (además de los argumentos posicionales y la herramienta
-de imagen habituales). El recibo `mixed-x11-profile.sha256` identifica el
+El lanzamiento normal de Java empieza en consola y cambia a la ventana
+cuando la aplicación muestra la primera imagen. Prepara la imagen estándar
+con `stage.py --offline --local-jar-loader`; se incluye el puente PTY
+(requiere Go al construir). Usa `--legacy-java-views` para preparar una
+imagen con los modos separados (añade `--local-tty` si quieres ambos). Los perfiles especiales de JavaFX, D8 y ELF
+no se convierten automáticamente. El recibo `mixed-x11-profile.sha256` identifica el
 disco; no permite activar el modo en otro disco. Instala los recursos con
 `laboratorio/preparar-java-desktop.py` y arranca `laboratorio/servir.py`.
 Selecciona el modo experimental y abre el JAR. En el invitado hay que
@@ -56,3 +57,23 @@ regresa a la consola original y comprueba el PID y el contador allí. La
 segunda nunca abre ventana. En ambos casos el navegador bloquea tráfico
 saliente y comprueba que las entradas PTY se enviaron por el canal
 separado. No se incluyen el disco, el JAR ni capturas.
+
+
+## Presentación de la vista oculta
+
+Cuando la ventana ya se mostró, volver a la consola detiene las capturas
+X11. Volver a la ventana pide una captura nueva antes de admitir entrada.
+La terminal oculta conserva un modelo acotado del texto y el estado del
+terminal, pero no redibuja su DOM ni sube imágenes al canvas. Las
+respuestas del protocolo necesarias para que el proceso no se bloquee
+siguen limitadas. Nada pausa el proceso huésped.
+
+Compila `IdleViewsProbe.java` y empaquétalo con
+`jar cfe idle-views.jar IdleViewsProbe IdleViewsProbe.class`. Ejecuta:
+
+    CHROME=/ruta/a/chromium node verify-idle-views.cjs http://127.0.0.1:PUERTO idle-views.jar
+
+El perfil estándar debe elegir este modo sin cambiar el selector. Esta
+prueba comprueba que no se modifica el DOM de la terminal tapada, que
+no se solicitan ni dibujan capturas con X11 tapado y que ambos estados
+se recuperan en un mismo PID.

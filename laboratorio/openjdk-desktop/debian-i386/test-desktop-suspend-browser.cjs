@@ -1,0 +1,69 @@
+// Chromium touch and real image decode; guest serial bytes supplied by a local stub.
+const assert=require('node:assert/strict'),fs=require('node:fs'),http=require('node:http'),path=require('node:path');
+const {chromium}=require('playwright');
+const html='<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1">' +
+  '<button id="console">Consola</button><button id="desktop">Ventana</button>' +
+  '<canvas id="screen" width="640" height="480" tabindex="0" style="width: 320px; touch-action: none"></canvas>';
+const server=http.createServer((q,r)=>{
+  if(q.url==='/')return r.writeHead(200,{'Content-Type':'text/html'}).end(html);
+  if(!['/desktop-panel.js','/desktop-session.js'].includes(q.url))return r.writeHead(404).end();
+  r.writeHead(200,{'Content-Type':'text/javascript'}).end(fs.readFileSync(path.join(__dirname,q.url.slice(1))));
+});
+(async()=>{
+  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+  const browser=await chromium.launch({executablePath:process.env.CHROME||undefined,args:['--disable-background-networking']});
+  try{
+    const page=await browser.newPage({isMobile:true,hasTouch:true,viewport:{width:390,height:720}});
+    const errors=[];
+    page.on('pageerror',e=>errors.push(String(e)));
+    await page.goto('http://127.0.0.1:'+server.address().port);
+    await page.evaluate(async()=>{
+      const {desktopPanel}=await import('/desktop-panel.js'),{desktopSession}=await import('/desktop-session.js');
+      const canvas=document.querySelector('canvas'),context=canvas.getContext('2d'),session=desktopSession();
+      const sent=window.sent=[];
+      let listener;
+      const vm={add_listener(name,cb){listener=cb;},remove_listener(){listener=null;},
+        serial_send_bytes(port,bytes){sent.push([port,new TextDecoder().decode(bytes).trim()]);}};
+      const panel=window.panel=desktopPanel(vm,canvas,session,line=>session.marker(line),()=>++window.presented);
+      window.presented=0;
+      window.rx=line=>{for(const byte of new TextEncoder().encode(line+'\n'))listener(byte);};
+      window.pixel=()=>Array.from(context.getImageData(20,20,1,1).data);
+      window.png=(ticket,version,color)=>{
+        const pic=document.createElement('canvas');pic.width=640;pic.height=480;
+        const fill=pic.getContext('2d');
+        fill.fillStyle=color;fill.fillRect(0,0,640,480);
+        rx('SWING_FRAME_REFRESH_PNG '+ticket+' '+version+' '+pic.toDataURL().split(',')[1]);
+      };
+      document.getElementById('console').onclick=()=>{panel.suspendPresentation();canvas.hidden=true;};
+      document.getElementById('desktop').onclick=()=>{canvas.hidden=false;panel.resumePresentation();};
+      rx('APKC_LOCAL_JAR_STARTED_AS_UID_1000');rx('APKC_LOCAL_JAR_REFRESH_RECEIPT_V1');
+      rx('APKC_LOCAL_JAR_WINDOW_MAPPED');rx('APKC_LOCAL_JAR_CLICK_RECEIPT_V1');
+      png(1,1,'#0000ff');rx('SWING_FRAME_REFRESH_DONE 1');
+    });
+    await page.waitForFunction(()=>window.presented===1);
+    await page.evaluate(()=>{panel.probe();panel.probe();});
+    await page.getByRole('button',{name:'Consola'}).tap();
+    await page.evaluate(()=>{
+      png(2,2,'#ff0000');
+      rx('SWING_FRAME_REFRESH_DONE 2');
+      panel.probe();panel.pollStartup();
+    });
+    assert.deepEqual(await page.evaluate(()=>[pixel(),presented,sent]),[[0,0,255,255],1,[[1,'S3 1 0'],[1,'S3 2 1']]]);
+    await page.getByRole('button',{name:'Ventana'}).tap();
+    await page.locator('canvas').tap({position:{x:20,y:20}});
+    assert.deepEqual(await page.evaluate(()=>sent),[[1,'S3 1 0'],[1,'S3 2 1'],[1,'S3 3 0']]);
+    await page.evaluate(()=>{
+      png(2,2,'#ff0000');
+      png(3,3,'#00ff00');
+      rx('SWING_FRAME_REFRESH_DONE 3');
+    });
+    await page.waitForFunction(()=>window.presented===2);
+    assert.deepEqual(await page.evaluate(()=>pixel()),[0,255,0,255]);
+    await page.locator('canvas').tap({position:{x:20,y:20}});
+    assert.equal(await page.evaluate(()=>sent.at(-1)[0]),1);
+    assert.match(await page.evaluate(()=>sent.at(-1)[1]),/^C2 1 40 40$/);
+    await page.evaluate(()=>panel.close());
+    assert.deepEqual(errors,[]);
+    console.log('APKC_X11_CHROMIUM_TOUCH_STALE_RED_HIDDEN_AND_FRESH_GREEN_ACCEPTS_INPUT_OK');
+  }finally{await browser.close();await new Promise(resolve=>server.close(resolve));}
+})().catch(e=>{console.error(e);server.close();process.exitCode=1;});

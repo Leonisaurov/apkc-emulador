@@ -58,9 +58,16 @@ const server=http.createServer((q,r)=>{
     await page.goto(origin);
     await page.locator("#executable-mode").waitFor();
     assert(await page.locator('option[value="mixed"]').isDisabled());
+    assert.equal(await page.locator("#executable-mode").inputValue(),"jar");
     capability=true;
     await page.goto(origin);
-    await page.locator("#executable-mode").selectOption("mixed");
+    await page.locator("#executable-mode").waitFor();
+    assert.equal(await page.locator("#executable-mode").inputValue(),"mixed");
+    await page.locator("#executable-mode").selectOption("jar");
+    assert(await page.locator("#wide-desktop-label").isVisible());
+    await page.reload();
+    await page.locator("#executable-mode").waitFor();
+    assert.equal(await page.locator("#executable-mode").inputValue(),"mixed");
     assert(await page.locator("#wide-desktop-label").isHidden());
     assert(await page.locator("#launch-args-panel").isHidden());
     await page.locator("#jar-file").setInputFiles(fixture);
@@ -102,8 +109,10 @@ const server=http.createServer((q,r)=>{
     await visible(canvas,true);
     await visible(terminal,false);
     assert.equal(await toggle.textContent(),"Ver consola");
+    assert.equal(await toggle.getAttribute("aria-controls"),"guest-terminal");
     await toggle.tap();
     await visible(terminal,true);
+    assert.equal(await toggle.getAttribute("aria-controls"),"openjdk");
     await page.getByText("first-local-line",{exact:true}).waitFor();
     await page.evaluate(()=>{
       line(2,"APKC_TTY_DATA "+btoa("\nsecond-local-line"));
@@ -115,10 +124,14 @@ const server=http.createServer((q,r)=>{
     await visible(canvas,true);
     await page.locator("#refresh-frame").tap();
     assert(await page.evaluate(()=>sent.some(([port,msg])=>port===1&&/^S(?:[23])?(?: |\n)/.test(msg))));
-    await page.evaluate(()=>line(2,"APKC_TTY_EXIT 0"));
+    await page.evaluate(()=>{
+      line(2,"APKC_TTY_DATA "+btoa("\nfinal-hidden-line"));
+      line(2,"APKC_TTY_EXIT 0");
+    });
     await visible(terminal,true);
     assert(await canvas.isHidden()&&await toggle.isHidden());
     await page.getByText("second-local-line",{exact:true}).waitFor();
+    await page.getByText("final-hidden-line",{exact:true}).waitFor();
     assert.equal(await page.evaluate(()=>vmCount),1);
     assert.deepEqual(bad,[]);
     console.log("APKC_MIXED_MOBILE_ONE_VM_TWO_UARTS_VALID_FRAME_TOGGLE_AND_HISTORY_OK");

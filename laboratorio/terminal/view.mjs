@@ -137,9 +137,10 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
   clearHistory.textContent="Borrar salida anterior";
   history.append(historyToggle,historyText,clearHistory);
   target.append(screen,history);
+  let destroyed=false,finished=false,suspended=false,frame=null,renderEpoch=0;
   let historyRevision=-1;
   function paintHistory(){
-    if(!history.open||historyRevision===model.historyVersion)return;
+    if(suspended||!history.open||historyRevision===model.historyVersion)return;
     // Bounded, plain text; never interpret the terminal output as markup.
     const rows=model.previousOutput();
     historyText.textContent=rows.length?rows.join("\n"):"Todavía no hay salida anterior.";
@@ -148,41 +149,50 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
   }
   function toggleHistory(){
     historyRevision=-1;
+    if(suspended)return;
     if(history.open)paintHistory();
     else historyText.textContent="";
   }
-  function clearPreviousOutput(){model.clearScrollback();paintHistory();}
+  function clearPreviousOutput(){if(!suspended){model.clearScrollback();paintHistory();}}
   history.addEventListener("toggle",toggleHistory);
   clearHistory.addEventListener("click",clearPreviousOutput);
-  let destroyed=false,finished=false,frame=null;
   const replyBudget=terminalReplyBudget(()=>win.performance.now());
   let painted=[], paintedReverse=null, renderedImages=null, renderedGeometry="", renderedNodes=new Map(), bitmapsInFlight=0;
   const requestedBitmap=new WeakSet();
   function pumpBitmaps(){
-    if(destroyed||typeof win.createImageBitmap!=="function")return;
+    if(destroyed||suspended||typeof win.createImageBitmap!=="function")return;
     for(const [image,canvas] of renderedNodes){
       if(bitmapsInFlight>=2)return;
       if((image.mime!=="image/png"&&image.mime!=="image/jpeg")||requestedBitmap.has(canvas))continue;
       requestedBitmap.add(canvas);
       const context=canvas.getContext("2d");
       if(!context)continue;
+      const epoch=renderEpoch;
+      const current=()=>!destroyed&&!suspended&&epoch===renderEpoch&&renderedNodes.get(image)===canvas;
       bitmapsInFlight++;
-      // Decode sanitized local bytes via a Blob, never a URL, HTML, or script.
-      Promise.resolve().then(()=>win.createImageBitmap(new win.Blob([image.bytes],{type:image.mime}))).then(bitmap=>{
+      // Decoding already dispatched may finish while hidden. Close its bitmap
+      // without drawing; a fresh visible render is allowed to retry it.
+      Promise.resolve().then(()=>current()?win.createImageBitmap(new win.Blob([image.bytes],{type:image.mime})):null).then(bitmap=>{
+        if(!bitmap)return;
         try{
-          if(!destroyed&&renderedNodes.get(image)===canvas&&bitmap.width===image.width&&bitmap.height===image.height)
+          if(current()&&bitmap.width===image.width&&bitmap.height===image.height)
             context.drawImage(bitmap,0,0);
         }finally {bitmap.close();}
       }).catch(()=>{
-        if(renderedNodes.get(image)===canvas)canvas.remove();
-      }).finally(()=>{bitmapsInFlight--;pumpBitmaps();});
+        if(current())canvas.remove();
+      }).finally(()=>{
+        if(!current())requestedBitmap.delete(canvas);
+        bitmapsInFlight--;
+        // Let a queued visible paint reconcile canvases before trying again.
+        if(frame===null)pumpBitmaps();
+      });
     }
   }
   function paintGraphics(list){
     const rect=cellProbe.getBoundingClientRect();
     model.setImageCellMetrics(rect.width,rect.height);
     const geometry=[model.cols,model.rows,model.cellWidth,model.cellHeight].join("/");
-    if(renderedImages===list&&renderedGeometry===geometry)return;
+    if(renderedImages===list&&renderedGeometry===geometry){pumpBitmaps();return;}
     renderedImages=list;renderedGeometry=geometry;
     for(const [image,node] of renderedNodes)
       if(!list.includes(image)){node.remove();renderedNodes.delete(image);}
@@ -231,7 +241,7 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
   }
   function paint(){
     frame=null;
-    if(destroyed)return;
+    if(destroyed||suspended)return;
     const data=model.screen, reverse=model.reverseScreen;
     const needsRepaint=paintedReverse!==reverse;
     if(needsRepaint){
@@ -302,9 +312,9 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
     paintGraphics(data.images);
     paintHistory();
   }
-  function schedule(){if(!destroyed&&frame===null)frame=win.requestAnimationFrame(paint);}
+  function schedule(){if(!destroyed&&!suspended&&frame===null)frame=win.requestAnimationFrame(paint);}
   function input(event){
-    if(destroyed||finished||doc.activeElement!==screen)return;
+    if(destroyed||finished||suspended||doc.activeElement!==screen)return;
     // Keep Ctrl+V as a terminal key; Ctrl+Shift+V may invoke the browser's
     // explicit paste command, whose trusted event supplies plain text.
     if(event.ctrlKey&&event.shiftKey&&!event.altKey&&!event.metaKey&&event.key.toLowerCase()==="v")return;
@@ -316,13 +326,13 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
     onInput(bytes);
   }
   function pasteText(text){
-    if(destroyed||finished)return "not-ready";
+    if(destroyed||finished||suspended)return "not-ready";
     const bytes=encodeTerminalPaste(text,model.bracketedPaste);
     if(!bytes)return "invalid";
     return onInput(bytes)===false?"not-ready":"sent";
   }
   function paste(event){
-    if(!event.isTrusted||doc.activeElement!==screen||!event.clipboardData)return;
+    if(suspended||!event.isTrusted||doc.activeElement!==screen||!event.clipboardData)return;
     event.preventDefault();
     pasteText(event.clipboardData.getData("text/plain"));
   }
@@ -338,7 +348,7 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
     return `\x1b[<${button};${col};${row}${release?"m":"M"}`;
   }
   function onPointerDown(event){
-    if(destroyed||finished||!model.sgrMouseButtons||!event.isTrusted||
+    if(destroyed||finished||suspended||!model.sgrMouseButtons||!event.isTrusted||
        !event.isPrimary||event.shiftKey||event.metaKey||mousePress||event.button<0||event.button>2)return;
     const cell=mouseCell(event);
     if(!cell)return;
@@ -350,12 +360,14 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
     screen.focus({preventScroll:true});
     const claim=mousePress;
     if(!claim||claim.version!==model.mouseModeVersion)return;
+    claim.sent=true;
     if(onInput(enc.encode(mouseWire(button,cell,false)))===false){mousePress=null;return;}
+    if(mousePress!==claim)return;
     try{display.setPointerCapture(event.pointerId);}
     catch{ // Ownership disappeared during dispatch; do not leave a press pending.
       if(mousePress===claim){
         mousePress=null;
-        if(!destroyed&&!finished&&claim.version===model.mouseModeVersion)
+        if(!destroyed&&!finished&&!suspended&&claim.version===model.mouseModeVersion)
           onInput(enc.encode(mouseWire(button,cell,true)));
       }
     }
@@ -369,18 +381,18 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
     const press=mousePress;
     if(!press||press.id!==event.pointerId||!event.isTrusted)return;
     mousePress=null;
-    if(destroyed||finished||!model.sgrMouseButtons||press.version!==model.mouseModeVersion)return;
+    if(destroyed||finished||suspended||!model.sgrMouseButtons||press.version!==model.mouseModeVersion)return;
     const up=event.type==="pointerup", cell=up?mouseCell(event):null;
     if(press.touch){
       if(cell&&cell[0]===press.cell[0]&&cell[1]===press.cell[1]){
         screen.focus({preventScroll:true});
-        if(!finished&&!destroyed&&press.version===model.mouseModeVersion)
+        if(!finished&&!destroyed&&!suspended&&press.version===model.mouseModeVersion)
           onInput(enc.encode(mouseWire(press.button,cell,false)+mouseWire(press.button,cell,true)));
       }
     }else onInput(enc.encode(mouseWire(press.button,cell??press.cell,true)));
   }
   function onMouseMenu(event){
-    if(!destroyed&&!finished&&model.sgrMouseButtons&&event.isTrusted&&!event.shiftKey&&mouseCell(event))event.preventDefault();
+    if(!destroyed&&!finished&&!suspended&&model.sgrMouseButtons&&event.isTrusted&&!event.shiftKey&&mouseCell(event))event.preventDefault();
   }
   display.addEventListener("pointerdown",onPointerDown);
   display.addEventListener("pointermove",onPointerMove);
@@ -391,10 +403,34 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
   function reportFocus(event){
     // Limit reporting to changes on this terminal's input surface. Do not
     // expose window focus/visibility, relatedTarget or unsolicited state.
-    if(destroyed||finished||!model.focusReporting||!event.isTrusted||
+    if(destroyed||finished||suspended||!model.focusReporting||!event.isTrusted||
        event.target!==screen)return;
     const focused=event.type==="focus";
     onInput(enc.encode(focused?"\x1b[I":"\x1b[O"));
+  }
+  function suspend(){
+    if(destroyed||suspended)return false;
+    suspended=true;
+    renderEpoch++;
+    if(frame!==null){win.cancelAnimationFrame(frame);frame=null;}
+    const press=mousePress;
+    mousePress=null;
+    if(press&&display.hasPointerCapture(press.id))display.releasePointerCapture(press.id);
+    // Finish an already sent pointer press; an uncommitted touch has no
+    // corresponding input to cancel. Clearing ownership prevents a stale up.
+    if(press?.sent&&!finished&&model.sgrMouseButtons&&press.version===model.mouseModeVersion)
+      onInput(enc.encode(mouseWire(press.button,press.cell,true)));
+    if(screen.contains(doc.activeElement)||history.contains(doc.activeElement))doc.activeElement.blur();
+    screen.hidden=true;history.hidden=true;
+    return true;
+  }
+  function resume(){
+    if(destroyed||!suspended)return false;
+    suspended=false;
+    screen.hidden=false;history.hidden=false;
+    if(!history.open&&historyText.textContent)historyText.textContent="";
+    schedule();
+    return true;
   }
   screen.addEventListener("focus",reportFocus);
   screen.addEventListener("blur",reportFocus);
@@ -404,9 +440,9 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
   paint();
   return {
     element:screen,
-    pasteText,
+    pasteText,suspend,resume,
     pressKey(key,ctrlKey=false){
-      if(destroyed)return;
+      if(destroyed||finished||suspended)return;
       const bytes=encodeKey({key,ctrlKey},model.applicationCursor,false,model.newLineMode,model.backarrowSendsBs);
       if(bytes)onInput(bytes);
     },
@@ -425,7 +461,7 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
       onResize({cols:model.cols,rows:model.rows});schedule();return true;
     },
     finish(){if(!destroyed){finished=true;mousePress=null;model.finish();schedule();}},
-    focus(){if(!destroyed)screen.focus();},
+    focus(){if(!destroyed&&!suspended)screen.focus();},
     destroy(){
       if(destroyed)return;
       destroyed=true;
