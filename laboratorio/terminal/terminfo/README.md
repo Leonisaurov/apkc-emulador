@@ -40,4 +40,30 @@ cuando el perfil y su archivo están presentes; no acepta variables,
 rutas o un nombre de terminal del JAR. Antes de anunciarlo por omisión,
 valida una aplicación que realmente consulta libtinfo y otra biblioteca
 Java que solo conoce nombres como `xterm` (por ejemplo JLine/Lanterna).
-No se comprobó esa matriz en el invitado ni en el navegador.
+El perfil no es el valor por defecto. Falta comparar JLine/Lanterna sin
+cambiar el entorno normal de los JAR.
+
+## Prueba real de datos dentro del invitado i386
+
+La prueba de laboratorio usa una copia privada del disco de consola con
+solo dos adiciones temporales, ambas fijadas antes de arrancar:
+
+- `/opt/apkc-terminfo/a/apkc-256color`, compilada a partir de esta entrada
+  (1321 bytes, SHA-256 `c85bb96cdf0ede4cb938035b2416947a59f1375278ccc87d1d551ca67890d551`).
+- `/opt/apkc-proof/tput`, extraído del paquete Debian Bookworm oficial
+  `ncurses-bin_6.4-4_i386.deb`
+  (SHA-256 del ejecutable `d44b5138bb0f91a8658f7b88b9e1730af0a36f48bd9d6d42be018473d03c09d6`).
+  La imagen ya contiene el cargador, libc y libtinfo fijados.
+
+Compila `TerminfoProof.java` a un JAR con `Main-Class: TerminfoProof`, sirve
+esa imagen local por loopback y ejecuta:
+
+```sh
+node laboratorio/terminal/compat-picocli/browser.cjs http://127.0.0.1:8765 /ruta/probe.jar termdb
+```
+
+Chromium táctil, v86, OpenJDK 17 e i386 reales: `tput` leyó 256 colores,
+movió el cursor y produjo primer plano 196/fondo 25. La terminal dibujó
+texto con los dos RGB exactos. La consulta usó variables fijas solo en el
+proceso de prueba; no cambia el perfil de ninguna aplicación normal.
+Ni el binario ni la imagen se distribuyen en este repositorio.

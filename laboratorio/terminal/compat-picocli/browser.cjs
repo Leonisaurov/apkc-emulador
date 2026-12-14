@@ -2,10 +2,11 @@ const { chromium }=require('playwright');
 const assert=require('node:assert/strict'),fs=require('node:fs'),crypto=require('node:crypto');
 const [origin,jar,mode='help',dependency]=process.argv.slice(2);
 assert(/^http:\/\/127\.0\.0\.1:[0-9]+$/.test(origin));
-assert(['help','empty','literal','bench'].includes(mode));
+assert(['help','empty','literal','bench','termdb'].includes(mode));
 const digest=file=>crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
 const sha=digest(jar), picocliSha='f86e30fffd10d2b13b8caa8d4b237a7ee61f2ffccf5b1941de718b765d235bf8';
-if(mode==='bench')assert.equal(digest(dependency),picocliSha);else assert.equal(sha,picocliSha);
+if(mode==='bench')assert.equal(digest(dependency),picocliSha);
+else if(mode!=='termdb')assert.equal(sha,picocliSha);
 (async()=>{
   const browser=await chromium.launch({executablePath:process.env.CHROME||undefined,args:['--disable-background-networking']});
   const page=await browser.newPage({viewport:{width:390,height:720},isMobile:true,hasTouch:true});
@@ -51,7 +52,7 @@ if(mode==='bench')assert.equal(digest(dependency),picocliSha);else assert.equal(
     assert.equal(lines.includes('APKC_LOCAL_JAR_ARGV_VALIDATED'),hasArgs);
     const out=Buffer.concat(lines.filter(s=>s.startsWith('APKC_TTY_DATA ')).map(s=>Buffer.from(s.slice(14),'base64')))
       .toString('utf8').replace(/\x1b\[[0-9;]*m/g,'');
-    if(mode!=='bench')assert.equal(out.includes("Missing required parameter: '<commandLineFQCN>'"),mode!=='help',out);
+    if(mode!=='bench'&&mode!=='termdb')assert.equal(out.includes("Missing required parameter: '<commandLineFQCN>'"),mode!=='help',out);
     if(mode==='bench'){
       const records=[...out.matchAll(/APKC_PICOCLI_MODE_(INT|C1) (\d+) ([a-f0-9]{64})/g)];
       assert.deepEqual(records.map(x=>x[1]),["INT","C1","C1","INT","INT","C1"],out);
@@ -70,8 +71,16 @@ if(mode==='bench')assert.equal(digest(dependency),picocliSha);else assert.equal(
       assert.equal(await earlier.textContent(),"Todavía no hay salida anterior.");
       console.log("APKC_PICOCLI_REAL_TTY_USAGE_SCROLLBACK_SURVIVES_EXIT_OK");
     }
+    if(mode==='termdb'){
+      assert(out.includes("APKC_REAL_I386_TERMINFO_BYTES_OK"),out);
+      const painted=page.getByText("TERMINFOPROOF",{exact:true});
+      await painted.waitFor({timeout:10000});
+      assert.deepEqual(await painted.evaluate(n=>[getComputedStyle(n).color,getComputedStyle(n).backgroundColor]),
+        ["rgb(255, 0, 0)","rgb(0, 95, 175)"]);
+      console.log("APKC_TERMINAL_REAL_I386_TPUT_RENDERED_EXACT_COLORS_OK");
+    }
     assert.deepEqual([blocked,errors],[[],[]]);
-    if(mode!=='bench')console.log('APKC_PICOCLI_REAL_TACTILE_TERMINAL_ARGV_OK',mode,out.length);
+    if(mode!=='bench'&&mode!=='termdb')console.log('APKC_PICOCLI_REAL_TACTILE_TERMINAL_ARGV_OK',mode,out.length);
   }catch(e){
     const receipt=await page.evaluate(()=>({status:document.querySelector('#status')?.textContent,
       lines:window.ptyProof.filter(x=>!x.startsWith('APKC_TTY_DATA ')).slice(-32),
