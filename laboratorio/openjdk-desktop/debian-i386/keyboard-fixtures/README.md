@@ -68,3 +68,12 @@ táctil. Tras ajustar el recorte para excluir la ventana de atrás, se
 comprobó el predicado estricto en los cuadros capturados antes y después
 de abrir la tabla. No se repitió el arranque completo ni se comprobó el
 cierre normal de esa sesión.
+
+La opción `--mobile-measure-c1` de `probar-imagej.cjs` usa el disco
+preparado fijado para C1 y el JAR ImageJ 1.36b original, sin auxiliar.
+Sobre una imagen negra 64 × 64, pulsar **Ctrl + letra** con **m**
+desde la interfaz táctil envía un solo Ctrl+M. La ventana de
+resultados de ImageJ mostró Área 4096 y media, mínimo y máximo 0.
+El cuadro previo no tenía la tabla. El predicado estricto se comprobó
+con un recorte de esos cuadros reales. No se repitió el arranque
+con el recorte ni se comprobó el cierre normal del invitado.

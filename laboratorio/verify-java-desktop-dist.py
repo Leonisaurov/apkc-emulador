@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
-"""Check the mixed Java desktop distribution over the actual loopback HTTP handler."""
+"""Check a mixed or dedicated Java desktop distribution over the actual loopback HTTP handler."""
 import argparse
+import hashlib
+import re
 from functools import partial
 import json
 import threading
@@ -31,8 +33,25 @@ def check(dist):
         try:
             with get("sizes") as response:
                 sizes = json.load(response)
-            require(sizes.get("mixedX11Version") == 1 and sizes.get("ttyVersion") == 1,
-                    "La distribución no anuncia consola y X11 mixtos.")
+            marker = root / "javafx-profile.sha256"
+            javafx = marker.exists() or marker.is_symlink() or "javafxSha256" in sizes
+            if javafx:
+                demo_pin = sizes.get("javafxSha256", "")
+                length = sizes.get("javafxDemoSize")
+                require(isinstance(demo_pin, str) and re.fullmatch(r"[0-9a-f]{64}", demo_pin)
+                        and isinstance(length, int) and 4 <= length <= 1024 * 1024,
+                        "OpenJFX: el servidor no valida el disco y el demo fijados.")
+                require(not any(name in sizes for name in
+                                ("mixedX11Version", "ttyVersion", "elfSha256", "xcalcBuiltIn")),
+                        "OpenJFX: el perfil dedicado no debe anunciar consola ni ejecutables nativos.")
+                with get("fxcolor.jar") as response:
+                    data = response.read(length + 1)
+                    require(response.status == 200 and len(data) == length
+                            and hashlib.sha256(data).hexdigest() == demo_pin,
+                            "OpenJFX: el demo servido no coincide con su pin.")
+            else:
+                require(sizes.get("mixedX11Version") == 1 and sizes.get("ttyVersion") == 1,
+                        "La distribución no anuncia consola y X11 mixtos.")
             for key, name in (("kernel", "guest-kernel"), ("boot", "guest-initrd"), ("disk", "guest-disk")):
                 require(sizes[key] == (root / name).stat().st_size > 0, f"Tamaño incorrecto: {name}.")
             with get("guest-disk", {"Range": "bytes=0-511"}) as response:
@@ -54,7 +73,8 @@ def check(dist):
         finally:
             server.shutdown()
             worker.join()
-    print("APKC_DESKTOP_MIXED_HTTP_RANGE_CHECKS_OK (no guest boot)")
+    profile = "JAVAFX" if javafx else "MIXED"
+    print(f"APKC_DESKTOP_{profile}_HTTP_RANGE_CHECKS_OK (no guest boot)")
 
 
 if __name__ == "__main__":

@@ -7,23 +7,32 @@ No cubre JavaFX WebView, multimedia, Prism GPU, SWT ni JAR arbitrario.
 
 ## Preparar el perfil dedicado
 
-Después de verificar y descargar las dos dependencias del paso 1, guárdalas
-con el nombre de archivo Debian, sin renombrarlas. Desde el laboratorio:
+Guarda las dos dependencias del paso 1 con sus nombres Debian originales.
+Desde la raíz del repositorio, con la caché normal de Debian/v86 y los
+dos DEB de OpenJFX en una carpeta aparte:
 
 ```sh
-python3 stage.py CACHE PUENTE.jar FX_OUT --offline --local-jar-loader \
-  --local-javafx-packages DEBS_OPENJFX
-python3 ../../preparar-java-desktop.py DIST V86 VMLINUZ FX_OUT
+python3 laboratorio/build-java-desktop-local.py DIST_FX \
+    --cache CACHE_APKC --javafx-cache DEBS_OPENJFX --offline --serve
 ```
 
-Usa la distribución Java normal (`preparar-java.sh`) como base de DIST y
-levanta el servidor local. Aparece «JavaFX · demo FxColor». Pulsa
+`DIST_FX` debe ser nuevo. El constructor comprueba primero el nombre, el
+tamaño y el SHA-256 de cada DEB de OpenJFX; no baja un reemplazo. Prepara
+el disco y verifica por HTTP local el demo y los rangos del disco antes
+de publicar la carpeta y abrir el servidor. Si falla, no inicia nada.
+Para volver a servir lo ya preparado:
+
+```sh
+python3 laboratorio/build-java-desktop-local.py DIST_FX --reuse --serve
+```
+
+El preparador copia el demo a `DIST_FX/java-desktop/fxcolor.jar`. Aparece «JavaFX · demo FxColor». Pulsa
 «Abrir demo JavaFX» para lanzar la copia incluida por el preparador;
 no se descarga ni se arranca al abrir la página. El servidor de
 loopback verifica su relación con el disco, y el navegador y el
 invitado cotejan de nuevo el SHA del demo. Si el demo local no está
 disponible o el disco se preparó con la herramienta anterior, selecciona
-`FX_OUT/fxcolor.jar` en el campo JAR y pulsa el mismo botón. No se
+`DIST_FX/java-desktop/fxcolor.jar` en el campo JAR y pulsa el mismo botón. No se
 aceptan otros JAR, dependencias, redes ni orígenes externos por este cambio.
 El selector normal aparece en distribuciones sin perfil; el disco dedicado
 no admite JAR arbitrarios, bibliotecas extra, ELF ni consola. El componente
@@ -37,7 +46,7 @@ Para verificar el disco dedicado, usa el servidor local y ejecuta:
 
 ```sh
 CHROME=/ruta/chromium node verify.cjs http://127.0.0.1:8765 \
-    FX_OUT/fxcolor.jar --prepared --builtin --slider
+    DIST_FX/java-desktop/fxcolor.jar --prepared --builtin --slider
 ```
 
 La ruta del JAR en `--builtin` se usa para comparar el hash del invitado,
@@ -110,7 +119,7 @@ del disco anterior.
 
 ```sh
 CHROME=/ruta/chromium node verify.cjs http://127.0.0.1:8765 \
-    FX_OUT/fxcolor.jar --prepared --slider
+    DIST_FX/java-desktop/fxcolor.jar --prepared --slider
 ```
 
 El navegador emula un dispositivo táctil; esta receta no demuestra

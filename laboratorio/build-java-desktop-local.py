@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build a local mixed Java desktop distribution from verified public inputs."""
+"""Build a local Java desktop distribution from verified public inputs."""
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
@@ -121,18 +121,31 @@ def prepare_debs(cache, offline):
             pass
 
 
+def verify_javafx_cache(cache):
+    for row in (DESKTOP / "javafx-fixture/debs.lock").read_text().splitlines():
+        _name, _version, _arch, url, size, digest = row.split("\t")
+        filename = Path(url).name
+        if not valid(cache / filename, digest, int(size)):
+            raise RuntimeError(f"OpenJFX: falta o no coincide {filename} en {cache}; "
+                               "usa el archivo exacto del manifiesto javafx-fixture/debs.lock")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("dist", type=Path, help="new output directory, or prepared directory with --reuse")
     parser.add_argument("--cache", type=Path, help="contains v86/ and debs/; required for a new build")
     parser.add_argument("--offline", action="store_true", help="use only cached exact inputs")
     parser.add_argument("--c1", action="store_true", help="prepare a dedicated disk with an optional fixed C1 profile; default launches remain interpreted")
+    parser.add_argument("--javafx-cache", type=Path, metavar="DIRECTORY",
+                        help="prepare only the pinned offline OpenJFX desktop demo from two cached DEBs")
     parser.add_argument("--serve", action="store_true", help="after verification, run the Java desktop server in the foreground on loopback")
     parser.add_argument("--port", type=int, help="local port with --serve (8765 by default, 0 chooses a free port)")
     parser.add_argument("--reuse", action="store_true", help="verify and serve an existing build without touching its files or cache")
     args = parser.parse_args()
     if args.port is not None and (not args.serve or not 0 <= args.port <= 65535):
         parser.error("--port requires --serve and a value from 0 to 65535")
+    if args.javafx_cache is not None and (not args.offline or args.c1):
+        parser.error("--javafx-cache requires --offline and cannot be combined with --c1")
     port = args.port if args.port is not None else 8765
     dist = args.dist.absolute()
 
@@ -142,7 +155,7 @@ def main():
                                   "--java-desktop-only", "--port", str(port)])
 
     if args.reuse:
-        if not args.serve or args.cache is not None or args.offline or args.c1:
+        if not args.serve or args.cache is not None or args.offline or args.c1 or args.javafx_cache is not None:
             parser.error("--reuse requires --serve and does not accept build options")
         if not dist.is_dir() or dist.is_symlink():
             parser.error("--reuse requires an existing distribution directory (not a symlink)")
@@ -155,16 +168,30 @@ def main():
     cache = args.cache.resolve()
     if dist.exists() or dist.is_symlink() or not dist.parent.is_dir():
         parser.error("dist must not exist and its parent directory must exist")
-    for command in ("java", "go", "dpkg-deb", "mke2fs", *(("debugfs",) if args.c1 else ()), *(() if args.offline else ("curl",))):
+    tools = ["java", "dpkg-deb", "mke2fs"]
+    if args.javafx_cache is None:
+        tools.append("go")
+    else:
+        tools.extend(("javac", "jar"))
+    if args.c1:
+        tools.append("debugfs")
+    if not args.offline:
+        tools.append("curl")
+    for command in tools:
         if not shutil.which(command):
             parser.error(f"missing build tool: {command}")
-    go = subprocess.run(["go", "version"], capture_output=True, text=True, env={**os.environ, "GOTOOLCHAIN": "local"})
-    if go.returncode or not go.stdout.startswith("go version go"):
-        parser.error("Go compiler not found; put the Go toolchain bin directory first in PATH")
+    if args.javafx_cache is None:
+        go = subprocess.run(["go", "version"], capture_output=True, text=True, env={**os.environ, "GOTOOLCHAIN": "local"})
+        if go.returncode or not go.stdout.startswith("go version go"):
+            parser.error("Go compiler not found; put the Go toolchain bin directory first in PATH")
     for name in ("v86", "debs"):
         if not args.offline:
             (cache / name).mkdir(parents=True, exist_ok=True)
     try:
+        fx_cache = None
+        if args.javafx_cache is not None:
+            fx_cache = args.javafx_cache.resolve()
+            verify_javafx_cache(fx_cache)
         prepare_v86(cache / "v86", args.offline)
         prepare_debs(cache / "debs", args.offline)
         with tempfile.TemporaryDirectory(prefix=".apkc-build-", dir=dist.parent) as work:
@@ -176,8 +203,9 @@ def main():
                 })
             run(DESKTOP / "extract-tinycore-kernel.py", cache / "v86/TinyCore-11.0.iso", kernel)
             run(DESKTOP / "compile-bridge.py", bridge)
-            profile = ["--local-mixed-c1"] if args.c1 else []
-            run(DESKTOP / "stage.py", "--offline", "--local-jar-loader", "--local-x11-wide",
+            profile = (["--local-javafx-packages", fx_cache] if fx_cache is not None
+                       else ["--local-x11-wide", *(["--local-mixed-c1"] if args.c1 else [])])
+            run(DESKTOP / "stage.py", "--offline", "--local-jar-loader",
                 *profile, cache / "debs", bridge, artifacts)
             subprocess.run(["sh", LAB / "preparar-java-desktop-ui.sh", root / "dist"], check=True)
             run(LAB / "preparar-java-desktop.py", root / "dist", cache / "v86", kernel, artifacts)

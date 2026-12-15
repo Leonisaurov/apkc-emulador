@@ -25,7 +25,7 @@ for script in \
     node "$script"
 done
 for script in "$desktop"/test-{mixed-x11-wide-profile,mixed-x11-capture-lifecycle,terminal-argv-profile}.py \
-    "$desktop"/javafx-fixture/test-{prepare,profile}.py "$desktop"/test-mixed-x11-c1-{gate,profile}.py; do
+    "$desktop"/javafx-fixture/test-{prepare,profile,build-cli}.py "$desktop"/test-mixed-x11-c1-{gate,profile}.py; do
     python3 "$script"
 done
 printf '%s\n' 'APKC_DESKTOP_SOURCE_CHECKS_OK'

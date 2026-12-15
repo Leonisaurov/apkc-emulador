@@ -6,21 +6,28 @@ const path = require('node:path');
 const {spawn, execFileSync} = require('node:child_process');
 const {chromium} = require('playwright');
 const {performance} = require('node:perf_hooks');
+const {createReadStream} = require('node:fs');
 
 const [work, server, jar, operation] = process.argv.slice(2);
-assert(operation === undefined || operation === '--invert' || operation === '--mobile-roi' || operation === '--mobile-histogram' || operation === '--mobile-histogram-list');
+assert(operation === undefined || operation === '--invert' || operation === '--mobile-roi' || operation === '--mobile-histogram' || operation === '--mobile-histogram-list' || operation === '--mobile-measure-c1');
 const histogramList=operation==='--mobile-histogram-list';
 const histogram=operation==='--mobile-histogram'||histogramList;
-const mobile=operation==='--mobile-roi'||histogram;
+const measure=operation==='--mobile-measure-c1';
+const mobile=operation==='--mobile-roi'||histogram||measure;
 const digest = crypto.createHash('sha256').update(fs.readFileSync(jar)).digest('hex');
 assert.equal(digest, '28dad2da5c0231beb7bcba050050f4458a9e0ea8b1d3981e8cc609f053233b26');
-const serv = spawn('python3', [server, path.join(work, 'dist'), '--port', '0', ...(histogram ? ['--java-desktop-only'] : [])],
+const serv = spawn('python3', [server, path.join(work, 'dist'), '--port', '0', ...((histogram||measure) ? ['--java-desktop-only'] : [])],
   {stdio:['ignore','pipe','inherit']});
 (async () => {
   const base = await new Promise((resolve,reject) => {
     serv.stdout.once('data', b => resolve(b.toString().trim()));
     serv.once('error',reject);
   });
+  if (measure) {
+    const h=crypto.createHash('sha256');
+    for await(const data of createReadStream(path.join(work,'dist/java-desktop/guest-disk'))) h.update(data);
+    assert.equal(h.digest('hex'),'962893b57526e5d35693f020709812b40c77e19172cc6f84a9bacea38e9e79ed');
+  }
   const browser = await chromium.launch({executablePath:process.env.CHROME,
     args:['--disable-background-networking']});
   const page = await browser.newPage(mobile ? {viewport:{width:390,height:844},isMobile:true,hasTouch:true,deviceScaleFactor:1} : {viewport:{width:1100,height:900}});
@@ -38,7 +45,13 @@ const serv = spawn('python3', [server, path.join(work, 'dist'), '--port', '0', .
   try {
     await page.goto(new URL('/java-desktop/',base).href);
     await page.getByLabel('JAR local',{exact:true}).setInputFiles(jar);
-    await page.getByRole('button',{name:'Abrir JAR',exact:true}).click();
+    if (measure) {
+      const c1=page.locator('#mixed-c1');
+      await c1.waitFor({state:'visible'});
+      assert(!(await c1.isChecked()));
+      await c1.check();
+      await page.getByRole('button',{name:'Abrir JAR',exact:true}).tap();
+    } else await page.getByRole('button',{name:'Abrir JAR',exact:true}).click();
     report = setInterval(async()=>{try{
       console.log('IMAGEJ_STATE', ...(await page.evaluate(()=>[window.frames,document.querySelector('#status')?.textContent])));
     }catch{}}, 12000);
@@ -46,6 +59,19 @@ const serv = spawn('python3', [server, path.join(work, 'dist'), '--port', '0', .
     const serial = await page.evaluate(() => window.serial);
     for (const mark of ['NIC_FREE','CD_READ_ONLY','UID_CAPS_GUARD_OK','SHA256 '+digest])
       assert(serial.includes('APKC_LOCAL_JAR_'+mark),mark);
+    if (measure) {
+      assert(serial.includes('APKC_LOCAL_MIXED_C1_PROFILE_V1'));
+      assert(serial.includes('APKC_LOCAL_JAR_LOCAL_LIBRARIES 0'));
+      await page.evaluate(()=>{
+        const vm=window.vm,send=vm.serial_send_bytes.bind(vm);
+        window.measureWire=[];
+        vm.serial_send_bytes=(uart,bytes)=>{
+          const line=new TextDecoder().decode(bytes).trim();
+          if(uart===1&&/^K /.test(line))window.measureWire.push(line);
+          return send(uart,bytes);
+        };
+      });
+    }
     const canvas = page.getByLabel('Pantalla de OpenJDK');
     if (operation==='--mobile-roi') await page.evaluate(()=>{
       const target=document.getElementById('openjdk');
@@ -235,6 +261,17 @@ const serv = spawn('python3', [server, path.join(work, 'dist'), '--port', '0', .
       fs.writeFileSync(path.join(work,'imagej-mobile-roi.png'),Buffer.from(screenshot,'base64'));
       console.log('APKC_IMAGEJ_REAL_MOBILE_AWT_TAP_DRAG_ROI_OK',digest,JSON.stringify({bounds,pointer,touches:types.length}));
     }
+    if (measure) {
+      // The original Analyze menu documents Ctrl+M. Drive its real
+      // shortcut through the touchscreen-accessible Ctrl+letter control.
+      await page.getByLabel('Escribir en la ventana',{exact:true}).fill('m');
+      await page.getByRole('button',{name:'Enviar Ctrl más la letra escrita',exact:true}).tap();
+      assert.deepEqual(await page.evaluate(()=>window.measureWire),['K m']);
+      const results=t=>/\bArea\b/i.test(t)&&/\bMean\b/i.test(t)&&/\bMin\b/i.test(t)&&
+        /\bMax\b/i.test(t)&&/^1 +4096 +0 +0 +0 *$/m.test(t);
+      await scan('measure-results',[171,95,205,35],6,results);
+      console.log('IMAGEJ_ORIGINAL_C1_TOUCH_CTRL_M_AREA_4096_OK',digest);
+    }
     if (histogram) {
       function wordInLast(scanName, bounds, psm, word) {
         const file=path.join(work,'imagej-'+scanName+'-'+capture+'.png');
@@ -267,6 +304,7 @@ const serv = spawn('python3', [server, path.join(work, 'dist'), '--port', '0', .
         console.log('IMAGEJ_ORIGINAL_TOUCH_HISTOGRAM_LIST_ZERO_BIN_4096_NEXT_BINS_EMPTY_OK',digest);
       }
     }
+    if (measure) await page.getByRole('button',{name:'Ver consola',exact:true}).tap();
     await page.getByRole('button',{name:'Cerrar sesión'}).click();
     await page.waitForFunction(()=>window.vm===null&&!document.getElementById('boot-jar').disabled, null, {timeout:30_000});
     assert.deepEqual([denied,errors,sockets],[[],[],[]]);
