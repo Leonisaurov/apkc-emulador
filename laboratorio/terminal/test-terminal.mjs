@@ -1098,3 +1098,13 @@ console.log("APKC_TERMINAL_ECMA_HORIZONTAL_SCROLL_REGIONS_BCE_AND_BUDGET_OK");
   assert.deepEqual(send("\u009b9999j\x1b[9999k\x1b[6n",b),["\x1b[1;1R"]);
   console.log("APKC_TERMINAL_ECMA_BACKWARD_RELATIVE_CURSOR_OK");
 }
+
+{
+  const b=new TerminalModel(18,6);
+  const q="\x1b[?1007$p";
+  assert.deepEqual(send(q+"\x1b[?1007h"+q,b),["\x1b[?1007;2$y","\x1b[?1007;1$y"]);
+  assert.deepEqual(send("\x1b[?1049h"+q+"\x1b[?1049l"+q+"\x1b[?1007l"+q,b),
+    ["\x1b[?1007;1$y","\x1b[?1007;1$y","\x1b[?1007;2$y"]);
+  assert.deepEqual(send("\x1b[?1007h\x1bc"+q,b),["\x1b[?1007;2$y"]);
+  console.log("APKC_TERMINAL_ALTERNATE_SCROLL_MODE_QUERY_AND_RESET_OK");
+}

@@ -42,7 +42,7 @@ export class TerminalModel {
     this.historyVersion=0;this.clearScrollback();
     this.attr=normal;
     this.styleStack=[];this.styleOverflow=0;
-    this.cursorVisible=true;this.cursorStyle=2;this.applicationCursor=false;this.applicationKeypad=false;this.bracketedPaste=false;this.focusReporting=false;this.autoWrap=true;this.insertMode=false;this.newLineMode=false;this.backarrowSendsBs=false;this.reverseScreen=false;
+    this.cursorVisible=true;this.cursorStyle=2;this.applicationCursor=false;this.applicationKeypad=false;this.bracketedPaste=false;this.focusReporting=false;this.alternateScroll=false;this.autoWrap=true;this.insertMode=false;this.newLineMode=false;this.backarrowSendsBs=false;this.reverseScreen=false;
     this.mouseModeVersion=0;this.resetMouseModes();
     this.resetTabs();
     this.decoder=new TextDecoder("utf-8");
@@ -197,7 +197,7 @@ export class TerminalModel {
     this.clearAlternate();
     this.attr=normal;
     this.styleStack=[];this.styleOverflow=0;
-    this.cursorVisible=true;this.cursorStyle=2;this.applicationCursor=false;this.applicationKeypad=false;this.bracketedPaste=false;this.focusReporting=false;this.resetMouseModes();this.autoWrap=true;this.insertMode=false;this.newLineMode=false;this.backarrowSendsBs=false;this.reverseScreen=false;
+    this.cursorVisible=true;this.cursorStyle=2;this.applicationCursor=false;this.applicationKeypad=false;this.bracketedPaste=false;this.focusReporting=false;this.resetMouseModes();this.alternateScroll=false;this.autoWrap=true;this.insertMode=false;this.newLineMode=false;this.backarrowSendsBs=false;this.reverseScreen=false;
     this.resetTabs();
     this.resetGraphicTransfers();
     this.decoder=new TextDecoder("utf-8");
@@ -644,6 +644,7 @@ export class TerminalModel {
         case 1000:case 1002:mode=this.mouseTracking===code;break;
         case 1004:mode=this.focusReporting;break;
         case 1006:mode=this.mouseSgr;break;
+        case 1007:mode=this.alternateScroll;break;
         case 2004:mode=this.bracketedPaste;break;
       }
       replies.push(`\x1b[${dec?"?":""}${code};${mode===undefined?0:mode?1:2}$y`);
@@ -714,6 +715,7 @@ export class TerminalModel {
         }else if(enabled&&[1005,1015,1016].includes(code)&&this.mouseSgr){
           this.mouseSgr=false;this.mouseModeVersion++;
         }else if(code===1004)this.focusReporting=enabled;
+        else if(code===1007)this.alternateScroll=enabled;
         else if(code===2004)this.bracketedPaste=enabled;
         else if(code===1048){if(enabled)this.save(true);else this.restore(true);}
         // ?47 retains the alternate page, ?1047 clears on exit, and
@@ -875,7 +877,7 @@ export class TerminalModel {
       else if(ch==="="||ch===">")this.applicationKeypad=ch==="=";
       else if(ch==="n"||ch==="o")this.screen.gl=ch==="n"?2:3;
       else if(this.singleShiftControl(n+64)||this.indexControl(n+64))return;
-      else if(ch==="c"){this.clearScrollback();this.resetGraphicTransfers();this.resetTabs();this.main=this.newScreen();this.clearAlternate();this.attr=normal;this.styleStack=[];this.styleOverflow=0;this.cursorVisible=true;this.cursorStyle=2;this.applicationCursor=false;this.applicationKeypad=false;this.bracketedPaste=false;this.focusReporting=false;this.resetMouseModes();this.autoWrap=true;this.insertMode=false;this.newLineMode=false;this.backarrowSendsBs=false;this.reverseScreen=false;}
+      else if(ch==="c"){this.clearScrollback();this.resetGraphicTransfers();this.resetTabs();this.main=this.newScreen();this.clearAlternate();this.attr=normal;this.styleStack=[];this.styleOverflow=0;this.cursorVisible=true;this.cursorStyle=2;this.applicationCursor=false;this.applicationKeypad=false;this.bracketedPaste=false;this.focusReporting=false;this.resetMouseModes();this.alternateScroll=false;this.autoWrap=true;this.insertMode=false;this.newLineMode=false;this.backarrowSendsBs=false;this.reverseScreen=false;}
       return;
     }
     if(this.state==="csi"||this.state==="csiDiscard"){

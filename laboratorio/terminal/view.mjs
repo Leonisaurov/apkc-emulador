@@ -423,11 +423,17 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
     }else onInput(enc.encode(mouseWire(press.button,cell??press.lastCell??press.cell,true)));
   }
   function onWheel(event){
-    if(destroyed||finished||suspended||!model.sgrMouseButtons||!event.isTrusted||
+    if(destroyed||finished||suspended||!event.isTrusted||
        event.shiftKey||event.ctrlKey||event.metaKey||!Number.isFinite(event.deltaY)||
        Math.abs(event.deltaY)<=Math.abs(event.deltaX))return;
     const cell=mouseCell(event);
     if(!cell)return;
+    if(!model.sgrMouseButtons){
+      if(!model.alternateScroll||!model.alternateMode||model.mouseTracking||event.altKey)return;
+      const bytes=encodeKey({key:event.deltaY<0?"ArrowUp":"ArrowDown"},model.applicationCursor);
+      if(onInput(bytes)!==false)event.preventDefault();
+      return;
+    }
     // Wheel movement is a press-only SGR event. Send one bounded pulse per
     // browser event without exposing magnitude, pixel position or device kind.
     const button=(event.deltaY<0?64:65)|(event.altKey?8:0);

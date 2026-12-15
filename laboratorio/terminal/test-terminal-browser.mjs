@@ -1073,6 +1073,29 @@ assert flags==getattr(curses, "BUTTON"+sys.argv[1]+"_PRESSED")
       console.log("APKC_CHROMIUM_SGR_WHEEL_POSITIONS_ACCEPTED_BY_REAL_NCURSES_OK");
 
     }
+    // Alternate Scroll sends cursor input only inside the alternate page,
+    // and leaves explicit mouse reports and normal scrollback unchanged.
+    await mpage.mouse.move(...hit);
+    const altctl=seq=>output([...new TextEncoder().encode(seq)]);
+    const altwheel=async(dy,wanted)=>{
+      await mark();
+      await mpage.mouse.wheel(0,dy);
+      if(wanted)await mpage.waitForFunction(text=>document.querySelector("#receipt").textContent===text,textBytes(wanted),{timeout:3000});
+      else{await mpage.waitForTimeout(100);assert.equal(await status(),"quiet");}
+    };
+    await altctl("\x1bc\x1b[?1007h");
+    await altwheel(-120);
+    await altctl("\x1b[?1049h");
+    await altwheel(-120,[27,91,65]);
+    await altctl("\x1b[?1h");
+    await altwheel(120,[...execFileSync("tput",["-T","xterm-256color","kcud1"])]);
+    await altctl("\x1b[?1000;1006h");
+    await altwheel(-120,txclick(64,true));
+    await altctl("\x1b[?1000;1006;1007l");
+    await altwheel(-120);
+    await altctl("\x1bc");
+    console.log("APKC_CHROMIUM_ALTERNATE_SCROLL_NORMAL_APPLICATION_AND_SGR_PRECEDENCE_OK");
+
     // xterm button-event mouse tracking (1002) with SGR encoding (1006).
     await output([...new TextEncoder().encode("\x1b[?1002;1006h")]);
     await mark();

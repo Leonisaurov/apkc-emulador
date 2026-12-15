@@ -451,3 +451,8 @@ respuestas comparten el límite de las demás consultas y no consultan
 el navegador, el anfitrión ni su portapapeles. La prueba en Chromium táctil
 usa los comandos reales de ncurses `csr` y `Ss` para configurar el estado
 antes de pedirlo. No prueba el transporte v86.
+
+- [Xterm Alternate Scroll](https://invisible-island.net/xterm/ctlseqs/ctlseqs.html#h2-Mouse-Tracking):
+  con `CSI ? 1007 h` y la pantalla alternativa activa, un evento vertical
+  confiable de rueda envía una flecha de cursor. La pantalla principal,
+  el paneo táctil y los informes SGR conservan su comportamiento.

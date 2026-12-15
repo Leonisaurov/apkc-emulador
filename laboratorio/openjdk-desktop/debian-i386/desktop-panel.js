@@ -109,7 +109,7 @@ export function desktopPanel(vm, canvas, session, onMarker, onFrame, {tall=false
   let closed = false, line = "", overflow = false, pending = "", timer, enter = false;
   let frame = 0, drawn = 0, decoding = 0, pointer = null;
   let suspended=false, epoch=0, captureEpoch=0, forceFresh=false, resumeAfterClick=false;
-  let lineEpoch=0, skippedFrame=null;
+  let lineEpoch=0, skippedFrame=null, pageEpoch=0, missedFrame=false;
   const inputBlocked=()=>closed||suspended||(forceFresh&&refresh.isCorrelated());
   let refreshTimers = [], dragTimer, dragProbe = false, dragSampleAt = 0, dragSupported = false, ctrlSupported = false, specialSupported = false, navigationSupported = false, pathTextSupported = false, caseTextSupported = false;
   let warmupTimer, warmupID=0, warmupStage=0, warmupDecode=false;
@@ -297,14 +297,14 @@ export function desktopPanel(vm, canvas, session, onMarker, onFrame, {tall=false
     }
     if (complete.startsWith("SWING_FRAME_REFRESH_SAME ")) {
       const match=/^SWING_FRAME_REFRESH_SAME ([1-9][0-9]{0,9}) ([1-9][0-9]{0,9})$/.exec(complete);
-      if (!suspended && !forceFresh && match && captureEpoch===epoch &&
+      if (!document?.hidden && !suspended && !forceFresh && match && captureEpoch===epoch &&
           refresh.matches(version(match[1])) && version(match[2])===displayed && displayed!==0 &&
           drawn===frame && session.acceptsFrame() && session.activeFrame()) presented();
       return;
     }
     if (complete.startsWith("SWING_FRAME_SAME ")) {
       const confirmed=version(complete.slice(17));
-      if (!suspended && !forceFresh && canReuse && confirmed!==0 && confirmed===displayed &&
+      if (!document?.hidden && !suspended && !forceFresh && canReuse && confirmed!==0 && confirmed===displayed &&
           drawn===frame && session.acceptsFrame() && session.activeFrame()) presented();
       return;
     }
@@ -357,13 +357,20 @@ export function desktopPanel(vm, canvas, session, onMarker, onFrame, {tall=false
       clickSettled(receipt);
       return;
     }
-    const imageEpoch=epoch, sequence=++frame;
+    // Preserve the last visible image and drain any independent receipt.
+    // A visible tab can request one replacement, without a hidden decode.
+    if(document?.hidden){
+      missedFrame=true;
+      clickSettled(receipt);
+      return;
+    }
+    const imageEpoch=epoch, imagePageEpoch=pageEpoch, sequence=++frame;
     decoding++;
     const img = new Image();
     img.onload = () => {
       finishDecode();
       if (receipt!==0 && receipt!==waitingClick) return;
-      if (closed || suspended || imageEpoch!==epoch || !session.acceptsFrame() || sequence <= drawn ||
+      if (closed || suspended || document?.hidden || imagePageEpoch!==pageEpoch || imageEpoch!==epoch || !session.acceptsFrame() || sequence <= drawn ||
           img.width !== canvas.width || img.height !== canvas.height) {
         if (!closed && session.acceptsFrame()) clickSettled(receipt);
         return;
@@ -459,6 +466,8 @@ export function desktopPanel(vm, canvas, session, onMarker, onFrame, {tall=false
   }
   function onVisibility() {
     if (document?.hidden) {
+      pageEpoch++;
+      if(decoding!==0)missedFrame=true;
       clearLiveFrame();
       refreshTimers.forEach(clearTimeout);
       refreshTimers=[];
@@ -466,7 +475,10 @@ export function desktopPanel(vm, canvas, session, onMarker, onFrame, {tall=false
     } else {
       // A tab restored before its first frame may have deliberately
       // skipped the initial request. Established live views keep cadence.
-      if (!hasPresented) refresh.poll(decoding!==0);
+      if(missedFrame){
+        missedFrame=false;
+        refresh.request();
+      } else if (!hasPresented) refresh.poll(decoding!==0);
       armLiveFrame();
     }
   }

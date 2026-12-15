@@ -63,14 +63,22 @@ const server=http.createServer((q,r)=>{
       panel.probe();panel.probe();
       Object.defineProperty(document,'hidden',{configurable:true,value:true});
       document.dispatchEvent(new Event('visibilitychange'));
+      png(4,4,'#ff0000');
       rx('SWING_FRAME_REFRESH_DONE 4');
       panel.probe();
     });
     assert.deepEqual(await page.evaluate(()=>sent.slice(-2)),[[1,'S3 3 0'],[1,'S3 4 3']]);
+    await page.waitForTimeout(100);
+    assert.deepEqual(await page.evaluate(()=>pixel()),[0,255,0,255],"tab-hidden PNG must not paint");
     await page.evaluate(()=>{
       delete document.hidden;
       document.dispatchEvent(new Event('visibilitychange'));
     });
+    assert.deepEqual(await page.evaluate(()=>sent.at(-1)),[1,'S3 5 3']);
+    await page.evaluate(()=>{
+      png(5,5,'#ff00ff');rx('SWING_FRAME_REFRESH_DONE 5');
+    });
+    await page.waitForFunction(()=>pixel().join(',')==='255,0,255,255');
     await page.locator('canvas').tap({position:{x:20,y:20}});
     assert.equal(await page.evaluate(()=>sent.at(-1)[0]),1);
     assert.match(await page.evaluate(()=>sent.at(-1)[1]),/^C2 1 40 40$/);
