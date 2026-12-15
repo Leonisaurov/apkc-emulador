@@ -6,7 +6,7 @@ const ANSI_KEYS={
   Home:"\x1b[H",End:"\x1b[F",PageUp:"\x1b[5~",PageDown:"\x1b[6~",Insert:"\x1b[2~",Delete:"\x1b[3~",
   Enter:"\r",Backspace:"\x7f",Escape:"\x1b",Tab:"\t",
 };
-const FUNCTION_KEYS=Object.freeze(Array.from({length:12},(_,i)=>"F"+(i+1)));
+const FUNCTION_KEYS=Object.freeze(Array.from({length:24},(_,i)=>"F"+(i+1)));
 const FUNCTION_CSI=[15,17,18,19,20,21,23,24];
 const APPLICATION_CURSOR={ArrowUp:"A",ArrowDown:"B",ArrowRight:"C",ArrowLeft:"D",Home:"H",End:"F"};
 const EDITING_KEY_CODES={Insert:2,Delete:3,PageUp:5,PageDown:6};
@@ -76,12 +76,17 @@ export function encodeKey(event,applicationCursor=false,applicationKeypad=false,
   if(event.altKey)return null;
   const functionIndex=FUNCTION_KEYS.indexOf(key);
   if(functionIndex>=0){
-    const modifier=1+(event.shiftKey?1:0)+(event.ctrlKey?4:0);
-    if(functionIndex<4){
-      const final="PQRS"[functionIndex];
+    // xterm terminfo names Shift+F1–F12 as kf13–kf24. A keyboard
+    // reporting those bare higher keys can use the same sequences.
+    const extended=functionIndex>=12;
+    if(extended&&(event.shiftKey||event.ctrlKey))return null;
+    const index=extended?functionIndex-12:functionIndex;
+    const modifier=1+(event.shiftKey||extended?1:0)+(event.ctrlKey?4:0);
+    if(index<4){
+      const final="PQRS"[index];
       return enc.encode(modifier===1?"\x1bO"+final:`\x1b[1;${modifier}${final}`);
     }
-    return enc.encode(`\x1b[${FUNCTION_CSI[functionIndex-4]}${modifier===1?"":";"+modifier}~`);
+    return enc.encode(`\x1b[${FUNCTION_CSI[index-4]}${modifier===1?"":";"+modifier}~`);
   }
   if((event.shiftKey||event.ctrlKey)&&!event.code?.startsWith("Numpad")){
     const modifier=1+(event.shiftKey?1:0)+(event.ctrlKey?4:0);

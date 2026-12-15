@@ -1020,6 +1020,34 @@ expected=[b'kLFT5',b'KEY_SLEFT',b'kLFT6',b'kNXT5']*2
 assert [curses.keyname(w.getch()) for _ in expected]==expected
 `],{input:Buffer.concat(reports),timeout:3000,env:{...process.env,TERM:"xterm-256color",LINES:"24",COLUMNS:"80"}});
 
+    const functionCdp=await mpage.context().newCDPSession(mpage);
+    const hardwareKey=async(n,modifiers=0)=>{
+      const key="F"+n;
+      for(const type of ["rawKeyDown","keyUp"])
+        await functionCdp.send("Input.dispatchKeyEvent",{type,key,code:key,windowsVirtualKeyCode:111+n,modifiers});
+    };
+    const functionBytes=[];
+    for(let n=13;n<=24;n++){
+      await mark();
+      await hardwareKey(n);
+      const expected=[...execFileSync("tput",["-T","xterm-256color","kf"+n])];
+      assert.equal(await status(),textBytes(expected),"extended function key should match terminfo");
+      functionBytes.push(Buffer.from((await status()).slice(7).replaceAll(" ",""),"hex"));
+    }
+    for(const modifiers of [1,2,4,8]){
+      await mark();
+      await hardwareKey(13,modifiers);
+      assert.equal(await status(),"quiet","modified extended function key is not intercepted");
+    }
+    execFileSync("python3",["-c",`
+import curses
+w=curses.initscr()
+w.keypad(True)
+assert [curses.keyname(w.getch()) for _ in range(12)]==[("KEY_F(%d)" % n).encode() for n in range(13,25)]
+`],{input:Buffer.concat(functionBytes),timeout:3000,env:{...process.env,TERM:"xterm-256color",LINES:"24",COLUMNS:"80"}});
+    await functionCdp.detach();
+    console.log("APKC_CHROMIUM_NCURSES_EXTENDED_FUNCTION_KEYBOARD_ALIASES_OK",mobile?"touch":"desktop");
+
     await mark();
     await tap();
     assert.equal(await status(),"quiet","normal pointer interaction is silent when guest didn't opt in");

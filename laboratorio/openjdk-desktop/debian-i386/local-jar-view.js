@@ -109,9 +109,23 @@ const terminalSize = document.getElementById("terminal-size");
 const terminalEncoder = new TextEncoder();
 let terminalCSS;
 
-guestKeys.addEventListener("submit", event => {
-  event.preventDefault();
+let guestTextComposing = false;
+// IME candidate confirmation can cause implicit submission even after
+// compositionend. Only the explicit button or a non-composing key sends.
+guestKeys.addEventListener("submit", event => event.preventDefault());
+guestText.addEventListener("compositionstart", () => { guestTextComposing = true; });
+guestText.addEventListener("compositionend", () => { guestTextComposing = false; });
+guestText.addEventListener("blur", () => { guestTextComposing = false; });
+function sendGuestText() {
+  if (guestTextComposing || !guestText.checkValidity()) return;
   if (active?.panel?.typeText(guestText.value, true)) guestText.value = "";
+}
+document.getElementById("guest-send").addEventListener("click", sendGuestText);
+guestText.addEventListener("keydown", event => {
+  if (event.key !== "Enter" || event.isComposing || guestTextComposing ||
+      event.keyCode === 229 || event.ctrlKey || event.metaKey || event.altKey) return;
+  event.preventDefault();
+  if (!event.repeat) sendGuestText();
 });
 guestEnter.addEventListener("click", () => active?.panel?.pressEnter());
 guestCtrl.addEventListener("click", () => {

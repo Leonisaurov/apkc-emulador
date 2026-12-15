@@ -1031,9 +1031,16 @@ for(const [shiftKey,ctrlKey,offset] of [[false,false,0],[true,false,12],[false,t
     for(const cursor of [false,true])
       assert.deepEqual(Buffer.from(encodeKey({key:"F"+i,shiftKey,ctrlKey},cursor)),expected);
   }
-for(const event of [{key:"F13"},{key:"F2",altKey:true},{key:"F2",metaKey:true},{key:"F2",isComposing:true}])
+for(let i=13;i<=24;i++){
+  const expected=execFileSync("tput",["-T","xterm-256color","kf"+i]);
+  for(const cursor of [false,true])
+    assert.deepEqual(Buffer.from(encodeKey({key:"F"+i,code:"F"+i},cursor)),expected);
+}
+for(const event of [{key:"F25"},{key:"F13",shiftKey:true},{key:"F13",ctrlKey:true},
+  {key:"F13",altKey:true},{key:"F13",metaKey:true},{key:"F13",isComposing:true},
+  {key:"F2",altKey:true},{key:"F2",metaKey:true},{key:"F2",isComposing:true}])
   assert.equal(encodeKey(event),null);
-console.log("APKC_TERMINAL_NCURSES_48_FUNCTION_KEYS_OK");
+console.log("APKC_TERMINAL_NCURSES_FUNCTION_KEYS_AND_EXTENDED_HARDWARE_ALIASES_OK");
 
 const decVirtual=new TerminalModel(8,8);
 const decWrite=value=>send(value,decVirtual);

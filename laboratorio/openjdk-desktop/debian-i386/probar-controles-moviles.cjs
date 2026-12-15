@@ -168,9 +168,32 @@ const server = http.createServer((req,res) => {
       `compact X11 text stays usable: ${JSON.stringify(compact)}`);
     assert.equal(await control(".session-actions").evaluate(n=>getComputedStyle(n).position),"static");
     const compactBefore=await commands();
+    const editor=control("#guest-text");
+    await editor.tap();
+    await editor.fill("");
+    await page.evaluate(()=>{window.sawX11Composition=false;document.querySelector("#guest-text")
+      .addEventListener("compositionstart",()=>window.sawX11Composition=true,{once:true});});
+    // Use Chromium's IME API to create genuine composition events with
+    // text that would already pass the legacy X11 ASCII input policy.
+    await cdp.send("Input.imeSetComposition",{text:"Roma",selectionStart:4,selectionEnd:4});
+    assert(await page.evaluate(()=>window.sawX11Composition));
+    assert.equal(await editor.inputValue(),"Roma");
+    await editor.evaluate(input=>input.form.requestSubmit());
+    assert.deepEqual(await commands(),compactBefore,"implicit submit cannot leak composing text");
+    assert.equal(await editor.inputValue(),"Roma");
+    await cdp.send("Input.insertText",{text:"Roma"});
+    // Some IMEs finish composition before dispatching form submission.
+    await editor.evaluate(input=>input.form.requestSubmit());
+    assert.deepEqual(await commands(),compactBefore,"a late implicit submit cannot send the candidate");
+    assert.equal(await editor.inputValue(),"Roma");
+    await page.keyboard.press("Enter");
+    assert.deepEqual(await commands(),[...compactBefore,"T roma"],"plain hardware Enter still sends once");
+    assert.equal(await editor.inputValue(),"");
+    console.log("APKC_MOBILE_X11_IME_IMPLICIT_SUBMIT_GUARDED_OK");
+    const afterComposition=await commands();
     await control("#guest-text").fill("z");
     await ctrl.tap();
-    assert.deepEqual(await commands(),[...compactBefore,"K z"]);
+    assert.deepEqual(await commands(),[...afterComposition,"K z"]);
     console.log("APKC_MOBILE_COMPACT_X11_KEYBOARD_TARGET_AND_CHORD_OK");
     await page.setViewportSize({width:360,height:600});
     const prior=await commands();
