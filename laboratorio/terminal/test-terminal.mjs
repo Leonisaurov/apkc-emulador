@@ -424,8 +424,8 @@ assert.deepEqual(reportOut("\x1b[3;7r\x1b[?6h\x1b[2;8H\x1b[6n\x1b[?6l\x1b[6n"),
   ["\x1b[2;8R","\x1b[1;1R"],"origin mode counts from top margin; resetting homes");
 assert.deepEqual(reportOut("\x1b[3;7r\x1b[?6h\x1b[4;2H\x1b[?1049h\x1b[6n\x1b[?1049l\x1b[6n\x1bc\x1b[6n"),
   ["\x1b[1;1R","\x1b[4;2R","\x1b[1;1R"],"alternate screen and RIS use current cursor only");
-const silence="\x1b[?6n\x1b[?15n\x1b[6;5n\x1b[6:n\x1b[6 n\x1b[1n\x1b[>c\x1b]52;c;?\x07\x1b[6\x18n";
-assert.deepEqual(reportOut(silence),[],"reply allowlist excludes private and host state");
+const silence="\x1b[?6;1n\x1b[?15n\x1b[6;5n\x1b[6:n\x1b[6 n\x1b[1n\x1b[>c\x1b]52;c;?\x07\x1b[6\x18n";
+assert.deepEqual(reportOut(silence),[],"reply allowlist excludes other private requests and host state");
 assert.equal(reportOut("\x1b[5n".repeat(1000)).length,MAX_DSR_BURST,"bounded single-chunk queue");
 let now=0;const replyCredit=terminalReplyBudget(()=>now);
 assert.equal(replyCredit(8),8);

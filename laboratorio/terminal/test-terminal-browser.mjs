@@ -814,6 +814,30 @@ try{
   await emit(exitLegacy);
   await page.waitForFunction(()=>document.querySelector(".apkc-terminal-row")?.textContent.startsWith("MAIN!"));
   console.log("APKC_TOUCH_CHROMIUM_XTERM_R6_REAL_ALT_PAGE_ENTRY_AND_EXIT_OK");
+  // A fresh page avoids sharing the frequency budget with earlier clock mocks.
+  const altPage=await browser.newPage({viewport:{width:420,height:720},isMobile:true,hasTouch:true});
+  await altPage.route("**/*",route=>{
+    const q=route.request();
+    if(q.url().startsWith(url+"/")&&q.method()==="GET"&&!q.postData())return route.continue();
+    throw new Error("Unexpected request in alternate page fixture");
+  });
+  await altPage.goto(url+"/fixture.html");
+  await altPage.getByText("Vista de terminal ANSI").waitFor();
+  const altOutput=txt=>altPage.evaluate(txt=>window.apkcTerminalFixture.output(new TextEncoder().encode(txt)),txt);
+  await altOutput("\x1bc\x1b[?25lMAIN\x1b[?47hOLD\x1b[?47l\x1b[?1047h");
+  await altPage.waitForFunction(()=>document.querySelector(".apkc-terminal-row")?.textContent.startsWith("OLD"));
+  await altOutput("\x1b[3;7r\x1b[?6h\x1b[2;4H\x1b[?6");
+  await altOutput("n");
+  assert.equal(await altPage.locator("#receipt").innerText(),"bytes: 1b 5b 3f 32 3b 34 52");
+  await altOutput("\x1b[?1047l");
+  await altPage.waitForFunction(()=>document.querySelector(".apkc-terminal-row")?.textContent.startsWith("MAIN"));
+  await altOutput("\x1b[?47h");
+  await altPage.waitForFunction(()=>!document.querySelector(".apkc-terminal-row")?.textContent.trim());
+  await altOutput("\x1b[?47l");
+  await altPage.waitForFunction(()=>document.querySelector(".apkc-terminal-row")?.textContent.startsWith("MAIN"));
+  console.log("APKC_TOUCH_CHROMIUM_1047_CLEAR_AND_PRIVATE_CPR_IN_PTY_FIXTURE_OK");
+
+  await altPage.close();
   const blink=ncurses("blink");
   assert.deepEqual(blink,[27,91,53,109]);
   await emit([...new TextEncoder().encode("\x1bc\x1b[44;4m"),...blink,89,
