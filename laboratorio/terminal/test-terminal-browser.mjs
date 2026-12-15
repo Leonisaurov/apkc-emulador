@@ -1217,7 +1217,10 @@ assert curses.getmouse()[1:]==(4,3,0,curses.REPORT_MOUSE_POSITION)
   await statusPage.getByText("Vista de terminal ANSI").waitFor();
   const statusSetup=[...Buffer.concat([
     execFileSync("tput",["-T","xterm-256color","csr","1","4"]),
-    execFileSync("tput",["-T","xterm-256color","Ss","5"])
+    execFileSync("tput",["-T","xterm-256color","Ss","5"]),
+    execFileSync("tput",["-T","xterm-256color","bold"]),
+    execFileSync("tput",["-T","xterm-256color","setaf","196"]),
+    execFileSync("tput",["-T","xterm-256color","setab","17"])
   ])];
   const status=await statusPage.evaluate(setup=>{
     const e=new TextEncoder(),term=window.apkcTerminalFixture,receipt=document.querySelector("#receipt");
@@ -1236,8 +1239,8 @@ assert curses.getmouse()[1:]==(4,3,0,curses.REPORT_MOUSE_POSITION)
       return [before,ordered,receipt.textContent];
     }finally{delete window.performance.now;}
   },statusSetup);
-  assert.deepEqual(status,["no reply","\x1bP1$r2;5r\x1b\\\x1bP1$r5 q\x1b\\\x1bP0$r\x1b\\\x1b[0n","no reply"]);
-  console.log("APKC_CHROMIUM_TACTILE_DECRQSS_NCURSES_CURSOR_MARGINS_OK");
+  assert.deepEqual(status,["no reply","\x1bP1$r2;5r\x1b\\\x1bP1$r5 q\x1b\\\x1bP1$r0;1;38:5:196;48:5:17m\x1b\\\x1b[0n","no reply"]);
+  console.log("APKC_CHROMIUM_TACTILE_DECRQSS_NCURSES_CURSOR_MARGINS_AND_RENDITION_OK");
   await statusPage.close();
 
   const parked=await browser.newPage({viewport:{width:420,height:720},isMobile:true,hasTouch:true});

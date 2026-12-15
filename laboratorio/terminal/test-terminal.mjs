@@ -1085,8 +1085,8 @@ console.log("APKC_TERMINAL_ECMA_HORIZONTAL_SCROLL_REGIONS_BCE_AND_BUDGET_OK");
   const invalid="\x1bP0$r\x1b\\";
   assert.deepEqual(send("\x1bP$",model),[]);
   assert.deepEqual(send("qr\x1b",model),[]);
-  assert.deepEqual(send("\\\x1b[2;5r\x1b[6 q\x1b[1\"q"+q("r")+q(" q")+q('"q')+q("m"),model),
-    [report("1;6r"),report("2;5r"),report("6 q"),report('1"q'),invalid]);
+  assert.deepEqual(send("\\\x1b[2;5r\x1b[6 q\x1b[1\"q"+q("r")+q(" q")+q('"q')+q("m")+q("s"),model),
+    [report("1;6r"),report("2;5r"),report("6 q"),report('1"q'),report("0m"),invalid]);
   assert.deepEqual(send("\x1b[?1049h"+q("r")+q('"q')+"\x1b[?1049l"+q("r")+q('"q'),model),
     [report("1;6r"),report('0"q'),report("2;5r"),report('1"q')]);
   assert.deepEqual(send("\x1bP$qr\x18safe"+q("https://".repeat(8))+"\x1bP$q\x1b?rr\x1b\\",model),[]);
@@ -1192,4 +1192,23 @@ console.log("APKC_TERMINAL_ECMA_HORIZONTAL_SCROLL_REGIONS_BCE_AND_BUDGET_OK");
   assert.deepEqual(send("\u009d11;?\u009c"+os(11,"?\x18")+os(52,"c;?"),b),[rgb(11,fg)]);
   assert.deepEqual(send("\x1bc"+os(11).repeat(10),b),Array(MAX_DSR_BURST).fill(rgb(11,bg)));
   console.log("APKC_TERMINAL_OSC_DEFAULT_COLORS_EXACT_QUERY_ONLY_AND_BOUNDED_OK");
+}
+
+{
+  const b=new TerminalModel(18,6),q="\x1bP$qm\x1b\\";
+  send("\x1b[1;2;3;5;7;8;9;53;4:5m\x1b[38:2:255:128:169;48:2:246:147:198;58:2:203:252:250m",b);
+  const saved={...b.attr};
+  const [reply]=send(q,b);
+  assert.equal(reply,"\x1bP1$r0;1;2;3;5;7;8;9;53;4:5;38:2:255:128:169;48:2:246:147:198;58:2:203:252:250m\x1b\\");
+  const sgr=reply.slice(5,-2);
+  send("\x1b[0m\x1b["+sgr,b);
+  assert.deepEqual(b.attr,saved,"one bounded SGR command can replay maximum response");
+  send("\x1b[?1049h",b);
+  assert.deepEqual(send(q,b),["\x1bP1$r0m\x1b\\"]);
+  send("\x1b[?1049l",b);
+  assert.deepEqual(send(q,b),[reply]);
+  send("\x1b["+"0".repeat(49)+"2J\x1b[0mKEEP\x1b["+"0".repeat(49)+"2J",b);
+  assert.match(row(0,b),/KEEP/,"extra SGR recovery allowance never applies to other CSI commands");
+  assert.deepEqual(send("\x1b["+"0".repeat(97)+"m"+q,b),["\x1bP1$r0m\x1b\\"]);
+  console.log("APKC_TERMINAL_DECRQSS_SGR_MAXIMUM_ROUNDTRIP_AND_CSI_BOUNDS_OK");
 }

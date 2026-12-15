@@ -14,7 +14,7 @@ function directColor(rgb){
   const [r,g,b]=rgb.map(sample);
   return r===null||g===null||b===null?null:DIRECT_COLOR+((r<<16)|(g<<8)|b);
 }
-const MAX_COLUMNS=240, MAX_ROWS=80, MAX_CSI_CHARS=48, MAX_PARAMS=16;
+const MAX_COLUMNS=240, MAX_ROWS=80, MAX_CSI_CHARS=48, MAX_SGR_CHARS=96, MAX_PARAMS=16;
 // Fixed virtual pane colors; no host theme, clipboard or CSS reads.
 export const DEFAULT_TERMINAL_FG="#e4e9f0",DEFAULT_TERMINAL_BG="#10151d";
 export const MAX_TERMINAL_REPLY_BURST=8;
@@ -76,6 +76,25 @@ const blank=Object.freeze({ch:" ",fg:-1,bg:-1,ul:-1,bold:false,faint:false,inver
 const normal=Object.freeze({fg:-1,bg:-1,ul:-1,bold:false,faint:false,inverse:false,italic:false,underline:false,strike:false,overline:false,blink:false,conceal:false});
 const MAX_STYLE_STACK=10, MAX_SCROLLBACK=160;
 const UNDERLINE_STYLES=Object.freeze([false,true,"double","wavy","dotted","dashed"]);
+function renditionStatus(attr){
+  const params=["0"];
+  for(const [key,code] of [["bold",1],["faint",2],["italic",3],["blink",5],
+                           ["inverse",7],["conceal",8],["strike",9],["overline",53]])
+    if(attr[key])params.push(String(code));
+  if(attr.underline===true)params.push("4");
+  else if(attr.underline)params.push("4:"+UNDERLINE_STYLES.indexOf(attr.underline));
+  for(const [code,key] of colorFields){
+    const value=attr[key];
+    if(value<0)continue;
+    if(value>=DIRECT_COLOR)
+      params.push(code+":2:"+[(value>>>16)&255,(value>>>8)&255,value&255].join(":"));
+    else if(key!=="ul"&&value<16)
+      params.push(String((key==="fg"?(value<8?30:82):(value<8?40:92))+value));
+    else params.push(code+":5:"+value);
+  }
+  return params.join(";")+"m";
+}
+
 const styleFields=new Map([[1,"bold"],[2,"faint"],[3,"italic"],[4,"underline"],[5,"blink"],[6,"blink"],[7,"inverse"],[8,"conceal"],[9,"strike"],[30,"fg"],[31,"bg"]]);
 // A cell can absorb marks but can never accumulate an unbounded string.
 const MAX_COMBINING_MARKS=4;
@@ -208,6 +227,7 @@ export class TerminalModel {
       let setting=null;
       if(this.graphicPayload===" q")setting=`${this.cursorStyle} q`;
       else if(this.graphicPayload==='"q')setting=`${b.protectedText?1:0}"q`;
+      else if(this.graphicPayload==="m")setting=renditionStatus(this.attr);
       else if(this.graphicPayload==="r")setting=`${b.top+1};${b.bottom+1}r`;
       replies.push(setting===null?"\x1bP0$r\x1b\\":`\x1bP1$r${setting}\x1b\\`);
       return;
@@ -706,6 +726,7 @@ export class TerminalModel {
   }
   csi(final,replies){
     const seq=this.sequence;
+    if(seq.length>MAX_CSI_CHARS&&final!=="m")return;
     // ECMA-48 SL/SR have a single space intermediate, unlike ICH/CUU.
     if((final==="@"||final==="A")&&/^[0-9]{0,4} $/.test(seq)){
       this.shiftColumns(Number(seq.trim())||1,final==="A");
@@ -1004,7 +1025,7 @@ export class TerminalModel {
         if(this.state==="csi")this.csi(ch,replies);
         this.resetParser();
       }else if(this.state==="csi"){
-        if(n<32||n>63||this.sequence.length>=MAX_CSI_CHARS)this.state="csiDiscard";
+        if(n<32||n>63||this.sequence.length>=MAX_SGR_CHARS)this.state="csiDiscard";
         else this.sequence+=ch;
       }
       return;

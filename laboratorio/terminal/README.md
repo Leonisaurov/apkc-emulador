@@ -444,13 +444,14 @@ normal. No consulta la ventana, dispositivos ni estado del anfitrión.
 [Referencia de XTerm](https://invisible-island.net/xterm/ctlseqs/ctlseqs.html).
 
 La consulta [DECRQSS de XTerm](https://invisible-island.net/xterm/ctlseqs/ctlseqs.html#h2-Device-Control-functions)
-puede leer la forma de cursor (DECSCUSR), la protección de texto (DECSCA)
-y los márgenes verticales (DECSTBM) del terminal virtual. Las demás
-consultas breves, incluido SGR, reciben `DCS 0 $ r ST` sin reflejar la
-petición. Una consulta cancelada o demasiado larga se descarta. Las
+puede leer la forma de cursor (DECSCUSR), la protección de texto (DECSCA),
+los márgenes verticales (DECSTBM) y la apariencia del texto (SGR) del
+terminal virtual. La respuesta SGR sirve para restaurar sus colores y
+estilos locales, sin leer el tema del equipo. Las demás consultas breves
+reciben `DCS 0 $ r ST` sin reflejar la petición. Una consulta cancelada o demasiado larga se descarta. Las
 respuestas comparten el límite de las demás consultas y no consultan
 el navegador, el anfitrión ni su portapapeles. La prueba en Chromium táctil
-usa los comandos reales de ncurses `csr` y `Ss` para configurar el estado
+usa `csr`, `Ss`, `bold`, `setaf` y `setab` de ncurses para configurar el estado
 antes de pedirlo. No prueba el transporte v86.
 
 - [Xterm Alternate Scroll](https://invisible-island.net/xterm/ctlseqs/ctlseqs.html#h2-Mouse-Tracking):
