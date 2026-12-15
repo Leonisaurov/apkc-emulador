@@ -53,3 +53,18 @@ export function decodeKittyImage(payload){
   }
   return {width,height,rgba};
 }
+
+/** Deletion subset for visible anonymous placements only (no image store). */
+export function decodeKittyDelete(body){
+  if(typeof body!=="string"||body.length>48)return null;
+  const control=body.endsWith(";")?body.slice(0,-1):body;
+  const params=new Map();
+  for(const pair of control.split(",")){
+    if(!/^(?:a=d|d=[aAcCpP]|q=[012]|[xy]=[1-9][0-9]{0,2})$/.test(pair)||params.has(pair[0]))return null;
+    params.set(pair[0],pair.slice(2));
+  }
+  if(params.get("a")!=="d")return null;
+  const mode=(params.get("d")??"a").toLowerCase(),x=Number(params.get("x")),y=Number(params.get("y"));
+  if(mode==="p")return Number.isInteger(x)&&Number.isInteger(y)?{mode,x:x-1,y:y-1}:null;
+  return params.has("x")||params.has("y")?null:{mode};
+}

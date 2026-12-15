@@ -461,3 +461,10 @@ antes de pedirlo. No prueba el transporte v86.
   informa [AltGraph](https://w3c.github.io/uievents-key/#keys-modifier).
   No se convierte Ctrl+Alt en texto por inferencia, ni se capturan teclas
   muertas o en composición antes de la confirmación.
+
+- [Borrado de imágenes Kitty](https://sw.kovidgoyal.net/kitty/graphics-protocol/#deleting-images):
+  `a=d` borra todas las imágenes Kitty visibles en la pantalla activa;
+  `d=c` usa la celda del cursor y `d=p,x=…,y=…` una celda explícita.
+  Las variantes mayúsculas son equivalentes porque aquí no hay almacén de
+  imágenes Kitty ni identificadores reutilizables. No toca SIXEL, iTerm2,
+  otra pantalla o el historial; no emite respuestas.

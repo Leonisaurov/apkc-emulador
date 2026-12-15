@@ -1,6 +1,6 @@
 import {decodeSixel,SIXEL_MAX_BYTES,SIXEL_MAX_DIMENSION,SIXEL_COLOR_REGISTERS} from "./sixel.mjs";
 import {decodeItermImage,MAX_ITERM_OSC_CHARS} from "./iterm-image.mjs";
-import {MAX_KITTY_APC_CHARS} from "./kitty-image.mjs";
+import {MAX_KITTY_APC_CHARS,decodeKittyDelete} from "./kitty-image.mjs";
 import {ItermMultipart} from "./iterm-multipart.mjs";
 import {createKittyAssembler} from "./kitty-multipart.mjs";
 import {terminalImageGeometry} from "./image-geometry.mjs";
@@ -203,6 +203,22 @@ export class TerminalModel {
       return;
     }
     const payload=this.graphicPayload;
+    const deletion=mode==="apc"?decodeKittyDelete(payload):null;
+    if(deletion){
+      // A different now-complete graphics action cannot publish an older
+      // multipart transfer. Deleting Kitty placements cannot affect OSC/DCS.
+      this.kittyMultipart.reset();
+      if(this.remainingKittyDeletes===0)return;
+      this.remainingKittyDeletes--;
+      const b=this.screen;
+      const x=deletion.mode==="c"?b.x:deletion.x;
+      const y=deletion.mode==="c"?b.y:deletion.y;
+      if(deletion.mode!=="a"&&(x>=this.cols||y>=this.rows))return;
+      const survivors=b.images.filter(i=>i.protocol!=="apc"||deletion.mode!=="a"&&
+        (x<i.x||x>=i.x+this.imageCols(i)||y<i.y||y>=i.y+this.imageRows(i)));
+      if(survivors.length!==b.images.length)b.images=survivors;
+      return;
+    }
     // Parts don't decode an image. Spend a decode allowance only on an
     // atomic record or a terminator that can publish an entire raster.
     const piece=mode==="osc"?payload.startsWith("MultipartFile=")||payload.startsWith("FilePart="):
@@ -302,6 +318,7 @@ export class TerminalModel {
     if(!(bytes instanceof Uint8Array)||bytes.byteLength>MAX_TERMINAL_CHUNK)
       throw new TypeError("Expected a Uint8Array of at most 64 KiB.");
     this.remainingGraphics=8;
+    this.remainingKittyDeletes=8;
     this.rectangleWork=4*MAX_COLUMNS*MAX_ROWS;
     this.selectiveEraseWork=4*MAX_COLUMNS*MAX_ROWS;
     this.explicitScrollWork=8*MAX_COLUMNS*MAX_ROWS;

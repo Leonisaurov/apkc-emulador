@@ -69,3 +69,26 @@ feedWide("\x1b[1;4H漢\x1b[1;5H"+small+"\x1b[1;4H\x1b[P");
 assert.deepEqual(wide.screen.grid[0].slice(3,5).map(c=>c.ch),[" "," "]);
 assert.equal(wide.screen.images.length,0);
 console.log("APKC_TERMINAL_WIDE_TEXT_IMAGE_SECOND_CELL_OVERLAP_OK");
+
+const deletion=new TerminalModel(8,4),feedDelete=s=>deletion.write(enc.encode(s));
+const pngOsc=osc("File=inline=1:"+image64);
+feedDelete("\x1b[1;1H"+kitty+"\x1b[1;2H"+pngOsc+kitty+"\x1b[2;2H"+kitty);
+assert.deepEqual(deletion.screen.images.map(i=>[i.protocol,i.x,i.y]),[
+  ["apc",0,0],["osc",1,0],["apc",1,0],["apc",1,1]
+]);
+feedDelete(apc("a=d,d=p,x=2,y=1;"));
+assert.deepEqual(deletion.screen.images.filter(i=>i.protocol==="apc").map(i=>[i.x,i.y]),[[0,0],[1,1]]);
+for(const malformed of ["a=d,d=a,data=1","a=d,d=a;garbage","a=d,d=i,i=1","a=d,d=p,x=0,y=1","a=d,d=a,d=c"])
+  feedDelete(apc(malformed));
+assert.equal(deletion.screen.images.length,3);
+feedDelete("\x1b[3;3H"+small+"\x1b[2;2H"+apc("q=2,d=C,a=d"));
+assert.deepEqual(deletion.screen.images.filter(i=>i.protocol==="apc").map(i=>[i.x,i.y]),[[0,0]]);
+feedDelete("\x1b[?1049h"+kitty+apc("a=d")+"\x1b[?1049l");
+assert.deepEqual(deletion.screen.images.map(i=>i.protocol),["apc","osc","sixel"]);
+feedDelete(apc("a=T,t=d,f=24,s=2,v=1,m=1;AQID")+apc("a=d,d=A")+"\x1b_Gm=0;BAUG\x1b\\");
+assert.deepEqual(deletion.screen.images.map(i=>i.protocol),["osc","sixel"]);
+feedDelete(kitty+(apc("a=d,d=p,x=8,y=4")).repeat(8)+apc("a=d"));
+assert.equal(deletion.screen.images.length,3,"deletion work is bounded independently per input chunk");
+feedDelete(apc("a=d"));
+assert.deepEqual(deletion.screen.images.map(i=>i.protocol),["osc","sixel"]);
+console.log("APKC_KITTY_VISIBLE_DELETE_A_C_P_TRANSFER_AND_PROTOCOL_ISOLATION_OK");

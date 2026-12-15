@@ -389,6 +389,22 @@ try{
     await page.waitForFunction(()=>!document.querySelector(".apkc-terminal-image"));
     await page.evaluate(()=>window.apkcTerminalFixture.output(new TextEncoder().encode("\x1b[?1049l")));
     await images.nth(2).waitFor();
+    await output("\x1b[6;8H"+kitty); // neighboring anonymous placement
+    await images.nth(3).waitFor();
+    await output("\x1b_Ga=d,d=p,x=7,y=6,q=2;");
+    await output("\x1b\\");
+    await page.waitForFunction(()=>document.querySelectorAll(".apkc-terminal-image[aria-label='Imagen Kitty']").length===1);
+    assert.equal(await images.nth(2).evaluate(c=>c.style.left),"7ch");
+    await output("\x1b_Ga=d,d=i,i=17;\x1b\\");
+    await output("\x1b[?1049h"+kitty+"\x1b_Ga=d,d=A;\x1b\\");
+    await page.waitForFunction(()=>!document.querySelector(".apkc-terminal-image"));
+    await output("\x1b[?1049l");
+    await images.nth(2).waitFor();
+    await output("\x1b_Ga=d,q=2\x1b\\");
+    await page.waitForFunction(()=>document.querySelectorAll(".apkc-terminal-image").length===2);
+    assert.deepEqual(await read(0),sourceRGBA);
+    assert.deepEqual(await read(1),sourceRGBA);
+    console.log("APKC_CHROMIUM_KITTY_CELL_AND_ALL_DELETES_PRESERVE_SIXEL_ITERM_PIXELS_OK");
     await page.evaluate(()=>window.apkcTerminalFixture.output(new TextEncoder().encode("\x1b[2J")));
     await page.waitForFunction(()=>!document.querySelector(".apkc-terminal-image"));
     const oscBody=value=>"\x1b]1337;"+value+"\x07";
