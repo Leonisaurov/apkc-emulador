@@ -72,5 +72,30 @@ const server=http.createServer((req,res)=>{
     assert.match((await pointerLines()).slice(afterChord.length).join(";"),/^C [\d ]+$/,
       "a fresh one-finger click still reaches the guest");
     console.log("APKC_X11_MOBILE_SECOND_FINGER_OFF_CANVAS_CANCELS_GUEST_GESTURE_OK");
+    // Pointer Events do not send pointerup until the last mouse button
+    // is released. Releasing left while holding right is a pointermove.
+    const mouse=(type,x,y,button,buttons)=>cdp.send("Input.dispatchMouseEvent",
+      {type,x,y,button,buttons,clickCount:1});
+    const afterTouch=await pointerLines();
+    await mouse("mousePressed",110,120,"left",1);
+    await mouse("mousePressed",110,120,"right",3);
+    await mouse("mouseReleased",110,120,"left",2);
+    await mouse("mouseReleased",110,120,"right",0);
+    assert.deepEqual(await pointerLines(),afterTouch,"release of right cannot complete a pending left click");
+
+    await mouse("mousePressed",110,120,"left",1);
+    await mouse("mouseMoved",160,120,"none",1);
+    await mouse("mousePressed",160,120,"right",3);
+    await mouse("mouseReleased",160,120,"left",2);
+    await mouse("mouseMoved",190,120,"none",2);
+    await mouse("mouseReleased",190,120,"right",0);
+    assert.match((await pointerLines()).slice(afterTouch.length).join(";"),/^P 1 [\d ]+;M [\d ]+;X$/,
+      "left release while right stays held cancels the guest drag exactly once");
+    const afterMouse=await pointerLines();
+    await mouse("mousePressed",110,120,"left",1);
+    await mouse("mouseReleased",110,120,"left",0);
+    assert.match((await pointerLines()).slice(afterMouse.length).join(";"),/^C [\d ]+$/,
+      "fresh primary click still works after the chord");
+    console.log("APKC_X11_MOUSE_CHORD_CANNOT_DELAY_OR_REPLAY_LEFT_GESTURE_OK");
   }finally{await browser.close();server.close();}
 })().catch(error=>{console.error(error);process.exitCode=1;});

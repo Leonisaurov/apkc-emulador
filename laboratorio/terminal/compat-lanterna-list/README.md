@@ -20,3 +20,8 @@ el resultado exacto después de la segunda pulsación. El huésped debe confirma
 PTY, UID sin privilegios, CD de solo lectura, sin NIC y el hash del JAR principal;
 el navegador prohíbe toda solicitud fuera del origen local. La presencia de este
 arnés no acredita esa ejecución hasta observar su marcador de éxito.
+
+Agrega `expand` como último argumento para comprobar el diálogo abierto
+durante la transición a terminal ampliada, el cambio a un viewport
+horizontal y el regreso al tamaño inicial. La misma selección debe
+seguir pendiente, sin confirmarse hasta pulsar Enter de nuevo.

@@ -17,6 +17,19 @@ function directColor(rgb){
 const MAX_COLUMNS=240, MAX_ROWS=80, MAX_CSI_CHARS=48, MAX_SGR_CHARS=96, MAX_PARAMS=16;
 // Fixed virtual pane colors; no host theme, clipboard or CSS reads.
 export const DEFAULT_TERMINAL_FG="#e4e9f0",DEFAULT_TERMINAL_BG="#10151d";
+const PALETTE16=["#161b22","#e05b62","#7ccb7e","#d8b46a","#6a9be0","#c580da","#56c5c9","#cbd5df",
+  "#69778a","#ff8086","#a4e5a6","#f8d991","#9abaff","#e9aafa","#87efec","#ffffff"];
+const LEVELS=[0,95,135,175,215,255];
+const hexByte=n=>n.toString(16).padStart(2,"0");
+const fixedRgb=(...channels)=>"#"+channels.map(hexByte).join("");
+const PALETTE=[...PALETTE16,...Array.from({length:216},(_,i)=>
+  fixedRgb(LEVELS[Math.floor(i/36)],LEVELS[Math.floor(i/6)%6],LEVELS[i%6])
+),...Array.from({length:24},(_,i)=>fixedRgb(...Array(3).fill(8+i*10)))];
+const INVERSE_NEUTRALS=new Map([[0,7],[7,0],[8,15],[15,8]]);
+export function virtualPaletteColor(index,reverse=false){
+  return PALETTE[(reverse?INVERSE_NEUTRALS.get(index):undefined)??index];
+}
+const oscRgb=hex=>hex.slice(1).match(/../g).map(c=>c+c).join("/");
 export const MAX_TERMINAL_REPLY_BURST=8;
 export const MAX_DSR_BURST=MAX_TERMINAL_REPLY_BURST; // existing status-report test/API alias
 const BASIC_DEVICE_ATTRIBUTES="\x1b[?1;0c"; // VT100 class, no optional hardware/extensions.
@@ -185,8 +198,9 @@ export class TerminalModel {
     const mode=this.graphicMode;
     if(mode==="osc"&&!this.graphicHead.endsWith(";")){
       this.graphicHead+=ch;
-      if(!["1337;","10;","11;"].some(prefix=>prefix.startsWith(this.graphicHead)))this.graphicMode=null;
+      if(!["1337;","10;","11;","4;"].some(prefix=>prefix.startsWith(this.graphicHead)))this.graphicMode=null;
       else if(this.graphicHead==="10;"||this.graphicHead==="11;")this.graphicMode="defaultColor";
+      else if(this.graphicHead==="4;")this.graphicMode="paletteQuery";
       return;
     }
     if(mode==="apc"){
@@ -206,7 +220,7 @@ export class TerminalModel {
       else this.graphicHead+=ch;
       return;
     }
-    const cap=mode==="defaultColor"?1:mode==="status"?12:mode==="sixel"?SIXEL_MAX_BYTES:mode==="osc"?MAX_ITERM_OSC_CHARS:MAX_KITTY_APC_CHARS;
+    const cap=mode==="defaultColor"?1:mode==="paletteQuery"?MAX_TERMINAL_REPLY_BURST*6-1:mode==="status"?12:mode==="sixel"?SIXEL_MAX_BYTES:mode==="osc"?MAX_ITERM_OSC_CHARS:MAX_KITTY_APC_CHARS;
     if(this.graphicPayload.length>=cap){this.graphicMode=null;this.graphicPayload="";return;}
     this.graphicPayload+=ch;
   }
@@ -215,8 +229,20 @@ export class TerminalModel {
     if(mode==="defaultColor"){
       if(this.graphicPayload!=="?"||!replies||replies.length>=MAX_TERMINAL_REPLY_BURST)return;
       const fg=(this.graphicHead==="10;")!==this.reverseScreen;
-      const rgb=(fg?DEFAULT_TERMINAL_FG:DEFAULT_TERMINAL_BG).slice(1).match(/../g).map(c=>c+c).join("/");
+      const rgb=oscRgb(fg?DEFAULT_TERMINAL_FG:DEFAULT_TERMINAL_BG);
       replies.push(`\x1b]${this.graphicHead}rgb:${rgb}${terminator}`);
+      return;
+    }
+    if(mode==="paletteQuery"){
+      // Read only the exact query form, with no partial reply to a malformed
+      // or mutating list. Never sample CSS or apply colors supplied by the guest.
+      if(!replies||!/^\d{1,3};\?(?:;\d{1,3};\?){0,7}$/.test(this.graphicPayload))return;
+      const indices=this.graphicPayload.split(";").filter((_,i)=>i%2===0).map(Number);
+      if(indices.some(index=>index>=256))return;
+      for(const index of indices){
+        if(replies.length>=MAX_TERMINAL_REPLY_BURST)break;
+        replies.push(`\x1b]4;${index};rgb:${oscRgb(virtualPaletteColor(index,this.reverseScreen))}${terminator}`);
+      }
       return;
     }
     // DECRQSS uses a separate bounded string, never an image decode slot.

@@ -531,3 +531,9 @@ antes de pedirlo. No prueba el transporte v86.
   (CUU y CUD) respeta el margen de desplazamiento que encuentra en su
   dirección, incluso cuando DECOM está apagado. El posicionamiento
   absoluto y VPR conservan sus propios límites.
+
+- Las consultas [OSC 4 de xterm](https://invisible-island.net/xterm/ctlseqs/ctlseqs.html#h2-Operating-System-Commands)
+  devuelven los colores 0–255 tal como los dibuja la terminal virtual, incluso
+  en vídeo inverso. Aceptan hasta ocho pares índice/consulta y conservan el
+  terminador BEL o ST. No permiten modificar la paleta ni leer el tema del
+  navegador; comparten el límite de respuestas de las demás consultas.

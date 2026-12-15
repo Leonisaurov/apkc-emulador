@@ -1282,3 +1282,18 @@ console.log("APKC_TERMINAL_ECMA_HORIZONTAL_SCROLL_REGIONS_BCE_AND_BUDGET_OK");
   assert.deepEqual(send("\x1b[?6l\x1b[4;4H\x1b[99e\x1b[6n",b),["\x1b[10;4R"],"VPR still follows DECOM/addressing rather than CUD");
   console.log("APKC_TERMINAL_RELATIVE_VERTICAL_RESPECTS_FAR_MARGIN_WITHOUT_DECOM_OK");
 }
+
+{
+  const indexed=new TerminalModel(8,4);
+  const report=(n,rgb,end="\x07")=>`\x1b]4;${n};rgb:${rgb}${end}`;
+  assert.deepEqual(send("\x1b]4;1;?;16;?;231;?;255;?\x07",indexed),[
+    report(1,"e0e0/5b5b/6262"),report(16,"0000/0000/0000"),
+    report(231,"ffff/ffff/ffff"),report(255,"eeee/eeee/eeee")]);
+  assert.deepEqual(send("\x1b[?5h\x1b]4;0;?;15;?\x1b",indexed),[]);
+  assert.deepEqual(send("\\",indexed),[report(0,"cbcb/d5d5/dfdf","\x1b\\"),report(15,"6969/7777/8a8a","\x1b\\")]);
+  for(const malformed of ["1;?;256;?","1;?;0;#008000","1;?;","1;??","1;\x18?","0000;?",
+      Array(9).fill("255;?").join(";")])assert.deepEqual(send("\x1b]4;"+malformed+"\x07",indexed),[]);
+  assert.deepEqual(send("\x1b[5n".repeat(7)+"\x1b]4;1;?;2;?\x07",indexed),
+    [...Array(7).fill("\x1b[0n"),report(1,"e0e0/5b5b/6262")]);
+  console.log("APKC_TERMINAL_OSC4_BOUNDED_SHARED_VIRTUAL_PALETTE_OK");
+}

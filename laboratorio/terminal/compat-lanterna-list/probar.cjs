@@ -1,7 +1,8 @@
 "use strict";
 const assert=require("node:assert/strict"),crypto=require("node:crypto"),fs=require("node:fs"),path=require("node:path");
 const {chromium}=require("playwright");
-const [origin,bundle]=process.argv.slice(2);
+const [origin,bundle,layout]=process.argv.slice(2);
+assert(layout===undefined||layout==="expand","unknown layout variant");
 assert(bundle&&/^http:\/\/127\.0\.0\.1:\d+$/.test(origin),"usage: node probar.cjs http://127.0.0.1:PORT bundle-dir");
 const [main,dependency]=["lanterna-list.jar","lanterna-original.jar"].map(n=>path.join(bundle,n));
 const hash=file=>crypto.createHash("sha256").update(fs.readFileSync(file)).digest("hex");
@@ -46,6 +47,22 @@ assert.equal(hash(dependency),"6bd4a2bcd65731f06a865622803a03362b7e36ac1e2d9a1c8
     await waitText("DETALLE-06-LIMA",20000);
     console.log("LANTERNA_MODAL_ACTUAL_SIXTH_SELECTION");
     assert.doesNotMatch(await grid.textContent(),/DESTINO-CONFIRMADO/);
+    if(layout==="expand"){
+      const status=()=>page.evaluate(()=>document.querySelector("#status")?.textContent);
+      const previousStatus=await status();
+      await page.getByRole("button",{name:"Ampliar terminal",exact:true}).tap();
+      await page.waitForFunction(()=>document.body.classList.contains("terminal-expanded-page"));
+      await waitText("DETALLE-06-LIMA",15000);
+      await page.setViewportSize({width:700,height:394});
+      await waitText("DETALLE-06-LIMA",15000);
+      assert.doesNotMatch(await grid.textContent(),/DESTINO-CONFIRMADO/);
+      await page.getByRole("button",{name:"Reducir terminal",exact:true}).tap();
+      await page.waitForFunction(()=>!document.body.classList.contains("terminal-expanded-page"));
+      await page.setViewportSize({width:390,height:820});
+      await waitText("DETALLE-06-LIMA",15000);
+      assert.equal(await status(),previousStatus);
+      console.log("LANTERNA_MODAL_SURVIVES_EXPANSION_LANDSCAPE_AND_RETURN");
+    }
     await page.locator("#terminal-enter").tap();
     await waitText("DESTINO-CONFIRMADO:06-LIMA",25000);
     await page.getByText("La consola Java terminó. Código: 0.",{exact:true}).waitFor({timeout:25000});

@@ -1644,6 +1644,29 @@ assert curses.getmouse()[1:]==(4,3,0,curses.REPORT_MOUSE_POSITION)
   await colorBurst.close();
   console.log("APKC_CHROMIUM_VIRTUAL_COLOR_OSC_MATCHES_DRAWN_REVERSE_PANE_OK");
 
+
+  const indexed=await browser.newPage({viewport:{width:390,height:740},isMobile:true,hasTouch:true});
+  await indexed.goto(url+"/fixture.html");
+  const indexedReceipt=await indexed.evaluate(()=>{
+    const e=new TextEncoder(),t=apkcTerminalFixture,r=document.querySelector("#receipt");
+    r.textContent="silent";
+    t.output(e.encode("\x1bc\x1b[31mBASE\x1b[38;5;196mCUBE\x1b]4;1;#000000\x07"));
+    const negative=r.textContent;
+    t.output(e.encode("\x1b]4;1;?;196;?\x1b\\"));
+    const replies=r.textContent;
+    t.output(e.encode("\x1b[?5h\x1b[30mINV\x1b]4;0;?\x07"));
+    return [negative,replies,r.textContent];
+  });
+  assert.deepEqual(indexedReceipt.map((value,i)=>i===0?value:wire(value)),[
+    "silent","\x1b]4;1;rgb:e0e0/5b5b/6262\x1b\\\x1b]4;196;rgb:ffff/0000/0000\x1b\\",
+    "\x1b]4;0;rgb:cbcb/d5d5/dfdf\x07"]);
+  const indexedPainted=word=>indexed.getByText(word,{exact:true}).evaluate(n=>getComputedStyle(n).color);
+  assert.equal(await indexedPainted("BASE"),"rgb(224, 91, 98)");
+  assert.equal(await indexedPainted("CUBE"),"rgb(255, 0, 0)");
+  assert.equal(await indexedPainted("INV"),"rgb(203, 213, 223)");
+  await indexed.close();
+  console.log("APKC_CHROMIUM_OSC4_REPORT_MATCHES_ANSI_AND_INDEXED_PAINT_OK");
+
   const charset=await browser.newPage({viewport:{width:390,height:740},isMobile:true,hasTouch:true});
   await charset.goto(url+"/fixture.html");
   const cap=capability=>Array.from(execFileSync("tput",["-T","xterm-256color",capability]));

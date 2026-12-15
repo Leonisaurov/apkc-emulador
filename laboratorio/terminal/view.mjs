@@ -1,4 +1,4 @@
-import {TerminalModel,DIRECT_COLOR,MAX_TERMINAL_REPLY_BURST,DEFAULT_TERMINAL_FG as DEFAULT_FG,DEFAULT_TERMINAL_BG as DEFAULT_BG} from "./model.mjs";
+import {TerminalModel,DIRECT_COLOR,virtualPaletteColor,MAX_TERMINAL_REPLY_BURST,DEFAULT_TERMINAL_FG as DEFAULT_FG,DEFAULT_TERMINAL_BG as DEFAULT_BG} from "./model.mjs";
 import {MAX_TERMINAL_INPUT} from "./wire.mjs";
 
 const ANSI_KEYS={
@@ -15,24 +15,13 @@ const APPLICATION_KEYPAD={
   Numpad7:"w",Numpad8:"x",Numpad9:"y",NumpadMultiply:"j",NumpadAdd:"k",NumpadComma:"l",
   NumpadSubtract:"m",NumpadDecimal:"n",NumpadDivide:"o",NumpadEqual:"X",NumpadEnter:"M"
 };
-const PALETTE16=["#161b22","#e05b62","#7ccb7e","#d8b46a","#6a9be0","#c580da","#56c5c9","#cbd5df",
-  "#69778a","#ff8086","#a4e5a6","#f8d991","#9abaff","#e9aafa","#87efec","#fff"];
-// Output is chosen only from fixed RGB values and never uses CSS from the guest.
-const LEVELS=[0,95,135,175,215,255];
-const PALETTE=[...PALETTE16,...Array.from({length:216},(_,i)=>
-  `rgb(${LEVELS[Math.floor(i/36)]},${LEVELS[Math.floor(i/6)%6]},${LEVELS[i%6]})`
-),...Array.from({length:24},(_,i)=>{
-  const shade=8+i*10;
-  return `rgb(${shade},${shade},${shade})`;
-})];
 const enc=new TextEncoder();
 const SYNC_OUTPUT_LIMIT_MS=200;
-const INVERSE_NEUTRALS=new Map([[0,7],[7,0],[8,15],[15,8]]);
 function displayColor(color,fallback,reverse=false){
   if(color<0)return fallback;
   if(color>=DIRECT_COLOR&&color<2*DIRECT_COLOR)
     return `rgb(${(color>>>16)&255},${(color>>>8)&255},${color&255})`;
-  return PALETTE[(reverse?INVERSE_NEUTRALS.get(color):undefined)??color]??fallback;
+  return virtualPaletteColor(color,reverse)??fallback;
 }
 // Inputs come only from displayColor (fixed palette/defaults or bounded RGB).
 function faintForeground(fg,bg){
