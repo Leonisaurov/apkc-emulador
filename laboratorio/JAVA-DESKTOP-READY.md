@@ -156,7 +156,30 @@ entrada deben satisfacer las reglas documentadas. D8 está probado en su
 perfil fijado independiente, no como JAR ordinario. El preflight no
 certifica que un JAR sea seguro.
 
-## Prueba rápida
+## Pruébalo sin buscar un JAR
+
+Con la distribución abierta en Chromium, compila el ejemplo incluido desde
+la raíz del repositorio con JDK 17:
+
+```sh
+demo=$(mktemp -d)
+javac -source 17 -target 17 -d "$demo" \
+    laboratorio/openjdk-desktop/debian-i386/mixed-x11/MixedModeProbe.java
+jar --create --file "$demo/prueba-apkc.jar" --main-class MixedModeProbe \
+    -C "$demo" MixedModeProbe.class
+printf '%s\n' "$demo/prueba-apkc.jar"
+```
+
+1. Selecciona el archivo que imprime el comando y pulsa **Abrir JAR**.
+2. En **Comando:** escribe `ventana` y pulsa Enter. APKC cambiará a Swing.
+3. Pulsa **Sumar una vez**: el indicador pasa de azul a verde.
+4. Pulsa **Ver consola** y escribe `volver`. La línea `MIXED_RESUMED`
+   muestra el mismo PID y `count=2`, y luego termina la sesión.
+
+Para comprobar solo la consola, escribe `solo` en el primer paso de
+texto y luego `salir`. No se abre una ventana.
+
+## Pruebas automatizadas
 
 ```sh
 # Fuente: requiere Node y Python ≥3.11, sin Java invitado ni navegador.
