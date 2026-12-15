@@ -10,7 +10,7 @@ ventana** para cambiar de vista sin reiniciar el JAR.
 Desde la raíz del repositorio, en el mismo equipo donde abrirás Chromium:
 
 ```sh
-python3 laboratorio/servir.py /ruta/dist-java --java-desktop-only
+python3 laboratorio/build-java-desktop-local.py /ruta/dist-java --reuse --serve
 ```
 
 Abre la URL que imprime (por defecto, `http://127.0.0.1:8765/java-desktop/`).
@@ -36,8 +36,7 @@ herramientas de ext2 indicadas en la receta, un comando verifica la caché,
 descarga solo archivos fijados que falten y prepara la distribución:
 
 ```sh
-python3 laboratorio/build-java-desktop-local.py /ruta/dist-java --cache /ruta/cache-apkc
-python3 laboratorio/servir.py /ruta/dist-java --java-desktop-only
+python3 laboratorio/build-java-desktop-local.py /ruta/dist-java --cache /ruta/cache-apkc --serve
 ```
 
 La caché contiene `v86/` y `debs/`; añade `--offline` para prohibir toda
@@ -45,7 +44,13 @@ descarga y reutilizar una caché completa. El asistente de compilación
 comprueba longitud (cuando está fijada) y SHA-256, no sigue redirecciones y
 no cambia las versiones. Si Debian retira del mirror un paquete fijado,
 usa la caché de ese snapshot; el comando falla en vez de buscar un
-sustituto. El directorio de salida debe ser nuevo.
+sustituto. El directorio de salida debe ser nuevo. Tras verificar el
+resultado, `--serve` deja el servidor en primer plano y muestra el enlace
+local, sin abrir Chromium automáticamente. Con `--port 0` elige un puerto
+libre, o pasa uno concreto con `--port 9000`. Pulsa Ctrl+C para detenerlo;
+el directorio preparado permanece. Para el siguiente arranque usa
+`--reuse --serve`: no vuelve a compilar ni toca la caché. Omite `--serve`
+si solo quieres construir.
 
 Si prefieres preparar los pasos por separado, reúne los archivos fijados de [v86 y TinyCore](linux-guest/README.md) y
 la [caché Debian validada](openjdk-desktop/debian-i386/README.md), además de

@@ -97,11 +97,35 @@ def prepare_debs(cache, offline):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("dist", type=Path, help="new output directory, must not exist")
-    parser.add_argument("--cache", type=Path, required=True, help="contains v86/ and debs/")
+    parser.add_argument("dist", type=Path, help="new output directory, or prepared directory with --reuse")
+    parser.add_argument("--cache", type=Path, help="contains v86/ and debs/; required for a new build")
     parser.add_argument("--offline", action="store_true", help="use only cached exact inputs")
+    parser.add_argument("--serve", action="store_true", help="after verification, run the Java desktop server in the foreground on loopback")
+    parser.add_argument("--port", type=int, help="local port with --serve (8765 by default, 0 chooses a free port)")
+    parser.add_argument("--reuse", action="store_true", help="verify and serve an existing build without touching its files or cache")
     args = parser.parse_args()
-    dist, cache = args.dist.absolute(), args.cache.resolve()
+    if args.port is not None and (not args.serve or not 0 <= args.port <= 65535):
+        parser.error("--port requires --serve and a value from 0 to 65535")
+    port = args.port if args.port is not None else 8765
+    dist = args.dist.absolute()
+
+    def serve():
+        print("Abre en este equipo la URL que imprime el servidor. Ctrl+C para detenerlo.", flush=True)
+        os.execv(sys.executable, [sys.executable, str(LAB / "servir.py"), str(dist),
+                                  "--java-desktop-only", "--port", str(port)])
+
+    if args.reuse:
+        if not args.serve or args.cache is not None or args.offline:
+            parser.error("--reuse requires --serve and does not accept build options")
+        if not dist.is_dir() or dist.is_symlink():
+            parser.error("--reuse requires an existing distribution directory (not a symlink)")
+        result = subprocess.run([sys.executable, LAB / "verify-java-desktop-dist.py", dist])
+        if result.returncode:
+            parser.exit(1, "La distribución existente no pasó la verificación; no se inició el servidor.\n")
+        serve()
+    if args.cache is None:
+        parser.error("--cache is required for a new build")
+    cache = args.cache.resolve()
     if dist.exists() or dist.is_symlink() or not dist.parent.is_dir():
         parser.error("dist must not exist and its parent directory must exist")
     for command in ("java", "go", "dpkg-deb", "mke2fs", *(() if args.offline else ("curl",))):
@@ -133,7 +157,9 @@ def main():
             (root / "dist").rename(dist)
     except (KeyError, OSError, RuntimeError, subprocess.CalledProcessError, tarfile.TarError) as error:
         parser.exit(1, f"No se pudo preparar APKC Java: {error}\n")
-    print(f'Distribución local preparada: {dist}')
+    print(f'Distribución local preparada: {dist}', flush=True)
+    if args.serve:
+        serve()
 
 
 if __name__ == "__main__":
