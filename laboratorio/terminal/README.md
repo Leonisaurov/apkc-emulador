@@ -81,6 +81,15 @@ misma vista a una JVM en el invitado preparado con PTY.
   sigue siendo un gesto del navegador. Mayúsculas deja el ratón a la página
   para seleccionar texto. La rueda vertical envía pulsos SGR 64/65 dentro de
   la rejilla; Ctrl/Mayúsculas y la rueda horizontal quedan en el navegador.
+- Con foco en la consola o en «Salida anterior», **Ctrl+Mayús+C**
+  copia el texto seleccionado en ese panel si Chromium entrega el atajo
+  y permite escribir en el portapapeles. Sin selección no copia nada;
+  **Ctrl+C** en la consola sigue siendo interrupción. **Ctrl+Mayús+V**
+  pega texto plano cuando el navegador entrega el evento de pegado:
+  no pulsa Enter, rechaza controles o saltos de línea y admite hasta
+  192 bytes UTF-8 (180 con delimitadores si la aplicación habilita
+  el modo de pegado entre corchetes). El invitado no puede leer ni
+  escribir el portapapeles por su cuenta.
 - «Salida anterior» conserva en memoria hasta 160 líneas desplazadas por salto de
   línea o ajuste automático de la pantalla principal completa. No captura la
   pantalla alterna, el contenido oculto, imágenes ni desplazamientos de una

@@ -139,7 +139,7 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
   screen.tabIndex=0;
   screen.setAttribute("role","region");
   screen.setAttribute("aria-label","Terminal Java");
-  screen.setAttribute("aria-description","Con el foco, el teclado se envía a la terminal. Mayúsculas + Escape sale del foco.");
+  screen.setAttribute("aria-description","Con el foco, el teclado se envía a la terminal. Ctrl+Mayús+C copia la selección. Ctrl+Mayús+V pega. Mayúsculas+Escape sale del foco.");
   const display=doc.createElement("pre");
   display.className="apkc-terminal-grid";
   const images=doc.createElement("div");
@@ -392,11 +392,30 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
     forcePaint=false;
   }
   function schedule(){if(!destroyed&&!suspended&&!renderHeld()&&frame===null)frame=win.requestAnimationFrame(paint);}
+  function clipboardChord(event,key){
+    return event.ctrlKey&&event.shiftKey&&!event.altKey&&!event.metaKey&&
+      !event.isComposing&&event.keyCode!==229&&event.key.toLowerCase()===key;
+  }
+  function copyShortcut(event){
+    if(!clipboardChord(event,"c"))return false;
+    event.preventDefault(); // Never turn the copy shortcut into PTY interrupt.
+    if(destroyed||suspended||!event.isTrusted||event.repeat)return true;
+    const pane=event.currentTarget===screen?display:historyText;
+    if(pane===historyText&&!history.open)return true;
+    const selection=win.getSelection();
+    if(!selection||selection.isCollapsed||selection.rangeCount!==1||
+       !pane.contains(selection.anchorNode)||!pane.contains(selection.focusNode))return true;
+    const text=selection.toString();
+    if(text&&win.navigator.clipboard?.writeText)
+      void win.navigator.clipboard.writeText(text).catch(()=>{});
+    return true;
+  }
   function input(event){
-    if(destroyed||finished||suspended||doc.activeElement!==screen)return;
+    if(destroyed||suspended||doc.activeElement!==screen)return;
+    if(copyShortcut(event)||finished)return;
     // Keep Ctrl+V as a terminal key; Ctrl+Shift+V may invoke the browser's
     // explicit paste command, whose trusted event supplies plain text.
-    if(event.ctrlKey&&event.shiftKey&&!event.altKey&&!event.metaKey&&event.key.toLowerCase()==="v")return;
+    if(clipboardChord(event,"v"))return;
     const bytes=encodeKey(event,model.applicationCursor,model.applicationKeypad,model.newLineMode,model.backarrowSendsBs);
     if(!bytes)return;
     // Tab continues the terminal's own interaction; Escape provides a focus exit via Shift+Escape.
@@ -571,6 +590,7 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
   screen.addEventListener("blur",reportFocus);
   screen.addEventListener("paste",paste);
   screen.addEventListener("keydown",input);
+  historyText.addEventListener("keydown",copyShortcut);
   win.addEventListener("resize",schedule);
   paint();
   function resize(newCols,newRows){
@@ -638,6 +658,7 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
       display.removeEventListener("pointerleave",onPointerLeave);
       display.removeEventListener("wheel",onWheel);
       screen.removeEventListener("keydown",input);
+      historyText.removeEventListener("keydown",copyShortcut);
       screen.removeEventListener("paste",paste);
       screen.removeEventListener("focus",reportFocus);
       screen.removeEventListener("blur",reportFocus);

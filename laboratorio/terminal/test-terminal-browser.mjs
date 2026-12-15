@@ -34,6 +34,39 @@ try{
   assert.equal(await surface.getByText("Vista de terminal ANSI").evaluate(n=>getComputedStyle(n).color),"rgb(124, 203, 126)");
   assert.equal(await surface.locator(".apkc-terminal-cursor").count(),1);
   await surface.focus();
+  {
+    await page.context().grantPermissions(["clipboard-read","clipboard-write"],{origin:url});
+    const receipt=page.locator("#receipt");
+    await surface.getByText("Vista de terminal ANSI").evaluate(node=>{
+      const range=document.createRange();
+      range.selectNodeContents(node);
+      const selection=window.getSelection();
+      selection.removeAllRanges();
+      selection.addRange(range);
+      document.querySelector("#receipt").textContent="unchanged";
+    });
+    await page.keyboard.press("Control+Shift+C");
+    assert.equal(await receipt.innerText(),"unchanged","copy must not send Ctrl+C");
+    await page.waitForFunction(async()=>await navigator.clipboard.readText()==="Vista de terminal ANSI");
+    await page.evaluate(()=>{
+      const selection=window.getSelection(),range=document.createRange();
+      range.selectNodeContents(document.querySelector("#receipt"));
+      selection.removeAllRanges();
+      selection.addRange(range);
+    });
+    await page.keyboard.press("Control+Shift+C");
+    assert.equal(await receipt.innerText(),"unchanged","out-of-pane copy never sends input");
+    assert.equal(await page.evaluate(()=>navigator.clipboard.readText()),"Vista de terminal ANSI");
+    await page.evaluate(async()=>{
+      window.getSelection().removeAllRanges();
+      await navigator.clipboard.writeText("pega🙂");
+    });
+    await page.keyboard.press("Control+Shift+V");
+    await page.waitForFunction(()=>document.querySelector("#receipt").textContent==="bytes: 70 65 67 61 f0 9f 99 82");
+    await page.keyboard.press("Control+C");
+    assert.equal(await receipt.innerText(),"bytes: 03");
+    console.log("APKC_CHROMIUM_TERMINAL_CLIPBOARD_SHORTCUTS_KEEP_CTRL_C_OK");
+  }
   const cursor=surface.locator(".apkc-terminal-cursor");
   const styleCommand=async code=>{
     // Compile the exact escape using the installed ncurses xterm terminfo.
