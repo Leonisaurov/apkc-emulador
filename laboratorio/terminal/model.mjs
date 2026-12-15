@@ -761,6 +761,8 @@ export class TerminalModel {
       case "a":if(p.length!==1)break; // HPR
       case "C":this.cursor(x+n,y);break;
       case "D":this.cursor(x-n,y);break;
+      case "j":if(p.length===1)this.cursor(x-n,y);break; // ECMA-48 HPB
+      case "k":if(p.length===1)this.cursor(x,y-n);break; // ECMA-48 VPB
       case "E":this.cursor(0,y+n);break;
       case "F":this.cursor(0,y-n);break;
       case "I":case "Z":if(p.length===1)this.tab(n,final==="I");break;

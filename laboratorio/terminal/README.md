@@ -31,7 +31,7 @@ misma vista a una JVM en el invitado preparado con PTY.
   foco/visibilidad de la ventana o pestaña del navegador, ni informa del
   foco inicial al habilitar el modo.
 - CSI básico: posición y desplazamiento del cursor (incluidas las variantes HPA,
-  HPR y VPR), reinicio de tabulaciones cada ocho columnas con DECST8C,
+  HPR, VPR, [HPB y VPB](https://ecma-international.org/wp-content/uploads/ECMA-48_5th_edition_june_1991.pdf)), reinicio de tabulaciones cada ocho columnas con DECST8C,
   borrado de línea y
   pantalla, inserción/eliminación/borrado de caracteres en una fila,
   región de desplazamiento vertical con posición relativa del cursor (DEC DECOM),

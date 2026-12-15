@@ -1296,6 +1296,21 @@ assert (5,3,0,curses.REPORT_MOUSE_POSITION) in events
   await parked.close();
   console.log("APKC_CHROMIUM_SUSPENDED_INFLIGHT_BITMAP_DISCARDED_AND_RETRIED_OK");
 
+  const backward=await browser.newPage({viewport:{width:390,height:740},isMobile:true,hasTouch:true});
+  await backward.goto(url+"/fixture.html");
+  await backward.evaluate(cpr=>{
+    const e=new TextEncoder(),term=window.apkcTerminalFixture;
+    // Send HPB split across two serial chunks, VPB as a C1 CSI, then real tput u7.
+    term.output(e.encode("\x1bc\x1b[4;8H\x1b[2"));
+    term.output(e.encode("j\u009b1k"));
+    term.output(Uint8Array.from(cpr));
+    term.output(e.encode("backward"));
+  },Array.from(query));
+  assert.equal(await backward.locator("#receipt").innerText(),"bytes: 1b 5b 33 3b 36 52");
+  await backward.getByText("backward",{exact:true}).waitFor();
+  await backward.close();
+  console.log("APKC_CHROMIUM_ECMA_BACKWARD_CURSOR_TPUT_REPORT_OK");
+
 }finally{
   if(browser)await browser.close();
   server.close();

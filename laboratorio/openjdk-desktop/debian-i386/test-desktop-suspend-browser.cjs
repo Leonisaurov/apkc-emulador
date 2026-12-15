@@ -59,6 +59,18 @@ const server=http.createServer((q,r)=>{
     });
     await page.waitForFunction(()=>window.presented===2);
     assert.deepEqual(await page.evaluate(()=>pixel()),[0,255,0,255]);
+    await page.evaluate(()=>{
+      panel.probe();panel.probe();
+      Object.defineProperty(document,'hidden',{configurable:true,value:true});
+      document.dispatchEvent(new Event('visibilitychange'));
+      rx('SWING_FRAME_REFRESH_DONE 4');
+      panel.probe();
+    });
+    assert.deepEqual(await page.evaluate(()=>sent.slice(-2)),[[1,'S3 3 0'],[1,'S3 4 3']]);
+    await page.evaluate(()=>{
+      delete document.hidden;
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
     await page.locator('canvas').tap({position:{x:20,y:20}});
     assert.equal(await page.evaluate(()=>sent.at(-1)[0]),1);
     assert.match(await page.evaluate(()=>sent.at(-1)[1]),/^C2 1 40 40$/);

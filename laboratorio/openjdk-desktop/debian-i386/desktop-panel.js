@@ -1,7 +1,7 @@
 // A refresh can race startup (no drawable window yet) or a discarded
 // frame. Keep just one trailing request, and then recover on a watchdog,
 // not at the UI's faster polling rate. This is not an input queue.
-export function desktopRefresh(send, {schedule=setTimeout,cancel=clearTimeout,watchdogMs=12_000}={}) {
+export function desktopRefresh(send, {schedule=setTimeout,cancel=clearTimeout,watchdogMs=12_000,canRequest=()=>true}={}) {
   let waiting=false, pending=false, ticket=null, closed=false, inputPending=false, suspended=false;
   let mapped=false, firstFrame=false, startupMisses=0;
   let correlated=false, requestID=0, activeID=0;
@@ -26,7 +26,7 @@ export function desktopRefresh(send, {schedule=setTimeout,cancel=clearTimeout,wa
     }
   }
   function request() {
-    if (closed || suspended || inputPending) return;
+    if (closed || suspended || inputPending || !canRequest()) return;
     if (waiting) {
       pending=true;
       return;
@@ -46,7 +46,7 @@ export function desktopRefresh(send, {schedule=setTimeout,cancel=clearTimeout,wa
     suspended=false;
     request();
   }, passive(){
-    if (!correlated || closed || suspended || inputPending) return null;
+    if (!correlated || closed || suspended || inputPending || !canRequest()) return null;
     if (waiting) return {id:activeID,started:false};
     const id=request();
     return id!==undefined ? {id,started:true} : null;
@@ -181,7 +181,7 @@ export function desktopPanel(vm, canvas, session, onMarker, onFrame, {tall=false
     captureEpoch=epoch;
     const known=!forceFresh&&drawn===frame ? displayed : 0;
     send(id ? "S3 " + id + " " + known : canReuse ? "S2 " + known : "S");
-  });
+  }, {canRequest:()=>!document?.hidden});
   let liveTimer, hasPresented=false;
   function clearLiveFrame(){
     clearTimeout(liveTimer);
@@ -463,7 +463,12 @@ export function desktopPanel(vm, canvas, session, onMarker, onFrame, {tall=false
       refreshTimers.forEach(clearTimeout);
       refreshTimers=[];
       loseFocus();
-    } else armLiveFrame();
+    } else {
+      // A tab restored before its first frame may have deliberately
+      // skipped the initial request. Established live views keep cadence.
+      if (!hasPresented) refresh.poll(decoding!==0);
+      armLiveFrame();
+    }
   }
   function up(ev) {
     if (!pointer || pointer.id !== ev.pointerId) return;

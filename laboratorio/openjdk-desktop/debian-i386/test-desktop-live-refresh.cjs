@@ -35,12 +35,17 @@ const load=name=>import("data:text/javascript;base64,"+fs.readFileSync(path.join
   const ptr=type=>canvas.dispatchEvent(Object.assign(new Event(type),{pointerId:1,isPrimary:true,button:0,clientX:20,clientY:20}));
   const visible=flag=>{doc.hidden=!flag;doc.dispatchEvent(new Event("visibilitychange"));};
   try{
+   visible(false);
    line("APKC_LOCAL_JAR_STARTED_AS_UID_1000");
    line("APKC_LOCAL_JAR_REFRESH_RECEIPT_V1");
    line("APKC_LOCAL_JAR_WINDOW_MAPPED");
    if(wide)line("APKC_LOCAL_JAR_SCREEN_1024_768_V1");
    line("APKC_LOCAL_JAR_POINTER_V1");
    line("APKC_LOCAL_JAR_CLICK_RECEIPT_V1");
+   panel.pollStartup();
+   step(15_000);
+   assert.equal(sent.length,0,"initial discovery waits for a visible tab");
+   visible(true);
    step(15_000);
    assert.deepEqual(sent,["S3 1 0"],"first window must not create a capture queue");
    frame(1,1);images.at(-1).onload();done(1);
@@ -67,8 +72,18 @@ const load=name=>import("data:text/javascript;base64,"+fs.readFileSync(path.join
    frame(4,4);images.at(-1).onload();done(4);
    visible(false);step(30_000);assert.equal(sent.length,5);assert.equal(timers.size,0);
    visible(true);step(delay);assert.equal(sent.at(-1),"S3 5 4");
+   panel.probe(); // queue a visible demand behind the in-flight S3.
+   visible(false);
+   panel.probe(); // stale UI callbacks and late receipts cannot send behind the tab.
+   done(5);
+   step(30_000);
+   assert.equal(sent.length,6,"tab-hidden DONE cannot flush an obsolete queued capture");
+   visible(true);
+   step(delay);
+   assert.equal(sent.at(-1),"S3 6 4","the visible scheduler resumes once");
+   done(6);
    panel.close();step(30_000);
-   assert.equal(sent.length,6);assert.equal(timers.size,0);
+   assert.equal(sent.length,7);assert.equal(timers.size,0);
    assert.equal(serial,null);
   }finally{panel.close();[global.Image,global.setTimeout,global.clearTimeout]=old;}
  }

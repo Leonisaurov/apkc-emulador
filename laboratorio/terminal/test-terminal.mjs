@@ -1089,3 +1089,12 @@ console.log("APKC_TERMINAL_ECMA_HORIZONTAL_SCROLL_REGIONS_BCE_AND_BUDGET_OK");
   assert.deepEqual(send(q("r")+"\x1b[5n",model),[report("2;5r"),"\x1b[0n"]);
   console.log("APKC_TERMINAL_DECRQSS_BOUNDED_LOCAL_STATE_AND_NO_ECHO_OK");
 }
+
+{
+  const b=new TerminalModel(18,6);
+  assert.deepEqual(send("\x1b[4;8H\x1b[2j\x1b[1k\x1b[6n",b),["\x1b[3;6R"]);
+  assert.deepEqual(send("\x1b[0j\x1b[k\x1b[6n",b),["\x1b[2;5R"]);
+  assert.deepEqual(send("\x1b[?j\x1b[1;2k\x1b[ 2j\x1b[6n",b),["\x1b[2;5R"]);
+  assert.deepEqual(send("\u009b9999j\x1b[9999k\x1b[6n",b),["\x1b[1;1R"]);
+  console.log("APKC_TERMINAL_ECMA_BACKWARD_RELATIVE_CURSOR_OK");
+}
