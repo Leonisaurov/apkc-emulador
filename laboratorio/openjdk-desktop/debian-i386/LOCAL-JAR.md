@@ -564,3 +564,13 @@ la cabeza visible no cambió tras el clic en el juego ni la flecha.
 La prueba queda roja de forma intencionada hasta explicar el punto
 entre la entrega al invitado, el foco de Java y el nuevo cuadro.
 No constituye una prueba positiva de juego ni limita las demás apps.
+
+Para aislar el foco sin clic previo y reducir el riesgo de que la cabeza
+esté fuera de la captura, `probar-snake-foco-explicito.cjs` espera un
+cuadrado verde de 10 × 10 en el centro vertical y a la izquierda de
+x=751 antes de tocar Arriba una vez. Exige dos posiciones posteriores con
+la misma x y distinto y para aceptar un giro. La ejecución con Chromium
+táctil vio (420, 360), envió `F N up` y el invitado confirmó el foco;
+hubo nuevas solicitudes S3, pero no se observó un segundo cuadrado verde
+completo dentro del plazo. Sigue siendo un diagnóstico no aprobado, no una
+prueba de giro ni una confirmación de que el juego recibió la tecla.
