@@ -52,7 +52,8 @@ const digest=crypto.createHash('sha256').update(fs.readFileSync(jar)).digest('he
   if(process.env.MIXED_PROGRESS)debugTimer=setInterval(async()=>{try{console.log("PROGRESS",await page.evaluate(()=>({s:document.querySelector("#status")?.textContent, t:window.proof?.tty?.length,x:window.proof?.tx?.slice(-4),markers:(window.serial||"").split("\n").filter(x=>x.startsWith("APKC")).slice(-5)})));}catch{}},12000);
   await page.goto(origin+'/java-desktop/');
   await page.waitForFunction(()=>!document.querySelector('option[value="mixed"]').disabled&&!document.querySelector('option[value="mixed"]').hidden);
-  await page.locator('#executable-mode').selectOption('mixed');
+  // Validate the shipped default rather than silently correcting it in the test.
+  assert.equal(await page.locator('#executable-mode').inputValue(),'mixed','the standard distribution opens JARs in mixed mode by default');
   await page.getByLabel('JAR local',{exact:true}).setInputFiles(jar);
   await page.getByRole('button',{name:'Abrir JAR',exact:true}).tap();
   await term.waitFor({timeout:300000});

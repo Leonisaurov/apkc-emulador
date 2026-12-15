@@ -8,8 +8,8 @@ imagen con los modos separados (añade `--local-tty` si quieres ambos). Los perf
 no se convierten automáticamente. El recibo `mixed-x11-profile.sha256` identifica el
 disco; no permite activar el modo en otro disco. Instala los recursos con
 `laboratorio/preparar-java-desktop.py` y arranca `laboratorio/servir.py`.
-Selecciona el modo experimental y abre el JAR. En el invitado hay que
-arrancar con `apkc.mixed=1 8250.share_irqs=1`, sin combinar opciones de terminal independiente,
+En la distribución estándar, el modo combinado ya está seleccionado;
+abre el JAR sin cambiar de modo. En el invitado hay que arrancar con `apkc.mixed=1 8250.share_irqs=1`, sin combinar opciones de terminal independiente,
 ELF, D8, JavaFX ni argumentos. Para 1024 × 768 prepara la imagen con
 `--local-x11-wide` y verifica también `mixed-x11-wide-profile.sha256`; solo
 ese disco permite combinarlo con `apkc.x11-screen=1024x768`. No se admiten
@@ -60,6 +60,8 @@ directorio, con Playwright y Chromium disponibles:
     CHROME=/ruta/a/chromium node verify-chromium.cjs http://127.0.0.1:PUERTO mixed.jar cli
     CHROME=/ruta/a/chromium node verify-chromium.cjs http://127.0.0.1:PUERTO mixed.jar clipboard
 
+Las pruebas comprueban que el modo combinado viene seleccionado; no lo
+activan para eludir un fallo del modo predeterminado.
 La primera prueba pulsa un botón Swing que incrementa un contador,
 regresa a la consola original y comprueba el PID y el contador allí. La
 segunda nunca abre ventana. En ambos casos el navegador bloquea tráfico
