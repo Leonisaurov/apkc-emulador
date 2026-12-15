@@ -4,6 +4,12 @@
 (vista previa)» de Wasm, APKC Web ni APKC Studio.** Se inicia en la consola
 y pasa a X11 al detectar la primera ventana. Usa **Ver consola** o **Ver
 ventana** para cambiar de vista sin reiniciar el JAR.
+ En una distribución
+estándar reconstruida con la receta de abajo, Chromium táctil abrió
+una única instancia de Java: leyó una orden en la PTY, cambió
+automáticamente a Swing/X11, confirmó el clic por los píxeles del botón
+y volvió a la misma consola sin perder el estado. Fue una prueba con
+un JAR propio y sin adaptador de red, no con todos los JAR.
 
 ## Si ya tienes la distribución
 
