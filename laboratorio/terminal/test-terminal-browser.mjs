@@ -590,7 +590,7 @@ try{
       return [before,ordered,remaining,receipt.textContent];
     }finally{delete window.performance.now;}
   });
-  assert.deepEqual(modeReplies,["no reply","\x1b[?2004;2$y\x1b[?2004;1$y\x1b[?1003;0$y\x1b[0n","\x1b[?25;1$y".repeat(4),"no reply"]);
+  assert.deepEqual(modeReplies,["no reply","\x1b[?2004;2$y\x1b[?2004;1$y\x1b[?1003;2$y\x1b[0n","\x1b[?25;1$y".repeat(4),"no reply"]);
   console.log("APKC_CHROMIUM_DECRQM_SHARED_PTY_REPLY_BUDGET_OK");
   const devices=["vt100","xterm-256color"].map(term=>[...execFileSync("tput",["-T",term,"u9"])]);
   assert.deepEqual(devices,[[27,90],[27,91,99]]);
@@ -1162,6 +1162,38 @@ assert (5,3,0,curses.REPORT_MOUSE_POSITION) in events
       assert.equal(await status(),"quiet","tracking changes invalidate held pointers and stale releases");
       console.log("APKC_CHROMIUM_CELL_DRAG_MOTION_ACCEPTED_BY_REAL_NCURSES_OK");
     }
+    await output([...Buffer.from("\x1b[?1003;1006h")]);
+    const termRegion=mpage.getByRole("region",{name:"Terminal Java"});
+    await termRegion.focus();
+    await mark();
+    if(mobile){
+      const cdp=await mpage.context().newCDPSession(mpage);
+      await cdp.send("Input.dispatchTouchEvent",{type:"touchStart",touchPoints:[{x:hit[0],y:hit[1]}]});
+      await cdp.send("Input.dispatchTouchEvent",{type:"touchMove",touchPoints:[{x:hit[0]+35,y:hit[1]}]});
+      await cdp.send("Input.dispatchTouchEvent",{type:"touchEnd",touchPoints:[]});
+      assert.equal(await status(),"quiet","touch pan remains local under 1003");
+      await cdp.detach();
+    }else{
+      const cw=await mpage.locator(".apkc-terminal-cell-probe").evaluate(el=>el.getBoundingClientRect().width);
+      await mpage.mouse.move(...hit);
+      assert.equal(await status(),textBytes(txclick(35,true)));
+      const hover=Buffer.from((await status()).slice(7).replaceAll(" ",""),"hex");
+      execFileSync("python3",["-c",`
+import curses
+w=curses.initscr()
+w.keypad(True)
+curses.mousemask(curses.REPORT_MOUSE_POSITION)
+assert w.getch()==curses.KEY_MOUSE
+assert curses.getmouse()[1:]==(4,3,0,curses.REPORT_MOUSE_POSITION)
+`],{input:hover,timeout:3000,env:{...process.env,TERM:"xterm-256color",LINES:"24",COLUMNS:"80"}});
+      await mpage.waitForTimeout(30);
+      await mark();await mpage.mouse.move(hit[0]+cw/4,hit[1]);
+      assert.equal(await status(),"quiet","in-cell hover is not duplicated");
+      await termRegion.evaluate(el=>el.blur());await mpage.mouse.move(hit[0]+cw,hit[1]);
+      assert.equal(await status(),"quiet","a background/unfocused terminal receives no hover");
+      console.log("APKC_CHROMIUM_BOUNDED_FOCUSED_SGR_HOVER_ACCEPTED_BY_REAL_NCURSES_OK");
+    }
+    await output([...Buffer.from("\x1b[?1003l")]);
     await output([...Buffer.from("\x1b[?1002l"),...txctl(false)]);
     await mark();await tap();
     assert.equal(await status(),"quiet","disable leaves pointer local again");

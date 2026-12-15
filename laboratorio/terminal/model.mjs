@@ -105,7 +105,8 @@ export class TerminalModel {
     this.mouseTracking=0;this.mouseSgr=false;this.mouseModeVersion++;
   }
   get sgrMouseButtons(){return this.mouseTracking!==0&&this.mouseSgr;}
-  get sgrMouseDrag(){return this.mouseTracking===1002&&this.mouseSgr;}
+  get sgrMouseDrag(){return (this.mouseTracking===1002||this.mouseTracking===1003)&&this.mouseSgr;}
+  get sgrMouseHover(){return this.mouseTracking===1003&&this.mouseSgr;}
   clearScrollback(){
     this.history=new Array(MAX_SCROLLBACK);
     this.historyStart=0;this.historyLength=0;this.historyVersion++;
@@ -743,7 +744,7 @@ export class TerminalModel {
         case 66:mode=this.applicationKeypad;break;
         case 67:mode=this.backarrowSendsBs;break;
         case 47:case 1047:case 1049:mode=this.alternateMode===code;break;
-        case 1000:case 1002:mode=this.mouseTracking===code;break;
+        case 1000:case 1002:case 1003:mode=this.mouseTracking===code;break;
         case 1004:mode=this.focusReporting;break;
         case 1006:mode=this.mouseSgr;break;
         case 1007:mode=this.alternateScroll;break;
@@ -807,12 +808,12 @@ export class TerminalModel {
         }else if(code===25)this.cursorVisible=enabled;
         else if(code===66)this.applicationKeypad=enabled;
         else if(code===67)this.backarrowSendsBs=enabled;
-        else if(code===1000||code===1002){
+        else if(code===1000||code===1002||code===1003){
           const tracking=enabled?code:this.mouseTracking===code?0:this.mouseTracking;
           if(this.mouseTracking!==tracking){this.mouseTracking=tracking;this.mouseModeVersion++;}
         }else if(code===1006){
           if(this.mouseSgr!==enabled){this.mouseSgr=enabled;this.mouseModeVersion++;}
-        }else if(enabled&&[9,1001,1003].includes(code)&&this.mouseTracking){
+        }else if(enabled&&[9,1001].includes(code)&&this.mouseTracking){
           this.mouseTracking=0;this.mouseModeVersion++;
         }else if(enabled&&[1005,1015,1016].includes(code)&&this.mouseSgr){
           this.mouseSgr=false;this.mouseModeVersion++;

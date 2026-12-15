@@ -67,8 +67,9 @@ misma vista a una JVM en el invitado preparado con PTY.
   cuando el programa habilita 1000 y 1006 (`XM` de terminfo). Con
   [1002 y 1006](https://invisible-island.net/xterm/ctlseqs/ctlseqs.html#h3-Button-event-tracking)
   también envía eventos de arrastre con un botón ya pulsado, al cambiar de celda y
-  separados al menos 25 ms durante el mismo gesto. No envía movimiento
-  sin pulsación, coordenadas de pantalla ni posiciones fuera de la rejilla.
+  separados al menos 25 ms durante el mismo gesto. El modo 1002 no envía
+  movimiento sin pulsación. No se envían coordenadas de pantalla ni
+  posiciones fuera de la rejilla.
   Un toque envía una pulsación izquierda completa; desplazar con el dedo
   sigue siendo un gesto del navegador. Mayúsculas deja el ratón a la página
   para seleccionar texto. La rueda vertical envía pulsos SGR 64/65 dentro de
@@ -468,3 +469,8 @@ antes de pedirlo. No prueba el transporte v86.
   Las variantes mayúsculas son equivalentes porque aquí no hay almacén de
   imágenes Kitty ni identificadores reutilizables. No toca SIXEL, iTerm2,
   otra pantalla o el historial; no emite respuestas.
+
+- Con [1003 y 1006](https://invisible-island.net/xterm/ctlseqs/ctlseqs.html#h3-Any-event-tracking)
+  la consola envía movimiento sin pulsar al cambiar de celda, solo para ratón
+  o lápiz reales sobre una terminal enfocada y visible, con un máximo de un
+  informe cada 25 ms. Los gestos táctiles siguen desplazando la página.

@@ -366,7 +366,7 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
     event.preventDefault();
     pasteText(event.clipboardData.getData("text/plain"));
   }
-  let mousePress=null;
+  let mousePress=null,lastHover=null,hoverAt=-Infinity;
   function mouseCell(event){
     const box=display.getBoundingClientRect(), cell=cellProbe.getBoundingClientRect();
     if(!cell.width||!cell.height)return null;
@@ -404,7 +404,22 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
   }
   function onPointerMove(event){
     const press=mousePress;
-    if(!press||!event.isTrusted||press.id!==event.pointerId)return;
+    if(!event.isTrusted)return;
+    if(!press){
+      if(destroyed||finished||suspended||!model.sgrMouseHover||doc.activeElement!==screen||
+         !event.isPrimary||(event.pointerType!=="mouse"&&event.pointerType!=="pen")||
+         event.buttons!==0||event.shiftKey||event.metaKey)return;
+      const cell=mouseCell(event), prev=lastHover;
+      if(!cell||event.timeStamp-hoverAt<25||
+         prev?.version===model.mouseModeVersion&&prev.page===model.alternateMode&&
+         prev.cell[0]===cell[0]&&prev.cell[1]===cell[1])return;
+      hoverAt=event.timeStamp;
+      const button=35|(event.altKey?8:0)|(event.ctrlKey?16:0);
+      if(onInput(enc.encode(mouseWire(button,cell,false)))!==false)
+        lastHover={cell,version:model.mouseModeVersion,page:model.alternateMode};
+      return;
+    }
+    if(press.id!==event.pointerId)return;
     if(press.touch){
       if(Math.abs(event.clientX-press.x)>8||Math.abs(event.clientY-press.y)>8)mousePress=null;
       return; // Keep touch drag/pan local; never send a synthetic guest press.
@@ -461,6 +476,8 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
   display.addEventListener("pointercancel",onPointerEnd);
   display.addEventListener("lostpointercapture",onPointerEnd);
   display.addEventListener("contextmenu",onMouseMenu);
+  function onPointerLeave(){lastHover=null;}
+  display.addEventListener("pointerleave",onPointerLeave);
   display.addEventListener("wheel",onWheel,{passive:false});
   function reportFocus(event){
     // Limit reporting to changes on this terminal's input surface. Do not
@@ -541,6 +558,7 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
       display.removeEventListener("pointercancel",onPointerEnd);
       display.removeEventListener("lostpointercapture",onPointerEnd);
       display.removeEventListener("contextmenu",onMouseMenu);
+      display.removeEventListener("pointerleave",onPointerLeave);
       display.removeEventListener("wheel",onWheel);
       screen.removeEventListener("keydown",input);
       screen.removeEventListener("paste",paste);

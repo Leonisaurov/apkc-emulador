@@ -520,7 +520,7 @@ console.log("APKC_TERMINAL_XTERM_BRACKETED_PASTE_EXACT_AND_ATOMIC_OK");
 const modes=new TerminalModel(24,8),modeOut=s=>send(s,modes);
 assert.deepEqual(modeOut("\x1b[?20"),[]);
 assert.deepEqual(modeOut("04$p\x1b[?2004h\x1b[?2004$p\x1b[?2004l\x1b[?2004$p\x1b[4$p\x1b[?1003$p"),
- ["\x1b[?2004;2$y","\x1b[?2004;1$y","\x1b[?2004;2$y","\x1b[4;2$y","\x1b[?1003;0$y"]);
+ ["\x1b[?2004;2$y","\x1b[?2004;1$y","\x1b[?2004;2$y","\x1b[4;2$y","\x1b[?1003;2$y"]);
 assert.deepEqual(modeOut("\x1b[?1;6h\x1b[?7;25l\x1b[?1$p\x1b[?6$p\x1b[?7$p\x1b[?25$p\x1b[?1049h\x1b[?6$p\x1b[?1049$p\x1b[?1049l\x1b[?6$p\x1b[?1049$p"),
  ["\x1b[?1;1$y","\x1b[?6;1$y","\x1b[?7;2$y","\x1b[?25;2$y","\x1b[?6;2$y","\x1b[?1049;1$y","\x1b[?6;1$y","\x1b[?1049;2$y"]);
 assert.deepEqual(modeOut("\x1b[?$p\x1b[?1;25$p\x1b[?1:$p\x1b[?10000$p\x1b[?7$$p\x1b]0;\x1b[?1$p\x07"),[]);
@@ -993,7 +993,14 @@ assert.equal(mouseMode.sgrMouseButtons,true);
 assert.equal(mouseMode.sgrMouseDrag,false);
 assert.equal(mouseMode.mouseModeVersion,dragVersion+1);
 send("\x1b[?1002h\x1b[?1003h",mouseMode);
-assert.equal(mouseMode.sgrMouseButtons,false,"unsupported all-motion cannot inherit a previous tracking mode");
+assert.equal(mouseMode.sgrMouseButtons,true);
+assert.equal(mouseMode.sgrMouseHover,true);
+assert.equal(mouseMode.sgrMouseDrag,true);
+assert.deepEqual(send("\x1b[?1003$p\x1b[?1002$p",mouseMode),["\x1b[?1003;1$y","\x1b[?1002;2$y"]);
+send("\x1b[?1003l",mouseMode);
+assert.equal(mouseMode.sgrMouseHover,false);
+send("\x1b[?1003h\x1b[?1006l",mouseMode);
+assert.equal(mouseMode.sgrMouseHover,false,"do not send hover without SGR negotiation");
 send("\x1b[?1002h\x1bc",mouseMode);
 assert.equal(mouseMode.sgrMouseDrag,false);
 console.log("APKC_TERMINAL_CELL_MOTION_NEGOTIATION_EXCLUSIVE_AND_RESET_OK");
