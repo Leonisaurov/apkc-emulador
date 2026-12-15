@@ -108,3 +108,7 @@ de loopback anuncia escritorio mixto y lee correctamente el disco por
 rangos, pero no garantiza el arranque. Las [pruebas con invitado
 real](openjdk-desktop/debian-i386/LOCAL-JAR.md) son la comprobación final
 para una imagen nueva.
+
+La rama `java-se-preview` incluye el workflow **Java desktop readiness**
+para ejecutar la comprobación de fuente y Chromium al cambiar el laboratorio.
+No arranca la máquina invitada, no usa JAR externos ni publica una distribución.
