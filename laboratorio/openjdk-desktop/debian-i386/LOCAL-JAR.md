@@ -502,6 +502,22 @@ Comprueba siete argumentos exactos (espacios, UTF-8, vacío, un literal
 `@archivo` y uno con forma de opción JVM), una ventana Swing real y el
 mismo proceso al volver a la consola.
 
+### Refresco de una ventana activa
+
+En el modo mixto, una vez que la ventana se muestra con acuses de
+refresco, se pide como máximo una captura cada 1,2 segundos (1,8 segundos
+en 1024 × 768) además de los refrescos de interacción. Un sondeo no
+reintenta ni encola otra captura si el puerto está ocupado. Un cuadro
+sin cambios no redibuja; esta cadencia no es vídeo en tiempo real.
+Al volver a la consola, ocultar la pestaña o cerrar la sesión se cancela
+el sondeo. Al volver de la consola a la ventana, el primer cuadro se solicita sin usar
+la caché de la vista anterior.
+
+`node test-desktop-live-refresh.cjs` verifica los límites y la propiedad
+del puerto con reloj simulado. `node test-mixed-view-browser.cjs --live`
+(y `--wide --live`) usa Chromium táctil con doble de UART, muestra el
+cuarto cuadro y comprueba que pasar a consola detiene las solicitudes.
+
 ### Snake publicado (contraejemplo de entrada)
 
 El JAR original de [TiboStr/snake](https://github.com/TiboStr/snake/blob/e66294b72a407d3c4d882fb9670a8327b9baa7ca/snake.jar)

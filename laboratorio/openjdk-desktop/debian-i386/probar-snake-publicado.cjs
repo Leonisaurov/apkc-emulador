@@ -2,6 +2,7 @@
 const assert=require("node:assert/strict"),crypto=require("node:crypto"),fs=require("node:fs");
 const {chromium}=require("playwright");
 const [origin,jar]=process.argv.slice(2);
+const liveSampling=process.argv.includes("--live-sampling");
 const sha="4768e9e108f8dbf32e053ec6a73438d21b1b04ae0278d92f8b34378cac18d803";
 assert(jar&&/^http:\/\/127\.0\.0\.1:\d+$/.test(origin),"expected loopback and original Snake JAR");
 const input=fs.readFileSync(jar);
@@ -55,6 +56,30 @@ assert.equal(crypto.createHash("sha256").update(input).digest("hex"),sha);
         return send(port,bytes);
       };
     });
+    if(liveSampling){
+      // No fake frames, input or manual refresh: the running game must
+      // advance on the displayed X11 surface by itself.
+      let next=null;
+      for(let i=0;i<60;i++){
+        const p=await page.evaluate(head);
+        const samples=await page.evaluate(()=>snakeGuestInput.filter(value=>value.startsWith("S3 ")).length);
+        if(samples>=3&&p&&p[0]!==initial[0]&&p[1]===initial[1]){next=p;break;}
+        await page.waitForTimeout(1500);
+      }
+      assert(next,"visible Snake did not show a new autonomous position");
+      assert(await page.evaluate(()=>snakeGuestInput.some(value=>value.startsWith("S3 "))),"no live refresh was requested");
+      await page.getByRole("button",{name:"Ver consola",exact:true}).tap();
+      await page.locator("#guest-terminal").waitFor({state:"visible"});
+      const before=await page.evaluate(()=>snakeGuestInput.length);
+      await page.waitForTimeout(4_000);
+      assert(await page.locator("#openjdk").isHidden());
+      assert.equal(await page.evaluate(()=>snakeGuestInput.length),before,"hidden GUI sent a refresh");
+      await page.getByRole("button",{name:"Cerrar sesión",exact:true}).tap();
+      await page.getByText("Sesión cerrada. Puedes volver a abrir el mismo JAR.",{exact:true}).waitFor({timeout:35_000});
+      assert.deepEqual(violations,[]);
+      console.log("APKC_ORIGINAL_SNAKE_JDK11_VISIBLE_AUTONOMOUS_FRAMES_NO_HIDDEN_CAPTURE_OK",initial,next,sha);
+      return;
+    }
     // Give the real game's JFrame a native pointer click before the direction key.
     const canvas=page.locator("#openjdk");
     const rect=await canvas.boundingBox();

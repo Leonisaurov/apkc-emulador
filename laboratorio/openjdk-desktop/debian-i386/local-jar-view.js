@@ -553,7 +553,7 @@ async function openDesktop(builtin) {
       refresh.hidden = canvas.hidden = guestKeys.hidden = false;
       run.panel.warmup();
       status.textContent = "Ventana X11 de la aplicación lista.";
-    }, {tall,wide});
+    }, {tall,wide,liveFrames:mixed});
   } catch (err) {
     await end(run, err instanceof Error ? err.message : "No se pudo abrir el archivo.");
   }

@@ -9,6 +9,7 @@ const served=new Map([
 for(const f of fs.readdirSync(toolkit))if(/^[a-z-]+\.(css|mjs)$/.test(f))served.set('/terminal/'+f,path.join(toolkit,f));
 let capability=false;
 const wide=process.argv.includes("--wide");
+const live=process.argv.includes("--live");
 const bridgeFailure=process.argv.includes("--bridge-failure");
 const server=http.createServer((q,r)=>{
   if(q.method!=="GET")return r.writeHead(405).end();
@@ -105,10 +106,11 @@ const server=http.createServer((q,r)=>{
     // A real bridge checks mapping in response to a probe, not before.
     await page.waitForFunction(()=>sent.some(([port,msg])=>port===1&&/^S(?:[23])?(?: |\n)/.test(msg)),
       null,{timeout:5000});
-    await page.evaluate(()=>{
+    await page.evaluate(live=>{
+      if(live)line(0,"APKC_LOCAL_JAR_REFRESH_RECEIPT_V1");
       line(0,"APKC_LOCAL_JAR_WINDOW_MAPPED");
       line(0,png(64,48)); // wrong geometry
-    });
+    },live);
     assert(await canvas.isHidden());
     if(wide){
       await page.evaluate(()=>line(0,png(1024,768)));
@@ -120,6 +122,35 @@ const server=http.createServer((q,r)=>{
     await visible(terminal,false);
     assert.equal(await toggle.textContent(),"Ver consola");
     assert.equal(await toggle.getAttribute("aria-controls"),"guest-terminal");
+    if(live){
+      // Let the receipt lane run past both bounded startup samples.
+      for(let id=1;id<=4;id++){
+        await page.waitForFunction(id=>sent.some(([port,command])=>port===1&&
+          command.startsWith("S3 "+id+" ")),id,{timeout:9000});
+        await page.evaluate(({id,wide})=>{
+          const dim=wide?[1024,768]:[640,480], c=document.createElement("canvas");
+          [c.width,c.height]=dim;
+          const ctx=c.getContext("2d");
+          ctx.fillStyle=id===4?"#2dca6b":"#294abc";
+          ctx.fillRect(0,0,c.width,c.height);
+          line(0,"SWING_FRAME_REFRESH_PNG "+id+" "+id+" "+c.toDataURL().split(",")[1]);
+          line(0,"SWING_FRAME_REFRESH_DONE "+id);
+        },{id,wide});
+      }
+      await page.waitForFunction(()=>{
+        const ctx=document.querySelector("#openjdk").getContext("2d");
+        return [...ctx.getImageData(0,0,1,1).data].join(",")==="45,202,107,255";
+      });
+      await toggle.tap();
+      await visible(terminal,true);
+      const sentBefore=await page.evaluate(()=>sent.length);
+      await page.waitForTimeout(4000);
+      assert.equal(await page.evaluate(()=>sent.length),sentBefore,"console view cannot send an X11 probe");
+      await page.getByText("first-local-line",{exact:true}).waitFor();
+      assert.deepEqual(bad,[]);
+      console.log("APKC_MIXED_MOBILE_LIVE_FOURTH_FRAME_AND_NO_HIDDEN_UART_OK",wide?"1024x768":"640x480");
+      return;
+    }
     await toggle.tap();
     await visible(terminal,true);
     assert.equal(await toggle.getAttribute("aria-controls"),"openjdk");

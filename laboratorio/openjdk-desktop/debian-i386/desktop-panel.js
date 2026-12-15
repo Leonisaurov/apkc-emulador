@@ -98,7 +98,7 @@ export function desktopRefresh(send, {schedule=setTimeout,cancel=clearTimeout,wa
   }};
 }
 
-export function desktopPanel(vm, canvas, session, onMarker, onFrame, {tall=false,wide=false}={}) {
+export function desktopPanel(vm, canvas, session, onMarker, onFrame, {tall=false,wide=false,liveFrames=false}={}) {
   const context = canvas.getContext("2d");
   const encoder = new TextEncoder();
   const document = canvas.ownerDocument, window = document?.defaultView;
@@ -179,7 +179,25 @@ export function desktopPanel(vm, canvas, session, onMarker, onFrame, {tall=false
     const known=!forceFresh&&drawn===frame ? displayed : 0;
     send(id ? "S3 " + id + " " + known : canReuse ? "S2 " + known : "S");
   });
+  let liveTimer, hasPresented=false;
+  function clearLiveFrame(){
+    clearTimeout(liveTimer);
+    liveTimer=undefined;
+  }
+  function armLiveFrame(){
+    if(!liveFrames||!hasPresented||!refresh.isCorrelated()||closed||suspended||
+       canvas.hidden||document?.hidden||liveTimer!==undefined)return;
+    liveTimer=setTimeout(()=>{
+      liveTimer=undefined;
+      if(closed||suspended||canvas.hidden||document?.hidden)return;
+      // The guest uses one serial queue for screenshots and controls. Passive
+      // sampling never queues work behind another capture or a pending click.
+      if(!pointer&&!pending&&!enter&&!forceFresh&&decoding===0)refresh.passive();
+      armLiveFrame();
+    },wide?1800:1200);
+  }
   function presented() {
+    hasPresented=true;
     dragProbe = false;
     onFrame();
     if (enter) {
@@ -187,6 +205,7 @@ export function desktopPanel(vm, canvas, session, onMarker, onFrame, {tall=false
       if (!document?.hidden) { send("E"); settle(); }
     }
     refresh.frame();
+    armLiveFrame();
   }
   function finishDecode() {
     if (--decoding===0 && warmupDecode) {
@@ -398,7 +417,14 @@ export function desktopPanel(vm, canvas, session, onMarker, onFrame, {tall=false
     dropQueuedKeys();
     abandonPointer();
   }
-  function onVisibility() { if (document?.hidden) loseFocus(); }
+  function onVisibility() {
+    if (document?.hidden) {
+      clearLiveFrame();
+      refreshTimers.forEach(clearTimeout);
+      refreshTimers=[];
+      loseFocus();
+    } else armLiveFrame();
+  }
   function up(ev) {
     if (!pointer || pointer.id !== ev.pointerId) return;
     const target = point(ev);
@@ -485,6 +511,7 @@ export function desktopPanel(vm, canvas, session, onMarker, onFrame, {tall=false
     suspendPresentation() {
       if (closed || suspended) return;
       suspended=true;
+      clearLiveFrame();
       epoch++;
       resumeAfterClick=false;
       refresh.suspend();
@@ -494,7 +521,8 @@ export function desktopPanel(vm, canvas, session, onMarker, onFrame, {tall=false
       loseFocus(); // release any held X11 button and erase pending text
     },
     resumePresentation() {
-      if (closed || !suspended) return;
+      if (closed) return;
+      if (!suspended) {armLiveFrame();return;}
       suspended=false;
       forceFresh=true;
       resumeAfterClick=waitingClick!==0;
@@ -505,6 +533,7 @@ export function desktopPanel(vm, canvas, session, onMarker, onFrame, {tall=false
     close() {
       loseFocus();
       refresh.close();
+      clearLiveFrame();
       closed = true;
       refreshTimers.forEach(clearTimeout);
       waitingClick=0;
