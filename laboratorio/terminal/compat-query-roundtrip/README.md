@@ -18,3 +18,23 @@ el puerto mostrado por `laboratorio/servir.py`. La prueba también exige que
 el huésped confirme PTY, UID sin privilegios, CD de solo lectura, ausencia
 de NIC y hash correcto; el navegador impide tráfico fuera del origen. No
 implica compatibilidad universal con otros terminales, aplicaciones o JARs.
+
+## Perfil optativo `apkc-256color`
+
+Para comprobar la variante `--terminfo` del constructor, compila el mismo
+test con su entrada alternativa y pasa la suma de la entrada extraída del
+disco exacto, no la suma del disco entero:
+
+```sh
+bash laboratorio/terminal/compat-query-roundtrip/build.sh /tmp/terminfo-check.jar --terminfo
+CHROME=/ruta/chromium node laboratorio/terminal/compat-query-roundtrip/probar.cjs \
+  http://127.0.0.1:8123 /tmp/terminfo-check.jar "$ENTRY_SHA256"
+```
+
+Java requiere un PTY, verifica que el puente exportó
+`TERM=apkc-256color` y `TERMINFO=/opt/apkc-terminfo`, y comprueba el
+directorio, la entrada y la suma: propiedad de root, sin enlaces y sin
+permisos de escritura. Luego compara la huella de la entrada con el recibo
+interno y repite el intercambio de consultas. El arnés de Chromium
+contrasta esa huella con la extraída independientemente del disco
+preparado y exige código de salida 0.
