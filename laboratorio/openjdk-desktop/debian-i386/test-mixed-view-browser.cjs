@@ -261,6 +261,24 @@ const server=http.createServer((q,r)=>{
     });
     await page.getByText("second-local-line",{exact:true}).waitFor();
     assert(await canvas.isHidden(),"redraw cannot auto-switch twice");
+    if(!bridgeFailure){
+      const wire=()=>page.evaluate(()=>sent.filter(([p,s])=>p===2&&s.startsWith("I ")).map(([,s])=>s.trim().slice(2)));
+      const before=await wire();
+      assert(await page.locator("#terminal-text").isHidden(),"no separate text box by default");
+      await page.getByText("second-local-line",{exact:true}).tap();
+      assert(await page.evaluate(()=>document.activeElement.matches(".apkc-terminal-ime")),"a real tap focuses the keyboard inside the terminal");
+      await page.keyboard.insertText("x");
+      const client=await page.context().newCDPSession(page);
+      await client.send("Input.imeSetComposition",{text:"n",selectionStart:1,selectionEnd:1});
+      assert.deepEqual((await wire()).slice(before.length),[Buffer.from("x").toString("base64")],"IME candidate is not sent");
+      await client.send("Input.insertText",{text:"ñ"});
+      await page.waitForFunction(n=>sent.filter(([p,s])=>p===2&&s.startsWith("I ")).length===n+2,before.length);
+      await page.keyboard.press("Enter");
+      await page.keyboard.press("Backspace");
+      assert.deepEqual((await wire()).slice(before.length),["x","ñ","\r","\x7f"].map(s=>Buffer.from(s).toString("base64")));
+      assert(await page.evaluate(()=>document.activeElement.matches(".apkc-terminal-ime")&&!document.activeElement.value));
+      console.log("APKC_MOBILE_DIRECT_TERMINAL_IME_STDIN_NO_VISIBLE_DRAFT_OK");
+    }
     if(process.argv.includes("--sticky-actions")){
       await page.setViewportSize({width:320,height:640});
       await page.locator("#terminal-size").scrollIntoViewIfNeeded();
@@ -322,6 +340,8 @@ const server=http.createServer((q,r)=>{
       assert(await page.evaluate(()=>vmCount===1 && !vm.listeners["serial0-output-byte"] && !!vm.listeners["serial2-output-byte"]));
       assert(await page.evaluate(()=>document.activeElement.closest("#guest-terminal")!==null));
       const requests=await page.evaluate(()=>sent.length);
+      if(!await page.locator("#terminal-manual-text").evaluate(e=>e.open))
+        await page.locator("#terminal-manual-text > summary").tap();
       await page.locator("#terminal-text").fill("Después");
       await page.locator("#terminal-send").tap();
       assert.deepEqual(await page.evaluate(requests=>sent.slice(requests),requests),

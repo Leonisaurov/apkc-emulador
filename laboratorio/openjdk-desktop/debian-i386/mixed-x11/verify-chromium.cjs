@@ -37,6 +37,8 @@ const digest=crypto.createHash('sha256').update(fs.readFileSync(jar)).digest('he
   return new RegExp(pattern).test(texts)?texts:null;
  },pattern,{timeout:250000});
  const typeLine=async value=>{
+  if(!await page.locator("#terminal-manual-text").evaluate(e=>e.open))
+    await page.locator("#terminal-manual-text > summary").tap();
   await page.locator('#terminal-text').fill(value);
   await page.locator('#terminal-send').tap();
   await page.locator('#terminal-enter').tap();

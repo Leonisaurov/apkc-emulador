@@ -21,6 +21,8 @@ const digest=crypto.createHash("sha256").update(fs.readFileSync(jar)).digest("he
   });
   const text=()=>page.locator("#terminal-surface").textContent();
   async function enter(value){
+    if(!await page.locator("#terminal-manual-text").evaluate(e=>e.open))
+      await page.locator("#terminal-manual-text > summary").tap();
     await page.locator("#terminal-text").fill(value);
     await page.locator("#terminal-send").tap();
     await page.locator("#terminal-enter").tap();

@@ -1,4 +1,11 @@
 .apkc-terminal-frame { position: relative; }
+/* Native mobile keyboard target within the terminal. The grid remains the
+   only visible editor: the guest, not the browser, echoes the text. */
+.apkc-terminal-ime {
+  position: absolute; inset-block-start: .5rem; inset-inline-start: .5rem;
+  inline-size: 1px; block-size: 1px; opacity: 0; pointer-events: none;
+  margin: 0; padding: 0; border: 0; font-size: 16px;
+}
 .apkc-terminal-bell {
   position: absolute; inset-block-start: .4rem; inset-inline-end: .4rem;
   padding: .25rem .45rem; border: 1px solid #e9b13f; border-radius: .3rem;

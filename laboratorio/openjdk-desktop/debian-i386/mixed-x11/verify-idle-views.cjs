@@ -47,6 +47,8 @@ const jarSHA=crypto.createHash('sha256').update(fs.readFileSync(jar)).digest('he
   return !c.hidden&&rgb.every((v,i)=>p[i]===v)&&p[3]===255;
  },{rgb,wide},{timeout:150000});
  const typeLine=async value=>{
+  if(!await page.locator("#terminal-manual-text").evaluate(e=>e.open))
+    await page.locator("#terminal-manual-text > summary").tap();
   await page.locator('#terminal-text').fill(value);
   await page.locator('#terminal-send').tap();
   await page.locator('#terminal-enter').tap();

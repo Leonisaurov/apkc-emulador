@@ -68,7 +68,10 @@ misma vista a una JVM en el invitado preparado con PTY.
   ocupan dos celdas; el ancho ambiguo se mantiene en una. Hasta cuatro marcas
   no espaciadoras o envolventes contiguas se adjuntan sin avanzar. No se
   combinan secuencias emoji, selectores de variación ni grafemas complejos.
-  La composición IME directa en la rejilla queda pendiente. La terminal
+  En el selector Java, un toque en la rejilla abre el teclado móvil. La
+  composición IME no se envía hasta confirmarse; lo que se ve en la rejilla
+  es el eco del invitado. Si la aplicación capturó el ratón, usa ⌨ para abrir
+  el teclado sin cambiar el gesto. «Pegar o enviar texto» queda plegado. La terminal
   admite pulsar y soltar dentro de la rejilla con el
   [protocolo SGR](https://invisible-island.net/xterm/ctlseqs/ctlseqs.html#h3-Extended-coordinates)
   cuando el programa habilita 1000 y 1006 (`XM` de terminfo). Con

@@ -129,7 +129,7 @@ export function terminalReplyBudget(now){
   };
 }
 
-export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()=>{}}={}){
+export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()=>{},directTyping=false}={}){
   const doc=target.ownerDocument;
   const win=doc.defaultView;
   const bounded=(c,r)=>[boundedSize(c,16,240),boundedSize(r,8,80)];
@@ -152,6 +152,17 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
   page.className="apkc-terminal-page";
   page.append(display,images);
   screen.append(page);
+  const editor=directTyping?doc.createElement("textarea"):null;
+  if(editor){
+    editor.className="apkc-terminal-ime";
+    editor.setAttribute("aria-label","Teclado de la terminal");
+    editor.autocomplete="off";
+    editor.autocapitalize="off";
+    editor.spellcheck=false;
+    editor.enterKeyHint="enter";
+    editor.tabIndex=-1;
+    screen.append(editor);
+  }
   const history=doc.createElement("details");
   history.className="apkc-terminal-history";
   const historyToggle=doc.createElement("summary");
@@ -410,16 +421,83 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
       void win.navigator.clipboard.writeText(text).catch(()=>{});
     return true;
   }
+  const canType=()=>!destroyed&&!finished&&!suspended;
+  const ownsKeyboard=()=>doc.activeElement===screen||Boolean(editor&&doc.activeElement===editor);
+  let composing=false,compositionCommit=null,compositionText="",touchStart=null;
+  function resetEditor(){
+    if(!editor)return;
+    composing=false;
+    if(compositionCommit!==null)win.clearTimeout(compositionCommit);
+    compositionCommit=null;compositionText="";
+    editor.value="";
+  }
+  function openKeyboard(){
+    if(!editor||!canType())return false;
+    editor.focus({preventScroll:true});
+    return doc.activeElement===editor;
+  }
+  function commitEditorText(fallback=""){
+    if(!editor||!canType()||doc.activeElement!==editor){resetEditor();return;}
+    const bytes=encodeTerminalText(editor.value||fallback);
+    editor.value="";
+    if(bytes)onInput(bytes);
+  }
+  function editorInput(event){
+    if(!event.isTrusted||composing||event.isComposing||compositionCommit!==null)return;
+    commitEditorText();
+  }
+  function editorBeforeInput(event){
+    if(!event.isTrusted||composing||event.isComposing||!canType())return;
+    const key={insertLineBreak:"Enter",insertParagraph:"Enter",deleteContentBackward:"Backspace",deleteContentForward:"Delete"}[event.inputType];
+    if(!key)return;
+    event.preventDefault();
+    flushComposition();
+    const bytes=encodeKey({key},model.applicationCursor,false,model.newLineMode,model.backarrowSendsBs);
+    if(bytes)onInput(bytes);
+  }
+  function editorCompositionStart(){resetEditor();composing=true;}
+  function flushComposition(){
+    if(compositionCommit===null)return;
+    win.clearTimeout(compositionCommit);
+    compositionCommit=null;
+    const text=compositionText;
+    compositionText="";
+    commitEditorText(text);
+  }
+  function editorCompositionEnd(event){
+    if(!composing)return;
+    composing=false;
+    // Some IMEs expose the final input before compositionend, others after it.
+    // Let that event settle without sending the candidate or commit twice.
+    compositionText=event.data;
+    compositionCommit=win.setTimeout(flushComposition,0);
+  }
+  function startTouchTyping(event){
+    if(editor&&canType()&&event.isTrusted&&event.isPrimary&&event.pointerType==="touch")
+      touchStart={x:event.clientX,y:event.clientY,time:event.timeStamp};
+  }
+  function openOnTouch(event){
+    const start=touchStart;
+    touchStart=null;
+    if(!editor||!event.isTrusted||event.pointerType!=="touch"||!start||model.mouseTracking||
+       event.timeStamp-start.time>500||Math.abs(event.clientX-start.x)>8||
+       Math.abs(event.clientY-start.y)>8||!win.getSelection()?.isCollapsed)return;
+    if(openKeyboard())event.preventDefault();
+  }
   function input(event){
-    if(destroyed||suspended||doc.activeElement!==screen)return;
+    if(destroyed||suspended||!ownsKeyboard())return;
+    if(event.target===editor&&
+       (composing||event.isComposing||event.keyCode===229||
+         (!event.ctrlKey&&!event.altKey&&!event.metaKey&&[...event.key].length===1)))return;
     if(copyShortcut(event)||finished)return;
+    if(event.target===editor)flushComposition();
     // Keep Ctrl+V as a terminal key; Ctrl+Shift+V may invoke the browser's
     // explicit paste command, whose trusted event supplies plain text.
     if(clipboardChord(event,"v"))return;
     const bytes=encodeKey(event,model.applicationCursor,model.applicationKeypad,model.newLineMode,model.backarrowSendsBs);
     if(!bytes)return;
     // Tab continues the terminal's own interaction; Escape provides a focus exit via Shift+Escape.
-    if(event.key==="Escape"&&event.shiftKey){screen.blur();return;}
+    if(event.key==="Escape"&&event.shiftKey){doc.activeElement.blur();return;}
     event.preventDefault();
     onInput(bytes);
   }
@@ -430,7 +508,7 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
     return onInput(bytes)===false?"not-ready":"sent";
   }
   function paste(event){
-    if(suspended||!event.isTrusted||doc.activeElement!==screen||!event.clipboardData)return;
+    if(suspended||!event.isTrusted||!ownsKeyboard()||!event.clipboardData)return;
     event.preventDefault();
     pasteText(event.clipboardData.getData("text/plain"));
   }
@@ -551,13 +629,15 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
     // Limit reporting to changes on this terminal's input surface. Do not
     // expose window focus/visibility, relatedTarget or unsolicited state.
     if(destroyed||finished||suspended||!model.focusReporting||!event.isTrusted||
-       event.target!==screen)return;
+       (event.target!==screen&&event.target!==editor)||
+       event.relatedTarget===screen||(editor&&event.relatedTarget===editor))return;
     const focused=event.type==="focus";
     onInput(enc.encode(focused?"\x1b[I":"\x1b[O"));
   }
   function suspend(){
     if(destroyed||suspended)return false;
     suspended=true;
+    touchStart=null;resetEditor();
     clearBell();
     releaseSync();
     renderEpoch++;
@@ -571,7 +651,7 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
       onInput(enc.encode(mouseWire(press.button,press.lastCell??press.cell,true)));
     // Close the opted-in focus before hiding a still-focused terminal.
     // The ensuing DOM blur is deliberately ignored while suspended.
-    if(!finished&&model.focusReporting&&doc.activeElement===screen)
+    if(!finished&&model.focusReporting&&ownsKeyboard())
       onInput(enc.encode("\x1b[O"));
     if(screen.contains(doc.activeElement)||history.contains(doc.activeElement))doc.activeElement.blur();
     screen.hidden=true;history.hidden=true;
@@ -586,10 +666,19 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
     schedule();
     return true;
   }
-  screen.addEventListener("focus",reportFocus);
-  screen.addEventListener("blur",reportFocus);
+  screen.addEventListener("focus",reportFocus,true);
+  screen.addEventListener("blur",reportFocus,true);
   screen.addEventListener("paste",paste);
   screen.addEventListener("keydown",input);
+  if(editor){
+    screen.addEventListener("pointerdown",startTouchTyping);
+    screen.addEventListener("click",openOnTouch);
+    editor.addEventListener("beforeinput",editorBeforeInput);
+    editor.addEventListener("input",editorInput);
+    editor.addEventListener("compositionstart",editorCompositionStart);
+    editor.addEventListener("compositionend",editorCompositionEnd);
+    editor.addEventListener("blur",resetEditor);
+  }
   historyText.addEventListener("keydown",copyShortcut);
   win.addEventListener("resize",schedule);
   paint();
@@ -612,7 +701,7 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
   }
   return {
     element:screen,
-    pasteText,suspend,resume,
+    pasteText,suspend,resume,openKeyboard,
     pressKey(key,ctrlKey=false){
       if(destroyed||finished||suspended)return;
       const bytes=encodeKey({key,ctrlKey},model.applicationCursor,false,model.newLineMode,model.backarrowSendsBs);
@@ -637,11 +726,12 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
       schedule();
     },
     resize,fitWidth,
-    finish(){if(!destroyed){finished=true;clearBell();mousePress=null;model.finish();releaseSync();schedule();}},
+    finish(){if(!destroyed){finished=true;resetEditor();if(editor&&doc.activeElement===editor)editor.blur();clearBell();mousePress=null;model.finish();releaseSync();schedule();}},
     focus(){if(!destroyed&&!suspended)screen.focus();},
     destroy(){
       if(destroyed)return;
       destroyed=true;
+      resetEditor();touchStart=null;
       clearBell();
       doc.removeEventListener("visibilitychange",hideBellOnBackground);
       clearSyncTimer();
@@ -660,8 +750,8 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
       screen.removeEventListener("keydown",input);
       historyText.removeEventListener("keydown",copyShortcut);
       screen.removeEventListener("paste",paste);
-      screen.removeEventListener("focus",reportFocus);
-      screen.removeEventListener("blur",reportFocus);
+      screen.removeEventListener("focus",reportFocus,true);
+      screen.removeEventListener("blur",reportFocus,true);
       win.removeEventListener("resize",schedule);
       history.removeEventListener("toggle",toggleHistory);
       clearHistory.removeEventListener("click",clearPreviousOutput);

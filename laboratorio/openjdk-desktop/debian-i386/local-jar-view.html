@@ -71,16 +71,20 @@ Solo usa JAR de confianza en esta vista experimental.</p>
 <section id="guest-terminal" aria-label="Consola de la aplicación" hidden>
 <div id="terminal-surface"></div>
 <form id="terminal-input" class="guest-keys" hidden>
+<details id="terminal-manual-text">
+<summary>Pegar o enviar texto</summary>
 <label for="terminal-text">Escribir en la consola</label>
 <div class="guest-key-row">
 <input id="terminal-text" type="text" inputmode="text" autocomplete="off"
  autocapitalize="off" spellcheck="false" enterkeyhint="done" aria-describedby="terminal-text-hint terminal-text-error">
 <button type="button" id="terminal-send">Enviar texto</button>
-<button type="button" id="terminal-enter">Enter</button>
 </div>
 <small id="terminal-text-hint">Hasta 192 bytes UTF‑8 por envío. El teclado puede componer antes de enviar.</small>
 <p id="terminal-text-error" role="status" hidden></p>
+</details>
 <div class="terminal-key-grid" role="group" aria-label="Teclas de consola">
+<button type="button" id="terminal-keyboard" aria-label="Abrir teclado de la terminal">⌨</button>
+<button type="button" id="terminal-enter">Enter</button>
 <button type="button" id="terminal-escape" aria-label="Escape">Esc</button>
 <button type="button" id="terminal-tab">Tab</button>
 <button type="button" id="terminal-backspace" aria-label="Retroceso">⌫</button>

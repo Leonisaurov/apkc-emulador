@@ -53,6 +53,8 @@ async function hash(file) {
  },prepared);
  const dump=()=>page.evaluate(()=>window.c1Probe);
  const submit=async word=>{
+   if(!await page.locator("#terminal-manual-text").evaluate(e=>e.open))
+     await page.locator("#terminal-manual-text > summary").tap();
    await page.locator('#terminal-text').fill(word);
    await page.locator('#terminal-send').tap();
    await page.locator('#terminal-enter').tap();

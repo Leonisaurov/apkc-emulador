@@ -381,6 +381,7 @@ terminalText.addEventListener("keydown", event => {
   event.preventDefault();
   if (!event.repeat) sendTerminalText();
 });
+document.getElementById("terminal-keyboard").addEventListener("click",()=>active?.terminalView?.openKeyboard());
 for (const [id,key,ctrlKey=false] of [
   ["terminal-enter","Enter"],["terminal-escape","Escape"],["terminal-tab","Tab"],["terminal-backspace","Backspace"],
   ["terminal-left","ArrowLeft"],["terminal-up","ArrowUp"],["terminal-down","ArrowDown"],["terminal-right","ArrowRight"],
@@ -496,7 +497,7 @@ function attachTerminal(run, mountTerminal, createTerminalWire) {
       }
       run.ready = true;
       run.startup?.close();
-      run.terminalView = mountTerminal(terminalSurface,{rows,cols,
+      run.terminalView = mountTerminal(terminalSurface,{rows,cols,directTyping:true,
         onInput:bytes=>wire.input(bytes),onResize:geometry=>wire.resize(geometry)});
       terminalSize.value = "normal";
       terminalArea.hidden = terminalInput.hidden = false;

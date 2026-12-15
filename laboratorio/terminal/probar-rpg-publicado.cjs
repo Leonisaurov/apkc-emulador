@@ -20,6 +20,8 @@ assert.equal(crypto.createHash("sha256").update(bytes).digest("hex"),hash);
   });
   const terminal=()=>page.locator("#terminal-surface").innerText();
   const enter=async line=>{
+    if(!await page.locator("#terminal-manual-text").evaluate(e=>e.open))
+      await page.locator("#terminal-manual-text > summary").tap();
     await page.locator("#terminal-text").fill(line);
     await page.locator("#terminal-send").tap();
     await page.locator("#terminal-enter").tap();
