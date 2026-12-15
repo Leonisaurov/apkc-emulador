@@ -48,9 +48,10 @@ python3 laboratorio/build-java-desktop-local.py /ruta/dist-java --cache /ruta/ca
 La caché contiene `v86/` y `debs/`; añade `--offline` para prohibir toda
 descarga y reutilizar una caché completa. El asistente de compilación
 comprueba longitud (cuando está fijada) y SHA-256, no sigue redirecciones y
-no cambia las versiones. Si Debian retira del mirror un paquete fijado,
-usa la caché de ese snapshot; el comando falla en vez de buscar un
-sustituto. El directorio de salida debe ser nuevo. Tras verificar el
+no cambia las versiones. Si el mirror devuelve 404 o 410, solo intenta
+el archivo exacto en [Debian Snapshot](https://snapshot.debian.org/);
+mantiene la misma longitud y SHA-256. Si ambos fallan, restaura la caché
+fijada. No se prueban versiones alternativas. El directorio de salida debe ser nuevo. Tras verificar el
 resultado, `--serve` deja el servidor en primer plano y muestra el enlace
 local, sin abrir Chromium automáticamente. Con `--port 0` elige un puerto
 libre, o pasa uno concreto con `--port 9000`. Pulsa Ctrl+C para detenerlo;

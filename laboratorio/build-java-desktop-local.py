@@ -5,6 +5,7 @@ from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 import os
+import re
 import shutil
 from pathlib import Path
 import subprocess
@@ -20,6 +21,13 @@ DESKTOP = LAB / "openjdk-desktop/debian-i386"
 NPM = "https://registry.npmjs.org/v86/-/v86-0.5.494.tgz"
 BIOS = "https://raw.githubusercontent.com/copy/v86/3d290f2fcdde31e41a70374fc87fc6ba19bc6849/bios/"
 ISO = "https://i.copy.sh/TinyCore-11.0.iso"
+SNAPSHOT = "https://snapshot.debian.org/file/"
+
+
+class DownloadError(RuntimeError):
+    def __init__(self, url, status, code):
+        self.status = status
+        super().__init__(f"descarga fallida (HTTP {status or 'sin respuesta'}, curl {code}): {url}")
 
 
 def valid(path, digest, size=None):
@@ -31,9 +39,13 @@ def valid(path, digest, size=None):
 
 def curl(url, destination, limit):
     # Do not follow redirects or use an unreviewed replacement mirror.
-    subprocess.run(["curl", "--disable", "--fail", "--silent", "--show-error",
+    result = subprocess.run(["curl", "--disable", "--fail", "--silent", "--show-error",
                     "--proto", "=https", "--tlsv1.2", "--max-time", "120", "--retry", "2",
-                    "--max-filesize", str(limit), "--output", destination, url], check=True)
+                    "--max-filesize", str(limit), "--output", destination,
+                    "--write-out", "%{http_code}", url], stdout=subprocess.PIPE, text=True)
+    status = result.stdout if re.fullmatch(r"[1-5][0-9]{2}", result.stdout) else None
+    if result.returncode or status != "200":
+        raise DownloadError(url, status, result.returncode)
 
 
 def fetch(destination, url, digest, size=None, limit=64 << 20):
@@ -77,6 +89,9 @@ def prepare_v86(cache, offline):
 
 def prepare_debs(cache, offline):
     rows = json.loads((DESKTOP / "packages.lock.json").read_text())
+    # SHA-1 is only the archive's file locator. The existing signed-index
+    # size and SHA-256 remain the only admission checks.
+    locators = {} if offline else json.loads((DESKTOP / "snapshot-locators.json").read_text())
     def prepare(row):
         name = row["Package"] + ".deb"
         url = row["URL"]
@@ -89,7 +104,18 @@ def prepare_debs(cache, offline):
             if not valid(cache / name, row["SHA256"], row["Size"]):
                 raise RuntimeError(f"caché ausente o inválida: {cache / name}")
         else:
-            fetch(cache / name, url, row["SHA256"], row["Size"])
+            try:
+                fetch(cache / name, url, row["SHA256"], row["Size"])
+            except DownloadError as initial:
+                locator = locators.get(row["SHA256"], "")
+                if initial.status not in ("404", "410") or not re.fullmatch(r"[0-9a-f]{40}", locator):
+                    raise
+                print(f"{name}: el mirror no conserva la versión; consultando Debian Snapshot.",
+                      file=sys.stderr, flush=True)
+                try:
+                    fetch(cache / name, SNAPSHOT + locator, row["SHA256"], row["Size"])
+                except DownloadError as error:
+                    raise RuntimeError(f"{name}: no se encontró la copia fijada; restaura una caché exacta. {error}") from error
     with ThreadPoolExecutor(max_workers=4) as workers:
         for _ in workers.map(prepare, rows):
             pass
