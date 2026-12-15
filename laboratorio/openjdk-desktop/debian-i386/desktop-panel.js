@@ -109,6 +109,7 @@ export function desktopPanel(vm, canvas, session, onMarker, onFrame, {tall=false
   let closed = false, line = "", overflow = false, pending = "", timer, enter = false;
   let frame = 0, drawn = 0, decoding = 0, pointer = null;
   let suspended=false, epoch=0, captureEpoch=0, forceFresh=false, resumeAfterClick=false;
+  let lineEpoch=0, skippedFrame=null;
   const inputBlocked=()=>closed||suspended||(forceFresh&&refresh.isCorrelated());
   let refreshTimers = [], dragTimer, dragProbe = false, dragSampleAt = 0, dragSupported = false, ctrlSupported = false, specialSupported = false, navigationSupported = false, pathTextSupported = false, caseTextSupported = false;
   let warmupTimer, warmupID=0, warmupStage=0, warmupDecode=false;
@@ -236,13 +237,49 @@ export function desktopPanel(vm, canvas, session, onMarker, onFrame, {tall=false
     sendText(text);
     settle();
   }
+  function skipStaleFrame() {
+    if (skippedFrame!==null || overflow) return;
+    if (line.startsWith("SWING_FRAME_PNG ") || line.startsWith("SWING_FRAME_PNG_V2 ") ||
+        line.startsWith("SWING_FRAME_REFRESH_PNG ")) {
+      skippedFrame=0;
+    } else {
+      const match=/^SWING_FRAME_CLICK ([1-9][0-9]{0,9}) /.exec(line);
+      if (!match) return;
+      const receipt=version(match[1]);
+      if (!receipt || !clickReceipts || receipt!==waitingClick) skippedFrame=0;
+      else {
+        const prefix=match[0].length;
+        const partial=line.slice(prefix);
+        skippedFrame={receipt,length:partial.length,
+          valid:partial.length<=188000 && !/[^A-Za-z0-9+/=]/.test(partial)};
+      }
+    }
+    line="";
+  }
   function serial(n) {
     if (closed) return;
     if (n !== 10) {
-      if (n !== 13 && !overflow) {
-        if (line.length < 188050) line += String.fromCharCode(n);
-        else overflow = true;
+      if (n===13 || overflow) return;
+      if (skippedFrame!==null) {
+        if (skippedFrame && skippedFrame.valid) {
+          skippedFrame.valid=++skippedFrame.length<=188000 &&
+            ((n>=65&&n<=90)||(n>=97&&n<=122)||(n>=48&&n<=57)||n===43||n===47||n===61);
+        }
+        return;
       }
+      if (!line) lineEpoch=epoch;
+      if (line.length < 188050) {
+        line += String.fromCharCode(n);
+        if (n===32 && (suspended || lineEpoch!==epoch)) skipStaleFrame();
+      } else overflow=true;
+      return;
+    }
+    const skip=skippedFrame;skippedFrame=null;
+    if (skip!==null) {
+      // Drain and validate only the already outstanding click receipt.
+      // Its image is never buffered, decoded or presented after a switch.
+      if (skip && skip.valid && skip.length && screenReady && session.acceptsFrame())
+        clickSettled(skip.receipt);
       return;
     }
     const complete = overflow ? "" : line;
@@ -314,7 +351,7 @@ export function desktopPanel(vm, canvas, session, onMarker, onFrame, {tall=false
       return;
     }
     if (!screenReady || !session.acceptsFrame() || data.length > 188000 || !/^[A-Za-z0-9+/=]+$/.test(data)) return;
-    if (suspended || (forceFresh && refresh.isCorrelated() && !tagged)) {
+    if (suspended || lineEpoch!==epoch || (forceFresh && refresh.isCorrelated() && !tagged)) {
       // Even a hidden/stale click receipt may unlock the one pending
       // fresh capture; never decode its image or draw it into the canvas.
       clickSettled(receipt);
@@ -516,6 +553,7 @@ export function desktopPanel(vm, canvas, session, onMarker, onFrame, {tall=false
       suspended=true;
       clearLiveFrame();
       epoch++;
+      skipStaleFrame();
       resumeAfterClick=false;
       refresh.suspend();
       refreshTimers.forEach(clearTimeout);

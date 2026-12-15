@@ -1070,3 +1070,22 @@ const large=new TerminalModel(240,80);
 send("\x1b[1;1H0123456789"+"\x1b[1 @".repeat(10),large);
 assert.equal(row(0,large).slice(0,2),"89","horizontal scroll shares bounded per-chunk work");
 console.log("APKC_TERMINAL_ECMA_HORIZONTAL_SCROLL_REGIONS_BCE_AND_BUDGET_OK");
+
+{
+  const model=new TerminalModel(18,6);
+  const q=value=>"\x1bP$q"+value+"\x1b\\";
+  const report=value=>"\x1bP1$r"+value+"\x1b\\";
+  const invalid="\x1bP0$r\x1b\\";
+  assert.deepEqual(send("\x1bP$",model),[]);
+  assert.deepEqual(send("qr\x1b",model),[]);
+  assert.deepEqual(send("\\\x1b[2;5r\x1b[6 q\x1b[1\"q"+q("r")+q(" q")+q('"q')+q("m"),model),
+    [report("1;6r"),report("2;5r"),report("6 q"),report('1"q'),invalid]);
+  assert.deepEqual(send("\x1b[?1049h"+q("r")+q('"q')+"\x1b[?1049l"+q("r")+q('"q'),model),
+    [report("1;6r"),report('0"q'),report("2;5r"),report('1"q')]);
+  assert.deepEqual(send("\x1bP$qr\x18safe"+q("https://".repeat(8))+"\x1bP$q\x1b?rr\x1b\\",model),[]);
+  assert.match(row(0,model),/safe/);
+  assert.deepEqual(send("\u0090$q q\u009c"+q("r").repeat(20),model),
+    [report("6 q"),...Array(MAX_DSR_BURST-1).fill(report("2;5r"))]);
+  assert.deepEqual(send(q("r")+"\x1b[5n",model),[report("2;5r"),"\x1b[0n"]);
+  console.log("APKC_TERMINAL_DECRQSS_BOUNDED_LOCAL_STATE_AND_NO_ECHO_OK");
+}

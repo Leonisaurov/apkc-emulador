@@ -118,17 +118,34 @@ export class TerminalModel {
         return;
       }
     }else if(mode==="dcs"){
+      if(this.graphicHead==="$"){
+        this.graphicMode=ch==="q"?"status":null;
+        return;
+      }
+      if(ch==="$"&&!this.graphicHead){this.graphicHead="$";return;}
       if(ch==="q"){this.graphicMode="sixel";return;}
       if(!/^[0-9;]$/.test(ch)||this.graphicHead.length>=24)this.graphicMode=null;
       else this.graphicHead+=ch;
       return;
     }
-    const cap=mode==="sixel"?SIXEL_MAX_BYTES:mode==="osc"?MAX_ITERM_OSC_CHARS:MAX_KITTY_APC_CHARS;
+    const cap=mode==="status"?12:mode==="sixel"?SIXEL_MAX_BYTES:mode==="osc"?MAX_ITERM_OSC_CHARS:MAX_KITTY_APC_CHARS;
     if(this.graphicPayload.length>=cap){this.graphicMode=null;this.graphicPayload="";return;}
     this.graphicPayload+=ch;
   }
-  finishGraphic(){
+  finishGraphic(replies){
     const mode=this.graphicMode;
+    // DECRQSS uses a separate bounded string, never an image decode slot.
+    // Format each reply from virtual state only; don't echo request bytes.
+    if(mode==="status"){
+      if(!replies||replies.length>=MAX_TERMINAL_REPLY_BURST)return;
+      const b=this.screen;
+      let setting=null;
+      if(this.graphicPayload===" q")setting=`${this.cursorStyle} q`;
+      else if(this.graphicPayload==='"q')setting=`${b.protectedText?1:0}"q`;
+      else if(this.graphicPayload==="r")setting=`${b.top+1};${b.bottom+1}r`;
+      replies.push(setting===null?"\x1bP0$r\x1b\\":`\x1bP1$r${setting}\x1b\\`);
+      return;
+    }
     if(!this.graphicPayload||mode===null){
       if(this.graphicFamily==="osc")this.itermMultipart.reset();
       if(this.graphicFamily==="apc")this.kittyMultipart.reset();
@@ -816,7 +833,7 @@ export class TerminalModel {
     }
     if(this.state==="string"||this.state==="stringEsc"){
       if(n===0x9c||(this.osc&&n===7)||(this.state==="stringEsc"&&ch==="\\")){
-        if(this.state!=="stringEsc"||ch==="\\")this.finishGraphic();
+        if(this.state!=="stringEsc"||ch==="\\")this.finishGraphic(replies);
         else this.resetGraphicTransfers();
         this.resetParser();return;
       }

@@ -62,8 +62,41 @@ const server=http.createServer((q,r)=>{
     await page.locator('canvas').tap({position:{x:20,y:20}});
     assert.equal(await page.evaluate(()=>sent.at(-1)[0]),1);
     assert.match(await page.evaluate(()=>sent.at(-1)[1]),/^C2 1 40 40$/);
-    await page.evaluate(()=>panel.close());
+    await page.evaluate(async()=>{
+      panel.close();
+      const {desktopPanel}=await import('/desktop-panel.js'),{desktopSession}=await import('/desktop-session.js');
+      const canvas=document.querySelector('canvas'),session=desktopSession();
+      let listener;
+      const vm={add_listener(_,handler){listener=handler;},remove_listener(){listener=null;},serial_send_bytes(){}};
+      const legacy=window.legacy=desktopPanel(vm,canvas,session,line=>session.marker(line),()=>++window.legacyFrames);
+      window.legacyFrames=0;
+      window.legacyRaw=text=>{for(const b of new TextEncoder().encode(text))listener(b);};
+      window.legacyPNG=color=>{
+        const pic=document.createElement('canvas');pic.width=640;pic.height=480;
+        const fill=pic.getContext('2d');fill.fillStyle=color;fill.fillRect(0,0,640,480);
+        return 'SWING_FRAME_PNG '+pic.toDataURL().split(',')[1]+'\n';
+      };
+      document.getElementById('console').onclick=()=>{legacy.suspendPresentation();canvas.hidden=true;};
+      document.getElementById('desktop').onclick=()=>{canvas.hidden=false;legacy.resumePresentation();};
+      legacyRaw('APKC_LOCAL_JAR_STARTED_AS_UID_1000\nAPKC_LOCAL_JAR_WINDOW_MAPPED\n');
+      legacyRaw(legacyPNG('#0000ff'));
+    });
+    await page.waitForFunction(()=>window.legacyFrames===1);
+    await page.evaluate(()=>{window.stale=legacyPNG('#ff0000');legacyRaw(stale.slice(0,30));});
+    await page.getByRole('button',{name:'Consola'}).tap();
+    await page.evaluate(()=>legacyRaw(stale.slice(30,300)));
+    await page.getByRole('button',{name:'Ventana'}).tap();
+    // Complete an old image after returning. Only a completely new image
+    // may paint, even on a bridge too old to tag its replies.
+    await page.evaluate(()=>legacyRaw(stale.slice(300)));
+    await page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done))));
+    assert.deepEqual(await page.evaluate(()=>[legacyFrames,pixel()]),[1,[0,0,255,255]]);
+    await page.evaluate(()=>legacyRaw(legacyPNG('#00ff00')));
+    await page.waitForFunction(()=>window.legacyFrames===2);
+    assert.deepEqual(await page.evaluate(()=>pixel()),[0,255,0,255]);
+    await page.evaluate(()=>legacy.close());
     assert.deepEqual(errors,[]);
     console.log('APKC_X11_CHROMIUM_TOUCH_STALE_RED_HIDDEN_AND_FRESH_GREEN_ACCEPTS_INPUT_OK');
+    console.log('APKC_X11_CHROMIUM_LEGACY_PARTIAL_FRAME_DROPPED_ACROSS_VIEW_SWITCH_OK');
   }finally{await browser.close();await new Promise(resolve=>server.close(resolve));}
 })().catch(e=>{console.error(e);server.close();process.exitCode=1;});

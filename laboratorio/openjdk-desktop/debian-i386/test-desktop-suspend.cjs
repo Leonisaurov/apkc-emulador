@@ -76,6 +76,11 @@ const load=name=>import('data:text/javascript;base64,'+fs.readFileSync(path.join
     assert.equal(sent.at(-1),'C2 1 20 20');
     line('SWING_FRAME_CLICK 2 AAAA');
     assert.equal(sent.at(-1),'C2 1 20 20',"wrong click receipt does not unlock capture");
+    panel.suspendPresentation();
+    line('SWING_FRAME_CLICK 1 '+ 'A'.repeat(188001));
+    line('SWING_FRAME_CLICK 1 AAAA!');
+    assert.equal(sent.at(-1),'C2 1 20 20',"oversize and invalid hidden payloads cannot settle the click");
+    panel.resumePresentation();
     line('SWING_FRAME_CLICK 1 AAAA');
     assert.equal(sent.at(-1),'S3 4 0',"a valid receipt unlocks exactly one refresh without hidden paint");
     assert.equal(images.length,3);

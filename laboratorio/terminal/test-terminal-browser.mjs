@@ -1137,6 +1137,36 @@ assert (5,3,0,curses.REPORT_MOUSE_POSITION) in events
   console.log("APKC_CHROMIUM_DESKTOP_MOBILE_MODIFIED_NAVIGATION_ACCEPTED_BY_REAL_NCURSES_OK");
   // This is a fresh terminal instance; no coincidental earlier terminal work
   // can satisfy the paint and device response assertions.
+  const statusPage=await browser.newPage({viewport:{width:420,height:720},isMobile:true,hasTouch:true});
+  await statusPage.route("**/*",r=>r.request().url().startsWith(url+"/")?
+    r.continue():r.abort());
+  await statusPage.goto(url+"/fixture.html");
+  await statusPage.getByText("Vista de terminal ANSI").waitFor();
+  const statusSetup=[...Buffer.concat([
+    execFileSync("tput",["-T","xterm-256color","csr","1","4"]),
+    execFileSync("tput",["-T","xterm-256color","Ss","5"])
+  ])];
+  const status=await statusPage.evaluate(setup=>{
+    const e=new TextEncoder(),term=window.apkcTerminalFixture,receipt=document.querySelector("#receipt");
+    const q=value=>"\x1bP$q"+value+"\x1b\\";
+    const now=window.performance.now()+6000;
+    Object.defineProperty(window.performance,"now",{configurable:true,value:()=>now});
+    try{
+      term.output(Uint8Array.from(setup));
+      receipt.textContent="no reply";
+      term.output(e.encode("\x1bP$q"));
+      const before=receipt.textContent;
+      term.output(e.encode("r\x1b\\"+q(" q")+q("m")+"\x1b[5n"));
+      const ordered=String.fromCharCode(...receipt.textContent.slice(7).split(" ").map(s=>parseInt(s,16)));
+      receipt.textContent="no reply";
+      term.output(e.encode("\x1bP$qr\x18"+q("https://outside.invalid/never")));
+      return [before,ordered,receipt.textContent];
+    }finally{delete window.performance.now;}
+  },statusSetup);
+  assert.deepEqual(status,["no reply","\x1bP1$r2;5r\x1b\\\x1bP1$r5 q\x1b\\\x1bP0$r\x1b\\\x1b[0n","no reply"]);
+  console.log("APKC_CHROMIUM_TACTILE_DECRQSS_NCURSES_CURSOR_MARGINS_OK");
+  await statusPage.close();
+
   const parked=await browser.newPage({viewport:{width:420,height:720},isMobile:true,hasTouch:true});
   await parked.addInitScript(()=>{
     const originalRequest=window.requestAnimationFrame;
