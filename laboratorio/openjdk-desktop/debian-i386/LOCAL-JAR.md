@@ -587,3 +587,17 @@ táctil vio (420, 360), envió `F N up` y el invitado confirmó el foco;
 hubo nuevas solicitudes S3, pero no se observó un segundo cuadrado verde
 completo dentro del plazo. Sigue siendo un diagnóstico no aprobado, no una
 prueba de giro ni una confirmación de que el juego recibió la tecla.
+
+### Prueba del punto de entrada en el invitado real
+
+Con el disco mixto preparado localmente, compila el archivo propio
+`intake-fixtures/Inicio.java` con `javac -encoding UTF-8 --release 17` y
+empácalo con clase de inicio `méxico.Inicio`. Ejecuta
+`node intake-fixtures/test-entry-guest.cjs http://127.0.0.1:8765 inicio.jar unicode`
+desde este directorio con Playwright instalado. La prueba verifica la
+línea exacta de salida, el cierre con código 0 y la ausencia de ventana
+gráfica. Una copia de esa clase con versión de bytecode 65 puede usarse
+con la opción `too-new` para comprobar el aviso sin ejecutar la clase.
+Se observaron ambos resultados en Chromium táctil con v86/OpenJDK 17
+sin red. No se prueban así requisitos de versión en dependencias que
+todavía no hayan sido cargadas.
