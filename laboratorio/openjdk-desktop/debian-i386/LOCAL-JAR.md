@@ -501,3 +501,16 @@ OpenJDK 17 (o `javac --release 17 -encoding UTF-8`), crea un JAR cuyo Main-Class
 Comprueba siete argumentos exactos (espacios, UTF-8, vacío, un literal
 `@archivo` y uno con forma de opción JVM), una ventana Swing real y el
 mismo proceso al volver a la consola.
+
+### Snake publicado (contraejemplo de entrada)
+
+El JAR original de [TiboStr/snake](https://github.com/TiboStr/snake/blob/e66294b72a407d3c4d882fb9670a8327b9baa7ca/snake.jar)
+tiene clases Java 11, 15 607 bytes y SHA-256
+`4768e9e108f8dbf32e053ec6a73438d21b1b04ae0278d92f8b34378cac18d803`.
+`probar-snake-publicado.cjs` exige el perfil mixto 1024 × 768, confirma
+una ventana real con la cabeza verde de 10 × 10 píxeles y verifica que
+el botón táctil envía `N up` al UART de pantalla. Al validar este archivo,
+la cabeza visible no cambió tras el clic en el juego ni la flecha.
+La prueba queda roja de forma intencionada hasta explicar el punto
+entre la entrega al invitado, el foco de Java y el nuevo cuadro.
+No constituye una prueba positiva de juego ni limita las demás apps.
