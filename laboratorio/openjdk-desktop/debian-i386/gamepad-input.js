@@ -1,7 +1,7 @@
 // Opt-in standard browser Gamepad to discrete guest key pulses. No repeats,
 // device permissions or guest-held keys. Select the surface through isActive.
 export function gamepadInput({window: win, document: doc, isActive, onKey}) {
-  let enabled=false, disposed=false, frame=null, selected=null, ready=false, previous=null;
+  let enabled=false, disposed=false, frame=null, selected=null, ready=false, previous=null, stick=null;
 
   function reset(){
     if(frame!==null)win.cancelAnimationFrame(frame);
@@ -9,6 +9,7 @@ export function gamepadInput({window: win, document: doc, isActive, onKey}) {
     selected=null;
     ready=false;
     previous=null;
+    stick=null;
   }
   function active(){return !disposed&&enabled&&!doc.hidden&&doc.hasFocus()&&isActive();}
   function available(){
@@ -27,7 +28,7 @@ export function gamepadInput({window: win, document: doc, isActive, onKey}) {
     const pressed=i=>pad.buttons?.[i]?.pressed===true;
     const neutralAxis=a=>a===undefined||(Number.isFinite(a)&&Math.abs(a)<.33);
     const neutral=neutralAxis(x)&&neutralAxis(y)&&![0,1,12,13,14,15].some(pressed);
-    let key=null;
+    let key=null,nextStick=null;
     const dpad=["ArrowUp","ArrowDown","ArrowLeft","ArrowRight"].filter((_,i)=>pressed(12+i));
     if(dpad.length===1)key=dpad[0];
     else if(!dpad.length){
@@ -35,10 +36,15 @@ export function gamepadInput({window: win, document: doc, isActive, onKey}) {
       else if(!pressed(0)&&Number.isFinite(x)&&Number.isFinite(y)){
         const horizontal=Math.abs(x)>Math.abs(y);
         const axis=horizontal?x:y;
-        if(Math.abs(axis)>=.62)key=horizontal?(axis<0?"ArrowLeft":"ArrowRight"):(axis<0?"ArrowUp":"ArrowDown");
-        else if(!neutral&&previous?.startsWith("Arrow"))key=previous;
+        if(Math.abs(axis)>=.62)nextStick=horizontal?(axis<0?"ArrowLeft":"ArrowRight"):(axis<0?"ArrowUp":"ArrowDown");
+        // Only an analog threshold crossing can seed hysteresis. Retain
+        // that direction while its own signed axis stays above release.
+        else if((stick==="ArrowLeft"&&x<=-.33)||(stick==="ArrowRight"&&x>=.33)||
+                (stick==="ArrowUp"&&y<=-.33)||(stick==="ArrowDown"&&y>=.33))nextStick=stick;
+        key=nextStick;
       }
     }
+    stick=ready?nextStick:null;
     if(!ready){if(neutral)ready=true;}
     else if(key!==previous){
       previous=key;

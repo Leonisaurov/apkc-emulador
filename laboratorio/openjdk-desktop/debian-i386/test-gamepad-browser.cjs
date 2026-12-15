@@ -35,6 +35,23 @@ const {chromium}=require("playwright");
   await page.waitForFunction(()=>reads>before+1);
   await page.evaluate(()=>{sample.buttons[0].pressed=true;});
   await page.waitForFunction(()=>document.querySelector("output").textContent==="ArrowUp Enter ");
+  const setAndPoll=async patch=>{
+   const start=await page.evaluate(patch=>{
+    Object.assign(sample.axes,patch.axes??{});
+    for(const [i,pressed] of Object.entries(patch.buttons??{}))sample.buttons[i].pressed=pressed;
+    return reads;
+   },patch);
+   await page.waitForFunction(start=>reads>start,start);
+  };
+  await setAndPoll({buttons:{0:false,14:true}});
+  await setAndPoll({buttons:{14:false},axes:{0:-.47}});
+  assert.equal(await page.locator("output").textContent(),"ArrowUp Enter ArrowLeft ");
+  await setAndPoll({axes:{0:-.72}});
+  assert.equal(await page.locator("output").textContent(),"ArrowUp Enter ArrowLeft ArrowLeft ");
+  await setAndPoll({axes:{0:.47}});
+  await setAndPoll({axes:{0:-.72}});
+  assert.equal(await page.locator("output").textContent(),"ArrowUp Enter ArrowLeft ArrowLeft ArrowLeft ");
   console.log("APKC_GAMEPAD_CHROMIUM_TOUCH_OPT_IN_TAB_VISIBILITY_OK");
+  console.log("APKC_GAMEPAD_CHROMIUM_DPAD_AND_SIGNED_STICK_RELEASE_OK");
  }finally{await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});

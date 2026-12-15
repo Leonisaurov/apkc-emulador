@@ -23,6 +23,15 @@ const assert=require("node:assert/strict"),fs=require("node:fs"),path=require("n
  assert.equal(keys.at(-1),"ArrowDown");
  view=false;g.sync();clear();view=true;g.sync();tick();assert.equal(keys.length,3);
  focus=false;win.dispatchEvent(new Event("blur"));clear();focus=true;win.dispatchEvent(new Event("focus"));tick();assert.equal(keys.length,3);
+ g.enable(false);clear();
+ const pulseStart=keys.length;
+ pads=[a]; a.axes=[0,0];g.enable(true);tick();
+ a.buttons[14].pressed=true;tick();
+ a.buttons[14].pressed=false;a.axes[0]=-.47;tick();
+ a.axes[0]=-.72;tick();
+ assert.deepEqual(keys.slice(pulseStart),["ArrowLeft","ArrowLeft"],"D-pad cannot seed stick hysteresis");
+ a.axes[0]=.47;tick();a.axes[0]=-.72;tick();
+ assert.deepEqual(keys.slice(pulseStart),["ArrowLeft","ArrowLeft","ArrowLeft"],"reverse under-threshold input releases old signed axis");
  g.enable(false);clear();g.dispose();win.dispatchEvent(new Event("focus"));clear();
  console.log("APKC_GAMEPAD_OPT_IN_SINGLE_NEUTRAL_HYSTERESIS_VISIBILITY_OK");
 })().catch(e=>{console.error(e);process.exitCode=1;});
