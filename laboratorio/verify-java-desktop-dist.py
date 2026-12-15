@@ -3,7 +3,9 @@
 import argparse
 import hashlib
 import re
+from collections import Counter
 from functools import partial
+from html.parser import HTMLParser
 import json
 import threading
 from urllib.error import HTTPError
@@ -17,6 +19,27 @@ from pathlib import Path
 def require(ok, message):
     if not ok:
         raise SystemExit(message)
+
+
+class DesktopElementIds(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.ids = Counter()
+
+    def handle_starttag(self, _tag, attrs):
+        self.ids.update(value for name, value in attrs if name == "id" and value)
+
+
+def verify_desktop_markup(html, script):
+    # Catch old HTML paired with newer JS before startup trips on null controls.
+    ids = DesktopElementIds()
+    ids.feed(html)
+    ids.close()
+    referenced = set(re.findall(
+        r"""document\.getElementById\(\s*["']([a-zA-Z0-9_-]+)["']\s*\)""", script))
+    invalid = sorted(name for name in referenced if ids.ids[name] != 1)
+    require(referenced and not invalid,
+            "La página y el código de escritorio no coinciden: " + ", ".join(invalid))
 
 
 def verify_swt(dist, sizes):
@@ -105,8 +128,12 @@ def check(dist, expect_jar_intake_v2=False, expect_swt=False):
             except HTTPError as error:
                 require(error.code == 416, f"Respuesta inesperada: HTTP {error.code}.")
                 error.close()
-            for name in ("index.html", "local-jar-view.js", "desktop-panel.js",
-                         "terminal/model.mjs", "terminal/view.mjs", "terminal/wire.mjs"):
+            with get("index.html") as response:
+                html = response.read(1 << 20).decode("utf-8")
+            with get("local-jar-view.js") as response:
+                script = response.read(1 << 20).decode("utf-8")
+            verify_desktop_markup(html, script)
+            for name in ("desktop-panel.js", "terminal/model.mjs", "terminal/view.mjs", "terminal/wire.mjs"):
                 with get(name) as response:
                     require(response.status == 200 and bool(response.read(1)), f"Falta {name}.")
         finally:
