@@ -391,7 +391,37 @@ func terminalTypeEnv(root string, owner uint32, pinnedD8 bool) []string {
 	return []string{"TERM=apkc-256color", "TERMINFO=" + root}
 }
 
+// The production image does not stage this marker yet. An eventually pinned
+// C1 image must make the token immutable under the admitted guest UID.
+const mixedC1Marker = "apkc-mixed-x11-c1-v1"
+
+func mixedC1Enabled(root string, owner uint32) bool {
+	dir, err := os.Lstat(root)
+	if err != nil || !dir.IsDir() || !isOwnedBy(dir, owner) ||
+		(dir.Mode().Perm() != 0755 && dir.Mode().Perm() != 0555) {
+		return false
+	}
+	marker, ok := readTerminfoFile(filepath.Join(root, mixedC1Marker), 2, owner)
+	return ok && string(marker) == "1\n"
+}
+
 func launchConfig(argv []string) (args []string, mixed bool, ok bool) {
+	return launchConfigWithC1(argv, func() bool { return mixedC1Enabled("/opt", 0) })
+}
+
+func launchConfigWithC1(argv []string, c1Available func() bool) (args []string, mixed bool, ok bool) {
+	if len(argv) > 0 && argv[0] == "--mixed-x11-c1" {
+		// A distinct internal preset, never derived from media or UART input.
+		// Keep caller-provided Java flags and the untested argv mode out.
+		app := argv[1:]
+		if !validAppModule(app) || !c1Available() {
+			return nil, true, false
+		}
+		fixed := javaDisplayArgs("/mnt/apkc-input/app.jar", true, app...)
+		return append([]string{"-Xmixed", "-XX:TieredStopAtLevel=1", "-XX:CICompilerCount=1",
+			"-XX:ReservedCodeCacheSize=16m"}, fixed[1:]...), true, true
+	}
+
 	if len(argv) > 0 && argv[0] == "--mixed-x11" {
 		app := argv[1:]
 		withArgs := len(app) > 0 && app[0] == "--terminal-argv"
@@ -430,6 +460,9 @@ func main() {
 	args, mixed, ok := launchConfig(os.Args[1:])
 	if !ok {
 		reason := "module"
+		if len(os.Args) > 1 && os.Args[1] == "--mixed-x11-c1" {
+			reason = "mixed-c1"
+		}
 		if len(os.Args) > 1 && (os.Args[1] == "--terminal-argv" ||
 			len(os.Args) > 2 && os.Args[1] == "--mixed-x11" && os.Args[2] == "--terminal-argv") {
 			reason = "argv"

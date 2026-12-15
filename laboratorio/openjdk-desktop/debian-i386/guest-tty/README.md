@@ -70,3 +70,42 @@ CHROME=/path/to/chromium node "$TOOL/probar-tty-chromium.cjs" "$DIST" \
 El arnés inicia el huésped real con la misma imagen, validación y
 transporte UART de la vista, pero comprueba los bytes sin renderizar
 el emulador visual de terminal. Arranca una máquina a la vez.
+
+## Ensayo interno de JVM gráfica C1 (sin activar)
+
+El broker reconoce internamente `--mixed-x11-c1` por separado del
+modo mixto normal, pero solo con `/opt/apkc-mixed-x11-c1-v1` regular,
+propiedad de root, modo 0444, contenido exacto `1\n`, y directorio
+`/opt` de root no escribible por el usuario invitado. No admite
+duplicados, enlaces, FIFO, bytes adicionales ni opciones JVM del
+usuario. El perfil usa únicamente el lanzador OpenJDK fijado y el
+JAR o módulo ya admitido. No combina este ensayo con argumentos de
+aplicación, D8 ni el modo de consola sin X11.
+
+Las opciones adicionales constantes son `-Xmixed`,
+`-XX:TieredStopAtLevel=1`, `-XX:CICompilerCount=1` y
+`-XX:ReservedCodeCacheSize=16m`. Conserva un procesador visible y
+`-Xmx96m`, la lista cerrada de variables de entorno, el mismo PTY
+y la misma identidad de invitado. Los 16 MiB limitan el espacio del
+code cache, no la memoria total; no se midió el pico físico. Los
+modos existentes conservan exactamente `-Xint`.
+
+No se genera el marcador ni se añade opción de navegador en este
+cambio. Una futura imagen piloto debe fijar su digest, emitir la
+evidencia de perfil correcto en el invitado y autorizar este preset
+solo después de la admisión estándar del JAR y del aislamiento
+existente. Antes de integrarlo, probar la JVM i386 real, medir memoria
+y estabilidad, y confirmar que terminal y X11 pertenecen al mismo
+proceso y que no se comparte estado con el anfitrión.
+
+```sh
+APKC_TTY_TEST_JAVA=/ruta/openjdk/bin/java GO111MODULE=off go test -v -run OptionalC1
+```
+
+Las pruebas verifican tabla exacta de argumentos, casos negativos del
+marcador y un JAR propio que comprueba los valores realmente activos
+en OpenJDK a través del PTY. El JAR de prueba no abre AWT ni usa red.
+Esto no acredita que las nuevas opciones funcionen en Debian i386 o
+Android; solo valida el broker, una compilación i386 y el JVM anfitrión
+de prueba. El piloto CharMap con un lanzador independiente no es la
+prueba de este preset.
