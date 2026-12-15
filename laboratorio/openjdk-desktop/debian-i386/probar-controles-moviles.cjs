@@ -161,6 +161,18 @@ const server = http.createServer((req,res) => {
     assert(await dimensionsOK(),"landscape still fits with the shortcut button");
     await page.setViewportSize({width:360,height:600});
     assert(await dimensionsOK(),"portrait still fits with the shortcut button");
+    // A short viewport also occurs with the on-screen keyboard open.
+    await page.setViewportSize({width:320,height:320});
+    const compact=await control("#guest-text").boundingBox();
+    assert(await dimensionsOK() && compact.width>=140 && compact.height>=44,
+      `compact X11 text stays usable: ${JSON.stringify(compact)}`);
+    assert.equal(await control(".session-actions").evaluate(n=>getComputedStyle(n).position),"static");
+    const compactBefore=await commands();
+    await control("#guest-text").fill("z");
+    await ctrl.tap();
+    assert.deepEqual(await commands(),[...compactBefore,"K z"]);
+    console.log("APKC_MOBILE_COMPACT_X11_KEYBOARD_TARGET_AND_CHORD_OK");
+    await page.setViewportSize({width:360,height:600});
     const prior=await commands();
     await control("#guest-text").fill("mx");
     await ctrl.tap();

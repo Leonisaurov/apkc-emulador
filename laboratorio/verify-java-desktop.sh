@@ -31,6 +31,7 @@ done
 printf '%s\n' 'APKC_DESKTOP_SOURCE_CHECKS_OK'
 if ((browser)); then
     node "$desktop/test-desktop-suspend-browser.cjs"
+    node "$desktop/probar-controles-moviles.cjs"
     node "$desktop/test-mixed-view-browser.cjs" --wide --live
     node "$desktop/test-mixed-view-browser.cjs" --gamepad --sticky-actions
     node "$desktop/test-mixed-view-browser.cjs" --c1

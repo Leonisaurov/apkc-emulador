@@ -42,6 +42,10 @@ select, button, input { min-height: 44px; max-width: 100%; font: inherit; }
     border-bottom: 1px solid color-mix(in srgb, CanvasText 22%, transparent);
   }
   #openjdk, #guest-terminal, #guest-text { scroll-margin-top: 6rem; }
+}
+
+/* Wrapping also matters when a software keyboard leaves little height. */
+@media (max-width: 42rem) {
   .guest-key-row { flex-wrap: wrap; }
   .guest-key-row > input { flex: 1 1 13rem; min-width: 0; }
   .guest-key-row > button { flex-shrink: 0; }
