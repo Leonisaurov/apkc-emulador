@@ -25,6 +25,14 @@ with tempfile.TemporaryDirectory() as work:
     assert r.returncode == 2 and "--reuse" in r.stderr and "build options" in r.stderr
     r = cli(dest, "--cache", cache, "--offline", "--javafx-cache", cache, "--terminfo")
     assert r.returncode == 2 and "dedicated JavaFX" in r.stderr
+    for args, message in (
+        (["--serve","--reuse","--jar-intake-v2"],"build options"),
+        (["--cache",cache,"--offline","--c1","--jar-intake-v2"],"cannot be combined"),
+        (["--cache",cache,"--offline","--javafx-cache",cache,"--jar-intake-v2"],"dedicated JavaFX"),
+    ):
+        r = cli(dest,*args)
+        assert r.returncode == 2 and message in r.stderr
+        assert not dest.exists()
     tools = root / "tools"
     tools.mkdir()
     for name in ("java", "dpkg-deb", "mke2fs", "go"):
@@ -43,6 +51,8 @@ with tempfile.TemporaryDirectory() as work:
         ([], []), (["--terminfo"], ["--local-tty-terminfo"]),
         (["--c1"], ["--local-mixed-c1"]),
         (["--c1","--terminfo"], ["--local-mixed-c1","--local-tty-terminfo"]),
+        (["--jar-intake-v2"], ["--local-jar-v2"]),
+        (["--terminfo","--jar-intake-v2"], ["--local-tty-terminfo","--local-jar-v2"]),
     )):
         out = root / f"build-{number}"
         invocations = []
@@ -57,5 +67,7 @@ with tempfile.TemporaryDirectory() as work:
             main()
         stage = [cmd[2:-3] for cmd in invocations if Path(cmd[1]).name=="stage.py"]
         assert stage==[["--offline","--local-jar-loader","--local-x11-wide",*stage_flags]]
+        verify = [cmd for cmd in invocations if Path(cmd[1]).name=="verify-java-desktop-dist.py"]
+        assert len(verify)==1 and ("--expect-jar-intake-v2" in verify[0])==("--jar-intake-v2" in argv)
         assert out.is_dir()
-print("APKC_DESKTOP_TERMINFO_CLI_ROUTING_REUSE_JAVAFX_AND_TIC_PREFLIGHT_OK")
+print("APKC_DESKTOP_TERMINFO_AND_INTAKE_V2_ROUTING_PROFILE_PREFLIGHT_OK")

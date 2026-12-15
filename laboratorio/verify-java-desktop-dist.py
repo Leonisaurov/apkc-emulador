@@ -18,7 +18,7 @@ def require(ok, message):
         raise SystemExit(message)
 
 
-def check(dist):
+def check(dist, expect_jar_intake_v2=False):
     root = dist / "java-desktop"
     with ThreadingHTTPServer(
         ("127.0.0.1", 0), partial(Handler, directory=str(dist))
@@ -35,6 +35,14 @@ def check(dist):
                 sizes = json.load(response)
             marker = root / "javafx-profile.sha256"
             javafx = marker.exists() or marker.is_symlink() or "javafxSha256" in sizes
+            intake_pin = root / "jar-intake-v2.sha256"
+            if (expect_jar_intake_v2 or intake_pin.exists() or intake_pin.is_symlink()
+                    or "jarIntakeVersion" in sizes):
+                c1_pin = root / "mixed-x11-c1-profile.sha256"
+                require(not javafx and not (c1_pin.exists() or c1_pin.is_symlink())
+                        and intake_pin.is_file() and not intake_pin.is_symlink()
+                        and sizes.get("jarIntakeVersion") == 2,
+                        "JAR v2: falta el pin exacto del disco o hay perfiles incompatibles.")
             if javafx:
                 demo_pin = sizes.get("javafxSha256", "")
                 length = sizes.get("javafxDemoSize")
@@ -80,4 +88,7 @@ def check(dist):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("dist", type=Path)
-    check(parser.parse_args().dist.resolve())
+    parser.add_argument("--expect-jar-intake-v2", action="store_true",
+                        help="require the installed exact v2 disk pin and HTTP advertisement")
+    options = parser.parse_args()
+    check(options.dist.resolve(), options.expect_jar_intake_v2)

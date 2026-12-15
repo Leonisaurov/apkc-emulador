@@ -105,6 +105,26 @@ necesita un servidor con peticiones HTTP Range; no la abras mediante
 y procedencia del conjunto completo, la integridad del disco y el
 arranque con los artefactos exactos son parte de ese trabajo.
 
+## Perfil JAR v2 (opcional)
+
+El perfil estándar admite un JAR principal de hasta 1 MiB. Para un
+principal más grande que cumpla los mismos controles de entrada, prepara
+otra distribución mixta con el perfil revisado de hasta **2 MiB**:
+
+```sh
+python3 laboratorio/build-java-desktop-local.py /ruta/dist-java-v2 \
+    --cache /ruta/cache-apkc --offline --jar-intake-v2 --serve
+```
+
+El límite por biblioteca sigue siendo 1 MiB y se mantienen las demás
+reglas: hasta 12 bibliotecas locales directas declaradas en el manifiesto,
+sin dependencias transitivas ni búsquedas en Internet. El verificador exige
+que el servidor anuncie v2 con el pin del disco exacto. Se puede combinar
+con `--terminfo`, pero no con `--c1`, el perfil dedicado JavaFX o
+`--reuse`. Para volver a servir **un disco que ya se compiló** con v2,
+usa `--reuse --serve` sin repetir la opción. El perfil no cambia la
+versión de Java ni garantiza compatibilidad con todos los JAR.
+
 ## Perfil C1 experimental (opcional)
 
 Si el modo estándar dibuja demasiado despacio una ventana, puedes

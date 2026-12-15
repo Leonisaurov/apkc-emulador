@@ -138,6 +138,8 @@ def main():
     parser.add_argument("--c1", action="store_true", help="prepare a dedicated disk with an optional fixed C1 profile; default launches remain interpreted")
     parser.add_argument("--terminfo", action="store_true",
                         help="include the optional APKC-specific PTY terminfo entry (requires host tic)")
+    parser.add_argument("--jar-intake-v2", action="store_true",
+                        help="prepare the reviewed mixed profile for main JARs up to 2 MiB")
     parser.add_argument("--javafx-cache", type=Path, metavar="DIRECTORY",
                         help="prepare only the pinned offline OpenJFX desktop demo from two cached DEBs")
     parser.add_argument("--serve", action="store_true", help="after verification, run the Java desktop server in the foreground on loopback")
@@ -150,6 +152,8 @@ def main():
         parser.error("--javafx-cache requires --offline and cannot be combined with --c1")
     if args.javafx_cache is not None and args.terminfo:
         parser.error("--terminfo is not available in the dedicated JavaFX profile")
+    if args.jar_intake_v2 and (args.c1 or args.javafx_cache is not None):
+        parser.error("--jar-intake-v2 cannot be combined with --c1 or the dedicated JavaFX profile")
     port = args.port if args.port is not None else 8765
     dist = args.dist.absolute()
 
@@ -159,7 +163,8 @@ def main():
                                   "--java-desktop-only", "--port", str(port)])
 
     if args.reuse:
-        if not args.serve or args.cache is not None or args.offline or args.c1 or args.terminfo or args.javafx_cache is not None:
+        if (not args.serve or args.cache is not None or args.offline or args.c1
+                or args.terminfo or args.jar_intake_v2 or args.javafx_cache is not None):
             parser.error("--reuse requires --serve and does not accept build options")
         if not dist.is_dir() or dist.is_symlink():
             parser.error("--reuse requires an existing distribution directory (not a symlink)")
@@ -211,12 +216,14 @@ def main():
             run(DESKTOP / "compile-bridge.py", bridge)
             profile = (["--local-javafx-packages", fx_cache] if fx_cache is not None
                        else ["--local-x11-wide", *(["--local-mixed-c1"] if args.c1 else []),
-                             *(["--local-tty-terminfo"] if args.terminfo else [])])
+                             *(["--local-tty-terminfo"] if args.terminfo else []),
+                             *(["--local-jar-v2"] if args.jar_intake_v2 else [])])
             run(DESKTOP / "stage.py", "--offline", "--local-jar-loader",
                 *profile, cache / "debs", bridge, artifacts)
             subprocess.run(["sh", LAB / "preparar-java-desktop-ui.sh", root / "dist"], check=True)
             run(LAB / "preparar-java-desktop.py", root / "dist", cache / "v86", kernel, artifacts)
-            run(LAB / "verify-java-desktop-dist.py", root / "dist")
+            run(LAB / "verify-java-desktop-dist.py", root / "dist",
+                *(["--expect-jar-intake-v2"] if args.jar_intake_v2 else []))
             (root / "dist").rename(dist)
     except (KeyError, OSError, RuntimeError, subprocess.CalledProcessError, tarfile.TarError) as error:
         parser.exit(1, f"No se pudo preparar APKC Java: {error}\n")
