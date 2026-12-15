@@ -1170,3 +1170,13 @@ console.log("APKC_TERMINAL_ECMA_HORIZONTAL_SCROLL_REGIONS_BCE_AND_BUDGET_OK");
   assert.equal(edge.screen.grid[0][0].ch,"\ufffd");
   console.log("APKC_TERMINAL_WIDE_UNICODE_CURSOR_WRAP_AND_ATOMIC_ROW_EDIT_OK");
 }
+
+{
+  const b=new TerminalModel(18,6),q="\x1b[?2026$p";
+  assert.deepEqual(send(q+"\x1b[?2026h"+q+"T\x1b[6n",b),
+    ["\x1b[?2026;2$y","\x1b[?2026;1$y","\x1b[1;2R"]);
+  assert.ok(row(0,b).startsWith("T"),"model keeps consuming live data while view holds");
+  assert.deepEqual(send("\x1b[?2026l"+q+"\x1b[?2026h\x1bc"+q,b),
+    ["\x1b[?2026;2$y","\x1b[?2026;2$y"]);
+  console.log("APKC_TERMINAL_SYNCHRONIZED_OUTPUT_RECOGNIZED_AND_LIVE_MODEL_OK");
+}

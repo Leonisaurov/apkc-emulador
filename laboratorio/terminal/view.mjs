@@ -27,6 +27,7 @@ const PALETTE=[...PALETTE16,...Array.from({length:216},(_,i)=>
 })];
 const DEFAULT_FG="#e4e9f0",DEFAULT_BG="#10151d";
 const enc=new TextEncoder();
+const SYNC_OUTPUT_LIMIT_MS=200;
 const INVERSE_NEUTRALS=new Map([[0,7],[7,0],[8,15],[15,8]]);
 function displayColor(color,fallback,reverse=false){
   if(color<0)return fallback;
@@ -160,9 +161,28 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
   history.append(historyToggle,historyText,clearHistory);
   target.append(screen,history);
   let destroyed=false,finished=false,suspended=false,frame=null,renderEpoch=0;
+  let syncTimeout=null,forcePaint=false;
   let historyRevision=-1;
+  const renderHeld=()=>model.synchronizedOutput&&!forcePaint;
+  function clearSyncTimer(){
+    if(syncTimeout!==null)win.clearTimeout(syncTimeout);
+    syncTimeout=null;
+  }
+  function releaseSync(){
+    clearSyncTimer();
+    model.synchronizedOutput=false;
+    forcePaint=true;
+  }
+  function applySyncState(){
+    if(!model.synchronizedOutput){clearSyncTimer();return;}
+    if(suspended||finished||syncTimeout!==null)return;
+    if(frame!==null&&!forcePaint){win.cancelAnimationFrame(frame);frame=null;}
+    renderEpoch++;
+    // Repeated begin requests cannot extend the lifetime of this hold.
+    syncTimeout=win.setTimeout(()=>{releaseSync();schedule();},SYNC_OUTPUT_LIMIT_MS);
+  }
   function paintHistory(){
-    if(suspended||!history.open||historyRevision===model.historyVersion)return;
+    if(suspended||renderHeld()||!history.open||historyRevision===model.historyVersion)return;
     // Bounded, plain text; never interpret the terminal output as markup.
     const rows=model.previousOutput();
     historyText.textContent=rows.length?rows.join("\n"):"Todavía no hay salida anterior.";
@@ -182,7 +202,7 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
   let painted=[], paintedReverse=null, renderedImages=null, renderedGeometry="", renderedNodes=new Map(), bitmapsInFlight=0;
   const requestedBitmap=new WeakSet();
   function pumpBitmaps(){
-    if(destroyed||suspended||typeof win.createImageBitmap!=="function")return;
+    if(destroyed||suspended||renderHeld()||typeof win.createImageBitmap!=="function")return;
     for(const [image,canvas] of renderedNodes){
       if(bitmapsInFlight>=2)return;
       if((image.mime!=="image/png"&&image.mime!=="image/jpeg")||requestedBitmap.has(canvas))continue;
@@ -190,7 +210,7 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
       const context=canvas.getContext("2d");
       if(!context)continue;
       const epoch=renderEpoch;
-      const current=()=>!destroyed&&!suspended&&epoch===renderEpoch&&renderedNodes.get(image)===canvas;
+      const current=()=>!destroyed&&!suspended&&!renderHeld()&&epoch===renderEpoch&&renderedNodes.get(image)===canvas;
       bitmapsInFlight++;
       // Decoding already dispatched may finish while hidden. Close its bitmap
       // without drawing; a fresh visible render is allowed to retry it.
@@ -263,7 +283,7 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
   }
   function paint(){
     frame=null;
-    if(destroyed||suspended)return;
+    if(destroyed||suspended||renderHeld())return;
     const data=model.screen, reverse=model.reverseScreen;
     const needsRepaint=paintedReverse!==reverse;
     if(needsRepaint){
@@ -341,8 +361,9 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
     while(painted.length>model.rows)painted.pop().line.remove();
     paintGraphics(data.images);
     paintHistory();
+    forcePaint=false;
   }
-  function schedule(){if(!destroyed&&!suspended&&frame===null)frame=win.requestAnimationFrame(paint);}
+  function schedule(){if(!destroyed&&!suspended&&!renderHeld()&&frame===null)frame=win.requestAnimationFrame(paint);}
   function input(event){
     if(destroyed||finished||suspended||doc.activeElement!==screen)return;
     // Keep Ctrl+V as a terminal key; Ctrl+Shift+V may invoke the browser's
@@ -490,6 +511,7 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
   function suspend(){
     if(destroyed||suspended)return false;
     suspended=true;
+    releaseSync();
     renderEpoch++;
     if(frame!==null){win.cancelAnimationFrame(frame);frame=null;}
     const press=mousePress;
@@ -510,6 +532,7 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
   function resume(){
     if(destroyed||!suspended)return false;
     suspended=false;
+    releaseSync();
     screen.hidden=false;history.hidden=false;
     if(!history.open&&historyText.textContent)historyText.textContent="";
     schedule();
@@ -532,6 +555,7 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
     output(bytes){
       if(destroyed)return;
       const replies=model.write(bytes);
+      applySyncState();
       if(mousePress&&mousePress.version!==model.mouseModeVersion)mousePress=null;
       if(!finished&&replies.length){
         const encoded=enc.encode(replies.slice(0,replyBudget(replies.length)).join(""));
@@ -543,11 +567,12 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
       if(destroyed||!model.resize(...bounded(newCols,newRows)))return false;
       onResize({cols:model.cols,rows:model.rows});schedule();return true;
     },
-    finish(){if(!destroyed){finished=true;mousePress=null;model.finish();schedule();}},
+    finish(){if(!destroyed){finished=true;mousePress=null;model.finish();releaseSync();schedule();}},
     focus(){if(!destroyed&&!suspended)screen.focus();},
     destroy(){
       if(destroyed)return;
       destroyed=true;
+      clearSyncTimer();
       if(frame!==null)win.cancelAnimationFrame(frame);
       painted=[];
       renderedNodes.clear();renderedImages=null;

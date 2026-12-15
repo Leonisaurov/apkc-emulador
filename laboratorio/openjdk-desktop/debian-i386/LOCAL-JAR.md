@@ -601,3 +601,25 @@ con la opción `too-new` para comprobar el aviso sin ejecutar la clase.
 Se observaron ambos resultados en Chromium táctil con v86/OpenJDK 17
 sin red. No se prueban así requisitos de versión en dependencias que
 todavía no hayan sido cargadas.
+
+### Snake original con el C1 directo
+
+`probar-snake-c1-directo.cjs` selecciona C1 explícitamente en la
+distribución preparada de digest
+`962893b57526e5d35693f020709812b40c77e19172cc6f84a9bacea38e9e79ed`.
+Usa el JAR original sin auxiliar y exige una cabeza completa de
+10 × 10 en un cuadro nuevo, y=360 y x≤550, antes de un único toque.
+El resultado positivo requiere el recibo de foco real y dos
+cuadros posteriores con la misma x y y decreciente. No basta ver
+la tecla en el UART.
+
+En el ensayo de Chromium táctil se vio (440,360) en el cuadro 3.
+El toque ocurrió 122 ms después de presentar ese cuadro y produjo
+exactamente un `F N up`. El invitado confirmó el foco unos 716 ms
+después del envío. Los cinco cuadros observados tras el toque no
+contenían el color verde de la cabeza en el área de 1024 × 768.
+No se confirmó el giro ni se repitió el arranque. La ubicación al
+momento de enviar la tecla no puede deducirse de un PNG recibido
+antes: el juego se mueve mientras los cuadros cruzan el puente y
+el tablero original es más ancho que la captura. Tampoco se midió
+si el `KeyListener` de Snake recibió esa tecla.

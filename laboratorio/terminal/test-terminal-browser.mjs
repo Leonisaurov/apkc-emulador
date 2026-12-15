@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import http from "node:http";
 import {execFileSync} from "node:child_process";
-import {readFile} from "node:fs/promises";
+import {readFile,mkdtemp,writeFile,rm} from "node:fs/promises";
+import {tmpdir} from "node:os";
+import {join} from "node:path";
 import {createRequire} from "node:module";
 const {chromium}=createRequire(import.meta.url)("playwright");
 const root=new URL("./",import.meta.url);
@@ -1427,6 +1429,62 @@ assert curses.getmouse()[1:]==(4,3,0,curses.REPORT_MOUSE_POSITION)
   assert.equal(await wide.locator(".apkc-terminal-wide").count(),0);
   await wide.close();
   console.log("APKC_CHROMIUM_CJK_WIDE_COMBINING_AND_EXACT_COLUMN_LAYOUT_OK");
+
+  const synchronized=await browser.newPage({viewport:{width:390,height:740},isMobile:true,hasTouch:true});
+  const syncTi=await mkdtemp(join(tmpdir(),"apkc-sync-"));
+  let begin,end;
+  try{
+    const source=join(syncTi,"source");
+    await writeFile(source,"apkc-sync|APKC synchronization test,\n\tSync=\\E[?2026%?%p1%{1}%=%th%el%;,\n\tuse=xterm-256color,\n");
+    execFileSync("tic",["-x","-o",syncTi,source]);
+    const cap=n=>execFileSync("tput",["-T","apkc-sync","Sync",String(n)],{env:{...process.env,TERMINFO:syncTi}});
+    begin=cap(1).toString("ascii");end=cap(0).toString("ascii");
+    assert.equal(begin,"\x1b[?2026h");assert.equal(end,"\x1b[?2026l");
+  }finally{await rm(syncTi,{recursive:true,force:true});}
+  await synchronized.goto(url+"/fixture.html");
+  const now=Date.UTC(2025,0,1);
+  await synchronized.clock.install({time:now});
+  await synchronized.clock.pauseAt(now+1000);
+  const syncOutput=s=>synchronized.evaluate(value=>apkcTerminalFixture.output(new TextEncoder().encode(value)),s);
+  const syncRow=()=>synchronized.locator(".apkc-terminal-row").first().textContent();
+  await syncOutput("\x1bcANTES");
+  await synchronized.clock.runFor(32);
+  assert.match(await syncRow(),/^ANTES/);
+  await syncOutput(begin+"\x1b[HMITAD");
+  await synchronized.clock.runFor(40);
+  assert.match(await syncRow(),/^ANTES/);
+  await syncOutput("\x1b[HFINAL"+end);
+  await synchronized.clock.runFor(32);
+  assert.match(await syncRow(),/^FINAL/);
+
+  await syncOutput(begin+"\x1b[HTIEMPO");
+  await synchronized.clock.runFor(120);
+  await syncOutput(begin); // does not renew the first deadline
+  assert.match(await syncRow(),/^FINAL/);
+  await synchronized.clock.runFor(112);
+  assert.match(await syncRow(),/^TIEMPO/);
+  await syncOutput("\x1b[?2026$p");
+  assert.equal(await synchronized.locator("#receipt").textContent(),"bytes: 1b 5b 3f 32 30 32 36 3b 32 24 79");
+
+  await syncOutput(begin+"\x1b[HOCULTO");
+  await synchronized.evaluate(()=>apkcTerminalFixture.suspend());
+  await syncOutput(begin+"\x1b[HVUELTA");
+  await synchronized.evaluate(()=>apkcTerminalFixture.resume());
+  await synchronized.clock.runFor(32);
+  assert.match(await syncRow(),/^VUELTA/);
+  await syncOutput(begin+"\x1b[HSALIDA");
+  await synchronized.evaluate(()=>apkcTerminalFixture.finish());
+  await synchronized.clock.runFor(32);
+  assert.match(await syncRow(),/^SALIDA/);
+  await synchronized.close();
+
+  const realWallClock=await browser.newPage({viewport:{width:390,height:740},isMobile:true,hasTouch:true});
+  await realWallClock.goto(url+"/fixture.html");
+  await realWallClock.evaluate(b=>apkcTerminalFixture.output(new TextEncoder().encode(b+"\x1b[HRELOJ")),begin);
+  await realWallClock.waitForFunction(()=>document.querySelector(".apkc-terminal-row")?.textContent.startsWith("RELOJ"),
+    undefined,{timeout:2000});
+  await realWallClock.close();
+  console.log("APKC_CHROMIUM_NCURSES_SYNCHRONIZED_FRAME_TIMEOUT_RESUME_FINISH_OK");
 
 }finally{
   if(browser)await browser.close();

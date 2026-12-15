@@ -474,3 +474,10 @@ antes de pedirlo. No prueba el transporte v86.
   la consola envía movimiento sin pulsar al cambiar de celda, solo para ratón
   o lápiz reales sobre una terminal enfocada y visible, con un máximo de un
   informe cada 25 ms. Los gestos táctiles siguen desplazando la página.
+
+- [Salida sincronizada DEC 2026](https://contour-terminal.org/vt-extensions/synchronized-output/):
+  la vista mantiene el cuadro anterior hasta cerrar el lote mientras el
+  modelo sigue procesando bytes y contestando consultas. Cada espera dura
+  como máximo 200 ms desde el primer inicio (reiniciar el lote no amplía
+  ese plazo). Volver desde la GUI o terminar el proceso muestra el último
+  estado sin esperar otro comando del programa.
