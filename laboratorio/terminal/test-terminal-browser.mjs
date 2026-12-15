@@ -63,9 +63,27 @@ try{
     });
     await page.keyboard.press("Control+Shift+V");
     await page.waitForFunction(()=>document.querySelector("#receipt").textContent==="bytes: 70 65 67 61 f0 9f 99 82");
+    const pasteMode=(cap)=>[...execFileSync("tput",["-T","xterm-256color",cap])];
+    const expectBytes=text=>"bytes: "+Array.from(Buffer.from(text),b=>b.toString(16).padStart(2,"0")).join(" ");
+    await page.evaluate(async enable=>{
+      window.apkcTerminalFixture.output(Uint8Array.from(enable));
+      await navigator.clipboard.writeText("uno\r\ndos🙂\n");
+    },pasteMode("BE"));
+    await page.keyboard.press("Control+Shift+V");
+    await page.waitForFunction(expected=>document.querySelector("#receipt").textContent===expected,
+      expectBytes("\x1b[200~uno\ndos🙂\n\x1b[201~"));
+    assert(await surface.evaluate(n=>document.activeElement===n),"paste must leave focus in the terminal");
+    await page.evaluate(disable=>window.apkcTerminalFixture.output(Uint8Array.from(disable)),pasteMode("BD"));
+    await page.evaluate(()=>{document.querySelector("#receipt").textContent="unchanged";});
+    await page.keyboard.press("Control+Shift+V");
+    assert.equal(await receipt.innerText(),"unchanged","normal mode must not send or merge multiline");
+    await page.keyboard.press("Enter");
+    assert.equal(await receipt.innerText(),"bytes: 0d");
+    assert(await surface.evaluate(n=>document.activeElement===n),"Enter keeps focus");
     await page.keyboard.press("Control+C");
     assert.equal(await receipt.innerText(),"bytes: 03");
     console.log("APKC_CHROMIUM_TERMINAL_CLIPBOARD_SHORTCUTS_KEEP_CTRL_C_OK");
+    console.log("APKC_CHROMIUM_TRUSTED_MULTILINE_PASTE_NEGOTIATED_AND_ATOMIC_OK");
   }
   const cursor=surface.locator(".apkc-terminal-cursor");
   const styleCommand=async code=>{
@@ -634,7 +652,7 @@ try{
     const bytes=read();
     receipt.textContent="no reply";
     const oversize=term.pasteText("X".repeat(181));
-    const invalid=term.pasteText("nueva\norden");
+    const invalid=term.pasteText("nueva\n\x1b[201~orden");
     const fake=new DataTransfer();fake.setData("text/plain","synthetic");
     surface.focus();
     surface.dispatchEvent(new ClipboardEvent("paste",{clipboardData:fake,bubbles:true}));

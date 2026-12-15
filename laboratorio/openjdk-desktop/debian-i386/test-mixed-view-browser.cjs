@@ -278,6 +278,43 @@ const server=http.createServer((q,r)=>{
       assert.deepEqual((await wire()).slice(before.length),["x","ñ","\r","\x7f"].map(s=>Buffer.from(s).toString("base64")));
       assert(await page.evaluate(()=>document.activeElement.matches(".apkc-terminal-ime")&&!document.activeElement.value));
       console.log("APKC_MOBILE_DIRECT_TERMINAL_IME_STDIN_NO_VISIBLE_DRAFT_OK");
+      await page.context().grantPermissions(["clipboard-read","clipboard-write"],{origin});
+      const paste=async(text)=>{
+        await page.evaluate(async text=>{
+          await navigator.clipboard.writeText(text);
+          window.nextTrustedTerminalPaste=false;
+          document.activeElement.addEventListener("paste",function once(e){
+            if(e.isTrusted){window.nextTrustedTerminalPaste=true;this.removeEventListener("paste",once);}
+          });
+        },text);
+        await page.keyboard.press("Control+Shift+V");
+        await page.waitForFunction(()=>window.nextTrustedTerminalPaste);
+      };
+      const pasteBefore=(await wire()).length;
+      await paste("uno\r\ndos🙂");
+      assert.equal((await wire()).length,pasteBefore,"unnegotiated multiline cannot reach the PTY");
+      await page.evaluate(()=>line(2,"APKC_TTY_DATA "+btoa("\x1b[?2004h")));
+      await paste("uno\r\ndos🙂");
+      await page.waitForFunction(n=>sent.filter(([p,s])=>p===2&&s.startsWith("I ")).length===n+1,pasteBefore);
+      assert.deepEqual((await wire()).slice(pasteBefore),[Buffer.from("\x1b[200~uno\ndos🙂\x1b[201~").toString("base64")]);
+      assert(await page.evaluate(()=>document.activeElement.matches(".apkc-terminal-ime")&&!document.activeElement.value));
+      await paste("a\n\x1b[201~b");
+      assert.equal((await wire()).length,pasteBefore+1,"forged end marker cannot reach the PTY");
+      await page.keyboard.press("Enter");
+      await page.keyboard.press("Control+C");
+      assert.deepEqual((await wire()).slice(pasteBefore+1),["\r","\x03"].map(s=>Buffer.from(s).toString("base64")));
+      assert(await page.evaluate(()=>document.activeElement.matches(".apkc-terminal-ime")));
+      await page.evaluate(()=>line(2,"APKC_TTY_DATA "+btoa("\x1b[?2004l")));
+      const details=page.locator("#terminal-manual-text"),manual=page.locator("#terminal-text");
+      await details.locator("summary").tap();
+      await manual.fill("borrador");
+      await paste("no\nmezclar");
+      assert.equal(await manual.inputValue(),"borrador","monolínea no puede fusionar un pegado");
+      assert.match(await page.locator("#terminal-text-error").innerText(),/varias líneas/);
+      assert.equal((await wire()).length,pasteBefore+3);
+      await manual.fill("");
+      await details.locator("summary").tap();
+      console.log("APKC_MIXED_MOBILE_BRACKETED_MULTILINE_PASTE_ON_REAL_FOCUS_OK");
     }
     if(process.argv.includes("--sticky-actions")){
       await page.setViewportSize({width:320,height:640});

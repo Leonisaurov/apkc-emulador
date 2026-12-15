@@ -45,8 +45,14 @@ export function encodeTerminalText(text){
 
 const PASTE_START=enc.encode("\x1b[200~"), PASTE_END=enc.encode("\x1b[201~");
 export function encodeTerminalPaste(text,bracketed=false){
-  const body=encodeTerminalText(text);
-  if(!body||!bracketed)return body;
+  if(!bracketed)return encodeTerminalText(text);
+  // A negotiated paste may carry data line breaks, never terminal keys.
+  // Check size before normalizing CRLF; reject bare CR and every other control.
+  if(typeof text!=="string"||!text.length||text.length>2*MAX_TERMINAL_INPUT)return null;
+  const normalized=text.replace(/\r\n/g,"\n");
+  if(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f\ud800-\udfff]/u.test(normalized))
+    return null;
+  const body=enc.encode(normalized);
   const length=PASTE_START.length+body.length+PASTE_END.length;
   if(length>MAX_TERMINAL_INPUT)return null;
   const wire=new Uint8Array(length);

@@ -106,10 +106,10 @@ misma vista a una JVM en el invitado preparado con PTY.
   y permite escribir en el portapapeles. Sin selección no copia nada;
   **Ctrl+C** en la consola sigue siendo interrupción. **Ctrl+Mayús+V**
   pega texto plano cuando el navegador entrega el evento de pegado:
-  no pulsa Enter, rechaza controles o saltos de línea y admite hasta
-  192 bytes UTF-8 (180 con delimitadores si la aplicación habilita
-  el modo de pegado entre corchetes). El invitado no puede leer ni
-  escribir el portapapeles por su cuenta.
+  no añade Enter. Admite una línea de hasta 192 bytes UTF-8, o hasta
+  180 bytes de varias líneas si la aplicación habilita el pegado
+  entre corchetes. Los demás caracteres de control se rechazan.
+  El invitado no puede leer ni escribir el portapapeles por su cuenta.
 - «Salida anterior» conserva en memoria hasta 160 líneas desplazadas por salto de
   línea o ajuste automático de la pantalla principal completa. No captura la
   pantalla alterna, el contenido oculto, imágenes ni desplazamientos de una
@@ -381,8 +381,12 @@ y las consultas SIXEL.
 El modo de pegado de [xterm](https://invisible-island.net/xterm/ctlseqs/ctlseqs.html)
 (CSI ? 2004 h/l) delimita el texto pegado o enviado desde el campo táctil
 cuando la aplicación lo pide. No cambia las teclas normales ni lee el
-portapapeles en segundo plano. Se acepta una sola línea sin controles:
-192 bytes UTF-8 en modo normal o 180 con delimitadores, todo en un envío.
+portapapeles en segundo plano. Sin negociación solo se admite una
+línea. Con ella, al pegar sobre la consola, se conservan LF y CRLF se
+normaliza a LF; CR aislado, tabuladores y demás controles se rechazan.
+El paquete es atómico: hasta 192 bytes UTF-8 en modo normal o 180 de
+contenido más los delimitadores. El campo táctil alternativo sigue
+siendo de una línea y avisa sin unir las líneas pegadas.
 
 ### Consulta de modos
 

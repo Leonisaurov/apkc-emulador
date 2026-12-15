@@ -449,6 +449,14 @@ function terminalTextMessage(message) {
 terminalText.addEventListener("compositionstart", () => { terminalTextComposing = true; });
 terminalText.addEventListener("compositionend", () => { terminalTextComposing = false; });
 terminalText.addEventListener("input", () => terminalTextMessage(""));
+// This fallback is an input, whose browser default would silently join lines.
+// Multiline content belongs to an explicit paste on the terminal surface.
+terminalText.addEventListener("paste", event => {
+  if (!event.isTrusted || !event.clipboardData ||
+      !/[\r\n]/.test(event.clipboardData.getData("text/plain"))) return;
+  event.preventDefault();
+  terminalTextMessage("Para pegar varias líneas, usa la consola cuando la aplicación habilite ese modo.");
+});
 terminalText.addEventListener("blur", () => { terminalTextComposing = false; });
 function sendTerminalText() {
   if (terminalTextComposing || !terminalText.value) return;

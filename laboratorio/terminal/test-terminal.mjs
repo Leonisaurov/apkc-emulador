@@ -547,9 +547,19 @@ assert.equal(encodeTerminalPaste("x".repeat(180),true).length,192);
 assert.equal(encodeTerminalPaste("x".repeat(181),true),null);
 assert.equal(encodeTerminalPaste("a\x1b[201~x",true),null);
 assert.equal(encodeTerminalPaste("hola\r",true),null);
+assert.deepEqual(encodeTerminalPaste("México\r\n🙂\n",true),e.encode("\x1b[200~México\n🙂\n\x1b[201~"));
+assert.equal(encodeTerminalPaste("a\nb",false),null);
+assert.equal(encodeTerminalPaste("a\r\nb",false),null);
+assert.equal(encodeTerminalText("a\nb"),null,"ordinary typing remains single-line");
+for(const control of ["\t","\x03","\x0b","\x7f","\u009b","\ud800"])
+  assert.equal(encodeTerminalPaste("safe\n"+control,true),null);
+assert.equal(encodeTerminalPaste("é".repeat(89)+"\r\n🙂",true),null);
+assert.equal(encodeTerminalPaste("x".repeat(179)+"\r\n",true).length,192);
+
 send("\x1b[?1049h\x1b[?1049l",paste); assert(paste.bracketedPaste);
 send("\x1b[?2004l",paste); assert.deepEqual(encodeTerminalPaste("texto",paste.bracketedPaste),e.encode("texto"));
 send("\x1b[?2004h\x1bc",paste);assert(!paste.bracketedPaste);
+assert.equal(encodeTerminalPaste("a\nb",paste.bracketedPaste),null);
 console.log("APKC_TERMINAL_XTERM_BRACKETED_PASTE_EXACT_AND_ATOMIC_OK");
 
 const modes=new TerminalModel(24,8),modeOut=s=>send(s,modes);
