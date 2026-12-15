@@ -1073,7 +1073,57 @@ assert flags==getattr(curses, "BUTTON"+sys.argv[1]+"_PRESSED")
       console.log("APKC_CHROMIUM_SGR_WHEEL_POSITIONS_ACCEPTED_BY_REAL_NCURSES_OK");
 
     }
-    await output(txctl(false));
+    // xterm button-event mouse tracking (1002) with SGR encoding (1006).
+    await output([...new TextEncoder().encode("\x1b[?1002;1006h")]);
+    await mark();
+    if(mobile){
+      await tap();
+      assert.equal(await status(),textBytes([...txclick(0,true),...txclick(0,false)]));
+      await mark();
+      const cdp=await mpage.context().newCDPSession(mpage);
+      await cdp.send("Input.dispatchTouchEvent",{type:"touchStart",touchPoints:[{x:hit[0],y:hit[1]}]});
+      await cdp.send("Input.dispatchTouchEvent",{type:"touchMove",touchPoints:[{x:hit[0]+31,y:hit[1]}]});
+      await cdp.send("Input.dispatchTouchEvent",{type:"touchEnd",touchPoints:[]});
+      assert.equal(await status(),"quiet","touch dragging remains browser scrolling under 1002");
+      await cdp.detach();
+    }else{
+      const cellWidth=await mpage.locator(".apkc-terminal-cell-probe").evaluate(el=>el.getBoundingClientRect().width);
+      await mpage.mouse.move(...hit);
+      assert.equal(await status(),"quiet","non-pressed motion is never sent");
+      await mpage.mouse.down();
+      assert.equal(await status(),textBytes(txclick(0,true)));
+      const press=Buffer.from((await status()).slice(7).replaceAll(" ",""),"hex");
+      await mark();
+      await mpage.mouse.move(hit[0]+cellWidth/4,hit[1]);
+      assert.equal(await status(),"quiet","motion within the same terminal cell is silent");
+      await mpage.mouse.move(hit[0]+cellWidth,hit[1]);
+      const motion=Buffer.from((await status()).slice(7).replaceAll(" ",""),"hex");
+      assert.deepEqual(motion,Buffer.from("\x1b[<32;6;4M"));
+      await mpage.mouse.up();
+      const release=Buffer.from((await status()).slice(7).replaceAll(" ",""),"hex");
+      assert.deepEqual(release,Buffer.from("\x1b[<0;6;4m"));
+      execFileSync("python3",["-c",`
+import curses
+w=curses.initscr()
+w.keypad(True)
+curses.mouseinterval(0)
+curses.mousemask(curses.ALL_MOUSE_EVENTS | curses.REPORT_MOUSE_POSITION)
+events=[]
+while w.getch()==curses.KEY_MOUSE:
+    _,x,y,z,flags=curses.getmouse()
+    events.append((x,y,z,flags))
+assert (5,3,0,curses.REPORT_MOUSE_POSITION) in events
+`],{input:Buffer.concat([press,motion,release]),timeout:3000,env:{...process.env,TERM:"xterm-256color",LINES:"24",COLUMNS:"80"}});
+      await mpage.mouse.move(...hit);
+      await mpage.mouse.down();
+      await output([...Buffer.from("\x1b[?1000h")]);
+      await mark();
+      await mpage.mouse.move(hit[0]+cellWidth,hit[1]);
+      await mpage.mouse.up();
+      assert.equal(await status(),"quiet","tracking changes invalidate held pointers and stale releases");
+      console.log("APKC_CHROMIUM_CELL_DRAG_MOTION_ACCEPTED_BY_REAL_NCURSES_OK");
+    }
+    await output([...Buffer.from("\x1b[?1002l"),...txctl(false)]);
     await mark();await tap();
     assert.equal(await status(),"quiet","disable leaves pointer local again");
     if(!mobile){

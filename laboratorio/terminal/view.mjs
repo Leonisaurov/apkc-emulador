@@ -391,8 +391,22 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
   }
   function onPointerMove(event){
     const press=mousePress;
-    if(press?.touch&&event.isTrusted&&press.id===event.pointerId
-       &&(Math.abs(event.clientX-press.x)>8||Math.abs(event.clientY-press.y)>8))mousePress=null;
+    if(!press||!event.isTrusted||press.id!==event.pointerId)return;
+    if(press.touch){
+      if(Math.abs(event.clientX-press.x)>8||Math.abs(event.clientY-press.y)>8)mousePress=null;
+      return; // Keep touch drag/pan local; never send a synthetic guest press.
+    }
+    if(!press.sent||destroyed||finished||suspended||!model.sgrMouseDrag||
+       press.version!==model.mouseModeVersion||event.shiftKey||event.metaKey)return;
+    const kind=press.button&3, mask=kind===0?1:kind===1?4:2;
+    if(!(event.buttons&mask))return;
+    const cell=mouseCell(event), prev=press.lastCell??press.cell;
+    if(!cell||(prev[0]===cell[0]&&prev[1]===cell[1]))return;
+    // Bound terminal input even if a high-frequency device crosses many cells.
+    if(press.sampledAt!==undefined&&event.timeStamp-press.sampledAt<25)return;
+    press.sampledAt=event.timeStamp;
+    const button=kind|32|(event.altKey?8:0)|(event.ctrlKey?16:0);
+    if(onInput(enc.encode(mouseWire(button,cell,false)))!==false)press.lastCell=cell;
   }
   function onPointerEnd(event){
     const press=mousePress;
@@ -406,7 +420,7 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
         if(!finished&&!destroyed&&!suspended&&press.version===model.mouseModeVersion)
           onInput(enc.encode(mouseWire(press.button,cell,false)+mouseWire(press.button,cell,true)));
       }
-    }else onInput(enc.encode(mouseWire(press.button,cell??press.cell,true)));
+    }else onInput(enc.encode(mouseWire(press.button,cell??press.lastCell??press.cell,true)));
   }
   function onWheel(event){
     if(destroyed||finished||suspended||!model.sgrMouseButtons||!event.isTrusted||
@@ -448,7 +462,7 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
     // Finish an already sent pointer press; an uncommitted touch has no
     // corresponding input to cancel. Clearing ownership prevents a stale up.
     if(press?.sent&&!finished&&model.sgrMouseButtons&&press.version===model.mouseModeVersion)
-      onInput(enc.encode(mouseWire(press.button,press.cell,true)));
+      onInput(enc.encode(mouseWire(press.button,press.lastCell??press.cell,true)));
     // Close the opted-in focus before hiding a still-focused terminal.
     // The ensuing DOM blur is deliberately ignored while suspended.
     if(!finished&&model.focusReporting&&doc.activeElement===screen)

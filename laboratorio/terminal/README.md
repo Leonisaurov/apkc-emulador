@@ -57,16 +57,18 @@ misma vista a una JVM en el invitado preparado con PTY.
   lógica; hasta cuatro marcas no espaciadoras o envolventes contiguas se adjuntan
   al glifo anterior, sin avanzar. Se omiten selectores de variación y teclas emoji.
   El ancho doble, los grafemas complejos,
-  la composición IME directa en la rejilla y el arrastre reportado por ratón
-  quedan pendientes. La terminal admite pulsar y soltar dentro de la rejilla
-  con el [protocolo SGR](https://invisible-island.net/xterm/ctlseqs/ctlseqs.html#h3-Extended-coordinates)
-  cuando el programa habilita tanto 1000 como 1006 (`XM` de terminfo). Un toque
-  envía una pulsación izquierda completa; un gesto de desplazamiento no.
-  Mayúsculas deja el ratón a la página para seleccionar texto. La rueda
-  vertical envía pulsos SGR 64/65 dentro de la rejilla; Ctrl/Mayúsculas, la
-  rueda horizontal y los gestos táctiles de desplazamiento quedan en el
-  navegador. No se informa movimiento ni coordenadas de pantalla o fuera
-  de la rejilla.
+  y la composición IME directa en la rejilla quedan pendientes. La terminal
+  admite pulsar y soltar dentro de la rejilla con el
+  [protocolo SGR](https://invisible-island.net/xterm/ctlseqs/ctlseqs.html#h3-Extended-coordinates)
+  cuando el programa habilita 1000 y 1006 (`XM` de terminfo). Con
+  [1002 y 1006](https://invisible-island.net/xterm/ctlseqs/ctlseqs.html#h3-Button-event-tracking)
+  también envía eventos de arrastre con un botón ya pulsado, al cambiar de celda y
+  separados al menos 25 ms durante el mismo gesto. No envía movimiento
+  sin pulsación, coordenadas de pantalla ni posiciones fuera de la rejilla.
+  Un toque envía una pulsación izquierda completa; desplazar con el dedo
+  sigue siendo un gesto del navegador. Mayúsculas deja el ratón a la página
+  para seleccionar texto. La rueda vertical envía pulsos SGR 64/65 dentro de
+  la rejilla; Ctrl/Mayúsculas y la rueda horizontal quedan en el navegador.
 - «Salida anterior» conserva en memoria hasta 160 líneas desplazadas por salto de
   línea o ajuste automático de la pantalla principal completa. No captura la
   pantalla alterna, el contenido oculto, imágenes ni desplazamientos de una

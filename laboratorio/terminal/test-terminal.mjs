@@ -980,6 +980,24 @@ assert.equal(mouseMode.sgrMouseButtons,false,"RIS clears guest subscription");
 console.log("APKC_TERMINAL_SGR_MOUSE_SPLIT_MODES_QUERY_AND_RESET_OK");
 
 
+// Cell motion is distinct from button-only mode and from the SGR wire encoding.
+assert.deepEqual(send("\x1b[?1002h\x1b[?1002$p",mouseMode),["\x1b[?1002;1$y"]);
+assert.equal(mouseMode.sgrMouseDrag,false,"do not report motion without SGR");
+send("\x1b[?1006h",mouseMode);
+assert.equal(mouseMode.sgrMouseDrag,true);
+const dragVersion=mouseMode.mouseModeVersion;
+send("\x1b[?1000l",mouseMode);
+assert.equal(mouseMode.mouseModeVersion,dragVersion,"resetting an inactive mode keeps ownership");
+assert.deepEqual(send("\x1b[?1000h\x1b[?1002$p",mouseMode),["\x1b[?1002;2$y"]);
+assert.equal(mouseMode.sgrMouseButtons,true);
+assert.equal(mouseMode.sgrMouseDrag,false);
+assert.equal(mouseMode.mouseModeVersion,dragVersion+1);
+send("\x1b[?1002h\x1b[?1003h",mouseMode);
+assert.equal(mouseMode.sgrMouseButtons,false,"unsupported all-motion cannot inherit a previous tracking mode");
+send("\x1b[?1002h\x1bc",mouseMode);
+assert.equal(mouseMode.sgrMouseDrag,false);
+console.log("APKC_TERMINAL_CELL_MOTION_NEGOTIATION_EXCLUSIVE_AND_RESET_OK");
+
 // Modified xterm navigation never drops the modifier or falls into C0.
 for(const applicationCursor of [false,true]){
   for(const [event,expected] of [
