@@ -59,7 +59,9 @@ incluida al volver a instalar un disco normal.
 detección por HTTP con recursos sintéticos. `test-chooser.cjs` comprueba
 el botón con Chromium táctil y un motor sustituido: no se carga el demo
 hasta el toque; una copia ausente, modificada o de mayor tamaño no
-arranca la VM y queda disponible el selector local. Estas pruebas no
+arranca la VM y queda disponible el selector local. Si eliges un JAR que
+no corresponde al disco, se limpia la selección para que el siguiente
+toque pueda abrir el demo incluido; no se inicia automáticamente. Estas pruebas no
 sustituyen la ejecución real de OpenJFX descrita abajo.
 
 ## Receta manual del primer ensayo (referencia histórica, anterior a FXML)

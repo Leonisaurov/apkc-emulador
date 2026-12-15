@@ -595,11 +595,23 @@ async function openDesktop(builtin) {
     : "La ventana X11 abrió, pero no se recibió la imagen a tiempo. Puedes volver a intentarlo."));
   try {
     if (!builtin) {
+      const rejectSelectedFx = () => {
+        if (preparedFx) throw new Error(missingPreparedFx);
+        if (canOpenPreparedFx()) {
+          // Keep the built-in choice reachable after an invalid manual pick;
+          // only a new explicit submit may request or launch it.
+          input.value = "";
+          throw new Error("Ese archivo no coincide con el demo de este disco. Pulsa Abrir demo JavaFX para usar el incluido.");
+        }
+        throw new Error("Este disco solo abre el demo JavaFX exacto con que se preparó.");
+      };
       const file = input.files[0];
       const mainCap = wideMain ? MAX_MAIN_JAR_V2 : MAX_LOCAL_JAR;
       const mainSize = preparedFx ? images.javafxDemoSize : file.size;
-      if (mainSize < 4 || mainSize > mainCap)
+      if (mainSize < 4 || mainSize > mainCap) {
+        if (javafx) rejectSelectedFx();
         throw new Error(`El archivo debe tener como máximo ${mainCap / MAX_LOCAL_JAR} MiB.`);
+      }
       const libraries = native || javafx ? [] : Array.from(dependencies.files);
       if (libraries.length > MAX_LOCAL_DEPENDENCIES || libraries.some(lib=>lib.size > MAX_LOCAL_JAR))
         throw new Error("Elige hasta 12 bibliotecas JAR, de hasta 1 MiB cada una.");
@@ -610,8 +622,8 @@ async function openDesktop(builtin) {
       if (javafx) {
         const pin = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)),
           byte => byte.toString(16).padStart(2,"0")).join("");
-        if (pin !== images.javafxSha256 || dependencies.files.length)
-          throw new Error(preparedFx ? missingPreparedFx : "Este disco solo abre el demo JavaFX exacto con que se preparó.");
+        if (active !== run) return;
+        if (pin !== images.javafxSha256 || dependencies.files.length) rejectSelectedFx();
       }
       if (active !== run) return;
       const extra = await Promise.all(libraries.map(async lib=>({name:lib.name,bytes:new Uint8Array(await lib.arrayBuffer())})));

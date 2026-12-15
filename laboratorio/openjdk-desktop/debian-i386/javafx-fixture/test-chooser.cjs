@@ -66,6 +66,19 @@ const server=http.createServer((q,r)=>{
     assert.equal(demoRequests,1);
     assert.match(await page.evaluate(()=>opts.cmdline),/apkc\.javafx=1/);
     assert.equal(await page.evaluate(()=>opts.net_device.type),"none");
+    await page.reload();
+    await page.getByText("Abre el demo JavaFX incluido o selecciona su copia local.").waitFor();
+    await select(Buffer.from(bytes).fill(0,4,5));
+    const beforeWrongFile=demoRequests;
+    await button.tap();
+    await page.getByText("Ese archivo no coincide con el demo de este disco. Pulsa Abrir demo JavaFX para usar el incluido.").waitFor({timeout:3000});
+    assert.equal(demoRequests,beforeWrongFile,"rejecting a chosen file must never execute the fallback automatically");
+    assert.equal(await page.evaluate(()=>typeof window.V86),"undefined");
+    assert.equal(await page.locator("#jar-file").inputValue(),"");
+    await button.tap();
+    await page.waitForFunction(()=>Boolean(window.opts));
+    assert.equal(demoRequests,beforeWrongFile+1);
+    console.log("APKC_JAVAFX_TACTILE_WRONG_LOCAL_FILE_RECOVERS_WITH_EXPLICIT_RETRY_OK");
     for (const bad of [Buffer.from(bytes).fill(0,4,5),Buffer.concat([bytes,Buffer.of(5)]),null]) {
       demo=bad;
       await page.reload();
