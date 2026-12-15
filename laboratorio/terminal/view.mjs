@@ -1,4 +1,4 @@
-import {TerminalModel,DIRECT_COLOR,MAX_TERMINAL_REPLY_BURST} from "./model.mjs";
+import {TerminalModel,DIRECT_COLOR,MAX_TERMINAL_REPLY_BURST,DEFAULT_TERMINAL_FG as DEFAULT_FG,DEFAULT_TERMINAL_BG as DEFAULT_BG} from "./model.mjs";
 import {MAX_TERMINAL_INPUT} from "./wire.mjs";
 
 const ANSI_KEYS={
@@ -25,7 +25,6 @@ const PALETTE=[...PALETTE16,...Array.from({length:216},(_,i)=>
   const shade=8+i*10;
   return `rgb(${shade},${shade},${shade})`;
 })];
-const DEFAULT_FG="#e4e9f0",DEFAULT_BG="#10151d";
 const enc=new TextEncoder();
 const SYNC_OUTPUT_LIMIT_MS=200;
 const INVERSE_NEUTRALS=new Map([[0,7],[7,0],[8,15],[15,8]]);
@@ -558,8 +557,14 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
       applySyncState();
       if(mousePress&&mousePress.version!==model.mouseModeVersion)mousePress=null;
       if(!finished&&replies.length){
-        const encoded=enc.encode(replies.slice(0,replyBudget(replies.length)).join(""));
-        if(encoded.length&&encoded.length<=MAX_TERMINAL_INPUT)onInput(encoded);
+        const limit=replyBudget(replies.length);
+        let count=0, bytesUsed=0;
+        for(;count<limit;count++){
+          const n=enc.encode(replies[count]).length;
+          if(bytesUsed+n>MAX_TERMINAL_INPUT)break;
+          bytesUsed+=n;
+        }
+        if(count)onInput(enc.encode(replies.slice(0,count).join("")));
       }
       schedule();
     },

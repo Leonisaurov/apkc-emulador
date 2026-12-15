@@ -481,3 +481,9 @@ antes de pedirlo. No prueba el transporte v86.
   como máximo 200 ms desde el primer inicio (reiniciar el lote no amplía
   ese plazo). Volver desde la GUI o terminar el proceso muestra el último
   estado sin esperar otro comando del programa.
+
+- [Consultas de colores predeterminados de xterm](https://invisible-island.net/xterm/ctlseqs/ctlseqs.html#h2-Operating-System-Commands):
+  `OSC 10;?` y `OSC 11;?` devuelven los colores RGB del panel virtual,
+  también en vídeo inverso. Sirven para que una TUI pueda elegir contraste.
+  No leen el tema, el portapapeles ni otros datos del anfitrión.
+  No se admiten cambios de color por OSC.

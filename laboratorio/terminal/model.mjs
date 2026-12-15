@@ -15,6 +15,8 @@ function directColor(rgb){
   return r===null||g===null||b===null?null:DIRECT_COLOR+((r<<16)|(g<<8)|b);
 }
 const MAX_COLUMNS=240, MAX_ROWS=80, MAX_CSI_CHARS=48, MAX_PARAMS=16;
+// Fixed virtual pane colors; no host theme, clipboard or CSS reads.
+export const DEFAULT_TERMINAL_FG="#e4e9f0",DEFAULT_TERMINAL_BG="#10151d";
 export const MAX_TERMINAL_REPLY_BURST=8;
 export const MAX_DSR_BURST=MAX_TERMINAL_REPLY_BURST; // existing status-report test/API alias
 const BASIC_DEVICE_ATTRIBUTES="\x1b[?1;0c"; // VT100 class, no optional hardware/extensions.
@@ -162,11 +164,16 @@ export class TerminalModel {
     if(!this.graphicMode)return;
     if(code<32||code>126){this.graphicMode=null;this.graphicPayload="";return;}
     const mode=this.graphicMode;
-    if(mode==="osc"||mode==="apc"){
-      const expected=mode==="osc"?"1337;":"G";
-      if(this.graphicHead.length<expected.length){
-        this.graphicHead+=ch;
-        if(!expected.startsWith(this.graphicHead))this.graphicMode=null;
+    if(mode==="osc"&&!this.graphicHead.endsWith(";")){
+      this.graphicHead+=ch;
+      if(!["1337;","10;","11;"].some(prefix=>prefix.startsWith(this.graphicHead)))this.graphicMode=null;
+      else if(this.graphicHead==="10;"||this.graphicHead==="11;")this.graphicMode="defaultColor";
+      return;
+    }
+    if(mode==="apc"){
+      if(!this.graphicHead){
+        this.graphicHead=ch;
+        if(ch!=="G")this.graphicMode=null;
         return;
       }
     }else if(mode==="dcs"){
@@ -180,12 +187,19 @@ export class TerminalModel {
       else this.graphicHead+=ch;
       return;
     }
-    const cap=mode==="status"?12:mode==="sixel"?SIXEL_MAX_BYTES:mode==="osc"?MAX_ITERM_OSC_CHARS:MAX_KITTY_APC_CHARS;
+    const cap=mode==="defaultColor"?1:mode==="status"?12:mode==="sixel"?SIXEL_MAX_BYTES:mode==="osc"?MAX_ITERM_OSC_CHARS:MAX_KITTY_APC_CHARS;
     if(this.graphicPayload.length>=cap){this.graphicMode=null;this.graphicPayload="";return;}
     this.graphicPayload+=ch;
   }
-  finishGraphic(replies){
+  finishGraphic(replies,terminator="\x1b\\"){
     const mode=this.graphicMode;
+    if(mode==="defaultColor"){
+      if(this.graphicPayload!=="?"||!replies||replies.length>=MAX_TERMINAL_REPLY_BURST)return;
+      const fg=(this.graphicHead==="10;")!==this.reverseScreen;
+      const rgb=(fg?DEFAULT_TERMINAL_FG:DEFAULT_TERMINAL_BG).slice(1).match(/../g).map(c=>c+c).join("/");
+      replies.push(`\x1b]${this.graphicHead}rgb:${rgb}${terminator}`);
+      return;
+    }
     // DECRQSS uses a separate bounded string, never an image decode slot.
     // Format each reply from virtual state only; don't echo request bytes.
     if(mode==="status"){
@@ -942,7 +956,7 @@ export class TerminalModel {
     }
     if(this.state==="string"||this.state==="stringEsc"){
       if(n===0x9c||(this.osc&&n===7)||(this.state==="stringEsc"&&ch==="\\")){
-        if(this.state!=="stringEsc"||ch==="\\")this.finishGraphic(replies);
+        if(this.state!=="stringEsc"||ch==="\\")this.finishGraphic(replies,n===7?"\x07":"\x1b\\");
         else this.resetGraphicTransfers();
         this.resetParser();return;
       }

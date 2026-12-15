@@ -1486,6 +1486,42 @@ assert curses.getmouse()[1:]==(4,3,0,curses.REPORT_MOUSE_POSITION)
   await realWallClock.close();
   console.log("APKC_CHROMIUM_NCURSES_SYNCHRONIZED_FRAME_TIMEOUT_RESUME_FINISH_OK");
 
+  const colors=await browser.newPage({viewport:{width:390,height:740},isMobile:true,hasTouch:true});
+  await colors.goto(url+"/fixture.html");
+  const bgReport=await colors.evaluate(()=>{
+    const e=new TextEncoder(),t=apkcTerminalFixture,receipt=document.querySelector("#receipt");
+    t.output(e.encode("\x1bc\x1b[?25lA\x1b]11;?\x07"));
+    return receipt.textContent;
+  });
+  const wire=text=>Buffer.from(text.slice(7).replaceAll(" ",""),"hex").toString("utf8");
+  assert.equal(wire(bgReport),"\x1b]11;rgb:1010/1515/1d1d\x07");
+  const screenColor=()=>colors.locator(".apkc-terminal").evaluate(el=>getComputedStyle(el).backgroundColor);
+  assert.equal(await screenColor(),"rgb(16, 21, 29)");
+  const entry=execFileSync("tput",["-T","xterm-256color","smcup"]);
+  const mixed=await colors.evaluate(entry=>{
+    const t=apkcTerminalFixture,e=new TextEncoder(),r=document.querySelector("#receipt");
+    t.output(Uint8Array.from(entry));
+    r.textContent="silent";
+    t.output(e.encode("\x1b]11;https://outside.invalid\x1b\\\x1b]52;c;?\x07"));
+    const negative=r.textContent;
+    t.output(e.encode("\x1b[?5h\x1b]11;?\x1b\\"));
+    return [negative,r.textContent];
+  },Array.from(entry));
+  assert.deepEqual([mixed[0],wire(mixed[1])],["silent","\x1b]11;rgb:e4e4/e9e9/f0f0\x1b\\"]);
+  await colors.waitForFunction(()=>getComputedStyle(document.querySelector(".apkc-terminal")).backgroundColor==="rgb(228, 233, 240)");
+  await colors.close();
+  const colorBurst=await browser.newPage({viewport:{width:390,height:740},isMobile:true,hasTouch:true});
+  await colorBurst.goto(url+"/fixture.html");
+  const burst=await colorBurst.evaluate(()=>{
+    const e=new TextEncoder(),t=apkcTerminalFixture,r=document.querySelector("#receipt");
+    t.output(e.encode("\x1b]11;?\x1b\\".repeat(16)));
+    return r.textContent;
+  });
+  const frame="\x1b]11;rgb:1010/1515/1d1d\x1b\\";
+  assert.equal(wire(burst),frame.repeat(Math.min(8,Math.floor(192/Buffer.byteLength(frame)))));
+  await colorBurst.close();
+  console.log("APKC_CHROMIUM_VIRTUAL_COLOR_OSC_MATCHES_DRAWN_REVERSE_PANE_OK");
+
 }finally{
   if(browser)await browser.close();
   server.close();

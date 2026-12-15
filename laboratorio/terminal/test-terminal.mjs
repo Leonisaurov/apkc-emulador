@@ -1180,3 +1180,16 @@ console.log("APKC_TERMINAL_ECMA_HORIZONTAL_SCROLL_REGIONS_BCE_AND_BUDGET_OK");
     ["\x1b[?2026;2$y","\x1b[?2026;2$y"]);
   console.log("APKC_TERMINAL_SYNCHRONIZED_OUTPUT_RECOGNIZED_AND_LIVE_MODEL_OK");
 }
+
+{
+  const b=new TerminalModel(16,4), os=(n,body="?",end="\x1b\\")=>"\x1b]"+n+";"+body+end;
+  const rgb=(n,text,end="\x1b\\")=>os(n,"rgb:"+text,end);
+  const fg="e4e4/e9e9/f0f0",bg="1010/1515/1d1d";
+  assert.deepEqual(send("\x1b]1",b),[]);
+  assert.deepEqual(send("0;?",b),[]);
+  assert.deepEqual(send("\x1b\\"+os(11,"?","\x07"),b),[rgb(10,fg),rgb(11,bg,"\x07")]);
+  assert.deepEqual(send("\x1b[?5h"+os(10)+os(11)+os(12)+os(11,"#ffffff")+os(10,"?;?"),b),[rgb(10,bg),rgb(11,fg)]);
+  assert.deepEqual(send("\u009d11;?\u009c"+os(11,"?\x18")+os(52,"c;?"),b),[rgb(11,fg)]);
+  assert.deepEqual(send("\x1bc"+os(11).repeat(10),b),Array(MAX_DSR_BURST).fill(rgb(11,bg)));
+  console.log("APKC_TERMINAL_OSC_DEFAULT_COLORS_EXACT_QUERY_ONLY_AND_BOUNDED_OK");
+}
