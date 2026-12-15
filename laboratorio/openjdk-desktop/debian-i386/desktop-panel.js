@@ -408,12 +408,19 @@ export function desktopPanel(vm, canvas, session, onMarker, onFrame, {tall=false
     };
     img.src = "data:image/png;base64," + data;
   }
-  function point(ev) {
-    const rect = canvas.getBoundingClientRect();
+  function transform() {
+    const {left, top, width, height} = canvas.getBoundingClientRect();
+    return {left, top, width, height, pixelsWide:canvas.width, pixelsHigh:canvas.height};
+  }
+  function sameTransform(a,b) {
+    return a.left===b.left && a.top===b.top && a.width===b.width && a.height===b.height &&
+      a.pixelsWide===b.pixelsWide && a.pixelsHigh===b.pixelsHigh;
+  }
+  function point(ev,rect) {
     if (!rect.width || !rect.height) return null;
-    const x = Math.floor((ev.clientX - rect.left) * canvas.width / rect.width);
-    const y = Math.floor((ev.clientY - rect.top) * canvas.height / rect.height);
-    return x >= 0 && x < canvas.width && y >= 0 && y < canvas.height ? x + " " + y : null;
+    const x = Math.floor((ev.clientX - rect.left) * rect.pixelsWide / rect.width);
+    const y = Math.floor((ev.clientY - rect.top) * rect.pixelsHigh / rect.height);
+    return x >= 0 && x < rect.pixelsWide && y >= 0 && y < rect.pixelsHigh ? x + " " + y : null;
   }
   function abandonPointer() {
     const active = pointer;
@@ -427,15 +434,18 @@ export function desktopPanel(vm, canvas, session, onMarker, onFrame, {tall=false
     if (inputBlocked() || !screenReady || canvas.hidden || ev.button !== 0 || !session.acceptsFrame()) return;
     if (!ev.isPrimary) { abandonPointer(); return; }
     if (pointer) return;
-    const origin = point(ev);
+    const layout = transform();
+    const origin = point(ev,layout);
     if (!origin) return;
     canvas.setPointerCapture(ev.pointerId);
     canvas.focus({preventScroll:true});
-    pointer = {id:ev.pointerId, x:ev.clientX, y:ev.clientY, origin, moved:false, held:false, next:null, last:null};
+    pointer = {id:ev.pointerId, x:ev.clientX, y:ev.clientY, origin, layout, moved:false, held:false, next:null, last:null};
   }
   function pumpDrag() {
     dragTimer = undefined;
-    if (!pointer?.held || !pointer.next) return;
+    if (!pointer?.held) return;
+    if (!sameTransform(pointer.layout,transform())) { abandonPointer(); return; }
+    if (!pointer.next) return;
     if (pointer.next !== pointer.last) {
       send("M " + pointer.next);
       pointer.last = pointer.next;
@@ -450,9 +460,11 @@ export function desktopPanel(vm, canvas, session, onMarker, onFrame, {tall=false
   }
   function move(ev) {
     if (!pointer || pointer.id !== ev.pointerId) return;
+    const layout = transform();
+    if (!sameTransform(pointer.layout,layout)) { abandonPointer(); return; }
     pointer.moved ||= Math.hypot(ev.clientX - pointer.x, ev.clientY - pointer.y) > 8;
     if (!pointer.moved || !dragSupported) return;
-    const target = point(ev);
+    const target = point(ev,layout);
     if (!target) { abandonPointer(); return; }
     if (!pointer.held) {
       clearTimeout(timer);
@@ -503,7 +515,11 @@ export function desktopPanel(vm, canvas, session, onMarker, onFrame, {tall=false
   }
   function up(ev) {
     if (!pointer || pointer.id !== ev.pointerId) return;
-    const target = point(ev);
+    // Do not dispatch the release coordinates from a new layout against the
+    // old press. This can happen during rotation or a mobile layout change.
+    const layout = transform();
+    if (!sameTransform(pointer.layout,layout)) { abandonPointer(); return; }
+    const target = point(ev,layout);
     if (canvas.hidden || !target) { abandonPointer(); return; }
     const active = pointer;
     pointer = null;

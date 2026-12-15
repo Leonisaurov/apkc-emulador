@@ -256,7 +256,7 @@ const server=http.createServer((q,r)=>{
     assert.equal(await toggle.getAttribute("aria-controls"),"openjdk");
     await page.getByText("first-local-line",{exact:true}).waitFor();
     await page.evaluate(()=>{
-      line(2,"APKC_TTY_DATA "+btoa("\nsecond-local-line"));
+      line(2,"APKC_TTY_DATA "+btoa("\r\nsecond-local-line"));
       line(0,png());
     });
     await page.getByText("second-local-line",{exact:true}).waitFor();
@@ -274,6 +274,37 @@ const server=http.createServer((q,r)=>{
       const visibleToggle=await toggle.boundingBox();
       assert(visibleToggle.y>=0&&visibleToggle.y+visibleToggle.height<=640);
       console.log("APKC_MIXED_MOBILE_VIEW_ACTIONS_STAY_VISIBLE_WITHOUT_OVERFLOW_OK");
+      const size=page.locator("#terminal-size");
+      const fit=page.getByRole("button",{name:"Ajustar al ancho",exact:true});
+      const resizes=()=>page.evaluate(()=>sent.filter(([port,msg])=>port===2&&/^R /.test(msg)).map(([,msg])=>msg.trim()));
+      await size.selectOption("compact");
+      assert.deepEqual(await resizes(),["R 18 48"]);
+      const metrics=()=>terminal.locator(".apkc-terminal").evaluate(screen=>{
+        const css=getComputedStyle(screen),cell=screen.querySelector(".apkc-terminal-cell-probe").getBoundingClientRect();
+        return {w:screen.clientWidth-parseFloat(css.paddingLeft)-parseFloat(css.paddingRight),cell:cell.width};
+      });
+      const portrait=await metrics();
+      assert(portrait.w<portrait.cell*48,"the old compact preset still overflows on a narrow phone");
+      const columns=({w,cell})=>Math.min(240, Math.max(16, Math.floor((w-1)/cell)));
+      const p=columns(portrait);
+      await fit.tap({timeout:3000});
+      assert.deepEqual(await resizes(),["R 18 48","R 18 "+p],"explicit fit keeps the PTY height");
+      assert.equal(await size.inputValue(),"fitted");
+      await page.waitForFunction(()=>{const screen=document.querySelector("#guest-terminal .apkc-terminal");
+        return screen.scrollWidth<=screen.clientWidth+1&&screen.scrollLeft===0;});
+      await fit.tap();
+      assert.deepEqual(await resizes(),["R 18 48","R 18 "+p],"fitting the same width sends nothing twice");
+      await page.setViewportSize({width:640,height:500});
+      const landscape=columns(await metrics());
+      assert(landscape>p);
+      assert.deepEqual(await resizes(),["R 18 48","R 18 "+p],"rotation alone never resizes the guest");
+      await fit.tap();
+      assert.deepEqual(await resizes(),["R 18 48","R 18 "+p,"R 18 "+landscape]);
+      await page.getByText("first-local-line",{exact:true}).waitFor();
+      await size.selectOption("normal");
+      assert.equal((await resizes()).at(-1),"R 24 80");
+      await page.setViewportSize({width:320,height:640});
+      console.log("APKC_MIXED_MOBILE_EXPLICIT_FIT_TERMINAL_COLUMNS_WITHOUT_VM_RESTART_OK",p,landscape);
     }
     await toggle.tap();
     await visible(canvas,true);

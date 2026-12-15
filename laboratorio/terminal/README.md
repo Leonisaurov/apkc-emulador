@@ -16,7 +16,11 @@ misma vista a una JVM en el invitado preparado con PTY.
   `resume()` muestra el último estado en un solo redibujo, sin robar el foco.
 - `onInput(bytes)` entrega pulsaciones y las respuestas DSR acotadas; `resize(cols, rows)` ajusta ambas
   pantallas y emite `onResize({cols, rows})` dentro de 16–240 columnas y
-  8–80 filas. Teclas de flecha, desplazamiento, Enter, Tab, Backspace,
+  8–80 filas. En una pantalla estrecha, **Ajustar al ancho** cambia solo
+  las columnas de la terminal visible y conserva las filas. No redimensiona
+  al rotar ni reinicia el JAR; como en los tamaños fijos, es la aplicación
+  invitada la que redibuja el contenido recortado o ampliado.
+  Teclas de flecha, desplazamiento, Enter, Tab, Backspace,
   Ctrl+A–Z y un carácter sencillo. Flechas, Inicio y Fin respetan el
   modo de cursor que activa la aplicación (DEC DECCKM), también en el
   teclado en pantalla para las cuatro flechas. Retroceso envía DEL por defecto;

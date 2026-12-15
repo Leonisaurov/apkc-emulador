@@ -385,6 +385,12 @@ terminalSize.addEventListener("change", () => {
   const size = {normal:[80,24], compact:[48,18], large:[100,30]}[terminalSize.value];
   if (size) active?.terminalView?.resize(...size);
 });
+document.getElementById("terminal-fit-width").addEventListener("click", () => {
+  const size = active?.terminalView?.fitWidth();
+  if(!size)return;
+  terminalSize.querySelector('option[value="fitted"]').textContent = `${size.cols} × ${size.rows} (ajustado)`;
+  terminalSize.value = "fitted";
+});
 
 function mixedView(run, graphical, focus = false) {
   if (active !== run || !run.mixed || !run.terminalView || (graphical && !run.graphicsReady)) return;

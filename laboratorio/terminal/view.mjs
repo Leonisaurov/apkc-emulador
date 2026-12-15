@@ -543,6 +543,23 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
   screen.addEventListener("keydown",input);
   win.addEventListener("resize",schedule);
   paint();
+  function resize(newCols,newRows){
+    if(destroyed||!model.resize(...bounded(newCols,newRows)))return false;
+    onResize({cols:model.cols,rows:model.rows});schedule();return true;
+  }
+  function fitWidth(){
+    if(destroyed||finished||suspended)return null;
+    const {width:cell}=cellProbe.getBoundingClientRect();
+    const style=win.getComputedStyle(screen);
+    // clientWidth excludes borders and scrollbar, but includes padding.
+    // Reserve one pixel for rounding at fractional widths.
+    const inner=screen.clientWidth-parseFloat(style.paddingLeft)-parseFloat(style.paddingRight);
+    if(!(cell>0)||!(inner>1))return null;
+    const [cols]=bounded(Math.floor((inner-1)/cell),model.rows);
+    resize(cols,model.rows);
+    screen.scrollLeft=0;
+    return {cols,rows:model.rows};
+  }
   return {
     element:screen,
     pasteText,suspend,resume,
@@ -568,10 +585,7 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
       }
       schedule();
     },
-    resize(newCols,newRows){
-      if(destroyed||!model.resize(...bounded(newCols,newRows)))return false;
-      onResize({cols:model.cols,rows:model.rows});schedule();return true;
-    },
+    resize,fitWidth,
     finish(){if(!destroyed){finished=true;mousePress=null;model.finish();releaseSync();schedule();}},
     focus(){if(!destroyed&&!suspended)screen.focus();},
     destroy(){

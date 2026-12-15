@@ -53,7 +53,8 @@
 #terminal-text-error { margin: 0; }
 .terminal-key-grid { display: flex; flex-wrap: wrap; gap: .35rem; }
 .terminal-key-grid button { min-width: 44px; }
-.terminal-size { display: flex; align-items: center; gap: .5rem; }
+.terminal-size { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+#terminal-fit-width { min-height: 44px; }
 
 .apkc-terminal-page { position: relative; width: max-content; min-width: 100%; }
 .apkc-terminal-images {
