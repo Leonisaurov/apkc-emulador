@@ -52,3 +52,27 @@ cuando se pruebe ese perfil: `-Xmx96m` limita el heap, no la memoria
 total. C1 añade compilación y code cache; este auxiliar también añade
 un proceso Java que una implementación integrada no necesitaría. No
 se midió RAM física ni se valida un teléfono o todos los JAR.
+
+## JAR original, selector C1 preparado
+
+`verify-direct.cjs` prueba la misma interacción con el JAR original
+directamente: no carga el auxiliar ni bibliotecas adicionales. Usa la
+distribución preparada con C1 descrita en `JAVA-DESKTOP-READY.md`,
+y el digest del disco preparado. El checkbox debe estar sin marcar
+antes de seleccionarlo para esta prueba.
+
+```sh
+mkdir -p /ruta/capturas
+disk=/ruta/dist/java-desktop/guest-disk
+pin=$(cat /ruta/dist/java-desktop/mixed-x11-c1-profile.sha256)
+CHROME=/ruta/chromium node verify-direct.cjs http://127.0.0.1:8765 "$disk" "$pin" /ruta/charmap.jar /ruta/capturas
+```
+
+En Chromium táctil 425 × 825 y el invitado aislado, se vio el mensaje
+del tamaño inválido y el botón OK en el mismo cuadro. Después del
+toque, un cuadro todavía mostró el diálogo; otros dos ya no lo
+mostraron, pero aún decían 0. El siguiente cuadro confirmó a la vez
+tamaño 30 y ausencia del diálogo. Solo entonces se cerró normalmente
+la sesión. El disco probado tiene SHA-256
+`962893b57526e5d35693f020709812b40c77e19172cc6f84a9bacea38e9e79ed`.
+No implica pruebas en un teléfono físico ni cambia la opción por defecto.
