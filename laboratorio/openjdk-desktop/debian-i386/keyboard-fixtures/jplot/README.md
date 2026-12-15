@@ -59,3 +59,35 @@ pero durante la observación no apareció un gráfico verificable. El
 reproductor afirma sólo la importación y la asignación de columnas:
 captura por recortes RGB la fila, su selección y el panel de datos.
 Pasó `node --check`; no se reinició la VM para ese guion abreviado.
+
+## Botón de gráfica en 1024 × 768
+
+Usa una copia descartable del perfil mixto de 1024 × 768, con soporte
+de argumentos de arranque y el mismo archivo de prueba `curve.dat` de
+arriba en `/tmp/apkc-user/curve.dat`. Para este disco descartable,
+regenera las huellas `*.sha256` de los perfiles **ya habilitados**
+después de agregar el archivo. No habilites perfiles no preparados.
+No se cambia la aplicación, su JAR, ni la admisión de ejecutables.
+
+```sh
+CHROME=/ruta/chromium node verify-manual-wide.cjs http://127.0.0.1:8765 JPlot.jar
+```
+
+El JAR oficial arranca con sólo la ruta del archivo hospedado dentro
+del invitado, sin `-s` ni envoltorio. Se cotejan los píxeles exactos
+del botón y de las columnas seleccionadas, y se comprueba la ausencia
+de la curva. Un toque en el botón real de gráfica precede al cotejo
+de cinco regiones azules de la curva (X, X²): 12, 14, 15, 18 y 7
+píxeles en el piloto. El último grupo está alrededor de x=859, fuera
+del ancho anterior de 800; una región fuera de la curva exige cero.
+El arranque y los redibujados pueden tardar en este invitado. El
+refresco manual de la vista, si hace falta mientras se espera, sólo
+solicita capturas a X11, no entrada al programa. El cierre y las
+peticiones exclusivamente de lectura a loopback se comprueban.
+
+Piloto: Chromium táctil emulado 425 × 825, Debian i386/OpenJDK 17
+en v86 sin NIC, medio de entrada de sólo lectura y UID 1000.
+No cubre todos los gráficos o ventanas de JPlot, el selector de
+archivos, teléfonos físicos ni movimiento de ventanas. Opcionalmente
+pasa un directorio privado **existente** como tercer argumento para
+guardar capturas nuevas. No se incluyen capturas ni binarios.
