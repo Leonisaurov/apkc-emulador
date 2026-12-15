@@ -201,3 +201,21 @@ para una imagen nueva.
 La rama `java-se-preview` incluye el workflow **Java desktop readiness**
 para ejecutar la comprobación de fuente y Chromium al cambiar el laboratorio.
 No arranca la máquina invitada, no usa JAR externos ni publica una distribución.
+
+### Comprobación desde una caché vacía
+
+En la rama `java-se-preview`, el flujo **Java desktop readiness** puede
+hacer una compilación limpia completa. Pide `clean_build` al ejecutarlo
+manualmente (si GitHub ofrece el flujo en la rama por defecto), o incluye
+`[java-clean]` en el mensaje del último commit de un push que active el
+flujo. La prueba arranca dos veces el invitado real con Chromium/v86:
+abre y vuelve de una ventana Swing en la misma sesión, y en el otro
+arranque usa solo la consola. Solo pasa si termina ambas pruebas y el
+disco conserva el mismo SHA-256. Los archivos de la prueba se eliminan;
+esto no publica un disco ni prueba compatibilidad con cualquier JAR.
+Este Chromium usa un viewport táctil simulado; no es una prueba en Android.
+
+El mismo control se puede ejecutar con las dependencias de compilación,
+Playwright y Chromium instalados:
+
+    bash laboratorio/verify-java-desktop-clean.sh
