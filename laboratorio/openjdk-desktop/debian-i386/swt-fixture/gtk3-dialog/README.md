@@ -11,37 +11,63 @@ Necesitas el ZIP original de SWT 4.9 Linux x86 de Eclipse, los once
 DEB fijados en [el manifiesto GTK3](../gtk3-preflight/manifest.json),
 JDK 21.0.13.1 (para reproducir el JAR exacto), `debugfs`,
 `dpkg-deb` y `glib-compile-schemas`. No instales SWT en el host.
-El ZIP de Eclipse se obtiene por separado; el preparador **no** lo
-descarga ni acepta sustitutos por nombre. Reutiliza el
-[invitado solo ventanas](../../../../JAVA-DESKTOP-READY.md) generado
-desde este mismo checkout (`stage.py --offline --local-jar-loader --legacy-java-views`,
-sin perfiles adicionales); conserva su SHA-256 al prepararlo.
+El preparador es offline: reúne previamente el
+[ZIP oficial de Eclipse 4.9 Linux x86](https://archive.eclipse.org/eclipse/downloads/drops4/R-4.9-201809060745/swt-4.9-gtk-linux-x86.zip)
+(3 944 854 bytes) y los once paquetes `addon` del manifiesto,
+guardados como `<package>.deb`. Verifica el SHA-512 del ZIP y el
+SHA-256 de su `swt.jar` contra la sección `eclipse` del manifiesto;
+el preparador repite ambas verificaciones y rechaza sustitutos por
+nombre. Una descarga de otra arquitectura o un JAR suelto no sirven.
 
-Desde la raíz del repositorio, con rutas absolutas y sin espacios:
+La distribución estándar mixta no sirve como base. Reutiliza los
+[insumos fijados del escritorio Java](../../../../JAVA-DESKTOP-READY.md):
+define `V86` como el directorio con v86, BIOS y TinyCore 11.0, `DEBS`
+como la caché Debian base, `GTK3_DEBS` como los once extras,
+`ECLIPSE_ZIP` como el archivo descargado y `JDK21` como el JDK fijado.
+Usa rutas absolutas sin espacios. Desde la raíz del repositorio:
 
 ```sh
-proof=laboratorio/openjdk-desktop/debian-i386/swt-fixture/gtk3-dialog
+work=$(mktemp -d)
+tool=laboratorio/openjdk-desktop/debian-i386
+proof="$tool/swt-fixture/gtk3-dialog"
+base="$work/base"
+profile="$work/profile"
+dist="$work/dist"
+export PATH="$JDK21/bin:$PATH"
+
+python3 "$proof/test-prepare-local.py"
+python3 "$tool/extract-tinycore-kernel.py" "$V86/TinyCore-11.0.iso" "$work/vmlinuz"
+python3 "$tool/compile-bridge.py" "$work/bridge.jar"
+python3 "$tool/stage.py" --offline --local-jar-loader --legacy-java-views \
+    "$DEBS" "$work/bridge.jar" "$base"
+base_sha256=$(sha256sum "$base/desktop.ext2" | cut -d' ' -f1)
+
 python3 "$proof/prepare-local.py" "$ECLIPSE_ZIP" "$GTK3_DEBS" \
-    "$BASE/desktop.ext2" "$JDK21" "$PROFILE" --base-sha256 "$BASE_SHA256"
-cp "$BASE/boot.gz" "$PROFILE/boot.gz"
-sh laboratorio/preparar-java-desktop-ui.sh "$DIST"
-python3 laboratorio/preparar-java-desktop.py "$DIST" "$V86" "$KERNEL" "$PROFILE"
-python3 laboratorio/servir.py "$DIST" --java-desktop-only
+    "$base/desktop.ext2" "$JDK21" "$profile" --base-sha256 "$base_sha256"
+cp "$base/boot.gz" "$profile/boot.gz"
+sh laboratorio/preparar-java-desktop-ui.sh "$dist"
+python3 laboratorio/preparar-java-desktop.py "$dist" "$V86" "$work/vmlinuz" "$profile"
+printf 'JAR de prueba: %s\n' "$profile/swt-probe.jar"
+python3 laboratorio/servir.py --java-desktop-only "$dist"
 ```
 
-`PROFILE` y `DIST` deben ser rutas nuevas. La salida de preparación
+Abre `http://127.0.0.1:8765/java-desktop/` en Chromium, en el mismo equipo
+que sirve la distribución. En **JAR local**, selecciona el `swt-probe.jar`
+que se imprimió y pulsa **Abrir JAR**. No abras ni ejecutes el JAR en
+el sistema anfitrión. El preparador solo compila el fixture, usando el JAR
+oficial como dependencia, y comprueba la copia del disco; no ejecuta SWT.
+
+`profile` y `dist` deben ser rutas nuevas. Calcula aproximadamente 1.5 GiB libres mientras están las tres copias del disco. La salida de preparación
 contiene solo `desktop.ext2` y `swt-probe.jar`; si falla SHA, compilación
 o lectura de la copia, no publica nada. Es una **copia local privada**.
 Se comprueban el ZIP oficial, el JAR de Eclipse, el fixture compilado y
 bytes de GTK3/GDK/esquemas después de escrituras al ext2. El perfil no
 se anuncia como capacidad de un cargador normal. Se activa únicamente
 con el fixture exacto después de validarlo, no por extensión o nombre.
-En el navegador abre `$PROFILE/swt-probe.jar` con **Abrir JAR**. No subas
-ni publiques el runtime, el disco, el ZIP ni binarios de Eclipse.
+No subas ni publiques el runtime, el disco, el ZIP ni binarios de Eclipse.
 
 ```sh
-python3 "$proof/test-prepare-local.py"
-CHROME=/ruta/chromium node "$proof/verify.cjs" http://127.0.0.1:8765 "$PROFILE/swt-probe.jar"
+CHROME=/ruta/chromium node "$proof/verify.cjs" http://127.0.0.1:8765 "$profile/swt-probe.jar"
 ```
 
 La prueba Python no arranca una VM; prueba el límite de preparación,

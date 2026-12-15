@@ -1543,6 +1543,21 @@ assert curses.getmouse()[1:]==(4,3,0,curses.REPORT_MOUSE_POSITION)
   await charset.close();
   console.log("APKC_CHROMIUM_DEC_UK_SWITCH_WITH_REAL_NCURSES_ACS_OK");
 
+  const region=await browser.newPage({viewport:{width:390,height:740},isMobile:true,hasTouch:true});
+  await region.goto(url+"/fixture.html");
+  const nc=(...args)=>execFileSync("tput",["-T","xterm-256color",...args]);
+  const moving=Buffer.concat([
+    Buffer.from("\x1bc"),nc("csr","2","5"),nc("cup","3","4"),nc("cuu","9"),nc("u7"),
+    nc("cud","9"),nc("u7"),nc("cup","1","4"),nc("cuu","9"),nc("u7"),
+    nc("cup","8","4"),nc("cud","99"),nc("u7")
+  ]);
+  await region.evaluate(bytes=>apkcTerminalFixture.output(Uint8Array.from(bytes)),Array.from(moving));
+  const receipt=await region.locator("#receipt").textContent();
+  assert.equal(Buffer.from(receipt.slice(7).replaceAll(" ",""),"hex").toString("ascii"),
+    "\x1b[3;5R\x1b[6;5R\x1b[1;5R\x1b[24;5R");
+  await region.close();
+  console.log("APKC_CHROMIUM_NCURSES_VERTICAL_MOTION_STOPS_AT_SCROLLING_REGION_OK");
+
 }finally{
   if(browser)await browser.close();
   server.close();

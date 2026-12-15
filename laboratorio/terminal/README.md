@@ -492,3 +492,8 @@ antes de pedirlo. No prueba el transporte v86.
 - La designación `ESC ( A` del [juego británico de DEC](https://vt100.net/visual/v220-ug.pdf#page=172)
   convierte `#` en `£` y conserva el resto de ASCII. Sustituye el juego
   ACS en ese banco sin cambiar otros bancos ni caracteres Unicode.
+
+- El [movimiento vertical relativo de DEC](https://vt100.net/dec/ek-vt101-ug-002.pdf#page=84)
+  (CUU y CUD) respeta el margen de desplazamiento que encuentra en su
+  dirección, incluso cuando DECOM está apagado. El posicionamiento
+  absoluto y VPR conservan sus propios límites.

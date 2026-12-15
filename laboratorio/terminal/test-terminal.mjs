@@ -1226,3 +1226,17 @@ console.log("APKC_TERMINAL_ECMA_HORIZONTAL_SCROLL_REGIONS_BCE_AND_BUDGET_OK");
   assert.match(row(0,b),/^#/);
   console.log("APKC_TERMINAL_DEC_UK_DESIGNATION_REPLACES_ACS_AND_IS_BANKED_OK");
 }
+
+{
+  const b=new TerminalModel(18,10);
+  const commands="\x1b[3;6r\x1b[?6l"
+    +"\x1b[4;7H\x1b[99A\x1b[6n\x1b[99B\x1b[6n"
+    +"\x1b[1;2H\x1b[99B\x1b[6n\x1b[10;2H\x1b[99A\x1b[6n"
+    +"\x1b[2;3H\x1b[99A\x1b[6n\x1b[9;3H\x1b[99B\x1b[6n"
+    +"\x1b[4;5H\x1b[99E\x1b[6n\x1b[99F\x1b[6n";
+  assert.deepEqual(send(commands,b),["\x1b[3;7R","\x1b[6;7R",
+    "\x1b[6;2R","\x1b[3;2R","\x1b[1;3R","\x1b[10;3R","\x1b[6;1R","\x1b[3;1R"]);
+  assert.deepEqual(send("\x1b[?6h\x1b[2;4H\x1b[99A\x1b[6n\x1b[99B\x1b[6n",b),["\x1b[1;4R","\x1b[4;4R"]);
+  assert.deepEqual(send("\x1b[?6l\x1b[4;4H\x1b[99e\x1b[6n",b),["\x1b[10;4R"],"VPR still follows DECOM/addressing rather than CUD");
+  console.log("APKC_TERMINAL_RELATIVE_VERTICAL_RESPECTS_FAR_MARGIN_WITHOUT_DECOM_OK");
+}

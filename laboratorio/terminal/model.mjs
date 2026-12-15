@@ -497,6 +497,13 @@ export class TerminalModel {
     const b=this.screen;
     b.x=clamp(x,0,this.cols-1);b.y=clamp(y,b.origin?b.top:0,b.origin?b.bottom:this.rows-1);b.wrap=false;
   }
+  verticalCursor(delta,lineStart=false){
+    // A relative cursor command cannot cross the far scrolling margin
+    // in its direction of travel, even with absolute addressing (DECOM off).
+    const b=this.screen, row=b.y+delta;
+    const limit=delta<0?(b.y>=b.top?b.top:0):(b.y<=b.bottom?b.bottom:this.rows-1);
+    this.cursor(lineStart?0:b.x,delta<0?Math.max(row,limit):Math.min(row,limit));
+  }
   save(dec=false){
     const b=this.screen;
     b.saved={x:b.x,y:b.y,attr:this.attr,g0:b.g0,g1:b.g1,g2:b.g2,g3:b.g3,gl:b.gl,origin:dec?b.origin:null,protectedText:dec?b.protectedText:null};
@@ -899,16 +906,16 @@ export class TerminalModel {
         if(p.length===1&&this.lastGraphic!==null)
           for(let i=0;i<Math.min(n,MAX_COLUMNS);i++)this.put(this.lastGraphic);
         break;
-      case "A":this.cursor(x,y-n);break;
-      case "e":if(p.length!==1)break; // VPR
-      case "B":this.cursor(x,y+n);break;
+      case "A":this.verticalCursor(-n);break;
+      case "e":if(p.length===1)this.cursor(x,y+n);break; // VPR uses addressing, not CUD margins.
+      case "B":this.verticalCursor(n);break;
       case "a":if(p.length!==1)break; // HPR
       case "C":this.cursor(x+n,y);break;
       case "D":this.cursor(x-n,y);break;
       case "j":if(p.length===1)this.cursor(x-n,y);break; // ECMA-48 HPB
       case "k":if(p.length===1)this.cursor(x,y-n);break; // ECMA-48 VPB
-      case "E":this.cursor(0,y+n);break;
-      case "F":this.cursor(0,y-n);break;
+      case "E":this.verticalCursor(n,true);break;
+      case "F":this.verticalCursor(-n,true);break;
       case "I":case "Z":if(p.length===1)this.tab(n,final==="I");break;
       case "g":
         if(p.length===1&&p[0]===0)this.tabs[x]=0;
