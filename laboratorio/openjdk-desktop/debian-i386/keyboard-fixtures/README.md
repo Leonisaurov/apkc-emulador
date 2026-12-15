@@ -36,6 +36,17 @@ En una pasada real, el JAR original abrió su ventana, descartó el aviso por fa
 
 `--invert` también verifica que el menú real de AWT muestre **Edit → Invert**, activa ese elemento con el puntero y confirma que los mismos 4096 píxeles cambien de negro puro a blanco puro. La ejecución de referencia completó el cierre de sesión (la VM quedó nula) y salió con código cero. El menú tardó aproximadamente 99 segundos en aparecer en esa ejecución; el resultado demuestra la operación, no buen rendimiento ni compatibilidad de todas las funciones de ImageJ.
 
+Con `--mobile-histogram`, usa un huésped 640×480 servido desde
+`WORK/dist` y Chromium con pantalla táctil emulada de 390×844.
+El arnés toca **Analyze → Histogram** y exige que aparezcan los controles
+List, Copy y Log junto con el recuento 4096, la media 0 y la moda 0
+(4096 ocurrencias). Sin pulsar la opción, el menú no contiene esas
+estadísticas. La [documentación de Histogram](https://imagej.net/ij/docs/menus/analyze.html#hist)
+describe el cálculo. En la pasada de referencia se observaron las cifras
+exactas en la ventana original; el recorte no incluía el título y el
+criterio inicial que lo exigía no llegó a completar el cierre de sesión.
+No se probó exportar el histograma ni ejecutar en un teléfono físico.
+
 Con `--mobile-roi`, el mismo arnés usa Chromium con pantalla táctil
 emulada de 390×844. Toca el aviso, el menú y el diálogo AWT, crea
 el lienzo negro de 64×64 y arrastra sobre él para seleccionar una

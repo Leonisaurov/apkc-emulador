@@ -8,11 +8,12 @@ const {chromium} = require('playwright');
 const {performance} = require('node:perf_hooks');
 
 const [work, server, jar, operation] = process.argv.slice(2);
-assert(operation === undefined || operation === '--invert' || operation === '--mobile-roi');
-const mobile=operation==='--mobile-roi';
+assert(operation === undefined || operation === '--invert' || operation === '--mobile-roi' || operation === '--mobile-histogram');
+const histogram=operation==='--mobile-histogram';
+const mobile=operation==='--mobile-roi'||histogram;
 const digest = crypto.createHash('sha256').update(fs.readFileSync(jar)).digest('hex');
 assert.equal(digest, '28dad2da5c0231beb7bcba050050f4458a9e0ea8b1d3981e8cc609f053233b26');
-const serv = spawn('python3', [server, path.join(work, 'dist'), '--port', '0'],
+const serv = spawn('python3', [server, path.join(work, 'dist'), '--port', '0', ...(histogram ? ['--java-desktop-only'] : [])],
   {stdio:['ignore','pipe','inherit']});
 (async () => {
   const base = await new Promise((resolve,reject) => {
@@ -34,7 +35,7 @@ const serv = spawn('python3', [server, path.join(work, 'dist'), '--port', '0'],
   });
   let report;
   try {
-    await page.goto(new URL('java-desktop/',base).href);
+    await page.goto(new URL('/java-desktop/',base).href);
     await page.getByLabel('JAR local',{exact:true}).setInputFiles(jar);
     await page.getByRole('button',{name:'Abrir JAR',exact:true}).click();
     report = setInterval(async()=>{try{
@@ -45,7 +46,7 @@ const serv = spawn('python3', [server, path.join(work, 'dist'), '--port', '0'],
     for (const mark of ['NIC_FREE','CD_READ_ONLY','UID_CAPS_GUARD_OK','SHA256 '+digest])
       assert(serial.includes('APKC_LOCAL_JAR_'+mark),mark);
     const canvas = page.getByLabel('Pantalla de OpenJDK');
-    if (mobile) await page.evaluate(()=>{
+    if (operation==='--mobile-roi') await page.evaluate(()=>{
       const target=document.getElementById('openjdk');
       window.imagejTouch=[];
       window.imagejPointerWire=[];
@@ -185,7 +186,7 @@ const serv = spawn('python3', [server, path.join(work, 'dist'), '--port', '0'],
       await canvas.screenshot({path:path.join(work,'imagej-after-invert.png')});
       console.log('IMAGEJ_REAL_EDIT_INVERT_64x64_EXACT',JSON.stringify(conversion),digest);
     }
-    if (mobile) {
+    if (operation==='--mobile-roi') {
       // Real browser touch contacts on the original application's black canvas.
       await canvas.scrollIntoViewIfNeeded();
       const box=await canvas.boundingBox();
@@ -232,6 +233,30 @@ const serv = spawn('python3', [server, path.join(work, 'dist'), '--port', '0'],
       const screenshot=await page.evaluate(()=>document.getElementById('openjdk').toDataURL('image/png').split(',')[1]);
       fs.writeFileSync(path.join(work,'imagej-mobile-roi.png'),Buffer.from(screenshot,'base64'));
       console.log('APKC_IMAGEJ_REAL_MOBILE_AWT_TAP_DRAG_ROI_OK',digest,JSON.stringify({bounds,pointer,touches:types.length}));
+    }
+    if (histogram) {
+      function wordInLast(scanName, bounds, psm, word) {
+        const file=path.join(work,'imagej-'+scanName+'-'+capture+'.png');
+        const row=execFileSync('tesseract',[file,'stdout','--psm',String(psm),'tsv'],{stdio:['ignore','pipe','ignore']})
+          .toString().split('\n').map(line=>line.split('\t')).find(line=>word.test(line[11]?.trim()||''));
+        assert(row, 'menu word missing in accepted frame');
+        return [bounds[0]+Math.floor((+row[6]+(+row[8])/2)/6),bounds[1]+Math.floor((+row[7]+(+row[9])/2)/6)];
+      }
+      const header=[140,30,497,31];
+      await scan('analyze-label',header,7,t=>/Analyze/i.test(t));
+      await click(...wordInLast('analyze-label',header,7,/^Analyze$/i));
+      const menu=[250,56,365,370];
+      await scan('histogram-menu',menu,6,t=>/Histogram/i.test(t));
+      const menuImage=path.join(work,'imagej-histogram-menu-'+capture+'.png');
+      const menuBefore=execFileSync('tesseract',[menuImage,'stdout','--psm','6'],{stdio:['ignore','pipe','ignore']}).toString();
+      const stats=t=>/Count:\s*4096\b/i.test(t)&&/Mean:\s*0\b/i.test(t)&&/Mode:\s*0\s*\(4096\)/i.test(t);
+      assert(!stats(menuBefore),'Histogram statistics appeared before the menu selection');
+      await click(...wordInLast('histogram-menu',menu,6,/^Histogram$/i));
+      const info=[0,88,640,390];
+      // X11 may clip the title of this second child window. The independent
+      // counts and the three plot controls identify the actual result panel.
+      await scan('histogram-result',info,11,t=>stats(t)&&/\bList\b/i.test(t)&&/\bCopy\b/i.test(t)&&/\bLog\b/i.test(t));
+      console.log('IMAGEJ_ORIGINAL_TOUCH_HISTOGRAM_4096_ZERO_MEAN_OK');
     }
     await page.getByRole('button',{name:'Cerrar sesión'}).click();
     await page.waitForFunction(()=>window.vm===null&&!document.getElementById('boot-jar').disabled, null, {timeout:30_000});
