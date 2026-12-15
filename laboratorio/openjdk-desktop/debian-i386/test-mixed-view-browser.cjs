@@ -324,6 +324,43 @@ const server=http.createServer((q,r)=>{
       await page.setViewportSize({width:320,height:640});
       console.log("APKC_MIXED_MOBILE_EXPLICIT_FIT_TERMINAL_COLUMNS_WITHOUT_VM_RESTART_OK",p,landscape);
     }
+    if(!bridgeFailure){
+      const expand=page.getByRole("button",{name:"Ampliar terminal",exact:true});
+      const sentBefore=await page.evaluate(()=>sent.length);
+      await expand.tap();
+      await terminal.and(page.getByRole("dialog")).waitFor();
+      assert(await page.evaluate(()=>document.querySelector("main > h1").inert));
+      assert(await page.getByRole("button",{name:"Ver ventana X11",exact:true}).isVisible());
+      const viewport=async()=>page.evaluate(()=>{
+        const term=document.querySelector("#guest-terminal"),keys=document.querySelector("#terminal-input");
+        const t=term.getBoundingClientRect(),k=keys.getBoundingClientRect(),v=window.visualViewport;
+        return {top:t.top,bottom:t.bottom,keyBottom:k.bottom,visibleBottom:v.offsetTop+v.height};
+      });
+      await page.setViewportSize({width:320,height:350});
+      await page.waitForFunction(()=>document.querySelector("#guest-terminal").getBoundingClientRect().height===visualViewport.height);
+      const geometry=await viewport();
+      assert(geometry.keyBottom<=geometry.visibleBottom&&geometry.bottom<=geometry.visibleBottom&&geometry.top>=0,
+        "touch keys remain above the resized visual viewport");
+      assert.equal(await page.evaluate(n=>sent.slice(n).some(([p,msg])=>p===2&&msg.startsWith("R ")),sentBefore),false);
+      const keyboard=page.getByRole("button",{name:"Abrir teclado de la terminal",exact:true});
+      await keyboard.tap();
+      assert(await page.evaluate(()=>document.activeElement.matches(".apkc-terminal-ime")));
+      await page.keyboard.insertText("z");
+      assert(await page.evaluate(()=>sent.some(([p,msg])=>p===2&&msg==="I eg==\n")));
+      await page.getByRole("button",{name:"Mostrar más teclas y opciones",exact:true}).tap();
+      assert(await page.locator("#terminal-manual-text > summary").isVisible());
+      await page.getByRole("button",{name:"Ocultar teclas y opciones adicionales",exact:true}).tap();
+      assert(await page.locator("#terminal-manual-text > summary").isHidden());
+      await page.getByRole("button",{name:"Ver ventana X11",exact:true}).tap();
+      await visible(canvas,true);
+      assert.equal(await page.evaluate(()=>document.querySelector("main > h1").inert||document.body.classList.contains("terminal-expanded-page")),false);
+      await toggle.tap();
+      await visible(terminal,true);
+      assert(await expand.isVisible());
+      assert(await page.evaluate(()=>vmCount===1));
+      await page.setViewportSize({width:320,height:640});
+      console.log("APKC_MOBILE_TERMINAL_EXPANDED_KEYS_FIT_VISUAL_VIEWPORT_WITHOUT_REBOOT_OK");
+    }
     await toggle.tap();
     await visible(canvas,true);
     await page.locator("#refresh-frame").tap();

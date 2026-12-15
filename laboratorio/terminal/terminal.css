@@ -50,17 +50,17 @@
 }
 @media (prefers-reduced-motion: no-preference) {
   /* Use one slow cadence for SGR 5 and 6; don't animate unattended panes. */
-  .apkc-terminal:focus .apkc-terminal-text-blink {
+  .apkc-terminal:focus-within .apkc-terminal-text-blink {
     animation: apkc-terminal-blink 1.2s step-end infinite;
   }
-  .apkc-terminal:focus .apkc-terminal-cursor[data-cursor-style="1"] {
+  .apkc-terminal:focus-within .apkc-terminal-cursor[data-cursor-style="1"] {
     animation: apkc-cursor-block 1.2s step-end infinite;
   }
-  .apkc-terminal:focus .apkc-terminal-cursor:is([data-cursor-style="3"],[data-cursor-style="5"]) {
+  .apkc-terminal:focus-within .apkc-terminal-cursor:is([data-cursor-style="3"],[data-cursor-style="5"]) {
     animation: apkc-cursor-line 1.2s step-end infinite;
   }
 }
-.apkc-terminal:not(:focus) .apkc-terminal-cursor { opacity: .65; }
+.apkc-terminal:not(:focus-within) .apkc-terminal-cursor { opacity: .65; }
 #guest-terminal { width: 100%; min-width: 0; }
 #terminal-input { margin-block-start: .5rem; }
 #terminal-text { min-width: 0; width: 100%; }
@@ -90,4 +90,49 @@
   font-weight: 400;
   vertical-align: baseline;
   white-space: pre;
+}
+
+
+.terminal-workspace-bar { display: flex; flex-wrap: wrap; gap: .25rem; margin-block-end: .35rem; }
+body.terminal-expanded-page { overflow: hidden; }
+#guest-terminal.terminal-expanded {
+  display: grid;
+  grid-template-rows: auto minmax(0,1fr) auto;
+  position: fixed;
+  inset: var(--terminal-vp-top,0) auto auto var(--terminal-vp-left,0);
+  inline-size: var(--terminal-vp-width,100vw);
+  block-size: var(--terminal-vp-height,100dvh);
+  padding: max(.25rem,env(safe-area-inset-top)) max(.35rem,env(safe-area-inset-right))
+           max(.3rem,env(safe-area-inset-bottom)) max(.35rem,env(safe-area-inset-left));
+  z-index: 9;
+  color: CanvasText;
+  background: Canvas;
+  min-width: 0;
+  overscroll-behavior: contain;
+}
+.terminal-expanded .terminal-workspace-bar {
+  flex-wrap: nowrap; overflow: auto; scrollbar-width: thin;
+}
+.terminal-expanded .terminal-workspace-bar > button {
+  flex: 0 0 auto; padding-inline: .45rem; white-space: nowrap;
+}
+.terminal-expanded #terminal-surface {
+  min-height: 0; min-width: 0; display: flex; flex-direction: column;
+}
+.terminal-expanded .apkc-terminal-frame { min-height: 0; flex: 1 1 auto; }
+.terminal-expanded .apkc-terminal { height: 100%; overscroll-behavior: contain; }
+.terminal-expanded .apkc-terminal-history { flex: 0 0 auto; }
+.terminal-expanded:not(.terminal-expanded-tools) .apkc-terminal-history { display: none; }
+.terminal-expanded .apkc-terminal-history > pre { max-height: min(6rem,20vh); }
+.terminal-expanded #terminal-input {
+  margin-block-start: .25rem; max-width: none; max-height: min(10rem,36dvh); overflow: auto;
+  display: flex; flex-direction: column; align-items: stretch; gap: .25rem;
+}
+.terminal-expanded:not(.terminal-expanded-tools) #terminal-input { max-height: none; overflow: visible; }
+.terminal-expanded:not(.terminal-expanded-tools) #terminal-input > :not(.terminal-key-grid) { display: none; }
+.terminal-expanded #terminal-input > .terminal-key-grid {
+  order: -1; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: thin;
+}
+.terminal-expanded #terminal-input > .terminal-key-grid > button {
+  padding-inline: .45rem; flex: 0 0 auto; white-space: nowrap;
 }

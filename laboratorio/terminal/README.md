@@ -84,6 +84,11 @@ misma vista a una JVM en el invitado preparado con PTY.
   sigue siendo un gesto del navegador. Mayúsculas deja el ratón a la página
   para seleccionar texto. La rueda vertical envía pulsos SGR 64/65 dentro de
   la rejilla; Ctrl/Mayúsculas y la rueda horizontal quedan en el navegador.
+- **Ampliar terminal** usa el espacio visible de la pestaña y mantiene
+  una fila de teclas abajo, incluso al reducirse la pantalla por el teclado.
+  **Más** abre el historial y las opciones; si ya hay una ventana X11,
+  **Ventana** vuelve a ella sin reiniciar el JAR. La vista ampliada no cambia
+  ni las filas ni las columnas del invitado salvo que pulses **Ancho**.
 - Con foco en la consola o en «Salida anterior», **Ctrl+Mayús+C**
   copia el texto seleccionado en ese panel si Chromium entrega el atajo
   y permite escribir en el portapapeles. Sin selección no copia nada;

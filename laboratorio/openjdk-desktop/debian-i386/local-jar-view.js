@@ -107,7 +107,75 @@ const terminalTextError = document.getElementById("terminal-text-error");
 let terminalTextComposing = false;
 const terminalSize = document.getElementById("terminal-size");
 const terminalEncoder = new TextEncoder();
+const terminalExpand = document.getElementById("terminal-expand");
+const terminalWorkspaceWindow = document.getElementById("terminal-workspace-window");
+const terminalWorkspaceFit = document.getElementById("terminal-workspace-fit");
+const terminalWorkspaceMore = document.getElementById("terminal-workspace-more");
+const viewport = window.visualViewport;
+let expandedTerminal = null, inertSiblings = [];
 let terminalCSS;
+
+function syncTerminalViewport() {
+  if (!expandedTerminal) return;
+  const {width,height,offsetLeft,offsetTop} = viewport ??
+    {width:window.innerWidth,height:window.innerHeight,offsetLeft:0,offsetTop:0};
+  if (![width,height,offsetLeft,offsetTop].every(Number.isFinite) || width<=0 || height<=0) return;
+  for (const [name,value] of Object.entries({width,height,left:offsetLeft,top:offsetTop}))
+    terminalArea.style.setProperty("--terminal-vp-"+name, value+"px");
+}
+
+function syncTerminalWorkspace() {
+  terminalExpand.hidden = !active?.terminalView || active.closing || terminalArea.hidden;
+  terminalWorkspaceWindow.hidden = !expandedTerminal || !active?.mixed || !active.graphicsReady || active.graphical;
+  terminalWorkspaceFit.hidden = terminalWorkspaceMore.hidden = !expandedTerminal;
+}
+
+function setTerminalExpanded(on, refocus = false) {
+  if ((on && (!active?.terminalView || active.graphical || active.closing)) || on === Boolean(expandedTerminal)) return;
+  expandedTerminal = on ? active : null;
+  terminalArea.classList.toggle("terminal-expanded", on);
+  document.body.classList.toggle("terminal-expanded-page", on);
+  terminalExpand.setAttribute("aria-pressed", String(on));
+  terminalExpand.textContent = on ? "Reducir" : "Ampliar terminal";
+  terminalExpand.setAttribute("aria-label", on ? "Reducir terminal" : "Ampliar terminal");
+  if (on) {
+    terminalArea.setAttribute("role","dialog");
+    terminalArea.setAttribute("aria-modal","true");
+    inertSiblings = [...terminalArea.parentElement.children].filter(node=>node!==terminalArea&&!node.inert);
+    for (const node of inertSiblings) node.inert = true;
+    viewport?.addEventListener("resize",syncTerminalViewport);
+    viewport?.addEventListener("scroll",syncTerminalViewport);
+    window.addEventListener("resize",syncTerminalViewport);
+    syncTerminalViewport();
+  } else {
+    viewport?.removeEventListener("resize",syncTerminalViewport);
+    viewport?.removeEventListener("scroll",syncTerminalViewport);
+    window.removeEventListener("resize",syncTerminalViewport);
+    for (const node of inertSiblings) node.inert = false;
+    inertSiblings = [];
+    for (const name of ["width","height","left","top"]) terminalArea.style.removeProperty("--terminal-vp-"+name);
+    terminalArea.removeAttribute("role");
+    terminalArea.removeAttribute("aria-modal");
+    terminalArea.classList.remove("terminal-expanded-tools");
+    terminalWorkspaceMore.setAttribute("aria-expanded","false");
+    terminalWorkspaceMore.textContent="Más";
+    terminalWorkspaceMore.setAttribute("aria-label","Mostrar más teclas y opciones");
+  }
+  syncTerminalWorkspace();
+  if (refocus) terminalExpand.focus({preventScroll:true});
+}
+
+terminalExpand.addEventListener("click", () => setTerminalExpanded(!expandedTerminal,true));
+terminalWorkspaceMore.addEventListener("click", () => {
+  if (!expandedTerminal) return;
+  const open=terminalArea.classList.toggle("terminal-expanded-tools");
+  terminalWorkspaceMore.setAttribute("aria-expanded",String(open));
+  terminalWorkspaceMore.textContent=open?"Menos":"Más";
+  terminalWorkspaceMore.setAttribute("aria-label",open?"Ocultar teclas y opciones adicionales":"Mostrar más teclas y opciones");
+});
+terminalWorkspaceWindow.addEventListener("click", () => {
+  if (active && active===expandedTerminal && !active.closing) mixedView(active,true,true);
+});
 
 let guestTextComposing = false;
 // IME candidate confirmation can cause implicit submission even after
@@ -281,8 +349,10 @@ function loadTerminal() {
 let retainedTerminal;
 async function end(run, reason, keepTerminal = false) {
   if (!run || run !== active) return;
+  setTerminalExpanded(false);
   clearGamepad(run);
   active = null;
+  syncTerminalWorkspace();
   stopping = true;
   run.lifecycle.terminate();
   run.demoRead?.abort();
@@ -400,25 +470,28 @@ terminalSize.addEventListener("change", () => {
   const size = {normal:[80,24], compact:[48,18], large:[100,30]}[terminalSize.value];
   if (size) active?.terminalView?.resize(...size);
 });
-document.getElementById("terminal-fit-width").addEventListener("click", () => {
+function fitTerminalWidth() {
   const size = active?.terminalView?.fitWidth();
   if(!size)return;
   terminalSize.querySelector('option[value="fitted"]').textContent = `${size.cols} × ${size.rows} (ajustado)`;
   terminalSize.value = "fitted";
-});
+}
+document.getElementById("terminal-fit-width").addEventListener("click", fitTerminalWidth);
+terminalWorkspaceFit.addEventListener("click",fitTerminalWidth);
 
 function mixedView(run, graphical, focus = false) {
   if (active !== run || !run.mixed || !run.terminalView || (graphical && !run.graphicsReady)) return;
   // A first window still needs to be detected while text is visible.
   // After admission, only the selected view paints; neither side relaunches
   // or pauses the guest process.
-  if (graphical) run.terminalView.suspend();
+  if (graphical) {setTerminalExpanded(false);run.terminalView.suspend();}
   else {
     captureWarning.hidden=true;
     if (run.graphicsReady) run.panel.suspendPresentation();
   }
   run.graphical = graphical;
   terminalArea.hidden = terminalInput.hidden = graphical;
+  syncTerminalWorkspace();
   refresh.hidden = canvas.hidden = guestKeys.hidden = !graphical;
   if (graphical) run.panel.resumePresentation();
   else run.terminalView.resume();
@@ -501,6 +574,7 @@ function attachTerminal(run, mountTerminal, createTerminalWire) {
         onInput:bytes=>wire.input(bytes),onResize:geometry=>wire.resize(geometry)});
       terminalSize.value = "normal";
       terminalArea.hidden = terminalInput.hidden = false;
+      syncTerminalWorkspace();
       status.textContent = "Consola Java lista.";
       if (run.mixed) {
         mixedView(run, run.graphicsReady, run.graphicsReady);
