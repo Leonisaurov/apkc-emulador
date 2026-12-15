@@ -52,6 +52,13 @@ CHROME=/ruta/chromium node verify.cjs http://127.0.0.1:8765 \
 La ruta del JAR en `--builtin` se usa para comparar el hash del invitado,
 no para cargar un archivo desde el navegador. Omitir `--builtin` prueba
 el selector manual.
+La opción `--wrong-file` junto con `--prepared --builtin` comprueba
+también la recuperación desde una copia local alterada. En Chromium
+táctil/v86, el primer toque rechazó un JAR con un solo byte modificado
+sin pedir el demo ni el motor; el segundo abrió el demo exacto. El
+botón JavaFX cambió el píxel de azul a verde y «Cerrar sesión» liberó
+la VM. Marcador: `APKC_REAL_OPENJFX_EXPLICIT_RETRY_TOUCH_BUTTON_AND_CLOSE_OK`.
+
 El perfil vincula disco y demo y elimina el marcador y la copia
 incluida al volver a instalar un disco normal.
 

@@ -1,7 +1,8 @@
 const {chromium}=require("playwright");
 const assert=require("node:assert/strict"), fs=require("node:fs"), crypto=require("node:crypto");
 const [rawOrigin,jar,...options]=process.argv.slice(2), origin=rawOrigin?.replace(/\/$/,"");
-const prepared=options.includes("--prepared"), builtin=options.includes("--builtin");
+const prepared=options.includes("--prepared"), builtin=options.includes("--builtin"), recovery=options.includes("--wrong-file");
+assert(!recovery || builtin);
 assert(!builtin || prepared, "--builtin requires --prepared");
 assert(/^http:\/\/127\.0\.0\.1:\d+$/.test(origin));
 (async()=>{
@@ -10,12 +11,13 @@ assert(/^http:\/\/127\.0\.0\.1:\d+$/.test(origin));
   try {
     page=await browser.newPage({viewport:{width:425,height:825},isMobile:true,hasTouch:true});
     const errors=[], forbidden=[];
-    let demoRequests=0;
+    let demoRequests=0, engineRequests=0;
     page.on("pageerror",e=>errors.push(e.message));
     page.on("websocket",ws=>forbidden.push(ws.url()));
     await page.route("**/*",r=>{
       const q=r.request();
       if(q.method()==="GET"&&q.url()===origin+"/java-desktop/fxcolor.jar")demoRequests++;
+      if(q.method()==="GET"&&q.url()===origin+"/java-desktop/libv86.js")engineRequests++;
       if(q.method()==="GET"&&q.url().startsWith(origin+"/java-desktop/")&&q.postData()===null)return r.continue();
       forbidden.push(q.method()+" "+q.url());return r.abort();
     });
@@ -30,6 +32,18 @@ assert(/^http:\/\/127\.0\.0\.1:\d+$/.test(origin));
       assert.equal(demoRequests,0,"the exact demo is not requested before the tap");
     } else {
       await page.getByLabel("JAR local",{exact:true}).setInputFiles(jar);
+    }
+    if(recovery) {
+      const input=page.getByLabel("JAR local",{exact:true});
+      const wrong=fs.readFileSync(jar);
+      wrong[wrong.length-1]^=1;
+      await input.setInputFiles({name:"fxcolor.jar",mimeType:"application/java-archive",buffer:wrong});
+      await launch.tap();
+      await page.getByText("Ese archivo no coincide con el demo de este disco. Pulsa Abrir demo JavaFX para usar el incluido.").waitFor();
+      assert.equal(await input.inputValue(),"");
+      assert.equal(await page.evaluate(()=>typeof window.V86),"undefined");
+      assert.deepEqual([demoRequests,engineRequests],[0,0]);
+      console.log("APKC_REAL_OPENJFX_WRONG_LOCAL_JAR_REJECTED_BEFORE_ANY_BOOT_OR_FETCH");
     }
     await launch.tap();
     timer=setInterval(async()=>{try {console.log("FX_PROGRESS",await page.locator("#status").innerText(),(await page.evaluate(()=>window.serial||"")).slice(-260));}catch{}},12000);
@@ -68,6 +82,10 @@ assert(/^http:\/\/127\.0\.0\.1:\d+$/.test(origin));
     await page.waitForFunction(()=>window.vm===null, null, {timeout:30_000});
     assert.deepEqual([errors,forbidden],[[],[]]);
     assert.equal(demoRequests,builtin?1:0,"only built-in launch requests the demo");
+    if (recovery) {
+      assert.equal(engineRequests,1);
+      console.log("APKC_REAL_OPENJFX_EXPLICIT_RETRY_TOUCH_BUTTON_AND_CLOSE_OK");
+    }
     if (builtin) console.log("APKC_REAL_OPENJFX_ONE_TAP_OFFLINE_DEMO_OK");
     console.log("APKC_REAL_OPENJFX11_GTK2_I386_SOFTWARE_TOUCH_CHANGES_PIXEL_OK",hash);
   }catch(e){if(page)console.error("FX_STATUS",await page.locator("#status").innerText(),(await page.evaluate(()=>window.serial||"")).slice(-4000));throw e;}
