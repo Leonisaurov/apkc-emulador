@@ -9,6 +9,7 @@ import threading
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
+from desktop_pins import SWT_PROBE, SWT_PROBE_SHA256, SWT_PROFILE
 from servir import Handler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -18,7 +19,24 @@ def require(ok, message):
         raise SystemExit(message)
 
 
-def check(dist, expect_jar_intake_v2=False):
+def verify_swt(dist, sizes):
+    marker, probe = dist / SWT_PROFILE, dist / SWT_PROBE
+    disk = dist / "java-desktop" / "guest-disk"
+    require(all(path.is_file() and not path.is_symlink() for path in (marker, probe, disk))
+            and marker.stat().st_size == 65 and 4 < probe.stat().st_size <= 1 << 20,
+            "SWT: faltan los archivos locales del perfil dedicado.")
+    require(not any(name in sizes for name in
+                    ("javafxSha256", "mixedX11Version", "ttyVersion", "elfSha256", "xcalcBuiltIn",
+                     "jarIntakeVersion", "x11TallVersion", "x11WideVersion")),
+            "SWT: el perfil dedicado no debe anunciar otros perfiles.")
+    for path, pin in ((disk, marker.read_bytes().rstrip(b"\n")),
+                      (probe, SWT_PROBE_SHA256.encode("ascii"))):
+        with path.open("rb") as stream:
+            require(hashlib.file_digest(stream, "sha256").hexdigest().encode("ascii") == pin,
+                    f"SWT: no coincide el archivo fijado: {path.name}.")
+
+
+def check(dist, expect_jar_intake_v2=False, expect_swt=False):
     root = dist / "java-desktop"
     with ThreadingHTTPServer(
         ("127.0.0.1", 0), partial(Handler, directory=str(dist))
@@ -33,6 +51,8 @@ def check(dist, expect_jar_intake_v2=False):
         try:
             with get("sizes") as response:
                 sizes = json.load(response)
+            swt = expect_swt or any((dist / name).exists() or (dist / name).is_symlink()
+                                    for name in (SWT_PROFILE, SWT_PROBE))
             marker = root / "javafx-profile.sha256"
             javafx = marker.exists() or marker.is_symlink() or "javafxSha256" in sizes
             intake_pin = root / "jar-intake-v2.sha256"
@@ -43,7 +63,18 @@ def check(dist, expect_jar_intake_v2=False):
                         and intake_pin.is_file() and not intake_pin.is_symlink()
                         and sizes.get("jarIntakeVersion") == 2,
                         "JAR v2: falta el pin exacto del disco o hay perfiles incompatibles.")
-            if javafx:
+            if swt:
+                require(not javafx and not expect_jar_intake_v2,
+                        "SWT: no se puede verificar junto con un perfil incompatible.")
+                verify_swt(dist, sizes)
+                for name in (SWT_PROFILE, SWT_PROBE):
+                    try:
+                        with get("../" + name):
+                            raise SystemExit("El perfil SWT debe conservar sus archivos en el host.")
+                    except HTTPError as error:
+                        require(error.code == 404, f"Respuesta inesperada: HTTP {error.code}.")
+                        error.close()
+            elif javafx:
                 demo_pin = sizes.get("javafxSha256", "")
                 length = sizes.get("javafxDemoSize")
                 require(isinstance(demo_pin, str) and re.fullmatch(r"[0-9a-f]{64}", demo_pin)
@@ -81,7 +112,7 @@ def check(dist, expect_jar_intake_v2=False):
         finally:
             server.shutdown()
             worker.join()
-    profile = "JAVAFX" if javafx else "MIXED"
+    profile = "SWT_GTK3" if swt else "JAVAFX" if javafx else "MIXED"
     print(f"APKC_DESKTOP_{profile}_HTTP_RANGE_CHECKS_OK (no guest boot)")
 
 
@@ -90,5 +121,7 @@ if __name__ == "__main__":
     parser.add_argument("dist", type=Path)
     parser.add_argument("--expect-jar-intake-v2", action="store_true",
                         help="require the installed exact v2 disk pin and HTTP advertisement")
+    parser.add_argument("--expect-swt-gtk3", action="store_true",
+                        help="require the dedicated legacy SWT profile and local pinned probe")
     options = parser.parse_args()
-    check(options.dist.resolve(), options.expect_jar_intake_v2)
+    check(options.dist.resolve(), options.expect_jar_intake_v2, options.expect_swt_gtk3)

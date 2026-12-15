@@ -19,6 +19,27 @@ SHA-256 de su `swt.jar` contra la sección `eclipse` del manifiesto;
 el preparador repite ambas verificaciones y rechaza sustitutos por
 nombre. Una descarga de otra arquitectura o un JAR suelto no sirven.
 
+### Un comando
+
+Con la caché base de APKC y los insumos SWT ya descargados, guarda el
+ZIP con su nombre exacto `swt-4.9-gtk-linux-x86.zip` y los once DEB en
+`addons/` dentro de `CACHE_SWT`. Añade el JDK y las herramientas de
+compilación habituales al `PATH`. El directorio de salida debe ser nuevo:
+
+```sh
+python3 laboratorio/build-java-desktop-local.py DIST_SWT \
+    --cache CACHE_APKC --swt-cache CACHE_SWT --swt-jdk JDK21 --offline --serve
+```
+
+Abre el enlace local y elige `DIST_SWT/swt-probe.jar` en **JAR local**.
+Ese JAR es el fixture de APKC, no el JAR de Eclipse. Permanece en el
+disco y no se descarga desde el servidor. Solo el fixture exacto
+recibe SWT/GTK3; el comando no añade esa capacidad a otros JAR.
+Para volver a servir el mismo directorio, usa `--reuse --serve`
+sin repetir las opciones de compilación.
+
+### Preparación manual
+
 La distribución estándar mixta no sirve como base. Reutiliza los
 [insumos fijados del escritorio Java](../../../../JAVA-DESKTOP-READY.md):
 define `V86` como el directorio con v86, BIOS y TinyCore 11.0, `DEBS`

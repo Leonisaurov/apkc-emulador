@@ -10,3 +10,8 @@ KERNEL = 'e44a37f8ba1dcd92faa809469d5fa1ffff7093684380af450c696f2333d37056'
 TINYCORE_ISO = '778fc3788d9df3de72970827968b2b195aca827401db6f6f9cbdb737d4300bda'
 XCALC_DEB_SIZE = 680_492
 XCALC_DEB_SHA256 = 'f80dd35d29fb196e67dca247dfc6d4675510cddc3b2a8b0fff62be1b192671ce'
+
+# Local, opt-in GTK3 witness. Its guest independently admits only this pin.
+SWT_PROBE = 'swt-probe.jar'
+SWT_PROBE_SHA256 = '4a442d0f0643c7f41146623aa535b74c3e049ed3b18ea27eb2044205fe258f5e'
+SWT_PROFILE = 'swt-gtk3-profile.sha256'

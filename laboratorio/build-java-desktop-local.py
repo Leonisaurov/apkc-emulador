@@ -14,7 +14,7 @@ import tarfile
 import tempfile
 from urllib.parse import urlparse
 
-from desktop_pins import TINYCORE_ISO, V86
+from desktop_pins import SWT_PROBE, SWT_PROFILE, TINYCORE_ISO, V86
 
 LAB = Path(__file__).resolve().parent
 DESKTOP = LAB / "openjdk-desktop/debian-i386"
@@ -22,6 +22,12 @@ NPM = "https://registry.npmjs.org/v86/-/v86-0.5.494.tgz"
 BIOS = "https://raw.githubusercontent.com/copy/v86/3d290f2fcdde31e41a70374fc87fc6ba19bc6849/bios/"
 ISO = "https://i.copy.sh/TinyCore-11.0.iso"
 SNAPSHOT = "https://snapshot.debian.org/file/"
+SWT = DESKTOP / "swt-fixture"
+
+
+def sha(path, algorithm="sha256"):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, algorithm).hexdigest()
 
 
 class DownloadError(RuntimeError):
@@ -33,8 +39,7 @@ class DownloadError(RuntimeError):
 def valid(path, digest, size=None):
     if not path.is_file() or path.is_symlink() or size is not None and path.stat().st_size != size:
         return False
-    with path.open("rb") as stream:
-        return hashlib.file_digest(stream, "sha256").hexdigest() == digest
+    return sha(path) == digest
 
 
 def curl(url, destination, limit):
@@ -130,6 +135,24 @@ def verify_javafx_cache(cache):
                                "usa el archivo exacto del manifiesto javafx-fixture/debs.lock")
 
 
+def verify_swt_cache(cache):
+    pins = json.loads((SWT / "gtk3-preflight/manifest.json").read_text())
+    zip_pin = pins["eclipse"]
+    archive = cache / Path(zip_pin["url"]).name
+    if (not archive.is_file() or archive.is_symlink()
+            or archive.stat().st_size != zip_pin["zip_bytes"]
+            or sha(archive, "sha512") != zip_pin["sha512"]):
+        raise RuntimeError(f"SWT: falta o no coincide el ZIP oficial exacto: {archive}")
+    addons = cache / "addons"
+    for row in pins["packages"]:
+        if row["role"] != "addon":
+            continue
+        path = addons / (row["package"] + ".deb")
+        if not valid(path, row["sha256"], int(row["size"])):
+            raise RuntimeError(f"SWT: falta o no coincide el DEB fijado: {path}")
+    return archive, addons
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("dist", type=Path, help="new output directory, or prepared directory with --reuse")
@@ -142,6 +165,10 @@ def main():
                         help="prepare the reviewed mixed profile for main JARs up to 2 MiB")
     parser.add_argument("--javafx-cache", type=Path, metavar="DIRECTORY",
                         help="prepare only the pinned offline OpenJFX desktop demo from two cached DEBs")
+    parser.add_argument("--swt-cache", type=Path, metavar="DIRECTORY",
+                        help="prepare the pinned offline SWT 4.9 GTK3 probe (official ZIP and addons/)")
+    parser.add_argument("--swt-jdk", type=Path, metavar="DIRECTORY",
+                        help="JDK used to compile the exact SWT probe (21.0.13.1)")
     parser.add_argument("--serve", action="store_true", help="after verification, run the Java desktop server in the foreground on loopback")
     parser.add_argument("--port", type=int, help="local port with --serve (8765 by default, 0 chooses a free port)")
     parser.add_argument("--reuse", action="store_true", help="verify and serve an existing build without touching its files or cache")
@@ -154,6 +181,11 @@ def main():
         parser.error("--terminfo is not available in the dedicated JavaFX profile")
     if args.jar_intake_v2 and (args.c1 or args.javafx_cache is not None):
         parser.error("--jar-intake-v2 cannot be combined with --c1 or the dedicated JavaFX profile")
+    if (args.swt_cache is None) != (args.swt_jdk is None):
+        parser.error("--swt-cache and --swt-jdk are required together")
+    if args.swt_cache is not None and (not args.offline or args.javafx_cache is not None
+                                      or args.c1 or args.terminfo or args.jar_intake_v2):
+        parser.error("--swt-cache requires --offline and cannot be combined with other profiles")
     port = args.port if args.port is not None else 8765
     dist = args.dist.absolute()
 
@@ -164,7 +196,8 @@ def main():
 
     if args.reuse:
         if (not args.serve or args.cache is not None or args.offline or args.c1
-                or args.terminfo or args.jar_intake_v2 or args.javafx_cache is not None):
+                or args.terminfo or args.jar_intake_v2 or args.javafx_cache is not None
+                or args.swt_cache is not None):
             parser.error("--reuse requires --serve and does not accept build options")
         if not dist.is_dir() or dist.is_symlink():
             parser.error("--reuse requires an existing distribution directory (not a symlink)")
@@ -182,8 +215,15 @@ def main():
         tools.append("go")
     else:
         tools.extend(("javac", "jar"))
-    if args.c1:
+    if args.c1 or args.swt_cache is not None:
         tools.append("debugfs")
+    if args.swt_cache is not None:
+        tools.append("glib-compile-schemas")
+        args.swt_jdk = args.swt_jdk.resolve()
+        for command in ("javac", "jar"):
+            executable = args.swt_jdk / "bin" / command
+            if not executable.is_file() or not os.access(executable, os.X_OK):
+                parser.error(f"--swt-jdk lacks executable {executable}")
     if args.terminfo:
         tools.append("tic")
     if not args.offline:
@@ -203,6 +243,7 @@ def main():
         if args.javafx_cache is not None:
             fx_cache = args.javafx_cache.resolve()
             verify_javafx_cache(fx_cache)
+        swt_cache = verify_swt_cache(args.swt_cache.resolve()) if args.swt_cache is not None else None
         prepare_v86(cache / "v86", args.offline)
         prepare_debs(cache / "debs", args.offline)
         with tempfile.TemporaryDirectory(prefix=".apkc-build-", dir=dist.parent) as work:
@@ -215,19 +256,40 @@ def main():
             run(DESKTOP / "extract-tinycore-kernel.py", cache / "v86/TinyCore-11.0.iso", kernel)
             run(DESKTOP / "compile-bridge.py", bridge)
             profile = (["--local-javafx-packages", fx_cache] if fx_cache is not None
+                       else ["--legacy-java-views"] if swt_cache is not None
                        else ["--local-x11-wide", *(["--local-mixed-c1"] if args.c1 else []),
                              *(["--local-tty-terminfo"] if args.terminfo else []),
                              *(["--local-jar-v2"] if args.jar_intake_v2 else [])])
             run(DESKTOP / "stage.py", "--offline", "--local-jar-loader",
                 *profile, cache / "debs", bridge, artifacts)
+            if swt_cache is not None:
+                # Use only the compiled fixture and the verified overlay,
+                # never the source ZIP/JAR as input to the browser chooser.
+                overlay = root / "swt"
+                base = artifacts / "desktop.ext2"
+                base_pin = sha(base)
+                run(SWT / "gtk3-dialog/prepare-local.py", *swt_cache, base, args.swt_jdk,
+                    overlay, "--base-sha256", base_pin)
+                if sha(base) != base_pin:
+                    raise RuntimeError("SWT: el disco base cambió durante la preparación")
+                shutil.copyfile(artifacts / "boot.gz", overlay / "boot.gz")
+                base.unlink()  # Owned temporary image; avoid a third full disk copy.
+                artifacts = overlay
             subprocess.run(["sh", LAB / "preparar-java-desktop-ui.sh", root / "dist"], check=True)
             run(LAB / "preparar-java-desktop.py", root / "dist", cache / "v86", kernel, artifacts)
+            if swt_cache is not None:
+                (artifacts / SWT_PROBE).rename(root / "dist" / SWT_PROBE)
+                disk_pin = sha(root / "dist" / "java-desktop" / "guest-disk")
+                (root / "dist" / SWT_PROFILE).write_text(disk_pin + "\n", encoding="ascii")
             run(LAB / "verify-java-desktop-dist.py", root / "dist",
-                *(["--expect-jar-intake-v2"] if args.jar_intake_v2 else []))
+                *(["--expect-jar-intake-v2"] if args.jar_intake_v2 else []),
+                *(["--expect-swt-gtk3"] if swt_cache is not None else []))
             (root / "dist").rename(dist)
     except (KeyError, OSError, RuntimeError, subprocess.CalledProcessError, tarfile.TarError) as error:
         parser.exit(1, f"No se pudo preparar APKC Java: {error}\n")
     print(f'Distribución local preparada: {dist}', flush=True)
+    if args.swt_cache is not None:
+        print(f'Fixture SWT para el selector local: {dist / SWT_PROBE}', flush=True)
     if args.serve:
         serve()
 

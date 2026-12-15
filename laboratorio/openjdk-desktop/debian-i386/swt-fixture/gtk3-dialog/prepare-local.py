@@ -14,8 +14,11 @@ import zipfile
 ARCHIVE = ('sha512', 'dac3b7199e15e1ee49df39fd0744ccffddfa13bf23cc0e6d0058481fb106b07e493'
                     'b9d97b4158dcaeb8fffa2691cdb7c8f3a9a72683600724c9a28f847ab12f6')
 RUNTIME = ('sha256', 'f1bc65241dbb0291d2e5da108943963e88d1e0765703573a5db5e7e368e1dfae')
-FIXTURE = ('sha256', '4a442d0f0643c7f41146623aa535b74c3e049ed3b18ea27eb2044205fe258f5e')
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parents[3]))
+from desktop_pins import SWT_PROBE_SHA256
+
+FIXTURE = ('sha256', SWT_PROBE_SHA256)
 GTK = HERE.parent / 'gtk3-preflight'
 ANCHOR = '''  as_user "$JAVA" -Xint -XX:ActiveProcessorCount=1 -Xmx96m -Djava.awt.headless=false \\
    "$@" > /tmp/apkc-user/application.log 2>&1 || result=$?

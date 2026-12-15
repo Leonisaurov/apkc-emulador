@@ -159,7 +159,7 @@ class Handler(SimpleHTTPRequestHandler):
             if self.command != 'HEAD':
                 self.wfile.write(data)
             return None
-        if Path(self.translate_path(self.path)).name == C1_PROFILE:
+        if Path(self.translate_path(self.path)).name in (C1_PROFILE, "swt-probe.jar", "swt-gtk3-profile.sha256"):
             self.send_error(404)
             return None
         if self.path.split('?', 1)[0] != '/java-desktop/guest-disk':
