@@ -46,8 +46,10 @@ public final class TermiosModes {
             System.out.printf("TERM_CBREAK=%02x%n", System.in.read());
         } finally {
             stty("sane");
+            // BusyBox sane need not restore unrelated bits from a previous snapshot.
+            stty(sane);
         }
-        if (!sane.equals(stty("-g"))) throw new IllegalStateException("sane not restored");
+        if (!sane.equals(stty("-g"))) throw new IllegalStateException("termios snapshot not restored");
         System.out.println("TERM_RESTORED");
     }
 }

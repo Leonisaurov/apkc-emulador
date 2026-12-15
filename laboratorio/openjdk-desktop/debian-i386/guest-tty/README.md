@@ -131,5 +131,6 @@ CHROME=/ruta/chromium node "$p/verify-termios-chromium.cjs" \
 
 El JAR de prueba ejecuta `stty` **dentro del invitado**. Comprueba edición
 canónica y CR→LF, recepción inmediata de bytes en raw y cbreak, y
-restauración con `stty sane`. No agrega un intérprete de shell a la app.
+regreso a `stty sane` y restauración exacta de una configuración guardada
+con `stty -g`. No agrega un intérprete de shell a la app.
 El test Go cubre por separado los valores iniciales del puente y el eco.
