@@ -1212,3 +1212,17 @@ console.log("APKC_TERMINAL_ECMA_HORIZONTAL_SCROLL_REGIONS_BCE_AND_BUDGET_OK");
   assert.deepEqual(send("\x1b["+"0".repeat(97)+"m"+q,b),["\x1bP1$r0m\x1b\\"]);
   console.log("APKC_TERMINAL_DECRQSS_SGR_MAXIMUM_ROUNDTRIP_AND_CSI_BOUNDS_OK");
 }
+
+{
+  const b=new TerminalModel(24,4);
+  assert.deepEqual(send("\x1b(0q\x1b(",b),[]);
+  send("A#q\x1b7\x1b(B#",b);
+  assert.match(row(0,b),/^─£q#/);
+  send("\x1b8\x1b[b",b);
+  // Cursor restoration applies UK without making REP replay a bogus ESC byte.
+  send("#\x1b)A\x1b(B\x0e#q\x0f#\x1b*A\x1bN#q",b);
+  assert.match(row(0,b),/^─£q££q#£q/);
+  send("\x1b[?1049h#\x1b[?1049l\x1bc#",b);
+  assert.match(row(0,b),/^#/);
+  console.log("APKC_TERMINAL_DEC_UK_DESIGNATION_REPLACES_ACS_AND_IS_BANKED_OK");
+}

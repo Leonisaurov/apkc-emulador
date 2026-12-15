@@ -1525,6 +1525,24 @@ assert curses.getmouse()[1:]==(4,3,0,curses.REPORT_MOUSE_POSITION)
   await colorBurst.close();
   console.log("APKC_CHROMIUM_VIRTUAL_COLOR_OSC_MATCHES_DRAWN_REVERSE_PANE_OK");
 
+  const charset=await browser.newPage({viewport:{width:390,height:740},isMobile:true,hasTouch:true});
+  await charset.goto(url+"/fixture.html");
+  const cap=capability=>Array.from(execFileSync("tput",["-T","xterm-256color",capability]));
+  await charset.evaluate(({acs,ascii})=>{
+    const e=new TextEncoder(),t=apkcTerminalFixture;
+    t.output(e.encode("\x1bc"));
+    t.output(Uint8Array.from(acs));
+    t.output(e.encode("lqk\x1b("));
+    t.output(e.encode("A#q"));
+    t.output(Uint8Array.from(ascii));
+    t.output(e.encode("#"));
+    t.output(Uint8Array.from(acs));
+    t.output(e.encode("mqj"));
+  },{acs:cap("smacs"),ascii:cap("rmacs")});
+  await charset.waitForFunction(()=>document.querySelector(".apkc-terminal-row")?.textContent.startsWith("┌─┐£q#└─┘"));
+  await charset.close();
+  console.log("APKC_CHROMIUM_DEC_UK_SWITCH_WITH_REAL_NCURSES_ACS_OK");
+
 }finally{
   if(browser)await browser.close();
   server.close();

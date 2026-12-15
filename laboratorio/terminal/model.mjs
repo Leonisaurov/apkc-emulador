@@ -368,7 +368,9 @@ export class TerminalModel {
   }
   mapGraphic(ch,set){
     const code=ch.codePointAt(0);
-    return this.screen["g"+set]&&code>=0x5f&&code<=0x7e
+    const designated=this.screen["g"+set];
+    if(designated==="uk")return ch==="#"?"£":ch;
+    return designated===true&&code>=0x5f&&code<=0x7e
       ? code===0x5f?" ":specialGraphics[code-0x60]
       :ch;
   }
@@ -1007,7 +1009,8 @@ export class TerminalModel {
       }
       const direct=this.state==="esc", designation=this.designation, graphic=this.lastGraphic;
       this.resetParser();
-      if(designation&&(ch==="0"||ch==="B"))this.screen["g"+"()*+".indexOf(designation)]=ch==="0";
+      if(designation&&"0AB".includes(ch))
+        this.screen["g"+"()*+".indexOf(designation)]=ch==="A"?"uk":ch==="0";
       if(!direct)return;
       if(ch==="["){this.state="csi";this.lastGraphic=graphic;return;}
       if("]P_^X".includes(ch)){this.startString({"]":"osc",P:"dcs",_:"apc"}[ch]??null);return;}

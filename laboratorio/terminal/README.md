@@ -488,3 +488,7 @@ antes de pedirlo. No prueba el transporte v86.
   también en vídeo inverso. Sirven para que una TUI pueda elegir contraste.
   No leen el tema, el portapapeles ni otros datos del anfitrión.
   No se admiten cambios de color por OSC.
+
+- La designación `ESC ( A` del [juego británico de DEC](https://vt100.net/visual/v220-ug.pdf#page=172)
+  convierte `#` en `£` y conserva el resto de ASCII. Sustituye el juego
+  ACS en ese banco sin cambiar otros bancos ni caracteres Unicode.
