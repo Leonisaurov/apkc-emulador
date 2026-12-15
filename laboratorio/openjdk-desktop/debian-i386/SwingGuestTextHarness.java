@@ -41,6 +41,15 @@ public class SwingGuestTextHarness {
             throw new AssertionError("error not propagated");
         } catch (IllegalStateException expected) {}
         check(keys.equals(List.of(shift,-shift)));
+        check(SwingGuestSerialDisplay.editingCode("D backspace")==KeyEvent.VK_BACK_SPACE);
+        check(SwingGuestSerialDisplay.editingCode("D delete")==KeyEvent.VK_DELETE);
+        for (String bad : new String[]{"D", "D enter", "D Backspace", "D  delete", "D delete ", "D delete x"}) {
+            try {
+                SwingGuestSerialDisplay.editingCode(bad);
+                throw new AssertionError("accepted an unrecognized editing command");
+            } catch (IllegalArgumentException expected) {}
+        }
+        System.out.println("X11_EDIT_KEYS_EXACT_AND_NEGATIVE_FRAMING_OK");
         System.out.println("X11_CASE_TEXT_EXACT_KEY_SEQUENCE_AND_MODIFIER_RELEASE_OK");
     }
 }

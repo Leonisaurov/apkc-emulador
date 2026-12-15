@@ -57,6 +57,24 @@ const server=http.createServer((req,res)=>{
     await page.evaluate(()=>{rx("APKC_LOCAL_JAR_NAVIGATION_KEYS_V1");paint();});
     await group.waitFor();
     await canvas.focus();
+    const editing=()=>page.evaluate(()=>sent.filter(([,msg])=>/^[DT] /.test(msg)));
+    await page.keyboard.press("Backspace");
+    await page.keyboard.press("Delete");
+    assert.deepEqual(await editing(),[],"legacy guests receive no editing commands");
+    await page.evaluate(()=>rx("APKC_LOCAL_JAR_EDIT_KEYS_V1"));
+    await page.keyboard.press("x");
+    await page.keyboard.press("Backspace");
+    await page.keyboard.press("Delete");
+    assert.deepEqual(await editing(),[[1,"T x"],[1,"D backspace"],[1,"D delete"]],
+      "buffered text arrives before the requested guest edit");
+    await page.keyboard.press("Shift+Delete");
+    await page.keyboard.press("Control+Backspace");
+    await page.keyboard.down("Delete");await page.keyboard.down("Delete");await page.keyboard.up("Delete");
+    assert.deepEqual((await editing()).slice(3),[[1,"D delete"]],"ignore keyboard modifiers and repeat");
+    await page.getByRole("button",{name:"Otro"}).focus();
+    await page.keyboard.press("Backspace");
+    assert.equal((await editing()).length,4,"editing requires the active canvas");
+    await canvas.focus();
     await page.keyboard.down("ArrowDown");await page.keyboard.down("ArrowDown");await page.keyboard.up("ArrowDown");
     await page.keyboard.press("Shift+ArrowLeft");
     await page.keyboard.press("Control+ArrowLeft");

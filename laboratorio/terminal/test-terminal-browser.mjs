@@ -1720,6 +1720,15 @@ assert curses.getmouse()[1:]==(4,3,0,curses.REPORT_MOUSE_POSITION)
   await region.close();
   console.log("APKC_CHROMIUM_NCURSES_VERTICAL_MOTION_STOPS_AT_SCROLLING_REGION_OK");
 
+  const modePage=await browser.newPage({viewport:{width:390,height:740},isMobile:true,hasTouch:true});
+  await modePage.goto(url+"/fixture.html");
+  const modeBytes=Buffer.concat([nc("smkx"),Buffer.from("\x1b[?1;66s"),nc("rmkx"),
+    Buffer.from("\x1b[?1r\x1b[?1$p\x1b[?66$p")]);
+  await modePage.evaluate(bytes=>apkcTerminalFixture.output(Uint8Array.from(bytes)),Array.from(modeBytes));
+  assert.equal(wire(await modePage.locator("#receipt").textContent()),"\x1b[?1;1$y\x1b[?66;2$y");
+  await modePage.close();
+  console.log("APKC_TOUCH_CHROMIUM_RESTORES_NCURSES_CURSOR_MODE_INDEPENDENTLY_OK");
+
 }finally{
   if(browser)await browser.close();
   server.close();

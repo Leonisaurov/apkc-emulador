@@ -278,6 +278,14 @@ public final class SwingGuestSerialDisplay {
         };
     }
 
+    static int editingCode(String line) {
+        return switch (line) {
+            case "D backspace" -> KeyEvent.VK_BACK_SPACE;
+            case "D delete" -> KeyEvent.VK_DELETE;
+            default -> throw new IllegalArgumentException("invalid editing key");
+        };
+    }
+
     static int explicitFocusCode(String line) {
         if (line.equals("F E")) return KeyEvent.VK_ENTER;
         if (line.startsWith("F N ")) return navigationCode(line.substring(2));
@@ -324,6 +332,7 @@ public final class SwingGuestSerialDisplay {
                     System.out.println("APKC_LOCAL_JAR_FRAME_REUSE_V1");
                     System.out.println("APKC_LOCAL_JAR_CTRL_V1");
                     System.out.println("APKC_LOCAL_JAR_SPECIAL_KEYS_V1");
+                    System.out.println("APKC_LOCAL_JAR_EDIT_KEYS_V1");
                     System.out.println("APKC_LOCAL_JAR_NAVIGATION_KEYS_V1");
                     if (pinnedTitle == null) System.out.println("APKC_LOCAL_JAR_EXPLICIT_KEY_FOCUS_V1");
                     System.out.println("APKC_LOCAL_JAR_PATH_TEXT_V1");
@@ -396,6 +405,12 @@ public final class SwingGuestSerialDisplay {
                             default: throw new IllegalArgumentException("invalid special key");
                         }
                         break;
+                    case "D": {
+                        if (x11 == null) throw new IllegalArgumentException("unexpected editing key");
+                        pointer.requireIdle();
+                        key(robot, editingCode(line));
+                        break;
+                    }
                     case "F": {
                         if (x11 == null || pinnedTitle != null)
                             throw new IllegalArgumentException("unexpected explicit focus key");

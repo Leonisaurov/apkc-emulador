@@ -117,6 +117,14 @@ const specialGraphics=Array.from("◆▒␉␌␍␊°±␤␋┘┐┌└┼⎺
 const clamp=(n,min,max)=>Math.min(max,Math.max(min,n));
 const dim=(n,max)=>Number.isFinite(n)?clamp(Math.trunc(n),1,max):1;
 
+// Only independent virtual toggles, never window actions, mouse/focus
+// reporting or alternate-buffer transitions.
+const SAVABLE_DEC_MODES=new Map([
+  [1,"applicationCursor"],[5,"reverseScreen"],[7,"autoWrap"],
+  [25,"cursorVisible"],[66,"applicationKeypad"],[67,"backarrowSendsBs"],
+  [2004,"bracketedPaste"],
+]);
+
 export class TerminalModel {
   constructor(cols=80,rows=24){
     this.cellWidth=8;this.cellHeight=18;
@@ -126,7 +134,7 @@ export class TerminalModel {
     this.clearAlternate();
     this.historyVersion=0;this.clearScrollback();
     this.attr=normal;
-    this.styleStack=[];this.styleOverflow=0;
+    this.styleStack=[];this.styleOverflow=0;this.savedDecModes=new Map();
     this.cursorVisible=true;this.cursorStyle=2;this.applicationCursor=false;this.applicationKeypad=false;this.bracketedPaste=false;this.focusReporting=false;this.synchronizedOutput=false;this.alternateScroll=false;this.autoWrap=true;this.insertMode=false;this.newLineMode=false;this.backarrowSendsBs=false;this.reverseScreen=false;
     this.bell=false;this.mouseModeVersion=0;this.resetMouseModes();
     this.resetTabs();
@@ -325,7 +333,7 @@ export class TerminalModel {
     this.main=this.newScreen();
     this.clearAlternate();
     this.attr=normal;
-    this.styleStack=[];this.styleOverflow=0;
+    this.styleStack=[];this.styleOverflow=0;this.savedDecModes=new Map();
     this.cursorVisible=true;this.cursorStyle=2;this.applicationCursor=false;this.applicationKeypad=false;this.bracketedPaste=false;this.focusReporting=false;this.synchronizedOutput=false;this.resetMouseModes();this.alternateScroll=false;this.autoWrap=true;this.insertMode=false;this.newLineMode=false;this.backarrowSendsBs=false;this.reverseScreen=false;
     this.resetTabs();
     this.resetGraphicTransfers();
@@ -873,9 +881,19 @@ export class TerminalModel {
         replies.push(`\x1b[?${item};${status}${value}S`);
         return;
       }
-      if(!"hl".includes(final))return;
-      const enabled=final==="h";
+      if(final==="s"||final==="r"){
+        if(!/^\?[0-9]{1,4}(?:;[0-9]{1,4})*$/.test(seq))return;
+        if(final==="s"){
+          for(const code of p){
+            const field=SAVABLE_DEC_MODES.get(code);
+            if(field!==undefined)this.savedDecModes.set(code,this[field]);
+          }
+          return;
+        }
+      }else if(!"hl".includes(final))return;
       for(const code of p){
+        if(final==="r"&&!this.savedDecModes.has(code))continue;
+        const enabled=final==="r"?this.savedDecModes.get(code):final==="h";
         if(code===1)this.applicationCursor=enabled;
         else if(code===5)this.reverseScreen=enabled;
         else if(code===6){
@@ -1085,7 +1103,7 @@ export class TerminalModel {
       else if(ch==="="||ch===">")this.applicationKeypad=ch==="=";
       else if(ch==="n"||ch==="o")this.screen.gl=ch==="n"?2:3;
       else if(this.singleShiftControl(n+64)||this.indexControl(n+64))return;
-      else if(ch==="c"){this.clearScrollback();this.resetGraphicTransfers();this.resetTabs();this.main=this.newScreen();this.clearAlternate();this.attr=normal;this.styleStack=[];this.styleOverflow=0;this.cursorVisible=true;this.cursorStyle=2;this.applicationCursor=false;this.applicationKeypad=false;this.bracketedPaste=false;this.focusReporting=false;this.synchronizedOutput=false;this.resetMouseModes();this.alternateScroll=false;this.autoWrap=true;this.insertMode=false;this.newLineMode=false;this.backarrowSendsBs=false;this.reverseScreen=false;}
+      else if(ch==="c"){this.clearScrollback();this.resetGraphicTransfers();this.resetTabs();this.main=this.newScreen();this.clearAlternate();this.attr=normal;this.styleStack=[];this.styleOverflow=0;this.savedDecModes=new Map();this.cursorVisible=true;this.cursorStyle=2;this.applicationCursor=false;this.applicationKeypad=false;this.bracketedPaste=false;this.focusReporting=false;this.synchronizedOutput=false;this.resetMouseModes();this.alternateScroll=false;this.autoWrap=true;this.insertMode=false;this.newLineMode=false;this.backarrowSendsBs=false;this.reverseScreen=false;}
       return;
     }
     if(this.state==="csi"||this.state==="csiDiscard"){

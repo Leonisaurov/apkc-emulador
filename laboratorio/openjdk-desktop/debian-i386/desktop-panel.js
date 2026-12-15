@@ -116,7 +116,7 @@ export function desktopPanel(vm, canvas, session, onMarker, onFrame, {tall=false
   let suspended=false, epoch=0, captureEpoch=0, forceFresh=false, resumeAfterClick=false;
   let lineEpoch=0, skippedFrame=null, pageEpoch=0, capturePageEpoch=0, missedFrame=false;
   const inputBlocked=()=>closed||suspended||(forceFresh&&refresh.isCorrelated());
-  let refreshTimers = [], dragTimer, dragProbe = false, dragSampleAt = 0, dragSupported = false, ctrlSupported = false, specialSupported = false, navigationSupported = false, pathTextSupported = false, caseTextSupported = false;
+  let refreshTimers = [], dragTimer, dragProbe = false, dragSampleAt = 0, dragSupported = false, ctrlSupported = false, specialSupported = false, editingSupported = false, navigationSupported = false, pathTextSupported = false, caseTextSupported = false;
   let warmupTimer, warmupID=0, warmupStage=0, warmupDecode=false;
   function cancelWarmup() {
     clearTimeout(warmupTimer);
@@ -358,6 +358,7 @@ export function desktopPanel(vm, canvas, session, onMarker, onFrame, {tall=false
       if (complete === "APKC_LOCAL_JAR_POINTER_V1" && session.acceptsFrame()) dragSupported = true;
       if (complete === "APKC_LOCAL_JAR_CLICK_RECEIPT_V1" && session.acceptsFrame()) clickReceipts = true;
       if (complete === "APKC_LOCAL_JAR_SPECIAL_KEYS_V1" && session.acceptsFrame()) specialSupported = true;
+      if (complete === "APKC_LOCAL_JAR_EDIT_KEYS_V1" && session.acceptsFrame()) editingSupported = true;
       if (complete === "APKC_LOCAL_JAR_EXPLICIT_KEY_FOCUS_V1" && session.acceptsFrame()) focusSupported = true;
       if (complete === "APKC_LOCAL_JAR_NAVIGATION_KEYS_V1" && session.acceptsFrame()) navigationSupported = true;
       if (complete === "APKC_LOCAL_JAR_PATH_TEXT_V1" && session.acceptsFrame()) pathTextSupported = true;
@@ -586,6 +587,18 @@ export function desktopPanel(vm, canvas, session, onMarker, onFrame, {tall=false
   }
   function keydown(ev) {
     if (inputBlocked() || !screenReady || canvas.hidden || document?.hidden || pointer?.held || ev.isComposing || ev.altKey || ev.ctrlKey || ev.metaKey) return;
+    if (ev.key === "Backspace" || ev.key === "Delete") {
+      // Never intercept editing in older guests, in an outer form, or
+      // while awaiting an earlier keyboard commit.
+      if (!editingSupported || ev.shiftKey || pointer || enter || !session.acceptsFrame()) return;
+      ev.preventDefault();
+      if (ev.repeat) return;
+      clearTimeout(timer);
+      flush(); // typed text must be applied before the edit
+      send(ev.key === "Backspace" ? "D backspace" : "D delete");
+      settle();
+      return;
+    }
     if (Object.hasOwn(navigationKeys, ev.key)) {
       if (!ev.repeat && !ev.shiftKey && navigationKey(navigationKeys[ev.key])) ev.preventDefault();
       return;

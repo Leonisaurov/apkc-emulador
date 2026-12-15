@@ -1318,3 +1318,21 @@ console.log("APKC_TERMINAL_ECMA_HORIZONTAL_SCROLL_REGIONS_BCE_AND_BUDGET_OK");
   assert.deepEqual(ctc("\x1b[6n"),["\x1b[1;9R"],"RIS restores default stops");
   console.log("APKC_TERMINAL_ECMA_CTC_CHARACTER_STOPS_ATOMIC_ORDER_AND_RESET_OK");
 }
+
+const decCache=new TerminalModel(8,4), cache=value=>send(value,decCache);
+const savedKeys=execFileSync("tput",["-T","xterm-256color","smkx"]).toString();
+const normalKeys=execFileSync("tput",["-T","xterm-256color","rmkx"]).toString();
+cache(savedKeys+"\x1b[?1;25;66;1049s"+normalKeys+"\x1b[?25l");
+assert.deepEqual(cache("\x1b[?25r\x1b[?1$p\x1b[?25$p"),["\x1b[?1;2$y","\x1b[?25;1$y"]);
+cache("\x1b[?1;66;1049r");
+assert.equal(decCache.applicationCursor,true);
+assert.equal(decCache.applicationKeypad,true);
+assert.equal(decCache.alternateMode,0);
+cache(normalKeys+"\x1b[?1s"+savedKeys+"\x1b[?1;;66r");
+assert.equal(decCache.applicationCursor,true,"malformed restore is atomic");
+cache("\x1b[?1r");
+assert.equal(decCache.applicationCursor,false,"save replaces one slot independently");
+assert.equal(decCache.applicationKeypad,true);
+cache("\x1bc\x1b[?66r");
+assert.equal(decCache.applicationKeypad,false,"RIS discards saved settings");
+console.log("APKC_TERMINAL_PRIVATE_MODE_CACHE_INDEPENDENT_AND_BOUNDED_OK");

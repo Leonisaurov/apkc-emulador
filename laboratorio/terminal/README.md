@@ -543,3 +543,11 @@ antes de pedirlo. No prueba el transporte v86.
   0, 2 y 5). Las operaciones pueden combinarse y se aplican en orden sin
   mover el cursor; las listas con parámetros de tabulación por línea no se
   aplican parcialmente. Se conserva el reinicio DEC de ocho columnas.
+
+- El [guardado de modos privados de xterm](https://invisible-island.net/xterm/ctlseqs/ctlseqs.html)
+  (`CSI ? Ps s` / `CSI ? Ps r`) permite guardar y recuperar de forma
+  independiente cursor de aplicación, vídeo inverso, ajuste de línea,
+  visibilidad del cursor, teclado numérico de aplicación, retroceso BS y
+  pegado delimitado. Solo hay una copia por modo, borrada en un reinicio
+  completo. No guarda la pantalla alternativa ni habilita informes de
+  ratón, foco o acciones sobre ventanas.
