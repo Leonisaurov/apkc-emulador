@@ -1,7 +1,7 @@
 const {chromium}=require('playwright');
 const assert=require('node:assert/strict'),crypto=require('node:crypto'),fs=require('node:fs');
 const [origin, jar, variant='gui']=process.argv.slice(2);
-assert(/^http:\/\/127\.0\.0\.1:\d+$/.test(origin)&&['gui','cli','clipboard'].includes(variant));
+assert(/^http:\/\/127\.0\.0\.1:\d+$/.test(origin)&&['gui','cli','clipboard','focus'].includes(variant));
 const digest=crypto.createHash('sha256').update(fs.readFileSync(jar)).digest('hex');
 (async()=>{
  const browser=await chromium.launch({executablePath:process.env.CHROME,args:['--disable-background-networking']});
@@ -75,6 +75,26 @@ const digest=crypto.createHash('sha256').update(fs.readFileSync(jar)).digest('he
    await term.waitFor();assert(await canvas.isHidden());
    await visibleText('MIXED_FROM_GUI pid='+pid+' count=2');
    await typeLine('volver');await visibleText('MIXED_RESUMED pid='+pid+' count=2');
+  }else if(variant==='focus'){
+   await page.getByRole('button',{name:'Ampliar terminal',exact:true}).tap();
+   await page.getByRole('button',{name:'Ajustar ancho de terminal',exact:true}).tap();
+   await page.getByRole('button',{name:'Abrir teclado de la terminal',exact:true}).tap();
+   const assertEditor=async()=>assert.equal(await page.evaluate(()=>document.activeElement.matches('.apkc-terminal-ime')),true,'terminal editor lost focus after Enter');
+   await assertEditor();
+   await page.keyboard.insertText('solo');
+   await page.locator('#terminal-enter').tap();
+   await assertEditor();
+   await visibleText('MIXED_STAYS_TERMINAL pid='+pid+' count=1');
+   await assertEditor();
+   // No locator focus, tap, click or other user gesture in between commands.
+   await page.keyboard.insertText('salir');
+   await visibleText('Comando: salir');
+   await page.keyboard.press('Enter');
+   await visibleText('MIXED_TERMINAL_EXIT pid='+pid);
+   await page.waitForFunction(()=>window.proof.tty.includes("APKC_TTY_EXIT 0"),null,{timeout:15000});
+   const submitted=await page.evaluate(()=>window.proof.tx.filter(([port,data])=>port===2&&data==='I DQ==').length);
+   assert.equal(submitted,2,'each Enter must send exactly one CR');
+   console.log('APKC_REAL_CONSECUTIVE_COMMANDS_NO_REFOCUS_OK',pid);
   }else if(variant==='clipboard'){
    await page.getByRole("button",{name:"Ampliar terminal",exact:true}).tap();
    await page.getByRole("button",{name:"Ajustar ancho de terminal",exact:true}).tap();

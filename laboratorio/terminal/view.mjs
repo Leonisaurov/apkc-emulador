@@ -706,10 +706,22 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
   return {
     element:screen,
     pasteText,suspend,resume,openKeyboard,
+    keepKeyboardFocus(event){
+      // PTY accessory buttons are keys, not an invitation to move focus.
+      // Cancel only the pointer's focus-changing default before blur happens;
+      // click still sends the key and keyboard navigation remains available.
+      if(event.isTrusted&&event.isPrimary&&event.button===0&&canType()&&ownsKeyboard())
+        event.preventDefault();
+    },
     pressKey(key,ctrlKey=false){
-      if(destroyed||finished||suspended)return;
+      if(!canType())return;
+      const editorEnter=key==="Enter"&&editor&&doc.activeElement===editor;
+      if(editorEnter){
+        if(composing)return; // Don't submit an IME candidate as a separate PTY Enter.
+        flushComposition();
+      }
       const bytes=encodeKey({key,ctrlKey},model.applicationCursor,false,model.newLineMode,model.backarrowSendsBs);
-      if(bytes)onInput(bytes);
+      if(bytes&&onInput(bytes)!==false&&editorEnter)editorSubmitted=true;
     },
     output(bytes){
       if(destroyed)return;

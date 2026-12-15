@@ -30,7 +30,13 @@ Transporte por líneas ASCII delimitadas con LF:
 | 1 | vista → huésped | `R FILAS COLUMNAS` (8–80 filas, 16–240 columnas) |
 | 1 | vista → huésped | `C` (cierra la sesión, código 130) |
 
-El terminal decide eco, modo canónico y señales. Por ejemplo, Ctrl+C
+La PTY esclava de Linux arranca en modo canónico, con eco y señales,
+con los valores iniciales de `stty sane`. El JAR puede modificar su
+propia PTY por `termios` o con el `/bin/stty` de BusyBox que ya incluye
+el huésped. El puente no interpreta ni reescribe esos modos durante
+la sesión. El UART de control es independiente y se mantiene raw.
+
+El huésped decide eco, modo canónico y señales. Por ejemplo, Ctrl+C
 es el byte `03`; Ctrl+D es `04`; flecha arriba es `1b 5b 41`.
 Los datos de salida de Java no se interpretan como comandos del
 transporte ni como HTML. La vista debe decodificar UTF-8 de forma
@@ -109,3 +115,21 @@ Esto no acredita que las nuevas opciones funcionen en Debian i386 o
 Android; solo valida el broker, una compilación i386 y el JVM anfitrión
 de prueba. El piloto CharMap con un lanzador independiente no es la
 prueba de este preset.
+
+### Reproducción de modos con Chromium y OpenJDK
+
+Con el perfil local `java-desktop` ya servido:
+
+```sh
+d=$(mktemp -d)
+p=laboratorio/openjdk-desktop/debian-i386/guest-tty/fixtures
+javac --release 17 -d "$d" "$p/TermiosModes.java"
+jar --create --file "$d/termios.jar" --main-class TermiosModes -C "$d" TermiosModes.class
+CHROME=/ruta/chromium node "$p/verify-termios-chromium.cjs" \
+  http://127.0.0.1:8123 "$d/termios.jar"
+```
+
+El JAR de prueba ejecuta `stty` **dentro del invitado**. Comprueba edición
+canónica y CR→LF, recepción inmediata de bytes en raw y cbreak, y
+restauración con `stty sane`. No agrega un intérprete de shell a la app.
+El test Go cubre por separado los valores iniciales del puente y el eco.

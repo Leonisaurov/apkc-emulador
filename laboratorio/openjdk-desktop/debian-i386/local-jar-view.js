@@ -472,18 +472,22 @@ terminalText.addEventListener("keydown", event => {
   if (!event.repeat) sendTerminalText();
 });
 document.getElementById("terminal-keyboard").addEventListener("click",()=>active?.terminalView?.openKeyboard());
+function bindTerminalAccessory(button,key,ctrlKey=false) {
+  button.addEventListener("pointerdown", event => active?.terminalView?.keepKeyboardFocus(event));
+  button.addEventListener("click", () => active?.terminalView?.pressKey(key,ctrlKey));
+}
 for (const [id,key,ctrlKey=false] of [
   ["terminal-enter","Enter"],["terminal-escape","Escape"],["terminal-tab","Tab"],["terminal-backspace","Backspace"],
   ["terminal-left","ArrowLeft"],["terminal-up","ArrowUp"],["terminal-down","ArrowDown"],["terminal-right","ArrowRight"],
   ["terminal-interrupt","c",true],
 ]) {
-  document.getElementById(id).addEventListener("click", () => active?.terminalView?.pressKey(key,ctrlKey));
+  bindTerminalAccessory(document.getElementById(id),key,ctrlKey);
 }
 for(let i=1;i<=12;i++){
   const key="F"+i, button=document.createElement("button");
   button.type="button";
   button.textContent=key;
-  button.addEventListener("click",()=>active?.terminalView?.pressKey(key));
+  bindTerminalAccessory(button,key);
   document.getElementById("terminal-function-keys").append(button);
 }
 terminalSize.addEventListener("change", () => {

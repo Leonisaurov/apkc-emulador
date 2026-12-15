@@ -37,7 +37,7 @@ if ((browser)); then
     node "$desktop/test-desktop-pointer-layout-browser.cjs"
     node "$desktop/test-desktop-case-browser.cjs"
     node "$desktop/test-mixed-view-browser.cjs" --wide --live
-    node "$desktop/test-mixed-view-browser.cjs" --gamepad --sticky-actions
+    node "$desktop/test-mixed-view-browser.cjs" --gamepad --sticky-actions --enter-focus
     node "$desktop/test-gamepad-browser.cjs"
     node "$desktop/test-mixed-view-browser.cjs" --c1
     node "$desktop/javafx-fixture/test-chooser.cjs"

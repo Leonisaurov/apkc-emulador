@@ -63,6 +63,19 @@ func openPTY() (master, slave *os.File, err error) {
 	return
 }
 
+// Fresh Linux N_TTY already supplies the cooked sane control characters,
+// canonical editing, echo, signals and CR/LF translation. Its initial
+// input flags omit these two bits that stty sane enables. Set them once
+// on the slave before exec; the application owns later termios changes.
+func initialSane(slave *os.File) error {
+	var settings syscall.Termios
+	if err := ioctl(slave, syscall.TCGETS, unsafe.Pointer(&settings)); err != nil {
+		return err
+	}
+	settings.Iflag |= syscall.BRKINT | syscall.IMAXBEL
+	return ioctl(slave, syscall.TCSETS, unsafe.Pointer(&settings))
+}
+
 type framed struct {
 	mu    sync.Mutex
 	dest  io.Writer
@@ -160,6 +173,10 @@ func run(control io.Reader, dest io.Writer, cmd *exec.Cmd, deadline time.Duratio
 	}
 	defer master.Close()
 	defer slave.Close()
+	if err = initialSane(slave); err != nil {
+		wire.end("APKC_TTY_ERROR pty-termios")
+		return
+	}
 	initial := size{24, 80, 0, 0}
 	if err = ioctl(master, syscall.TIOCSWINSZ, unsafe.Pointer(&initial)); err != nil {
 		wire.end("APKC_TTY_ERROR pty-resize")

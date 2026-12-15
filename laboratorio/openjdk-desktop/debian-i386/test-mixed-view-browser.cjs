@@ -374,6 +374,42 @@ const server=http.createServer((q,r)=>{
         await page.evaluate(()=>getSelection().removeAllRanges());
         console.log("APKC_MOBILE_TERMINAL_CLIPBOARD_ENTER_RETAP_IME_AND_DELIBERATE_SELECTION_OK");
       }
+      if(process.argv.includes("--enter-focus")){
+        const ime=()=>page.evaluate(()=>document.activeElement.matches(".apkc-terminal-ime"));
+        const packets=()=>page.evaluate(()=>sent.filter(([p,s])=>p===2&&s.startsWith("I ")).map(([,s])=>s.trim().slice(2)));
+        const accessories=page.getByRole("group",{name:"Teclas de consola"});
+        const enter=accessories.getByRole("button",{name:"Enter",exact:true});
+        await accessories.getByRole("button",{name:"Abrir teclado de la terminal",exact:true}).tap();
+        assert(await ime());
+        const baseline=(await packets()).length;
+        await page.keyboard.insertText("uno");
+        await enter.tap();
+        assert(await ime(),"accessory Enter must not take focus from the inline IME");
+        await page.keyboard.insertText("dos");
+        await page.keyboard.press("Enter");
+        assert(await ime(),"physical Enter must not take focus from the inline IME");
+        await page.keyboard.insertText("tres");
+        // A Chromium editing command through CDP exercises trusted beforeinput
+        // (virtual IME line break), without delivering a keydown handler first.
+        const cdp=await page.context().newCDPSession(page);
+        await cdp.send("Input.dispatchKeyEvent",{type:"rawKeyDown",key:"Unidentified",commands:["InsertLineBreak"]});
+        await cdp.send("Input.dispatchKeyEvent",{type:"keyUp",key:"Unidentified"});
+        assert(await ime(),"IME line break must not take focus from the inline IME");
+        await page.keyboard.insertText("cuatro");
+        const withoutComposition=await packets();
+        await cdp.send("Input.imeSetComposition",{text:"日",selectionStart:1,selectionEnd:1});
+        await enter.tap();
+        assert(await ime(),"accessory Enter does not blur a pending IME candidate");
+        assert.deepEqual(await packets(),withoutComposition,"a pending candidate is not submitted");
+        await cdp.send("Input.insertText",{text:"日本"});
+        await page.waitForFunction(n=>sent.filter(([p,s])=>p===2&&s.startsWith("I ")).length===n+1,withoutComposition.length);
+        await cdp.detach();
+        await enter.tap();
+        assert(await ime());
+        await page.keyboard.insertText("cinco");
+        assert.deepEqual((await packets()).slice(baseline),["uno","\r","dos","\r","tres","\r","cuatro","日本","\r","cinco"].map(x=>Buffer.from(x).toString("base64")));
+        console.log("APKC_MOBILE_TERMINAL_TACTILE_HARDWARE_IME_ENTER_KEEP_FOCUS_WITHOUT_RETAP_OK");
+      }
       const sentBeforeViewport=await page.evaluate(()=>sent.length);
       const viewport=async()=>page.evaluate(()=>{
         const term=document.querySelector("#guest-terminal"),keys=document.querySelector("#terminal-input");
