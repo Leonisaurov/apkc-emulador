@@ -1297,3 +1297,24 @@ console.log("APKC_TERMINAL_ECMA_HORIZONTAL_SCROLL_REGIONS_BCE_AND_BUDGET_OK");
     [...Array(7).fill("\x1b[0n"),report(1,"e0e0/5b5b/6262")]);
   console.log("APKC_TERMINAL_OSC4_BOUNDED_SHARED_VIRTUAL_PALETTE_OK");
 }
+
+{
+  const tabs=new TerminalModel(20,4);
+  const ctc=s=>send(s,tabs);
+  assert.deepEqual(ctc("\x1b[2;5H\x1b[5;0W\x1b[6n\r\tA"),["\x1b[2;5R"],"CTC does not move the cursor");
+  assert.equal(row(1,tabs),"    A               ","clear then set aligns the next tab");
+  ctc("\x1b[1;10H\x1b[W\r\tB\tC");
+  assert.equal(row(0,tabs),"    B    C          ","omitted parameter sets a stop");
+  ctc("\x1b[2;5H\x1b[2W\r\tD");
+  assert.equal(row(1,tabs),"    A    D          ","clear removes only the selected stop");
+  ctc("\x1b[0;5W\x1b[?5W\r\tE");
+  assert.equal(row(1,tabs),"    A   ED          ","standard clear/set order and DECST8C remain independent");
+  for(const invalid of ["5;1","5;3","5;4","5;6","5;",";5","5:0","99999"])
+    assert.deepEqual(ctc("\x1b["+invalid+"W\r\t\x1b[6n"),["\x1b[2;9R"],"unsupported command is atomic: "+invalid);
+  ctc("\x1b[5W\x1b[1;7H\x1b");
+  ctc("[W\x1b[?1049h\t");
+  assert.deepEqual(ctc("\x1b[6n"),["\x1b[1;7R"],"custom tab is shared with the alternate page");
+  ctc("\x1b[?1049l\x1bc\t");
+  assert.deepEqual(ctc("\x1b[6n"),["\x1b[1;9R"],"RIS restores default stops");
+  console.log("APKC_TERMINAL_ECMA_CTC_CHARACTER_STOPS_ATOMIC_ORDER_AND_RESET_OK");
+}

@@ -537,3 +537,9 @@ antes de pedirlo. No prueba el transporte v86.
   en vídeo inverso. Aceptan hasta ocho pares índice/consulta y conservan el
   terminador BEL o ST. No permiten modificar la paleta ni leer el tema del
   navegador; comparten el límite de respuestas de las demás consultas.
+
+- El [control de tabulación CTC de ECMA-48, §8.3.17](https://ecma-international.org/wp-content/uploads/ECMA-48_5th_edition_june_1991.pdf#page=50)
+  permite fijar, quitar o borrar las paradas horizontales (CSI W, parámetros
+  0, 2 y 5). Las operaciones pueden combinarse y se aplican en orden sin
+  mover el cursor; las listas con parámetros de tabulación por línea no se
+  aplican parcialmente. Se conserva el reinicio DEC de ocho columnas.

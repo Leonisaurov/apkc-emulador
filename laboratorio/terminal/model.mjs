@@ -959,6 +959,17 @@ export class TerminalModel {
       case "E":this.verticalCursor(n,true);break;
       case "F":this.verticalCursor(-n,true);break;
       case "I":case "Z":if(p.length===1)this.tab(n,final==="I");break;
+      case "W":
+        // ECMA-48 CTC: this horizontal terminal exposes character stops
+        // shared by all rows. Line tabulation and per-line stops are not
+        // implemented; reject lists mixing them before changing anything.
+        if(seq===""||/^[025](?:;[025])*$/.test(seq)){
+          for(const op of p){
+            if(op===5)this.tabs.fill(0);
+            else this.tabs[x]=op===0?1:0;
+          }
+        }
+        break;
       case "g":
         if(p.length===1&&p[0]===0)this.tabs[x]=0;
         if(p.length===1&&p[0]===3)this.tabs.fill(0);

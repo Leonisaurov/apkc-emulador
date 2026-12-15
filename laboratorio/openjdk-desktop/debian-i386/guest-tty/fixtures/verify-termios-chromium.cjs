@@ -1,11 +1,27 @@
 "use strict";
 const assert=require("node:assert/strict");
 const {chromium}=require("playwright");
-const [origin,jar]=process.argv.slice(2);
+const [origin,jar,startupMode]=process.argv.slice(2);
 assert(jar&&/^http:\/\/127\.0\.0\.1:\d+$/.test(origin));
+assert(startupMode===undefined||startupMode==="--require-sane-startup");
 (async()=>{
   const browser=await chromium.launch({executablePath:process.env.CHROME,args:["--disable-background-networking"]});
   const page=await browser.newPage({viewport:{width:425,height:825},hasTouch:true,isMobile:true});
+  if(startupMode)await page.addInitScript(()=>{
+    let vm=null;
+    window.proofTTYFrames=[];
+    Object.defineProperty(window,"vm",{configurable:true,get:()=>vm,set(value){
+      vm=value;
+      let pending="";
+      vm?.add_listener("serial0-output-byte",byte=>{
+        if(byte===10){
+          if(pending.startsWith("APKC_TTY_DATA ")&&window.proofTTYFrames.length<2048)
+            window.proofTTYFrames.push(pending.slice("APKC_TTY_DATA ".length));
+          pending="";
+        }else if(byte!==13&&pending.length<384)pending+=String.fromCharCode(byte);
+      });
+    }});
+  });
   const errors=[];
   page.on("pageerror",e=>errors.push(e.message));
   page.on("websocket",w=>errors.push(w.url()));
@@ -40,6 +56,15 @@ assert(jar&&/^http:\/\/127\.0\.0\.1:\d+$/.test(origin));
     await page.getByText("La consola Java terminó. Código: 0.",{exact:true}).waitFor({timeout:20000});
     const serial=await page.evaluate(()=>window.serial||"");
     for(const m of ["NIC_FREE","CD_READ_ONLY","CONTROLLING_TTY_READY"])assert(serial.includes("APKC_LOCAL_JAR_"+m),m);
+    if(startupMode){
+      const frames=await page.evaluate(()=>window.proofTTYFrames);
+      const data=Buffer.concat(frames.map(s=>Buffer.from(s,"base64"))).toString("utf8");
+      const initial=data.match(/^TERM_INITIAL=([^\r\n]+)/m)?.[1];
+      const sane=data.match(/^TERM_SANE=([^\r\n]+)/m)?.[1];
+      assert(initial&&sane,"missing guest termios snapshots");
+      assert.equal(initial,sane,"startup PTY differs from BusyBox stty sane");
+      console.log("APKC_V86_STARTUP_EXACTLY_MATCHES_PINNED_BUSYBOX_STTY_SANE",initial);
+    }
     assert.deepEqual(errors,[]);
     console.log("APKC_JAVA_STTY_COOKED_RAW_CBREAK_SANE_GUEST_OK");
   }catch(e){

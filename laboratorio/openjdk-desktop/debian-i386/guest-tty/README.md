@@ -77,6 +77,19 @@ El arnés inicia el huésped real con la misma imagen, validación y
 transporte UART de la vista, pero comprueba los bytes sin renderizar
 el emulador visual de terminal. Arranca una máquina a la vez.
 
+Para comprobar también la vista móvil del navegador con la PTY del
+huésped, prepara `TermiosModes.java` como JAR con esa clase principal,
+sirve la distribución en localhost y ejecuta:
+
+```sh
+CHROME=/path/to/chromium node "$TOOL/fixtures/verify-termios-chromium.cjs" \
+    http://127.0.0.1:18761 "$WORK/termios.jar" --require-sane-startup
+```
+
+La opción final exige que el estado capturado al arrancar coincida byte
+por byte con `stty -g` tras `stty sane` de BusyBox. Omítela únicamente
+para ensayar los cambios de modo en discos de laboratorio anteriores.
+
 ## Ensayo interno de JVM gráfica C1 (sin activar)
 
 El broker reconoce internamente `--mixed-x11-c1` por separado del

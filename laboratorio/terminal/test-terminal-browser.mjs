@@ -1667,6 +1667,26 @@ assert curses.getmouse()[1:]==(4,3,0,curses.REPORT_MOUSE_POSITION)
   await indexed.close();
   console.log("APKC_CHROMIUM_OSC4_REPORT_MATCHES_ANSI_AND_INDEXED_PAINT_OK");
 
+  const ctcPage=await browser.newPage({viewport:{width:390,height:740},isMobile:true,hasTouch:true});
+  await ctcPage.goto(url+"/fixture.html");
+  const ncTabs=["ht","cbt"].map(cap=>Array.from(execFileSync("tput",["-T","xterm-256color",cap])));
+  const ctcReceipt=await ctcPage.evaluate(([ht,cbt])=>{
+    const e=new TextEncoder(),t=apkcTerminalFixture;
+    const text=s=>t.output(e.encode(s)), key=bytes=>t.output(Uint8Array.from(bytes));
+    const receipt=()=>document.querySelector("#receipt").textContent;
+    text("\x1bc\x1b[?25l\x1b[1;5H\x1b[5;");
+    text("0W\x1b[1;11H\x1b[W\r");
+    key(ht);text("A");key(ht);text("B");
+    key(cbt);key(cbt);text("X\x1b[6n");
+    const before=receipt();
+    text("\x1b[1;5H\x1b[2W\r");key(ht);text("Y\x1b[6n");
+    return [before,receipt()];
+  },ncTabs);
+  assert.deepEqual(ctcReceipt.map(wire),["\x1b[1;6R","\x1b[1;12R"]);
+  await ctcPage.waitForFunction(()=>document.querySelector(".apkc-terminal-grid .apkc-terminal-row")?.textContent.slice(0,12)==="    X     Y ");
+  await ctcPage.close();
+  console.log("APKC_TOUCH_CHROMIUM_ECMA_CTC_CUSTOM_STOPS_WITH_NCURSES_TAB_AND_BACKTAB_OK");
+
   const charset=await browser.newPage({viewport:{width:390,height:740},isMobile:true,hasTouch:true});
   await charset.goto(url+"/fixture.html");
   const cap=capability=>Array.from(execFileSync("tput",["-T","xterm-256color",capability]));
