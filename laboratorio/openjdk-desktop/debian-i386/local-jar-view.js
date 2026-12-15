@@ -69,6 +69,13 @@ wideDesktop.addEventListener("change",()=>{if(wideDesktop.checked) tallDesktop.c
 const guestKeys = document.getElementById("guest-keys");
 const guestText = document.getElementById("guest-text");
 const guestKeyHint = document.getElementById("guest-key-hint");
+const guestTextError = document.getElementById("guest-text-error");
+function guestTextMessage(message, invalid = false) {
+  guestTextError.textContent = message;
+  guestTextError.hidden = !message;
+  if (invalid) guestText.setAttribute("aria-invalid", "true");
+  else guestText.removeAttribute("aria-invalid");
+}
 function showPathText(show, preserveCase=false) {
   guestText.pattern = show ? "[a-zA-Z0-9.\\x2f\\x2d]{1,12}" : "[a-zA-Z0-9]{1,12}";
   guestKeyHint.textContent = (show ? "Letras sin acento, números y . / -" : "Letras sin acento y números") +
@@ -184,9 +191,20 @@ guestKeys.addEventListener("submit", event => event.preventDefault());
 guestText.addEventListener("compositionstart", () => { guestTextComposing = true; });
 guestText.addEventListener("compositionend", () => { guestTextComposing = false; });
 guestText.addEventListener("blur", () => { guestTextComposing = false; });
+guestText.addEventListener("input", () => guestTextMessage(""));
 function sendGuestText() {
-  if (guestTextComposing || !guestText.checkValidity()) return;
-  if (active?.panel?.typeText(guestText.value, true)) guestText.value = "";
+  if (guestTextComposing) return;
+  if (!guestText.validity.valid) {
+    guestTextMessage(guestText.value ? "Solo se admiten los caracteres indicados para esta ventana."
+      : "Escribe texto antes de enviarlo.", true);
+    return;
+  }
+  if (!active?.panel?.typeText(guestText.value, true)) {
+    guestTextMessage("La ventana todavía no acepta el texto. Inténtalo de nuevo.");
+    return;
+  }
+  guestText.value = "";
+  guestTextMessage("");
 }
 document.getElementById("guest-send").addEventListener("click", sendGuestText);
 guestText.addEventListener("keydown", event => {
@@ -199,6 +217,7 @@ guestEnter.addEventListener("click", () => active?.panel?.pressEnter());
 guestCtrl.addEventListener("click", () => {
   if (active?.panel?.ctrlLetter(guestText.value.toLowerCase())) {
     guestText.value = "";
+    guestTextMessage("");
     canvas.focus({preventScroll:true});
   }
 });
@@ -388,6 +407,7 @@ async function end(run, reason, keepTerminal = false) {
   mixedToggle.hidden = true;
   stop.hidden = refresh.hidden = canvas.hidden = screen.hidden = guestKeys.hidden = true;
   guestText.value = "";
+  guestTextMessage("");
   canvas.width = 640; canvas.height = 480;
   status.textContent = reason;
   try {

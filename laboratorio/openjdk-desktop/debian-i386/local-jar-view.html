@@ -49,7 +49,7 @@ Solo usa JAR de confianza en esta vista experimental.</p>
 <form id="guest-keys" class="guest-keys" hidden>
 <label for="guest-text">Escribir en la ventana</label>
 <div class="guest-key-row">
-<input type="text" id="guest-text" inputmode="text" maxlength="12" pattern="[a-zA-Z0-9]{1,12}" autocapitalize="off" autocomplete="off" spellcheck="false" aria-describedby="guest-key-hint" enterkeyhint="send" required>
+<input type="text" id="guest-text" inputmode="text" maxlength="12" pattern="[a-zA-Z0-9]{1,12}" autocapitalize="off" autocomplete="off" spellcheck="false" aria-describedby="guest-key-hint guest-text-error" enterkeyhint="send" required>
 <button type="button" id="guest-send">Enviar</button>
 <button type="button" id="guest-enter">Enter</button>
 <button type="button" id="guest-ctrl" aria-label="Enviar Ctrl más la letra escrita" hidden disabled>Ctrl + letra</button>
@@ -67,6 +67,7 @@ Solo usa JAR de confianza en esta vista experimental.</p>
 </div>
 <label id="guest-key-focus-label" hidden><input type="checkbox" id="guest-key-focus" disabled> Dar foco a la única ventana al pulsar una flecha o Enter</label>
 <small id="guest-key-hint">Letras sin acento y números, hasta 12 por envío. Toca primero el campo dentro de la ventana.</small>
+<small id="guest-text-error" role="status" hidden></small>
 </form>
 <section id="guest-terminal" aria-label="Consola de la aplicación" hidden>
 <div class="terminal-workspace-bar" role="group" aria-label="Vista de la terminal">

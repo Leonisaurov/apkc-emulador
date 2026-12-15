@@ -732,6 +732,20 @@ export class TerminalModel {
     const frame=this.styleStack.pop();
     if(frame)this.attr={...this.attr,...frame};
   }
+  alignmentPattern(){
+    // DECALN is a full-screen write, so charge the same bounded work
+    // budget as other rectangular drawing operations.
+    const cost=this.cols*this.rows;
+    if(cost>this.rectangleWork)return;
+    this.rectangleWork-=cost;
+    const b=this.screen;
+    const letter=Object.freeze({...blank,ch:"E"});
+    b.grid=Array.from({length:this.rows},()=>Array(this.cols).fill(letter));
+    b.top=0;b.bottom=this.rows-1;b.origin=false;b.protectedText=false;
+    b.images=[];this.resetGraphicTransfers();
+    this.attr=normal;
+    this.cursor(0,0);
+  }
   reportDeviceAttributes(replies){
     if(replies&&replies.length<MAX_TERMINAL_REPLY_BURST)replies.push(BASIC_DEVICE_ATTRIBUTES);
   }
@@ -1014,11 +1028,15 @@ export class TerminalModel {
     }
     if(this.state==="esc"||this.state==="escIntermediate"){
       if(n>=32&&n<=47){
-        this.designation=this.state==="esc"&&"()*+".includes(ch)?ch:null;
+        this.designation=this.state==="esc"&&"()*+#".includes(ch)?ch:null;
         this.state="escIntermediate";return;
       }
       const direct=this.state==="esc", designation=this.designation, graphic=this.lastGraphic;
       this.resetParser();
+      if(designation==="#"){
+        if(ch==="8")this.alignmentPattern();
+        return;
+      }
       if(designation&&"0AB".includes(ch))
         this.screen["g"+"()*+".indexOf(designation)]=ch==="A"?"uk":ch==="0";
       if(!direct)return;

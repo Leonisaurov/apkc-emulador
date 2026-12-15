@@ -22,6 +22,25 @@ send("",bellModel);
 assert.equal(bellModel.bell,false);
 console.log("APKC_TERMINAL_NCURSES_BEL_IS_CHUNK_LOCAL_AND_NOT_OSC_TERMINATOR_OK");
 
+const aligned=new TerminalModel(8,4);
+const alignOut=value=>send(value,aligned);
+alignOut("BASE\x1b[?1049h\x1b[2;3r\x1b[?6h\x1b[31;44;1m\x1b[1\"q\x1b(0q");
+alignOut("\x1b#");
+assert.notEqual(row(0,aligned),"EEEEEEEE","partial DECALN is inert");
+assert.deepEqual(alignOut("8\x1b[6n"),["\x1b[1;1R"]);
+for(const cells of aligned.screen.grid)
+  assert(cells.every(cell=>cell.ch==="E"&&cell.fg===-1&&cell.bg===-1&&!cell.bold&&!cell.protectedText));
+assert.deepEqual([aligned.screen.top,aligned.screen.bottom,aligned.screen.origin,aligned.screen.wrap],[0,3,false,false]);
+alignOut("\x1b##8\x1b#\x188");
+assert.equal(row(0,aligned),"8EEEEEEE","malformed/cancelled DECALN is inert");
+alignOut("\x1b[?1049l");
+assert.equal(row(0,aligned),"BASE    ","alignment only affects the current page");
+assert.deepEqual(aligned.previousOutput(),[]);
+const alignFlood=new TerminalModel(240,80);
+send("\x1b#8".repeat(4)+"X\x1b#8",alignFlood);
+assert.equal(alignFlood.screen.grid[0][0].ch,"X","DECALN uses the existing per-chunk rectangle work budget");
+console.log("APKC_TERMINAL_DECALN_ALIGNMENT_PATTERN_HOME_AND_WORK_BOUND_OK");
+
 const c=new TerminalModel(8,4);
 assert.equal(c.cursorStyle,2);
 for(const i of [1,2,3,4,5,6,0]){

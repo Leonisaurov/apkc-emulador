@@ -49,7 +49,13 @@ misma vista a una JVM en el invitado preparado con PTY.
   256 colores indexados (SGR con punto y coma), texto brillante, inverso, cursiva y subrayado (SGR),
   cursor visible/oculto y repetición del último carácter gráfico (CSI REP), hasta 240 copias por
   comando. Dibujo DEC ACS para bordes de aplicaciones curses (G0/G1, SI/SO),
-  y pantalla alterna. La alerta BEL de ncurses muestra «Aviso de terminal»
+  y pantalla alterna. [DECALN](https://vt100.net/dec/ek-vt520-rm.pdf#page=171)
+  (`ESC # 8`) llena de «E» solo la pantalla activa, amplía sus márgenes
+  verticales al área completa y devuelve el cursor al inicio. Igual que
+  xterm, desactiva origen relativo y restablece el estilo de texto. No
+  borra historial ni altera el tamaño de la terminal. Consume el mismo
+  presupuesto de dibujo acotado que las operaciones rectangulares.
+  La alerta BEL de ncurses muestra «Aviso de terminal»
   durante un segundo; no reproduce audio, no parpadea ni se anuncia fuera
   de la consola visible. Como máximo aparece una vez cada tres segundos;
   el BEL que cierra OSC no cuenta como alerta. [DECSTR](https://invisible-island.net/xterm/manpage/xterm.html)

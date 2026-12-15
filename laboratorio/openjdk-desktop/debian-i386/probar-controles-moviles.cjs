@@ -139,6 +139,15 @@ const server = http.createServer((req,res) => {
     await control("#guest-text").fill("a%b");
     await page.getByRole("button",{name:"Enviar",exact:true}).tap();
     assert.deepEqual(await commands(),[...gestureCommands,"T poke42","E"],"unsupported characters never reach serial");
+    const validation=control("#guest-text-error");
+    assert(await validation.isVisible(),"unsupported X11 text must explain why it stayed unsent");
+    assert.match(await validation.textContent(),/Solo se admiten los caracteres/);
+    assert.equal(await control("#guest-text").inputValue(),"a%b");
+    assert.equal(await control("#guest-text").getAttribute("aria-invalid"),"true");
+    assert.match(await control("#guest-text").getAttribute("aria-describedby"),/guest-text-error/);
+    await control("#guest-text").fill("ab");
+    assert(await validation.isHidden(),"editing the retained draft clears the old warning");
+    assert.equal(await control("#guest-text").getAttribute("aria-invalid"),null);
 
     await page.setViewportSize({width:680,height:360});
     assert(await dimensionsOK(),"landscape fits");

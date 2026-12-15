@@ -92,6 +92,27 @@ try{
   const ncurses=cap=>[...execFileSync("tput",["-T","xterm-256color",cap])];
   const emit=bytes=>page.evaluate(bytes=>window.apkcTerminalFixture.output(Uint8Array.from(bytes)),bytes);
   const keyBytes=cap=>"bytes: "+ncurses(cap).map(b=>b.toString(16).padStart(2,"0")).join(" ");
+  const frameAlignment=await page.evaluate(async packets=>{
+    const {mountTerminal}=await import("/view.mjs");
+    const host=document.createElement("div"), e=new TextEncoder();
+    document.body.append(host);
+    const responses=[];
+    const t=mountTerminal(host,{cols:16,rows:8,onInput:bytes=>responses.push(new TextDecoder().decode(bytes))});
+    t.output(e.encode("BASE\x1b[?1049h"));
+    for(const packet of packets)t.output(Uint8Array.from(packet));
+    t.output(e.encode("\x1b[?6h\x1b#8"));
+    await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+    const rows=[...host.querySelectorAll(".apkc-terminal-row")].map(x=>x.textContent);
+    const cursor=host.querySelector(".apkc-terminal-row .apkc-terminal-cursor")?.textContent;
+    t.output(e.encode("\x1b[6n\x1b[?1049l"));
+    await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+    const restore=host.querySelector(".apkc-terminal-row").textContent.trimEnd();
+    t.destroy(); host.remove();
+    return [rows,cursor,responses,restore];
+  },[[...execFileSync("tput",["-T","xterm-256color","csr","1","5"])],[...execFileSync("tput",["-T","xterm-256color","cup","4","5"])],ncurses("bold")]);
+  assert.deepEqual(frameAlignment,[Array(8).fill("E".repeat(16)),"E",["\x1b[1;1R"],"BASE"]);
+  console.log("APKC_CHROMIUM_TOUCH_DECALN_ALIGN_AND_RESTORE_ACTIVE_ALT_PAGE_OK");
+
   const bell=ncurses("bel");
   assert.deepEqual(bell,[7]);
   const bellMark=page.locator(".apkc-terminal-bell");
