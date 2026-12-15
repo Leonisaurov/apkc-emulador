@@ -115,7 +115,7 @@ export class TerminalModel {
     this.attr=normal;
     this.styleStack=[];this.styleOverflow=0;
     this.cursorVisible=true;this.cursorStyle=2;this.applicationCursor=false;this.applicationKeypad=false;this.bracketedPaste=false;this.focusReporting=false;this.synchronizedOutput=false;this.alternateScroll=false;this.autoWrap=true;this.insertMode=false;this.newLineMode=false;this.backarrowSendsBs=false;this.reverseScreen=false;
-    this.mouseModeVersion=0;this.resetMouseModes();
+    this.bell=false;this.mouseModeVersion=0;this.resetMouseModes();
     this.resetTabs();
     this.decoder=new TextDecoder("utf-8");
     this.itermMultipart=new ItermMultipart();
@@ -294,6 +294,7 @@ export class TerminalModel {
     if(survivors.length!==b.images.length)b.images=survivors;
   }
   reset(){
+    this.bell=false;
     this.clearScrollback();
     this.main=this.newScreen();
     this.clearAlternate();
@@ -352,6 +353,7 @@ export class TerminalModel {
   write(bytes){
     if(!(bytes instanceof Uint8Array)||bytes.byteLength>MAX_TERMINAL_CHUNK)
       throw new TypeError("Expected a Uint8Array of at most 64 KiB.");
+    this.bell=false;
     this.remainingGraphics=8;
     this.remainingKittyDeletes=8;
     this.rectangleWork=4*MAX_COLUMNS*MAX_ROWS;
@@ -966,6 +968,7 @@ export class TerminalModel {
     return true;
   }
   c0(n){
+    if(n===7){this.bell=true;return;}
     if(n===14||n===15)this.screen.gl=n===14?1:0;
     else if(n===13)this.cursor(0,this.screen.y);
     else if(n===10||n===11||n===12){

@@ -70,6 +70,14 @@ const server=http.createServer((q,r)=>{
     await send.tap();
     assert.equal(await textField.inputValue(),'a/b é',"invalid text remains editable");
     assert.deepEqual(await typed(),['T2 A/b-Z.txt','T Qx7']);
+    const burst='AbCdEfGhIjKl/MnOpQrStUvWx-Yz12';
+    await page.locator('#openjdk').focus();
+    for(const letter of burst)await page.keyboard.press(letter);
+    await page.waitForTimeout(450);
+    const pieces=(await typed()).slice(2);
+    assert.deepEqual(pieces,['T AbCdEfGhIjKl', 'T2 /MnOpQrStUvW','T2 x-Yz12'],
+      "typing past one 12-byte packet must retain every character in order");
+    console.log('APKC_X11_CHROMIUM_HARDWARE_TEXT_BURST_PRESERVES_ALL_12_BYTE_PACKETS_OK');
     assert.deepEqual(bad,[]);
     console.log('APKC_X11_CHROMIUM_TOUCH_AND_KEYBOARD_PRESERVE_NEGOTIATED_CASE_OK');
   }finally{await browser.close();await new Promise(resolve=>server.close(resolve));}

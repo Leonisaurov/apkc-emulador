@@ -163,8 +163,32 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
   clearHistory.type="button";
   clearHistory.textContent="Borrar salida anterior";
   history.append(historyToggle,historyText,clearHistory);
-  target.append(screen,history);
+  const frameHost=doc.createElement("div");
+  frameHost.className="apkc-terminal-frame";
+  const bell=doc.createElement("span");
+  bell.className="apkc-terminal-bell";
+  bell.hidden=true;
+  bell.setAttribute("aria-hidden","true");
+  bell.textContent="Aviso de terminal";
+  frameHost.append(screen,bell);
+  target.append(frameHost,history);
   let destroyed=false,finished=false,suspended=false,frame=null,renderEpoch=0;
+  let bellTimer=null, bellReadyAt=-Infinity;
+  function clearBell(){
+    bell.hidden=true;
+    if(bellTimer!==null)win.clearTimeout(bellTimer);
+    bellTimer=null;
+  }
+  function signalBell(){
+    if(finished||suspended||doc.hidden)return;
+    const time=win.performance.now();
+    if(time<bellReadyAt)return;
+    bellReadyAt=time+3000;
+    bell.hidden=false;
+    bellTimer=win.setTimeout(clearBell,1000);
+  }
+  function hideBellOnBackground(){if(doc.hidden)clearBell();}
+  doc.addEventListener("visibilitychange",hideBellOnBackground);
   let syncTimeout=null,forcePaint=false;
   let historyRevision=-1;
   const renderHeld=()=>model.synchronizedOutput&&!forcePaint;
@@ -515,6 +539,7 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
   function suspend(){
     if(destroyed||suspended)return false;
     suspended=true;
+    clearBell();
     releaseSync();
     renderEpoch++;
     if(frame!==null){win.cancelAnimationFrame(frame);frame=null;}
@@ -576,6 +601,7 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
     output(bytes){
       if(destroyed)return;
       const replies=model.write(bytes);
+      if(model.bell)signalBell();
       applySyncState();
       if(mousePress&&mousePress.version!==model.mouseModeVersion)mousePress=null;
       if(!finished&&replies.length){
@@ -591,11 +617,13 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
       schedule();
     },
     resize,fitWidth,
-    finish(){if(!destroyed){finished=true;mousePress=null;model.finish();releaseSync();schedule();}},
+    finish(){if(!destroyed){finished=true;clearBell();mousePress=null;model.finish();releaseSync();schedule();}},
     focus(){if(!destroyed&&!suspended)screen.focus();},
     destroy(){
       if(destroyed)return;
       destroyed=true;
+      clearBell();
+      doc.removeEventListener("visibilitychange",hideBellOnBackground);
       clearSyncTimer();
       if(frame!==null)win.cancelAnimationFrame(frame);
       painted=[];
@@ -618,7 +646,7 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
       clearHistory.removeEventListener("click",clearPreviousOutput);
       model.clearScrollback();
       history.remove();
-      screen.remove();
+      frameHost.remove();
     },
   };
 }

@@ -583,10 +583,12 @@ export function desktopPanel(vm, canvas, session, onMarker, onFrame, {tall=false
     if (ev.key === "Enter") {
       ev.preventDefault();
       if (!ev.repeat) pressEnter();
-    } else if (ev.key.length===1 && validText(ev.key) && pending.length < 12) {
+    } else if (ev.key.length===1 && validText(ev.key)) {
       ev.preventDefault();
-      pending += ev.key;
       clearTimeout(timer);
+      // The wire cap is per command, not per burst of physical keystrokes.
+      if (pending.length === 12) flush();
+      pending += ev.key;
       timer = setTimeout(flush, 350);
     }
   }

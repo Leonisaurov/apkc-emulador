@@ -6,6 +6,22 @@ const e=new TextEncoder(), m=new TerminalModel(8,4);
 const send=(value,terminal=m)=>terminal.write(e.encode(value));
 const row=(y=0,terminal=m)=>terminal.screen.grid[y].map(c=>c.ch).join("");
 
+const bellModel=new TerminalModel(8,4);
+const bell=execFileSync("tput",["-T","xterm-256color","bel"]).toString();
+assert.equal(bell,"\x07");
+assert.deepEqual(send("A"+bell.repeat(100)+"B",bellModel),[]);
+assert.equal(bellModel.bell,true);
+assert.equal(row(0,bellModel),"AB      ");
+assert.deepEqual(send("\x1b]0;no aviso"+bell+"C\x1bP"+bell+"\x1b\\D",bellModel),[]);
+assert.equal(bellModel.bell,false);
+assert.equal(row(0,bellModel),"ABCD    ");
+send("\x1b[2;"+bell+"3H!",bellModel);
+assert.equal(bellModel.bell,true);
+assert.equal(row(1,bellModel),"  !     ");
+send("",bellModel);
+assert.equal(bellModel.bell,false);
+console.log("APKC_TERMINAL_NCURSES_BEL_IS_CHUNK_LOCAL_AND_NOT_OSC_TERMINATOR_OK");
+
 const c=new TerminalModel(8,4);
 assert.equal(c.cursorStyle,2);
 for(const i of [1,2,3,4,5,6,0]){

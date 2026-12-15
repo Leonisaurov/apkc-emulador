@@ -49,7 +49,10 @@ misma vista a una JVM en el invitado preparado con PTY.
   256 colores indexados (SGR con punto y coma), texto brillante, inverso, cursiva y subrayado (SGR),
   cursor visible/oculto y repetición del último carácter gráfico (CSI REP), hasta 240 copias por
   comando. Dibujo DEC ACS para bordes de aplicaciones curses (G0/G1, SI/SO),
-  y pantalla alterna. [DECSTR](https://invisible-island.net/xterm/manpage/xterm.html)
+  y pantalla alterna. La alerta BEL de ncurses muestra «Aviso de terminal»
+  durante un segundo; no reproduce audio, no parpadea ni se anuncia fuera
+  de la consola visible. Como máximo aparece una vez cada tres segundos;
+  el BEL que cierra OSC no cuenta como alerta. [DECSTR](https://invisible-island.net/xterm/manpage/xterm.html)
   restablece los modos VT admitidos sin vaciar el búfer actual; conserva
   los tabuladores y sigue el valor inicial de autowrap de la vista.
   El modo DEC DECAWM activa o desactiva el salto
