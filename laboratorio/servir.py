@@ -80,6 +80,15 @@ class Handler(SimpleHTTPRequestHandler):
                             sizes.pop('xcalcBuiltIn', None)
                             sizes.pop('ttyVersion', None)
                             sizes.pop('ttyArgvVersion', None)
+                            # An older prepared disk may legitimately lack the
+                            # local demo asset. Keep its manual chooser.
+                            demo = base / 'fxcolor.jar'
+                            demo_stat = demo.stat()
+                            if demo.is_file() and 4 <= demo_stat.st_size <= 1024 * 1024:
+                                demo_fingerprint = (demo_stat.st_dev, demo_stat.st_ino, demo_stat.st_size,
+                                                    demo_stat.st_mtime_ns, demo_stat.st_ctime_ns)
+                                if demo_pin == disk_sha256(demo, demo_fingerprint):
+                                    sizes['javafxDemoSize'] = demo_stat.st_size
             except (OSError, UnicodeError):
                 pass
             intake = base / 'jar-intake-v2.sha256'

@@ -22,13 +22,26 @@ indicadores en `/proc/self/status` desde Java y se rechazan archivos sin
 nombres de entradas no admitidos y expansiones declaradas mayores de 8 MiB por JAR.
 Los recursos interiores admiten nombres UTF-8 de hasta 240 bytes. Se rechazan
 rutas ambiguas y duplicados canónicos sin cambiar los nombres que usa Java.
-No cambia la política para nombres de bibliotecas ni clases de entrada.
+La clase de entrada puede usar identificadores Java Unicode, por ejemplo
+`méxico.Inicio`, sin caracteres de control o invisibles. No cambia la
+política de nombres de bibliotecas. El preflight verifica solo el encabezado
+de la clase de inicio (la variante que selecciona el JDK en un JAR
+`Multi-Release`) y, para la entrada modular, el del descriptor. Si requiere
+una versión de Java más reciente que la del invitado o funciones preview, la
+interfaz muestra el motivo sin exponer datos del archivo. No interpreta
+clases adicionales ni garantiza que las bibliotecas durante la ejecución
+sean compatibles. [Formato JVM de referencia, §4.1](https://docs.oracle.com/javase/specs/jvms/se17/html/jvms-4.html#jvms-4.1).
 Un atributo `Class-Path` vacío no declara dependencias; `.` y otras rutas
 de directorio siguen sin admitirse.
 Se admiten hasta 512 entradas ZIP por JAR y 2,048 en total con sus bibliotecas.
 La prueba de estos límites no inicia la JVM invitada ni ejecuta el JAR elegido:
 `javac -d /tmp/apkc-intake-check LocalJarGuard.java intake-fixtures/CheckArchiveLimits.java`,
 luego `java -cp /tmp/apkc-intake-check CheckArchiveLimits` desde este directorio.
+Para comprobar también la entrada internacional y las versiones, añade
+`intake-fixtures/CheckEntryVersion.java intake-fixtures/Inicio.java` a
+esa compilación y ejecuta `java -cp /tmp/apkc-intake-check CheckEntryVersion`.
+Solo se ejecuta el pequeño JAR de prueba que esas fuentes construyen, no se
+ejecutan archivos seleccionados por el usuario en la máquina anfitriona.
 El preflight **no** certifica que el código Java sea seguro. Solo usa
 JAR de confianza; el kernel invitado es un pin experimental. Cerrar la
 pestaña descarta la máquina; no hay persistencia prevista.

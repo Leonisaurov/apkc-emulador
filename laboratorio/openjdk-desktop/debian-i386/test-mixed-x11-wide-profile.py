@@ -51,8 +51,9 @@ with tempfile.TemporaryDirectory(prefix="apkc-mixed-gate.") as work:
     admit(wide, "1:--external-wide:1024x768x24")
     for invalid in ("apkc.x11-screen=800x600", "apkc.x11-screen=4096x4096", "apkc.x11-screen=1024x768"):
         reject(wide + " " + invalid)
+    # Mixed argv admission is checked later by test-terminal-argv-profile.py.
     for invalid in ("apkc.javafx=1", "apkc.xcalc=1", "apkc.d8=1", "apkc.terminal=1",
-                    "apkc.terminal-argv=1", "apkc.x11-screen=800x600"):
+                    "apkc.x11-screen=800x600"):
         reject(standard + " " + invalid)
     (opt / "apkc-x11-screen-wide-v1").unlink()
     reject(wide)

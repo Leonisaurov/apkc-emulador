@@ -103,6 +103,8 @@ const asset = name => new URL(name, base).href;
 const options = {mode:"same-origin", redirect:"error"};
 let images;
 const validPin = value => typeof value === "string" && /^[0-9a-f]{64}$/.test(value);
+const canOpenPreparedFx = () => validPin(images?.javafxSha256) &&
+  Number.isSafeInteger(images.javafxDemoSize) && images.javafxDemoSize >= 4 && images.javafxDemoSize <= MAX_LOCAL_JAR;
 const canOpenXcalc = () => images?.xcalcBuiltIn === 1 && images.elfSha256 === XCALC_I386_SHA256 && !validPin(images.javafxSha256);
 async function readiness() {
   try {
@@ -151,11 +153,14 @@ function updateMode(clearFiles) {
   const native = mode.value === "elf", javafx = mode.value === "javafx";
   if (clearFiles) input.value = dependencies.value = "";
   dependencies.hidden = document.getElementById("jar-deps-label").hidden = native || javafx;
+  input.required = !(javafx && canOpenPreparedFx());
   input.accept = native ? ".elf,application/x-elf,application/octet-stream" : ".jar,application/java-archive";
   label.textContent = native ? "ELF local" : "JAR local";
   button.textContent = native ? "Abrir ELF" : javafx ? "Abrir demo JavaFX" : mode.value === "terminal" ? "Abrir consola" : "Abrir JAR";
   const mainMiB = images.jarIntakeVersion === 2 ? 2 : 1;
-  status.textContent = javafx ? "Selecciona fxcolor.jar, el demo que se generó con este disco." : native ? (images.elfSha256 === XCALC_I386_SHA256
+  status.textContent = javafx ? (canOpenPreparedFx()
+    ? "Abre el demo JavaFX incluido o selecciona su copia local."
+    : "Selecciona fxcolor.jar, el demo que se generó con este disco.") : native ? (images.elfSha256 === XCALC_I386_SHA256
     ? "Selecciona el ejecutable XCalc i386 original de Debian."
     : "Selecciona el ELF i386 aprobado para este laboratorio.") : mode.value === "terminal"
     ? `Selecciona un JAR de consola de hasta ${mainMiB} MiB.` : mode.value === "mixed"
@@ -191,6 +196,7 @@ async function end(run, reason, keepTerminal = false) {
   active = null;
   stopping = true;
   run.lifecycle.terminate();
+  run.demoRead?.abort();
   clearInterval(run.pulse);
   run.startup?.close();
   clearTimeout(run.closeTimeout);
@@ -434,8 +440,45 @@ form.addEventListener("submit", event => {
 });
 xcalcButton.addEventListener("click", () => void openDesktop(true));
 
+const missingPreparedFx = "El demo incluido no coincide con este disco o no está disponible. Selecciona su fxcolor.jar local.";
+async function readPreparedFx(run, size) {
+  // Never follow URLs from profile metadata or retain more than the exact
+  // bounded length. The browser and guest each check the SHA before launch.
+  const controller = new AbortController();
+  run.demoRead = controller;
+  const timeout = setTimeout(() => controller.abort(), 10000);
+  let reader;
+  try {
+    const response = await fetch(asset("fxcolor.jar"), {
+      ...options, credentials:"omit", cache:"no-store", signal:controller.signal,
+    });
+    if (!response.ok || !response.body) throw new Error();
+    const length = response.headers.get("content-length");
+    if (length !== null && length !== String(size)) throw new Error();
+    reader = response.body.getReader();
+    const bytes = new Uint8Array(size);
+    let offset = 0;
+    while (true) {
+      const {value, done} = await reader.read();
+      if (done) break;
+      if (value.length > bytes.length - offset) throw new Error();
+      bytes.set(value, offset);
+      offset += value.length;
+    }
+    if (offset !== size) throw new Error();
+    return bytes;
+  } catch {
+    throw new Error(missingPreparedFx);
+  } finally {
+    clearTimeout(timeout);
+    controller.abort();
+    reader?.releaseLock();
+    run.demoRead = null;
+  }
+}
 async function openDesktop(builtin) {
-  if (active || stopping || !images || (builtin ? !canOpenXcalc() : input.files.length !== 1)) return;
+  const preparedFx = !builtin && mode.value === "javafx" && input.files.length === 0 && canOpenPreparedFx();
+  if (active || stopping || !images || (builtin ? !canOpenXcalc() : input.files.length !== 1 && !preparedFx)) return;
   const native = !builtin && mode.value === "elf";
   const terminal = !builtin && mode.value === "terminal";
   const mixed = !builtin && mode.value === "mixed";
@@ -470,20 +513,21 @@ async function openDesktop(builtin) {
     if (!builtin) {
       const file = input.files[0];
       const mainCap = wideMain ? MAX_MAIN_JAR_V2 : MAX_LOCAL_JAR;
-      if (file.size < 4 || file.size > mainCap)
+      const mainSize = preparedFx ? images.javafxDemoSize : file.size;
+      if (mainSize < 4 || mainSize > mainCap)
         throw new Error(`El archivo debe tener como máximo ${mainCap / MAX_LOCAL_JAR} MiB.`);
       const libraries = native || javafx ? [] : Array.from(dependencies.files);
       if (libraries.length > MAX_LOCAL_DEPENDENCIES || libraries.some(lib=>lib.size > MAX_LOCAL_JAR))
         throw new Error("Elige hasta 12 bibliotecas JAR, de hasta 1 MiB cada una.");
-      if (libraries.reduce((total, lib)=>total+lib.size, file.size) > MAX_LOCAL_COMPRESSED)
+      if (libraries.reduce((total, lib)=>total+lib.size, mainSize) > MAX_LOCAL_COMPRESSED)
         throw new Error("Todos los JAR juntos deben ocupar hasta 13 MiB.");
-      const bytes = new Uint8Array(await file.arrayBuffer());
+      const bytes = preparedFx ? await readPreparedFx(run, mainSize) : new Uint8Array(await file.arrayBuffer());
       if (active !== run) return;
       if (javafx) {
         const pin = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)),
           byte => byte.toString(16).padStart(2,"0")).join("");
         if (pin !== images.javafxSha256 || dependencies.files.length)
-          throw new Error("Este disco solo abre el demo JavaFX exacto con que se preparó.");
+          throw new Error(preparedFx ? missingPreparedFx : "Este disco solo abre el demo JavaFX exacto con que se preparó.");
       }
       if (active !== run) return;
       const extra = await Promise.all(libraries.map(async lib=>({name:lib.name,bytes:new Uint8Array(await lib.arrayBuffer())})));

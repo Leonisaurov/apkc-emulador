@@ -53,16 +53,16 @@ assert.equal(m.cursorVisible,true);
 m.reset();
 const token=e.encode("á🙂");
 for(const byte of token)m.write(Uint8Array.of(byte));
-assert.equal(row(),"á🙂      ");
+assert.equal(row(),"á🙂     ");
 send("\x1b]8;;https://evil.invalid/a");
 send("\x1b\\L\x1bP\x1b[2J");
 send("do_not_render\x1b\\!");
 send("\x1b]52;c;secret\x07K");
-assert.equal(row(),"á🙂L!K   ");
+assert.equal(row(),"á🙂L!K  ");
 send("\x1b["+"9".repeat(180)+"J?");
-assert.equal(row(),"á🙂L!K?  ");
+assert.equal(row(),"á🙂L!K? ");
 m.write(Uint8Array.of(0xff));
-assert.equal(row(),"á🙂L!K?\ufffd ");
+assert.equal(row(),"á🙂L!K?\ufffd");
 m.resize(1000,1000);
 assert.equal(m.cols,240);
 assert.equal(m.rows,80);
@@ -1119,4 +1119,47 @@ console.log("APKC_TERMINAL_ECMA_HORIZONTAL_SCROLL_REGIONS_BCE_AND_BUDGET_OK");
     assert.equal(encodeKey({...altGraph,key:"@",...extra}),null);
   assert.deepEqual(encodeKey({key:"c",ctrlKey:true}),Uint8Array.of(3));
   console.log("APKC_TERMINAL_ALTGRAPH_PRINTABLE_ONLY_AND_NO_CTRL_ALT_GUESS_OK");
+}
+
+{
+  const w=new TerminalModel(8,4);
+  const chars="日本𠀀Ａ🙂각Ａ･·e\u0301";
+  // libc C.utf8 wcwidth independently gives 2,2,2,2,2,2,2,1,1,1,0.
+  const delta=[2,2,2,2,2,2,2,1,1,1,0];
+  let total=0;
+  const probe=new TerminalModel(40,3);
+  for(const [i,ch] of [...chars].entries()){
+    send(ch,probe);total+=delta[i];
+    assert.equal(probe.screen.x,total);
+  }
+  const cells=(r=0)=>w.screen.grid[r].map(c=>c.ch);
+  const init=()=>{w.reset();send("a漢Ω字Z",w);};
+  init();
+  assert.deepEqual(cells(),["a","漢","","Ω","字","","Z"," "]);
+  send("\x1b[1;3Hx",w); // overwrite only the continuation
+  assert.deepEqual(cells(),["a"," ","x","Ω","字","","Z"," "]);
+  init();send("\x1b[1;3H\x1b[@",w);
+  assert.deepEqual(cells(),["a"," "," "," ","Ω","字","","Z"]);
+  init();send("\x1b[1;3H\x1b[P",w);
+  assert.deepEqual(cells(),["a"," ","Ω","字","","Z"," "," "]);
+  init();send("\x1b[1;3H\x1b[X\x1b[1;5H\x1b[K",w);
+  assert.deepEqual(cells(),["a"," "," ","Ω"," "," "," "," "]);
+  w.reset();send("\x1b[1\"q漢\x1b[0\"q字\x1b[1;2H\x1b[?0K",w);
+  assert.deepEqual(cells().slice(0,4),["漢",""," "," "]);
+  w.reset();send("a漢Ω字Z\x1b[1;3;1;5;1;2;1;1$v",w); // neither clipped source half is copied
+  assert.deepEqual(cells(1).slice(0,3),[" ","Ω"," "]);
+  w.reset();send("a漢Ω字Z\x1b[1;2;1;3;1;2;1;1$v",w);
+  assert.deepEqual(cells(1).slice(0,2),["漢",""]);
+  w.reset();send("漢\u20dd\x1b[b",w);
+  assert.deepEqual(cells().slice(0,4),["漢\u20dd","","漢\u20dd",""]);
+  w.reset();send("\x1b[1;8H漢",w);
+  assert.deepEqual([w.screen.y,w.screen.x,...cells(1).slice(0,2)],[1,2,"漢",""]);
+  w.reset();send("\x1b[1;7H漢",w);
+  assert.deepEqual([w.screen.y,w.screen.x,w.screen.wrap],[0,7,true]);
+  w.resize(7,4);
+  assert.equal(cells()[6]," ");
+  const edge=new TerminalModel(1,1);
+  send("漢",edge);
+  assert.equal(edge.screen.grid[0][0].ch,"\ufffd");
+  console.log("APKC_TERMINAL_WIDE_UNICODE_CURSOR_WRAP_AND_ATOMIC_ROW_EDIT_OK");
 }

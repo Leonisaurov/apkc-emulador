@@ -1,0 +1,106 @@
+# APKC Java de escritorio: abrir y comprobar la vista previa
+
+**Este es el modo de OpenJDK 17 dentro de Chromium, no «Consola Java
+(vista previa)» de Wasm, APKC Web ni APKC Studio.** Se inicia en la consola
+y pasa a X11 al detectar la primera ventana. Usa **Ver consola** o **Ver
+ventana** para cambiar de vista sin reiniciar el JAR.
+
+## Si ya tienes la distribución
+
+Desde la raíz del repositorio, en el mismo equipo donde abrirás Chromium:
+
+```sh
+python3 laboratorio/servir.py /ruta/dist-java --java-desktop-only
+```
+
+Abre la URL que imprime (por defecto, `http://127.0.0.1:8765/java-desktop/`).
+Elige un JAR **de confianza** y pulsa **Abrir JAR**. El proceso se ejecuta
+en Linux i386 sin adaptador de red ni directorios compartidos del
+anfitrión. Los archivos elegidos no se suben. Espera a que arranque el
+invitado antes de intentar otro inicio; en equipos lentos puede tardar
+minutos. No se guardan cambios entre sesiones.
+
+El enlace de loopback solo funciona en el equipo que ejecuta el servidor;
+no se puede abrir el loopback de otro equipo desde el móvil. En esta rama
+no hay flujo de publicación de la distribución de escritorio. Un enlace al
+código no sustituye el disco de arranque, y un ZIP de GitHub no lo incluye.
+
+## Si aún no tienes la distribución
+
+En un equipo Linux con Python ≥3.11, JDK 17, Go, curl, dpkg-deb y las
+herramientas de ext2 indicadas en la receta, un comando verifica la caché,
+descarga solo archivos fijados que falten y prepara la distribución:
+
+```sh
+python3 laboratorio/build-java-desktop-local.py /ruta/dist-java --cache /ruta/cache-apkc
+python3 laboratorio/servir.py /ruta/dist-java --java-desktop-only
+```
+
+La caché contiene `v86/` y `debs/`; añade `--offline` para prohibir toda
+descarga y reutilizar una caché completa. El asistente de compilación
+comprueba longitud (cuando está fijada) y SHA-256, no sigue redirecciones y
+no cambia las versiones. Si Debian retira del mirror un paquete fijado,
+usa la caché de ese snapshot; el comando falla en vez de buscar un
+sustituto. El directorio de salida debe ser nuevo.
+
+Si prefieres preparar los pasos por separado, reúne los archivos fijados de [v86 y TinyCore](linux-guest/README.md) y
+la [caché Debian validada](openjdk-desktop/debian-i386/README.md), además de
+Python, JDK 17 y las herramientas de compilación indicadas en la receta.
+No necesitas construir Android, APKC Web ni Studio.
+
+```sh
+tool=laboratorio/openjdk-desktop/debian-i386
+work=$(mktemp -d)
+python3 "$tool/extract-tinycore-kernel.py" "$PINNED/TinyCore-11.0.iso" "$work/vmlinuz"
+python3 "$tool/compile-bridge.py" "$work/bridge.jar"
+python3 "$tool/stage.py" --offline --local-jar-loader --local-x11-wide \
+    "$CACHE_DEB" "$work/bridge.jar" "$work/guest"
+sh laboratorio/preparar-java-desktop-ui.sh "$work/dist"
+python3 laboratorio/preparar-java-desktop.py "$work/dist" \
+    "$PINNED" "$work/vmlinuz" "$work/guest"
+python3 laboratorio/servir.py "$work/dist" --java-desktop-only
+```
+
+La receta es *offline* respecto a los paquetes del invitado una vez
+preparada la caché: si falta un paquete fijado, detente en vez de cambiar
+la versión. La distribución completa utiliza varios cientos de MiB y
+necesita un servidor con peticiones HTTP Range; no la abras mediante
+`file://`. Si algún día se distribuyen binarios, la comprobación de licencia
+y procedencia del conjunto completo, la integridad del disco y el
+arranque con los artefactos exactos son parte de ese trabajo.
+
+## Compatibilidad comprobada y límites
+
+| Ruta | Evidencia | Límite que importa |
+| --- | --- | --- |
+| JAR Swing/AWT → X11 | ImageJ original: operaciones de imagen e histograma en otra ventana; JPlot: gráfica; CharMap: portapapeles dentro del invitado. | No es prueba de todos los JAR, gráficos acelerados ni portapapeles del anfitrión. El giro de Snake sigue sin confirmarse. |
+| Consola y TUI | OpenJDK con PTY propio; casos reales de BeanShell, LuaJ y aplicaciones de terminal interactivas. | No expone la shell del anfitrión. Los protocolos gráficos SIXEL, iTerm2 y Kitty admiten subconjuntos acotados, no toda su especificación. |
+| JavaFX y SWT/GTK3 | [JavaFX](openjdk-desktop/debian-i386/javafx-fixture/README.md) y [SWT](openjdk-desktop/debian-i386/swt-fixture/gtk3-preflight/runtime/README.md) demostraron controles reales. | Son perfiles independientes; no prometen que cualquier JAR de esos frameworks abra en el perfil estándar. |
+| X11 nativo | [XCalc aprobado](openjdk-desktop/debian-i386/LOCAL-JAR.md#preparar-y-abrir-xcalc-sin-construir-apkc-web). | No ejecuta cualquier ELF ni abre una conexión al servidor X11 del anfitrión. |
+| Móvil | Interfaz y gestos probados con viewport táctil simulado en Chromium. | No acredita Android/iOS físicos ni mandos Bluetooth. |
+
+El perfil estándar admite el JAR principal de hasta 1 MiB; el [perfil
+opcional v2](openjdk-desktop/debian-i386/LOCAL-JAR.md) admite hasta 2 MiB
+con comprobaciones adicionales. Dependencias, manifiesto y punto de
+entrada deben satisfacer las reglas documentadas. D8 está probado en su
+perfil fijado independiente, no como JAR ordinario. El preflight no
+certifica que un JAR sea seguro.
+
+## Prueba rápida
+
+```sh
+# Fuente: requiere Node y Python ≥3.11, sin Java invitado ni navegador.
+bash laboratorio/verify-java-desktop.sh
+
+# Añade Chromium real con Playwright instalado y valida la distribución.
+CHROME=/ruta/chromium bash laboratorio/verify-java-desktop.sh \
+    --browser --dist /ruta/dist-java
+```
+
+El primer control ejecuta pruebas de modelo, ISO, sesión y perfiles.
+`--browser` comprueba interacción, Canvas y terminal en Chromium con un
+transporte simulado; no arranca v86. `--dist` comprueba que el servidor real
+de loopback anuncia escritorio mixto y lee correctamente el disco por
+rangos, pero no garantiza el arranque. Las [pruebas con invitado
+real](openjdk-desktop/debian-i386/LOCAL-JAR.md) son la comprobación final
+para una imagen nueva.

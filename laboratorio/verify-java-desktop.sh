@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# Source-level checks with optional Chromium and prepared distribution gates.
+set -euo pipefail
+lab=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+desktop="$lab/openjdk-desktop/debian-i386"
+browser=0
+dist=
+help() {
+    echo "Usage: bash laboratorio/verify-java-desktop.sh [--browser] [--dist DIRECTORY]"
+}
+while (($#)); do
+    case "$1" in
+        --browser) browser=1; shift ;;
+        --dist) [[ $# -ge 2 && -z "$dist" ]] || { help >&2; exit 2; }
+                dist=$2; shift 2 ;;
+        -h|--help) help; exit ;;
+        *) help >&2; exit 2 ;;
+    esac
+done
+for script in \
+    "$desktop"/test-desktop-{session,live-refresh,refresh-receipt,click-receipt,suspend}.cjs \
+    "$desktop"/test-{local-jar,jar-classpath,local-elf}-iso.cjs \
+    "$lab"/terminal/test-{terminal,graphics-model,sixel,iterm-image,iterm-multipart,kitty-image,kitty-multipart,kitty-png}.mjs; do
+    node "$script"
+done
+for script in "$desktop"/test-{mixed-x11-wide-profile,mixed-x11-capture-lifecycle,terminal-argv-profile}.py; do
+    python3 "$script"
+done
+printf '%s\n' 'APKC_DESKTOP_SOURCE_CHECKS_OK'
+if ((browser)); then
+    node "$desktop/test-desktop-suspend-browser.cjs"
+    node "$desktop/test-mixed-view-browser.cjs" --wide --live
+    node "$lab/terminal/test-terminal-browser.mjs"
+    printf '%s\n' 'APKC_DESKTOP_CHROMIUM_COMPONENT_CHECKS_OK (no guest boot)'
+fi
+if [[ -n "$dist" ]]; then
+    python3 "$lab/verify-java-desktop-dist.py" "$dist"
+fi

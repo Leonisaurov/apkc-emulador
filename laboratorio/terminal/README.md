@@ -57,11 +57,11 @@ misma vista a una JVM en el invitado preparado con PTY.
   y reutilizan el canal del PTY; no esperan a un redibujo ni necesitan foco.
   Se permiten ocho respuestas de ráfaga y luego una cada 125 ms; el excedente
   se descarta sin cola. No se responde a consultas privadas, de portapapeles o datos del anfitrión.
-- No es un emulador VT completo: cada escalar visible usa una celda
-  lógica; hasta cuatro marcas no espaciadoras o envolventes contiguas se adjuntan
-  al glifo anterior, sin avanzar. Se omiten selectores de variación y teclas emoji.
-  El ancho doble, los grafemas complejos,
-  y la composición IME directa en la rejilla quedan pendientes. La terminal
+- Los escalares asignados W/F de [Unicode 15.0](https://www.unicode.org/reports/tr11/)
+  ocupan dos celdas; el ancho ambiguo se mantiene en una. Hasta cuatro marcas
+  no espaciadoras o envolventes contiguas se adjuntan sin avanzar. No se
+  combinan secuencias emoji, selectores de variación ni grafemas complejos.
+  La composición IME directa en la rejilla queda pendiente. La terminal
   admite pulsar y soltar dentro de la rejilla con el
   [protocolo SGR](https://invisible-island.net/xterm/ctlseqs/ctlseqs.html#h3-Extended-coordinates)
   cuando el programa habilita 1000 y 1006 (`XM` de terminfo). Con

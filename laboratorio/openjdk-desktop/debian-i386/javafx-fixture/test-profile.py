@@ -44,11 +44,19 @@ with tempfile.TemporaryDirectory() as tmp:
             fx.write_text(digest + "\n" + expected + "\n")
             (assets / "terminal-profile.sha256").write_text(digest + "\n")
             assert sizes()["javafxSha256"] == expected and "ttyVersion" not in sizes()
+            assert "javafxDemoSize" not in sizes(), "legacy chooser remains available"
+            demo = assets / "fxcolor.jar"
+            demo.write_bytes(b"PK\x03\x04synth")
+            assert "javafxDemoSize" not in sizes(), "a demo without the pinned hash cannot be advertised"
+            fx.write_text(digest + "\n" + hashlib.sha256(demo.read_bytes()).hexdigest() + "\n")
+            assert sizes()["javafxDemoSize"] == demo.stat().st_size
+            demo.write_bytes(b"PK\x03\x04other")
+            assert "javafxDemoSize" not in sizes(), "equal length does not preserve the demo pin"
             assert "jarIntakeVersion" not in sizes(), "dedicated profile wins"
             disk.write_bytes(b"sames")
             assert "javafxSha256" not in sizes() and "jarIntakeVersion" not in sizes()
         finally:
             server.shutdown()
             thread.join()
-print("APKC_JAVAFX_HTTP_PROFILE_DISK_BINDING_OK")
+print("APKC_JAVAFX_HTTP_PROFILE_DISK_AND_DEMO_BINDING_OK")
 print("APKC_JAR_V2_HTTP_PROFILE_DISK_BINDING_AND_LEGACY_OK")

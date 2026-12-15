@@ -3,12 +3,18 @@ const assert=require("node:assert/strict"), fs=require("node:fs"), path=require(
 const http=require("node:http"), crypto=require("node:crypto");
 const bytes=Buffer.from("PK\x03\x04owned fixture bytes, no execution");
 const pin=crypto.createHash("sha256").update(bytes).digest("hex");
-let profile={};
+let profile={}, demo=bytes, demoRequests=0;
 const dir=path.resolve(__dirname,"..");
 const server=http.createServer((q,r)=>{
   if(q.method!=="GET"){r.writeHead(405).end();return;}
   if(q.url==="/sizes"){
     r.writeHead(200,{"Content-Type":"application/json"}).end(JSON.stringify({kernel:1,boot:1,disk:1,...profile}));return;
+  }
+  if(q.url==="/fxcolor.jar"){
+    demoRequests++;
+    if(!demo){r.writeHead(404).end();return;}
+    r.writeHead(200,{"Content-Type":"application/java-archive"});
+    r.write(demo);r.end();return; // intentionally chunked; actual byte count must be bounded
   }
   if(q.url==="/libv86.js"){
     r.writeHead(200,{"Content-Type":"text/javascript"})
@@ -49,5 +55,31 @@ const server=http.createServer((q,r)=>{
     assert(opts.cmdline.includes(" apkc.javafx=1")&&!opts.cmdline.includes("apkc.terminal"));
     assert.equal(opts.net_device.type,"none");
     console.log("APKC_JAVAFX_PROFILE_CHOOSER_PIN_AND_DEFAULT_ISOLATION_OK");
+    assert.equal(demoRequests,0,"legacy uploaded file never requests demo asset");
+    profile={...profile,javafxDemoSize:bytes.length};
+    await page.reload();
+    await page.getByText("Abre el demo JavaFX incluido o selecciona su copia local.").waitFor();
+    assert.equal(demoRequests,0,"loading the page does not fetch or execute the demo");
+    assert.equal(await page.evaluate(()=>typeof window.V86),"undefined");
+    await button.tap();
+    await page.waitForFunction(()=>Boolean(window.opts));
+    assert.equal(demoRequests,1);
+    assert.match(await page.evaluate(()=>opts.cmdline),/apkc\.javafx=1/);
+    assert.equal(await page.evaluate(()=>opts.net_device.type),"none");
+    for (const bad of [Buffer.from(bytes).fill(0,4,5),Buffer.concat([bytes,Buffer.of(5)]),null]) {
+      demo=bad;
+      await page.reload();
+      await page.getByText("Abre el demo JavaFX incluido o selecciona su copia local.").waitFor();
+      const prior=demoRequests;
+      await button.tap();
+      await page.getByText("El demo incluido no coincide con este disco o no está disponible. Selecciona su fxcolor.jar local.").waitFor();
+      assert.equal(demoRequests,prior+1);
+      assert.equal(await page.evaluate(()=>typeof window.V86),"undefined");
+      await select(bytes);
+      await button.tap();
+      await page.waitForFunction(()=>Boolean(window.opts));
+      assert.equal(demoRequests,prior+1,"manual fallback does not re-request invalid asset");
+    }
+    console.log("APKC_JAVAFX_TACTILE_ONE_TAP_PINNED_DEMO_AND_MANUAL_FALLBACK_OK");
   }finally{await browser.close();}
 })().catch(error=>{console.error(error);process.exitCode=1;}).finally(()=>server.close());

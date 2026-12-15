@@ -17,14 +17,28 @@ python3 ../../preparar-java-desktop.py DIST V86 VMLINUZ FX_OUT
 ```
 
 Usa la distribución Java normal (`preparar-java.sh`) como base de DIST y
-levanta el servidor local. Aparece «JavaFX · demo FxColor»; elige el propio
-`FX_OUT/fxcolor.jar`. El navegador y el invitado cotejan el SHA del demo.
+levanta el servidor local. Aparece «JavaFX · demo FxColor». Pulsa
+«Abrir demo JavaFX» para lanzar la copia incluida por el preparador;
+no se descarga ni se arranca al abrir la página. El servidor de
+loopback verifica su relación con el disco, y el navegador y el
+invitado cotejan de nuevo el SHA del demo. Si el demo local no está
+disponible o el disco se preparó con la herramienta anterior, selecciona
+`FX_OUT/fxcolor.jar` en el campo JAR y pulsa el mismo botón. No se
+aceptan otros JAR, dependencias, redes ni orígenes externos por este cambio.
 El selector normal aparece en distribuciones sin perfil; el disco dedicado
 no admite JAR arbitrarios, bibliotecas extra, ELF ni consola. El componente
 activo se limita a `javafx.controls`, GTK2 y Prism software.
 
 Para verificar el disco dedicado, usa `node verify.cjs URL FX_OUT/fxcolor.jar --prepared`.
-El perfil vincula disco y demo y se elimina al volver a instalar un disco normal.
+El perfil vincula disco y demo y elimina el marcador y la copia
+incluida al volver a instalar un disco normal.
+
+`test-prepare.py` y `test-profile.py` prueban la copia/reinstalación y la
+detección por HTTP con recursos sintéticos. `test-chooser.cjs` comprueba
+el botón con Chromium táctil y un motor sustituido: no se carga el demo
+hasta el toque; una copia ausente, modificada o de mayor tamaño no
+arranca la VM y queda disponible el selector local. Estas pruebas no
+sustituyen la ejecución real de OpenJFX descrita abajo.
 
 ## Receta manual del primer ensayo (referencia)
 

@@ -19,6 +19,57 @@ export const MAX_TERMINAL_REPLY_BURST=8;
 export const MAX_DSR_BURST=MAX_TERMINAL_REPLY_BURST; // existing status-report test/API alias
 const BASIC_DEVICE_ATTRIBUTES="\x1b[?1;0c"; // VT100 class, no optional hardware/extensions.
 const MAX_IMAGES=4, MAX_IMAGE_PIXELS=262144;
+// Unicode 15.0 East Asian Width W/F for assigned, non-mark scalars.
+// Rebuild from UCD 15.0 (for example Python unicodedata 15.0.0):
+// union and coalesce code points where east_asian_width is W/F and
+// category[0] is neither C nor M. Ambiguous width stays single-cell.
+// No emoji cluster shaping is implied.
+const doubleCellRanges=[
+  0x1100,0x115f,0x231a,0x231b,0x2329,0x232a,0x23e9,0x23ec,0x23f0,0x23f0,0x23f3,0x23f3,
+  0x25fd,0x25fe,0x2614,0x2615,0x2648,0x2653,0x267f,0x267f,0x2693,0x2693,0x26a1,0x26a1,
+  0x26aa,0x26ab,0x26bd,0x26be,0x26c4,0x26c5,0x26ce,0x26ce,0x26d4,0x26d4,0x26ea,0x26ea,
+  0x26f2,0x26f3,0x26f5,0x26f5,0x26fa,0x26fa,0x26fd,0x26fd,0x2705,0x2705,0x270a,0x270b,
+  0x2728,0x2728,0x274c,0x274c,0x274e,0x274e,0x2753,0x2755,0x2757,0x2757,0x2795,0x2797,
+  0x27b0,0x27b0,0x27bf,0x27bf,0x2b1b,0x2b1c,0x2b50,0x2b50,0x2b55,0x2b55,0x2e80,0x2e99,
+  0x2e9b,0x2ef3,0x2f00,0x2fd5,0x2ff0,0x2ffb,0x3000,0x3029,0x3030,0x303e,0x3041,0x3096,
+  0x309b,0x30ff,0x3105,0x312f,0x3131,0x318e,0x3190,0x31e3,0x31f0,0x321e,0x3220,0x3247,
+  0x3250,0x4dbf,0x4e00,0xa48c,0xa490,0xa4c6,0xa960,0xa97c,0xac00,0xd7a3,0xf900,0xfa6d,
+  0xfa70,0xfad9,0xfe10,0xfe19,0xfe30,0xfe52,0xfe54,0xfe66,0xfe68,0xfe6b,0xff01,0xff60,
+  0xffe0,0xffe6,0x16fe0,0x16fe3,0x17000,0x187f7,0x18800,0x18cd5,0x18d00,0x18d08,0x1aff0,0x1aff3,
+  0x1aff5,0x1affb,0x1affd,0x1affe,0x1b000,0x1b122,0x1b132,0x1b132,0x1b150,0x1b152,0x1b155,0x1b155,
+  0x1b164,0x1b167,0x1b170,0x1b2fb,0x1f004,0x1f004,0x1f0cf,0x1f0cf,0x1f18e,0x1f18e,0x1f191,0x1f19a,
+  0x1f200,0x1f202,0x1f210,0x1f23b,0x1f240,0x1f248,0x1f250,0x1f251,0x1f260,0x1f265,0x1f300,0x1f320,
+  0x1f32d,0x1f335,0x1f337,0x1f37c,0x1f37e,0x1f393,0x1f3a0,0x1f3ca,0x1f3cf,0x1f3d3,0x1f3e0,0x1f3f0,
+  0x1f3f4,0x1f3f4,0x1f3f8,0x1f43e,0x1f440,0x1f440,0x1f442,0x1f4fc,0x1f4ff,0x1f53d,0x1f54b,0x1f54e,
+  0x1f550,0x1f567,0x1f57a,0x1f57a,0x1f595,0x1f596,0x1f5a4,0x1f5a4,0x1f5fb,0x1f64f,0x1f680,0x1f6c5,
+  0x1f6cc,0x1f6cc,0x1f6d0,0x1f6d2,0x1f6d5,0x1f6d7,0x1f6dc,0x1f6df,0x1f6eb,0x1f6ec,0x1f6f4,0x1f6fc,
+  0x1f7e0,0x1f7eb,0x1f7f0,0x1f7f0,0x1f90c,0x1f93a,0x1f93c,0x1f945,0x1f947,0x1f9ff,0x1fa70,0x1fa7c,
+  0x1fa80,0x1fa88,0x1fa90,0x1fabd,0x1fabf,0x1fac5,0x1face,0x1fadb,0x1fae0,0x1fae8,0x1faf0,0x1faf8,
+  0x20000,0x2a6df,0x2a700,0x2b739,0x2b740,0x2b81d,0x2b820,0x2cea1,0x2ceb0,0x2ebe0,0x2f800,0x2fa1d,
+  0x30000,0x3134a,0x31350,0x323af,
+];
+function doubleCell(ch){
+  const code=ch.codePointAt(0);
+  let a=0,b=doubleCellRanges.length/2;
+  while(a<b){
+    const m=(a+b)>>>1;
+    if(code<doubleCellRanges[2*m])b=m;
+    else if(code>doubleCellRanges[2*m+1])a=m+1;
+    else return true;
+  }
+  return false;
+}
+function repairWideEdge(row,x,cell){
+  const glyph=row[x];
+  if(!glyph?.widePair)return;
+  const other=row[x+(glyph.continuation?-1:1)];
+  if(other?.widePair!==glyph.widePair||other.continuation===glyph.continuation)row[x]=cell;
+}
+function fillCells(row,cell,x0,x1,neighbor=cell){
+  row.fill(cell,x0,x1);
+  repairWideEdge(row,x0-1,neighbor);
+  repairWideEdge(row,x1,neighbor);
+}
 const blank=Object.freeze({ch:" ",fg:-1,bg:-1,ul:-1,bold:false,faint:false,inverse:false,italic:false,underline:false,strike:false,overline:false,blink:false,conceal:false});
 const normal=Object.freeze({fg:-1,bg:-1,ul:-1,bold:false,faint:false,inverse:false,italic:false,underline:false,strike:false,overline:false,blink:false,conceal:false});
 const MAX_STYLE_STACK=10, MAX_SCROLLBACK=160;
@@ -234,7 +285,11 @@ export class TerminalModel {
     this.cols=cols;this.rows=rows;
     for(const b of [this.main,this.alt,this.parkedAlternate]){
       if(!b)continue;
-      b.grid=b.grid.slice(0,rows).map(row=>row.slice(0,cols).concat(Array(Math.max(0,cols-row.length)).fill(blank)));
+      b.grid=b.grid.slice(0,rows).map(row=>{
+        const resized=row.slice(0,cols).concat(Array(Math.max(0,cols-row.length)).fill(blank));
+        repairWideEdge(resized,cols-1,blank);
+        return resized;
+      });
       while(b.grid.length<rows)b.grid.push(this.newRow());
       b.images=b.images.filter(i=>i.x<cols&&i.y<rows);
       b.x=clamp(b.x,0,cols-1);b.y=clamp(b.y,0,rows-1);b.wrap=false;
@@ -267,14 +322,27 @@ export class TerminalModel {
   }
   put(ch){
     const b=this.screen;
-    if(b.wrap){b.x=0;this.linefeed(true);}
-    if(this.insertMode)this.editCharacters("@",1);
-    else if(b.images.length)this.eraseImages(b.x,b.x+1,b.y,b.y+1);
+    let wide=doubleCell(ch);
+    if(b.wrap||(wide&&this.autoWrap&&this.cols>1&&b.x===this.cols-1)){
+      b.x=0;this.linefeed(true);
+    }
+    if(wide&&b.x===this.cols-1){ch="\ufffd";wide=false;}
+    const count=wide?2:1, row=b.grid[b.y];
+    if(this.insertMode)this.editCharacters("@",count);
+    else if(b.images.length){
+      const first=row[b.x].continuation?b.x-1:b.x;
+      const after=b.x+count+(row[b.x+count-1].widePair&&!row[b.x+count-1].continuation?1:0);
+      this.eraseImages(first,after,b.y,b.y+1);
+    }
     const cell=this.printCell(ch);
-    b.grid[b.y][b.x]=cell;
+    if(wide)cell.widePair={};
+    if(row[b.x].continuation||row[b.x+count-1].widePair&&!row[b.x+count-1].continuation)
+      fillCells(row,cell,b.x,b.x+count,this.eraseCell());
+    else row[b.x]=cell;
+    if(wide)row[b.x+1]={...cell,ch:"",continuation:true};
     this.lastCell={screen:b,x:b.x,y:b.y,cell,marks:0};
-    if(b.x<this.cols-1)b.x++;
-    else b.wrap=this.autoWrap;
+    if(b.x+count<this.cols)b.x+=count;
+    else{b.x=this.cols-1;b.wrap=this.autoWrap;}
   }
   combine(ch,code){
     // These marks change emoji presentation or width. They never get
@@ -346,6 +414,7 @@ export class TerminalModel {
     for(let y=b.top;y<=b.bottom;y++){
       const row=b.grid[y];
       b.grid[y]=right?erased.concat(row.slice(0,this.cols-n)):row.slice(n).concat(erased);
+      repairWideEdge(b.grid[y],right?this.cols-1:0,erased[0]);
     }
     // Keep whole images inside the shifted region only when they remain
     // whole. Drop partial overlaps, as for vertical scrolling.
@@ -395,7 +464,10 @@ export class TerminalModel {
     }else if(command==="P"){
       row.copyWithin(b.x,b.x+n);
       row.fill(cell,this.cols-n);
-    }else row.fill(cell,b.x,b.x+n);
+    }else fillCells(row,cell,b.x,b.x+n);
+    if(command!=="X"){
+      for(let x=Math.max(0,b.x-1);x<this.cols;x++)repairWideEdge(row,x,cell);
+    }
     b.wrap=false;
   }
   erase(mode,screen){
@@ -404,7 +476,7 @@ export class TerminalModel {
     if(!screen){
       const range=mode===0?[b.x,this.cols]:mode===1?[0,b.x+1]:mode===2?[0,this.cols]:null;
       if(range){
-        b.grid[b.y].fill(cell,...range);
+        fillCells(b.grid[b.y],cell,...range);
         if(b.images.length)this.eraseImages(range[0],range[1],b.y,b.y+1);
       }
     }else if(mode===0||mode===1||mode===2){
@@ -421,7 +493,7 @@ export class TerminalModel {
       }
       for(let y=0;y<this.rows;y++){
         if(mode===2||(mode===0&&y>b.y)||(mode===1&&y<b.y))b.grid[y].fill(cell);
-        else if(y===b.y)b.grid[y].fill(cell,mode===0?b.x:0,mode===1?b.x+1:this.cols);
+        else if(y===b.y)fillCells(b.grid[y],cell,mode===0?b.x:0,mode===1?b.x+1:this.cols);
       }
     }
     b.wrap=false;
@@ -443,7 +515,11 @@ export class TerminalModel {
     for(let x=x0;x<x1;x++){
       const cell=row[x];
       // DEC's selective erase preserves the old attributes, not the current SGR.
-      if(!cell.protectedText&&cell.ch!==" ")row[x]={...cell,ch:" "};
+      if(!cell.protectedText&&cell.ch!==" "){
+        const {widePair,continuation,...rest}=cell, erased={...rest,ch:" "};
+        row[x]=erased;
+        if(widePair)row[x+(continuation?-1:1)]=erased;
+      }
     }
   }
   sgr(params,parts){
@@ -530,7 +606,7 @@ export class TerminalModel {
     if(!selective&&screen.images.length)this.eraseImages(x1,x2,y1,y2);
     for(let y=y1;y<y2;y++){
       if(selective)this.eraseUnprotected(screen.grid[y],x1,x2);
-      else screen.grid[y].fill(cell,x1,x2);
+      else fillCells(screen.grid[y],cell,x1,x2,blank);
     }
     // DECERA/DECFRA leave cursor, margins and wrap-pending untouched.
   }
@@ -552,9 +628,18 @@ export class TerminalModel {
     if(cost>this.rectangleWork)return;
     this.rectangleWork-=cost;
     const rows=[];
-    for(let y=0;y<h;y++)rows.push(b.grid[sy+y].slice(sx,sx+w));
+    for(let y=0;y<h;y++){
+      const row=b.grid[sy+y].slice(sx,sx+w);
+      repairWideEdge(row,0,blank);
+      repairWideEdge(row,w-1,blank);
+      rows.push(row);
+    }
     if(b.images.length)this.eraseImages(tx,tx+w,ty,ty+h);
-    for(let y=0;y<h;y++)for(let x=0;x<w;x++)b.grid[ty+y][tx+x]=rows[y][x];
+    for(let y=0;y<h;y++){
+      const row=b.grid[ty+y];
+      fillCells(row,blank,tx,tx+w);
+      for(let x=0;x<w;x++)row[tx+x]=rows[y][x];
+    }
     // Read all source cells before writing any target cell to support overlap.
   }
   softReset(){

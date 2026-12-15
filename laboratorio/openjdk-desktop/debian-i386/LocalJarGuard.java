@@ -11,6 +11,7 @@ import java.util.HashSet;
 import java.util.Locale;
 import java.util.Set;
 import java.util.jar.Attributes;
+import java.util.jar.JarEntry;
 import java.util.jar.JarFile;
 import java.util.zip.ZipFile;
 import java.util.zip.ZipException;
@@ -45,7 +46,6 @@ public final class LocalJarGuard {
 
     record CheckedJar(Attributes attributes, long expandedBytes, int entries, String module) {}
     record Admission(int libraries, String module) {}
-    private static final String QUALIFIED = "[A-Za-z_$][A-Za-z0-9_$]*(\\.[A-Za-z_$][A-Za-z0-9_$]*)*";
     private static final String MODULE = "[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)*";
 
     private static boolean unsafeNameCodePoint(int cp) {
@@ -54,6 +54,42 @@ public final class LocalJarGuard {
                 type == Character.SURROGATE || type == Character.UNASSIGNED ||
                 type == Character.LINE_SEPARATOR || type == Character.PARAGRAPH_SEPARATOR ||
                 cp == 0xfffd;
+    }
+
+    private static boolean safeMainClass(String name) {
+        if (name.isEmpty() || name.length() > 240) return false;
+        boolean first = true;
+        for (int i = 0; i < name.length();) {
+            int cp = name.codePointAt(i);
+            i += Character.charCount(cp);
+            if (cp == '.') {
+                if (first) return false;
+                first = true;
+                continue;
+            }
+            if (unsafeNameCodePoint(cp) || Character.isIdentifierIgnorable(cp) ||
+                    !(first ? Character.isJavaIdentifierStart(cp) : Character.isJavaIdentifierPart(cp))) return false;
+            first = false;
+        }
+        return !first;
+    }
+
+    // JVMS §4.1: read only the selected entry's fixed-size header, without
+    // loading classes or inferring the Java requirements of untouched entries.
+    private static void checkEntryVersion(JarFile jar, JarEntry entry, String invalid) throws IOException {
+        byte[] bytes;
+        try (var in = jar.getInputStream(entry)) {
+            bytes = in.readNBytes(8);
+        }
+        if (bytes.length != 8 || bytes[0] != (byte) 0xca || bytes[1] != (byte) 0xfe ||
+                bytes[2] != (byte) 0xba || bytes[3] != (byte) 0xbe) throw new IntakeProblem(invalid);
+        int major = (Byte.toUnsignedInt(bytes[6]) << 8) | Byte.toUnsignedInt(bytes[7]);
+        int minor = (Byte.toUnsignedInt(bytes[4]) << 8) | Byte.toUnsignedInt(bytes[5]);
+        int maxMajor = 44 + Runtime.version().feature();
+        if (major > maxMajor) throw new IntakeProblem("java-version");
+        if (major >= 56 && minor == 65535) throw new IntakeProblem("java-preview");
+        if (major < 45 || (major >= 56 && minor != 0))
+            throw new IntakeProblem(invalid);
     }
 
     private static String manifestClassPath(Attributes attrs) {
@@ -107,6 +143,7 @@ public final class LocalJarGuard {
                     var info = jar.getJarEntry("module-info.class");
                     if (info == null || info.getSize() <= 0 || info.getSize() > 65_536 ||
                             manifestClassPath(attrs) != null) throw new IntakeProblem("module");
+                    checkEntryVersion(jar, info, "module");
                     ModuleDescriptor descriptor;
                     try (var stream = jar.getInputStream(info)) {
                         descriptor = ModuleDescriptor.read(stream);
@@ -118,8 +155,10 @@ public final class LocalJarGuard {
                         throw new IntakeProblem("module");
                     entry = descriptor.mainClass().orElseThrow(() -> new IntakeProblem("module"));
                 }
-                if (!entry.matches(QUALIFIED) || jar.getJarEntry(entry.replace('.', '/') + ".class") == null)
-                    throw new IntakeProblem("manifest");
+                if (!safeMainClass(entry)) throw new IntakeProblem("manifest");
+                var classEntry = jar.getJarEntry(entry.replace('.', '/') + ".class");
+                if (classEntry == null) throw new IntakeProblem("manifest");
+                checkEntryVersion(jar, classEntry, "manifest");
             }
             return new CheckedJar(attrs,total,jar.size(),module);
         }

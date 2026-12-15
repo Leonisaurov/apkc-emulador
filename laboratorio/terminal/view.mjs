@@ -281,9 +281,12 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
       line.className="apkc-terminal-row";
       let textSpan=null,previous="",text="";
       for(let x=0;x<model.cols;x++){
-        const look=style(cells[x],x===cursor?cursorStyle:0,reverse);
+        const cell=cells[x];
+        if(cell.continuation)continue;
+        const wide=Boolean(cell.widePair);
+        const look=style(cell,x===cursor||(wide&&x+1===cursor)?cursorStyle:0,reverse);
         const id=[look.fg,look.bg,+look.bold,+look.italic,look.underline||0,look.underlineColor,+look.strike,+look.overline,+look.blink,look.cursorStyle].join("/");
-        if(id!==previous){
+        if(wide||id!==previous){
           if(textSpan)textSpan.textContent=text;
           text="";
           const span=doc.createElement("span");
@@ -318,8 +321,13 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
               span.style.setProperty("--apkc-cursor-cell-bg",look.cellBg);
             }
           }
+          if(wide){
+            // Reserve the same width as two ASCII cells even when Chromium
+            // chooses a proportional fallback font for this code point.
+            span.classList.add("apkc-terminal-wide");
+          }
           line.append(span);
-          previous=id;
+          previous=wide?"":id;
         }
         // Conceal hides only the rendered glyph, not its cell or background.
         // No glyph in the DOM also keeps selections/accessibility from revealing it.

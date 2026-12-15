@@ -85,6 +85,8 @@ def main():
                     or not demo.is_file() or not 0 < demo.stat().st_size <= 1024 * 1024
                     or demo_pin != digest(demo)):
                 raise ValueError('el perfil JavaFX no corresponde al disco y al demo')
+            # Install only the authored fixture verified by the disk's exact pin.
+            assets['fxcolor.jar'] = demo
             assets['javafx-profile.sha256'] = fx
         x11_wide = args.artifacts / 'x11-wide-profile.sha256'
         if x11_wide.is_file():
@@ -109,6 +111,7 @@ def main():
         (dest / 'jar-intake-v2.sha256').unlink(missing_ok=True)
         # While replacing a disk, do not advertise stale optional profiles.
         (dest / 'javafx-profile.sha256').unlink(missing_ok=True)
+        (dest / 'fxcolor.jar').unlink(missing_ok=True)
         (dest / 'terminal-profile.sha256').unlink(missing_ok=True)
         (dest / 'terminal-argv-profile.sha256').unlink(missing_ok=True)
         (dest / 'mixed-x11-profile.sha256').unlink(missing_ok=True)

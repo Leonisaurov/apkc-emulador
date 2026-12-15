@@ -61,3 +61,11 @@ assert.deepEqual(across.screen.images.map(i=>[i.x,i.y]),[[0,0],[1,1],[5,2]]);
 feedAcross("\x1b[3 A");
 assert.deepEqual(across.screen.images.map(i=>[i.x,i.y]),[[0,0],[4,1]]);
 console.log("APKC_TERMINAL_HORIZONTAL_SCROLL_IMAGES_MOVE_OR_DROP_ON_CLIP_OK");
+
+const wide=new TerminalModel(8,3), feedWide=s=>wide.write(enc.encode(s));
+feedWide("\x1b[1;2H"+small+"\x1b[1;4H"+small+"\x1b[1;1H漢");
+assert.deepEqual(wide.screen.images.map(i=>i.x),[3],"wide text clears an image in the second cell only if it overlaps");
+feedWide("\x1b[1;4H漢\x1b[1;5H"+small+"\x1b[1;4H\x1b[P");
+assert.deepEqual(wide.screen.grid[0].slice(3,5).map(c=>c.ch),[" "," "]);
+assert.equal(wide.screen.images.length,0);
+console.log("APKC_TERMINAL_WIDE_TEXT_IMAGE_SECOND_CELL_OVERLAP_OK");

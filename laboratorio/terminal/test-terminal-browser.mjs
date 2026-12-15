@@ -1355,6 +1355,31 @@ assert (5,3,0,curses.REPORT_MOUSE_POSITION) in events
   await intl.close();
   console.log("APKC_CHROMIUM_ALTGRAPH_EXPLICIT_INTERNATIONAL_LAYOUT_INPUT_OK");
 
+  const wide=await browser.newPage({viewport:{width:390,height:740},isMobile:true,hasTouch:true});
+  await wide.goto(url+"/fixture.html");
+  await wide.evaluate(cpr=>{
+    const e=new TextEncoder(),term=window.apkcTerminalFixture;
+    term.output(e.encode("\x1bcA漢\u20ddBé"));
+    term.output(Uint8Array.from(cpr));
+  },Array.from(query));
+  await wide.locator(".apkc-terminal-wide").getByText("漢\u20dd",{exact:true}).waitFor();
+  assert.equal(await wide.locator("#receipt").innerText(),"bytes: 1b 5b 31 3b 36 52");
+  const geometry=await wide.evaluate(()=>{
+    const glyph=document.querySelector(".apkc-terminal-wide");
+    const measure=el=>el.getBoundingClientRect();
+    const next=document.createRange(), t=glyph.nextSibling.firstChild;
+    next.setStart(t,0);next.setEnd(t,1);
+    const base=measure(document.querySelector(".apkc-terminal-cell-probe")).width;
+    return [measure(glyph).width/base,
+      (measure(next).left-measure(glyph).left)/base];
+  });
+  assert.ok(geometry.every(value=>Math.abs(value-2)<0.03),String(geometry));
+  await wide.evaluate(()=>window.apkcTerminalFixture.output(new TextEncoder().encode("\x1b[1;3HX")));
+  await wide.getByText("A XBé",{exact:false}).waitFor();
+  assert.equal(await wide.locator(".apkc-terminal-wide").count(),0);
+  await wide.close();
+  console.log("APKC_CHROMIUM_CJK_WIDE_COMBINING_AND_EXACT_COLUMN_LAYOUT_OK");
+
 }finally{
   if(browser)await browser.close();
   server.close();

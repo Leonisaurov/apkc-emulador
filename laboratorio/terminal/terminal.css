@@ -69,3 +69,10 @@
 .apkc-terminal-history > pre { direction: ltr; unicode-bidi: isolate; white-space: pre; overflow: auto; max-height: min(16rem, 45vh); padding: .5rem;
   border: 1px solid #526579; border-radius: .35rem; background: #10151d; color: #e4e9f0; }
 .apkc-terminal-history > button { min-height: 44px; }
+.apkc-terminal-wide {
+  display: inline-block;
+  inline-size: 2ch;
+  font-weight: 400;
+  vertical-align: baseline;
+  white-space: pre;
+}

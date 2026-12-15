@@ -192,6 +192,8 @@ const load = name => import('data:text/javascript;base64,' +
     manifest: /clase de inicio/,
     module: /requiere módulos/,
     classpath: /exactamente las bibliotecas/,
+    "java-version": /versión de Java más reciente/,
+    "java-preview": /vista previa/,
     "bundle-size": /tamaño total/,
   };
   for(const [code,expected] of Object.entries(rejections)){
