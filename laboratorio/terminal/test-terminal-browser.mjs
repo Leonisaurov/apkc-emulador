@@ -1729,6 +1729,26 @@ assert curses.getmouse()[1:]==(4,3,0,curses.REPORT_MOUSE_POSITION)
   await modePage.close();
   console.log("APKC_TOUCH_CHROMIUM_RESTORES_NCURSES_CURSOR_MODE_INDEPENDENTLY_OK");
 
+
+  const colsPage=await browser.newPage({viewport:{width:390,height:740},isMobile:true,hasTouch:true});
+  await colsPage.goto(url+"/fixture.html");
+  const cut=Buffer.concat([Buffer.from("\x1bcHEADER\r\nABCDE\r\nFGHIJ\r\nFOOTER"),nc("csr","1","2"),
+    nc("cup","2","2"),Buffer.from("\x1b[2'}"),nc("u7")]);
+  await colsPage.evaluate(bytes=>apkcTerminalFixture.output(Uint8Array.from(bytes)),Array.from(cut));
+  const colRows=colsPage.locator(".apkc-terminal-grid .apkc-terminal-row");
+  await colsPage.waitForFunction(()=>document.querySelectorAll(".apkc-terminal-grid .apkc-terminal-row")[2]?.textContent.startsWith("FG  HIJ"));
+  const lead=async()=>Promise.all([0,1,2,3].map(async y=>(await colRows.nth(y).textContent()).slice(0,7)));
+  assert.deepEqual(await lead(),["HEADER ","AB  CDE","FG  HIJ","FOOTER "]);
+  assert.equal(wire(await colsPage.locator("#receipt").textContent()),"\x1b[3;3R");
+  const undoCols=Buffer.concat([nc("cup","0","2"),Buffer.from("\x1b[2'~"),nc("cup","1","2"),
+    Buffer.from("\x1b[2'~"),nc("u7")]);
+  await colsPage.evaluate(bytes=>apkcTerminalFixture.output(Uint8Array.from(bytes)),Array.from(undoCols));
+  await colsPage.waitForFunction(()=>document.querySelectorAll(".apkc-terminal-grid .apkc-terminal-row")[2]?.textContent.startsWith("FGHIJ"));
+  assert.deepEqual(await lead(),["HEADER ","ABCDE  ","FGHIJ  ","FOOTER "]);
+  assert.equal(wire(await colsPage.locator("#receipt").textContent()),"\x1b[2;3R");
+  await colsPage.close();
+  console.log("APKC_TOUCH_CHROMIUM_DEC_COLUMNS_WITH_NCURSES_MARGINS_OK");
+
 }finally{
   if(browser)await browser.close();
   server.close();

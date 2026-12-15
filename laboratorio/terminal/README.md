@@ -46,6 +46,12 @@ misma vista a una JVM en el invitado preparado con PTY.
   todo el ancho, sin mover el cursor ni añadir historial; conserva las
   imágenes que caben completas y descarta las parcialmente recortadas.
   Las celdas vacías conservan el fondo activo como xterm BCE.
+  [DECIC y DECDC](https://vt100.net/mirror/mds-199909/cd3/term/vt510rmb.pdf#page=182)
+  (`CSI Pn ' }` y `CSI Pn ' ~`) insertan o eliminan columnas desde el cursor
+  hasta el borde derecho de la región vertical, sin moverlo ni crear historial.
+  No actúan con el cursor fuera de la región. Las columnas nuevas no llevan
+  atributos; el trabajo comparte el límite del desplazamiento explícito.
+  No se implementan márgenes horizontales independientes.
   256 colores indexados (SGR con punto y coma), texto brillante, inverso, cursiva y subrayado (SGR),
   cursor visible/oculto y repetición del último carácter gráfico (CSI REP), hasta 240 copias por
   comando. Dibujo DEC ACS para bordes de aplicaciones curses (G0/G1, SI/SO),

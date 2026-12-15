@@ -551,6 +551,25 @@ export class TerminalModel {
       this.cursor(v.x,v.y);this.attr=v.attr;b.g0=v.g0;b.g1=v.g1;b.g2=v.g2;b.g3=v.g3;b.gl=v.gl;
     }
   }
+  editColumns(count,insert){
+    const b=this.screen;
+    if(b.y<b.top||b.y>b.bottom)return;
+    const n=Math.min(count,this.cols-b.x),cost=(b.bottom-b.top+1)*this.cols;
+    if(cost>this.explicitScrollWork)return;
+    this.explicitScrollWork-=cost;
+    if(b.images.length)this.eraseImages(b.x,this.cols,b.top,b.bottom+1);
+    for(let y=b.top;y<=b.bottom;y++){
+      const row=b.grid[y];
+      if(insert){
+        row.copyWithin(b.x+n,b.x,this.cols-n);
+        row.fill(blank,b.x,b.x+n);
+      }else{
+        row.copyWithin(b.x,b.x+n);
+        row.fill(blank,this.cols-n);
+      }
+      for(let x=Math.max(0,b.x-1);x<this.cols;x++)repairWideEdge(row,x,blank);
+    }
+  }
   editCharacters(command,count){
     const b=this.screen, row=b.grid[b.y], remaining=this.cols-b.x;
     const n=Math.min(count,remaining), cell=this.eraseCell();
@@ -789,6 +808,12 @@ export class TerminalModel {
     // ECMA-48 SL/SR have a single space intermediate, unlike ICH/CUU.
     if((final==="@"||final==="A")&&/^[0-9]{0,4} $/.test(seq)){
       this.shiftColumns(Number(seq.trim())||1,final==="A");
+      return;
+    }
+    // DECIC/DECDC edit columns in the existing vertical margins. The
+    // apostrophe intermediate distinguishes them from other CSI commands.
+    if((final==="}"||final==="~")&&/^[0-9]{0,4}'$/.test(seq)){
+      this.editColumns(Number(seq.slice(0,-1))||1,final==="}");
       return;
     }
     if(final==="c"&&(seq===""||seq==="0")){this.reportDeviceAttributes(replies);return;}
