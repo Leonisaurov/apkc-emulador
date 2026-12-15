@@ -59,3 +59,12 @@ Se mantuvieron las comprobaciones de hash, UID no privilegiado,
 disco óptico de solo lectura, ausencia de NIC y cierre de sesión.
 Esto verifica una interacción táctil con AWT en Chromium emulado,
 no un teléfono físico, otros gestos o todas las aplicaciones AWT.
+
+`probar-imagej.cjs --mobile-histogram-list` (último argumento) pulsa
+`List` en el histograma ya calculado y busca las primeras filas de la
+ventana AWT: `value count`, `0 4096`, `1 0` y `2 0`. Se vio la
+tabla real con el JAR original, OpenJDK invitado sin NIC y Chromium
+táctil. Tras ajustar el recorte para excluir la ventana de atrás, se
+comprobó el predicado estricto en los cuadros capturados antes y después
+de abrir la tabla. No se repitió el arranque completo ni se comprobó el
+cierre normal de esa sesión.

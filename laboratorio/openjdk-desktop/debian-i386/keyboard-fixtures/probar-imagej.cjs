@@ -8,8 +8,9 @@ const {chromium} = require('playwright');
 const {performance} = require('node:perf_hooks');
 
 const [work, server, jar, operation] = process.argv.slice(2);
-assert(operation === undefined || operation === '--invert' || operation === '--mobile-roi' || operation === '--mobile-histogram');
-const histogram=operation==='--mobile-histogram';
+assert(operation === undefined || operation === '--invert' || operation === '--mobile-roi' || operation === '--mobile-histogram' || operation === '--mobile-histogram-list');
+const histogramList=operation==='--mobile-histogram-list';
+const histogram=operation==='--mobile-histogram'||histogramList;
 const mobile=operation==='--mobile-roi'||histogram;
 const digest = crypto.createHash('sha256').update(fs.readFileSync(jar)).digest('hex');
 assert.equal(digest, '28dad2da5c0231beb7bcba050050f4458a9e0ea8b1d3981e8cc609f053233b26');
@@ -257,6 +258,14 @@ const serv = spawn('python3', [server, path.join(work, 'dist'), '--port', '0', .
       // counts and the three plot controls identify the actual result panel.
       await scan('histogram-result',info,11,t=>stats(t)&&/\bList\b/i.test(t)&&/\bCopy\b/i.test(t)&&/\bLog\b/i.test(t));
       console.log('IMAGEJ_ORIGINAL_TOUCH_HISTOGRAM_4096_ZERO_MEAN_OK');
+      if (histogramList) {
+        const pixels=[221,47,95,65];
+        await click(...wordInLast('histogram-result',info,11,/^List$/i));
+        const actualCounts=t=>/\b(?:Value|Level)\s+Count\b/i.test(t)&&
+          /^\s*0\s+4096\s*$/m.test(t)&&/^\s*1\s+0\s*$/m.test(t)&&/^\s*2\s+0\s*$/m.test(t);
+        await scan('histogram-list',pixels,6,actualCounts);
+        console.log('IMAGEJ_ORIGINAL_TOUCH_HISTOGRAM_LIST_ZERO_BIN_4096_NEXT_BINS_EMPTY_OK',digest);
+      }
     }
     await page.getByRole('button',{name:'Cerrar sesión'}).click();
     await page.waitForFunction(()=>window.vm===null&&!document.getElementById('boot-jar').disabled, null, {timeout:30_000});
