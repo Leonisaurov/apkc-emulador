@@ -331,6 +331,50 @@ const server=http.createServer((q,r)=>{
       await terminal.and(page.getByRole("dialog")).waitFor();
       assert(await page.evaluate(()=>document.querySelector("main > h1").inert));
       assert(await page.getByRole("button",{name:"Ver ventana X11",exact:true}).isVisible());
+      assert.equal(await page.evaluate(n=>sent.slice(n).some(([p,msg])=>p===2&&msg.startsWith("R ")),sentBefore),false);
+      if(process.argv.includes("--sticky-actions")){
+        await page.setViewportSize({width:425,height:825});
+        await page.getByRole("button",{name:"Ajustar ancho de terminal",exact:true}).tap();
+        await page.context().grantPermissions(["clipboard-read","clipboard-write"],{origin});
+        const grid=page.locator("#guest-terminal .apkc-terminal-grid");
+        const tap=()=>grid.tap({position:{x:16,y:15}});
+        const packets=()=>page.evaluate(()=>sent.filter(([p,s])=>p===2&&s.startsWith("I ")).map(([,s])=>s.trim().slice(2)));
+        const before=await packets();
+        await tap();
+        assert(await page.evaluate(()=>document.activeElement.matches(".apkc-terminal-ime")));
+        await page.evaluate(()=>{
+          const walker=document.createTreeWalker(document.querySelector("#guest-terminal .apkc-terminal-grid"),NodeFilter.SHOW_TEXT);
+          while(walker.nextNode()){
+            const n=walker.currentNode, at=n.nodeValue.indexOf("first-local-line");
+            if(at<0)continue;
+            const range=document.createRange();range.setStart(n,at);range.setEnd(n,at+8);
+            const selection=window.getSelection();selection.removeAllRanges();selection.addRange(range);
+            return;
+          }
+          throw Error("line not found");
+        });
+        await page.keyboard.press("Control+Shift+C");
+        await page.waitForFunction(async()=>await navigator.clipboard.readText()==="first-lo");
+        await page.evaluate(async()=>{getSelection().removeAllRanges();await navigator.clipboard.writeText("solo");});
+        assert.deepEqual(await packets(),before,"copy does not send Ctrl+C");
+        await page.keyboard.press("Control+Shift+V");
+        await page.waitForFunction(n=>sent.filter(([p,s])=>p===2&&s.startsWith("I ")).length===n+1,before.length);
+        await page.keyboard.press("Enter");
+        await page.evaluate(()=>{line(2,"APKC_TTY_DATA "+btoa("\r\nComando: solo\r\nComando: "));});
+        await page.getByText("Comando: solo",{exact:true}).waitFor();
+        await tap();
+        assert(await page.evaluate(()=>document.activeElement.matches(".apkc-terminal-ime")),"tap after clipboard and Enter should focus IME again");
+        await page.keyboard.insertText("seguir");
+        assert.deepEqual((await packets()).slice(before.length),["solo","\r","seguir"].map(s=>Buffer.from(s).toString("base64")));
+        // New unbroken double tap, with no intervening submit, still selects text.
+        await page.waitForTimeout(650);
+        await tap(); await tap();
+        assert(await page.evaluate(()=>getSelection()?.toString()==="first"),"deliberate double tap may select a terminal word");
+        assert.equal((await packets()).length,before.length+3);
+        await page.evaluate(()=>getSelection().removeAllRanges());
+        console.log("APKC_MOBILE_TERMINAL_CLIPBOARD_ENTER_RETAP_IME_AND_DELIBERATE_SELECTION_OK");
+      }
+      const sentBeforeViewport=await page.evaluate(()=>sent.length);
       const viewport=async()=>page.evaluate(()=>{
         const term=document.querySelector("#guest-terminal"),keys=document.querySelector("#terminal-input");
         const t=term.getBoundingClientRect(),k=keys.getBoundingClientRect(),v=window.visualViewport;
@@ -341,7 +385,7 @@ const server=http.createServer((q,r)=>{
       const geometry=await viewport();
       assert(geometry.keyBottom<=geometry.visibleBottom&&geometry.bottom<=geometry.visibleBottom&&geometry.top>=0,
         "touch keys remain above the resized visual viewport");
-      assert.equal(await page.evaluate(n=>sent.slice(n).some(([p,msg])=>p===2&&msg.startsWith("R ")),sentBefore),false);
+      assert.equal(await page.evaluate(n=>sent.slice(n).some(([p,msg])=>p===2&&msg.startsWith("R ")),sentBeforeViewport),false);
       const keyboard=page.getByRole("button",{name:"Abrir teclado de la terminal",exact:true});
       await keyboard.tap();
       assert(await page.evaluate(()=>document.activeElement.matches(".apkc-terminal-ime")));

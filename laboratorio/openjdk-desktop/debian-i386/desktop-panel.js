@@ -430,6 +430,12 @@ export function desktopPanel(vm, canvas, session, onMarker, onFrame, {tall=false
     if (active.held) { send("X"); settle(); }
     if (canvas.hasPointerCapture(active.id)) canvas.releasePointerCapture(active.id);
   }
+  function watchOtherTouch(ev) {
+    // A second finger may land beyond the canvas, especially on narrow
+    // screens. Cancel only the guest gesture; leave the page event alone.
+    if (pointer?.kind === "touch" && ev.pointerType === "touch" && ev.pointerId !== pointer.id)
+      abandonPointer();
+  }
   function down(ev) {
     if (inputBlocked() || !screenReady || canvas.hidden || ev.button !== 0 || !session.acceptsFrame()) return;
     if (!ev.isPrimary) { abandonPointer(); return; }
@@ -439,7 +445,7 @@ export function desktopPanel(vm, canvas, session, onMarker, onFrame, {tall=false
     if (!origin) return;
     canvas.setPointerCapture(ev.pointerId);
     canvas.focus({preventScroll:true});
-    pointer = {id:ev.pointerId, x:ev.clientX, y:ev.clientY, origin, layout, moved:false, held:false, next:null, last:null};
+    pointer = {id:ev.pointerId, kind:ev.pointerType, x:ev.clientX, y:ev.clientY, origin, layout, moved:false, held:false, next:null, last:null};
   }
   function pumpDrag() {
     dragTimer = undefined;
@@ -599,6 +605,7 @@ export function desktopPanel(vm, canvas, session, onMarker, onFrame, {tall=false
   canvas.addEventListener("keydown", keydown);
   window?.addEventListener("blur", loseFocus);
   document?.addEventListener("visibilitychange", onVisibility);
+  document?.addEventListener("pointerdown", watchOtherTouch, true);
   return {
     probe: () => {cancelWarmup();refresh.request();},
     pollStartup: () => refresh.poll(decoding!==0),
@@ -640,6 +647,7 @@ export function desktopPanel(vm, canvas, session, onMarker, onFrame, {tall=false
       canvas.removeEventListener("keydown", keydown);
       window?.removeEventListener("blur", loseFocus);
       document?.removeEventListener("visibilitychange", onVisibility);
+      document?.removeEventListener("pointerdown", watchOtherTouch, true);
       canvas.removeAttribute?.("aria-description");
       context.clearRect(0, 0, canvas.width, canvas.height);
     },

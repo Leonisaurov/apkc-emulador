@@ -1,7 +1,7 @@
 const {chromium}=require('playwright');
 const assert=require('node:assert/strict'),crypto=require('node:crypto'),fs=require('node:fs');
 const [origin, jar, variant='gui']=process.argv.slice(2);
-assert(/^http:\/\/127\.0\.0\.1:\d+$/.test(origin)&&['gui','cli'].includes(variant));
+assert(/^http:\/\/127\.0\.0\.1:\d+$/.test(origin)&&['gui','cli','clipboard'].includes(variant));
 const digest=crypto.createHash('sha256').update(fs.readFileSync(jar)).digest('hex');
 (async()=>{
  const browser=await chromium.launch({executablePath:process.env.CHROME,args:['--disable-background-networking']});
@@ -75,6 +75,42 @@ const digest=crypto.createHash('sha256').update(fs.readFileSync(jar)).digest('he
    await term.waitFor();assert(await canvas.isHidden());
    await visibleText('MIXED_FROM_GUI pid='+pid+' count=2');
    await typeLine('volver');await visibleText('MIXED_RESUMED pid='+pid+' count=2');
+  }else if(variant==='clipboard'){
+   await page.getByRole("button",{name:"Ampliar terminal",exact:true}).tap();
+   await page.getByRole("button",{name:"Ajustar ancho de terminal",exact:true}).tap();
+   await visibleText("Comando:");
+   await page.context().grantPermissions(["clipboard-read","clipboard-write"],{origin});
+   await page.locator('.apkc-terminal-grid').tap({position:{x:16,y:15}});
+   assert(await page.evaluate(()=>document.activeElement.matches('.apkc-terminal-ime')));
+   await page.evaluate(()=>{
+     const walker=document.createTreeWalker(document.querySelector('#guest-terminal .apkc-terminal-grid'),NodeFilter.SHOW_TEXT);
+     while(walker.nextNode()){
+       const n=walker.currentNode, at=n.nodeValue.indexOf("Comando:");
+       if(at<0)continue;
+       const range=document.createRange();range.setStart(n,at);range.setEnd(n,at+8);
+       const selection=window.getSelection();selection.removeAllRanges();selection.addRange(range);
+       return;
+     }
+     throw Error('prompt text not found');
+   });
+   const before=await page.evaluate(()=>window.proof.tx.length);
+   await page.keyboard.press('Control+Shift+C');
+   await page.waitForFunction(async()=>await navigator.clipboard.readText()==="Comando:");
+   assert.equal(await page.evaluate(()=>window.proof.tx.length),before);
+   await page.evaluate(async()=>{window.getSelection().removeAllRanges();await navigator.clipboard.writeText("solo");});
+   await page.keyboard.press('Control+Shift+V');
+   await visibleText("Comando: solo");
+   const pasted=await page.evaluate(i=>window.proof.tx.slice(i),before);
+   assert.equal(pasted.length,1);assert.equal(pasted[0][0],2);
+   const payload=Buffer.from(pasted[0][1].split(' ')[1],'base64');
+   assert.equal(payload.toString('utf8'),'solo');
+   await page.keyboard.press("Enter");
+   await visibleText('MIXED_STAYS_TERMINAL pid='+pid+' count=1');
+   console.log("APKC_REAL_TERMINAL_COPY_AND_PASTE_SAME_PTY_OK",pid,payload.toString('hex'));
+   if (!await page.evaluate(()=>document.activeElement.matches('.apkc-terminal-ime'))) await page.getByRole('button',{name:'Abrir teclado de la terminal',exact:true}).tap();
+   await page.keyboard.insertText('salir'); await page.keyboard.press('Enter');await visibleText('MIXED_TERMINAL_EXIT pid='+pid);
+   await page.waitForFunction(()=>!document.body.classList.contains("terminal-expanded-page"),null,{timeout:15000});
+   await page.waitForFunction(()=>window.proof.tty.includes("APKC_TTY_EXIT 0"),null,{timeout:15000});
   }else{
    await typeLine('solo');await visibleText('MIXED_STAYS_TERMINAL pid='+pid+' count=1');
    await page.waitForTimeout(8000);assert(await canvas.isHidden());assert(await term.isVisible());

@@ -53,5 +53,24 @@ const server=http.createServer((req,res)=>{
     assert.equal((await pointerLines()).filter(m=>m==="X").length,1);
     assert.equal((await pointerLines()).filter(m=>m.startsWith("R ")).length,0);
     console.log("APKC_X11_MOBILE_LAYOUT_CHANGE_DROPS_TAP_AND_CANCELS_DRAG_OK");
+    const addOutsideTouch=(x,y)=>cdp.send("Input.dispatchTouchEvent",{type:"touchStart",
+      touchPoints:[{id:1,x,y},{id:2,x:160,y:500}]});
+    const beforeChord=await pointerLines();
+    await touch("touchStart",100,120);
+    await addOutsideTouch(100,120);
+    await touch("touchEnd");
+    assert.deepEqual(await pointerLines(),beforeChord,"a second finger off-canvas cancels a pending click");
+    await touch("touchStart",100,120);
+    await touch("touchMove",150,120);
+    await addOutsideTouch(150,120);
+    await touch("touchEnd");
+    assert.match((await pointerLines()).slice(beforeChord.length).join(";"),/^P 1 [\d ]+;M [\d ]+;X$/,
+      "a second finger off-canvas cancels the held guest button exactly once");
+    const afterChord=await pointerLines();
+    await touch("touchStart",100,120);
+    await touch("touchEnd");
+    assert.match((await pointerLines()).slice(afterChord.length).join(";"),/^C [\d ]+$/,
+      "a fresh one-finger click still reaches the guest");
+    console.log("APKC_X11_MOBILE_SECOND_FINGER_OFF_CANVAS_CANCELS_GUEST_GESTURE_OK");
   }finally{await browser.close();server.close();}
 })().catch(error=>{console.error(error);process.exitCode=1;});

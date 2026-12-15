@@ -423,10 +423,10 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
   }
   const canType=()=>!destroyed&&!finished&&!suspended;
   const ownsKeyboard=()=>doc.activeElement===screen||Boolean(editor&&doc.activeElement===editor);
-  let composing=false,compositionCommit=null,compositionText="",touchStart=null;
+  let composing=false,compositionCommit=null,compositionText="",touchStart=null,editorSubmitted=false;
   function resetEditor(){
     if(!editor)return;
-    composing=false;
+    composing=false;editorSubmitted=false;
     if(compositionCommit!==null)win.clearTimeout(compositionCommit);
     compositionCommit=null;compositionText="";
     editor.value="";
@@ -453,7 +453,7 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
     event.preventDefault();
     flushComposition();
     const bytes=encodeKey({key},model.applicationCursor,false,model.newLineMode,model.backarrowSendsBs);
-    if(bytes)onInput(bytes);
+    if(bytes&&onInput(bytes)!==false&&key==="Enter")editorSubmitted=true;
   }
   function editorCompositionStart(){resetEditor();composing=true;}
   function flushComposition(){
@@ -473,16 +473,31 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
     compositionCommit=win.setTimeout(flushComposition,0);
   }
   function startTouchTyping(event){
-    if(editor&&canType()&&event.isTrusted&&event.isPrimary&&event.pointerType==="touch")
-      touchStart={x:event.clientX,y:event.clientY,time:event.timeStamp};
+    if(editor&&canType()&&event.isTrusted&&event.isPrimary&&event.pointerType==="touch"){
+      touchStart={x:event.clientX,y:event.clientY,time:event.timeStamp,
+        afterSubmit:editorSubmitted&&doc.activeElement===editor&&win.getSelection()?.isCollapsed===true};
+      editorSubmitted=false;
+    }
   }
   function openOnTouch(event){
     const start=touchStart;
     touchStart=null;
     if(!editor||!event.isTrusted||event.pointerType!=="touch"||!start||model.mouseTracking||
        event.timeStamp-start.time>500||Math.abs(event.clientX-start.x)>8||
-       Math.abs(event.clientY-start.y)>8||!win.getSelection()?.isCollapsed)return;
-    if(openKeyboard())event.preventDefault();
+       Math.abs(event.clientY-start.y)>8)return;
+    const selection=win.getSelection();
+    if(!selection)return;
+    // Chromium can still count this as a second tap even though Enter
+    // submitted text between taps. It selects a grid word and steals the
+    // keyboard before click. Recover only from that newly created range;
+    // ordinary double taps or a selection already present are untouched.
+    const interruptedClick=event.detail===2&&start.afterSubmit&&
+      display.contains(selection.anchorNode)&&display.contains(selection.focusNode);
+    if(!selection.isCollapsed&&!interruptedClick)return;
+    if(openKeyboard()){
+      if(interruptedClick&&!selection.isCollapsed)selection.removeAllRanges();
+      event.preventDefault();
+    }
   }
   function input(event){
     if(destroyed||suspended||!ownsKeyboard())return;
@@ -499,7 +514,7 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
     // Tab continues the terminal's own interaction; Escape provides a focus exit via Shift+Escape.
     if(event.key==="Escape"&&event.shiftKey){doc.activeElement.blur();return;}
     event.preventDefault();
-    onInput(bytes);
+    if(onInput(bytes)!==false&&event.target===editor&&event.key==="Enter")editorSubmitted=true;
   }
   function pasteText(text){
     if(destroyed||finished||suspended)return "not-ready";
