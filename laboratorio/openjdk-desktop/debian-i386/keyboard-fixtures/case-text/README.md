@@ -13,3 +13,9 @@ las cadenas exactas del formulario táctil y del teclado físico emulado.
 Se comprueba también el flujo de comandos del puente, el hash del JAR,
 la ausencia de tráfico externo y el cierre. No instala nada en el host
 ni ejercita un teclado o un teléfono físico.
+
+Para verificar **Retroceso y Suprimir**, añade `--editing-keys` al
+comando. La prueba escribe `Ab9`, comprueba que Retroceso deja `Ab` y,
+tras llevar el cursor al comienzo, que Suprimir deja `b`. Comprueba
+los píxeles de cada estado y los comandos que llegaron al invitado.
+Requiere un puente con `APKC_LOCAL_JAR_EDIT_KEYS_V1`.

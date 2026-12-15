@@ -1,6 +1,8 @@
 const {chromium}=require('playwright');
 const assert=require('node:assert/strict'), crypto=require('node:crypto'), fs=require('node:fs');
-const [origin, jar]=process.argv.slice(2);
+const [origin, jar, mode]=process.argv.slice(2);
+assert(mode===undefined||mode==='--editing-keys');
+const editing=mode==='--editing-keys';
 assert(/^http:\/\/127\.0\.0\.1:\d+$/.test(origin));
 const digest=crypto.createHash('sha256').update(fs.readFileSync(jar)).digest('hex');
 (async()=>{
@@ -14,7 +16,7 @@ const digest=crypto.createHash('sha256').update(fs.readFileSync(jar)).digest('he
    const send=vm.serial_send_bytes;
    vm.serial_send_bytes=function(port,bytes){
     const msg=new TextDecoder().decode(bytes).trim();
-    if(port===1&&/^T2? /.test(msg))window.keysActual.push(msg);
+    if(port===1&&/^(?:T2?|D) /.test(msg))window.keysActual.push(msg);
     return send.call(this,port,bytes);
    };
   }});
@@ -45,12 +47,27 @@ const digest=crypto.createHash('sha256').update(fs.readFileSync(jar)).digest('he
   const send=page.getByRole('button',{name:'Enviar', exact:true});
   await input.fill('Ab9');await send.tap();await pixel([42,165,76]);
   console.log('APKC_REAL_SWING_MOBILE_ASCII_CASE_OK');
-  await input.fill('A/b-Z.txt');await send.tap();await pixel([214,127,33]);
-  console.log('APKC_REAL_SWING_MOBILE_CASE_SENSITIVE_PATH_TEXT_OK');
-  await frame.focus();await page.keyboard.press('Shift+KeyQ');await page.keyboard.press('KeyK');await pixel([191,45,166]);
-  assert.deepEqual(await page.evaluate(()=>window.keysActual),['T Ab9','T2 A/b-Z.txt','T Qk']);
+  if(editing){
+   assert(serial.includes('APKC_LOCAL_JAR_EDIT_KEYS_V1'));
+   const bridge=process.env.APKC_PROOF_BRIDGE_SHA256;
+   if(bridge){
+    assert(/^[0-9a-f]{64}$/.test(bridge));
+    assert(serial.includes('APKC_LOCAL_PROOF_BRIDGE '+bridge));
+   }
+   await frame.focus();
+   await page.keyboard.press('Backspace');await pixel([235,91,45]);
+   await page.keyboard.press('ArrowLeft');await page.keyboard.press('ArrowLeft');
+   await page.keyboard.press('Delete');await pixel([52,195,231]);
+   assert.deepEqual(await page.evaluate(()=>window.keysActual),['T Ab9','D backspace','D delete']);
+   console.log('APKC_REAL_SWING_EDIT_KEYS_AB9_AB_B_OK');
+  }else{
+   await input.fill('A/b-Z.txt');await send.tap();await pixel([214,127,33]);
+   console.log('APKC_REAL_SWING_MOBILE_CASE_SENSITIVE_PATH_TEXT_OK');
+   await frame.focus();await page.keyboard.press('Shift+KeyQ');await page.keyboard.press('KeyK');await pixel([191,45,166]);
+   assert.deepEqual(await page.evaluate(()=>window.keysActual),['T Ab9','T2 A/b-Z.txt','T Qk']);
+   console.log('APKC_REAL_SWING_PHYSICAL_SHIFT_AFTER_MOBILE_CASE_OK');
+  }
   assert.deepEqual([blocked,errors],[[],[]]);
-  console.log('APKC_REAL_SWING_PHYSICAL_SHIFT_AFTER_MOBILE_CASE_OK');
   await page.getByRole('button',{name:'Cerrar sesión'}).tap();
   await page.waitForFunction(()=>window.vm===null,null,{timeout:30000});
  }catch(e){
