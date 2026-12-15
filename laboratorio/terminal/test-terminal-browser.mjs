@@ -1334,6 +1334,27 @@ assert (5,3,0,curses.REPORT_MOUSE_POSITION) in events
   await backward.close();
   console.log("APKC_CHROMIUM_ECMA_BACKWARD_CURSOR_TPUT_REPORT_OK");
 
+  const intl=await browser.newPage({viewport:{width:390,height:740},isMobile:true,hasTouch:true});
+  await intl.goto(url+"/fixture.html");
+  await intl.getByRole("region",{name:"Terminal Java"}).focus();
+  const altGraph=await intl.evaluate(()=>{
+    const source=document.activeElement,receipt=document.querySelector("#receipt");
+    const send=(key,extra)=>{
+      receipt.textContent="quiet";
+      const event=new KeyboardEvent("keydown",{bubbles:true,cancelable:true,key,ctrlKey:true,altKey:true,...extra});
+      source.dispatchEvent(event);
+      return [event.getModifierState("AltGraph"),event.defaultPrevented,receipt.textContent];
+    };
+    // Chromium DOM keyboard fixture: the local VM has no international
+    // physical keyboard. The modifier is set by KeyboardEventInit itself.
+    return [send("@",{modifierAltGraph:true}),send("€",{modifierAltGraph:true}),
+      send("@",{}),send("Dead",{modifierAltGraph:true}),send("@",{modifierAltGraph:true,isComposing:true})];
+  });
+  assert.deepEqual(altGraph,[[true,true,"bytes: 40"],[true,true,"bytes: e2 82 ac"],
+    [false,false,"quiet"],[true,false,"quiet"],[true,false,"quiet"]]);
+  await intl.close();
+  console.log("APKC_CHROMIUM_ALTGRAPH_EXPLICIT_INTERNATIONAL_LAYOUT_INPUT_OK");
+
 }finally{
   if(browser)await browser.close();
   server.close();

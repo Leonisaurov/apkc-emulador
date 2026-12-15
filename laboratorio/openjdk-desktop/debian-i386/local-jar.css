@@ -29,3 +29,20 @@ select, button, input { min-height: 44px; max-width: 100%; font: inherit; }
 #launch-args-panel { flex: 1 1 100%; }
 #launch-args-panel label, #launch-args-panel small { display: block; margin-block: .3rem; }
 #launch-args { box-sizing: border-box; width: min(100%, 35rem); font: inherit; }
+
+/* Keep console/window switching reachable even below a long transcript. */
+@media (max-width: 42rem) and (min-height: 28rem) {
+  .session-actions:has(button:not([hidden])) {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    background: Canvas;
+    margin-inline: -.25rem;
+    padding: .35rem .25rem;
+    border-bottom: 1px solid color-mix(in srgb, CanvasText 22%, transparent);
+  }
+  #openjdk, #guest-terminal, #guest-text { scroll-margin-top: 6rem; }
+  .guest-key-row { flex-wrap: wrap; }
+  .guest-key-row > input { flex: 1 1 13rem; min-width: 0; }
+  .guest-key-row > button { flex-shrink: 0; }
+}

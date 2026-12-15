@@ -67,8 +67,13 @@ export function encodeTerminalPaste(text,bracketed=false){
 }
 
 export function encodeKey(event,applicationCursor=false,applicationKeypad=false,newLineMode=false,backarrowSendsBs=false){
-  if(event.isComposing||event.keyCode===229||event.metaKey||event.altKey)return null;
+  if(event.isComposing||event.keyCode===229||event.metaKey)return null;
   const key=event.key;
+  // Some layouts report AltGraph as Ctrl+Alt as well. Only use the
+  // explicitly reported modifier, never infer it from that chord.
+  if(event.getModifierState?.("AltGraph"))
+    return typeof key==="string"&&[...key].length===1?encodeTerminalText(key):null;
+  if(event.altKey)return null;
   const functionIndex=FUNCTION_KEYS.indexOf(key);
   if(functionIndex>=0){
     const modifier=1+(event.shiftKey?1:0)+(event.ctrlKey?4:0);

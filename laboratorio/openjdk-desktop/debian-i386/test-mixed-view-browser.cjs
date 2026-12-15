@@ -161,6 +161,20 @@ const server=http.createServer((q,r)=>{
     });
     await page.getByText("second-local-line",{exact:true}).waitFor();
     assert(await canvas.isHidden(),"redraw cannot auto-switch twice");
+    if(process.argv.includes("--sticky-actions")){
+      await page.setViewportSize({width:320,height:640});
+      await page.locator("#terminal-size").scrollIntoViewIfNeeded();
+      const sticky=await page.evaluate(()=>({
+        y:window.scrollY,top:document.querySelector(".session-actions").getBoundingClientRect().top,
+        h:document.querySelector(".session-actions").getBoundingClientRect().height,
+        overflow:document.documentElement.scrollWidth>window.innerWidth,
+      }));
+      assert(sticky.y>0&&sticky.top>=0&&sticky.top<=1&&sticky.h>=44&&!sticky.overflow,
+        "view toggle stays visible at 320px while scrolling through console controls");
+      const visibleToggle=await toggle.boundingBox();
+      assert(visibleToggle.y>=0&&visibleToggle.y+visibleToggle.height<=640);
+      console.log("APKC_MIXED_MOBILE_VIEW_ACTIONS_STAY_VISIBLE_WITHOUT_OVERFLOW_OK");
+    }
     await toggle.tap();
     await visible(canvas,true);
     await page.locator("#refresh-frame").tap();

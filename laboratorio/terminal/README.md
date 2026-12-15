@@ -456,3 +456,8 @@ antes de pedirlo. No prueba el transporte v86.
   con `CSI ? 1007 h` y la pantalla alternativa activa, un evento vertical
   confiable de rueda envía una flecha de cursor. La pantalla principal,
   el paneo táctil y los informes SGR conservan su comportamiento.
+
+- El teclado físico conserva caracteres como `@` y `€` si el navegador
+  informa [AltGraph](https://w3c.github.io/uievents-key/#keys-modifier).
+  No se convierte Ctrl+Alt en texto por inferencia, ni se capturan teclas
+  muertas o en composición antes de la confirmación.

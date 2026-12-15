@@ -1108,3 +1108,15 @@ console.log("APKC_TERMINAL_ECMA_HORIZONTAL_SCROLL_REGIONS_BCE_AND_BUDGET_OK");
   assert.deepEqual(send("\x1b[?1007h\x1bc"+q,b),["\x1b[?1007;2$y"]);
   console.log("APKC_TERMINAL_ALTERNATE_SCROLL_MODE_QUERY_AND_RESET_OK");
 }
+
+{
+  const altGraph={ctrlKey:true,altKey:true,getModifierState:name=>name==="AltGraph"};
+  for(const key of ["@", "€", "ł", "𐐀"])
+    assert.deepEqual(encodeKey({...altGraph,key}),new TextEncoder().encode(key));
+  for(const key of ["AltGraph","Dead","Enter","ArrowDown","F1","\x1b","\u009b","\ud800"])
+    assert.equal(encodeKey({...altGraph,key}),null);
+  for(const extra of [{metaKey:true},{isComposing:true},{keyCode:229},{getModifierState:()=>false}])
+    assert.equal(encodeKey({...altGraph,key:"@",...extra}),null);
+  assert.deepEqual(encodeKey({key:"c",ctrlKey:true}),Uint8Array.of(3));
+  console.log("APKC_TERMINAL_ALTGRAPH_PRINTABLE_ONLY_AND_NO_CTRL_ALT_GUESS_OK");
+}
