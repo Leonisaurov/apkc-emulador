@@ -44,11 +44,12 @@ const server=http.createServer((q,r)=>{
     await page.evaluate(()=>{panel.probe();panel.probe();});
     await page.getByRole('button',{name:'Consola'}).tap();
     await page.evaluate(()=>{
-      png(2,2,'#ff0000');
+      rx('SWING_FRAME_REFRESH_TOO_LARGE 2');
       rx('SWING_FRAME_REFRESH_DONE 2');
       panel.probe();panel.pollStartup();
     });
     assert.deepEqual(await page.evaluate(()=>[pixel(),presented,sent]),[[0,0,255,255],1,[[1,'S3 1 0'],[1,'S3 2 1']]]);
+    assert.equal(await page.locator('canvas').getAttribute('aria-description'),null);
     await page.getByRole('button',{name:'Ventana'}).tap();
     await page.locator('canvas').tap({position:{x:20,y:20}});
     assert.deepEqual(await page.evaluate(()=>sent),[[1,'S3 1 0'],[1,'S3 2 1'],[1,'S3 3 0']]);
@@ -79,6 +80,27 @@ const server=http.createServer((q,r)=>{
       png(5,5,'#ff00ff');rx('SWING_FRAME_REFRESH_DONE 5');
     });
     await page.waitForFunction(()=>pixel().join(',')==='255,0,255,255');
+    await page.evaluate(()=>{
+      panel.probe();panel.probe();
+      rx('SWING_FRAME_REFRESH_TOO_LARGE 06');
+      rx('SWING_FRAME_REFRESH_TOO_LARGE 6 garbage');
+      rx('SWING_FRAME_REFRESH_TOO_LARGE 5');
+      rx('SWING_FRAME_REFRESH_TOO_LARGE 7');
+    });
+    assert.equal(await page.locator('canvas').getAttribute('aria-description'),null);
+    await page.evaluate(()=>{
+      rx('SWING_FRAME_REFRESH_TOO_LARGE 6');
+      rx('SWING_FRAME_REFRESH_TOO_LARGE 6');
+      rx('SWING_FRAME_REFRESH_DONE 6');
+    });
+    assert.match(await page.locator('canvas').getAttribute('aria-description'),/demasiado grande/);
+    assert.deepEqual(await page.evaluate(()=>[pixel(),sent.at(-1)]),[[255,0,255,255],[1,'S3 6 5']]);
+    await page.evaluate(()=>{
+      panel.probe();png(7,7,'#0000ff');rx('SWING_FRAME_REFRESH_DONE 7');
+    });
+    await page.waitForFunction(()=>pixel().join(',')==='0,0,255,255');
+    assert.equal(await page.locator('canvas').getAttribute('aria-description'),null);
+    console.log('APKC_X11_EXACT_OVER_BUDGET_RECEIPT_KEEPS_VISIBLE_FRAME_OK');
     await page.locator('canvas').tap({position:{x:20,y:20}});
     assert.equal(await page.evaluate(()=>sent.at(-1)[0]),1);
     assert.match(await page.evaluate(()=>sent.at(-1)[1]),/^C2 1 40 40$/);

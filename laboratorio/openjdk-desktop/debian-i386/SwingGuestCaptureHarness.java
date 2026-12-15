@@ -81,6 +81,14 @@ public class SwingGuestCaptureHarness {
         check(wideDecoded.getWidth() == 1024 && wideDecoded.getHeight() == 768);
         check(wideDecoded.getRGB(1023, 767) == 0xff7788aa);
         check("SWING_FRAME_SAME 1".equals(wide.sample(wideShot, 1)));
+        BufferedImage dense = new BufferedImage(1024, 768, BufferedImage.TYPE_INT_RGB);
+        var random = new java.util.Random(12);
+        for (int y=0;y<220;y++) for (int x=0;x<220;x++) dense.setRGB(x,y,random.nextInt(0x1000000));
+        check(SwingGuestSerialDisplay.refreshResponse(wide, 42, 1, dense)
+                .equals("SWING_FRAME_REFRESH_TOO_LARGE 42\nSWING_FRAME_REFRESH_DONE 42"));
+        check(SwingGuestSerialDisplay.refreshResponse(wide, 43, 1, wideShot)
+                .equals("SWING_FRAME_REFRESH_SAME 43 1\nSWING_FRAME_REFRESH_DONE 43"));
+        System.out.println("X11_CAPTURE_BUDGET_RECEIPT_EXACT_CACHE_REUSE_OK");
         System.out.println("X11_CAPTURE_WIDE_FIRST_FRAME_EXACT_CORNER_OK");
         System.out.println("X11_CAPTURE_TALL_REUSE_INCLUDES_LAST_ROW_AND_COLUMN_OK");
         System.out.println("X11_CAPTURE_REUSE_EXACT_RGB_STALE_AND_RESTART_OK");

@@ -97,6 +97,7 @@ for (const [key,button] of guestSpecialButtons)
 for (const [key,button] of guestArrowButtons)
   button.addEventListener("click", () => active?.panel?.navigationKey(key));
 let active = null, stopping = false;
+const captureWarning = document.getElementById("guest-capture-warning");
 const gamepadToggle = document.getElementById("gamepad-enable");
 const gamepadLabel = document.getElementById("gamepad-label");
 const gamepadError = document.getElementById("gamepad-error");
@@ -260,6 +261,7 @@ async function end(run, reason, keepTerminal = false) {
     terminalArea.hidden = true;
   }
   terminalInput.hidden = true;
+  captureWarning.hidden = true;
   terminalText.value = "";
   terminalTextComposing = false;
   terminalTextError.textContent = "";
@@ -359,7 +361,10 @@ function mixedView(run, graphical, focus = false) {
   // After admission, only the selected view paints; neither side relaunches
   // or pauses the guest process.
   if (graphical) run.terminalView.suspend();
-  else if (run.graphicsReady) run.panel.suspendPresentation();
+  else {
+    captureWarning.hidden=true;
+    if (run.graphicsReady) run.panel.suspendPresentation();
+  }
   run.graphical = graphical;
   terminalArea.hidden = terminalInput.hidden = graphical;
   refresh.hidden = canvas.hidden = guestKeys.hidden = !graphical;
@@ -656,7 +661,13 @@ async function openDesktop(builtin) {
       run.panel.warmup();
       syncGamepad(run);
       status.textContent = "Ventana X11 de la aplicación lista.";
-    }, {tall,wide,liveFrames:mixed});
+    }, {tall,wide,liveFrames:mixed,onCaptureLimit:limited=>{
+      if(active!==run || run.closing)return;
+      captureWarning.hidden=!limited;
+      if(limited)captureWarning.textContent=window.frames
+        ? "No se pudo actualizar la ventana: la imagen era demasiado grande. Puedes intentar actualizarla."
+        : "La ventana abrió, pero su imagen es demasiado grande para mostrarla.";
+    }});
   } catch (err) {
     await end(run, err instanceof Error ? err.message : "No se pudo abrir el archivo.");
   }

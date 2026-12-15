@@ -78,6 +78,11 @@ export function desktopRefresh(send, {schedule=setTimeout,cancel=clearTimeout,wa
     request();
   }, matches(id){
     return !closed && correlated && waiting && id!==0 && id===activeID;
+  }, limit(id){
+    if (closed || !correlated || !waiting || id===0 || id!==activeID) return false;
+    pending=false; // no immediate duplicate attempt on the same oversized frame
+    finish();
+    return true;
   }, done(id){
     if (!closed && correlated && waiting && id!==0 && id===activeID) finish();
   }, mapped(){
@@ -98,7 +103,7 @@ export function desktopRefresh(send, {schedule=setTimeout,cancel=clearTimeout,wa
   }};
 }
 
-export function desktopPanel(vm, canvas, session, onMarker, onFrame, {tall=false,wide=false,liveFrames=false}={}) {
+export function desktopPanel(vm, canvas, session, onMarker, onFrame, {tall=false,wide=false,liveFrames=false,onCaptureLimit=()=>{}}={}) {
   const context = canvas.getContext("2d");
   const encoder = new TextEncoder();
   const document = canvas.ownerDocument, window = document?.defaultView;
@@ -109,7 +114,7 @@ export function desktopPanel(vm, canvas, session, onMarker, onFrame, {tall=false
   let closed = false, line = "", overflow = false, pending = "", timer, enter = false;
   let frame = 0, drawn = 0, decoding = 0, pointer = null;
   let suspended=false, epoch=0, captureEpoch=0, forceFresh=false, resumeAfterClick=false;
-  let lineEpoch=0, skippedFrame=null, pageEpoch=0, missedFrame=false;
+  let lineEpoch=0, skippedFrame=null, pageEpoch=0, capturePageEpoch=0, missedFrame=false;
   const inputBlocked=()=>closed||suspended||(forceFresh&&refresh.isCorrelated());
   let refreshTimers = [], dragTimer, dragProbe = false, dragSampleAt = 0, dragSupported = false, ctrlSupported = false, specialSupported = false, navigationSupported = false, pathTextSupported = false, caseTextSupported = false;
   let warmupTimer, warmupID=0, warmupStage=0, warmupDecode=false;
@@ -178,7 +183,7 @@ export function desktopPanel(vm, canvas, session, onMarker, onFrame, {tall=false
     send("C2 " + receipt + " " + target);
   }
   const refresh=desktopRefresh(id=>{
-    captureEpoch=epoch;
+    captureEpoch=epoch;capturePageEpoch=pageEpoch;
     const known=!forceFresh&&drawn===frame ? displayed : 0;
     send(id ? "S3 " + id + " " + known : canReuse ? "S2 " + known : "S");
   }, {canRequest:()=>!document?.hidden});
@@ -200,6 +205,8 @@ export function desktopPanel(vm, canvas, session, onMarker, onFrame, {tall=false
     },wide?1800:1200);
   }
   function presented() {
+    if(canvas.hasAttribute?.("aria-description"))onCaptureLimit(false);
+    canvas.removeAttribute?.("aria-description");
     hasPresented=true;
     dragProbe = false;
     onFrame();
@@ -285,6 +292,18 @@ export function desktopPanel(vm, canvas, session, onMarker, onFrame, {tall=false
     const complete = overflow ? "" : line;
     line = "";
     overflow = false;
+    if (complete.startsWith("SWING_FRAME_REFRESH_TOO_LARGE ")) {
+      const id=version(complete.slice("SWING_FRAME_REFRESH_TOO_LARGE ".length));
+      // A stale/hidden indication must not replace the pane or cancel a
+      // replacement capture requested after a view/visibility transition.
+      if (!document?.hidden && !suspended && captureEpoch===epoch && capturePageEpoch===pageEpoch &&
+          screenReady && session.acceptsFrame() && refresh.limit(id)) {
+        if(id===warmupID)cancelWarmup();
+        canvas.setAttribute?.("aria-description","Cuadro demasiado grande; se conservó la última imagen disponible.");
+        onCaptureLimit(true);
+      }
+      return;
+    }
     if (complete.startsWith("SWING_FRAME_REFRESH_DONE ")) {
       const id=version(complete.slice("SWING_FRAME_REFRESH_DONE ".length));
       const warmed=id!==0&&id===warmupID&&refresh.matches(id);
@@ -603,6 +622,7 @@ export function desktopPanel(vm, canvas, session, onMarker, onFrame, {tall=false
       canvas.removeEventListener("keydown", keydown);
       window?.removeEventListener("blur", loseFocus);
       document?.removeEventListener("visibilitychange", onVisibility);
+      canvas.removeAttribute?.("aria-description");
       context.clearRect(0, 0, canvas.width, canvas.height);
     },
   };

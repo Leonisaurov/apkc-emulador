@@ -169,6 +169,29 @@ const server=http.createServer((q,r)=>{
         const ctx=document.querySelector("#openjdk").getContext("2d");
         return [...ctx.getImageData(0,0,1,1).data].join(",")==="45,202,107,255";
       });
+      await page.waitForFunction(()=>sent.some(([p,c])=>p===1&&c.startsWith("S3 5 ")));
+      const notice=page.locator("#guest-capture-warning");
+      assert(await notice.isHidden());
+      await page.evaluate(()=>{
+        line(0,"SWING_FRAME_REFRESH_TOO_LARGE 4");
+        line(0,"SWING_FRAME_REFRESH_TOO_LARGE 05");
+      });
+      assert(await notice.isHidden(),"wrong and malformed receipts cannot show a warning");
+      await page.evaluate(()=>{
+        line(0,"SWING_FRAME_REFRESH_TOO_LARGE 5");
+        line(0,"SWING_FRAME_REFRESH_DONE 5");
+      });
+      await notice.waitFor({state:"visible"});
+      assert.match(await notice.textContent(),/imagen era demasiado grande/);
+      const previous=await page.evaluate(()=>[...document.querySelector("#openjdk").getContext("2d").getImageData(0,0,1,1).data]);
+      assert.deepEqual(previous,[45,202,107,255],"failure cannot replace the currently visible frame");
+      await page.waitForFunction(()=>sent.some(([p,c])=>p===1&&c.startsWith("S3 6 ")));
+      await page.evaluate(wide=>{
+        line(0,png(wide?1024:640,wide?768:480).replace("SWING_FRAME_PNG ","SWING_FRAME_REFRESH_PNG 6 6 "));
+        line(0,"SWING_FRAME_REFRESH_DONE 6");
+      },wide);
+      await notice.waitFor({state:"hidden"});
+      console.log("APKC_MIXED_VISIBLE_CAPTURE_BUDGET_WARNING_CLEARS_AFTER_FRESH_IMAGE_OK");
       await toggle.tap();
       await visible(terminal,true);
       const sentBefore=await page.evaluate(()=>sent.length);

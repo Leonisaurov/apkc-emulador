@@ -37,10 +37,14 @@ public final class SwingGuestSerialDisplay {
         return robot.createScreenCapture(new Rectangle(0, 0, width, height));
     }
 
+    private static final class ScreenshotTooLarge extends IllegalArgumentException {
+        ScreenshotTooLarge() { super("invalid screenshot"); }
+    }
+
     private static String png(BufferedImage image) throws Exception {
         ByteArrayOutputStream png = new ByteArrayOutputStream();
-        if (!ImageIO.write(image, "png", png) || png.size() > 140_000)
-            throw new IllegalArgumentException("invalid screenshot");
+        if (!ImageIO.write(image, "png", png)) throw new IllegalArgumentException("invalid screenshot");
+        if (png.size() > 140_000) throw new ScreenshotTooLarge();
         return Base64.getEncoder().encodeToString(png.toByteArray());
     }
 
@@ -253,6 +257,17 @@ public final class SwingGuestSerialDisplay {
                 + ticket + sample.substring(split);
     }
 
+    static String refreshResponse(ReusableCapture cache, int ticket, int displayed, BufferedImage image) throws Exception {
+        String result;
+        try {
+            result = correlateSample(ticket, cache.sample(image, displayed));
+        } catch (ScreenshotTooLarge ex) {
+            result = "SWING_FRAME_REFRESH_TOO_LARGE " + ticket;
+        }
+        // Existing browsers continue to retire the request using the original receipt.
+        return result + "\nSWING_FRAME_REFRESH_DONE " + ticket;
+    }
+
     static int navigationCode(String line) {
         return switch (line) {
             case "N up" -> KeyEvent.VK_UP;
@@ -316,8 +331,7 @@ public final class SwingGuestSerialDisplay {
                 }
                 if (refresh != null) {
                     if (cached == null) cached = new ReusableCapture(width, height);
-                    System.out.println(correlateSample(refresh[0], cached.sample(capture(robot, width, height), refresh[1])));
-                    System.out.println("SWING_FRAME_REFRESH_DONE " + refresh[0]);
+                    System.out.println(refreshResponse(cached, refresh[0], refresh[1], capture(robot, width, height)));
                     continue;
                 }
                 switch (words[0]) {
