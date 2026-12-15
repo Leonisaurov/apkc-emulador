@@ -4,7 +4,7 @@ const assert=require("node:assert/strict"),fs=require("node:fs"),http=require("n
 const read=file=>fs.readFileSync(path.join(__dirname,file));
 const buttons=read("local-jar-view.html").toString().match(/<div id="guest-navigation"[^>]*>[\s\S]*?<\/div>/)[0];
 const html='<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">'+
-  '<link rel="stylesheet" href="/local-jar.css"><main><button id="other">Otro</button>'+
+  '<link rel="stylesheet" href="/local-jar.css"><main><button id="other">Otro</button><button id="console">Consola</button><button id="gui">Ventana</button>'+
   '<canvas id="openjdk" tabindex="0" width="640" height="480"></canvas>'+buttons+'</main>';
 const server=http.createServer((req,res)=>{
   if(req.url==="/")return res.writeHead(200,{"Content-Type":"text/html"}).end(html);
@@ -27,17 +27,21 @@ const server=http.createServer((req,res)=>{
       const sent=window.sent=[];
       const vm={add_listener(_,cb){listener=cb;},remove_listener(){listener=null;},
         serial_send_bytes(port,bytes){sent.push([port,new TextDecoder().decode(bytes).trim()]);}};
+      window.framesShown=0;
       function shown(){
+        ++window.framesShown;
         group.hidden=!panel.supportsNavigation();
-        for(const b of buttons)b.disabled=group.hidden;
+        document.querySelector("#console").onclick=()=>{panel.suspendPresentation();canvas.hidden=true;};
+      document.querySelector("#gui").onclick=()=>{canvas.hidden=false;panel.resumePresentation();};
+      for(const b of buttons)b.disabled=group.hidden;
       }
       const panel=window.panel=desktopPanel(vm,canvas,session,line=>session.marker(line),shown);
       for(const b of buttons)b.onclick=()=>panel.navigationKey(b.id.slice(6));
       window.rx=line=>{for(const byte of new TextEncoder().encode(line+"\n"))listener(byte);};
-      window.paint=()=>{
+      window.paint=(ticket,version)=>{
         const pic=document.createElement("canvas");pic.width=640;pic.height=480;
         const ctx=pic.getContext("2d");ctx.fillStyle="blue";ctx.fillRect(0,0,640,480);
-        rx("SWING_FRAME_PNG "+pic.toDataURL().split(",")[1]);
+        rx((ticket ? "SWING_FRAME_REFRESH_PNG "+ticket+" "+version+" " : "SWING_FRAME_PNG ")+pic.toDataURL().split(",")[1]);
       };
       rx("APKC_LOCAL_JAR_STARTED_AS_UID_1000");
       rx("APKC_LOCAL_JAR_WINDOW_MAPPED");
@@ -75,13 +79,39 @@ const server=http.createServer((req,res)=>{
     await canvas.focus();await page.keyboard.press("Enter");
     assert.deepEqual(await focusCommands(),[[1,"F N up"],[1,"F E"]]);
 
+    // Enter is queued behind the paint that follows its typed letter. Switch
+    // views before the guest replies. A stale paint and a view switch must
+    // not replay Enter or ask the guest to grab native focus.
+    await page.keyboard.press("a");
+    await page.keyboard.press("Enter");
+    assert.equal(await page.evaluate(()=>sent.filter(([,msg])=>msg==="T a").length),1);
+    const [framesBefore,oldTicket]=await page.evaluate(()=>{
+      rx("APKC_LOCAL_JAR_REFRESH_RECEIPT_V1");
+      panel.probe();
+      return [framesShown, sent.at(-1)[1].split(" ")[1]];
+    });
+    await page.getByRole("button",{name:"Consola"}).tap();
+    await page.evaluate(ticket=>{paint(ticket,1);rx("SWING_FRAME_REFRESH_DONE "+ticket);},oldTicket);
+    await page.getByRole("button",{name:"Ventana"}).tap();
+    assert.equal(await page.evaluate(()=>panel.navigationKey("left")),false,"pre-resume capture must not admit keys");
+    const freshTicket=await page.evaluate(()=>sent.at(-1)[1].split(" ")[1]);
+    assert.match(oldTicket,/^[1-9][0-9]*$/);assert.match(freshTicket,/^[1-9][0-9]*$/);
+    assert.notEqual(freshTicket,oldTicket);
+    await page.evaluate(ticket=>{paint(ticket,2);rx("SWING_FRAME_REFRESH_DONE "+ticket);},freshTicket);
+    await page.waitForFunction(before=>framesShown>before,framesBefore);
+    assert.equal(await page.evaluate(()=>framesShown),framesBefore+1,"only the fresh capture painted");
+    assert.deepEqual(await focusCommands(),[[1,"F N up"],[1,"F E"]],"borrowing the GUI does not request focus or replay pending Enter");
+    await group.getByRole("button",{name:"Flecha derecha"}).tap();
+    assert.deepEqual(await focusCommands(),[[1,"F N up"],[1,"F E"],[1,"F N right"]]);
+    console.log("APKC_X11_MOBILE_FOCUS_OPT_IN_SILENT_ACROSS_VIEW_SWITCH_UNTIL_EXPLICIT_TOUCH_OK");
+
     await page.evaluate(()=>panel.suspendPresentation());
     await canvas.focus();await page.keyboard.press("ArrowLeft");
     await group.getByRole("button",{name:"Flecha arriba"}).tap();
     await page.evaluate(()=>panel.close());
     assert.equal(await page.evaluate(()=>panel.navigationKey("up")),false);
     assert.deepEqual(await commands(),[[1,"N down"],[1,"N left"],[1,"N up"],[1,"N down"],[1,"N right"],[1,"N up"]]);
-    assert.deepEqual(await focusCommands(),[[1,"F N up"],[1,"F E"]],"hidden/closed view cannot request focus");
+    assert.deepEqual(await focusCommands(),[[1,"F N up"],[1,"F E"],[1,"F N right"]],"hidden/closed view cannot request focus");
     assert.deepEqual(errors,[]);
     console.log("APKC_X11_MOBILE_NAVIGATION_GATE_ACTUAL_TOUCH_FOCUS_AND_STALE_INPUT_OK");
   }finally{await browser.close();await new Promise(resolve=>server.close(resolve));}

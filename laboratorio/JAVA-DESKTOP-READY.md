@@ -4,7 +4,8 @@
 (vista previa)» de Wasm, APKC Web ni APKC Studio.** Se inicia en la consola
 y pasa a X11 al detectar la primera ventana. Usa **Ver consola** o **Ver
 ventana** para cambiar de vista sin reiniciar el JAR.
- En una distribución
+
+En una distribución
 estándar reconstruida con la receta de abajo, Chromium táctil abrió
 una única instancia de Java: leyó una orden en la PTY, cambió
 automáticamente a Swing/X11, confirmó el clic por los píxeles del botón
@@ -104,7 +105,7 @@ python3 laboratorio/build-java-desktop-local.py /ruta/dist-java-c1 \
 | Ruta | Evidencia | Límite que importa |
 | --- | --- | --- |
 | JAR Swing/AWT → X11 | ImageJ original: operaciones de imagen, histograma y medición con Ctrl+M táctil; JPlot: gráfica; CharMap: portapapeles dentro del invitado. | No es prueba de todos los JAR, gráficos acelerados ni portapapeles del anfitrión. El giro de Snake sigue sin confirmarse. |
-| Consola y TUI | OpenJDK con PTY propio; casos reales de BeanShell, LuaJ y aplicaciones de terminal interactivas. | No expone la shell del anfitrión. Los protocolos gráficos SIXEL, iTerm2 y Kitty admiten subconjuntos acotados, no toda su especificación. |
+| Consola y TUI | OpenJDK con PTY propio; casos reales de BeanShell, LuaJ y [una lista y un diálogo de Lanterna](terminal/compat-lanterna-list/README.md). | No expone la shell del anfitrión. Los protocolos gráficos SIXEL, iTerm2 y Kitty admiten subconjuntos acotados, no toda su especificación. |
 | JavaFX y SWT/GTK3 | [JavaFX](openjdk-desktop/debian-i386/javafx-fixture/README.md) y [SWT](openjdk-desktop/debian-i386/swt-fixture/gtk3-preflight/runtime/README.md) demostraron controles reales. JavaFX tiene un comando de preparación offline. | Son perfiles independientes; no prometen que cualquier JAR de esos frameworks abra en el perfil estándar. |
 | X11 nativo | [XCalc aprobado](openjdk-desktop/debian-i386/LOCAL-JAR.md#preparar-y-abrir-xcalc-sin-construir-apkc-web). | No ejecuta cualquier ELF ni abre una conexión al servidor X11 del anfitrión. |
 | Móvil | Interfaz y gestos probados con viewport táctil simulado en Chromium. | El mando se probó con Gamepad simulado, no con Bluetooth físico ni Android/iOS reales. |
