@@ -14,11 +14,25 @@ En la copia del ext2 preparada con el puente y SWT:
     python3 overlay.py ../manifest.json /ruta/11-debs /ruta/overlay-nuevo /ruta/init-gtk3 > debug.cmd
     debugfs -w -f debug.cmd /ruta/copia-privada.ext2
 
-El init externo debe ser 0755. La prueba usó glib-compile-schemas 2.84.4.
-overlay.py verifica cada SHA y tamaño, extrae sin scripts, compila
-esquemas y emite comandos; solo debugfs altera la copia del disco.
-No se modifica el disco original. Sirve la UI solo en loopback mediante
-el servidor Range habitual y apunta guest-disk a la copia privada:
+El init externo debe ser ejecutable (0755). La prueba original usó
+`glib-compile-schemas` 2.84.4.
+`overlay.py` comprueba los once SHA y tamaños antes de extraer, prepara
+los esquemas en un directorio temporal y solo publica el overlay si
+está completo. Un fallo de verificación o compilación no deja un
+overlay incompleto que tengas que borrar para reintentar. El primer
+comando no altera ningún disco; el segundo debe apuntar siempre a una
+copia privada. En la prueba sin arrancar puedes comprobar los paquetes,
+los comandos y los bytes escritos sin tocar el original:
+
+    python3 test-overlay.py /ruta/11-debs /ruta/desktop.ext2
+
+Prueba los once paquetes oficiales exactos y corrompe temporalmente
+el último en su propia copia para verificar que ni siquiera `python -O`
+acepta el cambio. No inicia Java, no comprueba SWT y no usa el JAR de
+Eclipse. Después de preparar el fixture real, sirve la UI solo en
+loopback con `servir.py DIST --java-desktop-only`, con `guest-disk`
+apuntando a la copia privada. En el selector abre `swt-probe.jar` usando
+«Abrir JAR». Para comprobarlo automáticamente:
 
     SWT_DIR=/ruta/capturas CHROME=/ruta/chromium node verify.cjs http://127.0.0.1:8765 /ruta/swt-probe.jar
 
