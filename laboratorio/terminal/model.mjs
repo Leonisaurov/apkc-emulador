@@ -194,8 +194,8 @@ export class TerminalModel {
       if(this.alt)return;
       this.resetGraphicTransfers();
       this.mainAltAttr=this.attr;
-      this.alt=(mode===47?this.parkedAlternate:null)??this.newScreen();
-      this.attr=(mode===47?this.parkedAltAttr:null)??normal;
+      this.alt=(mode!==1049?this.parkedAlternate:null)??this.newScreen();
+      this.attr=(mode!==1049?this.parkedAltAttr:null)??normal;
       this.alternateMode=mode;
       this.parkedAlternate=null;this.parkedAltAttr=null;
     }else if(this.alternateMode===mode){
@@ -594,7 +594,7 @@ export class TerminalModel {
         case 25:mode=this.cursorVisible;break;
         case 66:mode=this.applicationKeypad;break;
         case 67:mode=this.backarrowSendsBs;break;
-        case 47:case 1049:mode=this.alternateMode===code;break;
+        case 47:case 1047:case 1049:mode=this.alternateMode===code;break;
         case 1000:mode=this.mouseNormal;break;
         case 1004:mode=this.focusReporting;break;
         case 1006:mode=this.mouseSgr;break;
@@ -611,6 +611,13 @@ export class TerminalModel {
     const p=parts.map(x=>clamp(Number(x),0,9999));
     if(priv){
       if(final==="W"&&seq==="?5"){this.resetTabs();return;} // DECST8C
+      if(final==="n"&&seq==="?6"){
+        if(replies&&replies.length<MAX_TERMINAL_REPLY_BURST){
+          const b=this.screen;
+          replies.push(`\x1b[?${b.y-(b.origin?b.top:0)+1};${b.x+1}R`);
+        }
+        return;
+      }
       // XTSMGRAPHICS: reply with local SIXEL capability only, never mutate
       // registers, size, viewport, images, or budget from the guest.
       if(final==="S"){
@@ -661,9 +668,9 @@ export class TerminalModel {
         }else if(code===1004)this.focusReporting=enabled;
         else if(code===2004)this.bracketedPaste=enabled;
         else if(code===1048){if(enabled)this.save(true);else this.restore(true);}
-        // Legacy xterm-r6/rxvt terminfo preserves the bounded alternate page
-        // on ?47l; the modern ?1049 path still opens a fresh empty page.
-        else if(code===47||code===1049)this.setAlternate(code,enabled);
+        // ?47 retains the alternate page, ?1047 clears on exit, and
+        // ?1049 starts fresh. Only the matching reset closes this session.
+        else if(code===47||code===1047||code===1049)this.setAlternate(code,enabled);
       }
       return;
     }

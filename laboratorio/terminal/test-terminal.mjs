@@ -1009,3 +1009,22 @@ for(const [shiftKey,ctrlKey,offset] of [[false,false,0],[true,false,12],[false,t
 for(const event of [{key:"F13"},{key:"F2",altKey:true},{key:"F2",metaKey:true},{key:"F2",isComposing:true}])
   assert.equal(encodeKey(event),null);
 console.log("APKC_TERMINAL_NCURSES_48_FUNCTION_KEYS_OK");
+
+const decVirtual=new TerminalModel(8,8);
+const decWrite=value=>send(value,decVirtual);
+decWrite("\x1b[4;3HMAIN");
+assert.deepEqual(decWrite("\x1b[?6n\x1b[6n\x1b[5n"),
+  ["\x1b[?4;7R","\x1b[4;7R","\x1b[0n"]);
+decWrite("\x1b[?47hSAVED\x1b[?47l\x1b[?1047h");
+assert.equal(row(0,decVirtual),"SAVED   ","1047 selects the existing alternate page");
+decWrite("\x1b[?1049l"); assert.equal(row(0,decVirtual),"SAVED   ","unmatched reset stays inert");
+assert.deepEqual(decWrite("\x1b[3;7r\x1b[?6h\x1b[2;4H\x1b[?6n\x1b[?1047$p\x1b[?1047l\x1b[?6n\x1b[?1047$p"),
+  ["\x1b[?2;4R","\x1b[?1047;1$y","\x1b[?4;7R","\x1b[?1047;2$y"]);
+assert.equal(row(3,decVirtual),"  MAIN  ");
+decWrite("\x1b[?47h");
+assert.equal(row(0,decVirtual),"        ","1047 exits without retaining old alternate contents");
+assert.equal(decVirtual.screen.images.length,0);
+decWrite("\x1b[?47l");
+assert.deepEqual(decWrite("\x1b[?6;1n\x1b[?15n\x1b[?85n"),[],"no other private status admitted");
+assert.equal(decWrite("\x1b[?6n\x1b[5n".repeat(16)).length,MAX_DSR_BURST);
+console.log("APKC_TERMINAL_XTERM_PRIVATE_CPR_AND_1047_LOCAL_BUFFER_OK");

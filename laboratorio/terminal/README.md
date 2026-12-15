@@ -428,3 +428,10 @@ F1–F12», cerrado al inicio. Los 48 resultados se comparan con
 `tput -T xterm-256color kf1`…`kf48`; la prueba Chromium móvil valida el
 selector real y los bytes que entrega a un sustituto de UART. No es una
 prueba de teclado físico ni del invitado v86.
+
+La pantalla alternativa `CSI ?1047 h/l` reutiliza el búfer alternativo si
+existe y lo descarta al salir, sin borrar la salida de la pantalla principal.
+`CSI ?6n` devuelve la posición del cursor de la pantalla virtual (relativa
+al margen en modo origen), con el mismo límite de respuestas que el DSR
+normal. No consulta la ventana, dispositivos ni estado del anfitrión.
+[Referencia de XTerm](https://invisible-island.net/xterm/ctlseqs/ctlseqs.html).

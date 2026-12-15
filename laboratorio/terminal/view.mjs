@@ -449,6 +449,10 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
     // corresponding input to cancel. Clearing ownership prevents a stale up.
     if(press?.sent&&!finished&&model.sgrMouseButtons&&press.version===model.mouseModeVersion)
       onInput(enc.encode(mouseWire(press.button,press.cell,true)));
+    // Close the opted-in focus before hiding a still-focused terminal.
+    // The ensuing DOM blur is deliberately ignored while suspended.
+    if(!finished&&model.focusReporting&&doc.activeElement===screen)
+      onInput(enc.encode("\x1b[O"));
     if(screen.contains(doc.activeElement)||history.contains(doc.activeElement))doc.activeElement.blur();
     screen.hidden=true;history.hidden=true;
     return true;
