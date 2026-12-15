@@ -24,7 +24,7 @@ for script in \
     "$lab"/terminal/test-{terminal,graphics-model,sixel,iterm-image,iterm-multipart,kitty-image,kitty-multipart,kitty-png}.mjs; do
     node "$script"
 done
-for script in "$desktop"/test-{mixed-x11-wide-profile,mixed-x11-capture-lifecycle,terminal-argv-profile}.py \
+for script in "$desktop"/test-{mixed-x11-wide-profile,mixed-x11-capture-lifecycle,terminal-argv-profile,desktop-terminfo-cli}.py \
     "$desktop"/javafx-fixture/test-{prepare,profile,build-cli}.py "$desktop"/test-mixed-x11-c1-{gate,profile}.py; do
     python3 "$script"
 done

@@ -60,6 +60,25 @@ el directorio preparado permanece. Para el siguiente arranque usa
 `--reuse --serve`: no vuelve a compilar ni toca la caché. Omite `--serve`
 si solo quieres construir.
 
+### Capacidades de terminal optativas
+
+El perfil estándar deja `TERM=xterm`. Para probar programas que consultan
+terminfo, añade `--terminfo` a una **compilación nueva** con `tic` instalado
+(`ncurses-bin` en Debian):
+
+```sh
+python3 laboratorio/build-java-desktop-local.py /ruta/dist-java-ti \
+    --cache /ruta/cache-apkc --offline --terminfo --serve
+```
+
+La receta coloca la entrada `apkc-256color` verificada dentro del invitado;
+no instala herramientas de ncurses ni modifica el terminfo del anfitrión.
+El puente usa esa entrada solo tras comprobar su integridad y permisos,
+y mantiene `TERM=xterm` si falta o no es válida. Se puede combinar con el
+disco experimental `--c1`, pero no con el perfil dedicado JavaFX ni con
+`--reuse` (una distribución ya preparada no se modifica). La misma opción
+se llama `--local-tty-terminfo` en la receta de bajo nivel de `stage.py`.
+
 Si prefieres preparar los pasos por separado, reúne los archivos fijados de [v86 y TinyCore](linux-guest/README.md) y
 la [caché Debian validada](openjdk-desktop/debian-i386/README.md), además de
 Python, JDK 17 y las herramientas de compilación indicadas en la receta.
