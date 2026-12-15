@@ -27,9 +27,22 @@ disponible o el disco se preparó con la herramienta anterior, selecciona
 aceptan otros JAR, dependencias, redes ni orígenes externos por este cambio.
 El selector normal aparece en distribuciones sin perfil; el disco dedicado
 no admite JAR arbitrarios, bibliotecas extra, ELF ni consola. El componente
-activo se limita a `javafx.controls`, GTK2 y Prism software.
+activo se limita a `javafx.controls`, `javafx.fxml`, GTK2 y Prism por
+software. El mismo demo exacto carga sus controles desde
+`FxColor.fxml` dentro del JAR; no lee FXML elegido por el usuario ni
+cambia el cargador general. Los discos anteriores sin el módulo FXML
+siguen ejecutando el demo anterior por su propio pin.
 
-Para verificar el disco dedicado, usa `node verify.cjs URL FX_OUT/fxcolor.jar --prepared`.
+Para verificar el disco dedicado, usa el servidor local y ejecuta:
+
+```sh
+CHROME=/ruta/chromium node verify.cjs http://127.0.0.1:8765 \
+    FX_OUT/fxcolor.jar --prepared --builtin --slider
+```
+
+La ruta del JAR en `--builtin` se usa para comparar el hash del invitado,
+no para cargar un archivo desde el navegador. Omitir `--builtin` prueba
+el selector manual.
 El perfil vincula disco y demo y elimina el marcador y la copia
 incluida al volver a instalar un disco normal.
 
@@ -40,7 +53,7 @@ hasta el toque; una copia ausente, modificada o de mayor tamaño no
 arranca la VM y queda disponible el selector local. Estas pruebas no
 sustituyen la ejecución real de OpenJFX descrita abajo.
 
-## Receta manual del primer ensayo (referencia)
+## Receta manual del primer ensayo (referencia histórica, anterior a FXML)
 
 1. Comprueba `debs.lock` contra `main/binary-i386/Packages.xz` de Debian
    Bookworm, verificando el SHA256 del índice contra `InRelease` firmado

@@ -417,7 +417,9 @@ fi
    set -- --module-path /mnt/apkc-input/app.jar --module "$module"
   fi
   if [ "$javafx" = 1 ]; then
-   set -- --module-path "$fx_profile/jars" --add-modules javafx.controls \
+   fx_modules=javafx.controls
+   [ ! -f "$fx_profile/jars/javafx-fxml-11.jar" ] || fx_modules=javafx.controls,javafx.fxml
+   set -- --module-path "$fx_profile/jars" --add-modules "$fx_modules" \
       -Djava.library.path="$fx_profile/jni" -Dprism.order=sw -Djdk.gtk.version=2 "$@"
    echo APKC_OPENJFX_PINNED_FIXTURE_SOFTWARE
   fi

@@ -99,7 +99,7 @@ def stage_javafx(archives, working, root, javac, output):
     jars, jni = profile / "jars", profile / "jni"
     jars.mkdir(parents=True)
     jni.mkdir()
-    modules = ("javafx-base-11.jar", "javafx-graphics-11.jar", "javafx-controls-11.jar")
+    modules = ("javafx-base-11.jar", "javafx-graphics-11.jar", "javafx-controls-11.jar", "javafx-fxml-11.jar")
     for name in modules:
         shutil.copyfile(extracted / "usr/share/java" / name, jars / name)
     for name in ("decora_sse", "glass", "glassgtk2", "javafx_font", "javafx_font_freetype",
@@ -121,6 +121,7 @@ def stage_javafx(archives, working, root, javac, output):
                         "Manifest-Version: 1.0\r\nMain-Class: FxColor\r\n\r\n")
         for name in ("FxColor.class", "FxColor$Window.class"):
             bundle.writestr(zipfile.ZipInfo(name), (classes / name).read_bytes())
+        bundle.writestr(zipfile.ZipInfo("FxColor.fxml"), (HERE / "javafx-fixture/FxColor.fxml").read_bytes())
     pin = sha256(demo)
     (profile / "demo.sha256").write_text(pin + "\n", encoding="ascii")
     (profile / "demo.sha256").chmod(0o644)

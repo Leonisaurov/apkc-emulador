@@ -1,6 +1,8 @@
 const {chromium}=require("playwright");
 const assert=require("node:assert/strict"), fs=require("node:fs"), crypto=require("node:crypto");
-const [rawOrigin,jar,profile,interaction]=process.argv.slice(2), origin=rawOrigin?.replace(/\/$/,"");
+const [rawOrigin,jar,...options]=process.argv.slice(2), origin=rawOrigin?.replace(/\/$/,"");
+const prepared=options.includes("--prepared"), builtin=options.includes("--builtin");
+assert(!builtin || prepared, "--builtin requires --prepared");
 assert(/^http:\/\/127\.0\.0\.1:\d+$/.test(origin));
 (async()=>{
   const browser=await chromium.launch({executablePath:process.env.CHROME,args:["--disable-background-networking"]});
@@ -8,20 +10,27 @@ assert(/^http:\/\/127\.0\.0\.1:\d+$/.test(origin));
   try {
     page=await browser.newPage({viewport:{width:425,height:825},isMobile:true,hasTouch:true});
     const errors=[], forbidden=[];
+    let demoRequests=0;
     page.on("pageerror",e=>errors.push(e.message));
     page.on("websocket",ws=>forbidden.push(ws.url()));
     await page.route("**/*",r=>{
       const q=r.request();
+      if(q.method()==="GET"&&q.url()===origin+"/java-desktop/fxcolor.jar")demoRequests++;
       if(q.method()==="GET"&&q.url().startsWith(origin+"/java-desktop/")&&q.postData()===null)return r.continue();
       forbidden.push(q.method()+" "+q.url());return r.abort();
     });
     await page.goto(origin+"/java-desktop/");
-    const launch=page.getByRole("button",{name:profile === "--prepared" ? "Abrir demo JavaFX" : "Abrir JAR"});
-    if (profile === "--prepared") {
+    const launch=page.getByRole("button",{name:prepared ? "Abrir demo JavaFX" : "Abrir JAR"});
+    if (prepared) {
       await launch.waitFor();
       assert.equal(await page.locator("#executable-mode").inputValue(),"javafx");
     }
-    await page.getByLabel("JAR local",{exact:true}).setInputFiles(jar);
+    if(builtin) {
+      await page.getByText("Abre el demo JavaFX incluido o selecciona su copia local.").waitFor();
+      assert.equal(demoRequests,0,"the exact demo is not requested before the tap");
+    } else {
+      await page.getByLabel("JAR local",{exact:true}).setInputFiles(jar);
+    }
     await launch.tap();
     timer=setInterval(async()=>{try {console.log("FX_PROGRESS",await page.locator("#status").innerText(),(await page.evaluate(()=>window.serial||"")).slice(-260));}catch{}},12000);
     await page.waitForFunction(()=>window.serial?.includes("APKC_OPENJFX_PINNED_FIXTURE_SOFTWARE"),null,{timeout:110000});
@@ -48,7 +57,7 @@ assert(/^http:\/\/127\.0\.0\.1:\d+$/.test(origin));
     };
     await tap(320,116);
     await pixel([71,181,21,255]);
-    if (interaction === "--slider") {
+    if (options.includes("--slider")) {
       await tap(320,370);
       await pixel([213,104,27,255]);
       await tap(448,370);
@@ -58,6 +67,8 @@ assert(/^http:\/\/127\.0\.0\.1:\d+$/.test(origin));
     await page.getByRole("button",{name:"Cerrar sesión"}).click();
     await page.waitForFunction(()=>window.vm===null, null, {timeout:30_000});
     assert.deepEqual([errors,forbidden],[[],[]]);
+    assert.equal(demoRequests,builtin?1:0,"only built-in launch requests the demo");
+    if (builtin) console.log("APKC_REAL_OPENJFX_ONE_TAP_OFFLINE_DEMO_OK");
     console.log("APKC_REAL_OPENJFX11_GTK2_I386_SOFTWARE_TOUCH_CHANGES_PIXEL_OK",hash);
   }catch(e){if(page)console.error("FX_STATUS",await page.locator("#status").innerText(),(await page.evaluate(()=>window.serial||"")).slice(-4000));throw e;}
   finally{clearInterval(timer);await browser.close();}
