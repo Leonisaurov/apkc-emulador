@@ -502,6 +502,40 @@ Comprueba siete argumentos exactos (espacios, UTF-8, vacío, un literal
 `@archivo` y uno con forma de opción JVM), una ventana Swing real y el
 mismo proceso al volver a la consola.
 
+### Foco de teclado inicial opcional (prototipo)
+
+En la vista mixta la opción empieza apagada en cada sesión. No manda
+nada al activarla ni al mostrar una ventana. Solo una flecha sin
+modificadores o Enter, mientras se ve el Canvas, puede ofrecer el foco
+de teclado a la única ventana elegible del Xvfb privado. Si ya existe
+foco en una ventana real, se conserva y la tecla sigue la ruta normal.
+Varias ventanas, una ventana no utilizable o un diálogo reconocido
+impiden una oferta. Para escoger el destino manualmente, toca
+dentro de la ventana en lugar de activar la opción.
+
+El puente usa `GetInputFocus` y vuelve a comprobar la ausencia de
+foco real y la ventana única en una sección acotada de
+`GrabServer` y `UngrabServer`. Si la ventana declara
+`WM_TAKE_FOCUS` en `WM_PROTOCOLS`, envía un `ClientMessage`
+con la hora real del servidor a su cliente. No asigna por sí mismo
+el foco al marco de la aplicación. Sondea la aceptación con un plazo de 400 ms y verifica el parentesco del destino
+real; si la oferta no se puede confirmar, no se entrega la tecla optativa
+a un destino incierto. No hay mecanismo comparable para una ventana
+sin ese protocolo en este prototipo. Véanse las [reglas de foco ICCCM](https://xorg.freedesktop.org/archive/X11R7.7/doc/xorg-docs/icccm/icccm.html#input_focus_)
+y el [proxy de OpenJDK 17](https://github.com/openjdk/jdk17u/blob/master/src/java.desktop/unix/classes/sun/awt/X11/XFocusProxyWindow.java).
+
+`X11VisibleWindowHarness` prueba las solicitudes exactas, la hora del
+servidor, la aceptación por un hijo del destino y los casos negativos.
+Compila el testigo junto a `X11VisibleWindow.java` y empaqueta su clase
+principal. El JAR de prueba, no el runtime, confirma el preestado `None`
+en el Xvfb privado y no se debe ejecutar en el anfitrión:
+
+```sh
+javac --release 17 -d classes X11VisibleWindow.java mixed-x11/ExplicitKeyFocusWitness.java
+jar cfe witness.jar ExplicitKeyFocusWitness -C classes .
+node mixed-x11/test-explicit-focus-chromium.cjs http://127.0.0.1:8765 witness.jar
+```
+
 ### Refresco de una ventana activa
 
 En el modo mixto, una vez que la ventana se muestra con acuses de

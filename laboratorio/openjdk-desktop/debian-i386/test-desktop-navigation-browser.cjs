@@ -64,12 +64,24 @@ const server=http.createServer((req,res)=>{
       await b.tap();assert.deepEqual((await commands()).at(-1),[1,"N "+code]);
     }
     assert.equal(await page.evaluate(()=>panel.navigationKey("escape")),false);
+    const focusCommands=()=>page.evaluate(()=>sent.filter(([,msg])=>msg.startsWith("F ")));
+    await page.evaluate(()=>{panel.setInitialKeyFocus(true);panel.navigationKey("up");});
+    assert.deepEqual(await focusCommands(),[],"old bridge never receives tagged commands");
+    await page.evaluate(()=>rx("APKC_LOCAL_JAR_EXPLICIT_KEY_FOCUS_V1"));
+    assert.deepEqual(await focusCommands(),[],"negotiation does not itself request focus");
+    await page.evaluate(()=>panel.setInitialKeyFocus(true));
+    assert.deepEqual(await focusCommands(),[],"opt-in without input does not request focus");
+    await group.getByRole("button",{name:"Flecha arriba"}).tap();
+    await canvas.focus();await page.keyboard.press("Enter");
+    assert.deepEqual(await focusCommands(),[[1,"F N up"],[1,"F E"]]);
+
     await page.evaluate(()=>panel.suspendPresentation());
     await canvas.focus();await page.keyboard.press("ArrowLeft");
     await group.getByRole("button",{name:"Flecha arriba"}).tap();
     await page.evaluate(()=>panel.close());
     assert.equal(await page.evaluate(()=>panel.navigationKey("up")),false);
-    assert.deepEqual(await commands(),[[1,"N down"],[1,"N left"],[1,"N up"],[1,"N down"],[1,"N right"]]);
+    assert.deepEqual(await commands(),[[1,"N down"],[1,"N left"],[1,"N up"],[1,"N down"],[1,"N right"],[1,"N up"]]);
+    assert.deepEqual(await focusCommands(),[[1,"F N up"],[1,"F E"]],"hidden/closed view cannot request focus");
     assert.deepEqual(errors,[]);
     console.log("APKC_X11_MOBILE_NAVIGATION_GATE_ACTUAL_TOUCH_FOCUS_AND_STALE_INPUT_OK");
   }finally{await browser.close();await new Promise(resolve=>server.close(resolve));}

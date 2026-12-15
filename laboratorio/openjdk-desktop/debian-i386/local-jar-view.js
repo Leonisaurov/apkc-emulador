@@ -61,6 +61,16 @@ function showGuestNavigation(show) {
   guestNavigation.hidden = !show;
   for (const [,button] of guestArrowButtons) button.disabled = !show;
 }
+const guestKeyFocus = document.getElementById("guest-key-focus");
+const guestKeyFocusLabel = document.getElementById("guest-key-focus-label");
+function showGuestKeyFocus(show) {
+  guestKeyFocusLabel.hidden = guestKeyFocus.disabled = !show;
+  if (!show) guestKeyFocus.checked = false;
+}
+guestKeyFocus.addEventListener("change",() => {
+  if (active?.mixed && active.graphical && !guestKeyFocus.disabled)
+    active.panel?.setInitialKeyFocus(guestKeyFocus.checked);
+});
 const terminalArea = document.getElementById("guest-terminal");
 const terminalSurface = document.getElementById("terminal-surface");
 const terminalInput = document.getElementById("terminal-input");
@@ -207,6 +217,7 @@ async function end(run, reason, keepTerminal = false) {
   guestCtrl.hidden = guestCtrl.disabled = true;
   showGuestSpecial(false);
   showGuestNavigation(false);
+  showGuestKeyFocus(false);
   showPathText(false);
   mixedToggle.hidden = true;
   stop.hidden = refresh.hidden = canvas.hidden = screen.hidden = guestKeys.hidden = true;
@@ -537,6 +548,7 @@ async function openDesktop(builtin) {
       guestCtrl.hidden = guestCtrl.disabled = !run.panel.supportsCtrl();
       showGuestSpecial(run.panel.supportsSpecial());
       showGuestNavigation(run.panel.supportsNavigation());
+      showGuestKeyFocus(mixed && run.panel.supportsInitialKeyFocus());
       showPathText(run.panel.supportsPathText(), run.panel.supportsCaseText());
       if (mixed) {
         if (!run.mixedMarker || run.graphicsFailed || run.graphicsReady) return;

@@ -147,6 +147,8 @@ export function desktopPanel(vm, canvas, session, onMarker, onFrame, {tall=false
     refreshTimers = [650, 1900].map(ms => setTimeout(refresh.request, ms));
   }
   function send(msg) { if (!closed) vm.serial_send_bytes(1, encoder.encode(msg + "\n")); }
+  let focusSupported=false, focusOptIn=false;
+  function sendExplicitKey(msg) {send(focusSupported&&focusOptIn?"F "+msg:msg);}
   let canReuse=false, displayed=0, clickReceipts=false, clickID=0, waitingClick=0, clickTimeout=null;
   function clickSettled(receipt) {
     if (closed || receipt===0 || receipt!==waitingClick) return;
@@ -202,7 +204,7 @@ export function desktopPanel(vm, canvas, session, onMarker, onFrame, {tall=false
     onFrame();
     if (enter) {
       enter = false;
-      if (!document?.hidden) { send("E"); settle(); }
+      if (!document?.hidden) { sendExplicitKey("E"); settle(); }
     }
     refresh.frame();
     armLiveFrame();
@@ -300,6 +302,7 @@ export function desktopPanel(vm, canvas, session, onMarker, onFrame, {tall=false
       if (complete === "APKC_LOCAL_JAR_POINTER_V1" && session.acceptsFrame()) dragSupported = true;
       if (complete === "APKC_LOCAL_JAR_CLICK_RECEIPT_V1" && session.acceptsFrame()) clickReceipts = true;
       if (complete === "APKC_LOCAL_JAR_SPECIAL_KEYS_V1" && session.acceptsFrame()) specialSupported = true;
+      if (complete === "APKC_LOCAL_JAR_EXPLICIT_KEY_FOCUS_V1" && session.acceptsFrame()) focusSupported = true;
       if (complete === "APKC_LOCAL_JAR_NAVIGATION_KEYS_V1" && session.acceptsFrame()) navigationSupported = true;
       if (complete === "APKC_LOCAL_JAR_PATH_TEXT_V1" && session.acceptsFrame()) pathTextSupported = true;
       if (complete === "APKC_LOCAL_JAR_CASE_TEXT_V1" && session.acceptsFrame()) caseTextSupported = true;
@@ -441,7 +444,7 @@ export function desktopPanel(vm, canvas, session, onMarker, onFrame, {tall=false
     if (inputBlocked() || !screenReady || canvas.hidden || document?.hidden || pointer?.held) return;
     clearTimeout(timer);
     if (pending) { enter = true; flush(); }
-    else if (!enter) { send("E"); settle(); }
+    else if (!enter) { sendExplicitKey("E"); settle(); }
   }
   function typeText(text, legacyFold=false) {
     if (legacyFold && !caseTextSupported && typeof text==="string") text=text.toLowerCase();
@@ -478,7 +481,7 @@ export function desktopPanel(vm, canvas, session, onMarker, onFrame, {tall=false
         !session.acceptsFrame() || !["up","down","left","right"].includes(key)) return false;
     clearTimeout(timer);
     flush();
-    send("N " + key);
+    sendExplicitKey("N " + key);
     settle();
     return true;
   }
@@ -529,6 +532,8 @@ export function desktopPanel(vm, canvas, session, onMarker, onFrame, {tall=false
       refresh.resume();
     },
     warmup, settle, typeText, pressEnter, ctrlLetter, supportsCtrl:()=>ctrlSupported&&!closed,
+    setInitialKeyFocus(value){focusOptIn=value===true&&focusSupported&&!closed;},
+    supportsInitialKeyFocus:()=>focusSupported&&!closed,
     specialKey, navigationKey, supportsNavigation:()=>navigationSupported&&!closed, supportsCaseText:()=>caseTextSupported&&!closed, supportsPathText:()=>pathTextSupported&&!closed, supportsSpecial:()=>specialSupported&&!closed,
     close() {
       loseFocus();

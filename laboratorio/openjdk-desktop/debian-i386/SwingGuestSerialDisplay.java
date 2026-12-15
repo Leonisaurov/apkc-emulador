@@ -263,6 +263,12 @@ public final class SwingGuestSerialDisplay {
         };
     }
 
+    static int explicitFocusCode(String line) {
+        if (line.equals("F E")) return KeyEvent.VK_ENTER;
+        if (line.startsWith("F N ")) return navigationCode(line.substring(2));
+        throw new IllegalArgumentException("invalid explicit focus key");
+    }
+
     private static void frames(Robot robot, X11VisibleWindow x11, String pinnedTitle, int width, int height) throws Exception {
         if (width != WIDTH && !GraphicsEnvironment.getLocalGraphicsEnvironment().getDefaultScreenDevice()
                 .getDefaultConfiguration().getBounds().equals(new Rectangle(0, 0, width, height)))
@@ -304,6 +310,7 @@ public final class SwingGuestSerialDisplay {
                     System.out.println("APKC_LOCAL_JAR_CTRL_V1");
                     System.out.println("APKC_LOCAL_JAR_SPECIAL_KEYS_V1");
                     System.out.println("APKC_LOCAL_JAR_NAVIGATION_KEYS_V1");
+                    if (pinnedTitle == null) System.out.println("APKC_LOCAL_JAR_EXPLICIT_KEY_FOCUS_V1");
                     System.out.println("APKC_LOCAL_JAR_PATH_TEXT_V1");
                     System.out.println("APKC_LOCAL_JAR_CASE_TEXT_V1");
                 }
@@ -375,6 +382,25 @@ public final class SwingGuestSerialDisplay {
                             default: throw new IllegalArgumentException("invalid special key");
                         }
                         break;
+                    case "F": {
+                        if (x11 == null || pinnedTitle != null)
+                            throw new IllegalArgumentException("unexpected explicit focus key");
+                        pointer.requireIdle();
+                        int code = explicitFocusCode(line);
+                        // A private, short-lived connection keeps optional focus failure
+                        // from interfering with capture/visibility on the read-only connection.
+                        int decision=X11VisibleWindow.FOCUS_REFUSED;
+                        try (var focus = X11VisibleWindow.open(Path.of("/tmp/xauth"),
+                                Path.of("/tmp/.X11-unix/X81"), width, height)) {
+                            decision=focus.prepareExplicitKey();
+                        } catch (java.io.IOException ignored) {
+                            // An unconfirmed owner must not receive a speculative opted-in key.
+                        }
+                        if(decision==X11VisibleWindow.FOCUS_ACCEPTED)
+                            System.out.println("APKC_LOCAL_JAR_EXPLICIT_KEY_FOCUS_APPLIED");
+                        if(decision!=X11VisibleWindow.FOCUS_REFUSED)key(robot,code);
+                        break;
+                    }
                     case "N":
                         if (x11 == null) throw new IllegalArgumentException("unexpected navigation key");
                         pointer.requireIdle();
