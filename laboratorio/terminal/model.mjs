@@ -320,6 +320,29 @@ export class TerminalModel {
       grid.splice(bottom-n+1,0,...replacement);
     }
   }
+  shiftColumns(count,right){
+    const b=this.screen, cost=(b.bottom-b.top+1)*this.cols;
+    if(cost>this.explicitScrollWork)return;
+    this.explicitScrollWork-=cost;
+    const n=Math.min(count,this.cols), shift=right?n:-n;
+    const erased=Array(n).fill(this.eraseCell());
+    for(let y=b.top;y<=b.bottom;y++){
+      const row=b.grid[y];
+      b.grid[y]=right?erased.concat(row.slice(0,this.cols-n)):row.slice(n).concat(erased);
+    }
+    // Keep whole images inside the shifted region only when they remain
+    // whole. Drop partial overlaps, as for vertical scrolling.
+    const moved=[];
+    for(const i of b.images){
+      const rows=this.imageRows(i);
+      if(i.y>b.bottom||i.y+rows<=b.top)moved.push(i);
+      else if(i.y>=b.top&&i.y+rows-1<=b.bottom){
+        const x=i.x+shift;
+        if(x>=0&&x+this.imageCols(i)<=this.cols)moved.push({...i,x});
+      }
+    }
+    b.images=moved;
+  }
   setMargins(params){
     const b=this.screen, top=(params[0]||1)-1,bottom=(params[1]||this.rows)-1;
     if(params.length>2||top>=bottom||bottom>=this.rows)return;
@@ -549,6 +572,11 @@ export class TerminalModel {
   }
   csi(final,replies){
     const seq=this.sequence;
+    // ECMA-48 SL/SR have a single space intermediate, unlike ICH/CUU.
+    if((final==="@"||final==="A")&&/^[0-9]{0,4} $/.test(seq)){
+      this.shiftColumns(Number(seq.trim())||1,final==="A");
+      return;
+    }
     if(final==="c"&&(seq===""||seq==="0")){this.reportDeviceAttributes(replies);return;}
     if(final==="p"&&seq==="!"){this.softReset();return;}
     if((final==="{"||final==="p")&&seq.endsWith("#")){

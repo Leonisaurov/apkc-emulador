@@ -37,7 +37,11 @@ misma vista a una JVM en el invitado preparado con PTY.
   región de desplazamiento vertical con posición relativa del cursor (DEC DECOM),
   inserción y eliminación de líneas, y desplazamiento de la región sin mover el cursor
   (SU: `CSI S`; SD: `CSI T` o `CSI ^`; no activa seguimiento del ratón),
-  (las filas recién borradas conservan el color de fondo activo como xterm BCE),
+  [desplazamiento horizontal ECMA-48 SL/SR](https://ecma-international.org/wp-content/uploads/ECMA-48_5th_edition_june_1991.pdf)
+  (`CSI Ps SP @` / `CSI Ps SP A`) dentro de la región vertical y en
+  todo el ancho, sin mover el cursor ni añadir historial; conserva las
+  imágenes que caben completas y descarta las parcialmente recortadas.
+  Las celdas vacías conservan el fondo activo como xterm BCE.
   256 colores indexados (SGR con punto y coma), texto brillante, inverso, cursiva y subrayado (SGR),
   cursor visible/oculto y repetición del último carácter gráfico (CSI REP), hasta 240 copias por
   comando. Dibujo DEC ACS para bordes de aplicaciones curses (G0/G1, SI/SO),

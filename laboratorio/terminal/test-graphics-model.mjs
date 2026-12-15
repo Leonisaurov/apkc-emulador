@@ -52,3 +52,12 @@ for(const cancel of ["\x18","\x1a"]){
   feed(kitty);assert.equal(m.screen.images.length,2,"fresh Kitty record can render");
 }
 console.log("APKC_TERMINAL_IMAGE_STREAM_LIMITS_ERASE_SCROLL_AND_SCREEN_ISOLATION_OK");
+
+const across=new TerminalModel(8,5), feedAcross=s=>across.write(enc.encode(s));
+feedAcross("\x1b[1;1H"+small+"\x1b[2;1H"+small+"\x1b[2;4H"+small+"\x1b[3;8H"+kitty);
+assert.deepEqual(across.screen.images.map(i=>[i.x,i.y]),[[0,0],[0,1],[3,1],[7,2]]);
+feedAcross("\x1b[2;3r\x1b[2 @");
+assert.deepEqual(across.screen.images.map(i=>[i.x,i.y]),[[0,0],[1,1],[5,2]]);
+feedAcross("\x1b[3 A");
+assert.deepEqual(across.screen.images.map(i=>[i.x,i.y]),[[0,0],[4,1]]);
+console.log("APKC_TERMINAL_HORIZONTAL_SCROLL_IMAGES_MOVE_OR_DROP_ON_CLIP_OK");

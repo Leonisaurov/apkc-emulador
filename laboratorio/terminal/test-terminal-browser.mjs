@@ -1211,6 +1211,31 @@ assert (5,3,0,curses.REPORT_MOUSE_POSITION) in events
   await parked.getByLabel("Texto de la salida anterior").filter({hasText:"historia 0"}).waitFor();
   console.log("APKC_CHROMIUM_SUSPENDED_TERMINAL_NO_DOM_LAYOUT_RASTER_AND_FRESH_RESUME_OK");
 
+  // System terminfo supplies the scrolling region and cursor placement;
+  // the ECMA SL/SR final bytes are explicit (not advertised by terminfo).
+  const horizontal=await browser.newPage({viewport:{width:420,height:720},isMobile:true,hasTouch:true});
+  await horizontal.goto(url+"/fixture.html");
+  const horizontalOutput=bytes=>horizontal.evaluate(bytes=>apkcTerminalFixture.output(Uint8Array.from(bytes)),bytes);
+  const terminalCap=(name,...args)=>[...execFileSync("tput",["-T","xterm-256color",name,...args.map(String)])];
+  const tx=text=>[...new TextEncoder().encode(text)];
+  await horizontalOutput([...terminalCap("clear"),
+    ...terminalCap("cup",0,0),...tx("HEADER"),
+    ...terminalCap("cup",1,0),...tx("ABCDEFGH"),
+    ...terminalCap("cup",2,0),...tx("12345678"),
+    ...terminalCap("cup",3,0),...tx("FOOTER"),
+    ...terminalCap("csr",1,2),...terminalCap("cup",2,3)]);
+  await horizontalOutput(tx("\x1b[2 "));
+  await horizontalOutput(tx("@"));
+  const hrows=horizontal.locator(".apkc-terminal-row");
+  await hrows.nth(1).getByText("CDEFGH").waitFor();
+  assert.deepEqual((await hrows.allTextContents()).slice(0,4).map(r=>r.trim()),
+    ["HEADER","CDEFGH","345678","FOOTER"]);
+  await horizontalOutput(tx("\x1b[ A\x1b[6n"));
+  await horizontal.waitForFunction(()=>document.querySelectorAll(".apkc-terminal-row")[1]?.textContent.startsWith(" CDEFGH"));
+  assert.equal(await horizontal.locator("#receipt").innerText(),"bytes: 1b 5b 33 3b 34 52");
+  await horizontal.close();
+  console.log("APKC_TOUCH_CHROMIUM_ECMA_HORIZONTAL_SCROLL_PRESERVES_HEADER_FOOTER_AND_CURSOR_OK");
+
   // An actual PNG decoding may already be in flight when terminal rendering
   // is suspended. Let it finish while hidden, then demand authentic pixels.
   await parked.evaluate(()=>{
