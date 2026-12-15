@@ -4,6 +4,7 @@ import {MAX_KITTY_APC_CHARS,decodeKittyDelete} from "./kitty-image.mjs";
 import {ItermMultipart} from "./iterm-multipart.mjs";
 import {createKittyAssembler} from "./kitty-multipart.mjs";
 import {terminalImageGeometry} from "./image-geometry.mjs";
+import {MAX_TERMINAL_INPUT} from "./wire.mjs";
 
 export const MAX_TERMINAL_CHUNK=65536;
 export const DIRECT_COLOR=0x1000000;
@@ -837,6 +838,23 @@ export class TerminalModel {
     }
     if((final==="x"||final==="z"||final==="{")&&seq.endsWith("$")){
       this.rectText(seq,final==="x",final==="{");
+      return;
+    }
+    // DECRQDE and the tab-stop subset of DECRQPSR expose only the
+    // active logical page. The reports cannot resize or mutate the terminal.
+    if(final==="v"&&seq==='"'){
+      if(replies&&replies.length<MAX_TERMINAL_REPLY_BURST)
+        replies.push(`\x1b[${this.rows};${this.cols};1;1;1"w`);
+      return;
+    }
+    if(final==="w"&&seq==="2$"){
+      if(replies&&replies.length<MAX_TERMINAL_REPLY_BURST){
+        const stops=[];
+        for(let x=0;x<this.cols;x++)if(this.tabs[x])stops.push(x+1);
+        const reply=`\x1bP2$u${stops.join("/")}\x1b\\`;
+        // A truncated report implies a different set of stops. Don't send it.
+        if(reply.length<=MAX_TERMINAL_INPUT)replies.push(reply);
+      }
       return;
     }
     // XTerm/VT520 DECSCUSR has exactly one SP intermediate before q.

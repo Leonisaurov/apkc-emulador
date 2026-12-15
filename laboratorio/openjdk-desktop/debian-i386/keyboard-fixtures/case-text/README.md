@@ -19,3 +19,8 @@ comando. La prueba escribe `Ab9`, comprueba que Retroceso deja `Ab` y,
 tras llevar el cursor al comienzo, que Suprimir deja `b`. Comprueba
 los píxeles de cada estado y los comandos que llegaron al invitado.
 Requiere un puente con `APKC_LOCAL_JAR_EDIT_KEYS_V1`.
+
+Para **Inicio y Fin**, usa `--line-edge-keys`. Después de escribir
+`Ab9`, Inicio seguido de `x` debe producir `xAb9`, y Fin seguido de
+`y` debe dejar `xAb9y`. El verificador compara píxeles y comandos,
+y requiere que el puente anuncie `APKC_LOCAL_JAR_LINE_EDGE_KEYS_V1`.

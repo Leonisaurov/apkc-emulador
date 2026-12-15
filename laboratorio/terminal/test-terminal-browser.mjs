@@ -1749,6 +1749,23 @@ assert curses.getmouse()[1:]==(4,3,0,curses.REPORT_MOUSE_POSITION)
   await colsPage.close();
   console.log("APKC_TOUCH_CHROMIUM_DEC_COLUMNS_WITH_NCURSES_MARGINS_OK");
 
+  const presentationPage=await browser.newPage({viewport:{width:390,height:740},isMobile:true,hasTouch:true});
+  await presentationPage.goto(url+"/fixture.html");
+  await presentationPage.waitForFunction(()=>Boolean(window.apkcTerminalFixture));
+  const reportReceipt=presentationPage.locator("#receipt");
+  const sendReports=async bytes=>presentationPage.evaluate(bytes=>apkcTerminalFixture.output(Uint8Array.from(bytes)),Array.from(bytes));
+  // Real ncurses CUP + HTS; no direct access to the tab list or geometry.
+  await sendReports(Buffer.concat([Buffer.from("\x1bc\x1b[5W"),nc("cup","0","4"),nc("hts"),
+    nc("cup","0","14"),nc("hts"),Buffer.from('\x1b[2$w\x1b["v')]));
+  assert.equal(wire(await reportReceipt.textContent()),'\x1bP2$u5/15\x1b\\\x1b[24;80;1;1;1"w');
+  await presentationPage.locator("#resize").tap();
+  await presentationPage.waitForFunction(()=>document.querySelector("#receipt")?.textContent==="tamaño: 100×32");
+  await sendReports(Buffer.from('\x1b["v'));
+  assert.equal(wire(await reportReceipt.textContent()),'\x1b[32;100;1;1;1"w');
+  await presentationPage.close();
+  console.log("APKC_TOUCH_CHROMIUM_NCURSES_TAB_AND_VIRTUAL_PAGE_REPORTS_OK");
+
+
 }finally{
   if(browser)await browser.close();
   server.close();

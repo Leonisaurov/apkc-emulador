@@ -557,3 +557,14 @@ antes de pedirlo. No prueba el transporte v86.
   pegado delimitado. Solo hay una copia por modo, borrada en un reinicio
   completo. No guarda la pantalla alternativa ni habilita informes de
   ratón, foco o acciones sobre ventanas.
+
+### Consultas de la página y de las tabulaciones
+
+Según la [referencia de controles de xterm](https://invisible-island.net/xterm/ctlseqs/ctlseqs.html),
+`CSI " v` (DECRQDE) informa el tamaño lógico de la página activa, desde
+la fila y columna 1. `CSI 2 $ w` (DECRQPSR para DECTABSR) responde con
+las columnas de tabulación visibles, separadas por `/`, sin cambiar el
+cursor ni las tabulaciones. Si el informe completo no cabe en el transporte
+no se envía; no hay informe de atributos del cursor (`CSI 1 $ w`) ni
+restauración de estado por estas secuencias. Ambas respuestas comparten
+el presupuesto de consultas y no exponen el tamaño físico del dispositivo.

@@ -282,6 +282,8 @@ public final class SwingGuestSerialDisplay {
         return switch (line) {
             case "D backspace" -> KeyEvent.VK_BACK_SPACE;
             case "D delete" -> KeyEvent.VK_DELETE;
+            case "D home" -> KeyEvent.VK_HOME;
+            case "D end" -> KeyEvent.VK_END;
             default -> throw new IllegalArgumentException("invalid editing key");
         };
     }
@@ -333,6 +335,7 @@ public final class SwingGuestSerialDisplay {
                     System.out.println("APKC_LOCAL_JAR_CTRL_V1");
                     System.out.println("APKC_LOCAL_JAR_SPECIAL_KEYS_V1");
                     System.out.println("APKC_LOCAL_JAR_EDIT_KEYS_V1");
+                    System.out.println("APKC_LOCAL_JAR_LINE_EDGE_KEYS_V1");
                     System.out.println("APKC_LOCAL_JAR_NAVIGATION_KEYS_V1");
                     if (pinnedTitle == null) System.out.println("APKC_LOCAL_JAR_EXPLICIT_KEY_FOCUS_V1");
                     System.out.println("APKC_LOCAL_JAR_PATH_TEXT_V1");

@@ -1367,3 +1367,20 @@ assert.equal(row(0,isolatedCols)," ALT    ");
 send("\x1b[?1049l",isolatedCols);
 assert.equal(row(0,isolatedCols),"MAIN    ","only the active screen is edited");
 console.log("APKC_TERMINAL_DEC_COLUMNS_INSIDE_MARGINS_WITH_STATIONARY_CURSOR_OK");
+
+{
+  const presentation=new TerminalModel(20,4), report=value=>send(value,presentation);
+  assert.deepEqual(report("\x1b[\"v\x1b[2$w"),["\x1b[4;20;1;1;1\"w","\x1bP2$u9/17\x1b\\"]);
+  report("\x1b[5W\x1b[3;5H\x1bH\x1b[3;15H\x1bH\x1b[?1049h");
+  assert.deepEqual(report("\x1b[2$w\x1b[6n"),["\x1bP2$u5/15\x1b\\","\x1b[1;1R"]);
+  assert.deepEqual(report("\x1b[?1049l\x1b[2$w\x1b[6n"),["\x1bP2$u5/15\x1b\\","\x1b[3;15R"]);
+  assert.deepEqual(report("\x1b[1$w\x1b[2;$w\x1b[1\"v\x1b[?2$w"),[]);
+  assert.deepEqual(report("\x1b[5W\x1b[2$w"),["\x1bP2$u\x1b\\"]);
+  assert.deepEqual(report("\x1b[\""),[]);
+  assert.deepEqual(report("v"),["\x1b[4;20;1;1;1\"w"]);
+  assert.equal(report("\x1b[2$w".repeat(12)).length,8);
+  const dense=new TerminalModel(240,8);
+  for(let c=1;c<=240;c++) send(`\x1b[1;${c}H\x1bH`,dense);
+  assert.deepEqual(send("\x1b[2$w\x1b[\"v",dense),["\x1b[8;240;1;1;1\"w"]);
+  console.log("APKC_TERMINAL_DEC_PRESENTATION_REPORTS_EXACT_AND_BOUNDED_OK");
+}

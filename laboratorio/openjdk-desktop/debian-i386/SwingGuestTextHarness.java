@@ -43,6 +43,8 @@ public class SwingGuestTextHarness {
         check(keys.equals(List.of(shift,-shift)));
         check(SwingGuestSerialDisplay.editingCode("D backspace")==KeyEvent.VK_BACK_SPACE);
         check(SwingGuestSerialDisplay.editingCode("D delete")==KeyEvent.VK_DELETE);
+        check(SwingGuestSerialDisplay.editingCode("D home")==KeyEvent.VK_HOME);
+        check(SwingGuestSerialDisplay.editingCode("D end")==KeyEvent.VK_END);
         for (String bad : new String[]{"D", "D enter", "D Backspace", "D  delete", "D delete ", "D delete x"}) {
             try {
                 SwingGuestSerialDisplay.editingCode(bad);

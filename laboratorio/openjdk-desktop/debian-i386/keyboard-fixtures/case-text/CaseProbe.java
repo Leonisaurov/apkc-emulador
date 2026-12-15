@@ -18,6 +18,8 @@ public final class CaseProbe {
      else if(s.equals("Ab9A/b-Z.txtQk"))mark.setBackground(new Color(191,45,166));
      else if(s.equals("Ab"))mark.setBackground(new Color(235,91,45));
      else if(s.equals("b"))mark.setBackground(new Color(52,195,231));
+     else if(s.equals("xAb9"))mark.setBackground(new Color(245,203,47));
+     else if(s.equals("xAb9y"))mark.setBackground(new Color(114,89,224));
     }
     public void insertUpdate(DocumentEvent e){update();}
     public void removeUpdate(DocumentEvent e){update();}
