@@ -8,7 +8,7 @@ case "$DIST/" in "$LAB/"*) echo 'La salida debe estar fuera de laboratorio/' >&2
 mkdir -p "$DIST/java-desktop"
 DESKTOP="$LAB/openjdk-desktop/debian-i386"
 cp "$DESKTOP/local-jar-view.html" "$DIST/java-desktop/index.html"
-for f in local-jar-view.js local-jar-iso.js local-jar.css desktop-session.js desktop-panel.js; do
+for f in local-jar-view.js local-jar-iso.js local-jar.css desktop-session.js desktop-panel.js gamepad-input.js; do
   cp "$DESKTOP/$f" "$DIST/java-desktop/"
 done
 mkdir -p "$DIST/java-desktop/terminal"

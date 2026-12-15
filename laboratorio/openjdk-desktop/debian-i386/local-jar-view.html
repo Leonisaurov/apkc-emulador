@@ -40,6 +40,8 @@ Solo usa JAR de confianza en esta vista experimental.</p>
 <button id="toggle-mixed-view" type="button" aria-controls="guest-terminal" hidden>Ver consola</button>
 <button id="refresh-frame" type="button" hidden>Actualizar pantalla</button>
 </div>
+<label id="gamepad-label" hidden><input type="checkbox" id="gamepad-enable" autocomplete="off"> Usar mando (flechas, A: Enter, B: Esc)</label>
+<small id="gamepad-error" role="status" hidden></small>
 <div id="screen" hidden><div></div><canvas></canvas></div>
 <canvas id="openjdk" width="640" height="480" tabindex="0" aria-label="Pantalla de OpenJDK" hidden></canvas>
 <form id="guest-keys" class="guest-keys" hidden>

@@ -4,11 +4,13 @@ const {chromium}=require('playwright');
 const toolkit=path.resolve(__dirname,'../../terminal');
 const served=new Map([
   ['/','local-jar-view.html'],['/local-jar-view.js','local-jar-view.js'],['/local-jar.css','local-jar.css'],
+  ['/gamepad-input.js','gamepad-input.js'],
   ['/local-jar-iso.js','local-jar-iso.js'],['/desktop-session.js','desktop-session.js'],['/desktop-panel.js','desktop-panel.js'],
 ]);
 for(const f of fs.readdirSync(toolkit))if(/^[a-z-]+\.(css|mjs)$/.test(f))served.set('/terminal/'+f,path.join(toolkit,f));
 let capability=false;
 const wide=process.argv.includes("--wide");
+const gamepad=process.argv.includes("--gamepad");
 const live=process.argv.includes("--live");
 const bridgeFailure=process.argv.includes("--bridge-failure");
 const server=http.createServer((q,r)=>{
@@ -34,6 +36,12 @@ const server=http.createServer((q,r)=>{
   page.on('pageerror',e=>bad.push(String(e)));
   page.on('response',response=>{if(response.status()>=400)bad.push(response.url()+" "+response.status());});
   await page.route('**/*',r=>r.request().url().startsWith(origin+'/')&&r.request().method()==='GET'?r.continue():(bad.push(r.request().url()),r.abort()));
+  if(gamepad)await page.addInitScript(()=>{
+    window.padReads=0;
+    window.pad={connected:true,index:0,id:"proof",mapping:"standard",axes:[0,0],
+      buttons:Array.from({length:16},()=>({pressed:false}))};
+    Object.defineProperty(navigator,"getGamepads",{value:()=>{padReads++;return [pad];}});
+  });
   await page.addInitScript(()=>{
     window.vmCount=0;
     window.sent=[];
@@ -103,6 +111,13 @@ const server=http.createServer((q,r)=>{
     assert(await canvas.isHidden() && await toggle.isHidden());
     await page.locator("#terminal-enter").tap();
     assert(await page.evaluate(()=>sent.some(([port,msg])=>port===2&&msg==="I DQ==\n")));
+    if(gamepad){
+      assert.equal(await page.evaluate(()=>padReads),0);
+      await page.locator("#gamepad-enable").tap();
+      await page.waitForFunction(()=>padReads>0);
+      await page.evaluate(()=>{pad.buttons[12].pressed=true;});
+      await page.waitForFunction(()=>sent.some(([p,s])=>p===2&&s==="I G1tB\n"));
+    }
     // A real bridge checks mapping in response to a probe, not before.
     await page.waitForFunction(()=>sent.some(([port,msg])=>port===1&&/^S(?:[23])?(?: |\n)/.test(msg)),
       null,{timeout:5000});
@@ -122,6 +137,19 @@ const server=http.createServer((q,r)=>{
     await visible(terminal,false);
     assert.equal(await toggle.textContent(),"Ver consola");
     assert.equal(await toggle.getAttribute("aria-controls"),"guest-terminal");
+    if(gamepad){
+      await page.evaluate(()=>{
+        line(0,"APKC_LOCAL_JAR_NAVIGATION_KEYS_V1");
+        line(0,png());
+        window.neutralRead=padReads;
+      });
+      await page.waitForFunction(()=>padReads>neutralRead+2);
+      assert(!await page.evaluate(()=>sent.some(([p,s])=>p===1&&/^N /.test(s))));
+      await page.evaluate(()=>{pad.buttons[12].pressed=false;window.neutralRead=padReads;});
+      await page.waitForFunction(()=>padReads>neutralRead+2);
+      await page.evaluate(()=>{pad.buttons[15].pressed=true;});
+      await page.waitForFunction(()=>sent.some(([p,s])=>p===1&&s==="N right\n"));
+    }
     if(live){
       // Let the receipt lane run past both bounded startup samples.
       for(let id=1;id<=4;id++){
@@ -206,6 +234,14 @@ const server=http.createServer((q,r)=>{
     await page.getByText("second-local-line",{exact:true}).waitFor();
     await page.getByText("final-hidden-line",{exact:true}).waitFor();
     assert.equal(await page.evaluate(()=>vmCount),1);
+    if(gamepad){
+      assert(await page.locator("#gamepad-enable").isHidden());
+      assert(!await page.locator("#gamepad-enable").isChecked());
+      const stopReads=await page.evaluate(()=>padReads);
+      await page.waitForTimeout(90);
+      assert.equal(await page.evaluate(()=>padReads),stopReads);
+      console.log("APKC_MIXED_GAMEPAD_OPT_IN_NEUTRAL_SWITCH_AND_EXIT_OK");
+    }
     if(bridgeFailure){
       for(const mode of ["mixed","jar"]){
         await page.goto(origin);

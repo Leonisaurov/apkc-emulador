@@ -97,6 +97,49 @@ for (const [key,button] of guestSpecialButtons)
 for (const [key,button] of guestArrowButtons)
   button.addEventListener("click", () => active?.panel?.navigationKey(key));
 let active = null, stopping = false;
+const gamepadToggle = document.getElementById("gamepad-enable");
+const gamepadLabel = document.getElementById("gamepad-label");
+const gamepadError = document.getElementById("gamepad-error");
+const gamepadAvailable = typeof navigator.getGamepads === "function";
+function canRouteGamepad(run) {
+  return gamepadAvailable && active === run && run.gamepadAllowed && run.ready && !run.closing &&
+    ((!canvas.hidden && !!run.panel) || (!terminalArea.hidden && !!run.terminalView));
+}
+function syncGamepad(run) {
+  gamepadLabel.hidden = !canRouteGamepad(run);
+  // Re-arm through a neutral sample on every view transition.
+  run.gamepad?.enable(!gamepadLabel.hidden && gamepadToggle.checked);
+}
+function clearGamepad(run) {
+  run.gamepad?.dispose();
+  run.gamepad = null;
+  gamepadToggle.checked = false;
+  gamepadLabel.hidden = gamepadError.hidden = true;
+}
+gamepadToggle.addEventListener("change", async event => {
+  if (!event.isTrusted || !active || !canRouteGamepad(active)) return;
+  const run=active;
+  if (!gamepadToggle.checked || run.gamepad) {syncGamepad(run);return;}
+  gamepadError.hidden=true;
+  try {
+    const {gamepadInput}=await import("./gamepad-input.js");
+    if (active!==run || !gamepadToggle.checked || run.gamepad || !canRouteGamepad(run)) return;
+    run.gamepad=gamepadInput({window,document,isActive:()=>canRouteGamepad(run),onKey:key=>{
+      if(!canRouteGamepad(run))return;
+      if(!canvas.hidden){
+        if(key==="Enter")run.panel.pressEnter();
+        else if(key==="Escape")run.panel.specialKey("escape");
+        else run.panel.navigationKey(key.slice(5).toLowerCase());
+      }else run.terminalView.pressKey(key);
+    }});
+    syncGamepad(run);
+  }catch{
+    if(active!==run || !gamepadToggle.checked)return;
+    gamepadToggle.checked=false;
+    gamepadError.textContent="No se pudo abrir el control de mandos.";
+    gamepadError.hidden=false;
+  }
+});
 const max = 512 * 1024 * 1024;
 const base = new URL("./", import.meta.url);
 const asset = name => new URL(name, base).href;
@@ -193,6 +236,7 @@ function loadTerminal() {
 let retainedTerminal;
 async function end(run, reason, keepTerminal = false) {
   if (!run || run !== active) return;
+  clearGamepad(run);
   active = null;
   stopping = true;
   run.lifecycle.terminate();
@@ -254,6 +298,7 @@ stop.addEventListener("click", () => {
   if (!run || run.closing) return;
   if (!run.terminalWire?.close()) { void end(run, CLOSED); return; }
   run.closing = true;
+  clearGamepad(run);
   terminalInput.hidden = true;
   status.textContent = "Cerrando la consola…";
   run.closeTimeout = setTimeout(() => void end(run, CLOSED), 3000);
@@ -323,6 +368,7 @@ function mixedView(run, graphical, focus = false) {
   mixedToggle.hidden = !run.graphicsReady;
   mixedToggle.textContent = graphical ? "Ver consola" : "Ver ventana";
   mixedToggle.setAttribute("aria-controls", graphical ? "guest-terminal" : "openjdk");
+  syncGamepad(run);
   status.textContent = graphical ? "Ventana X11 de la aplicación lista." : run.graphicsFailed
     ? "La ventana X11 dejó de estar disponible. La consola Java sigue activa."
     : "Consola Java lista.";
@@ -401,7 +447,7 @@ function attachTerminal(run, mountTerminal, createTerminalWire) {
       status.textContent = "Consola Java lista.";
       if (run.mixed) {
         mixedView(run, run.graphicsReady, run.graphicsReady);
-      } else run.terminalView.focus();
+      } else {run.terminalView.focus();syncGamepad(run);}
     },
     onData:bytes=>{if(active===run)run.terminalView?.output(bytes);},
     onExit:code=>void end(run, run.closing ? CLOSED : `La consola Java terminó. Código: ${code}.`, !run.closing),
@@ -494,7 +540,7 @@ async function openDesktop(builtin) {
   retainedTerminal?.destroy();
   retainedTerminal = null;
   terminalArea.hidden = true;
-  const run = {lifecycle:desktopSession(), starting:false, ready:false, media:null, mixed};
+  const run = {lifecycle:desktopSession(), starting:false, ready:false, media:null, mixed, gamepadAllowed:!builtin&&!native};
   active = run;
   updateTallDesktop();
   updateLaunchArgs();
@@ -608,6 +654,7 @@ async function openDesktop(builtin) {
       run.startup?.close();
       refresh.hidden = canvas.hidden = guestKeys.hidden = false;
       run.panel.warmup();
+      syncGamepad(run);
       status.textContent = "Ventana X11 de la aplicación lista.";
     }, {tall,wide,liveFrames:mixed});
   } catch (err) {

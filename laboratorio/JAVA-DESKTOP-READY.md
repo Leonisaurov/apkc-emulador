@@ -16,7 +16,11 @@ python3 laboratorio/servir.py /ruta/dist-java --java-desktop-only
 Abre la URL que imprime (por defecto, `http://127.0.0.1:8765/java-desktop/`).
 Elige un JAR **de confianza** y pulsa **Abrir JAR**. El proceso se ejecuta
 en Linux i386 sin adaptador de red ni directorios compartidos del
-anfitrión. Los archivos elegidos no se suben. Espera a que arranque el
+anfitrión. Los archivos elegidos no se suben. Si el navegador presenta un mando
+estándar, puedes marcar **Usar mando** durante una sesión: flechas, A para
+Enter y B para Esc. Empareja el mando en el sistema antes de abrirlo. El
+control solo llega a la vista activa, no tiene repetición al mantener
+pulsado y vuelve a desactivarse al cerrar. Espera a que arranque el
 invitado antes de intentar otro inicio; en equipos lentos puede tardar
 minutos. No se guardan cambios entre sesiones.
 
@@ -77,7 +81,7 @@ arranque con los artefactos exactos son parte de ese trabajo.
 | Consola y TUI | OpenJDK con PTY propio; casos reales de BeanShell, LuaJ y aplicaciones de terminal interactivas. | No expone la shell del anfitrión. Los protocolos gráficos SIXEL, iTerm2 y Kitty admiten subconjuntos acotados, no toda su especificación. |
 | JavaFX y SWT/GTK3 | [JavaFX](openjdk-desktop/debian-i386/javafx-fixture/README.md) y [SWT](openjdk-desktop/debian-i386/swt-fixture/gtk3-preflight/runtime/README.md) demostraron controles reales. | Son perfiles independientes; no prometen que cualquier JAR de esos frameworks abra en el perfil estándar. |
 | X11 nativo | [XCalc aprobado](openjdk-desktop/debian-i386/LOCAL-JAR.md#preparar-y-abrir-xcalc-sin-construir-apkc-web). | No ejecuta cualquier ELF ni abre una conexión al servidor X11 del anfitrión. |
-| Móvil | Interfaz y gestos probados con viewport táctil simulado en Chromium. | No acredita Android/iOS físicos ni mandos Bluetooth. |
+| Móvil | Interfaz y gestos probados con viewport táctil simulado en Chromium. | El mando se probó con Gamepad simulado, no con Bluetooth físico ni Android/iOS reales. |
 
 El perfil estándar admite el JAR principal de hasta 1 MiB; el [perfil
 opcional v2](openjdk-desktop/debian-i386/LOCAL-JAR.md) admite hasta 2 MiB
