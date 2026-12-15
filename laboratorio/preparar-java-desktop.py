@@ -9,6 +9,12 @@ import shutil
 
 from desktop_pins import V86, KERNEL
 
+C1_PROFILE = 'mixed-x11-c1-profile.sha256'
+C1_REQUIRES = ('terminal-profile.sha256', 'mixed-x11-profile.sha256')
+C1_EXCLUDES = ('terminal-argv-profile.sha256', 'mixed-x11-argv-profile.sha256',
+               'jar-intake-v2.sha256', 'javafx-profile.sha256',
+               'native-profile.sha256', 'xcalc-profile.sha256')
+
 def digest(path):
     with path.open('rb') as file:
         return hashlib.file_digest(file, 'sha256').hexdigest()
@@ -39,8 +45,6 @@ def main():
             if pin.stat().st_size != 65 or not re.fullmatch(r'[0-9a-f]{64}\n', pin.read_text(encoding='ascii')):
                 raise ValueError('perfil ELF inválido')
             assets['native-profile.sha256'] = pin
-        else:
-            (dest / 'native-profile.sha256').unlink(missing_ok=True)
         xcalc = args.artifacts / 'xcalc-profile.sha256'
         if xcalc.is_file():
             if ('native-profile.sha256' not in assets
@@ -49,7 +53,6 @@ def main():
                     or xcalc.read_text(encoding='ascii') != digest(assets['guest-disk']) + '\n'):
                 raise ValueError('perfil incorporado de XCalc no corresponde al disco')
             assets['xcalc-profile.sha256'] = xcalc
-        (dest / 'xcalc-profile.sha256').unlink(missing_ok=True)
         terminal = args.artifacts / 'terminal-profile.sha256'
         if terminal.is_file():
             if (terminal.stat().st_size != 65 or
@@ -101,15 +104,28 @@ def main():
                     or mixed_wide.read_text(encoding='ascii') != mixed.read_text(encoding='ascii')):
                 raise ValueError('el perfil mixto amplio no corresponde al disco mixto X11')
             assets['mixed-x11-wide-profile.sha256'] = mixed_wide
-        (dest / 'x11-wide-profile.sha256').unlink(missing_ok=True)
         jar_intake = args.artifacts / 'jar-intake-v2.sha256'
         if jar_intake.is_file():
             if (fx.is_file() or jar_intake.stat().st_size != 65
                     or jar_intake.read_text(encoding='ascii') != digest(assets['guest-disk']) + '\n'):
                 raise ValueError('el perfil JAR v2 no corresponde al disco')
             assets['jar-intake-v2.sha256'] = jar_intake
-        (dest / 'jar-intake-v2.sha256').unlink(missing_ok=True)
+        c1 = args.artifacts / C1_PROFILE
+        if c1.exists() or c1.is_symlink():
+            exact = digest(assets['guest-disk']) + '\n'
+            pins = (c1, *(args.artifacts / name for name in C1_REQUIRES))
+            if (assets['guest-disk'].is_symlink()
+                    or any(path.exists() or path.is_symlink()
+                           for path in (args.artifacts / name for name in C1_EXCLUDES))
+                    or not all(path.is_file() and not path.is_symlink()
+                               and path.stat().st_size == 65
+                               and path.read_text(encoding='ascii') == exact for path in pins)):
+                raise ValueError('el perfil C1 no corresponde a un disco mixto estándar sin extensiones')
+            assets[C1_PROFILE] = c1
         # While replacing a disk, do not advertise stale optional profiles.
+        for name in (C1_PROFILE, 'native-profile.sha256', 'xcalc-profile.sha256',
+                     'x11-wide-profile.sha256', 'jar-intake-v2.sha256'):
+            (dest / name).unlink(missing_ok=True)
         (dest / 'javafx-profile.sha256').unlink(missing_ok=True)
         (dest / 'fxcolor.jar').unlink(missing_ok=True)
         (dest / 'terminal-profile.sha256').unlink(missing_ok=True)

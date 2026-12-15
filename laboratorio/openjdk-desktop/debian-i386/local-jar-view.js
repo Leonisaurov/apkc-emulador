@@ -36,6 +36,34 @@ const tallDesktop = document.getElementById("tall-desktop");
 const tallDesktopLabel = document.getElementById("tall-desktop-label");
 const wideDesktop = document.getElementById("wide-desktop");
 const wideDesktopLabel = document.getElementById("wide-desktop-label");
+const mixedC1 = document.getElementById("mixed-c1");
+const mixedC1Label = document.getElementById("mixed-c1-label");
+let optedMixedC1 = false;
+function hasMixedC1() {
+  return mode.value === "mixed" && images?.mixedX11Version === 1 && images.ttyVersion === 1 &&
+    images.mixedX11C1Version === 1 && !validPin(images.javafxSha256);
+}
+function canUseMixedC1() {
+  return hasMixedC1() && images.jarIntakeVersion !== 2 &&
+    (!allowsLaunchArgs(images, mode.value) || launchArgs.value === "");
+}
+function resetMixedC1() {
+  optedMixedC1 = mixedC1.checked = false;
+}
+function updateMixedC1() {
+  mixedC1Label.hidden = !hasMixedC1();
+  const allowed = canUseMixedC1() && !active && !stopping;
+  mixedC1.disabled = !allowed;
+  if(!allowed)resetMixedC1();
+}
+mixedC1.addEventListener("change", event => {
+  optedMixedC1 = event.isTrusted && mixedC1.checked && !mixedC1.disabled && canUseMixedC1();
+  mixedC1.checked = optedMixedC1;
+});
+for(const event of ["input","change"])
+  launchArgs.addEventListener(event,updateMixedC1);
+for(const field of [input,dependencies])
+  field.addEventListener("change",resetMixedC1);
 tallDesktop.addEventListener("change",()=>{if(tallDesktop.checked) wideDesktop.checked=false;});
 wideDesktop.addEventListener("change",()=>{if(wideDesktop.checked) tallDesktop.checked=false;});
 const guestKeys = document.getElementById("guest-keys");
@@ -192,8 +220,10 @@ function updateTallDesktop() {
   if (!wideAllowed) wideDesktop.checked = false;
 }
 function updateMode(clearFiles) {
+  resetMixedC1();
   updateTallDesktop();
   updateLaunchArgs();
+  updateMixedC1();
   const native = mode.value === "elf", javafx = mode.value === "javafx";
   if (clearFiles) input.value = dependencies.value = "";
   dependencies.hidden = document.getElementById("jar-deps-label").hidden = native || javafx;
@@ -286,6 +316,7 @@ async function end(run, reason, keepTerminal = false) {
     window.vm = null;
     screen.replaceChildren();
     stopping = false;
+    updateMixedC1();
     input.disabled = mode.disabled = dependencies.disabled = false;
     updateTallDesktop();
     updateLaunchArgs();
@@ -542,11 +573,13 @@ async function openDesktop(builtin) {
     ? launchArgs.value.replace(/\r\n/g,"\n").split("\n") : null;
   if (javafx !== validPin(images.javafxSha256) || (native && mode.querySelector('option[value="elf"]').disabled)
       || (terminal && images.ttyVersion !== 1) || (mixed && images.mixedX11Version !== 1)) return;
+  const enableMixedC1 = mixed && optedMixedC1 && mixedC1.checked && !wideMain && argv===null && canUseMixedC1();
   retainedTerminal?.destroy();
   retainedTerminal = null;
   terminalArea.hidden = true;
   const run = {lifecycle:desktopSession(), starting:false, ready:false, media:null, mixed, gamepadAllowed:!builtin&&!native};
   active = run;
+  updateMixedC1();
   updateTallDesktop();
   updateLaunchArgs();
   canvas.width = wide ? 1024 : tall ? 800 : 640; canvas.height = wide ? 768 : tall ? 600 : 480;
@@ -607,6 +640,7 @@ async function openDesktop(builtin) {
         "tsc=reliable random.trust_cpu=on console=tty0 console=ttyS0 rdinit=/init",
         mixed ? "apkc.mixed=1 8250.share_irqs=1" : terminal ? "apkc.terminal=1" : javafx ? "apkc.javafx=1" : builtin ? "apkc.xcalc=1" : "",
         argv!==null ? "apkc.terminal-argv=1" : "",
+        enableMixedC1 ? "apkc.mixed-c1=1" : "",
         wideMain ? "apkc.jar-intake=2" : "",
         wide ? "apkc.x11-screen=1024x768" : tall ? "apkc.x11-screen=800x600" : "",
       ].filter(Boolean).join(" "),

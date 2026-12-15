@@ -8,7 +8,8 @@ const served=new Map([
   ['/local-jar-iso.js','local-jar-iso.js'],['/desktop-session.js','desktop-session.js'],['/desktop-panel.js','desktop-panel.js'],
 ]);
 for(const f of fs.readdirSync(toolkit))if(/^[a-z-]+\.(css|mjs)$/.test(f))served.set('/terminal/'+f,path.join(toolkit,f));
-let capability=false;
+let capability=false, c1Profile=0, intakeV2=false;
+const c1Test=process.argv.includes("--c1");
 const wide=process.argv.includes("--wide");
 const gamepad=process.argv.includes("--gamepad");
 const live=process.argv.includes("--live");
@@ -19,6 +20,11 @@ const server=http.createServer((q,r)=>{
     const profile={kernel:1,boot:2,disk:3,ttyVersion:1};
     profile.ttyArgvVersion=1;profile.x11WideVersion=1;
     if(capability)profile.mixedX11Version=1;
+    if(c1Test){
+      if(c1Profile)profile.mixedX11C1Version=c1Profile;
+      profile.mixedX11ArgvVersion=1;
+      if(intakeV2)profile.jarIntakeVersion=2;
+    }
     if(wide)profile.mixedX11WideVersion=1;
     return r.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify(profile));
   }
@@ -67,6 +73,49 @@ const server=http.createServer((q,r)=>{
   const fixture={name:"fixture.jar",mimeType:"application/java-archive",buffer:Buffer.from([80,75,3,4,9])};
   const visible=async(locator,state)=>await locator.waitFor({state:state?"visible":"hidden"});
   try{
+    if(c1Test){
+      capability=true;
+      const pick=page.locator("#jar-file"), c1=page.locator("#mixed-c1"), args=page.locator("#launch-args");
+      const reopen=async()=>{
+        await page.goto(origin);
+        await page.locator("#executable-mode").waitFor();
+        await pick.setInputFiles(fixture);
+      };
+      const cmd=async()=>{
+        await page.locator("#boot-jar").tap();
+        await page.waitForFunction(()=>window.capturedOptions);
+        return (await page.evaluate(()=>capturedOptions.cmdline)).split(" ");
+      };
+      // An unsupported marker cannot reveal or force the checkbox.
+      c1Profile="1";await reopen();
+      assert(await c1.isHidden());
+      await c1.evaluate(e=>{e.checked=true;e.disabled=false;e.dispatchEvent(new Event("change"));});
+      assert(!(await cmd()).includes("apkc.mixed-c1=1"));
+      c1Profile=1;await reopen();assert(await c1.isVisible());assert(!await c1.isChecked());
+      await c1.evaluate(e=>{e.checked=true;e.dispatchEvent(new Event("change"));});
+      assert(!(await cmd()).includes("apkc.mixed-c1=1"),"programmatically forged change does not opt in");
+      await reopen();await c1.tap();const run=await cmd();
+      assert.equal(run.filter(x=>x==="apkc.mixed-c1=1").length,1);
+      assert(!run.includes("apkc.terminal-argv=1")&&!run.includes("apkc.jar-intake=2"));
+      await reopen();await c1.tap();await page.locator("#launch-args-panel summary").tap();
+      await args.fill("apkc.mixed-c1=1");
+      assert(await c1.isDisabled()&&!await c1.isChecked());
+      const withArgs=await cmd();
+      assert(withArgs.includes("apkc.terminal-argv=1")&&!withArgs.includes("apkc.mixed-c1=1"));
+      intakeV2=true;await reopen();
+      assert(await c1.isDisabled());
+      await c1.evaluate(e=>{e.checked=true;e.disabled=false;e.dispatchEvent(new Event("change"));});
+      const v2=await cmd();
+      assert(v2.includes("apkc.jar-intake=2")&&!v2.includes("apkc.mixed-c1=1"));
+      intakeV2=false;await reopen();
+      await c1.tap();await pick.setInputFiles(fixture);assert(!await c1.isChecked());
+      await c1.tap();const select=page.locator("#executable-mode");
+      await select.selectOption("terminal");await select.selectOption("mixed");
+      assert(!await c1.isChecked(),"switching launch modes resets opt-in");
+      assert.deepEqual(bad,[]);
+      console.log("APKC_MIXED_C1_EXPLICIT_OPT_IN_AND_VARIANT_FENCES_OK");
+      return;
+    }
     await page.goto(origin);
     await page.locator("#executable-mode").waitFor();
     assert(await page.locator('option[value="mixed"]').isDisabled());

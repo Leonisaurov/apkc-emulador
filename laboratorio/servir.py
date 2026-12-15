@@ -8,6 +8,12 @@ from functools import lru_cache, partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+C1_PROFILE = 'mixed-x11-c1-profile.sha256'
+C1_REQUIRES = ('terminal-profile.sha256', 'mixed-x11-profile.sha256')
+C1_EXCLUDES = ('terminal-argv-profile.sha256', 'mixed-x11-argv-profile.sha256',
+               'jar-intake-v2.sha256', 'javafx-profile.sha256',
+               'native-profile.sha256', 'xcalc-profile.sha256')
+
 @lru_cache(maxsize=4)
 def disk_sha256(path, fingerprint):
     with path.open('rb') as handle:
@@ -132,6 +138,19 @@ class Handler(SimpleHTTPRequestHandler):
                             sizes['mixedX11WideVersion'] = 1
             except (OSError, UnicodeError):
                 pass
+            if sizes.get('mixedX11Version') == 1 and sizes.get('ttyVersion') == 1:
+                try:
+                    disk = base / 'guest-disk'
+                    pins = (base / C1_PROFILE, *(base / name for name in C1_REQUIRES))
+                    if (not disk.is_symlink()
+                            and not any(path.exists() or path.is_symlink()
+                                        for path in (base / name for name in C1_EXCLUDES))
+                            and all(path.is_file() and not path.is_symlink() and path.stat().st_size == 65
+                                    and path.read_text(encoding='ascii') == disk_sha256(disk, fingerprint) + '\n'
+                                    for path in pins)):
+                        sizes['mixedX11C1Version'] = 1
+                except (OSError, UnicodeError):
+                    pass
             data = json.dumps(sizes).encode()
             self.send_response(200)
             self.send_header('Content-Type', 'application/json')
@@ -139,6 +158,9 @@ class Handler(SimpleHTTPRequestHandler):
             self.end_headers()
             if self.command != 'HEAD':
                 self.wfile.write(data)
+            return None
+        if Path(self.translate_path(self.path)).name == C1_PROFILE:
+            self.send_error(404)
             return None
         if self.path.split('?', 1)[0] != '/java-desktop/guest-disk':
             return super().send_head()

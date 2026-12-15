@@ -5,6 +5,7 @@ import concurrent.futures
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -20,6 +21,42 @@ from desktop_pins import XCALC_DEB_SIZE, XCALC_DEB_SHA256
 def sha256(path):
     with path.open("rb") as f:
         return hashlib.file_digest(f, "sha256").hexdigest()
+
+
+C1_MARKER = "/opt/apkc-mixed-x11-c1-v1"
+C1_RECEIPT = "/opt/apkc-mixed-x11-c1-broker.sha256"
+C1_BROKER = "/opt/apkc-tty"
+
+
+def seal_mixed_c1(debugfs, disk, broker_digest):
+    """mke2fs -d copies host owner IDs; normalize the exact protected guest paths."""
+    protected = {
+        "/opt": "0040755", "/init": "0100555",
+        C1_BROKER: "0100555", C1_MARKER: "0100444", C1_RECEIPT: "0100444",
+        "/opt/swing-frame.jar": "0100444", "/opt/apkc-mixed-x11-v1": "0100444",
+    }
+    commands = "".join(
+        f"set_inode_field {path} uid 0\nset_inode_field {path} gid 0\n"
+        f"set_inode_field {path} mode {mode}\n" for path, mode in protected.items()
+    )
+    subprocess.run([debugfs, "-w", "-f", "/dev/stdin", str(disk)], input=commands,
+                   check=True, text=True, capture_output=True, timeout=20)
+
+    def read(command):
+        return subprocess.run([debugfs, "-R", command, str(disk)], check=True,
+                              capture_output=True, timeout=10).stdout
+
+    # debugfs can report an invalid operation and still return 0.
+    for path, mode in protected.items():
+        info = read("stat " + path).decode("ascii")
+        expected_type = "directory" if path == "/opt" else "regular"
+        if (not re.search(rf"Type:\s+{expected_type}\s+Mode:\s+{mode[-4:]}\s", info)
+                or not re.search(r"User:\s+0\s+Group:\s+0\s", info)):
+            raise ValueError(f"C1 image could not seal {path}")
+    if (read("cat " + C1_MARKER) != b"1\n"
+            or read("cat " + C1_RECEIPT) != (broker_digest + "\n").encode("ascii")
+            or hashlib.sha256(read("cat " + C1_BROKER)).hexdigest() != broker_digest):
+        raise ValueError("C1 image marker or broker digest is invalid")
 
 
 def prepare_package(row, cache, offline):
@@ -164,6 +201,7 @@ def main():
     parser.add_argument("fixture", type=Path, help="locally compiled trusted OpenJDK Swing fixture JAR")
     parser.add_argument("output", type=Path, help="destination directory for desktop.ext2 and boot.gz")
     parser.add_argument("--mke2fs", default="mke2fs")
+    parser.add_argument("--debugfs", default="debugfs", help="metadata tool for the optional sealed C1 disk")
     parser.add_argument("--visible-fixture", action="store_true",
                         help="the supplied trusted JAR is SwingGuestSerialDisplay")
     parser.add_argument("--offline", action="store_true", help="reject missing packages; no download")
@@ -184,6 +222,8 @@ def main():
                             help="explicitly enable the unified PTY+X11 launcher on a compatible offline disk")
     java_views.add_argument("--legacy-java-views", action="store_true",
                             help="keep the separate launch modes on a standard offline JAR disk")
+    parser.add_argument("--local-mixed-c1", action="store_true",
+                        help="prepare the optional sealed mixed-X11 C1 preset; leave interpreter as default")
     parser.add_argument("--local-tty-terminfo", action="store_true",
                         help="opt-in APKC terminal capabilities; requires host tic at build time")
     parser.add_argument("--local-javafx-packages", type=Path,
@@ -206,6 +246,10 @@ def main():
             or args.local_javafx_packages or args.builtin_d8_proof
             or args.local_x11_fixture or args.local_x11_xcalc):
         parser.error("mixed X11 requires the offline standard local JAR and PTY, without native ELF, JavaFX or D8")
+    if args.local_mixed_c1 and (not args.local_mixed_x11 or not standard_java or args.local_jar_v2):
+        parser.error("C1 requires the standard offline mixed local JAR/PTY profile, without JAR intake v2")
+    if args.local_mixed_c1 and not shutil.which(args.debugfs):
+        parser.error("debugfs is required to seal the optional C1 image")
     if args.local_tty_terminfo and (not args.local_tty or args.builtin_d8_proof or args.local_javafx_packages):
         parser.error("APKC terminfo requires the standard local PTY, without JavaFX or D8")
     if args.builtin_d8_proof:
@@ -290,12 +334,13 @@ def main():
                     feature = root / "opt/apkc-mixed-x11-v1"
                     feature.write_text("1\n", encoding="ascii")
                     feature.chmod(0o444)
-                    marker = root / "opt/apkc-mixed-x11-argv-v1"
-                    marker.write_text("1\n", encoding="ascii")
-                    marker.chmod(0o444)
+                    if not args.local_mixed_c1:
+                        marker = root / "opt/apkc-mixed-x11-argv-v1"
+                        marker.write_text("1\n", encoding="ascii")
+                        marker.chmod(0o444)
                 if args.local_tty_terminfo:
                     stage_terminal_terminfo(root)
-                if not args.builtin_d8_proof:
+                if not args.builtin_d8_proof and not args.local_mixed_c1:
                     marker = root / "opt/apkc-terminal-argv-v1"
                     marker.write_text("1\n", encoding="ascii")
                     marker.chmod(0o444)
@@ -309,6 +354,10 @@ def main():
                 subprocess.run(["go", "build", "-trimpath", "-ldflags=-s -w",
                                 "-o", str(root / "opt/apkc-tty"), str(HERE / "guest-tty/main.go")],
                                env=env,check=True)
+            if args.local_mixed_c1:
+                (root / C1_MARKER.removeprefix("/")).write_bytes(b"1\n")
+                c1_broker_digest = sha256(root / C1_BROKER.removeprefix("/"))
+                (root / C1_RECEIPT.removeprefix("/")).write_text(c1_broker_digest + "\n", encoding="ascii")
             if args.local_x11_wide:
                 wide_marker = root / "opt/apkc-x11-screen-wide-v1"
                 wide_marker.write_text("1024x768\n", encoding="ascii")
@@ -376,6 +425,8 @@ def main():
                        check=True)
         subprocess.run([args.mke2fs, "-q", "-t", "ext2", "-F", "-b", "4096", "-I", "256", "-m", "0",
                         "-d", str(root), str(args.output / "desktop.ext2"), "114688"], check=True)
+    if args.local_mixed_c1:
+        seal_mixed_c1(args.debugfs, args.output / "desktop.ext2", c1_broker_digest)
     if args.local_x11_wide:
         (args.output / "x11-wide-profile.sha256").write_text(
             sha256(args.output / "desktop.ext2") + "\n", encoding="ascii")
@@ -388,11 +439,15 @@ def main():
     if args.local_tty and not args.builtin_d8_proof:
         pin = sha256(args.output / "desktop.ext2") + "\n"
         (args.output / "terminal-profile.sha256").write_text(pin, encoding="ascii")
-        (args.output / "terminal-argv-profile.sha256").write_text(pin, encoding="ascii")
+        if not args.local_mixed_c1:
+            (args.output / "terminal-argv-profile.sha256").write_text(pin, encoding="ascii")
     if args.local_mixed_x11:
         pin = sha256(args.output / "desktop.ext2") + "\n"
         (args.output / "mixed-x11-profile.sha256").write_text(pin, encoding="ascii")
-        (args.output / "mixed-x11-argv-profile.sha256").write_text(pin, encoding="ascii")
+        if args.local_mixed_c1:
+            (args.output / "mixed-x11-c1-profile.sha256").write_text(pin, encoding="ascii")
+        else:
+            (args.output / "mixed-x11-argv-profile.sha256").write_text(pin, encoding="ascii")
         if args.local_x11_wide:
             (args.output / "mixed-x11-wide-profile.sha256").write_text(pin, encoding="ascii")
     if args.builtin_d8_proof:

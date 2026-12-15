@@ -25,7 +25,7 @@ for script in \
     node "$script"
 done
 for script in "$desktop"/test-{mixed-x11-wide-profile,mixed-x11-capture-lifecycle,terminal-argv-profile}.py \
-    "$desktop"/javafx-fixture/test-{prepare,profile}.py; do
+    "$desktop"/javafx-fixture/test-{prepare,profile}.py "$desktop"/test-mixed-x11-c1-{gate,profile}.py; do
     python3 "$script"
 done
 printf '%s\n' 'APKC_DESKTOP_SOURCE_CHECKS_OK'
@@ -33,6 +33,7 @@ if ((browser)); then
     node "$desktop/test-desktop-suspend-browser.cjs"
     node "$desktop/test-mixed-view-browser.cjs" --wide --live
     node "$desktop/test-mixed-view-browser.cjs" --gamepad --sticky-actions
+    node "$desktop/test-mixed-view-browser.cjs" --c1
     node "$desktop/javafx-fixture/test-chooser.cjs"
     node "$lab/terminal/test-terminal-browser.mjs"
     printf '%s\n' 'APKC_DESKTOP_CHROMIUM_COMPONENT_CHECKS_OK (no guest boot)'

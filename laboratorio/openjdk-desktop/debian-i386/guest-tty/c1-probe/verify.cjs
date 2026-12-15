@@ -3,7 +3,9 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const {createHash} = require('node:crypto');
 const {chromium} = require('playwright');
-const [origin, guestDisk, diskPin, jar] = process.argv.slice(2);
+const [origin, guestDisk, diskPin, jar, modeFlag] = process.argv.slice(2);
+const prepared = modeFlag === '--prepared';
+assert(modeFlag === undefined || prepared);
 assert(/^http:\/\/127\.0\.0\.1:\d+$/.test(origin));
 assert(/^[a-f0-9]{64}$/.test(diskPin));
 async function hash(file) {
@@ -24,9 +26,9 @@ async function hash(file) {
    if(q.url().startsWith(origin+'/java-desktop/')&&q.method()==='GET'&&q.postData()===null)return r.continue();
    violations.push(q.url());return r.abort();
  });
- // The ordinary UI and v86 remain byte-for-byte intact. Only this test
- // page's constructor wrapper supplies the reserved explicit kernel token.
- await page.addInitScript(()=>{
+ // Prepared deployments supply the token only through the real UI. The
+ // older disposable-disk test explicitly supplies its token and nothing else.
+ await page.addInitScript(prepared=>{
    let klass;
    window.c1Probe={boot:'',pty:'',line:'',boots:0};
    Object.defineProperty(window,'V86',{configurable:true,get:()=>klass,set(original){
@@ -34,8 +36,8 @@ async function hash(file) {
        const mode=args[0];
        if(window.c1Probe.boots++!==0||mode.net_device?.type!=='none'||mode.filesystem||
            !mode.uart2||!mode.cmdline.split(' ').includes('apkc.mixed=1')||
-           mode.cmdline.includes('apkc.mixed-c1='))throw new Error('unexpected default VM options');
-       const vm=Reflect.construct(target,[{...mode,cmdline:mode.cmdline+' apkc.mixed-c1=1'}],newTarget);
+           mode.cmdline.split(' ').filter(p=>p.startsWith('apkc.mixed-c1=')).join(' ')!==(prepared?'apkc.mixed-c1=1':''))throw new Error('unexpected VM options');
+       const vm=Reflect.construct(target,prepared?args:[{...mode,cmdline:mode.cmdline+' apkc.mixed-c1=1'}],newTarget);
        vm.add_listener('serial0-output-byte',b=>{
          if(window.c1Probe.boot.length<22000)window.c1Probe.boot+=String.fromCharCode(b);
        });
@@ -48,7 +50,7 @@ async function hash(file) {
        return vm;
      }});
    }});
- });
+ },prepared);
  const dump=()=>page.evaluate(()=>window.c1Probe);
  const submit=async word=>{
    await page.locator('#terminal-text').fill(word);
@@ -60,6 +62,13 @@ async function hash(file) {
    await page.goto(origin+'/java-desktop/');
    await page.waitForFunction(()=>document.querySelector('#executable-mode').value==='mixed');
    await page.getByLabel('JAR local',{exact:true}).setInputFiles(jar);
+   if(prepared){
+     const toggle=page.locator('#mixed-c1');
+     await toggle.waitFor({state:'visible'});
+     assert(!(await toggle.isChecked()));
+     await toggle.tap();
+     assert(await toggle.isChecked());
+   }
    await page.getByRole('button',{name:'Abrir JAR',exact:true}).tap();
    report=setInterval(async()=>{try{const t=await dump();console.log('APKC_C1_PROBE_STAGE',t.boot.slice(-440),t.pty.slice(-500));}catch{}},22000);
    await page.waitForFunction(()=>/APKC_MIXED_C1_GUEST_BEFORE \d+/.test(window.c1Probe.pty),undefined,{timeout:240000});
@@ -86,7 +95,7 @@ async function hash(file) {
    assert.equal(after.boots,1);
    assert.match(await page.locator('#status').innerText(),/Código: 0\./);
    assert.deepEqual(violations,[]);
-   console.log('APKC_C1_PROBE_V86_FIXED_FLAGS_ONE_PID_PTY_X11_AND_EXIT_OK',pid,diskPin,jarPin);
+   console.log(prepared?'APKC_C1_PREPARED_UI_FIXED_FLAGS_ONE_PID_PTY_X11_AND_EXIT_OK':'APKC_C1_PROBE_V86_FIXED_FLAGS_ONE_PID_PTY_X11_AND_EXIT_OK',pid,diskPin,jarPin);
  }catch(e){console.error(await dump().catch(()=>null),violations);throw e;}
  finally{clearInterval(report);await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});

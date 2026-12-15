@@ -100,6 +100,7 @@ def main():
     parser.add_argument("dist", type=Path, help="new output directory, or prepared directory with --reuse")
     parser.add_argument("--cache", type=Path, help="contains v86/ and debs/; required for a new build")
     parser.add_argument("--offline", action="store_true", help="use only cached exact inputs")
+    parser.add_argument("--c1", action="store_true", help="prepare a dedicated disk with an optional fixed C1 profile; default launches remain interpreted")
     parser.add_argument("--serve", action="store_true", help="after verification, run the Java desktop server in the foreground on loopback")
     parser.add_argument("--port", type=int, help="local port with --serve (8765 by default, 0 chooses a free port)")
     parser.add_argument("--reuse", action="store_true", help="verify and serve an existing build without touching its files or cache")
@@ -115,7 +116,7 @@ def main():
                                   "--java-desktop-only", "--port", str(port)])
 
     if args.reuse:
-        if not args.serve or args.cache is not None or args.offline:
+        if not args.serve or args.cache is not None or args.offline or args.c1:
             parser.error("--reuse requires --serve and does not accept build options")
         if not dist.is_dir() or dist.is_symlink():
             parser.error("--reuse requires an existing distribution directory (not a symlink)")
@@ -128,7 +129,7 @@ def main():
     cache = args.cache.resolve()
     if dist.exists() or dist.is_symlink() or not dist.parent.is_dir():
         parser.error("dist must not exist and its parent directory must exist")
-    for command in ("java", "go", "dpkg-deb", "mke2fs", *(() if args.offline else ("curl",))):
+    for command in ("java", "go", "dpkg-deb", "mke2fs", *(("debugfs",) if args.c1 else ()), *(() if args.offline else ("curl",))):
         if not shutil.which(command):
             parser.error(f"missing build tool: {command}")
     go = subprocess.run(["go", "version"], capture_output=True, text=True, env={**os.environ, "GOTOOLCHAIN": "local"})
@@ -149,8 +150,9 @@ def main():
                 })
             run(DESKTOP / "extract-tinycore-kernel.py", cache / "v86/TinyCore-11.0.iso", kernel)
             run(DESKTOP / "compile-bridge.py", bridge)
+            profile = ["--local-mixed-c1"] if args.c1 else []
             run(DESKTOP / "stage.py", "--offline", "--local-jar-loader", "--local-x11-wide",
-                cache / "debs", bridge, artifacts)
+                *profile, cache / "debs", bridge, artifacts)
             subprocess.run(["sh", LAB / "preparar-java-desktop-ui.sh", root / "dist"], check=True)
             run(LAB / "preparar-java-desktop.py", root / "dist", cache / "v86", kernel, artifacts)
             run(LAB / "verify-java-desktop-dist.py", root / "dist")

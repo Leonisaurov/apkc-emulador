@@ -126,6 +126,34 @@ case "$cmdline" in
    ;;
  *" apkc.mixed="*) reject_mixed ;;
 esac
+# Prepared opt-in C1 mixed profile. The normal launch remains interpreted.
+mixed_c1=0
+reject_mixed_c1() { echo APKC_LOCAL_MIXED_C1_REJECTED; exec $B sleep 3600; }
+case "$cmdline" in
+ *" apkc.mixed-c1="*" apkc.mixed-c1="*) reject_mixed_c1 ;;
+ *" apkc.mixed-c1=1 "*)
+  [ "$mixed" = 1 ] || reject_mixed_c1
+  case "$cmdline" in
+   *" apkc.terminal-argv="*|*" apkc.jar-intake="*|*" apkc.javafx="*|*" apkc.xcalc="*|*" apkc.d8="*|*" apkc.terminal="*) reject_mixed_c1 ;;
+  esac
+  profile=/opt/apkc-mixed-x11-c1-v1
+  receipt=/opt/apkc-mixed-x11-c1-broker.sha256
+  broker=/opt/apkc-tty
+  [ ! -L /opt ] && [ -d /opt ] && [ "$($B stat -c '%u:%g:%a' /opt)" = 0:0:755 ] &&
+   [ ! -L "$profile" ] && [ -f "$profile" ] &&
+   [ "$($B stat -c '%u:%g:%a:%s' "$profile")" = 0:0:444:2 ] &&
+   [ "$($B cat "$profile")" = 1 ] &&
+   [ ! -L "$receipt" ] && [ -f "$receipt" ] &&
+   [ "$($B stat -c '%u:%g:%a:%s' "$receipt")" = 0:0:444:65 ] &&
+   [ ! -L "$broker" ] && [ -f "$broker" ] && [ -x "$broker" ] &&
+   [ "$($B stat -c '%u:%g:%a' "$broker")" = 0:0:555 ] || reject_mixed_c1
+  expected=$($B cat "$receipt") || reject_mixed_c1
+  actual=$($B sha256sum "$broker") || reject_mixed_c1
+  printf '%s\n' "$expected" | $B grep -Eq '^[a-f0-9]{64}$' &&
+   [ "${actual%% *}" = "$expected" ] || reject_mixed_c1
+  mixed_c1=1 ;;
+ *" apkc.mixed-c1="*) reject_mixed_c1 ;;
+esac
 d8_profile=/opt/apkc-d8
 reject_d8() { echo APKC_D8_PROFILE_REJECTED; exec $B sleep 3600; }
 case "$cmdline" in
@@ -364,6 +392,7 @@ if [ "$mixed" = 1 ]; then
  # COM3 is exclusive to the PTY protocol. Neither client nor X11 reads
  # this device; only the broker inherits one input and one output FD.
  [ "$native" = 0 ] && [ "$javafx" = 0 ] || reject_mixed
+ [ "$mixed_c1" = 0 ] || [ -z "$terminal_argv" ] || reject_mixed_c1
  [ -c /dev/ttyS2 ] || $B mknod -m 600 /dev/ttyS2 c 4 66 || reject_mixed
  $B stty -F /dev/ttyS1 raw -echo ispeed 115200 ospeed 115200 || reject_mixed
  setup_tty /dev/ttyS2 || reject_mixed
@@ -374,7 +403,12 @@ if [ "$mixed" = 1 ]; then
   "$JAVA" -Xint -XX:ActiveProcessorCount=1 -Xmx96m -Djava.awt.headless=false \
   -jar /opt/swing-frame.jar "$bridge" 9< /dev/ttyS1 &
  capture_pid=$!
- set -- --mixed-x11
+ if [ "$mixed_c1" = 1 ]; then
+  echo APKC_LOCAL_MIXED_C1_PROFILE_V1
+  set -- --mixed-x11-c1
+ else
+  set -- --mixed-x11
+ fi
  if [ -n "$terminal_argv" ]; then set -- "$@" --terminal-argv; fi
  if [ -n "$module" ]; then set -- "$@" "$module"; fi
  # Exactly one admitted application launch, by the PTY broker. The bridge

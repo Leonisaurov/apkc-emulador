@@ -84,6 +84,20 @@ necesita un servidor con peticiones HTTP Range; no la abras mediante
 y procedencia del conjunto completo, la integridad del disco y el
 arranque con los artefactos exactos son parte de ese trabajo.
 
+## Perfil C1 experimental (opcional)
+
+Si el modo estándar dibuja demasiado despacio una ventana, puedes
+preparar un **disco separado** con `--c1`. Requiere también `debugfs`
+(del paquete `e2fsprogs`). El disco conserva el arranque normal mientras
+no marques **Probar perfil C1 (experimental)**. El perfil C1 usa opciones
+fijas de OpenJDK, no acepta argumentos de la aplicación ni el perfil JAR
+v2 y no sustituye las distribuciones JavaFX o SWT.
+
+```sh
+python3 laboratorio/build-java-desktop-local.py /ruta/dist-java-c1 \
+    --cache /ruta/cache-apkc --c1 --serve
+```
+
 ## Compatibilidad comprobada y límites
 
 | Ruta | Evidencia | Límite que importa |
