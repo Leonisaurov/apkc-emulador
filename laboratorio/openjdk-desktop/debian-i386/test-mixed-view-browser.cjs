@@ -459,21 +459,43 @@ const server=http.createServer((q,r)=>{
       assert(geometry.keyBottom<=geometry.visibleBottom&&geometry.bottom<=geometry.visibleBottom&&geometry.top>=0,
         "touch keys remain above the resized visual viewport");
       assert.equal(await page.evaluate(n=>sent.slice(n).some(([p,msg])=>p===2&&msg.startsWith("R ")),sentBeforeViewport),false);
+      // Sticky-actions may have fitted the expanded terminal earlier. Depending
+      // on Chromium's mobile layout scale, the new viewport can yield the same
+      // column count. Seed a known PTY size before opening the inline keyboard.
+      await page.evaluate(()=>{
+        const size=document.getElementById("terminal-size");
+        size.value="normal";
+        size.dispatchEvent(new Event("change",{bubbles:true}));
+      });
       const keyboard=page.getByRole("button",{name:"Abrir teclado de la terminal",exact:true});
       await keyboard.tap();
       assert(await page.evaluate(()=>document.activeElement.matches(".apkc-terminal-ime")));
       await page.keyboard.insertText("z");
       assert(await page.evaluate(()=>sent.some(([p,msg])=>p===2&&msg==="I eg==\n")));
       {
+        const fittedCols=await terminal.locator(".apkc-terminal").evaluate(screen=>{
+          const css=getComputedStyle(screen),cell=screen.querySelector(".apkc-terminal-cell-probe").getBoundingClientRect().width;
+          const inner=screen.clientWidth-parseFloat(css.paddingLeft)-parseFloat(css.paddingRight);
+          return Math.min(240,Math.max(16,Math.floor((inner-1)/cell)));
+        });
+        assert(fittedCols<80,"narrow expanded view must require fewer than 80 columns");
         const snapshot=await page.evaluate(()=>sent.length);
-        await page.locator("#terminal-workspace-fit").tap();
+        const fit=page.locator("#terminal-workspace-fit");
+        await fit.tap();
         assert(await page.evaluate(()=>document.activeElement.matches(".apkc-terminal-ime")),
           "touching width fit must keep ongoing terminal keyboard focus");
         await page.keyboard.insertText("ñ");
         const input=await page.evaluate(from=>sent.slice(from).filter(([p])=>p===2),snapshot);
         assert.equal(input.length,2,"one resize and one subsequent edit");
-        assert.match(input[0][1],/^R [0-9]+ [0-9]+\n$/);
+        assert.deepEqual(input[0],[2,`R 24 ${fittedCols}\n`]);
         assert.deepEqual(input[1],[2,"I w7E=\n"]);
+        await fit.tap();
+        assert(await page.evaluate(()=>document.activeElement.matches(".apkc-terminal-ime")),
+          "fitting an already fitted terminal must also preserve focus");
+        await page.keyboard.insertText("é");
+        assert.deepEqual(await page.evaluate(from=>sent.slice(from).filter(([p])=>p===2),snapshot),
+          [[2,`R 24 ${fittedCols}\n`],[2,"I w7E=\n"],[2,"I w6k=\n"]],
+          "a repeated same-width fit sends input but no duplicate resize");
         console.log("APKC_MOBILE_TERMINAL_WIDTH_FIT_KEEPS_INLINE_KEYBOARD_OK");
       }
       await page.getByRole("button",{name:"Mostrar más teclas y opciones",exact:true}).tap();

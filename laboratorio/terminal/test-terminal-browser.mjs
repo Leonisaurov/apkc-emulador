@@ -1061,6 +1061,22 @@ try{
   assert((await historyToggle.boundingBox()).height>=44);
   assert((await clearHistory.boundingBox()).height>=44);
   console.log("APKC_CHROMIUM_MOBILE_SCROLLBACK_RETAINS_HELP_HEADER_WITH_INERT_TEXT_OK");
+  await historyText.focus();
+  await historyText.evaluate(node=>{
+    // Model the backward selection a mobile user can hold with native handles.
+    const selected="Usage: demo";
+    window.getSelection().setBaseAndExtent(node.firstChild,selected.length,node.firstChild,0);
+  });
+  await decBytes(Array.from({length:30},(_,i)=>"Nuevo "+i+"\r\n").join(""));
+  await historyText.filter({hasText:"Nuevo 0"}).waitFor();
+  assert.deepEqual(await historyText.evaluate(node=>{
+    const range=window.getSelection();
+    return [range.toString(),range.anchorNode===node.firstChild,range.anchorOffset,range.focusOffset];
+  }),["Usage: demo",true,11,0],"continued guest output must preserve the backward scrollback selection");
+  await page.keyboard.press("Control+Shift+C");
+  await page.waitForFunction(async()=>await navigator.clipboard.readText()==="Usage: demo");
+  console.log("APKC_CHROMIUM_MOBILE_SCROLLBACK_SELECTION_SURVIVES_NEW_OUTPUT_OK");
+
 
   await page.evaluate(()=>{
     const e=new TextEncoder(),term=window.apkcTerminalFixture;
@@ -1076,6 +1092,8 @@ try{
   await clearHistory.tap();
   await historyText.filter({hasText:"Todavía no hay salida anterior."}).waitFor();
   assert(await clearHistory.isDisabled());
+  assert.equal(await page.evaluate(()=>window.getSelection().toString()),"",
+    "explicit scrollback clear cannot preserve a stale range");
   console.log("APKC_CHROMIUM_SCROLLBACK_INSPECTABLE_AFTER_EXIT_AND_EXPLICIT_CLEAR_OK");
   await page.evaluate(()=>window.apkcTerminalFixture.destroy());
   assert.equal(await surface.count(),0);

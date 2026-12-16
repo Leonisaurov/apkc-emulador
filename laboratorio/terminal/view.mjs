@@ -196,7 +196,7 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
   function hideBellOnBackground(){if(doc.hidden)clearBell();}
   doc.addEventListener("visibilitychange",hideBellOnBackground);
   let syncTimeout=null,forcePaint=false;
-  let historyRevision=-1;
+  let historyRevision=-1, paintedHistory=[];
   const renderHeld=()=>model.synchronizedOutput&&!forcePaint;
   function clearSyncTimer(){
     if(syncTimeout!==null)win.clearTimeout(syncTimeout);
@@ -219,12 +219,20 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
     if(suspended||renderHeld()||!history.open||historyRevision===model.historyVersion)return;
     // Bounded, plain text; never interpret the terminal output as markup.
     const rows=model.previousOutput();
-    historyText.textContent=rows.length?rows.join("\n"):"Todavía no hay salida anterior.";
+    const previous=historyText.firstChild;
+    // Preserve native selection handles during ordinary append. A ring
+    // eviction or clear replaces the text so removed lines cannot be copied.
+    if(previous?.nodeType===3&&paintedHistory.length&&rows.length>paintedHistory.length&&
+       paintedHistory.every((row,i)=>row===rows[i]))
+      previous.appendData("\n"+rows.slice(paintedHistory.length).join("\n"));
+    else historyText.textContent=rows.length?rows.join("\n"):"Todavía no hay salida anterior.";
+    paintedHistory=rows;
     clearHistory.disabled=!rows.length;
     historyRevision=model.historyVersion;
   }
   function toggleHistory(){
     historyRevision=-1;
+    paintedHistory=[];
     if(suspended)return;
     if(history.open)paintHistory();
     else historyText.textContent="";
