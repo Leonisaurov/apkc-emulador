@@ -225,6 +225,21 @@ arrancar otra máquina. También comprueba que la sesión se cierra y que
 no hay solicitudes fuera del origen local. No certifica que todas las
 aplicaciones Lanterna elijan el mismo backend ni prueba un teléfono físico.
 
+`--mixed-rotate` es un diagnóstico opcional, no una prueba verde: tras
+la ida y vuelta entre ventana y consola, gira el viewport de 425×825 a
+825×425. En Chromium táctil, el JAR sin modificar arrancó en el invitado
+sin NIC (UID 1000 y medio de solo lectura), abrió la ventana automáticamente
+y recibió una flecha en vertical que cambió el tablero. La consola conservó
+el saludo y, al volver a X11, apareció el mismo tablero cambiado.
+Tras confirmar las dimensiones horizontales, el tablero previo también se
+conservó exactamente. Playwright completó los cuatro toques en los
+botones de flecha, pero ninguno produjo un cambio de tablero en el plazo
+del arnés. Eso no comprueba que el frontend enviara las teclas al invitado. Por ello no se verificó otro movimiento al
+girar ni el regreso a vertical. El navegador se cerró tras el fallo, no
+hubo errores de página ni solicitudes fuera del origen y la imagen
+del invitado quedó intacta (SHA-256 antes y después). La prueba no
+diagnostica si el fallo es de entrada, foco o refresco de pantalla.
+
 ### Aventura de texto con dependencias vacías
 
 El JAR original de [Mike’s Text Adventure](https://github.com/kaledev/MikesTextAdventure/tree/dcbc1b433b1576516d0362eedefbc1fc369a8f0b)

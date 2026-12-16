@@ -4,7 +4,8 @@ const crypto=require("node:crypto");
 const fs=require("node:fs");
 const {chromium}=require("playwright");
 const [origin,jar,profile]=process.argv.slice(2);
-const mixed=profile==="--mixed";
+const rotate=profile==="--mixed-rotate";
+const mixed=profile==="--mixed"||rotate;
 assert(jar&&/^http:\/\/127\.0\.0\.1:\d+$/.test(origin),"usage: http://127.0.0.1:port /path/to/unchanged/2048.jar");
 const bytes=fs.readFileSync(jar);
 const digest=crypto.createHash("sha256").update(bytes).digest("hex");
@@ -119,10 +120,38 @@ assert.equal(digest,"6bd4a2bcd65731f06a865622803a03362b7e36ac1e2d9a1c8f4d2ee69c8
         if(resumed!==changedBoard)await page.waitForTimeout(600);
       }
       assert.equal(resumed,changedBoard,"return to X11 reset the changed board");
+      if(rotate){
+        await page.setViewportSize({width:825,height:425});
+        await page.waitForFunction(()=>window.innerWidth===825&&window.innerHeight===425);
+        await canvas.waitFor();
+        assert.equal(JSON.stringify(await page.evaluate(readColoredTiles)),changedBoard,
+          "landscape did not preserve the painted board");
+        let landscapeBoard;
+        for(const direction of ["up","down","left","right"]){
+          await page.locator("#guest-"+direction).tap();
+          for(let i=0;i<20&&!landscapeBoard;i++){
+            const tiles=await page.evaluate(readColoredTiles);
+            if(tiles.length>=2&&JSON.stringify(tiles)!==changedBoard)landscapeBoard=JSON.stringify(tiles);
+            else await page.waitForTimeout(700);
+          }
+          if(landscapeBoard)break;
+        }
+        assert(landscapeBoard,"a landscape touch arrow did not change the board");
+        await page.setViewportSize({width:425,height:825});
+        await page.waitForFunction(()=>window.innerWidth===425&&window.innerHeight===825);
+        let portraitBoard;
+        for(let i=0;i<20&&portraitBoard!==landscapeBoard;i++){
+          portraitBoard=JSON.stringify(await page.evaluate(readColoredTiles));
+          if(portraitBoard!==landscapeBoard)await page.waitForTimeout(600);
+        }
+        assert.equal(portraitBoard,landscapeBoard,"rotating back reset the landscape move");
+      }
       assert.equal(await page.evaluate(()=>window.proofBoots),1,"the launch was restarted");
       await page.getByRole("button",{name:"Cerrar sesión",exact:true}).tap();
       await page.getByText("Sesión cerrada. Puedes volver a abrir el mismo JAR.",{exact:true}).waitFor({timeout:35000});
+      await page.waitForFunction(()=>window.vm===null,undefined,{timeout:35000});
       assert.deepEqual([errors,blocked],[[],[]]);
+      if(rotate)console.log("APKC_OFFICIAL_2048_MIXED_TOUCH_ROTATION_OK",digest);
       console.log("APKC_OFFICIAL_2048_MIXED_LANTERNA_X11_TOUCH_ARROW_RESUME_OK",digest);
       return;
     }
