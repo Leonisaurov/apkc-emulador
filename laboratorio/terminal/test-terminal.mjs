@@ -1581,3 +1581,25 @@ assert.equal(row(0,hindex)," A      ","clipped wide glyph is erased");
 hi("\x1b[?1049l");
 assert.equal(row(1,hindex),"ABCDE   ","alternate does not alter main buffer");
 console.log("APKC_TERMINAL_VT420_HORIZONTAL_INDEX_OK");
+
+// A UTF-8 C1 CSI begins a fresh command, even after a partial ESC or CSI.
+{
+  const c1=new TerminalModel(10,4), c=value=>send(value,c1);
+  for(const prefix of ["\x1b[99;","\x1b[=99 ","\x1b[1"+";1".repeat(60),"\x1b(", "\u009b99;"]){
+    c("\x1bc"+prefix);
+    assert.deepEqual(c1.write(Uint8Array.of(0xc2)),[]);
+    assert.deepEqual(c1.write(Uint8Array.of(0x9b)),[]);
+    assert.deepEqual(c("2;3H\x1b[6n"),["\x1b[2;3R"]);
+    c("X");
+    assert.equal(row(1,c1),"  X       ");
+    assert.equal(row(0,c1),"          ");
+  }
+  c("\x1bc");
+  // Ignore CSI within a bounded string; it may neither move nor reply.
+  for(const start of ["\x1b]0;","\x1bP","\x1b_","\x1b^","\x1bX"])
+    assert.deepEqual(c(start+"\u009b3;5H\u009b6n\x1b\\"),[]);
+  assert.deepEqual(c("\u009b6n"),["\x1b[1;1R"]);
+  c("A\u009b3b");
+  assert.equal(row(0,c1),"AAAA      ","REP remains available after a plain graphic");
+  console.log("APKC_TERMINAL_C1_CSI_RESTARTS_INCOMPLETE_ESCAPE_WITHOUT_LEAVING_STRINGS_OK");
+}

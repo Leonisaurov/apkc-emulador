@@ -61,3 +61,21 @@ En la ejecución verificada del 16 de diciembre, ambas decisiones fueron
 `already-owned`: una en vertical y otra en horizontal con una captura
 nueva tras volver de consola. No hubo adquisición nueva en esta app. El
 JAR exacto y ambos discos (normal y diagnóstico) quedaron intactos.
+
+## Landscape gesture witness
+
+With an **already running, loopback-only** Java desktop preview using the
+pinned read-only profile, run
+`node verify-landscape.cjs http://127.0.0.1:PORT /path/to/original.jar`.
+This optional harness verifies the pinned author artifact before boot and
+rejects browser requests outside the preview. It reports three separate
+checkpoints: exact visible canvas hit testing, trusted touch events and
+outbound UART command order, then a post-release refresh header observed
+after its matching outbound request. An outbound UART command is not an
+acknowledgment that the JAR handled it. Only later visual assertions can
+claim a recognizable redraw or persistence after rotating back.
+
+`node test-fractal-witness-browser.cjs` (from the Debian i386 lab directory)
+checks the witness in tactile Chromium against the actual frontend panel
+with a **stub UART**, including occlusion, cancellation and stale/before-
+request refresh tags. It is not a desktop guest or application test.

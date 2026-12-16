@@ -1198,6 +1198,14 @@ export class TerminalModel {
       this.c0(n);
       return;
     }
+    // UTF-8 C1 CSI restarts a partial escape just like ESC [, including CSI
+    // discard. String/graphics handling above still owns its payload bytes.
+    if(n===0x9b){
+      const graphic=this.state==="text"?this.lastGraphic:null;
+      this.resetParser();
+      this.state="csi";this.lastGraphic=graphic;
+      return;
+    }
     if(this.state==="esc"||this.state==="escIntermediate"){
       if(n>=32&&n<=47){
         this.designation=this.state==="esc"&&"()*+#".includes(ch)?ch:null;
@@ -1234,7 +1242,6 @@ export class TerminalModel {
       }
       return;
     }
-    if(n===0x9b){this.lastCell=null;this.state="csi";return;}
     if(n>=32&&(n<127||n>=160)){
       if(combiningMark.test(ch)){this.combine(ch,n);return;}
       const b=this.screen;

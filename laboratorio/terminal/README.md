@@ -477,6 +477,11 @@ U+0085, U+0088, U+008D) al llegar en UTF-8, incluso si un envío
 se divide a mitad de carácter. Comparten la misma lógica que
 [ESC D/E/H/M](https://invisible-island.net/xterm/ctlseqs/ctlseqs.html#h2-C1-_8-Bit_-Control-Characters).
 No se admite un modo Latin-1 de bytes C1 crudos.
+Esta terminal admite el introductor CSI codificado como U+009B en UTF-8. Si
+la aplicación empieza otro CSI antes de terminar una secuencia ESC/CSI, abandona la
+secuencia anterior incluso si sus parámetros excedieron el límite. Dentro
+de OSC, DCS, APC, PM o SOS no abre un comando nuevo ni sale de la cadena.
+
 
 Los paneles de texto pueden rellenar (DECFRA) y borrar (DECERA) rectángulos
 sin mover el cursor. Se conserva el origen DEC, se recorta a la página

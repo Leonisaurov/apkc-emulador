@@ -954,6 +954,25 @@ try{
   assert.match(await visibleRows.nth(1).innerText(),/^ {3}INDHTS/);
   assert.match(await visibleRows.nth(2).innerText(),/^NEL/);
   console.log("APKC_CHROMIUM_C1_UTF8_FRAGMENTED_MOVEMENT_HTS_OK");
+  const c1Page=await browser.newPage({viewport:{width:390,height:740},isMobile:true,hasTouch:true});
+  await c1Page.goto(url+"/fixture.html");
+  await c1Page.waitForFunction(()=>Boolean(window.apkcTerminalFixture));
+  const c1CsiOutput=payload=>c1Page.evaluate(s=>{
+    const terminal=window.apkcTerminalFixture;
+    for(const byte of new TextEncoder().encode(s))terminal.output(Uint8Array.of(byte));
+  },payload);
+  await c1CsiOutput("\x1bc\x1b[9;\u009b3;5HRECOVERED");
+  await c1Page.locator(".apkc-terminal-row").nth(2).filter({hasText:/^ {4}RECOVERED/}).waitFor({timeout:2000});
+  const c1Receipt=c1Page.locator("#receipt");
+  const noC1Reply=await c1Receipt.innerText();
+  await c1CsiOutput("\x1b]0;\u009b1;1H\u009b6n\x1b\\");
+  assert.equal(await c1Receipt.innerText(),noC1Reply);
+  await c1CsiOutput("\u009b6n");
+  const expectedC1Cursor=Array.from(new TextEncoder().encode("\x1b[3;14R"),byte=>byte.toString(16).padStart(2,"0")).join(" ");
+  assert.equal(await c1Receipt.innerText(),"bytes: "+expectedC1Cursor);
+  await c1Page.close();
+  console.log("APKC_TOUCH_CHROMIUM_C1_CSI_RESTART_FRAGMENTED_AND_STRING_ISOLATED_OK");
+
   await page.evaluate(()=>{
     const e=new TextEncoder(),t=window.apkcTerminalFixture;
     for(const s of ["\x1bc\x1b[?25l\x1b[1;38;2;255;0;0m\x1b[88;2;3;4;9$", "x\x1b[3;5;3;7$", "z\x1b[1;1HDONE"])t.output(e.encode(s));
