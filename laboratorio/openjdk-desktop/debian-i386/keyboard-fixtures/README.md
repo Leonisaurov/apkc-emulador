@@ -56,6 +56,14 @@ cuando el OCR general interpretó el cursor como una barra. Esta prueba
 se limita a los campos; no pulsa **OK**, no crea la imagen ni verifica
 el histograma para esas dimensiones.
 
+Con `--mobile-edit-image`, el mismo caso elige relleno negro y pulsa
+**OK**. En la prueba con ImageJ original, la ventana mostró **73×41**
+y las capturas posteriores dieron exactamente 2 993 píxeles negros
+dentro del borde. Antes de crearla, el recorte también podía ser negro,
+pero carecía del borde. La prueba toma como evidencia el área y el
+borde, no solo el subtítulo que el OCR corta. No se verificó el
+histograma de ese tamaño.
+
 Con `--mobile-roi`, el mismo arnés usa Chromium con pantalla táctil
 emulada de 390×844. Toca el aviso, el menú y el diálogo AWT, crea
 el lienzo negro de 64×64 y arrastra sobre él para seleccionar una

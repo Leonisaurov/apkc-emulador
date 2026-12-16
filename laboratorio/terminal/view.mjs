@@ -459,6 +459,15 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
     if(bytes&&onInput(bytes)!==false&&key==="Enter")editorSubmitted=true;
   }
   function editorCompositionStart(){resetEditor();composing=true;}
+  function editorBlur(){
+    // The delayed input fallback requires focus, but a confirmed native
+    // composition can end just before focus transfers. Only send the
+    // committed event data, never the text of an unfinished candidate.
+    const bytes=canType()&&compositionCommit!==null&&editor.value===compositionText
+      ?encodeTerminalText(compositionText):null;
+    resetEditor();
+    if(bytes)onInput(bytes);
+  }
   function flushComposition(){
     if(compositionCommit===null)return;
     win.clearTimeout(compositionCommit);
@@ -701,7 +710,7 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
     editor.addEventListener("input",editorInput);
     editor.addEventListener("compositionstart",editorCompositionStart);
     editor.addEventListener("compositionend",editorCompositionEnd);
-    editor.addEventListener("blur",resetEditor);
+    editor.addEventListener("blur",editorBlur);
   }
   historyText.addEventListener("keydown",copyShortcut);
   win.addEventListener("resize",schedule);

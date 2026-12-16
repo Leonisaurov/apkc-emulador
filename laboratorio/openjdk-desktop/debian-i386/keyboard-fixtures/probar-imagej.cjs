@@ -9,11 +9,12 @@ const {performance} = require('node:perf_hooks');
 const {createReadStream} = require('node:fs');
 
 const [work, server, jar, operation] = process.argv.slice(2);
-assert(operation === undefined || operation === '--invert' || operation === '--mobile-roi' || operation === '--mobile-histogram' || operation === '--mobile-histogram-list' || operation === '--mobile-measure-c1' || operation === '--mobile-edit-fields');
+assert(operation === undefined || operation === '--invert' || operation === '--mobile-roi' || operation === '--mobile-histogram' || operation === '--mobile-histogram-list' || operation === '--mobile-measure-c1' || operation === '--mobile-edit-fields' || operation === '--mobile-edit-image');
 const histogramList=operation==='--mobile-histogram-list';
 const histogram=operation==='--mobile-histogram'||histogramList;
 const measure=operation==='--mobile-measure-c1';
-const editFields=operation==='--mobile-edit-fields';
+const editImage=operation==='--mobile-edit-image';
+const editFields=operation==='--mobile-edit-fields'||editImage;
 const mobile=operation==='--mobile-roi'||histogram||measure||editFields;
 const digest = crypto.createHash('sha256').update(fs.readFileSync(jar)).digest('hex');
 assert.equal(digest, '28dad2da5c0231beb7bcba050050f4458a9e0ea8b1d3981e8cc609f053233b26');
@@ -149,21 +150,53 @@ const serv = spawn('python3', [server, path.join(work, 'dist'), '--port', '0', .
       await scan('height',[299,204,45,28],7,t=>t==='41',undefined,true);
       assert.deepEqual([denied,errors,sockets],[[],[],[]]);
       console.log('IMAGEJ_ORIGINAL_TOUCH_WIDTH_73_HEIGHT_41_FIELDS_OK',digest);
-      return;
+      if(!editImage)return;
+    }else{
+      await type('64');
+      await scan('width',[299,170,45,28],7,t=>/64/.test(t));
+      await click(313,216);
+      await type('64');
+      await scan('height',[299,204,45,28],7,t=>/64/.test(t));
     }
-    await type('64');
-    await scan('width',[299,170,45,28],7,t=>/64/.test(t));
-    await click(313,216);
-    await type('64');
-    await scan('height',[299,204,45,28],7,t=>/64/.test(t));
     await click(371,147);
     await scan('fill-options',[292,130,115,130],6,t=>/Black/.test(t)&&/White/.test(t));
     await click(316,186);
     await scan('selected-black',[294,134,88,24],8,t=>/Black/.test(t));
-    console.log('IMAGEJ_ORIGINAL_NEW_DIALOG_64x64_8BIT_BLACK_SELECTED_OK',digest);
+    console.log(editImage?'IMAGEJ_ORIGINAL_NEW_DIALOG_73x41_8BIT_BLACK_SELECTED_OK':'IMAGEJ_ORIGINAL_NEW_DIALOG_64x64_8BIT_BLACK_SELECTED_OK',digest);
     // ImageJ clips its subtitle in this small window; the dialog above
     // establishes its 8-bit type, and the rendered window establishes size.
     await click(310,296);
+    if(editImage){
+      // The narrow child window clips parts of the dimension subtitle in OCR.
+      // Inspect exact guest pixels and the four window edges instead.
+      async function isExactCreatedImage(){
+        return page.evaluate(()=>{
+          const c=document.getElementById('openjdk').getContext('2d');
+          const rgb=(x,y)=>Array.from(c.getImageData(x,y,1,1).data).slice(0,3).join(',');
+          const white='255,255,255',gray='239,239,239';
+          if(rgb(6,136)!==white||rgb(85,136)!==white||rgb(8,136)!==gray||
+            rgb(83,136)!=='15,15,15'||rgb(10,114)!==gray||rgb(10,157)!=='15,15,15')return false;
+          const image=c.getImageData(10,116,73,41).data;
+          for(let i=0;i<image.length;i+=4){
+            if(image[i]||image[i+1]||image[i+2]||image[i+3]!==255)return false;
+          }
+          return true;
+        });
+      }
+      let created=false;
+      for(let tries=0;tries<12&&!created;tries++){
+        const previous=await page.evaluate(()=>window.frames);
+        await page.getByRole('button',{name:'Actualizar pantalla'}).tap();
+        await page.waitForFunction(old=>window.frames>old,previous,{timeout:18000});
+        created=await isExactCreatedImage();
+      }
+      assert(created,'No se observó un lienzo negro de 73×41 con sus cuatro bordes');
+      await page.getByRole('button',{name:'Cerrar sesión'}).tap();
+      await page.waitForFunction(()=>window.vm===null,null,{timeout:30000});
+      assert.deepEqual([denied,errors,sockets],[[],[],[]]);
+      console.log('IMAGEJ_ORIGINAL_TOUCH_CREATED_73x41_BLACK_2993_PIXELS_OK',digest);
+      return;
+    }
     await scan('black-image',[0,90,100,110],11,t=>/64\s*[xX×]\s*64/.test(t));
     const blackPixelCount=await page.evaluate(()=>{
       const c=document.getElementById('openjdk').getContext('2d');

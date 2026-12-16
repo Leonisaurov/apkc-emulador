@@ -33,6 +33,38 @@ try{
   await surface.getByText("Vista de terminal ANSI").waitFor();
   assert.equal(await surface.getByText("Vista de terminal ANSI").evaluate(n=>getComputedStyle(n).color),"rgb(124, 203, 126)");
   assert.equal(await surface.locator(".apkc-terminal-cursor").count(),1);
+  {
+    await page.evaluate(async()=>{
+      const {mountTerminal}=await import("/view.mjs");
+      const host=document.createElement("div");
+      host.id="ime-blur-probe";
+      document.body.append(host);
+      window.imePackets=[];
+      const term=mountTerminal(host,{directTyping:true,onInput:bytes=>{
+        imePackets.push(new TextDecoder().decode(bytes));
+      }});
+      window.imeBlurProbe=term;
+      term.openKeyboard();
+      const editor=host.querySelector("textarea");
+      editor.addEventListener("compositionend",()=>{
+        queueMicrotask(()=>document.querySelector("#resize").focus());
+      },{once:true});
+    });
+    const cdp=await page.context().newCDPSession(page);
+    await cdp.send("Input.imeSetComposition",{text:"日",selectionStart:1,selectionEnd:1});
+    assert.deepEqual(await page.evaluate(()=>imePackets),[]);
+    await cdp.send("Input.insertText",{text:"日本"});
+    await page.waitForFunction(()=>document.activeElement.id==="resize");
+    assert.deepEqual(await page.evaluate(()=>imePackets),["日本"]);
+    await page.evaluate(()=>imeBlurProbe.openKeyboard());
+    await cdp.send("Input.imeSetComposition",{text:"未",selectionStart:1,selectionEnd:1});
+    await cdp.send("Input.imeSetComposition",{text:"",selectionStart:0,selectionEnd:0});
+    await page.evaluate(()=>document.querySelector("#resize").focus());
+    assert.deepEqual(await page.evaluate(()=>imePackets),["日本"],"cancelled composition is not sent");
+    await cdp.detach();
+    await page.evaluate(()=>{imeBlurProbe.destroy();document.querySelector("#ime-blur-probe").remove();});
+    console.log("APKC_TERMINAL_CONFIRMED_IME_SURVIVES_FOCUS_HANDOFF_OK");
+  }
   await surface.focus();
   {
     await page.context().grantPermissions(["clipboard-read","clipboard-write"],{origin:url});
