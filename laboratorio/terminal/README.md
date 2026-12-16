@@ -601,6 +601,13 @@ Según la [referencia de controles de xterm](https://invisible-island.net/xterm/
 la fila y columna 1. `CSI 2 $ w` (DECRQPSR para DECTABSR) responde con
 las columnas de tabulación visibles, separadas por `/`, sin cambiar el
 cursor ni las tabulaciones. Si el informe completo no cabe en el transporte
-no se envía; no hay informe de atributos del cursor (`CSI 1 $ w`) ni
-restauración de estado por estas secuencias. Ambas respuestas comparten
-el presupuesto de consultas y no exponen el tamaño físico del dispositivo.
+no se envía. Ambas respuestas comparten el presupuesto de consultas y
+no exponen el tamaño físico del dispositivo.
+
+Para restaurar un informe de tabulaciones, cambia `2 $ u` por `2 $ t` y
+envía el mismo resto del DCS, según el
+[manual DEC VT520](https://vt100.net/dec/ek-vt520-rm.pdf#page=270).
+La lista reemplaza las tabulaciones, sin mover el cursor. Este subconjunto
+acepta columnas crecientes de la página activa y aplica toda la lista
+o ninguna, incluso cuando la secuencia llega fragmentada. No se incluye
+el informe ni la restauración de los atributos del cursor.

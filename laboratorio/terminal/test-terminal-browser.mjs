@@ -1935,6 +1935,14 @@ assert curses.getmouse()[1:]==(4,3,0,curses.REPORT_MOUSE_POSITION)
   await sendReports(Buffer.concat([Buffer.from("\x1bc\x1b[5W"),nc("cup","0","4"),nc("hts"),
     nc("cup","0","14"),nc("hts"),Buffer.from('\x1b[2$w\x1b["v')]));
   assert.equal(wire(await reportReceipt.textContent()),'\x1bP2$u5/15\x1b\\\x1b[24;80;1;1;1"w');
+  const tabSave=wire(await reportReceipt.textContent()).split('\x1b[24;')[0];
+  await sendReports(Buffer.from("\x1b[?5W"));
+  for(const byte of Buffer.from(tabSave.replace("$u","$t")))await sendReports([byte]);
+  await sendReports(Buffer.concat([nc("cup","0","0"),Buffer.from("A"),nc("ht"),Buffer.from("B"),
+    nc("ht"),Buffer.from("C\x1b[2$w")]));
+  assert.equal(wire(await reportReceipt.textContent()),"\x1bP2$u5/15\x1b\\");
+  await presentationPage.waitForFunction(()=>document.querySelector(".apkc-terminal-grid .apkc-terminal-row")?.textContent.startsWith("A   B         C"));
+  console.log("APKC_TOUCH_CHROMIUM_DEC_TAB_RESTORE_AND_NCURSES_HT_OK");
   await presentationPage.locator("#resize").tap();
   await presentationPage.waitForFunction(()=>document.querySelector("#receipt")?.textContent==="tamaño: 100×32");
   await sendReports(Buffer.from('\x1b["v'));

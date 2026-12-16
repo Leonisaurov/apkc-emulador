@@ -223,18 +223,37 @@ export class TerminalModel {
         this.graphicMode=ch==="q"?"status":null;
         return;
       }
-      if(ch==="$"&&!this.graphicHead){this.graphicHead="$";return;}
+      if(this.graphicHead==="2$"){
+        this.graphicMode=ch==="t"?"tabRestore":null;
+        return;
+      }
+      if(ch==="$"&&(this.graphicHead===""||this.graphicHead==="2")){this.graphicHead+="$";return;}
       if(ch==="q"){this.graphicMode="sixel";return;}
       if(!/^[0-9;]$/.test(ch)||this.graphicHead.length>=24)this.graphicMode=null;
       else this.graphicHead+=ch;
       return;
     }
-    const cap=mode==="defaultColor"?1:mode==="paletteQuery"?MAX_TERMINAL_REPLY_BURST*6-1:mode==="status"?12:mode==="sixel"?SIXEL_MAX_BYTES:mode==="osc"?MAX_ITERM_OSC_CHARS:MAX_KITTY_APC_CHARS;
+    const cap=mode==="defaultColor"?1:mode==="paletteQuery"?MAX_TERMINAL_REPLY_BURST*6-1:mode==="status"?12:mode==="tabRestore"?MAX_TERMINAL_INPUT-7:mode==="sixel"?SIXEL_MAX_BYTES:mode==="osc"?MAX_ITERM_OSC_CHARS:MAX_KITTY_APC_CHARS;
     if(this.graphicPayload.length>=cap){this.graphicMode=null;this.graphicPayload="";return;}
     this.graphicPayload+=ch;
   }
   finishGraphic(replies,terminator="\x1b\\"){
     const mode=this.graphicMode;
+    if(mode==="tabRestore"){
+      // Restore a saved DECTABSR list only when it fits the same limit as
+      // our report. Reject an invalid list atomically instead of half-applying it.
+      const next=new Uint8Array(MAX_COLUMNS);
+      let prev=0;
+      for(const item of this.graphicPayload===""?[]:this.graphicPayload.split("/")){
+        if(!/^[1-9][0-9]{0,2}$/.test(item))return;
+        const col=Number(item);
+        if(col<=prev||col>this.cols)return;
+        next[col-1]=1;
+        prev=col;
+      }
+      this.tabs=next;
+      return;
+    }
     if(mode==="defaultColor"){
       if(this.graphicPayload!=="?"||!replies||replies.length>=MAX_TERMINAL_REPLY_BURST)return;
       const fg=(this.graphicHead==="10;")!==this.reverseScreen;

@@ -1434,3 +1434,24 @@ console.log("APKC_TERMINAL_DEC_COLUMNS_INSIDE_MARGINS_WITH_STATIONARY_CURSOR_OK"
   assert.deepEqual(send("\x1b[2$w\x1b[\"v",dense),["\x1b[8;240;1;1;1\"w"]);
   console.log("APKC_TERMINAL_DEC_PRESENTATION_REPORTS_EXACT_AND_BOUNDED_OK");
 }
+
+{
+  const m=new TerminalModel(20,4), stream=value=>send(value,m);
+  stream("\x1b[5W\x1b[1;4H\x1bH\x1b[1;12H\x1bH");
+  const [saved]=stream("\x1b[2$w");
+  assert.equal(saved,"\x1bP2$u4/12\x1b\\");
+  stream("\x1b[?5W\x1b[3;7H");
+  for(const ch of saved.replace("$u","$t"))stream(ch);
+  assert.deepEqual(stream("\x1b[2$w\x1b[6n"),[saved,"\x1b[3;7R"]);
+  stream("\rA\tB\tC");
+  assert.equal(row(2,m),"A  B       C        ");
+  for(const bad of ["5/21","7/5","4/4","0/5","4//8","1/".repeat(500)+"2"]){
+    stream("\x1bP2$t"+bad+"\x1b\\");
+    assert.deepEqual(stream("\x1b[2$w"),[saved]);
+  }
+  stream("\x1bP2$t2/3\x18\x1bP1$t6/8\x1b\\");
+  assert.deepEqual(stream("\x1b[2$w"),[saved]);
+  stream("\x1bP2$t\x1b\\");
+  assert.deepEqual(stream("\x1b[2$w"),["\x1bP2$u\x1b\\"]);
+  console.log("APKC_TERMINAL_DEC_TAB_STATE_RESTORE_ATOMIC_AND_BOUNDED_OK");
+}
