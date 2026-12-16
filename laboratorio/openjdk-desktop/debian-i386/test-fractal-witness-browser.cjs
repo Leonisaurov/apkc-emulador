@@ -3,7 +3,7 @@ const {chromium}=require("playwright");
 const assert=require("node:assert/strict"),fs=require("node:fs"),http=require("node:http"),path=require("node:path");
 const html='<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">'+
   '<canvas id="openjdk" tabindex="0" width="640" height="480" style="width:360px;touch-action:none"></canvas>';
-const {viewportPoints,observe,requireGesture,freshAfterRelease,presentedAfter}=require("./keyboard-fixtures/fractal-generator/witness-touch.cjs");
+const {viewportPoints,observe,requireGesture,afterReleaseTrace,freshAfterRelease,presentedAfter}=require("./keyboard-fixtures/fractal-generator/witness-touch.cjs");
 const server=http.createServer((req,res)=>{
   if(req.url==="/")return res.writeHead(200,{"Content-Type":"text/html"}).end(html);
   if(!["/desktop-panel.js","/desktop-session.js"].includes(req.url))return res.writeHead(404).end();
@@ -62,7 +62,12 @@ const server=http.createServer((req,res)=>{
       rx('SWING_FRAME_REFRESH_PNG 15 29 AAAA');
       vm.serial_send_bytes(1,new TextEncoder().encode('S3 15 0\n'));
       rx('SWING_FRAME_REFRESH_PNG 14 30 AAAA');
+      rx('SWING_FRAME_REFRESH_SAME 15 29');
+      rx('SWING_FRAME_REFRESH_DONE 15');
+      rx('SWING_FRAME_REFRESH_TOO_LARGE 16');
     });
+    assert.deepEqual(afterReleaseTrace(await receipt()).slice(-5),
+      ['S3 15 0',[14,30],'SAME 15 29','DONE 15','TOO_LARGE 16']);
     assert.equal(freshAfterRelease(await receipt()),null,'wrong receipt must stay stale');
     await page.evaluate(()=>rx('SWING_FRAME_REFRESH_PNG 15 31 AAAA'));
     assert.deepEqual(freshAfterRelease(await receipt()),[15,31]);

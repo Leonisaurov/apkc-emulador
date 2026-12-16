@@ -33,6 +33,8 @@ async function observe(page, selector) {
     vm.add_listener('serial0-output-byte',byte=>{
       if(byte===10){const m=/^SWING_FRAME_REFRESH_PNG (\d+) (\d+) /.exec(prefix);
         if(m){const tag=[Number(m[1]),Number(m[2])];add(w.fresh,tag);add(w.order,tag);}
+        else if(/^SWING_FRAME_REFRESH_(?:SAME [1-9]\d{0,9} [1-9]\d{0,9}|(?:DONE|TOO_LARGE) [1-9]\d{0,9})$/.test(prefix))
+          add(w.order,prefix.slice('SWING_FRAME_REFRESH_'.length));
         prefix='';atEnd=false;
       }else if(!atEnd){
         prefix+=String.fromCharCode(byte);
@@ -54,11 +56,15 @@ function requireGesture(receipt, points) {
   assert(!commands.includes('X'),'guest drag was cancelled');
   assert.equal(commands.at(-1),'R 1 '+points.at(-1).native.join(' '));
 }
-function freshAfterRelease(receipt) {
+function afterReleaseTrace(receipt) {
+  assert(!receipt.dropped,'post-release diagnostics overflow');
   const end=receipt.order.findLastIndex(s=>typeof s==='string'&&s.startsWith('R '));
-  if(end<0)return null;
+  return end<0?[]:receipt.order.slice(end+1).filter(e=>
+    Array.isArray(e)||typeof e==='string'&&/^(?:S3|SAME|DONE|TOO_LARGE) /.test(e));
+}
+function freshAfterRelease(receipt) {
   const ids=new Set();
-  for(const event of receipt.order.slice(end+1)){
+  for(const event of afterReleaseTrace(receipt)){
     if(Array.isArray(event)){if(event[1]>0&&ids.has(event[0]))return event;continue;}
     const m=/^S3 (\d+) \d+$/.exec(event);
     if(m)ids.add(Number(m[1]));
@@ -83,4 +89,4 @@ function presentedAfter(receipt, checkpoint) {
   }
   return null;
 }
-module.exports={viewportPoints,observe,requireGesture,freshAfterRelease,presentedAfter};
+module.exports={viewportPoints,observe,requireGesture,afterReleaseTrace,freshAfterRelease,presentedAfter};

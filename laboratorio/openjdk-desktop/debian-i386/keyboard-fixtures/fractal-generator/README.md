@@ -92,5 +92,18 @@ The diagnostic now also verifies that returning from Console produced a
 new correlated PNG and a canvas paint before trying the drag. Retained
 pixels alone are insufficient: a correlated panel intentionally gates input
 pending a new paint. A Chromium stub checks stale headers, wrong request
-IDs, old paints and matched paint order. This addition was not verified
-by another v86 boot.
+IDs, old paints and matched paint order.
+
+A second isolated v86 run with this diagnostic saw 66 frame colors,
+a new tagged paint on returning from Console (request 13, picture 4),
+and the trusted touch drag reached outbound UART as
+`P 1 270 170`, `M 345 230`, `R 1 470 325`. The only additional tagged
+PNG recorded (request 14, picture 5) was solicited **before** release;
+it cannot attest a new capture after the release. No zoom or persistence
+on returning to portrait was verified. The pinned JAR and backing disk
+SHA-256 values were unchanged.
+
+The witness now prints bounded post-release refresh requests plus the
+guest's PNG tags, SAME, DONE, and TOO_LARGE receipts. Only a PNG for a
+request sent after release advances the visual test; other receipts help
+locate an incomplete capture without counting it as new pixels.
