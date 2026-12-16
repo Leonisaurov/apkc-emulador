@@ -634,6 +634,12 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
   function onMouseMenu(event){
     if(!destroyed&&!finished&&!suspended&&model.sgrMouseButtons&&event.isTrusted&&!event.shiftKey&&mouseCell(event))event.preventDefault();
   }
+  function cancelMultiTouch(event){
+    // A pinch can start outside the grid while its first contact is still
+    // captured here. Once it becomes multi-touch, it is never a guest tap.
+    if(event.isTrusted&&event.touches.length>1&&mousePress?.touch)mousePress=null;
+  }
+  doc.addEventListener("touchstart",cancelMultiTouch,{capture:true,passive:true});
   display.addEventListener("pointerdown",onPointerDown);
   display.addEventListener("pointermove",onPointerMove);
   display.addEventListener("pointerup",onPointerEnd);
@@ -769,6 +775,7 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
       painted=[];
       renderedNodes.clear();renderedImages=null;
       mousePress=null;
+      doc.removeEventListener("touchstart",cancelMultiTouch,true);
       display.removeEventListener("pointerdown",onPointerDown);
       display.removeEventListener("pointermove",onPointerMove);
       display.removeEventListener("pointerup",onPointerEnd);

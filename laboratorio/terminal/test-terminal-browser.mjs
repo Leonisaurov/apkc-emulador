@@ -1281,6 +1281,20 @@ assert flags==getattr(curses, "BUTTON"+sys.argv[1]+"_PRESSED")
       await cdp.send("Input.dispatchTouchEvent",{type:"touchMove",touchPoints:[{x:hit[0]+31,y:hit[1]}]});
       await cdp.send("Input.dispatchTouchEvent",{type:"touchEnd",touchPoints:[]});
       assert.equal(await status(),"quiet","touch dragging remains browser scrolling under 1002");
+      // A second finger outside the grid must cancel the first tap.
+      // Exercise delivery when the browser does not cancel the first pointer for a native pinch.
+      await mpage.evaluate(()=>{document.documentElement.style.touchAction="none";});
+      const first={x:hit[0],y:hit[1],id:1};
+      const second={x:1,y:1,id:2};
+      await cdp.send("Input.dispatchTouchEvent",{type:"touchStart",touchPoints:[first]});
+      await cdp.send("Input.dispatchTouchEvent",{type:"touchStart",touchPoints:[first,second]});
+      await cdp.send("Input.dispatchTouchEvent",{type:"touchEnd",touchPoints:[]});
+      assert.equal(await status(),"quiet","two fingers cannot activate a guest cell");
+      await mpage.evaluate(()=>{document.documentElement.style.touchAction="";});
+      await tap();
+      assert.equal(await status(),textBytes([...txclick(0,true),...txclick(0,false)]),
+        "a fresh single-finger tap still activates the cell");
+      console.log("APKC_CHROMIUM_TERMINAL_SECOND_FINGER_CANCELS_GUEST_TAP_OK");
       await cdp.detach();
     }else{
       const cellWidth=await mpage.locator(".apkc-terminal-cell-probe").evaluate(el=>el.getBoundingClientRect().width);
