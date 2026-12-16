@@ -92,3 +92,18 @@ assert.equal(deletion.screen.images.length,3,"deletion work is bounded independe
 feedDelete(apc("a=d"));
 assert.deepEqual(deletion.screen.images.map(i=>i.protocol),["osc","sixel"]);
 console.log("APKC_KITTY_VISIBLE_DELETE_A_C_P_TRANSFER_AND_PROTOCOL_ISOLATION_OK");
+
+for(const image of [small,pngOsc])for(const [command,column,imageColumn] of [["\x1b[X",2,3],["\x1b[X",3,2],
+    ["\x1b[K",3,2],["\x1b[1K",2,3],["\x1b[J",3,2],["\x1b[1J",2,3],
+    ["\x1b[@",3,2],["\x1b[P",3,2]]){
+  const m=new TerminalModel(8,3),feed=s=>m.write(enc.encode(s));
+  feed("\x1b[2;2H漢\x1b[1;7H"+small+"\x1b[2;"+imageColumn+"H"+image+kitty);
+  feed("\x1b[2;"+column+"H"+command);
+  assert.deepEqual(m.screen.grid[1].slice(1,3).map(c=>c.ch),[" "," "]);
+  const surviving=m.screen.images.map(i=>[i.protocol,i.x,i.y]);
+  // EL/ED backward erase does not affect the unselected row; ED backward does.
+  const expected=command==="\x1b[1J"?[]:[["sixel",6,0]];
+  assert.deepEqual(surviving,[...expected,["apc",imageColumn-1,1]],
+    "an erased wide-text partner removes only overlapping text-coupled graphics");
+}
+console.log("APKC_TERMINAL_ERASE_CONSUMES_WIDE_GLYPH_GRAPHICS_ON_BOTH_EDGES_OK");

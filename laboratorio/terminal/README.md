@@ -340,7 +340,10 @@ terminal externo ni convertir la salida invitada en HTML o URLs:
 
 Las imágenes se anclan a la celda actual sin mover el cursor. iTerm2 acepta
 tamaño en píxeles, celdas o porcentaje de la sesión y la opción de estirar;
-SIXEL aplica la proporción vertical/horizontal del raster. La geometría no cambia
+SIXEL aplica la proporción vertical/horizontal del raster. Cuando un borrado de
+texto alcanza solo la mitad de un carácter de dos columnas, desaparecen las
+imágenes SIXEL o iTerm2 ancladas sobre cualquiera de las dos mitades. Esto no
+cambia el borrado independiente de las imágenes Kitty. La geometría no cambia
 los píxeles decodificados. Quedan fuera recorte parcial, consultas de imágenes,
 IDs, imagen persistente entre
 sesiones, animaciones ni transferencia de archivos. Se guardan hasta cuatro

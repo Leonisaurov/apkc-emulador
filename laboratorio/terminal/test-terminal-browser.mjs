@@ -670,6 +670,17 @@ try{
     console.log("APKC_CHROMIUM_KITTY_CELL_AND_ALL_DELETES_PRESERVE_SIXEL_ITERM_PIXELS_OK");
     await page.evaluate(()=>window.apkcTerminalFixture.output(new TextEncoder().encode("\x1b[2J")));
     await page.waitForFunction(()=>!document.querySelector(".apkc-terminal-image"));
+    // ECH touching the left half of a wide cell also removes the image
+    // deposited on its right half. Kitty retains its independent lifetime.
+    await output("\x1b[2;2H漢\x1b[2;3H"+sixel+kitty);
+    await images.nth(1).waitFor();
+    await output("\x1b[2;2H\x1b[X");
+    await page.waitForFunction(()=>document.querySelectorAll(".apkc-terminal-image").length===1,
+      undefined,{timeout:2500});
+    assert.equal(await images.first().getAttribute("aria-label"),"Imagen Kitty");
+    await output("\x1b[2J");
+    await page.waitForFunction(()=>!document.querySelector(".apkc-terminal-image"));
+    console.log("APKC_CHROMIUM_ERASE_WIDE_PARTNER_CLEARS_TEXT_COUPLED_GRAPHIC_OK");
     const oscBody=value=>"\x1b]1337;"+value+"\x07";
     const escG=value=>"\x1b_G"+value+"\x1b\\";
     const supplied=process.env.APKC_REAL_IMGCAT_MULTIPART;

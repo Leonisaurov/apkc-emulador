@@ -347,6 +347,14 @@ export class TerminalModel {
       i.x>=x1||i.x+this.imageCols(i)<=x0||i.y>=y1||i.y+this.imageRows(i)<=y0);
     if(survivors.length!==b.images.length)b.images=survivors;
   }
+  eraseTextRowImages(x0,x1,y){
+    const row=this.screen.grid[y];
+    // Text edit repairs a double-cell glyph as a unit. Erase text-coupled
+    // graphics in the actual touched cells, before that repair loses the pair.
+    if(row[x0]?.continuation)x0--;
+    if(row[x1]?.continuation)x1++;
+    this.eraseImages(x0,x1,y,y+1);
+  }
   reset(){
     this.bell=false;
     this.clearScrollback();
@@ -441,11 +449,7 @@ export class TerminalModel {
     if(wide&&b.x===this.cols-1){ch="\ufffd";wide=false;}
     const count=wide?2:1, row=b.grid[b.y];
     if(this.insertMode)this.editCharacters("@",count);
-    else if(b.images.length){
-      const first=row[b.x].continuation?b.x-1:b.x;
-      const after=b.x+count+(row[b.x+count-1].widePair&&!row[b.x+count-1].continuation?1:0);
-      this.eraseImages(first,after,b.y,b.y+1);
-    }
+    else if(b.images.length)this.eraseTextRowImages(b.x,b.x+count,b.y);
     const cell=this.printCell(ch);
     if(wide)cell.widePair={};
     if(row[b.x].continuation||row[b.x+count-1].widePair&&!row[b.x+count-1].continuation)
@@ -599,7 +603,7 @@ export class TerminalModel {
   editCharacters(command,count){
     const b=this.screen, row=b.grid[b.y], remaining=this.cols-b.x;
     const n=Math.min(count,remaining), cell=this.eraseCell();
-    if(b.images.length)this.eraseImages(b.x,command==="X"?b.x+n:this.cols,b.y,b.y+1);
+    if(b.images.length)this.eraseTextRowImages(b.x,command==="X"?b.x+n:this.cols,b.y);
     if(command==="@"){
       row.copyWithin(b.x+n,b.x,this.cols-n);
       row.fill(cell,b.x,b.x+n);
@@ -618,18 +622,18 @@ export class TerminalModel {
     if(!screen){
       const range=mode===0?[b.x,this.cols]:mode===1?[0,b.x+1]:mode===2?[0,this.cols]:null;
       if(range){
+        if(b.images.length)this.eraseTextRowImages(...range,b.y);
         fillCells(b.grid[b.y],cell,...range);
-        if(b.images.length)this.eraseImages(range[0],range[1],b.y,b.y+1);
       }
     }else if(mode===0||mode===1||mode===2){
       if(mode===2)this.resetGraphicTransfers();
       if(b.images.length){
         if(mode===2)this.eraseImages(0,this.cols,0,this.rows,true);
         else if(mode===0){
-          this.eraseImages(b.x,this.cols,b.y,b.y+1);
+          this.eraseTextRowImages(b.x,this.cols,b.y);
           this.eraseImages(0,this.cols,b.y+1,this.rows);
         }else{
-          this.eraseImages(0,b.x+1,b.y,b.y+1);
+          this.eraseTextRowImages(0,b.x+1,b.y);
           this.eraseImages(0,this.cols,0,b.y);
         }
       }
