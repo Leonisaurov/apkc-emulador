@@ -1,7 +1,7 @@
 const {chromium}=require('playwright');
 const assert=require('node:assert/strict'),crypto=require('node:crypto'),fs=require('node:fs');
 const [origin, jar, variant='gui']=process.argv.slice(2);
-assert(/^http:\/\/127\.0\.0\.1:\d+$/.test(origin)&&['gui','cli','clipboard','focus'].includes(variant));
+assert(/^http:\/\/127\.0\.0\.1:\d+$/.test(origin)&&['gui','cli','clipboard','focus','multiline'].includes(variant));
 const digest=crypto.createHash('sha256').update(fs.readFileSync(jar)).digest('hex');
 (async()=>{
  const browser=await chromium.launch({executablePath:process.env.CHROME,args:['--disable-background-networking']});
@@ -96,6 +96,43 @@ const digest=crypto.createHash('sha256').update(fs.readFileSync(jar)).digest('he
    const submitted=await page.evaluate(()=>window.proof.tx.filter(([port,data])=>port===2&&data==='I DQ==').length);
    assert.equal(submitted,2,'each Enter must send exactly one CR');
    console.log('APKC_REAL_CONSECUTIVE_COMMANDS_NO_REFOCUS_OK',pid);
+  }else if(variant==='multiline'){
+   await page.context().grantPermissions(["clipboard-read","clipboard-write"],{origin});
+   await page.getByRole("button",{name:"Abrir teclado de la terminal",exact:true}).tap();
+   const focus=()=>page.evaluate(()=>document.activeElement.matches('.apkc-terminal-ime'));
+   assert(await focus());
+   const paste=async text=>{
+    await page.evaluate(async text=>{
+      await navigator.clipboard.writeText(text);
+      window.trustedMultilinePaste=false;
+      document.activeElement.addEventListener('paste',function witness(event){
+        if(event.isTrusted){
+          window.trustedMultilinePaste=true;
+          this.removeEventListener('paste',witness);
+        }
+      });
+    },text);
+    await page.keyboard.press('Control+Shift+V');
+    await page.waitForFunction(()=>window.trustedMultilinePaste);
+   };
+   await paste("ignorar\nesto");
+   await page.keyboard.insertText("a");
+   await visibleText("PASTE_ENABLED");
+   await paste("uno\r\ndos🙂\n");
+   await visibleText("PASTE_EXACT");
+   await paste("ignorar\n\x1b[201~esto");
+   await page.keyboard.press("Enter");
+   assert(await focus(),"explicit Enter did not retain terminal focus");
+   await page.keyboard.press("Control+C");
+   await visibleText("PASTE_DISABLED");
+   await paste("ignorar\nesto");
+   await page.keyboard.insertText("z");
+   await visibleText("PASTE_RESTORED");
+   await page.waitForFunction(()=>window.proof.tty.includes("APKC_TTY_EXIT 0"),null,{timeout:15000});
+   const sent=await page.evaluate(()=>window.proof.tx.filter(([,msg])=>msg.startsWith("I ")));
+   assert.deepEqual(sent,["a","\x1b[200~uno\ndos🙂\n\x1b[201~","\r","\x03","z"]
+      .map(text=>[2,"I "+Buffer.from(text).toString("base64")]));
+   console.log("APKC_REAL_BRACKETED_MULTILINE_PASTE_EXACT_RAW_PTY_EXIT_OK",pid);
   }else if(variant==='clipboard'){
    await page.getByRole("button",{name:"Ampliar terminal",exact:true}).tap();
    await page.getByRole("button",{name:"Ajustar ancho de terminal",exact:true}).tap();

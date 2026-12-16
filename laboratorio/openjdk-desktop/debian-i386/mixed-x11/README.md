@@ -72,6 +72,19 @@ Chromium: copiar no transmite bytes y pegar envía el texto una sola vez
 por la PTY, sin Enter implícito. El mismo proceso responde al pulsar Enter
 y sale con código cero. No prueba un teclado físico de Android.
 
+Para comprobar el pegado multilínea en la PTY real, compila el segundo
+fixture y arranca la distribución estándar en loopback:
+
+    javac --release 17 -encoding UTF-8 BracketedPasteProbe.java
+    jar cfe multiline.jar BracketedPasteProbe BracketedPasteProbe.class
+    CHROME=/ruta/a/chromium node verify-chromium.cjs http://127.0.0.1:PUERTO multiline.jar multiline
+
+El proceso Linux invitado lee exactamente el paquete negociado
+(`CSI ? 2004 h`) con LF normalizados, sin un Enter implícito. Verifica
+los bytes individuales de Enter y Ctrl+C, y que no llega nada al
+intentar pegar fuera del modo o con un delimitador inyectado. El
+fixture restaura los atributos de la PTY antes de salir. El permiso de
+portapapeles de la prueba solo se concede a su navegador de loopback.
 
 ## Presentación de la vista oculta
 
