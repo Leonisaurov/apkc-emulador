@@ -61,9 +61,28 @@ try{
     await cdp.send("Input.imeSetComposition",{text:"",selectionStart:0,selectionEnd:0});
     await page.evaluate(()=>document.querySelector("#resize").focus());
     assert.deepEqual(await page.evaluate(()=>imePackets),["日本"],"cancelled composition is not sent");
+    await page.evaluate(()=>{
+      imeBlurProbe.openKeyboard();
+      document.querySelector("#ime-blur-probe textarea").addEventListener("compositionend",()=>{
+        queueMicrotask(()=>imeBlurProbe.suspend());
+      },{once:true});
+    });
+    await cdp.send("Input.imeSetComposition",{text:"東",selectionStart:1,selectionEnd:1});
+    assert.deepEqual(await page.evaluate(()=>imePackets),["日本"]);
+    await cdp.send("Input.insertText",{text:"東京"});
+    await page.waitForFunction(()=>document.querySelector("#ime-blur-probe .apkc-terminal").hidden);
+    assert.deepEqual(await page.evaluate(()=>imePackets),["日本","東京"],"confirmed IME before GUI switch");
+    await page.evaluate(()=>{
+      imeBlurProbe.resume();
+      imeBlurProbe.openKeyboard();
+    });
+    await cdp.send("Input.imeSetComposition",{text:"未",selectionStart:1,selectionEnd:1});
+    await page.evaluate(()=>imeBlurProbe.suspend());
+    await cdp.send("Input.imeSetComposition",{text:"",selectionStart:0,selectionEnd:0});
+    assert.deepEqual(await page.evaluate(()=>imePackets),["日本","東京"],"view switch never sends a candidate");
     await cdp.detach();
     await page.evaluate(()=>{imeBlurProbe.destroy();document.querySelector("#ime-blur-probe").remove();});
-    console.log("APKC_TERMINAL_CONFIRMED_IME_SURVIVES_FOCUS_HANDOFF_OK");
+    console.log("APKC_TERMINAL_CONFIRMED_IME_SURVIVES_FOCUS_AND_GUI_HANDOFF_OK");
   }
   await surface.focus();
   {

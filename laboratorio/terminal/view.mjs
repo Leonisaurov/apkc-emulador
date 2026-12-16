@@ -459,13 +459,16 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
     if(bytes&&onInput(bytes)!==false&&key==="Enter")editorSubmitted=true;
   }
   function editorCompositionStart(){resetEditor();composing=true;}
-  function editorBlur(){
-    // The delayed input fallback requires focus, but a confirmed native
-    // composition can end just before focus transfers. Only send the
-    // committed event data, never the text of an unfinished candidate.
-    const bytes=canType()&&compositionCommit!==null&&editor.value===compositionText
+  function takeConfirmedComposition(){
+    // Send only the completed native composition confirmed by the editor,
+    // never an unfinished candidate or a canceled composition.
+    const bytes=editor&&canType()&&compositionCommit!==null&&editor.value===compositionText
       ?encodeTerminalText(compositionText):null;
     resetEditor();
+    return bytes;
+  }
+  function editorBlur(){
+    const bytes=takeConfirmedComposition();
     if(bytes)onInput(bytes);
   }
   function flushComposition(){
@@ -669,8 +672,11 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
   }
   function suspend(){
     if(destroyed||suspended)return false;
+    // A GUI switch can suspend the terminal before the DOM blur occurs.
+    const committed=doc.activeElement===editor?takeConfirmedComposition():null;
     suspended=true;
     touchStart=null;resetEditor();
+    if(committed)onInput(committed);
     clearBell();
     releaseSync();
     renderEpoch++;
