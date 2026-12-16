@@ -136,3 +136,35 @@ se recuperan en un mismo PID.
 Con `--wide` la prueba abre una ventana completamente fuera de los
 primeros 640 × 480 píxeles, comprueba su color real y repite el cambio
 entre consola y ventana sin reiniciar Java.
+
+### Foco X11 al girar después de volver de la consola
+
+Este test usa una ventana Swing propia, no 2048. Compila el fixture y el
+cliente X11 ya presente en el repositorio, y ejecuta con la distribución
+estándar mixta en loopback:
+
+```sh
+d=laboratorio/openjdk-desktop/debian-i386/mixed-x11
+mkdir -p "$WORK/classes"
+javac --release 17 -d "$WORK/classes" "$d/OrientedKeyFocusWitness.java" "$d/../X11VisibleWindow.java"
+jar --create --file "$WORK/oriented.jar" --main-class OrientedKeyFocusWitness -C "$WORK/classes" .
+python3 laboratorio/servir.py "$DIST" --java-desktop-only --port 8765
+# En otra terminal:
+CHROME=/ruta/a/chromium node "$d/test-oriented-focus-chromium.cjs" http://127.0.0.1:8765 "$WORK/oriented.jar"
+```
+
+El fixture confirma `GetInputFocus=None` en su X11 local. Tras pasar por
+consola y girar a 825×425, Chromium espera un dibujo nuevo antes de tocar las
+flechas. El comando normal `N left` sale por UART pero Java no recibe
+Left. Activar la opción de foco no envía nada por sí solo; el siguiente
+toque emite `F N up`. El puente reporta que aplicó foco, el fixture
+confirma un dueño X11 no nulo mediante `GetInputFocus` y Java recibe una
+sola tecla Up (código 38). La ventana cambia a verde y el color se conserva
+al volver a 425×825. No se tocó la ventana ni se redujo ninguna protección.
+
+La corrida aislada en Chromium/v86 registró dibujo 1→2 al volver a X11,
+dueño 4194334, cierre normal con `vm=null`, ninguna solicitud externa y
+disco con SHA-256 intacto. La opción de foco del puente es explícita,
+probada con un único fixture escrito para este diagnóstico; no demuestra
+la entrega en 2048, otras apps, otros gestores de ventanas ni teléfonos
+físicos.
