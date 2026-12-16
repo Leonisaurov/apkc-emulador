@@ -5,6 +5,9 @@ No hereda de xterm: anuncia color indexado, posicionamiento y borrado,
 pantalla alternativa, atributos básicos, líneas ACS y teclas concretas.
 Incluye F1–F12, Shift+F1–F12 y Shift+Tab para que las aplicaciones que
 consultan esta descripción distingan esas teclas de secuencias de Escape.
+Anuncia también REP para que ncurses pueda comprimir las tiras de
+caracteres ASCII en vez de transmitir cada celda (verificado con
+ncurses en locale C y Chromium táctil). No cambia el perfil xterm por defecto.
 No declara ratón, título/ventanas, portapapeles, Bluetooth, imágenes,
 color RGB directo, ni compatibilidad completa con ningún emulador.
 

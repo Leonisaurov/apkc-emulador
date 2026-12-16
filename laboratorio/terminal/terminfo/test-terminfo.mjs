@@ -9,7 +9,7 @@ import {encodeKey} from "../view.mjs";
 
 const tmp=mkdtempSync(join(tmpdir(),"apkc-terminfo-"));
 const src=fileURLToPath(new URL("./apkc-256color.ti",import.meta.url));
-const env={PATH:"/usr/bin:/bin",TERMINFO:tmp,TERMINFO_DIRS:tmp,HOME:tmp,TERM:"apkc-256color",LC_ALL:"C.UTF-8"};
+const env={PATH:"/usr/bin:/bin",TERMINFO:tmp,TERMINFO_DIRS:tmp,HOME:tmp,TERM:"apkc-256color",LC_ALL:"C"};
 function native(tool,args){
   const out=spawnSync(tool,args,{env,timeout:15000,maxBuffer:1<<20});
   assert.ifError(out.error);
@@ -34,6 +34,8 @@ try{
   assert.equal(cap("setaf","196"),"\x1b[38;5;196m");
   assert.equal(cap("setab","25"),"\x1b[48;5;25m");
   assert.equal(cap("cup","2","3"),"\x1b[3;4H");
+  assert.equal(cap("rep","88","1"),"X");
+  assert.equal(cap("rep","88","38"),"X\x1b[37b");
   const model=new TerminalModel(16,8);
   const write=(...parts)=>model.write(Buffer.from(parts.join("")));
   write(cap("clear"),"original",cap("smcup"),cap("cup","2","3"),cap("setaf","196"),cap("setab","25"),"A",cap("op"),"B");
@@ -104,15 +106,18 @@ try:
   curses.use_default_colors()
   curses.init_pair(1, 196, 25)
   scr.addstr(2, 3, "NC", curses.color_pair(1) | curses.A_BOLD)
+  scr.addstr(4, 0, "X" * 38 + "done")
   scr.refresh()
   sys.stdout.flush()
 finally:
   os._exit(0 if sys.exc_info()[0] is None else 1)
 `]);
+  assert.ok(output.includes(Buffer.from("X\x1b[37b")),"ncurses chose APKC REP "+JSON.stringify(output.toString()));
   const rendered=new TerminalModel(80,24);
   for(const byte of output) rendered.write(Uint8Array.of(byte));
   rendered.finish();
   assert.deepEqual(rendered.screen.grid[2].slice(3,5).map(c=>[c.ch,c.fg,c.bg,c.bold]),
     [["N",196,25,true],["C",196,25,true]]);
+  assert.equal(rendered.screen.grid[4].map(c=>c.ch).join("").trimEnd(),"X".repeat(38)+"done");
   console.log("APKC_256COLOR_TERMINFO_TIC_TPUT_NCURSES_MODEL_OK");
 }finally{rmSync(tmp,{recursive:true,force:true});}

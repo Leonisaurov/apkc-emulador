@@ -5,6 +5,7 @@ import {readFile,mkdtemp,writeFile,rm} from "node:fs/promises";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {createRequire} from "node:module";
+import {fileURLToPath} from "node:url";
 const {chromium}=createRequire(import.meta.url)("playwright");
 const root=new URL("./",import.meta.url);
 const types={"/fixture.html":"text/html","/terminal.css":"text/css","/view.mjs":"text/javascript","/model.mjs":"text/javascript","/wire.mjs":"text/javascript","/sixel.mjs":"text/javascript","/iterm-image.mjs":"text/javascript","/kitty-image.mjs":"text/javascript","/iterm-multipart.mjs":"text/javascript","/kitty-multipart.mjs":"text/javascript","/image-geometry.mjs":"text/javascript"};
@@ -1809,6 +1810,38 @@ assert curses.getmouse()[1:]==(4,3,0,curses.REPORT_MOUSE_POSITION)
   assert.equal(await wide.locator(".apkc-terminal-wide").count(),0);
   await wide.close();
   console.log("APKC_CHROMIUM_CJK_WIDE_COMBINING_AND_EXACT_COLUMN_LAYOUT_OK");
+
+  {
+    const scratch=await mkdtemp(join(tmpdir(),"apkc-rep-"));
+    const native=await browser.newPage({viewport:{width:390,height:740},isMobile:true,hasTouch:true});
+    try{
+      const source=fileURLToPath(new URL("./terminfo/apkc-256color.ti",root));
+      const env={...process.env,TERM:"apkc-256color",TERMINFO:scratch,
+        TERMINFO_DIRS:scratch,LC_ALL:"C",COLUMNS:"80",LINES:"24"};
+      execFileSync("tic",["-x","-o",scratch,source],{env,timeout:3000});
+      const bytes=execFileSync("python3",["-c",`
+import curses, os, sys
+w=curses.initscr()
+w.addstr(0, 0, "X" * 38 + "done")
+w.refresh()
+sys.stdout.flush()
+os._exit(0)
+`],{env,timeout:3000});
+      assert.ok(bytes.includes(Buffer.from("X\x1b[37b")),"native curses uses APKC REP");
+      await native.goto(url+"/fixture.html");
+      await native.evaluate(packet=>{
+        const t=window.apkcTerminalFixture;
+        t.output(Uint8Array.of(27,99));
+        for(const byte of packet)t.output(Uint8Array.of(byte));
+      },[...bytes]);
+      await native.getByText("X".repeat(38)+"done",{exact:true}).waitFor();
+      assert.equal((await native.locator(".apkc-terminal-row").first().textContent()).trimEnd(),"X".repeat(38)+"done");
+      console.log("APKC_CHROMIUM_CUSTOM_TERMINFO_NCURSES_REP_OK");
+    }finally{
+      await native.close();
+      await rm(scratch,{recursive:true,force:true});
+    }
+  }
 
   const synchronized=await browser.newPage({viewport:{width:390,height:740},isMobile:true,hasTouch:true});
   const syncTi=await mkdtemp(join(tmpdir(),"apkc-sync-"));
