@@ -1455,3 +1455,25 @@ console.log("APKC_TERMINAL_DEC_COLUMNS_INSIDE_MARGINS_WITH_STATIONARY_CURSOR_OK"
   assert.deepEqual(stream("\x1b[2$w"),["\x1bP2$u\x1b\\"]);
   console.log("APKC_TERMINAL_DEC_TAB_STATE_RESTORE_ATOMIC_AND_BOUNDED_OK");
 }
+
+{
+  const linux=new TerminalModel(20,4), stream=value=>send(value,linux);
+  stream("\x1b[3;9H\x1b[?25h\x1b[?0c");
+  assert.equal(linux.cursorStyle,4,"Linux cnorm selects the underline");
+  for(const ch of "\x1b[?25h\x1b[?8c")stream(ch);
+  assert.equal(linux.cursorStyle,2,"Linux cvvis selects a block");
+  stream("\x1b[?1c");
+  assert.equal(linux.linuxCursorHidden,true);
+  assert.deepEqual(stream("\x1b[?25$p\x1b[6n"),["\x1b[?25;1$y","\x1b[3;9R"]);
+  stream("\x1b[?8;16c\x1b[?9c");
+  assert.equal(linux.linuxCursorHidden,true,"unsupported VGA controls are inert");
+  stream("\x1b[5 q");
+  assert.equal(linux.linuxCursorHidden,false);
+  assert.equal(linux.cursorStyle,5,"a standard explicit style restores a usable cursor");
+  stream("\x1b[?1c\x1b[!p");
+  assert.equal(linux.linuxCursorHidden,false);
+  assert.equal(linux.cursorStyle,2);
+  stream("\x1b[?1c\x1bc");
+  assert.equal(linux.linuxCursorHidden,false);
+  console.log("APKC_TERMINAL_LINUX_CURSOR_SHAPES_AND_VISIBILITY_OK");
+}

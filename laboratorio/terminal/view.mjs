@@ -338,7 +338,7 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
     }
     for(let y=0;y<model.rows;y++){
       const cells=data.grid[y];
-      const cursor=model.cursorVisible&&y===data.y?data.x:-1;
+      const cursor=model.cursorVisible&&!model.linuxCursorHidden&&y===data.y?data.x:-1;
       const cursorStyle=cursor<0?0:model.cursorStyle;
       const old=painted[y];
       if(!needsRepaint&&old?.cursor===cursor&&old.cursorStyle===cursorStyle&&old.cells.length===cells.length&&

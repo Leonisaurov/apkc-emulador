@@ -611,3 +611,13 @@ La lista reemplaza las tabulaciones, sin mover el cursor. Este subconjunto
 acepta columnas crecientes de la página activa y aplica toda la lista
 o ninguna, incluso cuando la secuencia llega fragmentada. No se incluye
 el informe ni la restauración de los atributos del cursor.
+
+
+### Cursor con `TERM=linux`
+
+Los comandos de ncurses `cnorm`, `civis`, y `cvvis` combinan
+DECTCEM con la [forma VGA de Linux](https://docs.kernel.org/admin-guide/vga-softcursor.html).
+APKC representa `CSI ? 0 c` como subrayado, `CSI ? 1 c` como forma oculta
+y `CSI ? 8 c` como bloque. La forma oculta no modifica el estado DECTCEM.
+No se interpretan los demás parámetros VGA ni se modifica el cursor del
+anfitrión.

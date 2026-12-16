@@ -1950,6 +1950,25 @@ assert curses.getmouse()[1:]==(4,3,0,curses.REPORT_MOUSE_POSITION)
   await presentationPage.close();
   console.log("APKC_TOUCH_CHROMIUM_NCURSES_TAB_AND_VIRTUAL_PAGE_REPORTS_OK");
 
+  const linuxCursorPage=await browser.newPage({viewport:{width:390,height:740},isMobile:true,hasTouch:true});
+  await linuxCursorPage.goto(url+"/fixture.html");
+  await linuxCursorPage.waitForFunction(()=>Boolean(window.apkcTerminalFixture));
+  const linuxCursor=linuxCursorPage.locator(".apkc-terminal-cursor");
+  const linuxOutput=async bytes=>linuxCursorPage.evaluate(bytes=>apkcTerminalFixture.output(Uint8Array.from(bytes)),Array.from(bytes));
+  const linuxCap=cap=>execFileSync("tput",["-T","linux",cap]);
+  for(const byte of linuxCap("cnorm"))await linuxOutput([byte]);
+  await linuxCursorPage.locator('.apkc-terminal-cursor[data-cursor-style="4"]').waitFor();
+  await linuxOutput(linuxCap("cvvis"));
+  await linuxCursorPage.locator('.apkc-terminal-cursor[data-cursor-style="2"]').waitFor();
+  await linuxOutput(linuxCap("civis"));
+  await linuxCursor.waitFor({state:"hidden"});
+  await linuxOutput(Buffer.from("\x1b[?25h"));
+  assert.equal(await linuxCursor.count(),0,"hardware-hidden and DECTCEM remain independent");
+  await linuxOutput(linuxCap("cnorm"));
+  await linuxCursorPage.locator('.apkc-terminal-cursor[data-cursor-style="4"]').waitFor();
+  await linuxCursorPage.close();
+  console.log("APKC_TOUCH_CHROMIUM_LINUX_NCURSES_CURSOR_SHAPES_OK");
+
 
 }finally{
   if(browser)await browser.close();

@@ -136,7 +136,7 @@ export class TerminalModel {
     this.historyVersion=0;this.clearScrollback();
     this.attr=normal;
     this.styleStack=[];this.styleOverflow=0;this.savedDecModes=new Map();
-    this.cursorVisible=true;this.cursorStyle=2;this.applicationCursor=false;this.applicationKeypad=false;this.bracketedPaste=false;this.focusReporting=false;this.synchronizedOutput=false;this.alternateScroll=false;this.autoWrap=true;this.insertMode=false;this.newLineMode=false;this.backarrowSendsBs=false;this.reverseScreen=false;
+    this.cursorVisible=true;this.cursorStyle=2;this.linuxCursorHidden=false;this.applicationCursor=false;this.applicationKeypad=false;this.bracketedPaste=false;this.focusReporting=false;this.synchronizedOutput=false;this.alternateScroll=false;this.autoWrap=true;this.insertMode=false;this.newLineMode=false;this.backarrowSendsBs=false;this.reverseScreen=false;
     this.bell=false;this.mouseModeVersion=0;this.resetMouseModes();
     this.resetTabs();
     this.decoder=new TextDecoder("utf-8");
@@ -354,7 +354,7 @@ export class TerminalModel {
     this.clearAlternate();
     this.attr=normal;
     this.styleStack=[];this.styleOverflow=0;this.savedDecModes=new Map();
-    this.cursorVisible=true;this.cursorStyle=2;this.applicationCursor=false;this.applicationKeypad=false;this.bracketedPaste=false;this.focusReporting=false;this.synchronizedOutput=false;this.resetMouseModes();this.alternateScroll=false;this.autoWrap=true;this.insertMode=false;this.newLineMode=false;this.backarrowSendsBs=false;this.reverseScreen=false;
+    this.cursorVisible=true;this.cursorStyle=2;this.linuxCursorHidden=false;this.applicationCursor=false;this.applicationKeypad=false;this.bracketedPaste=false;this.focusReporting=false;this.synchronizedOutput=false;this.resetMouseModes();this.alternateScroll=false;this.autoWrap=true;this.insertMode=false;this.newLineMode=false;this.backarrowSendsBs=false;this.reverseScreen=false;
     this.resetTabs();
     this.resetGraphicTransfers();
     this.decoder=new TextDecoder("utf-8");
@@ -788,7 +788,7 @@ export class TerminalModel {
     // Reset the supported VT controls to this terminal's defaults without
     // replacing the active page, its text/images, custom tabs or live cursor.
     const b=this.screen;
-    this.attr=normal;this.cursorVisible=true;this.cursorStyle=2;
+    this.attr=normal;this.cursorVisible=true;this.cursorStyle=2;this.linuxCursorHidden=false;
     this.applicationCursor=false;this.applicationKeypad=false;
     this.insertMode=false;this.autoWrap=true;
     b.origin=false;b.top=0;b.bottom=this.rows-1;b.wrap=false;
@@ -885,6 +885,7 @@ export class TerminalModel {
     // XTerm/VT520 DECSCUSR has exactly one SP intermediate before q.
     if(final==="q"&&/^[0-6]? $/.test(seq)){
       this.cursorStyle=Number(seq.trim())||1;
+      this.linuxCursorHidden=false;
       return;
     }
     // DECRQM: report only virtual model state through the shared reply budget.
@@ -923,6 +924,13 @@ export class TerminalModel {
     if(parts.length>MAX_PARAMS)return;
     const p=parts.map(x=>clamp(Number(x),0,9999));
     if(priv){
+      // Linux ncurses cnorm/civis/cvvis send these VGA cursor controls
+      // in addition to DECTCEM. Use only their virtual shape/visibility.
+      if(final==="c"&&/^\?[018]$/.test(seq)){
+        this.linuxCursorHidden=seq==="?1";
+        if(!this.linuxCursorHidden)this.cursorStyle=seq==="?0"?4:2;
+        return;
+      }
       if(final==="W"&&seq==="?5"){this.resetTabs();return;} // DECST8C
       if(final==="n"&&seq==="?6"){
         if(replies&&replies.length<MAX_TERMINAL_REPLY_BURST){
@@ -1183,7 +1191,7 @@ export class TerminalModel {
       else if(ch==="="||ch===">")this.applicationKeypad=ch==="=";
       else if(ch==="n"||ch==="o")this.screen.gl=ch==="n"?2:3;
       else if(this.singleShiftControl(n+64)||this.indexControl(n+64))return;
-      else if(ch==="c"){this.clearScrollback();this.resetGraphicTransfers();this.resetTabs();this.main=this.newScreen();this.clearAlternate();this.attr=normal;this.styleStack=[];this.styleOverflow=0;this.savedDecModes=new Map();this.cursorVisible=true;this.cursorStyle=2;this.applicationCursor=false;this.applicationKeypad=false;this.bracketedPaste=false;this.focusReporting=false;this.synchronizedOutput=false;this.resetMouseModes();this.alternateScroll=false;this.autoWrap=true;this.insertMode=false;this.newLineMode=false;this.backarrowSendsBs=false;this.reverseScreen=false;}
+      else if(ch==="c"){this.clearScrollback();this.resetGraphicTransfers();this.resetTabs();this.main=this.newScreen();this.clearAlternate();this.attr=normal;this.styleStack=[];this.styleOverflow=0;this.savedDecModes=new Map();this.cursorVisible=true;this.cursorStyle=2;this.linuxCursorHidden=false;this.applicationCursor=false;this.applicationKeypad=false;this.bracketedPaste=false;this.focusReporting=false;this.synchronizedOutput=false;this.resetMouseModes();this.alternateScroll=false;this.autoWrap=true;this.insertMode=false;this.newLineMode=false;this.backarrowSendsBs=false;this.reverseScreen=false;}
       return;
     }
     if(this.state==="csi"||this.state==="csiDiscard"){
