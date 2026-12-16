@@ -455,7 +455,7 @@ export class TerminalModel {
     const b=this.screen;
     let wide=doubleCell(ch);
     if(b.wrap||(wide&&this.autoWrap&&this.cols>1&&b.x===this.cols-1)){
-      b.x=0;this.linefeed(true);
+      b.x=0;this.linefeed();
     }
     if(wide&&b.x===this.cols-1){ch="\ufffd";wide=false;}
     const count=wide?2:1, row=b.grid[b.y];
@@ -492,11 +492,13 @@ export class TerminalModel {
     if(this.screen.protectedText)cell.protectedText=true;
     return cell;
   }
-  linefeed(natural=false){
+  linefeed(){
     const b=this.screen;
     b.wrap=false;
     if(b.y===b.bottom){
-      if(natural&&b===this.main&&b.top===0&&b.bottom===this.rows-1)this.archiveLine(b.grid[0]);
+      // LF, VT, FF, IND and NEL all take the same output-scroll path.
+      // Programmatic edits and CSI scrolling call shiftLines directly.
+      if(b===this.main&&b.top===0&&b.bottom===this.rows-1)this.archiveLine(b.grid[0]);
       this.shiftLines(b.top,b.bottom,1,false);
     }
     else if(b.y<this.rows-1)b.y++;
@@ -1137,7 +1139,7 @@ export class TerminalModel {
     else if(n===13)this.cursor(0,this.screen.y);
     else if(n===10||n===11||n===12){
       if(this.newLineMode)this.cursor(0,this.screen.y);
-      this.linefeed(n===10);
+      this.linefeed();
     }
     else if(n===8)this.cursor(this.screen.x-1,this.screen.y);
     else if(n===9)this.tab(1,true);

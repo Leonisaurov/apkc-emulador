@@ -2049,6 +2049,29 @@ assert curses.getmouse()[1:]==(4,3,0,curses.REPORT_MOUSE_POSITION)
   await screenCursorPage.close();
   console.log("APKC_TOUCH_CHROMIUM_SCREEN_NCURSES_CURSOR_EMPHASIS_OK");
 
+  const archivePage=await browser.newPage({viewport:{width:390,height:740},isMobile:true,hasTouch:true});
+  await archivePage.goto(url+"/fixture.html");
+  await archivePage.waitForFunction(()=>Boolean(window.apkcTerminalFixture));
+  const hist=archivePage.getByLabel("Texto de la salida anterior");
+  await archivePage.getByText("Salida anterior",{exact:true}).tap();
+  const archiveOutput=bytes=>archivePage.evaluate(bytes=>apkcTerminalFixture.output(Uint8Array.from(bytes)),Array.from(bytes));
+  const archiveCap=(term,cap,...args)=>execFileSync("tput",["-T",term,cap,...args]);
+  await archiveOutput(Buffer.concat([Buffer.from("\x1bcHEAD\r\nSECOND"),archiveCap("vt220","cup","23","4"),Buffer.from("END")]));
+  const ind=archiveCap("vt220","ind"), nel=archiveCap("xterm-256color","nel");
+  for(const bytes of [ind,nel])for(const byte of bytes)await archiveOutput([byte]);
+  await hist.filter({hasText:"SECOND"}).waitFor({timeout:2000});
+  assert.equal(await hist.textContent(),"HEAD\nSECOND");
+  await archiveOutput(Buffer.concat([archiveCap("xterm-256color","csr","3","23"),
+    archiveCap("xterm-256color","cup","23","4"),ind,nel,Buffer.from("REGIONAL")]));
+  await archivePage.locator(".apkc-terminal-row").filter({hasText:"REGIONAL"}).waitFor({timeout:2000});
+  assert.equal(await hist.textContent(),"HEAD\nSECOND","regional redraw cannot add scrollback");
+  await archiveOutput(Buffer.concat([archiveCap("xterm-256color","smcup"),archiveCap("xterm-256color","csr","0","23"),
+    archiveCap("xterm-256color","cup","23","4"),ind,nel,archiveCap("xterm-256color","rmcup"),Buffer.from("RESTORED")]));
+  await archivePage.locator(".apkc-terminal-row").filter({hasText:"RESTORED"}).waitFor({timeout:2000});
+  assert.equal(await hist.textContent(),"HEAD\nSECOND","alternate screen cannot add scrollback");
+  await archivePage.close();
+  console.log("APKC_TOUCH_CHROMIUM_NCURSES_INDEX_NEXTLINE_PRESERVE_PRIMARY_SCROLLBACK_OK");
+
 }finally{
   if(browser)await browser.close();
   server.close();

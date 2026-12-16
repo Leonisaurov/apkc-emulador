@@ -1045,6 +1045,26 @@ wrappingHistory.clearScrollback();
 assert.deepEqual(wrappingHistory.previousOutput(),[]);
 console.log("APKC_TERMINAL_SCROLLBACK_MAIN_NATURAL_REDACTED_LIMIT_CLEAR_AND_EXIT_OK");
 
+const tputArchive=(term,cap)=>execFileSync("tput",["-T",term,cap]).toString();
+const vt220Ind=tputArchive("vt220","ind"), xtermNel=tputArchive("xterm-256color","nel");
+assert.deepEqual([vt220Ind,xtermNel],["\x1bD","\x1bE"]);
+for(const [advance,column] of [[vt220Ind,3],[xtermNel,0],["\u0084",3],["\u0085",0],
+    ["\n",3],["\v",3],["\f",3]]){
+  const h=new TerminalModel(10,3);
+  send("HEAD\r\nMIDDLE\r\nEND",h);
+  assert.deepEqual(h.previousOutput(),[],"moving within the page has not scrolled");
+  for(const byte of advance)send(byte,h);
+  assert.deepEqual(h.previousOutput(),["HEAD"],`archive lost for ${JSON.stringify(advance)}`);
+  assert.deepEqual([h.screen.y,h.screen.x],[2,column]);
+  assert.deepEqual([row(0,h).trimEnd(),row(1,h).trimEnd()],["MIDDLE","END"]);
+  send("\x1b[2;3r\x1b[3;2H"+advance,h);
+  assert.deepEqual(h.previousOutput(),["HEAD"],"partial screen does not become history");
+  send("\x1b[?1049h\x1b[r\x1b[3;2H"+advance+"\x1b[?1049l",h);
+  assert.deepEqual(h.previousOutput(),["HEAD"],"alternate screen does not become history");
+}
+console.log("APKC_TERMINAL_REAL_NCURSES_INDEX_NEXTLINE_AND_VERTICAL_FEEDS_ARCHIVE_OK");
+
+
 const legacy=new TerminalModel(8,4);
 send("MAIN\x1b[31m\x1b7\x1b[?4",legacy);send("7hALT",legacy);
 assert.equal(row(0,legacy).trim(),"ALT");

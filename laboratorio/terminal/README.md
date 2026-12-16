@@ -40,8 +40,12 @@ misma vista a una JVM en el invitado preparado con PTY.
   pantalla, inserción/eliminación/borrado de caracteres en una fila,
   región de desplazamiento vertical con posición relativa del cursor (DEC DECOM),
   inserción y eliminación de líneas, y desplazamiento de la región sin mover el cursor
-  (SU: `CSI S`; SD: `CSI T` o `CSI ^`; no activa seguimiento del ratón),
-  [desplazamiento horizontal ECMA-48 SL/SR](https://ecma-international.org/wp-content/uploads/ECMA-48_5th_edition_june_1991.pdf)
+  (SU: `CSI S`; SD: `CSI T` o `CSI ^`; no activa seguimiento del ratón).
+  Al llegar al fin de la pantalla principal completa, LF, VT, FF y los
+  comandos de ncurses `ind` (VT220) y `nel` (xterm) conservan la línea
+  saliente en **Salida anterior**. El desplazamiento explícito, las regiones
+  parciales y la pantalla alternativa no agregan historial.
+  También hay [desplazamiento horizontal ECMA-48 SL/SR](https://ecma-international.org/wp-content/uploads/ECMA-48_5th_edition_june_1991.pdf)
   (`CSI Ps SP @` / `CSI Ps SP A`) dentro de la región vertical y en
   todo el ancho, sin mover el cursor ni añadir historial; conserva las
   imágenes que caben completas y descarta las parcialmente recortadas.
