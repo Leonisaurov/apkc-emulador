@@ -657,3 +657,10 @@ El énfasis no cambia la visibilidad DECTCEM ni la forma o el parpadeo de
 DECSCUSR, tal como el modo no privado está separado de la visibilidad en
 [GNU Screen](https://sources.debian.org/src/screen/5.0.1-3/ansi.c/#L4073).
 Node y Chromium táctil comprueban los bytes reales de ambos comandos.
+
+La terminal también reconoce Back Index (`ESC 6`) y Forward Index (`ESC 9`),
+según [el manual de VT420](https://vaxhaven.com/images/5/55/EK-VT420-RM-002.pdf#page=199).
+Mueven el cursor una columna; en el borde, si el cursor está dentro de la
+región vertical activa, desplazan sus columnas sin agregar historial. Esta
+implementación usa todo el ancho virtual y no anuncia márgenes horizontales
+configurables.

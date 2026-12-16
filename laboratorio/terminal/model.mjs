@@ -534,12 +534,20 @@ export class TerminalModel {
       grid.splice(bottom-n+1,0,...replacement);
     }
   }
-  shiftColumns(count,right){
+  horizontalIndex(back){
+    const b=this.screen, edge=back?0:this.cols-1;
+    if(b.x!==edge){this.cursor(b.x+(back?-1:1),b.y);return;}
+    // With no configurable horizontal margins, only the active vertical
+    // scroll region may shift. DEC index inserts an unstyled blank column.
+    b.wrap=false;
+    if(b.y>=b.top&&b.y<=b.bottom)this.shiftColumns(1,back,blank);
+  }
+  shiftColumns(count,right,fill=this.eraseCell()){
     const b=this.screen, cost=(b.bottom-b.top+1)*this.cols;
     if(cost>this.explicitScrollWork)return;
     this.explicitScrollWork-=cost;
     const n=Math.min(count,this.cols), shift=right?n:-n;
-    const erased=Array(n).fill(this.eraseCell());
+    const erased=Array(n).fill(fill);
     for(let y=b.top;y<=b.bottom;y++){
       const row=b.grid[y];
       b.grid[y]=right?erased.concat(row.slice(0,this.cols-n)):row.slice(n).concat(erased);
@@ -1209,6 +1217,7 @@ export class TerminalModel {
       if(ch==="Z")this.reportDeviceAttributes(replies); // legacy DECID (vt100 u9)
       else if(ch==="7")this.save(true);
       else if(ch==="8")this.restore(true);
+      else if(ch==="6"||ch==="9")this.horizontalIndex(ch==="6");
       else if(ch==="="||ch===">")this.applicationKeypad=ch==="=";
       else if(ch==="n"||ch==="o")this.screen.gl=ch==="n"?2:3;
       else if(this.singleShiftControl(n+64)||this.indexControl(n+64))return;

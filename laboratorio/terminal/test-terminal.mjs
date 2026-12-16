@@ -1555,3 +1555,29 @@ console.log("APKC_TERMINAL_DEC_COLUMNS_INSIDE_MARGINS_WITH_STATIONARY_CURSOR_OK"
   assert.deepEqual(bytes(" ",{ctrlKey:true}),Uint8Array.of(0));
   console.log("APKC_TERMINAL_DIRECT_KEY_TEXT_USES_THE_SAME_CONTROL_FILTER_OK");
 }
+
+// VT420 Back/Forward Index (ESC 6/9), with the existing full-width margins.
+const hindex=new TerminalModel(8,4);
+const hi=value=>send(value,hindex);
+hi("\x1b[1;1HHEAD\x1b[2;1HABCDE\x1b[3;1H12345\x1b[4;1HTAIL\x1b[2;3r");
+hi("\x1b[2;3H\x1b");
+assert.deepEqual(hi("6\x1b[6n"),["\x1b[2;2R"]);
+assert.deepEqual(hi("\x1b9\x1b[6n"),["\x1b[2;3R"]);
+hi("\x1b[31;44m\x1b[2;1H\x1b6");
+assert.equal(row(1,hindex)," ABCDE  ");
+assert.equal(row(2,hindex)," 12345  ");
+assert.equal(hindex.screen.grid[1][0].bg,-1,"insert an unstyled cell");
+assert.equal(row(0,hindex),"HEAD    ");
+assert.equal(row(3,hindex),"TAIL    ");
+assert.deepEqual(hi("\x1b[3;8H\x1b9\x1b[6n"),["\x1b[3;8R"]);
+assert.equal(row(1,hindex),"ABCDE   ");
+assert.equal(row(2,hindex),"12345   ");
+hi("\x1b[1;1H\x1b6\x1b[4;8H\x1b9");
+assert.equal(row(0,hindex),"HEAD    ","edge outside margins cannot scroll the region");
+assert.equal(row(3,hindex),"TAIL    ");
+assert.deepEqual(hindex.previousOutput(),[]);
+hi("\x1b[?1049h\x1b[1;1H界A\x1b[1;8H\x1b9");
+assert.equal(row(0,hindex)," A      ","clipped wide glyph is erased");
+hi("\x1b[?1049l");
+assert.equal(row(1,hindex),"ABCDE   ","alternate does not alter main buffer");
+console.log("APKC_TERMINAL_VT420_HORIZONTAL_INDEX_OK");

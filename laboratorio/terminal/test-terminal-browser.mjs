@@ -2072,6 +2072,27 @@ assert curses.getmouse()[1:]==(4,3,0,curses.REPORT_MOUSE_POSITION)
   await archivePage.close();
   console.log("APKC_TOUCH_CHROMIUM_NCURSES_INDEX_NEXTLINE_PRESERVE_PRIMARY_SCROLLBACK_OK");
 
+  const horizontalPage=await browser.newPage({viewport:{width:390,height:740},isMobile:true,hasTouch:true});
+  await horizontalPage.goto(url+"/fixture.html");
+  await horizontalPage.waitForFunction(()=>Boolean(window.apkcTerminalFixture));
+  const hOutput=bytes=>horizontalPage.evaluate(bytes=>apkcTerminalFixture.output(Uint8Array.from(bytes)),Array.from(bytes));
+  const hRows=horizontalPage.locator(".apkc-terminal-row");
+  const vcap=(cap,...args)=>execFileSync("tput",["-T","xterm-256color",cap,...args]);
+  await hOutput(Buffer.concat([Buffer.from("\x1bcHEAD\r\nABCDE\r\nSTAY"),vcap("csr","1","2"),
+    vcap("cup","1","2"),Buffer.from("\x1b")]));
+  await hOutput(Buffer.from("6X"));
+  await hRows.nth(1).filter({hasText:"AXCDE"}).waitFor({timeout:2000});
+  await hOutput(Buffer.concat([vcap("cup","1","0"),Buffer.from("\x1b6")]));
+  await hRows.nth(1).filter({hasText:/^ AXCDE/}).waitFor({timeout:2000});
+  await hRows.nth(2).filter({hasText:/^ STAY/}).waitFor({timeout:2000});
+  await hRows.nth(0).filter({hasText:/^HEAD/}).waitFor({timeout:2000});
+  await hOutput(Buffer.concat([vcap("cup","2","79"),Buffer.from("\x1b9")]));
+  await hRows.nth(1).filter({hasText:/^AXCDE/}).waitFor({timeout:2000});
+  await hRows.nth(2).filter({hasText:/^STAY/}).waitFor({timeout:2000});
+  assert.match(await hRows.nth(0).textContent(),/^HEAD/);
+  await horizontalPage.close();
+  console.log("APKC_TOUCH_CHROMIUM_VT420_HORIZONTAL_INDEX_OK");
+
 }finally{
   if(browser)await browser.close();
   server.close();
