@@ -16,6 +16,7 @@ const APPLICATION_KEYPAD={
   NumpadSubtract:"m",NumpadDecimal:"n",NumpadDivide:"o",NumpadEqual:"X",NumpadEnter:"M"
 };
 const enc=new TextEncoder();
+const CTRL_PUNCTUATION=new Map([[" ",0],["@",0],["[",27],["\\",28],["]",29],["^",30],["_",31],["?",127]]);
 function usesApplicationKeypad(event,enabled){
   return enabled&&!event.shiftKey&&!event.ctrlKey&&!event.altKey&&!event.metaKey&&
     !event.getModifierState?.("NumLock")&&!event.getModifierState?.("AltGraph")&&
@@ -95,8 +96,8 @@ export function encodeKey(event,applicationCursor=false,applicationKeypad=false,
   }
   if(event.ctrlKey){
     const c=/^[A-Za-z]$/.test(key)?key.toUpperCase().charCodeAt(0):0;
-    const code=c>=65&&c<=90?c-64:{" ":"\0","@":"\0","[":"\x1b","\\":"\x1c","]":"\x1d","^":"\x1e","_":"\x1f","?":"\x7f"}[key];
-    return code===undefined?null:typeof code==="number"?Uint8Array.of(code):enc.encode(code);
+    const code=c>=65&&c<=90?c-64:CTRL_PUNCTUATION.get(key);
+    return code===undefined?null:Uint8Array.of(code);
   }
   // Browser reports a physical Numpad code even when Num Lock is off
   // and its key label is a navigation key. Keep main/touch keys separate.
@@ -106,7 +107,9 @@ export function encodeKey(event,applicationCursor=false,applicationKeypad=false,
   if(key==="Tab"&&event.shiftKey)return enc.encode("\x1b[Z");
   if(applicationCursor&&Object.hasOwn(APPLICATION_CURSOR,key))return enc.encode("\x1bO"+APPLICATION_CURSOR[key]);
   if(Object.hasOwn(ANSI_KEYS,key))return enc.encode(ANSI_KEYS[key]);
-  return [...key].length===1?enc.encode(key):null;
+  // A browser key label supplies text only; wire controls come from
+  // the explicit key and modifier cases above.
+  return typeof key==="string"&&[...key].length===1?encodeTerminalText(key):null;
 }
 
 // A per-session bucket, independent of parser resets and UART chunk sizes.

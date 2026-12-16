@@ -1477,3 +1477,21 @@ console.log("APKC_TERMINAL_DEC_COLUMNS_INSIDE_MARGINS_WITH_STATIONARY_CURSOR_OK"
   assert.equal(linux.linuxCursorHidden,false);
   console.log("APKC_TERMINAL_LINUX_CURSOR_SHAPES_AND_VISIBILITY_OK");
 }
+
+{
+  // Browser key labels are virtual text, not a way around the IME/paste
+  // control filter. Explicitly supported navigation/terminal keys stay valid.
+  const bytes=(key,extras={})=>encodeKey({key,...extras});
+  for(const key of ["\x00","\x07","\x1b","\x7f","\x85","\x9b","\ud800","\udfff"])
+    assert.equal(bytes(key),null,"direct text rejects non-text U+"+key.charCodeAt(0).toString(16));
+  for(const key of ["constructor","__proto__","toString","hasOwnProperty"])
+    assert.equal(bytes(key,{ctrlKey:true}),null,"unknown Ctrl labels do not inherit object properties");
+  for(const key of ["a","ñ","界","🙂"])
+    assert.deepEqual(bytes(key),encodeTerminalText(key));
+  assert.deepEqual(bytes("Enter"),Uint8Array.of(13));
+  assert.deepEqual(bytes("Backspace"),Uint8Array.of(127));
+  assert.deepEqual(bytes("c",{ctrlKey:true}),Uint8Array.of(3));
+  assert.deepEqual(bytes("[",{ctrlKey:true}),Uint8Array.of(27));
+  assert.deepEqual(bytes(" ",{ctrlKey:true}),Uint8Array.of(0));
+  console.log("APKC_TERMINAL_DIRECT_KEY_TEXT_USES_THE_SAME_CONTROL_FILTER_OK");
+}
