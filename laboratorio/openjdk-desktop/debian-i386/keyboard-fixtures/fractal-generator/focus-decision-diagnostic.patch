@@ -1,0 +1,14 @@
+diff --git a/laboratorio/openjdk-desktop/debian-i386/SwingGuestSerialDisplay.java b/laboratorio/openjdk-desktop/debian-i386/SwingGuestSerialDisplay.java
+index 8b64084..f8257fb 100644
+--- a/laboratorio/openjdk-desktop/debian-i386/SwingGuestSerialDisplay.java
++++ b/laboratorio/openjdk-desktop/debian-i386/SwingGuestSerialDisplay.java
+@@ -428,6 +428,9 @@ public final class SwingGuestSerialDisplay {
+                         } catch (java.io.IOException ignored) {
+                             // An unconfirmed owner must not receive a speculative opted-in key.
+                         }
++                        System.out.println("APKC_DIAGNOSTIC_FOCUS_DECISION "+
++                                (decision==X11VisibleWindow.FOCUS_ACCEPTED?"acquired":
++                                 decision==X11VisibleWindow.FOCUS_ALREADY_OWNED?"already-owned":"refused"));
+                         if(decision==X11VisibleWindow.FOCUS_ACCEPTED)
+                             System.out.println("APKC_LOCAL_JAR_EXPLICIT_KEY_FOCUS_APPLIED");
+                         if(decision!=X11VisibleWindow.FOCUS_REFUSED)key(robot,code);

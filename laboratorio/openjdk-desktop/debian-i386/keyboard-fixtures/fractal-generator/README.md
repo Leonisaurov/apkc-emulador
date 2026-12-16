@@ -32,3 +32,32 @@ Marcador: `APKC_AUTHOR_FRACTAL_JAR_TOUCH_X11_REDRAW_OK`.
 
 No se probaron los controles fuera del recorte X11 de 640 × 480,
 la vista completa ni un móvil físico.
+
+## Diagnóstico optativo del foco nativo
+
+En un **worktree descartable** aplica el parche de diagnóstico y recompila
+un disco aparte, con la misma caché oficial fijada. No modifiques ni uses
+para distribuir el disco con este parche; agrega un recibo a cada decisión
+de foco, pero no cambia cómo se decide ni cómo se envía una tecla.
+
+```sh
+d=laboratorio/openjdk-desktop/debian-i386/keyboard-fixtures/fractal-generator
+git apply "$d/focus-decision-diagnostic.patch"
+python3 laboratorio/build-java-desktop-local.py "$DIST" --cache "$CACHE" --offline --serve
+# En otra terminal, con el JAR original, no reempaquetado:
+CHROME=/ruta/chromium node "$d/verify-focus-decision.cjs" http://127.0.0.1:8765 FractalGenerator.jar
+```
+
+El recibo distingue `already-owned` (X11 tenía un foco no vacío;
+no identifica el dueño), `acquired` (el puente verificó el dueño esperado
+tras solicitar foco) y `refused` (no confirmó que podía enviar la tecla;
+no identifica por sí solo la razón). El arnés observa una flecha táctil en
+vertical y otra en horizontal tras volver desde consola; en horizontal
+requiere una captura nueva. Confirma una decisión por gesto, una sola VM y
+cierre limpio, sin conexiones externas. No demuestra que la tecla cambie
+el fractal: esta prueba observa el puente, no un efecto del juego o la app.
+
+En la ejecución verificada del 16 de diciembre, ambas decisiones fueron
+`already-owned`: una en vertical y otra en horizontal con una captura
+nueva tras volver de consola. No hubo adquisición nueva en esta app. El
+JAR exacto y ambos discos (normal y diagnóstico) quedaron intactos.
