@@ -41,10 +41,16 @@
 .apkc-terminal-cursor:is([data-cursor-style="5"],[data-cursor-style="6"]) {
   box-shadow: inset 2px 0 currentColor;
 }
-@keyframes apkc-cursor-block {
-  50%, 100% { color: var(--apkc-cursor-cell-fg); background-color: var(--apkc-cursor-cell-bg); }
+/* GNU Screen's very-visible cursor is emphasis, not a new shape or focus. */
+.apkc-terminal-cursor[data-cursor-emphasis="high"] {
+  outline: 2px solid currentColor;
+  /* Offset keeps the edge within the cursor cell, even at grid boundaries. */
+  outline-offset: -2px;
 }
-@keyframes apkc-cursor-line { 50%, 100% { box-shadow: none; } }
+@keyframes apkc-cursor-block {
+  50%, 100% { color: var(--apkc-cursor-cell-fg); background-color: var(--apkc-cursor-cell-bg); outline-color: transparent; }
+}
+@keyframes apkc-cursor-line { 50%, 100% { box-shadow: none; outline-color: transparent; } }
 @keyframes apkc-terminal-blink {
   50%, 100% { opacity: 0; }
 }

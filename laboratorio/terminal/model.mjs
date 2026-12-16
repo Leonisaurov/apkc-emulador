@@ -136,7 +136,7 @@ export class TerminalModel {
     this.historyVersion=0;this.clearScrollback();
     this.attr=normal;
     this.styleStack=[];this.styleOverflow=0;this.savedDecModes=new Map();
-    this.cursorVisible=true;this.cursorStyle=2;this.linuxCursorHidden=false;this.applicationCursor=false;this.applicationKeypad=false;this.bracketedPaste=false;this.focusReporting=false;this.synchronizedOutput=false;this.alternateScroll=false;this.autoWrap=true;this.insertMode=false;this.newLineMode=false;this.backarrowSendsBs=false;this.reverseScreen=false;
+    this.cursorVisible=true;this.cursorVeryVisible=false;this.cursorStyle=2;this.linuxCursorHidden=false;this.applicationCursor=false;this.applicationKeypad=false;this.bracketedPaste=false;this.focusReporting=false;this.synchronizedOutput=false;this.alternateScroll=false;this.autoWrap=true;this.insertMode=false;this.newLineMode=false;this.backarrowSendsBs=false;this.reverseScreen=false;
     this.bell=false;this.mouseModeVersion=0;this.resetMouseModes();
     this.resetTabs();
     this.decoder=new TextDecoder("utf-8");
@@ -362,7 +362,7 @@ export class TerminalModel {
     this.clearAlternate();
     this.attr=normal;
     this.styleStack=[];this.styleOverflow=0;this.savedDecModes=new Map();
-    this.cursorVisible=true;this.cursorStyle=2;this.linuxCursorHidden=false;this.applicationCursor=false;this.applicationKeypad=false;this.bracketedPaste=false;this.focusReporting=false;this.synchronizedOutput=false;this.resetMouseModes();this.alternateScroll=false;this.autoWrap=true;this.insertMode=false;this.newLineMode=false;this.backarrowSendsBs=false;this.reverseScreen=false;
+    this.cursorVisible=true;this.cursorVeryVisible=false;this.cursorStyle=2;this.linuxCursorHidden=false;this.applicationCursor=false;this.applicationKeypad=false;this.bracketedPaste=false;this.focusReporting=false;this.synchronizedOutput=false;this.resetMouseModes();this.alternateScroll=false;this.autoWrap=true;this.insertMode=false;this.newLineMode=false;this.backarrowSendsBs=false;this.reverseScreen=false;
     this.resetTabs();
     this.resetGraphicTransfers();
     this.decoder=new TextDecoder("utf-8");
@@ -803,7 +803,7 @@ export class TerminalModel {
     // Reset the supported VT controls to this terminal's defaults without
     // replacing the active page, its text/images, custom tabs or live cursor.
     const b=this.screen;
-    this.attr=normal;this.cursorVisible=true;this.cursorStyle=2;this.linuxCursorHidden=false;
+    this.attr=normal;this.cursorVisible=true;this.cursorVeryVisible=false;this.cursorStyle=2;this.linuxCursorHidden=false;
     this.applicationCursor=false;this.applicationKeypad=false;
     this.insertMode=false;this.autoWrap=true;
     b.origin=false;b.top=0;b.bottom=this.rows-1;b.wrap=false;
@@ -911,6 +911,7 @@ export class TerminalModel {
       if(!dec){
         if(code===4)mode=this.insertMode;
         else if(code===20)mode=this.newLineMode;
+        else if(code===34)mode=!this.cursorVeryVisible;
       }
       if(dec)switch(code){
         case 1:mode=this.applicationCursor;break;
@@ -1031,6 +1032,9 @@ export class TerminalModel {
         if(/^\d{1,4}(?:;\d{1,4})*$/.test(seq)){
           if(p.includes(4))this.insertMode=final==="h";
           if(p.includes(20))this.newLineMode=final==="h";
+          // GNU Screen terminfo cnorm/cvvis use ANSI SM/RM 34.
+          // Emphasis does not reveal the cursor or replace its shape or blink.
+          if(p.includes(34))this.cursorVeryVisible=final==="l";
         }
         break;
       case "t":
@@ -1206,7 +1210,7 @@ export class TerminalModel {
       else if(ch==="="||ch===">")this.applicationKeypad=ch==="=";
       else if(ch==="n"||ch==="o")this.screen.gl=ch==="n"?2:3;
       else if(this.singleShiftControl(n+64)||this.indexControl(n+64))return;
-      else if(ch==="c"){this.clearScrollback();this.resetGraphicTransfers();this.resetTabs();this.main=this.newScreen();this.clearAlternate();this.attr=normal;this.styleStack=[];this.styleOverflow=0;this.savedDecModes=new Map();this.cursorVisible=true;this.cursorStyle=2;this.linuxCursorHidden=false;this.applicationCursor=false;this.applicationKeypad=false;this.bracketedPaste=false;this.focusReporting=false;this.synchronizedOutput=false;this.resetMouseModes();this.alternateScroll=false;this.autoWrap=true;this.insertMode=false;this.newLineMode=false;this.backarrowSendsBs=false;this.reverseScreen=false;}
+      else if(ch==="c"){this.clearScrollback();this.resetGraphicTransfers();this.resetTabs();this.main=this.newScreen();this.clearAlternate();this.attr=normal;this.styleStack=[];this.styleOverflow=0;this.savedDecModes=new Map();this.cursorVisible=true;this.cursorVeryVisible=false;this.cursorStyle=2;this.linuxCursorHidden=false;this.applicationCursor=false;this.applicationKeypad=false;this.bracketedPaste=false;this.focusReporting=false;this.synchronizedOutput=false;this.resetMouseModes();this.alternateScroll=false;this.autoWrap=true;this.insertMode=false;this.newLineMode=false;this.backarrowSendsBs=false;this.reverseScreen=false;}
       return;
     }
     if(this.state==="csi"||this.state==="csiDiscard"){

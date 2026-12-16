@@ -628,3 +628,13 @@ APKC representa `CSI ? 0 c` como subrayado, `CSI ? 1 c` como forma oculta
 y `CSI ? 8 c` como bloque. La forma oculta no modifica el estado DECTCEM.
 No se interpretan los demás parámetros VGA ni se modifica el cursor del
 anfitrión.
+
+### Cursor con `TERM=screen-256color`
+
+`tput cvvis` usa `CSI 34 l` para pedir un cursor más visible y `tput cnorm`
+devuelve el énfasis normal con `CSI 34 h`. El cursor virtual destacado
+mantiene el contorno dentro de su celda sin cambiar tamaño ni posición.
+El énfasis no cambia la visibilidad DECTCEM ni la forma o el parpadeo de
+DECSCUSR, tal como el modo no privado está separado de la visibilidad en
+[GNU Screen](https://sources.debian.org/src/screen/5.0.1-3/ansi.c/#L4073).
+Node y Chromium táctil comprueban los bytes reales de ambos comandos.

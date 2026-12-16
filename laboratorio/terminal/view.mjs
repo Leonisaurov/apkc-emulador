@@ -343,8 +343,10 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
       const cells=data.grid[y];
       const cursor=model.cursorVisible&&!model.linuxCursorHidden&&y===data.y?data.x:-1;
       const cursorStyle=cursor<0?0:model.cursorStyle;
+      const cursorEmphasis=cursor>=0&&model.cursorVeryVisible;
       const old=painted[y];
-      if(!needsRepaint&&old?.cursor===cursor&&old.cursorStyle===cursorStyle&&old.cells.length===cells.length&&
+      if(!needsRepaint&&old?.cursor===cursor&&old.cursorStyle===cursorStyle&&
+          old.cursorEmphasis===cursorEmphasis&&old.cells.length===cells.length&&
           cells.every((cell,x)=>cell===old.cells[x]))continue;
       const line=doc.createElement("div");
       line.className="apkc-terminal-row";
@@ -385,6 +387,7 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
           if(look.cursorStyle){
             span.className="apkc-terminal-cursor";
             span.dataset.cursorStyle=look.cursorStyle;
+            if(cursorEmphasis)span.dataset.cursorEmphasis="high";
             if(look.cursorStyle===1){
               span.style.setProperty("--apkc-cursor-cell-fg",look.cellFg);
               span.style.setProperty("--apkc-cursor-cell-bg",look.cellBg);
@@ -405,7 +408,7 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
       if(textSpan)textSpan.textContent=text;
       if(old)old.line.replaceWith(line);
       else display.append(line);
-      painted[y]={line,cells:cells.slice(),cursor,cursorStyle};
+      painted[y]={line,cells:cells.slice(),cursor,cursorStyle,cursorEmphasis};
     }
     while(painted.length>model.rows)painted.pop().line.remove();
     paintGraphics(data.images);

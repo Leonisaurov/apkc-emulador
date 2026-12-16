@@ -2025,6 +2025,30 @@ assert curses.getmouse()[1:]==(4,3,0,curses.REPORT_MOUSE_POSITION)
   console.log("APKC_TOUCH_CHROMIUM_LINUX_NCURSES_CURSOR_SHAPES_OK");
 
 
+  const screenCursorPage=await browser.newPage({viewport:{width:390,height:740},isMobile:true,hasTouch:true});
+  await screenCursorPage.goto(url+"/fixture.html");
+  await screenCursorPage.waitForFunction(()=>Boolean(window.apkcTerminalFixture));
+  const screenCursor=screenCursorPage.locator(".apkc-terminal-cursor");
+  const visibleEmphasis=screenCursorPage.locator('.apkc-terminal-cursor[data-cursor-style="6"][data-cursor-emphasis="high"]');
+  const scOutput=async bytes=>screenCursorPage.evaluate(bytes=>apkcTerminalFixture.output(Uint8Array.from(bytes)),Array.from(bytes));
+  const scCap=cap=>execFileSync("tput",["-T","screen-256color",cap]);
+  await scOutput(Buffer.from("\x1b[6 q"));
+  await screenCursorPage.locator('.apkc-terminal-cursor[data-cursor-style="6"]').waitFor();
+  const originalBox=await screenCursor.boundingBox();
+  await scOutput(scCap("civis"));
+  await screenCursor.waitFor({state:"hidden"});
+  for(const byte of scCap("cvvis"))await scOutput([byte]);
+  assert.equal(await screenCursor.count(),0,"Screen cvvis must not reveal a hidden cursor");
+  await scOutput(Buffer.from("\x1b[?25h"));
+  await visibleEmphasis.waitFor({timeout:2000});
+  assert.equal(await visibleEmphasis.evaluate(n=>getComputedStyle(n).outlineStyle),"solid");
+  assert.deepEqual(await visibleEmphasis.boundingBox(),originalBox,"emphasis cannot move or resize the cursor cell");
+  await scOutput(scCap("cnorm"));
+  await visibleEmphasis.waitFor({state:"hidden",timeout:2000});
+  assert.equal(await screenCursor.evaluate(n=>getComputedStyle(n).outlineStyle),"none");
+  await screenCursorPage.close();
+  console.log("APKC_TOUCH_CHROMIUM_SCREEN_NCURSES_CURSOR_EMPHASIS_OK");
+
 }finally{
   if(browser)await browser.close();
   server.close();
