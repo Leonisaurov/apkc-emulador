@@ -228,6 +228,26 @@ try{
   assert.equal(await page.locator("#receipt").innerText(),"bytes: 0d");
   await emit(ncurses("rmkx"));
   console.log("APKC_TERMINAL_CHROMIUM_NCURSES_REAL_KEYPAD_CODES_OK");
+  {
+    await page.evaluate(async([sc,rc])=>{
+      const {mountTerminal}=await import("/view.mjs");
+      const host=document.createElement("div");
+      host.id="wrap-probe";
+      document.body.append(host);
+      const term=mountTerminal(host,{cols:16,rows:8});
+      const emit=text=>term.output(new TextEncoder().encode(text));
+      emit("0123456789abcdef"+sc+"\x1b[4;4H!");
+      emit(rc.slice(0,1));emit(rc.slice(1)+"Z");
+      window.removeWrapProbe=()=>{term.destroy();host.remove();};
+    },[ncurses("sc"),ncurses("rc")].map(seq=>String.fromCharCode(...seq)));
+    const wrapRows=page.locator("#wrap-probe .apkc-terminal-row");
+    await wrapRows.nth(1).getByText(/^Z/).waitFor();
+    assert.equal((await wrapRows.nth(0).innerText()).trim(),"0123456789abcdef");
+    assert.equal((await wrapRows.nth(1).innerText()).trim(),"Z");
+    assert.equal((await wrapRows.nth(3).innerText()).trim(),"!");
+    await page.evaluate(()=>removeWrapProbe());
+    console.log("APKC_TOUCH_CHROMIUM_NCURSES_RESTORE_PENDING_WRAP_OK");
+  }
   const decBytes=txt=>emit([...new TextEncoder().encode(txt)]);
   await decBytes("\x1b[?6");await decBytes("6h");
   await page.keyboard.press("Numpad7");

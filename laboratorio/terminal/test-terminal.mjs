@@ -863,6 +863,28 @@ assert.deepEqual(rev("\x1b[?5$p"),["\x1b[?5;2$y"]);
 reverseModel.reset();assert.equal(reverseModel.reverseScreen,false);
 console.log("APKC_TERMINAL_DECSCNM_QUERY_RESET_AND_STORED_TEXT_OK");
 
+const decWrap=new TerminalModel(8,4), dw=s=>send(s,decWrap);
+const saveCursor=execFileSync("tput",["-T","xterm-256color","sc"]).toString();
+const restoreCursor=execFileSync("tput",["-T","xterm-256color","rc"]).toString();
+assert.deepEqual([saveCursor,restoreCursor],["\x1b7","\x1b8"]);
+dw("12345678"+saveCursor+"\x1b[4;4H!"+restoreCursor+"X");
+assert.equal(row(0,decWrap),"12345678");
+assert.equal(row(1,decWrap),"X       ");
+assert.equal(row(3,decWrap),"   !    ");
+dw("\x1bcABCDEFGH\x1b[?1048h\x1b[2;4H\x1b[?1048lY");
+assert.equal(row(1,decWrap),"Y       ");
+dw("\x1bc12345678"+saveCursor+"\x1b[?7l"+restoreCursor+"Z");
+assert.equal(row(0,decWrap),"1234567Z");
+assert.equal(row(1,decWrap),"        ");
+dw("\x1bc12345678\x1b[s\x1b[2;2H\x1b[uZ");
+assert.equal(row(0,decWrap),"1234567Z","SCO positional save does not retain pending wrap");
+dw("\x1bc12345678"+saveCursor);
+decWrap.resize(7,4);
+dw(restoreCursor+"#");
+assert.equal(row(0,decWrap),"123456#","resize cancels stale saved wrap");
+assert.equal(row(1,decWrap),"       ");
+console.log("APKC_TERMINAL_NCURSES_SAVE_RESTORE_PENDING_WRAP_OK");
+
 const dec1048=new TerminalModel(12,8), d48=s=>send(s,dec1048);
 d48("BASE\x1b[2;6r\x1b[?6h\x1b[2;3H\x1b[31m\x1b[?");
 d48("1048h\x1b[?6l\x1b[6;8H\x1b[32m\x1b[?1048");

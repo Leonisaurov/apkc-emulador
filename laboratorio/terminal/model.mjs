@@ -381,7 +381,9 @@ export class TerminalModel {
       b.images=b.images.filter(i=>i.x<cols&&i.y<rows);
       b.x=clamp(b.x,0,cols-1);b.y=clamp(b.y,0,rows-1);b.wrap=false;
       if(heightChanged){b.top=0;b.bottom=rows-1;}
-      if(b.saved){b.saved.x=clamp(b.saved.x,0,cols-1);b.saved.y=clamp(b.saved.y,0,rows-1);}
+      if(b.saved){
+        b.saved.x=clamp(b.saved.x,0,cols-1);b.saved.y=clamp(b.saved.y,0,rows-1);b.saved.wrap=false;
+      }
     }
     return true;
   }
@@ -543,13 +545,17 @@ export class TerminalModel {
   }
   save(dec=false){
     const b=this.screen;
-    b.saved={x:b.x,y:b.y,attr:this.attr,g0:b.g0,g1:b.g1,g2:b.g2,g3:b.g3,gl:b.gl,origin:dec?b.origin:null,protectedText:dec?b.protectedText:null};
+    b.saved={x:b.x,y:b.y,attr:this.attr,g0:b.g0,g1:b.g1,g2:b.g2,g3:b.g3,gl:b.gl,origin:dec?b.origin:null,protectedText:dec?b.protectedText:null,wrap:dec&&b.wrap};
   }
   restore(dec=false){
     const b=this.screen,v=b.saved;
     if(v){
       if(dec&&v.origin!==null){b.origin=v.origin;b.protectedText=v.protectedText;}
-      this.cursor(v.x,v.y);this.attr=v.attr;b.g0=v.g0;b.g1=v.g1;b.g2=v.g2;b.g3=v.g3;b.gl=v.gl;
+      this.cursor(v.x,v.y);
+      // DEC save/restore (including ?1048) retains delayed autowrap, as
+      // xterm does. SCO CSI s/u remains positional for wrapping.
+      b.wrap=dec&&v.wrap===true&&this.autoWrap&&b.x===this.cols-1;
+      this.attr=v.attr;b.g0=v.g0;b.g1=v.g1;b.g2=v.g2;b.g3=v.g3;b.gl=v.gl;
     }
   }
   editColumns(count,insert){
