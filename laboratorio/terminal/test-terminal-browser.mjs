@@ -248,6 +248,29 @@ try{
     await page.evaluate(()=>removeWrapProbe());
     console.log("APKC_TOUCH_CHROMIUM_NCURSES_RESTORE_PENDING_WRAP_OK");
   }
+  {
+    const caps=[...execFileSync("tput",["-T","linux","initc","2","1000","0","500"])];
+    const reset=[...execFileSync("tput",["-T","linux","oc"])];
+    await page.evaluate(async({caps,reset})=>{
+      const {mountTerminal}=await import("/view.mjs");
+      const host=document.createElement("div");
+      host.id="palette-drain-probe";
+      document.body.append(host);
+      const term=mountTerminal(host,{cols:24,rows:8});
+      const emit=text=>term.output(new TextEncoder().encode(text));
+      emit("\x1b[32mBEFORE ");
+      for(const byte of caps)term.output(Uint8Array.of(byte));
+      emit("AFTER ");
+      for(const byte of reset)term.output(Uint8Array.of(byte));
+      emit("RESET");
+      window.removePaletteDrainProbe=()=>{term.destroy();host.remove();};
+    },{caps,reset});
+    const paletteRow=page.locator("#palette-drain-probe .apkc-terminal-row").first();
+    await paletteRow.getByText("BEFORE AFTER RESET",{exact:true}).waitFor();
+    assert.equal(await paletteRow.getByText("BEFORE AFTER RESET",{exact:true}).evaluate(n=>getComputedStyle(n).color),"rgb(124, 203, 126)");
+    await page.evaluate(()=>removePaletteDrainProbe());
+    console.log("APKC_TOUCH_CHROMIUM_NCURSES_LINUX_PALETTE_DRAIN_FIXED_COLOR_OK");
+  }
   const decBytes=txt=>emit([...new TextEncoder().encode(txt)]);
   await decBytes("\x1b[?6");await decBytes("6h");
   await page.keyboard.press("Numpad7");

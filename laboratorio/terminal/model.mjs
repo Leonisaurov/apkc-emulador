@@ -1105,6 +1105,18 @@ export class TerminalModel {
       if(this.graphicFamily==="apc")this.kittyMultipart.reset();
       this.resetParser();return;
     }
+    // Linux console (ncurses linux initc/oc) uses OSC P + seven hex
+    // digits or OSC R, with no BEL/ST. Drain these fixed-length controls
+    // so they cannot swallow later TUI output. Guest palettes remain read-only.
+    if(this.state==="string"&&this.graphicMode==="osc"&&!this.graphicHead){
+      if(ch==="R"){this.resetParser();return;}
+      if(ch==="P"){this.state="linuxPalette";return;}
+    }
+    if(this.state==="linuxPalette"&&n>=32){
+      if(!/^[0-9a-fA-F]$/.test(ch)||this.graphicPayload.length===6)this.resetParser();
+      else this.graphicPayload+=ch;
+      return;
+    }
     if(this.state==="string"||this.state==="stringEsc"){
       if(n===0x9c||(this.osc&&n===7)||(this.state==="stringEsc"&&ch==="\\")){
         if(this.state!=="stringEsc"||ch==="\\")this.finishGraphic(replies,n===7?"\x07":"\x1b\\");

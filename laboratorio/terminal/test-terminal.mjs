@@ -22,6 +22,24 @@ send("",bellModel);
 assert.equal(bellModel.bell,false);
 console.log("APKC_TERMINAL_NCURSES_BEL_IS_CHUNK_LOCAL_AND_NOT_OSC_TERMINATOR_OK");
 
+// Linux-console terminfo uses fixed-length OSC palette commands with no ST/BEL.
+const linuxPalette=new TerminalModel(12,4);
+const linuxCap=(...args)=>execFileSync("tput",["-T","linux",...args]).toString();
+const initColor=linuxCap("initc","2","1000","0","500"), resetColor=linuxCap("oc");
+assert.match(initColor,/^\x1b\]P2[fF][fF]007[fF]$/);assert.equal(resetColor,"\x1b]R");
+const oldColor=send("\x1b]4;2;?\x07",linuxPalette);
+send(initColor.slice(0,-2),linuxPalette);
+assert.equal(row(0,linuxPalette),"            ");
+send(initColor.slice(-2)+"READY"+resetColor+"NEXT",linuxPalette);
+assert.equal(row(0,linuxPalette),"READYNEXT   ","fixed Linux controls must not eat later text");
+assert.deepEqual(send("\x1b]4;2;?\x07",linuxPalette),oldColor,"guest palette writes stay disabled");
+send("\r\n\x1b]P23?OK\x1b]P123\x18Y\x1b]P12\x1b[31mZ",linuxPalette);
+assert.equal(row(1,linuxPalette),"OKYZ        ","bad digits, CAN and ESC resume normal parsing");
+assert.equal(linuxPalette.screen.grid[1][3].fg,1);
+send("\r\n\x1b]1337;R ignored\x07DONE",linuxPalette);
+assert.equal(row(2,linuxPalette),"DONE        ","ordinary numeric OSC still waits for its terminator");
+console.log("APKC_TERMINAL_NCURSES_LINUX_PALETTE_DRAIN_PRESERVES_TEXT_OK");
+
 const aligned=new TerminalModel(8,4);
 const alignOut=value=>send(value,aligned);
 alignOut("BASE\x1b[?1049h\x1b[2;3r\x1b[?6h\x1b[31;44;1m\x1b[1\"q\x1b(0q");
