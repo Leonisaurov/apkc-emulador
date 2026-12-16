@@ -1,7 +1,7 @@
 const {chromium}=require('playwright');
 const assert=require('node:assert/strict'),crypto=require('node:crypto'),fs=require('node:fs');
 const [origin, jar, variant='gui']=process.argv.slice(2);
-assert(/^http:\/\/127\.0\.0\.1:\d+$/.test(origin)&&['gui','cli','clipboard','focus','multiline','rotation','tui'].includes(variant));
+assert(/^http:\/\/127\.0\.0\.1:\d+$/.test(origin)&&['gui','cli','clipboard','focus','multiline','rotation','tui','tabstops'].includes(variant));
 const digest=crypto.createHash('sha256').update(fs.readFileSync(jar)).digest('hex');
 (async()=>{
  const browser=await chromium.launch({executablePath:process.env.CHROME,args:['--disable-background-networking']});
@@ -127,6 +127,19 @@ const digest=crypto.createHash('sha256').update(fs.readFileSync(jar)).digest('he
    const sent=await page.evaluate(()=>window.proof.tx.filter(([port,data])=>port===2&&data.startsWith('I ')).map(([,data])=>data));
    assert.deepEqual(sent,['I cw==','I G09C','I G09B','I DQ==','I G1tC']);
    console.log('APKC_REAL_TUI_ALTERNATE_SCREEN_APPLICATION_KEYS_EXACT_OK',pid);
+  }else if(variant==='tabstops'){
+   await page.getByRole('button',{name:'Abrir teclado de la terminal',exact:true}).tap();
+   await page.keyboard.insertText('s');
+   await visibleText('TAB_REPORT_READY');
+   assert(await canvas.isHidden());
+   await page.locator('#terminal-tab').tap();
+   await visibleText('TAB_REPORT_RESTORED pid='+pid);
+   await page.waitForFunction(()=>window.proof.tty.includes('APKC_TTY_EXIT 0'),null,{timeout:15000});
+   const actual=await page.evaluate(()=>window.proof.tx.filter(([port,data])=>port===2&&data.startsWith('I '))
+     .map(([,data])=>data));
+   const expected=['s','\x1bP2$u4/12\x1b\\','\x1bP2$u\x1b\\','\x1bP2$u4/12\x1b\\','\t','\x1b[6;4R'];
+   assert.deepEqual(actual,expected.map(data=>'I '+Buffer.from(data).toString('base64')));
+   console.log('APKC_REAL_TUI_DEC_TAB_STOP_READBACK_AND_TOUCH_TAB_OK',pid);
   }else if(variant==='multiline'){
    await page.context().grantPermissions(["clipboard-read","clipboard-write"],{origin});
    await page.getByRole("button",{name:"Abrir teclado de la terminal",exact:true}).tap();
@@ -214,7 +227,7 @@ const digest=crypto.createHash('sha256').update(fs.readFileSync(jar)).digest('he
     assert.equal(clicks.length,1,'resizing must not synthesize a guest click');
   }
   assert.deepEqual([errors,blocked],[[],[]]);
-  console.log(variant==='tui'?'APKC_REAL_TUI_QUIT_ZERO_ONE_VM_OK':variant==='rotation'?'APKC_REAL_MIXED_LANDSCAPE_TOUCH_PORTRAIT_RESUME_OK':variant==='gui'?'APKC_REAL_MIXED_ONE_PID_PTY_TOUCH_RETURN_OK':'APKC_REAL_MIXED_CLI_STAYS_TERMINAL_OK',pid,proof.boots);
+  console.log(variant==='tabstops'?'APKC_REAL_TUI_DEC_TAB_STATE_EXIT_ZERO_OK':variant==='tui'?'APKC_REAL_TUI_QUIT_ZERO_ONE_VM_OK':variant==='rotation'?'APKC_REAL_MIXED_LANDSCAPE_TOUCH_PORTRAIT_RESUME_OK':variant==='gui'?'APKC_REAL_MIXED_ONE_PID_PTY_TOUCH_RETURN_OK':'APKC_REAL_MIXED_CLI_STAYS_TERMINAL_OK',pid,proof.boots);
  }catch(e){
   console.error(await page.evaluate(()=>({status:document.querySelector('#status')?.textContent,serial:(window.serial||'').split('\n').filter(x=>!x.startsWith('SWING_FRAME_')).slice(-19),proof:window.proof,screenHidden:document.querySelector('#openjdk')?.hidden,term:document.querySelector('#guest-terminal')?.textContent?.slice(-2000)}))); throw e;
  }finally {clearInterval(debugTimer);await browser.close()}

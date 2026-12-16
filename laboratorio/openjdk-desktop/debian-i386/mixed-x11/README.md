@@ -106,6 +106,22 @@ CSI al mismo PID. El arnés exige que se restauren los atributos de la
 PTY antes de salir con cero, que no se abra X11 y que no haya tráfico
 externo. Solo prueba esta combinación, en viewport móvil emulado.
 
+## Guardar y restaurar tabuladores desde la PTY real
+
+```sh
+javac --release 17 TabStopReportProbe.java
+jar cfe tabstops.jar TabStopReportProbe TabStopReportProbe.class
+CHROME=/ruta/a/chromium node verify-chromium.cjs http://127.0.0.1:PUERTO tabstops.jar tabstops
+```
+
+La aplicación Java pide el informe DEC de tabuladores, comprueba los bytes
+de la respuesta en su entrada PTY, borra los tabuladores y restaura el
+informe recibido. Luego el botón táctil Tab envía un HT al mismo proceso.
+La aplicación lo imprime y comprueba con CPR que el cursor pasó a la
+columna 4 restaurada. El arnés comprueba también todos los paquetes
+UART2, los atributos de la PTY y la salida con código cero, sin abrir X11.
+No es una prueba en un teléfono ni de todos los informes DEC.
+
 ## Presentación de la vista oculta
 
 Cuando la ventana ya se mostró, volver a la consola detiene las capturas
