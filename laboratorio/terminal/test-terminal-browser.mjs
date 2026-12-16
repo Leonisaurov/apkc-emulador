@@ -327,6 +327,13 @@ try{
   await page.keyboard.press("NumpadEnter");
   assert.equal(await page.locator("#receipt").innerText(),"bytes: 0d");
   console.log("APKC_TOUCH_CHROMIUM_DECNKM_KEYPAD_AND_PRIMARY_ENTER_OK");
+  for(const [key,cap] of [["Shift+Tab","kcbt"],["F1","kf1"],["F12","kf12"],
+    ["Shift+F1","kf13"],["Shift+F12","kf24"]]){
+    await page.keyboard.press(key);
+    assert.equal(await page.locator("#receipt").innerText(),keyBytes(cap),key);
+  }
+  console.log("APKC_TOUCH_CHROMIUM_NCURSES_FUNCTION_AND_BACKTAB_BYTES_OK");
+
 
   {
     await page.evaluate(async()=>{

@@ -3,6 +3,8 @@
 `apkc-256color.ti` es una descripción propia, no una terminal empaquetada.
 No hereda de xterm: anuncia color indexado, posicionamiento y borrado,
 pantalla alternativa, atributos básicos, líneas ACS y teclas concretas.
+Incluye F1–F12, Shift+F1–F12 y Shift+Tab para que las aplicaciones que
+consultan esta descripción distingan esas teclas de secuencias de Escape.
 No declara ratón, título/ventanas, portapapeles, Bluetooth, imágenes,
 color RGB directo, ni compatibilidad completa con ningún emulador.
 
@@ -16,7 +18,9 @@ Usa `tic` y `tput` nativos en un directorio temporal; una salida ncurses
 de pantalla completa también pasa por el modelo APKC, incluidos color,
 negrita, teclado de cursor y restauración de pantalla. La prueba comprueba
 que el nombre no existía antes de compilarlo y que capacidades ajenas no
-producen bytes. No requiere instalar nada en el invitado.
+producen bytes. Un proceso ncurses en un PTY del anfitrión con `keypad` reconoce las 25
+teclas a partir de los bytes del codificador de APKC.
+No requiere instalar nada en el invitado.
 
 ## Perfil de invitado opcional de compilación
 
@@ -59,7 +63,7 @@ La prueba de laboratorio usa una copia privada del disco de consola con
 solo dos adiciones temporales, ambas fijadas antes de arrancar:
 
 - `/opt/apkc-terminfo/a/apkc-256color`, compilada a partir de esta entrada
-  (1321 bytes, SHA-256 `c85bb96cdf0ede4cb938035b2416947a59f1375278ccc87d1d551ca67890d551`).
+  (revisión anterior a las teclas nuevas: 1321 bytes, SHA-256 `c85bb96cdf0ede4cb938035b2416947a59f1375278ccc87d1d551ca67890d551`).
 - `/opt/apkc-proof/tput`, extraído del paquete Debian Bookworm oficial
   `ncurses-bin_6.4-4_i386.deb`
   (SHA-256 del ejecutable `d44b5138bb0f91a8658f7b88b9e1730af0a36f48bd9d6d42be018473d03c09d6`).

@@ -49,6 +49,46 @@ try{
     const encoded=encodeKey({key},model.applicationCursor,model.applicationKeypad);
     assert.equal(Buffer.from(encoded).toString(),cap(name),key);
   }
+  const keys=[["Tab","kcbt",true]];
+  for(let i=1;i<=24;i++)keys.push([`F${i>12?i-12:i}`,`kf${i}`,i>12]);
+  const encoded=keys.map(([key,name,shiftKey])=>{
+    const bytes=Buffer.from(encodeKey({key,shiftKey}));
+    assert.deepEqual(bytes,value("tput",[name]),key);
+    return bytes;
+  });
+  // Real curses keypad decoder, with bytes from the APKC input encoder.
+  // The child announces readiness only after setting its tty to cbreak.
+  const witness=value("python3",["-c",String.raw`
+import os, pty, subprocess, sys
+master, slave=pty.openpty()
+child_code = """
+import curses, os, sys
+scr=curses.initscr()
+try:
+  curses.noecho()
+  curses.cbreak()
+  scr.keypad(True)
+  scr.timeout(1000)
+  print("READY", file=sys.stderr, flush=True)
+  result=[curses.keyname(scr.getch()).decode("ascii") for _ in range(25)]
+  print(",".join(result), file=sys.stderr, flush=True)
+finally:
+  curses.endwin()
+"""
+with subprocess.Popen([sys.executable,"-c",child_code],stdin=slave,stdout=slave,stderr=subprocess.PIPE) as child:
+  os.close(slave)
+  try:
+    assert child.stderr.readline()==b"READY\n"
+    packet=bytes.fromhex(sys.argv[1])
+    assert os.write(master,packet)==len(packet)
+    _, result=child.communicate(timeout=6)
+    assert child.returncode==0, result
+    sys.stdout.buffer.write(result)
+  finally:
+    if child.poll() is None: child.kill()
+    os.close(master)
+`,Buffer.concat(encoded).toString("hex")]).toString().trim().split(",");
+  assert.deepEqual(witness,["KEY_BTAB",...Array.from({length:24},(_,i)=>`KEY_F(${i+1})`)]);
   write(cap("rmkx"),cap("cnorm"),cap("rmcup"));
   assert.equal(model.cursorVisible,true);
   assert.equal(model.applicationCursor,false);
