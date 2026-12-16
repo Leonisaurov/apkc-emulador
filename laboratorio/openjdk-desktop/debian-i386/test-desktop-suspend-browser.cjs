@@ -136,6 +136,27 @@ const server=http.createServer((q,r)=>{
     await page.evaluate(()=>legacyRaw(legacyPNG('#00ff00')));
     await page.waitForFunction(()=>window.legacyFrames===2);
     assert.deepEqual(await page.evaluate(()=>pixel()),[0,255,0,255]);
+    // Start a real PNG decode, then hide and restore the tab in the same
+    // browser task. Checking only document.hidden in onload cannot tell
+    // that this decode belongs to a previous visibility epoch.
+    await page.evaluate(()=>{
+      const NativeImage=window.Image;
+      window.Image=class extends NativeImage{
+        constructor(){super();this.addEventListener('load',()=>window.previousTabDecodeDone=true,{once:true});}
+      };
+      try{legacyRaw(legacyPNG('#ff0000'));}finally{window.Image=NativeImage;}
+      Object.defineProperty(document,'hidden',{configurable:true,value:true});
+      document.dispatchEvent(new Event('visibilitychange'));
+      delete document.hidden;
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    await page.waitForFunction(()=>window.previousTabDecodeDone===true);
+    assert.deepEqual(await page.evaluate(()=>[legacyFrames,pixel()]),[2,[0,255,0,255]],
+      'decode begun before hide/restore must not paint after restore');
+    await page.evaluate(()=>legacyRaw(legacyPNG('#0000ff')));
+    await page.waitForFunction(()=>window.legacyFrames===3);
+    assert.deepEqual(await page.evaluate(()=>pixel()),[0,0,255,255]);
+    console.log('APKC_X11_CHROMIUM_DECODE_IN_FLIGHT_ACROSS_TAB_EPOCH_OK');
     await page.evaluate(()=>legacy.close());
     assert.deepEqual(errors,[]);
     console.log('APKC_X11_CHROMIUM_TOUCH_STALE_RED_HIDDEN_AND_FRESH_GREEN_ACCEPTS_INPUT_OK');
