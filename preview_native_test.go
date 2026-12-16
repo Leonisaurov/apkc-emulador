@@ -6975,8 +6975,10 @@ func TestGuestTreatsAndroidNDKLibstdcAsSystemDependency(t *testing.T) {
 }
 
 func TestGuestBindsKnownDeferredImportToFailClosedTrap(t *testing.T) {
+	// Native N10 implements pthread_create. Keep the linker/trap contract
+	// on an import that is still explicitly deferred, without invoking the host.
 	const library = "libndk_consumer.so"
-	data := elfNativeDependencyFixture("libstdc++.so", "Java_fixture_Ndk_answer", "pthread_create")
+	data := elfNativeDependencyFixture("libstdc++.so", "Java_fixture_Ndk_answer", "__google_potentially_blocking_region_begin")
 	guest, err := nativearm64.NewGuest(34)
 	if err != nil {
 		t.Fatal(err)
@@ -6994,8 +6996,8 @@ func TestGuestBindsKnownDeferredImportToFailClosedTrap(t *testing.T) {
 	if entry == 0 {
 		t.Fatal("fixture export is missing")
 	}
-	if _, err := guest.Call(entry, nil, nil); err == nil || !strings.Contains(err.Error(), `unimplemented guest import "pthread_create"`) {
-		t.Fatalf("deferred import execution error=%v, want an explicit pthread_create trap", err)
+	if _, err := guest.Call(entry, nil, nil); err == nil || !strings.Contains(err.Error(), `unimplemented guest import "__google_potentially_blocking_region_begin"`) {
+		t.Fatalf("deferred import execution error=%v, want an explicit __google_potentially_blocking_region_begin trap", err)
 	}
 }
 

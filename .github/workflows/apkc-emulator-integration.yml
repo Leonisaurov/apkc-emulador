@@ -1,0 +1,50 @@
+name: APKC emulator integration
+
+on:
+  push:
+    branches: [integracion-apkc-emulador]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  combined-source:
+    if: github.ref == 'refs/heads/integracion-apkc-emulador'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      PYTHONDONTWRITEBYTECODE: 1
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: Leonisaurov/apkc-web
+          ref: c4bf75ac322aebd5e45c5da8fe8194d8c7c5e4a5
+          path: web-native-integration-oracle
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version: '1.24.4'
+          cache: false
+      - name: Materialize Android and Java WebAssembly distributions
+        run: sh laboratorio/preparar.sh "$GITHUB_WORKSPACE/web-native-integration-oracle" "$RUNNER_TEMP/apkc-integration-dist"
+      - name: Test combined Android preview and ARM64 interfaces
+        working-directory: web-native-integration-oracle/apkc
+        run: |
+          set -o pipefail
+          fixture='TestD21(6(AppendChar|ForNameLoader)|7(IdentityMapSet|ReadOnlyListAndDetachedChild)|4(MeasureContracts|RasterExact)|1(JavaFormatter|VirtualWallClock)|ReflectArray|EmptyHandlerMessages|MarginAndPointF|FloatParsing|TranslationClock)'
+          native='TestGuest(DependencyLoadRejectsMissingLibraryAndSymbol|TreatsAndroidNDKLibstdcAsSystemDependency|BindsKnownDeferredImportToFailClosedTrap)|TestAPKNativeLibraryResolverRejectsDuplicateBasenames'
+          go test -count=1 -v -run "^($fixture|$native)$" . | tee "$RUNNER_TEMP/apkc-integration-tests.log"
+          test "$(grep -c '^--- PASS: ' "$RUNNER_TEMP/apkc-integration-tests.log")" = 17
+          go test -count=1 ./nativearm64
+      - name: Install terminal oracles
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ncurses-bin ncurses-term
+      - name: Check Java desktop and Android reference harnesses
+        run: |
+          (cd javase && go test -count=1 ./...)
+          bash laboratorio/verify-java-desktop.sh
+          python3 tests/test-workflow-contract.py
+          bash tests/test-android-reference-failures.sh

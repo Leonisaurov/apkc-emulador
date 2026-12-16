@@ -563,9 +563,9 @@ const (
 	limiteELFDependencias  = 32
 	limiteELFSymbols       = 64
 	limiteELFNombre        = 256
-	// Las bibliotecas se abren solo cuando System.loadLibrary las pide. El tope coincide con el
-	// span máximo del loader Go y evita que un ZIP inflado reserve memoria sin límite en WASM.
-	limiteNativaEjecutable = 64 << 20
+	// Presupuesto de extracción separado del espacio virtual ELF. El guest aplica su
+	// propio presupuesto agregado de imágenes antes de reservarlas.
+	limiteNativaEjecutable = 128 << 20
 )
 
 type abiELFEsperada struct {
@@ -815,6 +815,25 @@ func inventarioNativoDeLaAPK(zr *zip.Reader) []libreriaNativaVista {
 // bibliotecas no solicitadas y limita tanto el tamaño declarado como los bytes leídos, algo
 // importante para que abrir una APK en WASM no multiplique el consumo de memoria por todas sus ABI.
 func cargadorNativoARM64DeAPK(zr *zip.Reader) func(string) ([]byte, error) {
+	return cargadorNativoARM64DeAPKConLimite(zr, limiteNativaEjecutable)
+}
+
+// El puente de System.loadLibrary recibe el mismo catálogo que DT_NEEDED.
+// El perfil nunca se mezcla con la ROM privada de la aplicación.
+func cargadorNativoARM64ConPerfil(zr *zip.Reader, perfil *nativearm64.AndroidGuestSystemProfile) func(string) ([]byte, error) {
+	apk := cargadorNativoARM64DeAPK(zr)
+	return func(nombre string) ([]byte, error) {
+		if nativearm64.IsAndroidSystemLibrary(nombre) {
+			return perfil.OpenLibrary(nombre)
+		}
+		return apk(nombre)
+	}
+}
+
+func cargadorNativoARM64DeAPKConLimite(zr *zip.Reader, limite uint64) func(string) ([]byte, error) {
+	if limite > limiteNativaEjecutable {
+		limite = limiteNativaEjecutable
+	}
 	porNombre := make(map[string][]*zip.File)
 	for _, f := range zr.File {
 		partes := strings.Split(f.Name, "/")
@@ -832,24 +851,31 @@ func cargadorNativoARM64DeAPK(zr *zip.Reader) func(string) ([]byte, error) {
 			return nil, fmt.Errorf("%s aparece %d veces en lib/arm64-v8a de la APK", nombre, len(archivos))
 		}
 		f := archivos[0]
-		if f.UncompressedSize64 > limiteNativaEjecutable {
+		if f.UncompressedSize64 == 0 || f.UncompressedSize64 > limite {
 			return nil, fmt.Errorf("%s mide %d bytes descomprimido; el límite Go/WASM es %d",
-				nombre, f.UncompressedSize64, limiteNativaEjecutable)
+				nombre, f.UncompressedSize64, limite)
 		}
 		rc, err := f.Open()
 		if err != nil {
 			return nil, fmt.Errorf("abrir %s: %w", f.Name, err)
 		}
-		data, readErr := io.ReadAll(io.LimitReader(rc, int64(limiteNativaEjecutable)+1))
+		// El tamaño central está acotado; una sola asignación evita el crecimiento
+		// geométrico y las copias de ReadAll. Leer EOF verifica también el CRC ZIP.
+		data := make([]byte, int(f.UncompressedSize64))
+		_, readErr := io.ReadFull(rc, data)
+		if readErr == nil {
+			var extra [1]byte
+			n, endErr := io.ReadFull(rc, extra[:])
+			if n != 0 || endErr != io.EOF {
+				readErr = fmt.Errorf("tamaño o CRC ZIP inválido: bytes extra=%d, error=%v", n, endErr)
+			}
+		}
 		closeErr := rc.Close()
 		if readErr != nil {
 			return nil, fmt.Errorf("leer %s: %w", f.Name, readErr)
 		}
 		if closeErr != nil {
 			return nil, fmt.Errorf("cerrar %s: %w", f.Name, closeErr)
-		}
-		if len(data) > limiteNativaEjecutable {
-			return nil, fmt.Errorf("%s excede el límite de %d bytes", f.Name, limiteNativaEjecutable)
 		}
 		return data, nil
 	}
@@ -2213,7 +2239,7 @@ func modeloVistaDeAPKConOpciones(datos []byte, o opcionesPreview) (*modeloVista,
 					for _, caracteristica := range o.caracteristicas {
 						prog.caracteristicasSistema[caracteristica] = true
 					}
-				}, cargadorNativoARM64DeAPK(zr))
+				}, cargadorNativoARM64ConPerfil(zr, perfilSistema))
 			if errEventos != nil {
 				return nil, errEventos
 			}
@@ -6653,4 +6679,144 @@ func observaLayoutD20(n *nodoVista, m *maquinaDalvik) (bool, error) {
 		}
 	}
 	return len(pending) > 0, nil
+}
+
+// InvokeJNIClassLoaderMethod bridges the two class-loader callbacks used by native
+// engines to the existing DEX reflection implementation. It never loads host code.
+func (m *maquinaDalvik) InvokeJNIClassLoaderMethod(owner, name, signature string, receiver any, args []any) (any, bool, error) {
+	owner = nombreClaseJNI(owner)
+	var object *objetoDalvik
+	switch {
+	case owner == "java/lang/Class" && name == "getClassLoader" && signature == "()Ljava/lang/ClassLoader;":
+		class, ok := receiver.(nativearm64.GuestClass)
+		if !ok || class.Name == "" || len(args) != 0 {
+			return nil, true, fmt.Errorf("invalid JNI Class receiver")
+		}
+		desc := class.Name
+		if !strings.HasPrefix(desc, "[") && len(desc) != 1 {
+			desc = "L" + desc + ";"
+		}
+		object = &objetoDalvik{clase: "Ljava/lang/Class;", campos: map[string]any{"Ljava/lang/Class;.$tipo": desc}}
+	case owner == "java/lang/ClassLoader" && name == "loadClass" && signature == "(Ljava/lang/String;)Ljava/lang/Class;":
+		object, _ = receiver.(*objetoDalvik)
+		if object == nil || object.clase != "Ljava/lang/ClassLoader;" || len(args) != 1 {
+			return nil, true, fmt.Errorf("invalid JNI ClassLoader receiver or arguments")
+		}
+		argument, ok := objetoDalvikDesdeStringJNI(args[0])
+		if !ok {
+			return nil, true, fmt.Errorf("invalid JNI class name")
+		}
+		// ART DexFile accepts slash-separated internal names as well as dotted
+		// names. Scope this compatibility to the native bridge; do not change
+		// the public Java reflection path or bypass the DEX class existence check.
+		nameText := textoDe(argument)
+		if strings.Contains(nameText, "/") && !strings.ContainsAny(nameText, ".;[]()\\") {
+			valid := true
+			for _, part := range strings.Split(nameText, "/") {
+				if part == "" {
+					valid = false
+					break
+				}
+			}
+			if valid {
+				argument = &objetoDalvik{clase: "Ljava/lang/String;", claseConcreta: "Ljava/lang/String;", texto: strings.ReplaceAll(nameText, "/", "."), campos: map[string]any{}}
+			}
+		}
+		args = []any{argument}
+	default:
+		return nil, false, nil
+	}
+	result, handled, err := m.intentaStub([]string{"L" + owner + ";"}, name, signature, args, object)
+	if !handled {
+		return nil, true, fmt.Errorf("JNI class-loader callback %s.%s%s unavailable in DEX host", owner, name, signature)
+	}
+	if exception := excepcionDe(err); exception != nil {
+		message := ""
+		if exception.objeto != nil {
+			message = exception.objeto.mensajeExcepcion
+		}
+		m.prog.nativeGuest.SetPendingExceptionObject(nombreClaseJNI(exception.tipo), message, exception.objeto)
+		return nil, true, nil
+	}
+	if err != nil {
+		return nil, true, err
+	}
+	if name == "loadClass" {
+		desc := claseDeLiteral(result)
+		if desc == "" {
+			return nil, true, fmt.Errorf("ClassLoader returned no class identity")
+		}
+		return nativearm64.GuestClass{Name: nombreClaseJNI(desc)}, true, nil
+	}
+	return result, true, nil
+}
+
+// ReadJNIAsset reads only the current APK's validated asset entry. The native
+// guest owns the resulting bytes and cursor; the host never exposes a real FD.
+func (m *maquinaDalvik) ReadJNIAsset(manager any, name string, limit uint64) ([]byte, error) {
+	object, ok := manager.(*objetoDalvik)
+	if !ok || object == nil || object.clase != "Landroid/content/res/AssetManager;" || m.apk == nil {
+		return nil, fs.ErrInvalid
+	}
+	if name == "" || len(name) > 4096 || name == "." || name == ".." || path.Clean(name) != name || strings.HasPrefix(name, "/") || strings.HasPrefix(name, "../") || strings.ContainsAny(name, "\\\x00") {
+		return nil, fs.ErrInvalid
+	}
+	if limit > 32<<20 {
+		limit = 32 << 20
+	}
+	var entry *zip.File
+	for _, f := range m.apk.File {
+		if f.Name == "assets/"+name && !f.FileInfo().IsDir() {
+			if entry != nil {
+				return nil, fmt.Errorf("duplicate APK asset %q", name)
+			}
+			entry = f
+		}
+	}
+	if entry == nil {
+		return nil, fs.ErrNotExist
+	}
+	if entry.UncompressedSize64 > limit {
+		return nil, fs.ErrInvalid
+	}
+	reader, err := entry.Open()
+	if err != nil {
+		return nil, err
+	}
+	data, err := io.ReadAll(io.LimitReader(reader, int64(limit)+1))
+	closeErr := reader.Close()
+	if err != nil {
+		return nil, err
+	}
+	if closeErr != nil {
+		return nil, closeErr
+	}
+	if uint64(len(data)) != entry.UncompressedSize64 || uint64(len(data)) > limit {
+		return nil, fmt.Errorf("asset size mismatch")
+	}
+	return data, nil
+}
+
+// JNIInstructionBudget is an explicit laboratory setting. Production/browser
+// behavior is unchanged when unset. Never choose a budget by application name.
+func (m *maquinaDalvik) JNIInstructionBudget() uint64 {
+	n, err := strconv.ParseUint(os.Getenv("APKC_JNI_INSTRUCTION_BUDGET"), 10, 64)
+	if err != nil {
+		return 0
+	}
+	return n
+}
+
+// JNIExecutionDiagnosticsEnabled limits extra diagnostics to the explicit
+// laboratory mode. Normal Java/native execution keeps its existing output.
+func (m *maquinaDalvik) JNIExecutionDiagnosticsEnabled() bool {
+	return os.Getenv("APKC_JNI_DIAGNOSTICS") == "1"
+}
+func (m *maquinaDalvik) ObserveJNIExecution(method nativearm64.NativeMethod, steps uint64, status string, booleanResult *bool) {
+	result := ""
+	if booleanResult != nil {
+		result = fmt.Sprintf(" boolean=%t", *booleanResult)
+	}
+	// Explicit CLI laboratory trace is independent of the bounded UI warnings.
+	fmt.Fprintf(os.Stderr, "JNI-TRACE %s.%s%s %s steps=%d%s\n", method.Class, method.Name, method.Signature, status, steps, result)
 }

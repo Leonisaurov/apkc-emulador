@@ -1,0 +1,20 @@
+--- a/SwingGuestSerialDisplay.java
++++ b/SwingGuestSerialDisplay.java
+@@ -208,2 +208,15 @@
+-                        System.out.println(x11.nudgeLateLayout() ? "APKC_LAYOUT_CHANGED_BY_ONE_PIXEL" : "APKC_LAYOUT_NUDGE_NOT_APPLIED");
+-                        break;
++                        boolean resized=x11.nudgeLateLayout();
++                        System.out.println(resized ? "APKC_LAYOUT_CHANGED_BY_ONE_PIXEL" : "APKC_LAYOUT_NUDGE_NOT_APPLIED");
++                        if (resized) {
++                            // Scratch-only: get the real X11 screen before PNG or waitForIdle,
++                            // which can both block with this continuously repainting app.
++                            for(int attempt=0;attempt<4;attempt++){
++                                Thread.sleep(450);
++                                BufferedImage raw=robot.createScreenCapture(new Rectangle(0,0,WIDTH,HEIGHT));
++                                java.util.HashSet<Integer> colors=new java.util.HashSet<>();
++                                for(int y=100;y<350;y+=17) for(int x=170;x<480;x+=17) colors.add(raw.getRGB(x,y));
++                                System.out.println("APKC_LAYOUT_RAW_PIXEL_COLORS " + colors.size());
++                                if(colors.size()>40)break;
++                            }
++                        }
++                        continue;

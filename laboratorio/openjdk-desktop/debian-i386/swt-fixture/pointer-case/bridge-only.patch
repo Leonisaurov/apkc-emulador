@@ -1,0 +1,14 @@
+--- base/SwingGuestSerialDisplay.java
++++ lab/SwingGuestSerialDisplay.java
+@@ -183,7 +183,10 @@
+                     case "M":
+                     case "R":
+                     case "X":
+-                        if (!pointer.apply(words)) continue;
++                        final boolean frameAfter = pointer.apply(words);
++                        final java.awt.Point pointerXY = java.awt.MouseInfo.getPointerInfo().getLocation();
++                        System.out.println("APKC_SWT_ROBOT_ACK " + line + " @" + pointerXY.x + "," + pointerXY.y);
++                        if (!frameAfter) continue;
+                         break;
+                     case "T":
+                         pointer.requireIdle();

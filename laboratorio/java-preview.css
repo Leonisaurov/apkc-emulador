@@ -1,0 +1,30 @@
+:root { color-scheme: dark; font-family: system-ui, sans-serif; background: #1e1e1e; color: #e6edf3; }
+main { max-width: 44rem; margin: 3rem auto; padding: 0 1rem; }
+a { color: #90ceff; }
+h1 small { font-size: .45em; color: #b8c3cf; padding: .25em .5em; border: 1px solid; border-radius: .4rem; vertical-align: middle; }
+form { display: flex; flex-wrap: wrap; gap: .75rem; align-items: center; }
+input, button { max-width: 100%; font: inherit; }
+button { padding: .45rem .85rem; }
+pre { border: 1px solid #526070; padding: 1rem; background: #15191d; max-height: 50vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+canvas { margin-top: 1rem; border: 1px solid #526070; width: min(100%, 20rem); height: auto; image-rendering: pixelated; }
+#java-swing {
+  box-sizing: border-box;
+  max-width: 100%;
+  border: 1px solid currentColor;
+  border-radius: .6rem;
+  padding: .8rem;
+  margin-block: 1rem;
+}
+#java-swing-title {
+  margin-block: 0 .7rem;
+  overflow-wrap: anywhere;
+}
+#java-swing-button { max-width: 100%; overflow-wrap: anywhere; }
+
+#java-x11:not([hidden]) {
+  display: block;
+  margin: 0 0 .75rem;
+  touch-action: none;
+}
+#java-x11[aria-disabled="false"] { cursor: pointer; }
+#java-x11:focus-visible { outline: 2px solid #90ceff; outline-offset: 4px; }

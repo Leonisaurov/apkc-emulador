@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="es">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Prueba de la terminal de APKC</title>
+<link rel="stylesheet" href="./terminal.css">
+<main>
+<h1>Prueba local: terminal ANSI (sin JVM)</h1>
+<p>Flujo de bytes sintético. Mayúsculas + Escape saca el foco.</p>
+<div id="terminal"></div>
+<button id="resize">Ampliar a 100 × 32</button>
+<output id="receipt"></output>
+</main>
+<script type="module">
+import {mountTerminal} from "./view.mjs";
+const e=new TextEncoder(),receipt=document.querySelector("#receipt");
+const term=mountTerminal(document.querySelector("#terminal"),{
+  cols:80,rows:24,
+  onInput:bytes=>{receipt.textContent="bytes: "+Array.from(bytes,b=>b.toString(16).padStart(2,"0")).join(" ");},
+  onResize:({cols,rows})=>{receipt.textContent="tamaño: "+cols+"×"+rows;},
+});
+document.querySelector("#resize").addEventListener("click",()=>term.resize(100,32));
+term.output(e.encode("\x1b[32mVista de terminal ANSI\x1b[0m\r\nJVM: no conectada\r\n"));
+window.apkcTerminalFixture=term;
+</script>
+</html>

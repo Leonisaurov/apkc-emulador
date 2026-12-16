@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="es"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'; worker-src blob:; img-src data:; style-src 'self'">
+<link rel="stylesheet" href="./local-jar.css">
+<title>Java de escritorio · APKC</title>
+<main>
+<nav aria-label="Modos"><a href="../">Laboratorio APKC</a></nav>
+<h1>Java de escritorio</h1>
+<p>El JAR se abre en un Linux aislado dentro de esta pestaña; no se sube a un servidor.
+Solo usa JAR de confianza en esta vista experimental.</p>
+<form id="open-jar">
+<label for="executable-mode" id="executable-mode-label" hidden>Modo de inicio</label>
+<select id="executable-mode" hidden>
+<option value="mixed" hidden disabled>Java: consola y ventanas (.jar)</option>
+<option value="jar">Java: solo ventanas (.jar)</option>
+<option value="elf" hidden disabled>X11 i386 (prueba aprobada)</option>
+<option value="terminal" hidden disabled>Java: solo consola (.jar)</option>
+<option value="javafx" hidden disabled>JavaFX · demo FxColor</option></select>
+<label for="jar-file">JAR local</label>
+<input type="file" id="jar-file" accept=".jar,application/java-archive" required>
+<label for="jar-deps" id="jar-deps-label">Bibliotecas JAR (opcional)</label>
+<input type="file" id="jar-deps" accept=".jar,application/java-archive" multiple>
+<label id="tall-desktop-label" hidden><input id="tall-desktop" type="checkbox" disabled> Pantalla X11 amplia (800 × 600)</label>
+<details id="launch-args-panel" hidden>
+<summary>Argumentos de consola</summary>
+<label for="launch-args">Un argumento por línea</label>
+<textarea id="launch-args" rows="3" maxlength="1536" disabled autocomplete="off"
+ autocapitalize="off" spellcheck="false" aria-describedby="launch-args-hint"></textarea>
+<small id="launch-args-hint">Hasta 8. Los espacios se conservan y no se usan comillas de shell. Déjalo vacío para iniciar sin argumentos.</small>
+</details>
+<label id="wide-desktop-label" hidden><input id="wide-desktop" type="checkbox" disabled> Pantalla X11 grande (1024 × 768)</label>
+<label id="mixed-c1-label" hidden><input id="mixed-c1" type="checkbox" disabled autocomplete="off"> Probar perfil C1 (experimental)</label>
+<button id="boot-jar" type="submit" disabled>Abrir JAR</button>
+</form>
+<button id="boot-xcalc" type="button" hidden disabled>Abrir XCalc</button>
+<p id="status" role="status">Comprobando los recursos locales…</p>
+<noscript>Activa JavaScript para usar este modo local.</noscript>
+<div class="session-actions">
+<button id="stop-jar" type="button" hidden>Cerrar sesión</button>
+<button id="toggle-mixed-view" type="button" aria-controls="guest-terminal" hidden>Ver consola</button>
+<button id="refresh-frame" type="button" hidden>Actualizar pantalla</button>
+</div>
+<label id="gamepad-label" hidden><input type="checkbox" id="gamepad-enable" autocomplete="off"> Usar mando (flechas, A: Enter, B: Esc)</label>
+<small id="gamepad-error" role="status" hidden></small>
+<div id="screen" hidden><div></div><canvas></canvas></div>
+<p id="guest-capture-warning" role="status" hidden></p>
+<canvas id="openjdk" width="640" height="480" tabindex="0" aria-label="Pantalla de OpenJDK" hidden></canvas>
+<form id="guest-keys" class="guest-keys" hidden>
+<label for="guest-text">Escribir en la ventana</label>
+<div class="guest-key-row">
+<input type="text" id="guest-text" inputmode="text" maxlength="12" pattern="[a-zA-Z0-9]{1,12}" autocapitalize="off" autocomplete="off" spellcheck="false" aria-describedby="guest-key-hint guest-text-error" enterkeyhint="send" required>
+<button type="button" id="guest-send">Enviar</button>
+<button type="button" id="guest-enter">Enter</button>
+<button type="button" id="guest-ctrl" aria-label="Enviar Ctrl más la letra escrita" hidden disabled>Ctrl + letra</button>
+</div>
+<div id="guest-special" class="guest-key-row" role="group" aria-label="Teclas de la ventana" hidden>
+<button type="button" id="guest-tab" disabled>Tab</button>
+<button type="button" id="guest-backtab" disabled>Mayús + Tab</button>
+<button type="button" id="guest-escape" disabled>Esc</button>
+</div>
+<div id="guest-navigation" class="guest-key-row" role="group" aria-label="Flechas de la ventana" hidden>
+<button type="button" id="guest-left" aria-label="Flecha izquierda" disabled>←</button>
+<button type="button" id="guest-up" aria-label="Flecha arriba" disabled>↑</button>
+<button type="button" id="guest-down" aria-label="Flecha abajo" disabled>↓</button>
+<button type="button" id="guest-right" aria-label="Flecha derecha" disabled>→</button>
+</div>
+<label id="guest-key-focus-label" hidden><input type="checkbox" id="guest-key-focus" disabled> Dar foco a la única ventana al pulsar una flecha o Enter</label>
+<small id="guest-key-hint">Letras sin acento y números, hasta 12 por envío. Toca primero el campo dentro de la ventana.</small>
+<small id="guest-text-error" role="status" hidden></small>
+</form>
+<section id="guest-terminal" aria-label="Consola de la aplicación" hidden>
+<div class="terminal-workspace-bar" role="group" aria-label="Vista de la terminal">
+<button id="terminal-expand" type="button" aria-pressed="false" aria-label="Ampliar terminal" hidden>Ampliar terminal</button>
+<button id="terminal-workspace-window" type="button" aria-label="Ver ventana X11" hidden>Ventana</button>
+<button id="terminal-workspace-fit" type="button" aria-label="Ajustar ancho de terminal" hidden>Ancho</button>
+<button id="terminal-workspace-more" type="button" aria-expanded="false" aria-controls="terminal-input" aria-label="Mostrar más teclas y opciones" hidden>Más</button>
+</div>
+<div id="terminal-surface"></div>
+<form id="terminal-input" class="guest-keys" hidden>
+<details id="terminal-manual-text">
+<summary>Pegar o enviar texto</summary>
+<label for="terminal-text">Escribir en la consola</label>
+<div class="guest-key-row">
+<input id="terminal-text" type="text" inputmode="text" autocomplete="off"
+ autocapitalize="off" spellcheck="false" enterkeyhint="done" aria-describedby="terminal-text-hint terminal-text-error">
+<button type="button" id="terminal-send">Enviar texto</button>
+</div>
+<small id="terminal-text-hint">Hasta 192 bytes UTF‑8 por envío. El teclado puede componer antes de enviar.</small>
+<p id="terminal-text-error" role="status" hidden></p>
+</details>
+<div class="terminal-key-grid" role="group" aria-label="Teclas de consola">
+<button type="button" id="terminal-keyboard" aria-label="Abrir teclado de la terminal">⌨</button>
+<button type="button" id="terminal-enter">Enter</button>
+<button type="button" id="terminal-escape" aria-label="Escape">Esc</button>
+<button type="button" id="terminal-tab">Tab</button>
+<button type="button" id="terminal-backspace" aria-label="Retroceso">⌫</button>
+<button type="button" id="terminal-left" aria-label="Flecha izquierda">←</button>
+<button type="button" id="terminal-up" aria-label="Flecha arriba">↑</button>
+<button type="button" id="terminal-down" aria-label="Flecha abajo">↓</button>
+<button type="button" id="terminal-right" aria-label="Flecha derecha">→</button>
+<button type="button" id="terminal-interrupt">Ctrl+C</button>
+</div>
+<details id="terminal-function-menu">
+<summary>Teclas F1–F12</summary>
+<div id="terminal-function-keys" class="terminal-key-grid" role="group" aria-label="Teclas de función"></div>
+</details>
+<div class="terminal-size">
+<label for="terminal-size">Tamaño</label>
+<select id="terminal-size">
+<option value="normal">80 × 24</option>
+<option value="compact">48 × 18</option>
+<option value="large">100 × 30</option>
+<option value="fitted" hidden disabled>Ajustado</option>
+</select>
+<button type="button" id="terminal-fit-width">Ajustar al ancho</button>
+</div>
+</form>
+</section>
+</main>
+<script type="module" src="./local-jar-view.js"></script>
+</html>

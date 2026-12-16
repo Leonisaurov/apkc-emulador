@@ -1,0 +1,52 @@
+:root { color-scheme: light dark; font: 1rem system-ui, sans-serif; }
+body { margin: 0; }
+main { margin: 2rem auto; padding: 0 1rem; max-width: 50rem; }
+p { max-width: 66ch; }
+form { display: flex; gap: .65rem; flex-wrap: wrap; align-items: center; }
+button, input { font: inherit; }
+button { padding: .35em .75em; }
+#openjdk { max-width: 100%; height: auto; outline: 1px solid CanvasText; }
+#screen { max-height: 9rem; overflow: hidden; }
+#screen .guest-boot-display > div { white-space: pre; font-family: monospace; }
+[hidden] { display: none !important; }
+*, *::before, *::after { box-sizing: border-box; }
+main { margin-block: clamp(.75rem, 3vw, 2rem); }
+h1 { font-size: clamp(1.5rem, 5vw, 2.2rem); }
+select, button, input { min-height: 44px; max-width: 100%; font: inherit; }
+#jar-file, #jar-deps { flex: 1 1 17rem; min-width: 0; }
+.session-actions { display: flex; flex-wrap: wrap; gap: .5rem; margin-block: .5rem; }
+#openjdk { display: block; width: 640px; margin-block: .6rem; touch-action: none; }
+#openjdk[width="800"] { width: 800px; }
+#openjdk[width="1024"] { width: 1024px; }
+#openjdk:focus-visible { outline-width: 3px; }
+.guest-keys { display: grid; grid-template-columns: minmax(0, 1fr); max-width: 36rem; }
+.guest-key-row { display: flex; gap: .5rem; }
+#guest-navigation { flex-wrap: wrap; }
+#guest-navigation button { min-width: 44px; }
+#guest-text { min-width: 0; width: 100%; }
+#guest-key-hint { max-width: 58ch; }
+
+#launch-args-panel { flex: 1 1 100%; }
+#launch-args-panel label, #launch-args-panel small { display: block; margin-block: .3rem; }
+#launch-args { box-sizing: border-box; width: min(100%, 35rem); font: inherit; }
+
+/* Keep console/window switching reachable even below a long transcript. */
+@media (max-width: 42rem) and (min-height: 28rem) {
+  .session-actions:has(button:not([hidden])) {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    background: Canvas;
+    margin-inline: -.25rem;
+    padding: .35rem .25rem;
+    border-bottom: 1px solid color-mix(in srgb, CanvasText 22%, transparent);
+  }
+  #openjdk, #guest-terminal, #guest-text { scroll-margin-top: 6rem; }
+}
+
+/* Wrapping also matters when a software keyboard leaves little height. */
+@media (max-width: 42rem) {
+  .guest-key-row { flex-wrap: wrap; }
+  .guest-key-row > input { flex: 1 1 13rem; min-width: 0; }
+  .guest-key-row > button { flex-shrink: 0; }
+}

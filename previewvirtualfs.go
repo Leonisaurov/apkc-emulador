@@ -967,3 +967,29 @@ func planVirtualGuestDirectories(maquina *maquinaDalvik, rom *romDalvik, parents
 	}
 	return missing, nil
 }
+
+// Readlink returns the stored guest target without following the final symlink.
+// Lstat enforces the same private-ROM confinement as other native operations.
+func (f filesystemVirtualDalvik) Readlink(ruta string) (string, error) {
+	if !path.IsAbs(ruta) {
+		return "", fs.ErrInvalid
+	}
+	info, err := f.Lstat(ruta)
+	if err != nil {
+		return "", err
+	}
+	if info.Mode&0xf000 != 0xa000 {
+		return "", fs.ErrInvalid
+	}
+	ruta = path.Clean(ruta)
+	parent, _, err := f.maquina.nodoRom(path.Dir(ruta), true)
+	if err != nil {
+		return "", err
+	}
+	rom := f.maquina.romActiva()
+	nodo := rom.arbol[rom.canonica(path.Join(parent, path.Base(ruta)))]
+	if nodo == nil || nodo.enlace == "" {
+		return "", fs.ErrInvalid
+	}
+	return nodo.enlace, nil
+}

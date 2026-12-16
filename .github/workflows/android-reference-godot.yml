@@ -1,0 +1,33 @@
+name: Android reference — Godot Egg Returns Home ARM64
+on:
+  push:
+    branches: [chatgpt/android-reference-godot]
+    paths:
+      - '.github/workflows/android-reference-godot.yml'
+      - 'laboratorio/android-reference/godot-arm64.py'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  godot-arm64:
+    if: github.repository == 'Leonisaurov/apkc-emulador' && github.event.repository.private == false && github.ref == 'refs/heads/chatgpt/android-reference-godot'
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Install official preview emulator and native ARM64 image, execute original Godot
+        run: |
+          mkdir -p evidence-godot
+          python3 -m py_compile laboratorio/android-reference/godot-arm64.py
+          python3 -u laboratorio/android-reference/godot-arm64.py 2>&1 | tee evidence-godot/console.txt
+        shell: bash
+      - name: Upload all evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: APKC-Godot-ARM64-Reference-${{ github.run_id }}
+          path: evidence-godot/
+          retention-days: 1
+          if-no-files-found: error

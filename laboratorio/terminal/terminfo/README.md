@@ -1,0 +1,84 @@
+# Descripción terminfo acotada para la terminal APKC
+
+`apkc-256color.ti` es una descripción propia, no una terminal empaquetada.
+No hereda de xterm: anuncia color indexado, posicionamiento y borrado,
+pantalla alternativa, atributos básicos, líneas ACS y teclas concretas.
+Incluye F1–F12, Shift+F1–F12 y Shift+Tab para que las aplicaciones que
+consultan esta descripción distingan esas teclas de secuencias de Escape.
+No declara ratón, título/ventanas, portapapeles, Bluetooth, imágenes,
+color RGB directo, ni compatibilidad completa con ningún emulador.
+
+Prueba del anfitrión, sin red ni navegador:
+
+```sh
+node laboratorio/terminal/terminfo/test-terminfo.mjs
+```
+
+Usa `tic` y `tput` nativos en un directorio temporal; una salida ncurses
+de pantalla completa también pasa por el modelo APKC, incluidos color,
+negrita, teclado de cursor y restauración de pantalla. La prueba comprueba
+que el nombre no existía antes de compilarlo y que capacidades ajenas no
+producen bytes. Un proceso ncurses en un PTY del anfitrión con `keypad` reconoce las 25
+teclas a partir de los bytes del codificador de APKC.
+No requiere instalar nada en el invitado.
+
+## Perfil de invitado opcional de compilación
+
+Una inspección de la imagen Debian inicial encontró `libtinfo.so.6` pero
+ninguna de las bases `/lib/terminfo`, `/usr/share/terminfo` o
+`/etc/terminfo`, ni `/usr/bin/tput`. El paquete oficial de datos Debian
+Bookworm `ncurses-base_6.4-4_all.deb`, 261308 bytes, SHA‑256
+`bfd1d89f833c09a28b062ee916495cf69649ca2bf529532476c7b69d75d24909`
+desde el índice firmado, contiene `x/xterm` (3832 bytes) y
+`x/xterm-256color` (3912 bytes). No es necesario incluirlos: sus entradas
+declaran capacidades que esta terminal no expone. Las utilidades
+`ncurses-bin` no son una dependencia del invitado para leer la base.
+
+Para preparar una imagen de prueba añade `--local-tty-terminfo` al
+comando de `stage.py --local-jar-loader --local-tty`. Se requiere `tic`
+solo en el anfitrión; la imagen recibe la única entrada bajo
+`/opt/apkc-terminfo/a/apkc-256color` y un recibo SHA‑256, no ejecutables
+de ncurses. No se admite en los perfiles D8 o JavaFX. El arranque
+normaliza el propietario porque ext2 conserva el dueño de los archivos
+del anfitrión; el broker comprueba el propietario raíz, permisos de solo
+lectura, tipo, tamaño, formato y hash antes de exportar el nombre fijo y
+`TERMINFO`. Si falta o falla algo, o si se ejecuta D8, conserva
+`TERM=xterm` sin `TERMINFO`. No se acepta ningún nombre de terminal,
+ruta o variable del JAR o del navegador.
+
+No lo habilites como perfil general por ahora. [JLine](https://github.com/jline/jline3/wiki/Terminals)
+conoce nombres integrados como `xterm`; un nombre no integrado puede
+requerir `infocmp` y caer a ANSI si este no existe. Este perfil no añade
+esa utilidad y no afirma compatibilidad con JLine ni Lanterna.
+Está pensado para pruebas optativas de aplicaciones que leen
+directamente la base ncurses. La matriz Java sigue pendiente.
+
+```sh
+python3 laboratorio/openjdk-desktop/debian-i386/test-terminfo-stage.py
+```
+
+## Prueba real de datos dentro del invitado i386
+
+La prueba de laboratorio usa una copia privada del disco de consola con
+solo dos adiciones temporales, ambas fijadas antes de arrancar:
+
+- `/opt/apkc-terminfo/a/apkc-256color`, compilada a partir de esta entrada
+  (revisión anterior a las teclas nuevas: 1321 bytes, SHA-256 `c85bb96cdf0ede4cb938035b2416947a59f1375278ccc87d1d551ca67890d551`).
+- `/opt/apkc-proof/tput`, extraído del paquete Debian Bookworm oficial
+  `ncurses-bin_6.4-4_i386.deb`
+  (SHA-256 del ejecutable `d44b5138bb0f91a8658f7b88b9e1730af0a36f48bd9d6d42be018473d03c09d6`).
+  La imagen ya contiene el cargador, libc y libtinfo fijados.
+
+Compila `TerminfoProof.java` a un JAR con `Main-Class: TerminfoProof`, sirve
+esa imagen local por loopback y ejecuta:
+
+```sh
+bash laboratorio/terminal/compat-picocli/build-fixture.sh termdb /ruta/probe.jar
+node laboratorio/terminal/compat-picocli/browser.cjs http://127.0.0.1:8765 /ruta/probe.jar termdb
+```
+
+Chromium táctil, v86, OpenJDK 17 e i386 reales: `tput` leyó 256 colores,
+movió el cursor y produjo primer plano 196/fondo 25. La terminal dibujó
+texto con los dos RGB exactos. La consulta usó variables fijas solo en el
+proceso de prueba; no cambia el perfil de ninguna aplicación normal.
+Ni el binario ni la imagen se distribuyen en este repositorio.

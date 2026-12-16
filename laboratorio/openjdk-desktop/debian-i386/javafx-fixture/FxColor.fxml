@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<?import javafx.scene.control.Button?>
+<?import javafx.scene.control.Slider?>
+<?import javafx.scene.layout.Pane?>
+<?import javafx.scene.shape.Rectangle?>
+<Pane xmlns:fx="http://javafx.com/fxml/1" style="-fx-background-color: white;">
+  <children>
+    <Rectangle fx:id="state" x="180.0" y="200.0" width="280.0" height="120.0" fill="#1547b5" />
+    <Button fx:id="button" text="JavaFX: change color"
+            layoutX="210.0" layoutY="85.0" prefWidth="220.0" prefHeight="64.0" />
+    <Slider fx:id="level" min="0.0" max="2.0" value="0.0" majorTickUnit="1.0"
+            minorTickCount="0" snapToTicks="true" accessibleText="Color level"
+            layoutX="180.0" layoutY="350.0" prefWidth="280.0" prefHeight="40.0" />
+  </children>
+</Pane>

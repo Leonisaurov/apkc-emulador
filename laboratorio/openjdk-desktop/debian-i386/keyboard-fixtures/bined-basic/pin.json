@@ -1,0 +1,14 @@
+{
+  "0.2.1": {
+    "url": "https://bined.exbin.org/download/?f=bined-editor-basic-0.2.1.jar",
+    "sha256": "176667ad2247d82564fa45ec2d3c414f340c98ebe5b423b89bb7058a084a1e6f",
+    "bytes": 246216,
+    "entries": 200
+  },
+  "0.2.2": {
+    "url": "https://bined.exbin.org/download/?f=bined-editor-basic-0.2.2.jar",
+    "sha256": "c966f3c71549112bda3ae5a97a69b832a0192201fa254abb5e748c581a9a4c24",
+    "bytes": 148315,
+    "entries": 211
+  }
+}

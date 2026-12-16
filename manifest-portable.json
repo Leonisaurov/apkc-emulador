@@ -1,0 +1,133 @@
+{
+  "project": "APKC Web",
+  "front": "Android reference execution only",
+  "bundle": "portable F-Droid x86_64 runner",
+  "version": "2.2-ci",
+  "created_utc": "2026-12-12",
+  "base_v2": {
+    "archive": "APKC-Android-Reference-FDroid-Runner-v2.zip",
+    "sha256_verified_before_edit": "47e0353164255ecd5b3d4660b3b2dbc9644556a84ebbfd2f84f1d3c6b0b5ba8a"
+  },
+  "workflow": {
+    "path": ".github/workflows/android-reference-fdroid.yml",
+    "trigger": "push on chatgpt/android-reference-fdroid (selected paths) or manual dispatch on same branch",
+    "dispatched": false,
+    "runner_target": "ubuntu-24.04",
+    "host_architecture_required": "x86_64",
+    "guest_architecture_required": "x86_64",
+    "android_api_default": 35,
+    "android_api_explicit_alternatives": [
+      36,
+      37
+    ],
+    "system_image_preference": [
+      "google_apis;x86_64",
+      "default;x86_64"
+    ],
+    "kvm_gate_before_sdk_package_query_or_download": true,
+    "kvm_checks": [
+      "/dev/kvm exists",
+      "/dev/kvm is a character device",
+      "O_RDWR open succeeds",
+      "KVM_GET_API_VERSION ioctl returns 12"
+    ],
+    "emulator_accel_check_preserved": true,
+    "adb_start_server_timeout_seconds": 30,
+    "adb_wait_for_device_timeout_seconds": 120,
+    "adb_get_state_timeout_seconds": 5,
+    "each_sys_boot_completed_query_timeout_seconds": 5,
+    "emulator_process_monitored_during_wait_and_boot_queries": true,
+    "infrastructure_failure_exit_code": 20,
+    "summary_if_always": true,
+    "artifact_upload_if_always": true,
+    "adb_each_boot_query_timeout_seconds": 5,
+    "emulator_pid_monitored_during_wait_and_boot_queries": true,
+    "github_hosted_kvm_udev_preparation": true,
+    "automatic_push_api": 35,
+    "repository": "Leonisaurov/apkc-emulador",
+    "branch": "chatgpt/android-reference-fdroid"
+  },
+  "application": {
+    "name": "F-Droid",
+    "package": "org.fdroid.fdroid",
+    "version_name": "2.0.3",
+    "version_code": 2000053,
+    "min_sdk": 24,
+    "target_sdk": 37,
+    "supported_abis": [
+      "arm64-v8a",
+      "armeabi-v7a",
+      "x86",
+      "x86_64"
+    ],
+    "required_guest_abi": "x86_64",
+    "sha256": "dac55a0d17b1edf7e7286b48cfbd70c7c52fbb32a00af062c68830a437c47959",
+    "official_apk_url": "https://f-droid.org/repo/org.fdroid.fdroid_2000053.apk",
+    "library_source": "/APKC/Pruebas/APKC-externas-CI-16469508172.zip::external/f-droid.apk",
+    "checkpoint": "/APKC/Documentación/CHECKPOINT_DALVIK_D21.6.md"
+  },
+  "scope_boundaries": {
+    "godot_included": false,
+    "godot_sha256_preserved_elsewhere": "74220e46faec9517e49d4472720577904ed80152d6d757d83bfd66a8ed4801b9",
+    "godot_required_abi": "arm64-v8a",
+    "apkc_implementation_modified": false,
+    "apk_modified_or_resigned": false,
+    "other_apk_artifacts_counted": false,
+    "repository_push_or_pr": "isolated reference branch publication authorized; no PR",
+    "workflow_dispatch_performed": false,
+    "third_party_actions_or_emulator_services": false,
+    "paid_services_used": false,
+    "android_accounts_or_credentials_used": false
+  },
+  "deterministic_fault_injection": {
+    "test_script": "tests/test-android-reference-failures.sh",
+    "result": "PASS",
+    "cases_passed": 7,
+    "cases": [
+      "ADB wait-for-device hangs -> bounded timeout, exit 20",
+      "emulator process already dead -> exit 20",
+      "emulator dies while ADB wait is blocked -> exit 20",
+      "ADB sys.boot_completed query hangs -> per-query timeout, exit 20",
+      "mocked ADB boot response -> boot gate returns 0",
+      "KVM device absent -> exit 20",
+      "character device exists but KVM ioctl access fails -> existence and access reported separately, exit 20"
+    ],
+    "real_android_boot": false,
+    "apk_installed_or_executed": false,
+    "workflow_contract_checks_passed": 20
+  },
+  "validation": {
+    "v2_archive_sha256": "PASS",
+    "bash_syntax": "PASS (4 scripts)",
+    "python_compile": "PASS (runner + contract test)",
+    "workflow_yaml_syntax": "PASS (Ruby Psych + PyYAML)",
+    "fault_injection_tests": "PASS_7_OF_7",
+    "current_container_host_preflight": "NO EJECUTABLE (exit 20; /dev/kvm missing; Android SDK/emulator tools absent)",
+    "current_container_blockers": [
+      "adb missing",
+      "emulator missing",
+      "sdkmanager missing",
+      "avdmanager missing",
+      "/dev/kvm missing",
+      "/dev/dri missing",
+      "Android API 37 x86_64 system image missing",
+      "aapt2 missing in host SDK",
+      "dl.google.com DNS unavailable"
+    ],
+    "android_application_runs": 0,
+    "workflow_runs": "not observed at preparation time",
+    "automatic_application_pass_claimed": false,
+    "workflow_contract_tests": "PASS_20_OF_20 (see current v2.2 logs)",
+    "real_android_boots": 0,
+    "real_screenshots": 0,
+    "real_gestures": 0
+  },
+  "base_v2_1_sha256": "aa5dcb27bf27e4c502c1c6e473b383948c7dd2222873a28fd1418428db7a4d98",
+  "historical_mobilelab": {
+    "repo": "Leonisaurov/mobilelab",
+    "run": 46994683288,
+    "job": 143870761873,
+    "result": "KVM setup and SDK install succeeded; MobileLab reported device ready in 31 seconds; job subsequently failed; not F-Droid evidence",
+    "runtime_api": 35
+  }
+}

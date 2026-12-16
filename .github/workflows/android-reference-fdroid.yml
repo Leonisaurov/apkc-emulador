@@ -1,0 +1,362 @@
+name: Android reference — F-Droid 2.0.3 x86_64
+
+on:
+  push:
+    branches: [chatgpt/android-reference-fdroid]
+    paths:
+      - '.github/workflows/android-reference-fdroid.yml'
+      - 'laboratorio/android-reference/**'
+      - 'tests/test-android-reference-failures.sh'
+      - 'tests/test-workflow-contract.py'
+      - 'manifest-portable.json'
+  workflow_dispatch:
+    inputs:
+      api_level:
+        description: Android guest API (35 matches historical MobileLab runner; 36/37 are explicit alternatives)
+        required: true
+        type: choice
+        default: '35'
+        options:
+          - '35'
+          - '36'
+          - '37'
+
+permissions:
+  contents: read
+
+jobs:
+  fdroid-x86_64:
+    if: github.repository == 'Leonisaurov/apkc-emulador' && github.event.repository.private == false && github.ref == 'refs/heads/chatgpt/android-reference-fdroid'
+    # GitHub-hosted Linux VM. KVM is tested at runtime; the label alone is not proof.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      ANDROID_HOME: /usr/local/lib/android/sdk
+      ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
+      ANDROID_API: ${{ inputs.api_level || '35' }}
+      ANDROID_SERIAL: emulator-5554
+    steps:
+      - name: Checkout the project sources (read-only)
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4, GitHub-owned
+        with:
+          persist-credentials: false
+
+      - name: Verify the reference harness and deterministic fault-injection suite
+        id: verify_harness
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          test -s laboratorio/android-reference/preflight.sh
+          test -s laboratorio/android-reference/prepare-github-kvm.sh
+          bash -n laboratorio/android-reference/prepare-github-kvm.sh
+          test -s laboratorio/android-reference/kvm-preflight.sh
+          test -s laboratorio/android-reference/boot-avd-bounded.sh
+          test -s laboratorio/android-reference/run_android_reference.py
+          test -s tests/test-android-reference-failures.sh
+          test -s tests/test-workflow-contract.py
+          bash -n laboratorio/android-reference/preflight.sh
+          bash -n laboratorio/android-reference/kvm-preflight.sh
+          bash -n laboratorio/android-reference/boot-avd-bounded.sh
+          bash -n tests/test-android-reference-failures.sh
+          python3 -m py_compile laboratorio/android-reference/run_android_reference.py
+          bash tests/test-android-reference-failures.sh | tee evidence/fault-injection-tests.txt
+          python3 tests/test-workflow-contract.py | tee evidence/workflow-contract-tests.txt
+          {
+            echo "host=$(uname -a)"
+            echo "api=$ANDROID_API"
+            echo 'scope=F-Droid original only; no Godot APK in this job'
+          } | tee evidence/job-scope.txt
+
+      - name: Download and pin the exact F-Droid original
+        id: original
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          APK="$RUNNER_TEMP/f-droid-2.0.3-2000053.apk"
+          curl --fail --location --retry 2 --connect-timeout 20 --max-time 240 \
+            https://f-droid.org/repo/org.fdroid.fdroid_2000053.apk -o "$APK"
+          printf '%s  %s\n' \
+            'dac55a0d17b1edf7e7286b48cfbd70c7c52fbb32a00af062c68830a437c47959' "$APK" \
+            | sha256sum -c - | tee evidence/fdroid-original-sha256.txt
+          echo "apk_path=$APK" >> "$GITHUB_OUTPUT"
+          echo "apk_sha256=dac55a0d17b1edf7e7286b48cfbd70c7c52fbb32a00af062c68830a437c47959" >> "$GITHUB_OUTPUT"
+          echo 'The APK stays in RUNNER_TEMP and is not uploaded as an artifact.'
+
+      - name: Prepare GitHub-hosted KVM permissions (MobileLab method)
+        id: prepare_kvm
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          bash laboratorio/android-reference/prepare-github-kvm.sh 2>&1 | tee evidence/kvm-preparation.txt
+
+      - name: KVM gate before any Android SDK package query or download
+        id: kvm_gate
+        if: steps.prepare_kvm.outcome == 'success'
+        continue-on-error: true
+        run: |
+          set +e
+          APKC_KVM_LOG=evidence/kvm-preflight-before-sdk.txt \
+            bash laboratorio/android-reference/kvm-preflight.sh
+          rc=$?
+          if ((rc != 0)); then
+            echo "NO EJECUTABLE: KVM gate failed before SDK provisioning (exit=$rc)" | tee -a evidence/kvm-preflight-before-sdk.txt
+            exit 20
+          fi
+          echo 'KVM_GATE=PASS_BEFORE_SDK' | tee -a evidence/kvm-preflight-before-sdk.txt
+
+      - name: Install Android Emulator runtime libraries (MobileLab method)
+        id: runtime_libraries
+        if: steps.kvm_gate.outcome == 'success'
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          sudo -n apt-get update -qq 2>&1 | tee evidence/apt-update.log
+          sudo -n apt-get install -y --no-install-recommends \
+            libpulse0 libnss3 libx11-6 libxcomposite1 libxcursor1 libxi6 \
+            libxtst6 libxrandr2 libgl1 libglu1-mesa libxdamage1 libgbm1 \
+            2>&1 | tee evidence/emulator-runtime-libraries.txt
+
+      - name: Locate SDK tools, select exact x86_64 image, and install official packages
+        id: sdk
+        if: steps.runtime_libraries.outcome == 'success'
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          SDK="$ANDROID_HOME"
+          SDKMANAGER="$(find "$SDK/cmdline-tools" -type f -name sdkmanager -perm -u+x 2>/dev/null | sort -V | tail -1)"
+          AVDTOOLS="$(find "$SDK/cmdline-tools" -type f -name avdmanager -perm -u+x 2>/dev/null | sort -V | tail -1)"
+          if [[ -z "$SDKMANAGER" || -z "$AVDTOOLS" ]]; then
+            echo 'SDK_TOOLS=NO_EJECUTABLE' | tee evidence/sdk-status.txt
+            exit 20
+          fi
+          echo "$SDK/platform-tools" >> "$GITHUB_PATH"
+          echo "$SDK/emulator" >> "$GITHUB_PATH"
+          echo "$(dirname "$SDKMANAGER")" >> "$GITHUB_PATH"
+          export PATH="$SDK/platform-tools:$SDK/emulator:$(dirname "$SDKMANAGER"):$PATH"
+          "$SDKMANAGER" --version | tee evidence/sdkmanager-version.txt
+          "$SDKMANAGER" --list > evidence/sdkmanager-packages.txt
+
+          API="$ANDROID_API"
+          IMAGE=''
+          for candidate in \
+            "system-images;android-${API};google_apis;x86_64" \
+            "system-images;android-${API};default;x86_64"; do
+            if grep -Fq "$candidate" evidence/sdkmanager-packages.txt; then IMAGE="$candidate"; break; fi
+          done
+          if [[ -z "$IMAGE" ]]; then
+            echo "NO_EJECUTABLE: sdkmanager no anuncia imagen Android API ${API} x86_64" | tee evidence/sdk-status.txt
+            exit 20
+          fi
+
+          BT=''
+          for candidate in 'build-tools;37.0.0' 'build-tools;36.0.0' 'build-tools;35.0.0' 'build-tools;34.0.0'; do
+            if grep -Fq "$candidate" evidence/sdkmanager-packages.txt; then BT="$candidate"; break; fi
+          done
+          if [[ -z "$BT" ]]; then
+            echo 'NO_EJECUTABLE: no hay Android Build Tools con aapt2 disponible' | tee evidence/sdk-status.txt
+            exit 20
+          fi
+
+          echo "selected_image=$IMAGE" | tee evidence/sdk-status.txt
+          echo "selected_build_tools=$BT" | tee -a evidence/sdk-status.txt
+          set +o pipefail
+          yes | "$SDKMANAGER" --licenses > evidence/android-sdk-licenses.txt 2>&1 || true
+          set -o pipefail
+          "$SDKMANAGER" --install \
+            'platform-tools' 'emulator' "platforms;android-${API}" "$IMAGE" "$BT" \
+            2>&1 | tee evidence/sdk-install.log
+
+          AAPT2="$(find "$SDK/build-tools" -type f -name aapt2 -perm -u+x 2>/dev/null | sort -V | tail -1)"
+          [[ -n "$AAPT2" ]]
+          echo "ANDROID_SYSTEM_IMAGE=$IMAGE" >> "$GITHUB_ENV"
+          echo "ANDROID_AAPT2=$AAPT2" >> "$GITHUB_ENV"
+          echo "AVDMANAGER=$AVDTOOLS" >> "$GITHUB_ENV"
+          echo "ANDROID_SYSTEM_IMAGE=$IMAGE" >> "$GITHUB_OUTPUT"
+          echo "ANDROID_AAPT2=$AAPT2" >> "$GITHUB_OUTPUT"
+          echo 'SDK_TOOLS=PASS' | tee -a evidence/sdk-status.txt
+
+      - name: Host preflight — KVM, emulator, SDK, and exact x86_64 image
+        id: host_preflight
+        if: steps.sdk.outcome == 'success'
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$(dirname "$AVDMANAGER"):$PATH"
+          emulator -version | tee evidence/emulator-version.txt
+          APKC_PREFLIGHT_REPORT=evidence/preflight-host.txt \
+            bash laboratorio/android-reference/preflight.sh --host \
+              --api "$ANDROID_API" --image "$ANDROID_SYSTEM_IMAGE" --sdk "$ANDROID_HOME"
+
+      - name: Create and boot the standard Android x86_64 AVD
+        id: boot
+        if: steps.host_preflight.outcome == 'success'
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$(dirname "$AVDMANAGER"):$PATH"
+          # MobileLab uses a common explicit AVD home for both command-line tools.
+          export ANDROID_USER_HOME="$RUNNER_TEMP/apkc-android-user"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          unset ANDROID_SDK_HOME
+          printf 'ANDROID_USER_HOME=%s\nANDROID_AVD_HOME=%s\n' "$ANDROID_USER_HOME" "$ANDROID_AVD_HOME" >> "$GITHUB_ENV"
+          printf 'ANDROID_USER_HOME=%s\nANDROID_AVD_HOME=%s\n' "$ANDROID_USER_HOME" "$ANDROID_AVD_HOME" > evidence/avd-paths.txt
+          echo no | timeout 180s "$AVDMANAGER" create avd --force \
+            --name APKC_FDroid_Reference_x86_64 \
+            --path "$ANDROID_AVD_HOME/APKC_FDroid_Reference_x86_64.avd" \
+            --package "$ANDROID_SYSTEM_IMAGE" \
+            > evidence/avd-create.txt 2>&1
+          ls -la "$ANDROID_AVD_HOME" >> evidence/avd-paths.txt
+          timeout 30s emulator -list-avds > evidence/emulator-avds.txt 2>&1
+          if ! grep -Fxq APKC_FDroid_Reference_x86_64 evidence/emulator-avds.txt; then
+            cat evidence/avd-create.txt evidence/avd-paths.txt evidence/emulator-avds.txt
+            echo 'NO EJECUTABLE: emulator cannot discover the created AVD' | tee evidence/avd-boot-status.txt
+            exit 20
+          fi
+          # Keep this independent runtime accelerator probe even after KVM open/ioctl preflight.
+          if ! emulator -accel-check > evidence/emulator-accel-check.txt 2>&1; then
+            cat evidence/emulator-accel-check.txt
+            echo 'NO EJECUTABLE: emulator -accel-check rejected acceleration' | tee evidence/avd-boot-status.txt
+            exit 20
+          fi
+          emulator -avd APKC_FDroid_Reference_x86_64 -port 5554 \
+            -no-window -no-audio -no-boot-anim -no-snapshot -wipe-data \
+            -gpu swiftshader -accel on -memory 4096 -cores 4 \
+            > evidence/emulator.log 2>&1 &
+          echo $! > evidence/emulator.pid
+          APKC_EMULATOR_PID_FILE=evidence/emulator.pid \
+          APKC_EMULATOR_LOG=evidence/emulator.log \
+          APKC_BOOT_LOG=evidence/avd-boot-status.txt \
+          APKC_ADB_START_TIMEOUT_SECONDS=30 \
+          APKC_ADB_WAIT_TIMEOUT_SECONDS=120 \
+          APKC_ADB_QUERY_TIMEOUT_SECONDS=5 \
+            bash laboratorio/android-reference/boot-avd-bounded.sh || {
+              rc=$?
+              tail -100 evidence/emulator.log || true
+              exit "$rc"
+            }
+
+          adb_bounded() {
+            timeout --foreground --signal=TERM --kill-after=3s 10s adb "$@"
+          }
+          if ! adb_bounded -s "$ANDROID_SERIAL" devices -l > evidence/adb-devices.txt 2>&1; then
+            echo 'NO EJECUTABLE: ADB devices no respondió después del arranque' | tee -a evidence/avd-boot-status.txt
+            exit 20
+          fi
+          if ! adb_bounded -s "$ANDROID_SERIAL" shell getprop ro.build.fingerprint > evidence/android-build-fingerprint.txt 2>&1; then
+            echo 'NO EJECUTABLE: ADB fingerprint query no respondió' | tee -a evidence/avd-boot-status.txt
+            exit 20
+          fi
+          if ! adb_bounded -s "$ANDROID_SERIAL" shell getprop ro.product.cpu.abilist > evidence/android-abi-list.txt 2>&1; then
+            echo 'NO EJECUTABLE: ADB ABI query no respondió' | tee -a evidence/avd-boot-status.txt
+            exit 20
+          fi
+          if ! adb_bounded -s "$ANDROID_SERIAL" shell getprop ro.build.version.sdk > evidence/android-api.txt 2>&1; then
+            echo 'NO EJECUTABLE: ADB API query no respondió' | tee -a evidence/avd-boot-status.txt
+            exit 20
+          fi
+          adb_bounded -s "$ANDROID_SERIAL" shell dumpsys connectivity > evidence/android-connectivity.txt 2>&1 || true
+          adb_bounded -s "$ANDROID_SERIAL" shell ping -c 1 -W 3 f-droid.org > evidence/android-fdroid-dns-ping.txt 2>&1 || true
+
+      - name: Device preflight — ABI, API, GLES, Vulkan, and SurfaceFlinger
+        id: device_preflight
+        if: steps.boot.outcome == 'success'
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
+          APKC_PREFLIGHT_REPORT=evidence/preflight-device.txt \
+          APKC_GRAPHICS_OUT=evidence/graphics \
+            bash laboratorio/android-reference/preflight.sh --device \
+              --serial "$ANDROID_SERIAL" --api "$ANDROID_API"
+
+      - name: Verify APK metadata and execute two clean F-Droid starts
+        id: reference_run
+        if: steps.device_preflight.outcome == 'success' && steps.original.outcome == 'success'
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
+          "$ANDROID_AAPT2" dump badging "${{ steps.original.outputs.apk_path }}" \
+            | tee evidence/fdroid-aapt2-badging.txt
+          grep -Fq "name='org.fdroid.fdroid'" evidence/fdroid-aapt2-badging.txt
+          grep -Fq "versionCode='2000053'" evidence/fdroid-aapt2-badging.txt
+          grep -Fq "versionName='2.0.3'" evidence/fdroid-aapt2-badging.txt
+          grep -Fq "targetSdkVersion:'37'" evidence/fdroid-aapt2-badging.txt
+          grep -Fq "'x86_64'" evidence/fdroid-aapt2-badging.txt
+          python3 laboratorio/android-reference/run_android_reference.py \
+            --app fdroid \
+            --apk "${{ steps.original.outputs.apk_path }}" \
+            --out evidence/fdroid \
+            --aapt2 "$ANDROID_AAPT2" \
+            --serial "$ANDROID_SERIAL" \
+            --runs 2 | tee evidence/harness-summary.json
+
+      - name: Classify without turning infrastructure blocks into app failures
+        if: always()
+        run: |
+          mkdir -p evidence
+          set +e
+          if [[ '${{ steps.verify_harness.outcome }}' != 'success' ]]; then
+            RESULT='NO EJECUTABLE — portable harness or deterministic fault-injection tests failed before SDK provisioning'
+          elif [[ '${{ steps.prepare_kvm.outcome }}' != 'success' ]]; then
+            RESULT='NO EJECUTABLE — GitHub-hosted KVM preparation failed; inspect kvm-preparation.txt'
+          elif [[ '${{ steps.kvm_gate.outcome }}' != 'success' ]]; then
+            RESULT='NO EJECUTABLE — /dev/kvm absent or real KVM open/ioctl access failed before SDK provisioning'
+          elif [[ '${{ steps.runtime_libraries.outcome }}' != 'success' ]]; then
+            RESULT='NO EJECUTABLE — emulator runtime libraries could not be provisioned'
+          elif [[ '${{ steps.sdk.outcome }}' != 'success' ]]; then
+            RESULT='NO EJECUTABLE — SDK/emulator/system image could not be provisioned'
+          elif [[ '${{ steps.host_preflight.outcome }}' != 'success' ]]; then
+            RESULT='NO EJECUTABLE — host KVM/emulator preflight failed'
+          elif [[ '${{ steps.boot.outcome }}' != 'success' ]]; then
+            RESULT='NO EJECUTABLE — Android AVD did not boot'
+          elif [[ '${{ steps.device_preflight.outcome }}' != 'success' ]]; then
+            RESULT='NO EJECUTABLE — guest ABI/API/GLES preflight failed'
+          elif [[ '${{ steps.original.outcome }}' != 'success' ]]; then
+            RESULT='NO EJECUTABLE — exact F-Droid APK download/hash check failed'
+          elif [[ '${{ steps.reference_run.outcome }}' != 'success' ]]; then
+            if grep -Eqi 'INSTALL_FAILED' evidence/fdroid/install.txt 2>/dev/null; then
+              RESULT='FAIL — Android rejected the exact pinned F-Droid APK on the verified x86_64 guest'
+            else
+              RESULT='NO EJECUTABLE — harness/install/clean-start infrastructure error; inspect evidence'
+            fi
+          else
+            RESULT='COLLECTED_REVIEW_REQUIRED — two clean starts captured; human review required before PASS'
+          fi
+          printf '%s\n' "$RESULT" | tee evidence/final-classification.txt
+          {
+            echo '## Android reference — F-Droid x86_64'
+            echo
+            echo "**Result:** $RESULT"
+            echo
+            echo 'The original APK is hash-pinned. No Godot APK, APKC build, or other application fixture is used in this job.'
+            echo 'KVM existence and real open/ioctl access are checked before SDK package discovery/download; emulator -accel-check remains a separate runtime check.'
+            echo 'A collected run is not an automatic PASS: review both screenshots, activity, PID-filtered logs, first-present evidence, and gesture before promotion.'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Stop the emulator
+        if: always()
+        run: |
+          if [[ -f evidence/emulator.pid ]]; then
+            kill "$(cat evidence/emulator.pid)" 2>/dev/null || true
+          fi
+
+      - name: Upload Android reference evidence (no APK binary)
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4, GitHub-owned
+        with:
+          name: APKC-FDroid-Android-Reference-${{ github.run_id }}
+          path: evidence/
+          if-no-files-found: warn
+          retention-days: 1
+
+      - name: Reflect the collected classification in job status
+        if: always()
+        run: |
+          test -s evidence/final-classification.txt || exit 20
+          case "$(cat evidence/final-classification.txt)" in
+            COLLECTED_REVIEW_REQUIRED*) exit 0 ;;
+            FAIL*) exit 1 ;;
+            *) exit 20 ;;
+          esac

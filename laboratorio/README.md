@@ -1,9 +1,44 @@
-# Laboratorio APKC (solo vista de APK)
+# Laboratorio APKC
 
 Marco y canvas de Studio, independientes del editor. Negro hasta cargar un APK. No representa un SO Android ni un launcher; no fabrica reloj, aplicaciones ni servicios. La pantalla es el modelo aproximado que `apkc preview` realmente genera. No promete compatibilidad universal.
 
+## Qué puedes probar
+
+Estas rutas son distintas. Para **X11**, empieza por XCalc: no hace falta
+construir APKC Web. Para **tus aplicaciones Java**, abre Java de escritorio
+con un JAR local de confianza. Ninguna de las dos rutas es un servicio
+alojado: primero se preparan los recursos en tu equipo.
+
+| Quiero abrir… | Ruta | Evidencia y límite |
+| --- | --- | --- |
+| **XCalc de Debian** | [Preparar y abrir XCalc](openjdk-desktop/debian-i386/LOCAL-JAR.md#preparar-y-abrir-xcalc-sin-construir-apkc-web) | Aplicación X11 nativa en Chromium. No admite cualquier ejecutable Linux. |
+| **Un JAR de Swing o AWT** | [Java de escritorio y selector de JAR](#java-de-escritorio-linux-y-openjdk-dentro-de-chromium) | OpenJDK 17 real. Probados Rune (pestañas y texto) e ImageJ (crear e invertir una imagen); no son pruebas completas de ambas aplicaciones. |
+| **Un JAR de consola o TUI** | [Terminal del laboratorio](terminal/README.md) | Terminal propia y PTY del invitado. Probados Rhino y 2048 con entrada real. |
+| **JavaFX o SWT** | [Demo JavaFX](openjdk-desktop/debian-i386/javafx-fixture/README.md) · [SWT con GTK3](openjdk-desktop/debian-i386/swt-fixture/gtk3-preflight/runtime/README.md) | Imágenes separadas; las demos verificadas no acreditan JAR arbitrarios de esos frameworks. |
+| **Una APK Android** | [Laboratorio Android](#construcción-y-uso) | Entorno distinto; no necesita el invitado Java de escritorio. |
+
+El modo de escritorio mantiene el invitado sin red y el archivo elegido no
+sale del navegador. Las pruebas táctiles se hicieron en Chromium con
+pantalla móvil emulada; no acreditan iOS ni Android físico.
+
 ## Construcción y uso
-Con Go 1.24, módulos disponibles y la composición Web `bcf6b20`, Studio `7333393`, emulador rama `chatgpt/dalvik-development` materializada, ejecutar:
+Para esta rama de integración, usa Go 1.24.4, módulos disponibles y un
+checkout de prueba separado de APKC Web. La referencia fijada es
+`c4bf75ac322aebd5e45c5da8fe8194d8c7c5e4a5` (Native N10), que declara las
+interfaces `nativearm64.GuestClass` e `IsAndroidSystemLibrary` que usa
+el emulador integrado. El pin Web histórico de la rama Dalvik no tiene
+esas interfaces. El ensamblado escribe los archivos del emulador en
+ese checkout de prueba; no apuntes a un árbol de trabajo en uso. No se
+cambian los pins oficiales de Web ni de Studio.
+
+El CI de esta rama comprueba el ensamblado, la interfaz del emulador,
+`nativearm64` y los arneses locales de Java y Android de referencia.
+La suite completa del compilador Web requiere además sus propias
+dependencias (SDK Android, javac 17 y el checkout de Studio); estas
+pruebas no arrancan un AVD o una máquina invitada, ni certifican
+la compatibilidad con todas las APK.
+
+Con ese checkout, ejecutar:
 
 ```sh
 sh laboratorio/preparar.sh /ruta/apkc-web /ruta/dist-apkc-lab
@@ -63,3 +98,86 @@ Fixture `fixtures/d14/build.sh /ruta/absoluta/d14.apk` (JDK 17, SDK 34). La acti
 ## D15: identidad de clases primitivas y vistas adjuntas
 
 Con SDK34 y JDK17: `bash laboratorio/fixtures/d15/build.sh /tmp/d15.apk`. Ejecutar `apkc preview /tmp/d15.apk` y `python3 laboratorio/fixtures/prueba-integrada.py dist /tmp/d15.apk evidence/d15 d15`. El fixture exige nueve resultados PASS (SET, THREAD, THROWABLE, UTF8, REPLACE, SOURCE, CLASS, INCLUDE, WINDOW). Los constructores DEX declarados se recuperan de forma diferida; esto no constituye inflación Android completa.
+
+### Consola Java (vista previa)
+
+La distribución normal incluye un enlace **Consola Java**. Es una pantalla
+independiente con su propio Worker/Wasm; no usa el SDK de Android, archivos
+DEX, permisos de Android ni sus componentes de ejecución. Elige un JAR local
+Java 8 (hasta 16 MiB, con `Main-Class`) y pulsa **Ejecutar**. Solo se muestran
+resultados al finalizar sin errores. Las instrucciones/API no admitidas
+detienen la ejecución: consulta el [perfil actual](../javase/README.md).
+La imagen y Swing tienen perfiles gráficos reducidos. No hay JNI de escritorio
+ni subida del JAR a un servidor.
+
+Para preparar solo la consola (sin reconstruir Android):
+
+```sh
+sh laboratorio/preparar-java.sh /tmp/dist-java
+python3 -m http.server 8765 --bind 127.0.0.1 --directory /tmp/dist-java
+# Abre http://127.0.0.1:8765/java-preview.html (el enlace Android requiere la distribución completa)
+```
+
+Si no hay navegador disponible, `node laboratorio/fixtures/prueba-java-worker.cjs
+/tmp/dist-java Main.jar` prueba el Worker/Wasm con el JAR de muestra que escribe
+`APKC_JAVA_SE=21`, más cuatro entradas rechazadas. No prueba el HTML.
+
+La misma pantalla puede mostrar una imagen de 1–128 píxeles por lado. El
+[ejemplo de píxeles](fixtures/JavaPreviewImage.java) dibuja con
+`BufferedImage.TYPE_INT_RGB`, `setRGB` y `getRGB`; no abre ventanas Swing.
+Para crear el JAR y obtener la referencia por píxel en OpenJDK:
+
+```sh
+mkdir -p /tmp/java-preview-classes
+javac --release 8 -d /tmp/java-preview-classes laboratorio/fixtures/JavaPreviewImage.java
+jar cfe /tmp/JavaPreviewImage.jar JavaPreviewImage -C /tmp/java-preview-classes JavaPreviewImage.class
+java -Djava.awt.headless=true -jar /tmp/JavaPreviewImage.jar
+```
+
+El [ejemplo de rectángulos](fixtures/JavaPreviewRect.java) también funciona
+con esta receta sustituyendo la clase por `JavaPreviewRect`. Usa un contexto
+Graphics2D limitado a color opaco, rectángulo con recorte y cierre del contexto.
+
+El mismo Java 8 de prueba puede usar **Usar pantalla X11 local**. El
+Worker/Wasm ejecuta un cliente X11 reducido y un servidor virtual de la
+misma sesión: el cliente envía solicitudes X11 y recibe eventos X11.
+Canvas es la salida del servidor, no una conexión a un escritorio
+externo. No necesita X.Org, un proxy WebSocket ni puertos. El modo
+normal de Swing usa HTML y sigue siendo el predeterminado.
+
+### Rutas hacia Java de escritorio y X11 general
+
+- [OpenJDK y X.Org del anfitrión](x11-host/README.md): visor opcional en loopback,
+  con ventanas y eventos de aplicaciones de escritorio reales.
+- [Linux gráfico dentro de Chromium](linux-guest/README.md): prueba reproducible
+  de X11 en una máquina invitada. Para lanzar JAR con OpenJDK, usa el modo
+  de escritorio que se explica a continuación.
+
+## Java de escritorio (Linux y OpenJDK dentro de Chromium)
+
+En el laboratorio, abre **Java de escritorio**. Es un modo independiente de
+**Consola Java (vista previa)** y **Abrir APK**. Requiere preparar los recursos
+en el propio computador; no los descarga al abrir la página. Si faltan,
+explica cómo habilitarlo y deja desactivado el botón **Abrir JAR**.
+
+1. Prepara la distribución con `preparar.sh` como arriba.
+2. Sigue la [receta de OpenJDK i386](openjdk-desktop/debian-i386/README.md) y
+   [del JAR local](openjdk-desktop/debian-i386/LOCAL-JAR.md) para generar
+   `vmlinuz`, `boot.gz` y `desktop.ext2` en modo `--local-jar-loader`.
+   Usa los [recursos v86 fijados](linux-guest/README.md).
+3. Instálalos en la carpeta de distribución (sin red ni Java del anfitrión
+   al ejecutarlos en el navegador):
+
+   ```sh
+   python3 laboratorio/preparar-java-desktop.py /ruta/dist-apkc-lab \
+       "$PINNED" "$tmp/vmlinuz" "$tmp/artifacts"
+   python3 laboratorio/servir.py /ruta/dist-apkc-lab
+   ```
+
+El invitado utiliza Java 17 y X11 con Swing real, sin adaptador de red.
+Elige manualmente un JAR **de confianza** de hasta 1 MiB con clase
+principal; no se sube y no se guarda entre sesiones. Este modo usa 512
+MiB de RAM virtual y el arranque inicial puede tardar varios minutos;
+lee por rangos el disco local en lugar de transferirlo completo de golpe.
+La interfaz experimental admite clics y teclas alfanuméricas/Enter, no
+promete compatibilidad universal ni reemplaza la consola o el arnés X11.
