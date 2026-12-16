@@ -181,3 +181,23 @@ MiB de RAM virtual y el arranque inicial puede tardar varios minutos;
 lee por rangos el disco local en lugar de transferirlo completo de golpe.
 La interfaz experimental admite clics y teclas alfanuméricas/Enter, no
 promete compatibilidad universal ni reemplaza la consola o el arnés X11.
+
+## GitHub Pages
+
+La rama `github-pages-preview` construye dos modos: vista previa Android (APK) y
+la consola Java 8 limitada (JAR). No publica un escritorio OpenJDK ni disco invitado.
+El propietario habilita **Settings → Pages → Source → GitHub Actions** y, si el
+entorno tiene restricciones de ramas, permite `github-pages-preview`. Un nuevo
+commit en esa rama con `[deploy-pages]` en el mensaje despliega el artefacto.
+Los demás pushes solo lo construyen. La salida vive bajo el prefijo del repo,
+usa un service worker limitado a `android/` y no incluye APK/JAR de usuarios,
+SDK, imágenes Linux ni recortes de pantalla de terceros.
+
+Para comprobar un artefacto ya construido, usa
+`python3 laboratorio/pages/smoke.py DIST/apkc-emulador APK_DE_PRUEBA JAR_DE_PRUEBA`
+con Playwright y Chromium. El APK necesita clases DEX; el JAR ejecutable Java 8
+imprime `PAGES_JAVA_OK`. El arnés no sirve estos dos archivos desde el sitio.
+Comprueba Android con OPFS, la salida real de Java y el alcance del service worker
+sin agregar cabeceras manuales al servidor. Usa archivos de confianza: OPFS y
+los permisos del navegador pertenecen al origen, no a cada sitio de proyectos
+que comparta ese origen.
