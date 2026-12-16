@@ -87,6 +87,13 @@ anteriores, una columna sin encabezado y controles con conteos o
 índices incorrectos se rechazaron. Se verificaron capturas históricas;
 no se repitió el arranque completo ni se comprobó el cierre normal.
 
+En una segunda pasada nueva con `734cf14`, Chromium táctil de 390×844
+abrió el JAR original en el invitado OpenJDK sin red. Después de crear
+la imagen negra de 64×64, **Analyze → Histogram → List** produjo esos
+seis conteos. En esa misma pasada se rechazaron dos cuadros anteriores
+a la tabla y la sesión cerró normalmente. El guion salió con código
+cero y la suma SHA-256 del disco inmutable no cambió.
+
 Se puede verificar localmente el recorte PNG de escala 6× de esta prueba
 con `python3 verify-imagej-histogram-list.py /ruta/captura.png`. No se
 incluyen capturas ni binarios en el repositorio. Es evidencia de la
