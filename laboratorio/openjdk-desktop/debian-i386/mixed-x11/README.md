@@ -184,3 +184,25 @@ disco con SHA-256 intacto. La opción de foco del puente es explícita,
 probada con un único fixture escrito para este diagnóstico; no demuestra
 la entrega en 2048, otras apps, otros gestores de ventanas ni teléfonos
 físicos.
+
+### Dos ventanas visibles y foco seleccionado
+
+El test abre dos ventanas Swing propias. Despeja el foco nativo inicial y
+comprueba que una flecha optativa con dos candidatas no elige ninguna. Después
+toca cada panel; es el **fixture**, no la política del navegador, el que envía
+la petición ICCCM de foco a la ventana que el usuario seleccionó. Las flechas
+deben llegar a la ventana enfocada por X11 y por AWT. El segundo toque y la
+segunda flecha se envían en horizontal tras cambiar de consola a ventana;
+al volver a vertical se comprueban ambos resultados.
+
+```sh
+d=laboratorio/openjdk-desktop/debian-i386/mixed-x11
+mkdir -p "$WORK/classes"
+javac --release 17 -d "$WORK/classes" "$d/TwoWindowFocusWitness.java" "$d/../X11VisibleWindow.java"
+jar --create --file "$WORK/two.jar" --main-class TwoWindowFocusWitness -C "$WORK/classes" .
+CHROME=/ruta/a/chromium node "$d/test-two-window-focus-chromium.cjs" http://127.0.0.1:8765 "$WORK/two.jar"
+```
+
+Usa el servidor local de la distribución estándar como en la comprobación
+anterior. No prueba qué hará una aplicación de terceros que no acepte foco
+desde su propia interfaz ni mide un teléfono físico.

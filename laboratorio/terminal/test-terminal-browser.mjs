@@ -80,6 +80,31 @@ try{
     await page.evaluate(()=>imeBlurProbe.suspend());
     await cdp.send("Input.imeSetComposition",{text:"",selectionStart:0,selectionEnd:0});
     assert.deepEqual(await page.evaluate(()=>imePackets),["日本","東京"],"view switch never sends a candidate");
+    await page.evaluate(bytes=>{
+      imeBlurProbe.resume();
+      imeBlurProbe.openKeyboard();
+      imeBlurProbe.output(Uint8Array.from(bytes));
+      imePackets.length=0;
+      document.querySelector("#ime-blur-probe textarea").addEventListener("compositionend",()=>{
+        queueMicrotask(()=>document.querySelector("#resize").focus());
+      },{once:true});
+    },[...execFileSync("tput",["-T","xterm-256color","fe"])]);
+    await cdp.send("Input.imeSetComposition",{text:"京",selectionStart:1,selectionEnd:1});
+    assert.deepEqual(await page.evaluate(()=>imePackets),[],"candidate must stay in the editor");
+    await cdp.send("Input.insertText",{text:"京都"});
+    await page.waitForFunction(()=>document.activeElement.id==="resize");
+    assert.deepEqual(await page.evaluate(()=>imePackets),["京都","\x1b[O"],
+      "the focused application must receive its text before negotiated focus-out");
+    await page.evaluate(()=>{
+      imeBlurProbe.openKeyboard();
+      imePackets.length=0;
+    });
+    await cdp.send("Input.imeSetComposition",{text:"未",selectionStart:1,selectionEnd:1});
+    await cdp.send("Input.imeSetComposition",{text:"",selectionStart:0,selectionEnd:0});
+    await page.locator("#resize").focus();
+    assert.deepEqual(await page.evaluate(()=>imePackets),["\x1b[O"],
+      "canceled composition cannot enter the PTY even when focus-out is negotiated");
+    console.log("APKC_CHROMIUM_IME_TEXT_PRECEDES_NEGOTIATED_FOCUS_OUT_OK");
     await cdp.detach();
     await page.evaluate(()=>{imeBlurProbe.destroy();document.querySelector("#ime-blur-probe").remove();});
     console.log("APKC_TERMINAL_CONFIRMED_IME_SURVIVES_FOCUS_AND_GUI_HANDOFF_OK");

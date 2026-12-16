@@ -675,7 +675,11 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
        (event.target!==screen&&event.target!==editor)||
        event.relatedTarget===screen||(editor&&event.relatedTarget===editor))return;
     const focused=event.type==="focus";
-    onInput(enc.encode(focused?"\x1b[I":"\x1b[O"));
+    // Capture runs before editorBlur. A confirmed IME commit belongs to the
+    // focused session and must reach it before the negotiated focus-out.
+    if(!focused&&event.target===editor)editorBlur();
+    if(!destroyed&&!finished&&!suspended)
+      onInput(enc.encode(focused?"\x1b[I":"\x1b[O"));
   }
   function suspend(){
     if(destroyed||suspended)return false;

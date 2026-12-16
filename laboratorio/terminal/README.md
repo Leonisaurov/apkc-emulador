@@ -81,8 +81,9 @@ misma vista a una JVM en el invitado preparado con PTY.
   no espaciadoras o envolventes contiguas se adjuntan sin avanzar. No se
   combinan secuencias emoji, selectores de variación ni grafemas complejos.
   En el selector Java, un toque en la rejilla abre el teclado móvil. La
-  composición IME no se envía hasta confirmarse; lo que se ve en la rejilla
-  es el eco del invitado. Si la aplicación capturó el ratón, usa ⌨ para abrir
+  composición IME no se envía hasta confirmarse; si cambia el foco, el
+  texto confirmado llega antes del aviso de salida de foco (modo 1004).
+  Lo que se ve en la rejilla es el eco del invitado. Si la aplicación capturó el ratón, usa ⌨ para abrir
   el teclado sin cambiar el gesto. «Pegar o enviar texto» queda plegado. La terminal
   admite pulsar y soltar dentro de la rejilla con el
   [protocolo SGR](https://invisible-island.net/xterm/ctlseqs/ctlseqs.html#h3-Extended-coordinates)
