@@ -5,6 +5,7 @@ const fs=require("node:fs");
 const {chromium}=require("playwright");
 const [origin,jar,profile]=process.argv.slice(2);
 const rotate=profile==="--mixed-rotate";
+const trace=rotate&&process.env.APKC_2048_ROTATE_TRACE==="1";
 const mixed=profile==="--mixed"||rotate;
 assert(jar&&/^http:\/\/127\.0\.0\.1:\d+$/.test(origin),"usage: http://127.0.0.1:port /path/to/unchanged/2048.jar");
 const bytes=fs.readFileSync(jar);
@@ -14,14 +15,51 @@ assert.equal(digest,"6bd4a2bcd65731f06a865622803a03362b7e36ac1e2d9a1c8f4d2ee69c8
 (async()=>{
   const browser=await chromium.launch({executablePath:process.env.CHROME||undefined,args:["--disable-background-networking"]});
   const page=await browser.newPage({viewport:{width:425,height:825},isMobile:true,hasTouch:true});
-  await page.addInitScript(()=>{
+  await page.addInitScript(trace=>{
+    window.proofTrace=[];
+    window.proofDraws=0;
+    function note(type,value){
+      if(trace&&window.proofTrace.length<160)window.proofTrace.push([type,value]);
+    }
+    if(trace){
+      const original=CanvasRenderingContext2D.prototype.drawImage;
+      CanvasRenderingContext2D.prototype.drawImage=function(...args){
+        const result=original.apply(this,args);
+        if(this.canvas.id==="openjdk")note("draw",++window.proofDraws);
+        return result;
+      };
+      document.addEventListener("click",e=>{
+        const id=e.target.closest("[id]")?.id;
+        if(e.isTrusted&&/^guest-(up|down|left|right)$/.test(id))note("trusted",id);
+      },true);
+    }
     let instance;
     window.proofBoots=0;
     Object.defineProperty(window,"vm",{configurable:true,get:()=>instance,set(vm){
       instance=vm;
-      if(vm?.serial_send_bytes)window.proofBoots++;
+      if(vm?.serial_send_bytes){
+        window.proofBoots++;
+        if(trace){
+          const send=vm.serial_send_bytes;
+          vm.serial_send_bytes=function(port,bytes){
+            if(port===1){
+              const m=new TextDecoder().decode(bytes).trim();
+              if(/^(?:N (?:up|down|left|right)|S3 [0-9]+ [0-9]+)$/.test(m))note("out",m);
+            }
+            return send.call(this,port,bytes);
+          };
+          let head="";
+          vm.add_listener("serial0-output-byte",byte=>{
+            if(byte===10){
+              const m=/^SWING_FRAME_REFRESH_(?:PNG [0-9]+ [0-9]+|SAME [0-9]+ [0-9]+|DONE [0-9]+|TOO_LARGE [0-9]+)(?= |$)/.exec(head);
+              if(m)note("in",m[0]);
+              head="";
+            }else if (head.length<96)head+=String.fromCharCode(byte);
+          });
+        }
+      }
     }});
-  });
+  },trace);
   const blocked=[],errors=[];
   let progress;
   page.on("pageerror",e=>errors.push(e.message));
@@ -111,6 +149,8 @@ assert.equal(digest,"6bd4a2bcd65731f06a865622803a03362b7e36ac1e2d9a1c8f4d2ee69c8
       await page.locator("#guest-terminal").waitFor();
       assert.match(await page.locator("#terminal-surface").textContent(),/Bem-vindo ao 2048/);
       assert(await canvas.isHidden());
+      const resumeDrawStart=trace?await page.evaluate(()=>window.proofDraws):0;
+      if(trace)await page.evaluate(()=>window.proofTrace.push(["resume",window.proofDraws]));
       await page.getByRole("button",{name:"Ver ventana",exact:true}).tap();
       await canvas.waitFor();
       // A resumed board must preserve the real changed game state, not start a fresh JAR.
@@ -120,12 +160,14 @@ assert.equal(digest,"6bd4a2bcd65731f06a865622803a03362b7e36ac1e2d9a1c8f4d2ee69c8
         if(resumed!==changedBoard)await page.waitForTimeout(600);
       }
       assert.equal(resumed,changedBoard,"return to X11 reset the changed board");
+      if(trace)await page.waitForFunction(before=>window.proofDraws>before,resumeDrawStart,{timeout:110000});
       if(rotate){
         await page.setViewportSize({width:825,height:425});
         await page.waitForFunction(()=>window.innerWidth===825&&window.innerHeight===425);
         await canvas.waitFor();
         assert.equal(JSON.stringify(await page.evaluate(readColoredTiles)),changedBoard,
           "landscape did not preserve the painted board");
+        if(trace)await page.evaluate(()=>window.proofTrace.push(["landscape",window.proofDraws]));
         let landscapeBoard;
         for(const direction of ["up","down","left","right"]){
           await page.locator("#guest-"+direction).tap();
@@ -186,5 +228,9 @@ assert.equal(digest,"6bd4a2bcd65731f06a865622803a03362b7e36ac1e2d9a1c8f4d2ee69c8
       serial:(window.serial||"").slice(-1500),screen:document.querySelector(".apkc-terminal-grid")?.textContent?.trim()})).catch(()=>({state:"page unavailable"})),
       errors,blocked);
     throw error;
-  }finally{clearInterval(progress);await browser.close();}
+  }finally{
+    clearInterval(progress);
+    if(trace)console.log("APKC_2048_ROTATE_TRACE",JSON.stringify(await page.evaluate(()=>window.proofTrace).catch(()=>[])));
+    await browser.close();
+  }
 })().catch(e=>{console.error(e);process.exitCode=1;});

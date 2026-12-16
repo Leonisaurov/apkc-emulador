@@ -240,6 +240,20 @@ hubo errores de página ni solicitudes fuera del origen y la imagen
 del invitado quedó intacta (SHA-256 antes y después). La prueba no
 diagnostica si el fallo es de entrada, foco o refresco de pantalla.
 
+El diagnóstico adicional `APKC_2048_ROTATE_TRACE=1` registra únicamente
+metadatos: clics de confianza, solicitudes de navegación/captura por
+UART1, identificadores de respuestas de captura por UART0 y dibujos.
+Espera un dibujo nuevo después de volver de consola a X11 antes de
+probar el giro. En la corrida instrumentada el primer fallo sucedió
+antes, todavía en vertical: cuatro clics emitieron `N left`, `N right`,
+`N up` y `N down`. Llegaron cuadros etiquetados 15/3 y 16/4; se
+registraron siete dibujos en total, pero el tablero de colores no cambió.
+No se observaron respuestas `DONE` ni `TOO_LARGE` en esta corrida.
+La recepción de imágenes no certifica que el invitado entregara cada tecla a
+la aplicación. No se alcanzó la vuelta de la consola ni el giro; no
+atribuye el resultado en horizontal al mismo mecanismo. Sin solicitudes
+fuera del origen y con el disco del invitado intacto.
+
 ### Aventura de texto con dependencias vacías
 
 El JAR original de [Mike’s Text Adventure](https://github.com/kaledev/MikesTextAdventure/tree/dcbc1b433b1576516d0362eedefbc1fc369a8f0b)
