@@ -16,6 +16,11 @@ const APPLICATION_KEYPAD={
   NumpadSubtract:"m",NumpadDecimal:"n",NumpadDivide:"o",NumpadEqual:"X",NumpadEnter:"M"
 };
 const enc=new TextEncoder();
+function usesApplicationKeypad(event,enabled){
+  return enabled&&!event.shiftKey&&!event.ctrlKey&&!event.altKey&&!event.metaKey&&
+    !event.getModifierState?.("NumLock")&&!event.getModifierState?.("AltGraph")&&
+    Object.hasOwn(APPLICATION_KEYPAD,event.code);
+}
 const SYNC_OUTPUT_LIMIT_MS=200;
 function displayColor(color,fallback,reverse=false){
   if(color<0)return fallback;
@@ -95,8 +100,7 @@ export function encodeKey(event,applicationCursor=false,applicationKeypad=false,
   }
   // Browser reports a physical Numpad code even when Num Lock is off
   // and its key label is a navigation key. Keep main/touch keys separate.
-  if(applicationKeypad&&!event.shiftKey&&!event.getModifierState?.("NumLock")&&
-     Object.hasOwn(APPLICATION_KEYPAD,event.code))return enc.encode("\x1bO"+APPLICATION_KEYPAD[event.code]);
+  if(usesApplicationKeypad(event,applicationKeypad))return enc.encode("\x1bO"+APPLICATION_KEYPAD[event.code]);
   if(key==="Backspace"&&backarrowSendsBs)return Uint8Array.of(8);
   if(key==="Enter"&&newLineMode)return enc.encode("\r\n");
   if(key==="Tab"&&event.shiftKey)return enc.encode("\x1b[Z");
@@ -516,9 +520,12 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
   }
   function input(event){
     if(destroyed||suspended||!ownsKeyboard())return;
+    // Normally the editor owns printable text (including IME). A physical
+    // keypad key with a negotiated escape must bypass native text insertion.
     if(event.target===editor&&
        (composing||event.isComposing||event.keyCode===229||
-         (!event.ctrlKey&&!event.altKey&&!event.metaKey&&[...event.key].length===1)))return;
+         (!event.ctrlKey&&!event.altKey&&!event.metaKey&&[...event.key].length===1&&
+           !usesApplicationKeypad(event,model.applicationKeypad))))return;
     if(copyShortcut(event)||finished)return;
     if(event.target===editor)flushComposition();
     // Keep Ctrl+V as a terminal key; Ctrl+Shift+V may invoke the browser's

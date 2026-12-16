@@ -240,6 +240,39 @@ try{
   await page.keyboard.press("NumpadEnter");
   assert.equal(await page.locator("#receipt").innerText(),"bytes: 0d");
   console.log("APKC_TOUCH_CHROMIUM_DECNKM_KEYPAD_AND_PRIMARY_ENTER_OK");
+
+  {
+    await page.evaluate(async()=>{
+      const {mountTerminal}=await import("/view.mjs");
+      const host=document.createElement("div");
+      host.id="keypad-direct-probe";
+      document.body.append(host);
+      window.directKeypadPackets=[];
+      window.directKeypadProbe=mountTerminal(host,{directTyping:true,onInput:bytes=>{
+        directKeypadPackets.push(new TextDecoder().decode(bytes));
+      }});
+    });
+    const grid=page.locator("#keypad-direct-probe .apkc-terminal-grid");
+    await grid.tap({position:{x:20,y:10}});
+    assert(await page.locator("#keypad-direct-probe textarea").evaluate(n=>document.activeElement===n),
+      "touch activates direct keyboard input");
+    const setKeypad=mode=>page.evaluate(sequence=>directKeypadProbe.output(new TextEncoder().encode(sequence)),mode);
+    const packets=()=>page.evaluate(()=>directKeypadPackets);
+    await setKeypad("\x1b[?66h");
+    await page.keyboard.press("NumpadAdd");
+    assert.deepEqual(await packets(),["\x1bOk"],"direct editor sends negotiated keypad instead of literal +");
+    await page.keyboard.press("+");
+    assert.deepEqual(await packets(),["\x1bOk","+"],"ordinary + remains printable in application keypad mode");
+    await setKeypad("\x1b[?66l");
+    await page.keyboard.press("NumpadAdd");
+    assert.deepEqual(await packets(),["\x1bOk","+","+"],"numeric keypad mode restores literal + without duplicates");
+    assert(await page.locator("#keypad-direct-probe textarea").evaluate(n=>document.activeElement===n),
+      "negotiating keypad does not blur the editor");
+    await page.evaluate(()=>{directKeypadProbe.destroy();document.querySelector("#keypad-direct-probe").remove();});
+    await surface.focus();
+    console.log("APKC_TOUCH_CHROMIUM_DIRECT_APPLICATION_KEYPAD_OK");
+  }
+
   // Exact Setulc bytes emitted by tmux's RGB terminfo extension, fragmented as over a PTY.
   await decBytes("\x1b[?25l\x1b[9;53;32;4:3m\x1b[58::2::12:");
   await decBytes("34:56mRGB\x1b[58:5:196mINDEX\x1b[59mDEFAULT");
