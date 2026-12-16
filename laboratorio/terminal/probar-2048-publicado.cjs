@@ -13,7 +13,16 @@ assert.equal(digest,"6bd4a2bcd65731f06a865622803a03362b7e36ac1e2d9a1c8f4d2ee69c8
 (async()=>{
   const browser=await chromium.launch({executablePath:process.env.CHROME||undefined,args:["--disable-background-networking"]});
   const page=await browser.newPage({viewport:{width:425,height:825},isMobile:true,hasTouch:true});
+  await page.addInitScript(()=>{
+    let instance;
+    window.proofBoots=0;
+    Object.defineProperty(window,"vm",{configurable:true,get:()=>instance,set(vm){
+      instance=vm;
+      if(vm?.serial_send_bytes)window.proofBoots++;
+    }});
+  });
   const blocked=[],errors=[];
+  let progress;
   page.on("pageerror",e=>errors.push(e.message));
   page.on("websocket",w=>blocked.push(w.url()));
   await page.route("**/*",r=>{
@@ -26,7 +35,7 @@ assert.equal(digest,"6bd4a2bcd65731f06a865622803a03362b7e36ac1e2d9a1c8f4d2ee69c8
     const canvas=document.querySelector("#openjdk"), {width:w,height:h}=canvas;
     if(canvas.hidden)return [];
     const data=canvas.getContext("2d").getImageData(0,0,w,h).data;
-    const seen=new Uint8Array(w*h), tiles=[];
+    const seen=new Uint8Array(w*h), stack=new Int32Array(w*h), tiles=[];
     const color=i=>{
       const r=data[i*4],g=data[i*4+1],b=data[i*4+2];
       return g>=75 && g-r>=42 && b<=g+90 ? (b>=75 ? 2:1):0;
@@ -34,13 +43,13 @@ assert.equal(digest,"6bd4a2bcd65731f06a865622803a03362b7e36ac1e2d9a1c8f4d2ee69c8
     for(let i=0;i<seen.length;i++){
       const kind=color(i);
       if(seen[i]||!kind)continue;
-      const stack=[i];seen[i]=1;
+      let count=1;stack[0]=i;seen[i]=1;
       let l=w,t=h,r=0,b=0,n=0;
-      while(stack.length){
-        const j=stack.pop(),y=Math.floor(j/w),x=j%w;
+      while(count){
+        const j=stack[--count],y=Math.floor(j/w),x=j%w;
         l=Math.min(l,x);r=Math.max(r,x);t=Math.min(t,y);b=Math.max(b,y);n++;
         for(const k of [x===0?-1:j-1,x===w-1?-1:j+1,j-w,j+w]){
-          if(k>=0 && k<seen.length && !seen[k] && color(k)===kind){seen[k]=1;stack.push(k);}
+          if(k>=0 && k<seen.length && !seen[k] && color(k)===kind){seen[k]=1;stack[count++]=k;}
         }
       }
       // Green/cyan are the game’s colored filled tile backgrounds, not its text.
@@ -51,6 +60,7 @@ assert.equal(digest,"6bd4a2bcd65731f06a865622803a03362b7e36ac1e2d9a1c8f4d2ee69c8
 
   try{
     await page.goto(origin+"/java-desktop/");
+    if(process.env.APKC_2048_PROGRESS)progress=setInterval(()=>page.evaluate(()=>({status:document.querySelector("#status")?.textContent,markers:(window.serial||"").split("\n").filter(x=>x.startsWith("APKC_")).slice(-6)})).then(s=>console.log("PROGRESS",s)).catch(()=>{}),14000);
     if(mixed)await page.waitForFunction(()=>document.querySelector("#executable-mode").value==="mixed");
     else await page.locator("#executable-mode").selectOption("terminal");
     await page.getByLabel("JAR local",{exact:true}).setInputFiles(jar);
@@ -65,9 +75,13 @@ assert.equal(digest,"6bd4a2bcd65731f06a865622803a03362b7e36ac1e2d9a1c8f4d2ee69c8
       "APKC_LOCAL_JAR_SHA256 "+digest,"APKC_LOCAL_JAR_STARTED_AS_UID_1000","APKC_LOCAL_JAR_CONTROLLING_TTY_READY"]){
       assert(serial.includes(marker),marker);
     }
-    if(mixed)assert(serial.includes("APKC_LOCAL_JAR_MIXED_X11_V1"));
-    await page.getByLabel("Escribir en la consola",{exact:true}).fill("1");
-    await page.getByRole("button",{name:"Enviar texto",exact:true}).tap();
+    if(mixed){
+      assert(serial.includes("APKC_LOCAL_JAR_MIXED_X11_V1"));
+      assert(await page.locator("#openjdk").isHidden(),"the startup prompt should be in the terminal");
+      assert.equal(await page.evaluate(()=>window.proofBoots),1,"expected one guest boot");
+    }
+    await page.locator(".apkc-terminal-grid").tap();
+    await page.keyboard.type("1");
     await page.locator("#terminal-enter").tap();
     if(mixed){
       const canvas=page.locator("#openjdk");
@@ -81,22 +95,35 @@ assert.equal(digest,"6bd4a2bcd65731f06a865622803a03362b7e36ac1e2d9a1c8f4d2ee69c8
       }
       assert(initial.length>=2,"expected genuine colored 2048 tiles");
       const initialBoard=JSON.stringify(initial);
-      let changed=false;
+      let changedBoard;
       for(const direction of ["left","right","up","down"]){
         await page.locator("#guest-"+direction).tap();
-        for(let i=0;i<28&&!changed;i++){
+        for(let i=0;i<28&&!changedBoard;i++){
           const tiles=await page.evaluate(readColoredTiles);
-          changed=tiles.length>=2&&JSON.stringify(tiles)!==initialBoard;
-          if(!changed)await page.waitForTimeout(750);
+          if(tiles.length>=2&&JSON.stringify(tiles)!==initialBoard)changedBoard=JSON.stringify(tiles);
+          else await page.waitForTimeout(750);
         }
-        if(changed)break;
+        if(changedBoard)break;
       }
-      assert(changed,"the original GUI retained the same colored tile layout after all arrows");
+      assert(changedBoard,"the original GUI retained the same colored tile layout after all arrows");
       await page.getByRole("button",{name:"Ver consola",exact:true}).tap();
       await page.locator("#guest-terminal").waitFor();
       assert.match(await page.locator("#terminal-surface").textContent(),/Bem-vindo ao 2048/);
+      assert(await canvas.isHidden());
+      await page.getByRole("button",{name:"Ver ventana",exact:true}).tap();
+      await canvas.waitFor();
+      // A resumed board must preserve the real changed game state, not start a fresh JAR.
+      let resumed;
+      for(let i=0;i<15&&resumed!==changedBoard;i++){
+        resumed=JSON.stringify(await page.evaluate(readColoredTiles));
+        if(resumed!==changedBoard)await page.waitForTimeout(600);
+      }
+      assert.equal(resumed,changedBoard,"return to X11 reset the changed board");
+      assert.equal(await page.evaluate(()=>window.proofBoots),1,"the launch was restarted");
+      await page.getByRole("button",{name:"Cerrar sesión",exact:true}).tap();
+      await page.getByText("Sesión cerrada. Puedes volver a abrir el mismo JAR.",{exact:true}).waitFor({timeout:35000});
       assert.deepEqual([errors,blocked],[[],[]]);
-      console.log("APKC_OFFICIAL_2048_MIXED_LANTERNA_X11_TOUCH_ARROW_AND_CONSOLE_OK",digest);
+      console.log("APKC_OFFICIAL_2048_MIXED_LANTERNA_X11_TOUCH_ARROW_RESUME_OK",digest);
       return;
     }
     // The app's published Lanterna board writes four numbered rows at y=10,12,14,16.
@@ -130,5 +157,5 @@ assert.equal(digest,"6bd4a2bcd65731f06a865622803a03362b7e36ac1e2d9a1c8f4d2ee69c8
       serial:(window.serial||"").slice(-1500),screen:document.querySelector(".apkc-terminal-grid")?.textContent?.trim()})).catch(()=>({state:"page unavailable"})),
       errors,blocked);
     throw error;
-  }finally{await browser.close();}
+  }finally{clearInterval(progress);await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});
