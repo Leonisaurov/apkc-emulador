@@ -15,9 +15,17 @@ assert.equal(digest,"6bd4a2bcd65731f06a865622803a03362b7e36ac1e2d9a1c8f4d2ee69c8
 (async()=>{
   const browser=await chromium.launch({executablePath:process.env.CHROME||undefined,args:["--disable-background-networking"]});
   const page=await browser.newPage({viewport:{width:425,height:825},isMobile:true,hasTouch:true});
-  await page.addInitScript(trace=>{
+  await page.addInitScript(options=>{
+    const {trace}=options;
     window.proofTrace=[];
     window.proofDraws=0;
+    window.proofMoves=[];
+    if(options.rotate){
+      document.addEventListener("click",e=>{
+        const id=e.target.closest("[id]")?.id;
+        if(e.isTrusted&&/^guest-(up|down|left|right)$/.test(id))window.proofMoves.push(id);
+      },true);
+    }
     function note(type,value){
       if(trace&&window.proofTrace.length<160)window.proofTrace.push([type,value]);
     }
@@ -59,7 +67,7 @@ assert.equal(digest,"6bd4a2bcd65731f06a865622803a03362b7e36ac1e2d9a1c8f4d2ee69c8
         }
       }
     }});
-  },trace);
+  },{trace,rotate});
   const blocked=[],errors=[];
   let progress;
   page.on("pageerror",e=>errors.push(e.message));
@@ -96,6 +104,22 @@ assert.equal(digest,"6bd4a2bcd65731f06a865622803a03362b7e36ac1e2d9a1c8f4d2ee69c8
     }
     return tiles;
   };
+
+  async function idleBoard(board,phase){
+    const count=await page.evaluate(()=>window.proofMoves.length);
+    // A board changed by startup, rotation or delayed repaint is not a move.
+    for(let i=0;i<5;i++){
+      await page.waitForTimeout(650);
+      assert.equal(JSON.stringify(await page.evaluate(readColoredTiles)),board,phase+" board changed without touch input");
+    }
+    assert.equal(await page.evaluate(()=>window.proofMoves.length),count,phase+" idle witness included touch input");
+  }
+  async function touchArrow(direction){
+    const prior=rotate?await page.evaluate(()=>window.proofMoves.length):0;
+    await page.locator("#guest-"+direction).tap();
+    if(rotate)assert.deepEqual(await page.evaluate(i=>window.proofMoves.slice(i),prior),["guest-"+direction],
+      "the displayed arrow did not receive one trusted touch");
+  }
 
   try{
     await page.goto(origin+"/java-desktop/");
@@ -134,9 +158,10 @@ assert.equal(digest,"6bd4a2bcd65731f06a865622803a03362b7e36ac1e2d9a1c8f4d2ee69c8
       }
       assert(initial.length>=2,"expected genuine colored 2048 tiles");
       const initialBoard=JSON.stringify(initial);
+      if(rotate)await idleBoard(initialBoard,"portrait");
       let changedBoard;
       for(const direction of ["left","right","up","down"]){
-        await page.locator("#guest-"+direction).tap();
+        await touchArrow(direction);
         for(let i=0;i<28&&!changedBoard;i++){
           const tiles=await page.evaluate(readColoredTiles);
           if(tiles.length>=2&&JSON.stringify(tiles)!==initialBoard)changedBoard=JSON.stringify(tiles);
@@ -167,10 +192,11 @@ assert.equal(digest,"6bd4a2bcd65731f06a865622803a03362b7e36ac1e2d9a1c8f4d2ee69c8
         await canvas.waitFor();
         assert.equal(JSON.stringify(await page.evaluate(readColoredTiles)),changedBoard,
           "landscape did not preserve the painted board");
+        await idleBoard(changedBoard,"landscape");
         if(trace)await page.evaluate(()=>window.proofTrace.push(["landscape",window.proofDraws]));
         let landscapeBoard;
         for(const direction of ["up","down","left","right"]){
-          await page.locator("#guest-"+direction).tap();
+          await touchArrow(direction);
           for(let i=0;i<20&&!landscapeBoard;i++){
             const tiles=await page.evaluate(readColoredTiles);
             if(tiles.length>=2&&JSON.stringify(tiles)!==changedBoard)landscapeBoard=JSON.stringify(tiles);
@@ -187,6 +213,7 @@ assert.equal(digest,"6bd4a2bcd65731f06a865622803a03362b7e36ac1e2d9a1c8f4d2ee69c8
           if(portraitBoard!==landscapeBoard)await page.waitForTimeout(600);
         }
         assert.equal(portraitBoard,landscapeBoard,"rotating back reset the landscape move");
+        await idleBoard(landscapeBoard,"return to portrait");
       }
       assert.equal(await page.evaluate(()=>window.proofBoots),1,"the launch was restarted");
       await page.getByRole("button",{name:"Cerrar sesión",exact:true}).tap();

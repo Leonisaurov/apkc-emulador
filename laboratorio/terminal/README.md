@@ -233,9 +233,14 @@ arrancar otra máquina. También comprueba que la sesión se cierra y que
 no hay solicitudes fuera del origen local. No certifica que todas las
 aplicaciones Lanterna elijan el mismo backend ni prueba un teléfono físico.
 
-`--mixed-rotate` es un diagnóstico opcional, no una prueba verde: tras
-la ida y vuelta entre ventana y consola, gira el viewport de 425×825 a
-825×425. En Chromium táctil, el JAR sin modificar arrancó en el invitado
+`--mixed-rotate` añade una regresión opcional: tras la ida y vuelta
+entre ventana y consola, gira el viewport de 425×825 a 825×425. La
+prueba observa que el tablero se mantiene quieto sin entrada en vertical,
+en horizontal y al volver a vertical; cada toque de flecha debe llegar
+al botón visible como un clic de confianza y la prueba exige un cambio
+visible en cada orientación. No verifica cómo adquirió el foco X11.
+
+En una corrida histórica del diagnóstico anterior, el JAR sin modificar arrancó en el invitado
 sin NIC (UID 1000 y medio de solo lectura), abrió la ventana automáticamente
 y recibió una flecha en vertical que cambió el tablero. La consola conservó
 el saludo y, al volver a X11, apareció el mismo tablero cambiado.
@@ -261,6 +266,16 @@ La recepción de imágenes no certifica que el invitado entregara cada tecla a
 la aplicación. No se alcanzó la vuelta de la consola ni el giro; no
 atribuye el resultado en horizontal al mismo mecanismo. Sin solicitudes
 fuera del origen y con el disco del invitado intacto.
+
+En una corrida posterior de la regresión, con Chromium táctil y la
+imagen estándar aislada, 2048 cambió visiblemente el tablero tras los
+toques tanto en vertical como en horizontal. Las tres observaciones
+sin entrada conservaron las mismas fichas y el tablero sobrevivió a
+Consola ↔ X11 y al retorno a vertical sin reiniciar el invitado.
+Se cerró la sesión; no se registraron errores ni solicitudes a otro
+origen, y las huellas SHA‑256 del disco y del JAR no cambiaron.
+Es un resultado de una corrida: no identifica la causa de los fallos
+anteriores ni confirma compatibilidad en hardware móvil.
 
 ### Aventura de texto con dependencias vacías
 
