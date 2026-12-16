@@ -1837,6 +1837,16 @@ os._exit(0)
       await native.getByText("X".repeat(38)+"done",{exact:true}).waitFor();
       assert.equal((await native.locator(".apkc-terminal-row").first().textContent()).trimEnd(),"X".repeat(38)+"done");
       console.log("APKC_CHROMIUM_CUSTOM_TERMINFO_NCURSES_REP_OK");
+      const focus=native.getByRole("region",{name:"Terminal Java"});
+      await focus.focus();
+      for(const [key,cap] of [["Shift+ArrowLeft","kLFT"],["Control+Home","kHOM5"],
+        ["Control+Shift+PageDown","kNXT6"],["Control+Delete","kDC5"]]){
+        const expected=[...execFileSync("tput",["-x",cap],{env,timeout:3000})];
+        await native.keyboard.press(key);
+        assert.equal(await native.locator("#receipt").innerText(),
+          "bytes: "+expected.map(b=>b.toString(16).padStart(2,"0")).join(" "),key);
+      }
+      console.log("APKC_TOUCH_CHROMIUM_CUSTOM_TERMINFO_MODIFIED_NAVIGATION_OK");
     }finally{
       await native.close();
       await rm(scratch,{recursive:true,force:true});

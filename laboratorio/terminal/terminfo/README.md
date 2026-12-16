@@ -4,7 +4,10 @@
 No hereda de xterm: anuncia color indexado, posicionamiento y borrado,
 pantalla alternativa, atributos básicos, líneas ACS y teclas concretas.
 Incluye F1–F12, Shift+F1–F12 y Shift+Tab para que las aplicaciones que
-consultan esta descripción distingan esas teclas de secuencias de Escape.
+consultan esta descripción distingan esas teclas de secuencias de Escape. También declara flechas,
+Inicio/Fin, Insertar/Eliminar y página anterior/siguiente con Shift, Ctrl
+o ambos, usando los nombres de terminfo de ncurses y los bytes que el
+navegador ya envía. No anuncia combinaciones con Alt.
 Anuncia también REP para que ncurses pueda comprimir las tiras de
 caracteres ASCII en vez de transmitir cada celda (verificado con
 ncurses en locale C y Chromium táctil). No cambia el perfil xterm por defecto.
@@ -21,7 +24,7 @@ Usa `tic` y `tput` nativos en un directorio temporal; una salida ncurses
 de pantalla completa también pasa por el modelo APKC, incluidos color,
 negrita, teclado de cursor y restauración de pantalla. La prueba comprueba
 que el nombre no existía antes de compilarlo y que capacidades ajenas no
-producen bytes. Un proceso ncurses en un PTY del anfitrión con `keypad` reconoce las 25
+producen bytes. Un proceso ncurses en un PTY del anfitrión con `keypad` reconoce las 55
 teclas a partir de los bytes del codificador de APKC.
 No requiere instalar nada en el invitado.
 

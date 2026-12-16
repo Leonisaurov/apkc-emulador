@@ -51,10 +51,18 @@ try{
     const encoded=encodeKey({key},model.applicationCursor,model.applicationKeypad);
     assert.equal(Buffer.from(encoded).toString(),cap(name),key);
   }
-  const keys=[["Tab","kcbt",true]];
-  for(let i=1;i<=24;i++)keys.push([`F${i>12?i-12:i}`,`kf${i}`,i>12]);
-  const encoded=keys.map(([key,name,shiftKey])=>{
-    const bytes=Buffer.from(encodeKey({key,shiftKey}));
+  const keys=[["Tab","kcbt",true,false,"KEY_BTAB"]];
+  for(let i=1;i<=24;i++)keys.push([`F${i>12?i-12:i}`,`kf${i}`,i>12,false,`KEY_F(${i})`]);
+  const navigation=[["ArrowUp","kUP"],["ArrowDown","kDN"],["ArrowRight","kRIT","KEY_SRIGHT"],
+    ["ArrowLeft","kLFT","KEY_SLEFT"],["Home","kHOM","KEY_SHOME"],["End","kEND","KEY_SEND"],
+    ["Insert","kIC","KEY_SIC"],["Delete","kDC","KEY_SDC"],["PageUp","kPRV","KEY_SPREVIOUS"],
+    ["PageDown","kNXT","KEY_SNEXT"]];
+  for(const [shiftKey,ctrlKey,suffix] of [[true,false,""],[false,true,"5"],[true,true,"6"]]){
+    for(const [key,name,known] of navigation)
+      keys.push([key,name+suffix,shiftKey,ctrlKey,(!suffix&&known)||name+suffix]);
+  }
+  const encoded=keys.map(([key,name,shiftKey,ctrlKey])=>{
+    const bytes=Buffer.from(encodeKey({key,shiftKey,ctrlKey}));
     assert.deepEqual(bytes,value("tput",[name]),key);
     return bytes;
   });
@@ -72,12 +80,13 @@ try:
   scr.keypad(True)
   scr.timeout(1000)
   print("READY", file=sys.stderr, flush=True)
-  result=[curses.keyname(scr.getch()).decode("ascii") for _ in range(25)]
+  result=[curses.keyname(scr.getch()).decode("ascii") for _ in range(int(os.environ["APKC_KEY_COUNT"]))]
   print(",".join(result), file=sys.stderr, flush=True)
 finally:
   curses.endwin()
 """
-with subprocess.Popen([sys.executable,"-c",child_code],stdin=slave,stdout=slave,stderr=subprocess.PIPE) as child:
+with subprocess.Popen([sys.executable,"-c",child_code],stdin=slave,stdout=slave,stderr=subprocess.PIPE,
+                      env={**os.environ,"APKC_KEY_COUNT":sys.argv[2]}) as child:
   os.close(slave)
   try:
     assert child.stderr.readline()==b"READY\n"
@@ -89,8 +98,8 @@ with subprocess.Popen([sys.executable,"-c",child_code],stdin=slave,stdout=slave,
   finally:
     if child.poll() is None: child.kill()
     os.close(master)
-`,Buffer.concat(encoded).toString("hex")]).toString().trim().split(",");
-  assert.deepEqual(witness,["KEY_BTAB",...Array.from({length:24},(_,i)=>`KEY_F(${i+1})`)]);
+`,Buffer.concat(encoded).toString("hex"),String(keys.length)]).toString().trim().split(",");
+  assert.deepEqual(witness,keys.map(key=>key[4]));
   write(cap("rmkx"),cap("cnorm"),cap("rmcup"));
   assert.equal(model.cursorVisible,true);
   assert.equal(model.applicationCursor,false);
