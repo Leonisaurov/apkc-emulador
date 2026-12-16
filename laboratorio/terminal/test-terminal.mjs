@@ -22,6 +22,22 @@ send("",bellModel);
 assert.equal(bellModel.bell,false);
 console.log("APKC_TERMINAL_NCURSES_BEL_IS_CHUNK_LOCAL_AND_NOT_OSC_TERMINATOR_OK");
 
+const flashModel=new TerminalModel(12,4);
+const flash=execFileSync("tput",["-T","xterm-256color","flash"]).toString();
+assert.equal(flash,"\x1b[?5h\x1b[?5l");
+assert.deepEqual(send("KEEP"+flash+"\x1b[?5$p",flashModel),["\x1b[?5;2$y"]);
+assert.equal(flashModel.bell,true,"coalesced ncurses flash should still be noticed");
+assert.equal(flashModel.reverseScreen,false);
+assert.equal(row(0,flashModel),"KEEP        ");
+for(const seq of ["\x1b[?5h","\x1b[?5l","\x1b[?5hX\x1b[?5l","\x1b]0;"+flash+"\x07"]){
+  send(seq,flashModel);
+  assert.equal(flashModel.bell,false,"no alert for a display mode, unrelated output or terminal strings");
+}
+send("\x1b[?5h",flashModel);
+send(flash,flashModel);
+assert.equal(flashModel.bell,false,"persistent reverse only returning to normal is not a pulse");
+console.log("APKC_TERMINAL_COALESCED_NCURSES_FLASH_NOTICE_OK");
+
 // Linux-console terminfo uses fixed-length OSC palette commands with no ST/BEL.
 const linuxPalette=new TerminalModel(12,4);
 const linuxCap=(...args)=>execFileSync("tput",["-T","linux",...args]).toString();

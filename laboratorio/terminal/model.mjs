@@ -424,7 +424,18 @@ export class TerminalModel {
     this.selectiveEraseWork=4*MAX_COLUMNS*MAX_ROWS;
     this.explicitScrollWork=8*MAX_COLUMNS*MAX_ROWS;
     const replies=[];
-    for(const ch of this.decoder.decode(bytes,{stream:true}))this.consume(ch,replies);
+    const output=this.decoder.decode(bytes,{stream:true});
+    let offset=0;
+    for(const ch of output){
+      offset+=ch.length;
+      // ncurses flash emits paired DECSCNM changes. If the UART coalesces
+      // both, the renderer never observes the inverted state. Recognize the
+      // exact adjacent reset only after a real (non-string) set was parsed.
+      const flash=ch==="h"&&this.state==="csi"&&this.sequence==="?5"&&!this.reverseScreen&&
+        output.startsWith("\x1b[?5l",offset);
+      this.consume(ch,replies);
+      if(flash)this.bell=true;
+    }
     return replies;
   }
   finish(){

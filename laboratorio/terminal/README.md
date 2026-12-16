@@ -64,7 +64,10 @@ misma vista a una JVM en el invitado preparado con PTY.
   La alerta BEL de ncurses muestra «Aviso de terminal»
   durante un segundo; no reproduce audio, no parpadea ni se anuncia fuera
   de la consola visible. Como máximo aparece una vez cada tres segundos;
-  el BEL que cierra OSC no cuenta como alerta. [DECSTR](https://invisible-island.net/xterm/manpage/xterm.html)
+  el BEL que cierra OSC no cuenta como alerta. Si las dos órdenes consecutivas
+  de `tput -T xterm-256color flash` llegan en el mismo bloque, la inversión
+  desaparecería antes de dibujarse. En ese caso se muestra el mismo aviso
+  sin parpadear y sin modificar los colores permanentes. [DECSTR](https://invisible-island.net/xterm/manpage/xterm.html)
   restablece los modos VT admitidos sin vaciar el búfer actual; conserva
   los tabuladores y sigue el valor inicial de autowrap de la vista.
   El modo DEC DECAWM activa o desactiva el salto

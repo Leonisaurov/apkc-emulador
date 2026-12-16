@@ -244,6 +244,25 @@ try{
   assert.deepEqual(states,[true,true,true,true,true],"no replay, no alert after exit, clean teardown");
   console.log("APKC_CHROMIUM_NCURSES_BEL_LOCAL_NONFLASHING_NOTICE_OK");
 
+  const flashResult=await page.evaluate(async bytes=>{
+    const {mountTerminal}=await import("/view.mjs"), host=document.createElement("div");
+    document.body.append(host);
+    const term=mountTerminal(host), notice=host.querySelector(".apkc-terminal-bell");
+    const emit=text=>term.output(new TextEncoder().encode(text));
+    emit("KEEP\x1b[?5h");
+    const persistent=notice.hidden;
+    emit("\x1b[?5l");
+    const clear=notice.hidden;
+    term.output(Uint8Array.from(bytes));
+    const alert=!notice.hidden;
+    await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+    const kept=host.querySelector(".apkc-terminal-row")?.textContent.trimEnd();
+    const nonFlashing=getComputedStyle(notice).animationName;
+    term.destroy();host.remove();
+    return [persistent,clear,alert,kept,nonFlashing];
+  },ncurses("flash"));
+  assert.deepEqual(flashResult,[true,true,true,"KEEP","none"],"coalesced real ncurses flash remains visible as a nonflashing notice");
+  console.log("APKC_CHROMIUM_TOUCH_COALESCED_NCURSES_FLASH_NOTICE_OK");
   await emit(ncurses("smkx"));
   await page.keyboard.press("Numpad7");
   assert.equal(await page.locator("#receipt").innerText(),keyBytes("ka1"));
