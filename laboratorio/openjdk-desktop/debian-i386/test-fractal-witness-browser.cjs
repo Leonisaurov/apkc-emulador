@@ -3,7 +3,7 @@ const {chromium}=require("playwright");
 const assert=require("node:assert/strict"),fs=require("node:fs"),http=require("node:http"),path=require("node:path");
 const html='<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">'+
   '<canvas id="openjdk" tabindex="0" width="640" height="480" style="width:360px;touch-action:none"></canvas>';
-const {viewportPoints,observe,requireGesture,freshAfterRelease}=require("./keyboard-fixtures/fractal-generator/witness-touch.cjs");
+const {viewportPoints,observe,requireGesture,freshAfterRelease,presentedAfter}=require("./keyboard-fixtures/fractal-generator/witness-touch.cjs");
 const server=http.createServer((req,res)=>{
   if(req.url==="/")return res.writeHead(200,{"Content-Type":"text/html"}).end(html);
   if(!["/desktop-panel.js","/desktop-session.js"].includes(req.url))return res.writeHead(404).end();
@@ -66,6 +66,18 @@ const server=http.createServer((req,res)=>{
     assert.equal(freshAfterRelease(await receipt()),null,'wrong receipt must stay stale');
     await page.evaluate(()=>rx('SWING_FRAME_REFRESH_PNG 15 31 AAAA'));
     assert.deepEqual(freshAfterRelease(await receipt()),[15,31]);
+    const checkpoint=(await receipt()).order.length;
+    await page.evaluate(()=>{
+      document.querySelector('canvas').getContext('2d').drawImage(document.createElement('canvas'),0,0);
+      rx('SWING_FRAME_REFRESH_PNG 71 41 AAAA');
+      vm.serial_send_bytes(1,new TextEncoder().encode('S3 71 0\n'));
+      rx('SWING_FRAME_REFRESH_PNG 70 42 AAAA');
+      document.querySelector('canvas').getContext('2d').drawImage(document.createElement('canvas'),0,0);
+      rx('SWING_FRAME_REFRESH_PNG 71 43 AAAA');
+    });
+    assert.equal(presentedAfter(await receipt(),checkpoint),null,'stale paint and header alone cannot unblock the gesture test');
+    await page.evaluate(()=>document.querySelector('canvas').getContext('2d').drawImage(document.createElement('canvas'),0,0));
+    assert.deepEqual(presentedAfter(await receipt(),checkpoint),[71,43]);
     console.log('APKC_FRACTAL_WITNESS_TRUSTED_TOUCH_AND_TAG_CORRELATION_COMPONENT_OK');
   }finally{await browser.close();server.close();}
 })().catch(error=>{console.error(error);process.exitCode=1;});

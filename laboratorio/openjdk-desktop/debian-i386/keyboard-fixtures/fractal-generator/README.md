@@ -79,3 +79,18 @@ claim a recognizable redraw or persistence after rotating back.
 checks the witness in tactile Chromium against the actual frontend panel
 with a **stub UART**, including occlusion, cancellation and stale/before-
 request refresh tags. It is not a desktop guest or application test.
+
+A subsequent isolated v86 run mapped the original JAR, found a 66-color
+portrait frame and preserved a recognizable landscape crop. All three hit
+tests passed and Chromium delivered trusted canvas down/move/move/up with no
+cancel, but no pointer command was observed on the actual outbound UART
+method. No guest handling or zoom was proven. Artifact and backing disk
+hashes remained unchanged. This does not identify which frontend guard
+held input.
+
+The diagnostic now also verifies that returning from Console produced a
+new correlated PNG and a canvas paint before trying the drag. Retained
+pixels alone are insufficient: a correlated panel intentionally gates input
+pending a new paint. A Chromium stub checks stale headers, wrong request
+IDs, old paints and matched paint order. This addition was not verified
+by another v86 boot.

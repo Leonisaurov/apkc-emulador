@@ -1,6 +1,6 @@
 const {chromium}=require('playwright');
 const assert=require('node:assert/strict'), crypto=require('node:crypto'), fs=require('node:fs');
-const {viewportPoints,observe,requireGesture,freshAfterRelease}=require('./witness-touch.cjs');
+const {viewportPoints,observe,requireGesture,freshAfterRelease,presentedAfter}=require('./witness-touch.cjs');
 const [origin,jar]=process.argv.slice(2);
 const sha='8136f4da83cfb300d176ec94c820be86c3552484a12aedd1273bbf2501695012';
 assert(/^http:\/\/127\.0\.0\.1:\d+$/.test(origin));
@@ -62,16 +62,25 @@ assert.equal(crypto.createHash('sha256').update(bytes).digest('hex'),sha);
   assert(await canvas.isHidden());
   await page.setViewportSize({width:825,height:425});
   await page.waitForFunction(()=>window.innerWidth===825&&window.innerHeight===425);
+  await observe(page,'#openjdk');
+  const receipt=()=>page.evaluate(()=>window.fractalTouch);
+  const resumeCheckpoint=(await receipt()).order.length;
   await page.getByRole('button',{name:'Ver ventana',exact:true}).tap();
   await canvas.waitFor();
+  let resumed;
+  for(let i=0;i<24;i++){
+   resumed=presentedAfter(await receipt(),resumeCheckpoint);
+   if(resumed)break;
+   await refresh.tap(); await page.waitForTimeout(1500);
+  }
+  console.log('FRACTAL_RESUME_TAGGED_PAINT',JSON.stringify(resumed));
+  assert(resumed,'landscape input is unproven: old pixels visible without a post-resume tagged paint');
   const before=await until(f=>f.palette>=25,'no colored fractal after orientation change');
   await refresh.tap(); await page.waitForTimeout(6000);
   assert.deepEqual((await sample()).data,before.data,'idle fractal changed before gesture');
   const points=await viewportPoints(canvas,[[270,170],[345,230],[470,325]]);
   console.log('FRACTAL_TOUCH_HIT_TEST',JSON.stringify(points));
   assert(points.every(p=>p.hit),'planned touch is clipped or occluded');
-  await observe(page,'#openjdk');
-  const receipt=()=>page.evaluate(()=>window.fractalTouch);
   const touch=(type,p)=>cdp.send('Input.dispatchTouchEvent',{type,
    touchPoints:p?[{id:1,x:p.x,y:p.y}]:[]});
   await touch('touchStart',points[0]);await touch('touchMove',points[1]);

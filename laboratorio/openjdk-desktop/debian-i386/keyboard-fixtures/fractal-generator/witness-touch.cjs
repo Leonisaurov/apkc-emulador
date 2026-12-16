@@ -18,6 +18,11 @@ async function observe(page, selector) {
     const add=(list,value)=>{if(list.length<256)list.push(value);else w.dropped=true;};
     for(const type of ['pointerdown','pointermove','pointerup','pointercancel'])
       document.addEventListener(type,e=>add(w.events,[type,e.isTrusted,e.pointerType,e.target===c]),true);
+    const ctx=c.getContext('2d'),draw=ctx.drawImage.bind(ctx);
+    ctx.drawImage=(...args)=>{
+      draw(...args);
+      add(w.order,'paint');
+    };
     const send=vm.serial_send_bytes.bind(vm);
     vm.serial_send_bytes=(port,bytes)=>{
       const cmd=new TextDecoder().decode(bytes).trim();
@@ -60,4 +65,22 @@ function freshAfterRelease(receipt) {
   }
   return null;
 }
-module.exports={viewportPoints,observe,requireGesture,freshAfterRelease};
+// The last canvas pixels can remain visible after resume, even when the
+// panel is still correctly rejecting input pending a fresh tagged paint.
+function presentedAfter(receipt, checkpoint) {
+  assert(!receipt.dropped,'display diagnostics overflow');
+  const sent=new Set();
+  let tagged=null;
+  for(const event of receipt.order.slice(checkpoint)){
+    if(Array.isArray(event)){
+      if(event[1]>0&&sent.has(event[0]))tagged=event;
+    }else if(event==='paint'){
+      if(tagged)return tagged;
+    }else{
+      const m=/^S3 (\d+) 0$/.exec(event);
+      if(m)sent.add(Number(m[1]));
+    }
+  }
+  return null;
+}
+module.exports={viewportPoints,observe,requireGesture,freshAfterRelease,presentedAfter};
