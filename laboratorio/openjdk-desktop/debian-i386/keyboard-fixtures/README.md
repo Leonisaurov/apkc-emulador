@@ -78,13 +78,19 @@ Esto verifica una interacción táctil con AWT en Chromium emulado,
 no un teléfono físico, otros gestos o todas las aplicaciones AWT.
 
 `probar-imagej.cjs --mobile-histogram-list` (último argumento) pulsa
-`List` en el histograma ya calculado y busca las primeras filas de la
-ventana AWT: `value count`, `0 4096`, `1 0` y `2 0`. Se vio la
-tabla real con el JAR original, OpenJDK invitado sin NIC y Chromium
-táctil. Tras ajustar el recorte para excluir la ventana de atrás, se
-comprobó el predicado estricto en los cuadros capturados antes y después
-de abrir la tabla. No se repitió el arranque completo ni se comprobó el
-cierre normal de esa sesión.
+`List` en el histograma de 64×64 de ImageJ 1.36b. El verificador
+posicional (Python, Pillow y Tesseract) localiza los encabezados
+`Value` y `Count` y lee cada celda por separado: bin 0 = 4096 y
+bins 1 a 5 = 0. En cuatro capturas reales de Chromium táctil e
+invitado OpenJDK sin NIC coincidieron los seis valores. Dos cuadros
+anteriores, una columna sin encabezado y controles con conteos o
+índices incorrectos se rechazaron. Se verificaron capturas históricas;
+no se repitió el arranque completo ni se comprobó el cierre normal.
+
+Se puede verificar localmente el recorte PNG de escala 6× de esta prueba
+con `python3 verify-imagej-histogram-list.py /ruta/captura.png`. No se
+incluyen capturas ni binarios en el repositorio. Es evidencia de la
+imagen negra de 64×64, no del histograma de 73×41.
 
 La opción `--mobile-measure-c1` de `probar-imagej.cjs` usa el disco
 preparado fijado para C1 y el JAR ImageJ 1.36b original, sin auxiliar.

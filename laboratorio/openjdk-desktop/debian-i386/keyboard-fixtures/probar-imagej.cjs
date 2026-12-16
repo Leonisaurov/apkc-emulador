@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
-const {spawn, execFileSync} = require('node:child_process');
+const {spawn, spawnSync, execFileSync} = require('node:child_process');
 const {chromium} = require('playwright');
 const {performance} = require('node:perf_hooks');
 const {createReadStream} = require('node:fs');
@@ -95,7 +95,7 @@ const serv = spawn('python3', [server, path.join(work, 'dist'), '--port', '0', .
       return page.touchscreen.tap(box.x+x*box.width/640,box.y+y*box.height/480);
     };
     let capture = 0;
-    async function scan(stage, bounds, psm, accept, expectedTab, digits=false) {
+    async function scan(stage, bounds, psm, accept, expectedTab, digits=false, inspectFile=null) {
       const started=performance.now(), deadline=started+130_000;
       while (performance.now()<deadline) {
         const old = await page.evaluate(()=>window.frames);
@@ -112,7 +112,7 @@ const serv = spawn('python3', [server, path.join(work, 'dist'), '--port', '0', .
         const id=++capture;
         const file=path.join(work,'imagej-'+stage+'-'+id+'.png');
         fs.writeFileSync(file,Buffer.from(picture,'base64'));
-        const text=execFileSync('tesseract',[file,'stdout','--psm',String(psm),
+        const text=inspectFile?inspectFile(file):execFileSync('tesseract',[file,'stdout','--psm',String(psm),
           ...(digits?['-c','tessedit_char_whitelist=0123456789']:[])],
           {timeout:15000,stdio:['ignore','pipe','ignore']}).toString().trim();
         const tab=expectedTab === undefined ? undefined : await page.evaluate(()=>{
@@ -342,11 +342,20 @@ const serv = spawn('python3', [server, path.join(work, 'dist'), '--port', '0', .
       await scan('histogram-result',info,11,t=>stats(t)&&/\bList\b/i.test(t)&&/\bCopy\b/i.test(t)&&/\bLog\b/i.test(t));
       console.log('IMAGEJ_ORIGINAL_TOUCH_HISTOGRAM_4096_ZERO_MEAN_OK');
       if (histogramList) {
-        const pixels=[221,47,95,65];
+        // The table changes position with the underlying windows. Locate its
+        // header, then inspect independent cells instead of global OCR lines.
+        const pixels=[100,0,540,310];
         await click(...wordInLast('histogram-result',info,11,/^List$/i));
-        const actualCounts=t=>/\b(?:Value|Level)\s+Count\b/i.test(t)&&
-          /^\s*0\s+4096\s*$/m.test(t)&&/^\s*1\s+0\s*$/m.test(t)&&/^\s*2\s+0\s*$/m.test(t);
-        await scan('histogram-list',pixels,6,actualCounts);
+        const actualCounts=file=>{
+          const verify=spawnSync('python3',[path.join(__dirname,'verify-imagej-histogram-list.py'),file],
+            {encoding:'utf8',timeout:30000});
+          if(verify.error)throw verify.error;
+          if(verify.status===0)return verify.stdout.trim();
+          if(verify.status===1&&verify.stderr.trim()==='missing or incorrect ImageJ Value/Count rows')return '';
+          throw new Error('positional histogram verifier failed: '+verify.stderr);
+        };
+        await scan('histogram-list',pixels,6,t=>t.startsWith('IMAGEJ_HISTOGRAM_LIST_ROWS_0_5_EXACT_OK '),
+          undefined,false,actualCounts);
         console.log('IMAGEJ_ORIGINAL_TOUCH_HISTOGRAM_LIST_ZERO_BIN_4096_NEXT_BINS_EMPTY_OK',digest);
       }
     }
