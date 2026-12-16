@@ -57,6 +57,7 @@ Compila `MixedModeProbe.java` con Java 17 y empaquétalo con
 directorio, con Playwright y Chromium disponibles:
 
     CHROME=/ruta/a/chromium node verify-chromium.cjs http://127.0.0.1:PUERTO mixed.jar gui
+    CHROME=/ruta/a/chromium node verify-chromium.cjs http://127.0.0.1:PUERTO mixed.jar rotation
     CHROME=/ruta/a/chromium node verify-chromium.cjs http://127.0.0.1:PUERTO mixed.jar cli
     CHROME=/ruta/a/chromium node verify-chromium.cjs http://127.0.0.1:PUERTO mixed.jar clipboard
 
@@ -67,6 +68,11 @@ regresa a la consola original y comprueba el PID y el contador allí. La
 segunda nunca abre ventana. En ambos casos el navegador bloquea tráfico
 saliente y comprueba que las entradas PTY se enviaron por el canal
 separado. No se incluyen el disco, el JAR ni capturas.
+El modo `rotation` redimensiona el viewport táctil de Chromium de vertical
+a horizontal con Swing abierto, pulsa el botón en horizontal y vuelve a
+vertical. Exige que el lienzo cambie de tamaño, que la ventana conserve
+el resultado de una sola pulsación y que la consola retome el mismo PID.
+Prueba el tamaño de viewport simulado, no la rotación de un teléfono real.
 El modo `clipboard` amplía la terminal y verifica el portapapeles real de
 Chromium: copiar no transmite bytes y pegar envía el texto una sola vez
 por la PTY, sin Enter implícito. El mismo proceso responde al pulsar Enter

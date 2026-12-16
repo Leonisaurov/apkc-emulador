@@ -1,7 +1,7 @@
 const {chromium}=require('playwright');
 const assert=require('node:assert/strict'),crypto=require('node:crypto'),fs=require('node:fs');
 const [origin, jar, variant='gui']=process.argv.slice(2);
-assert(/^http:\/\/127\.0\.0\.1:\d+$/.test(origin)&&['gui','cli','clipboard','focus','multiline'].includes(variant));
+assert(/^http:\/\/127\.0\.0\.1:\d+$/.test(origin)&&['gui','cli','clipboard','focus','multiline','rotation'].includes(variant));
 const digest=crypto.createHash('sha256').update(fs.readFileSync(jar)).digest('hex');
 (async()=>{
  const browser=await chromium.launch({executablePath:process.env.CHROME,args:['--disable-background-networking']});
@@ -63,15 +63,26 @@ const digest=crypto.createHash('sha256').update(fs.readFileSync(jar)).digest('he
   assert(await canvas.isHidden());
   const serial=await page.evaluate(()=>window.serial||'');
   for(const marker of ['APKC_LOCAL_JAR_NIC_FREE','APKC_LOCAL_JAR_CD_READ_ONLY','APKC_LOCAL_JAR_UID_CAPS_GUARD_OK','APKC_LOCAL_JAR_SHA256 '+digest,'APKC_LOCAL_JAR_MIXED_X11_V1'])assert(serial.includes(marker), marker);
-  if(variant==='gui'){
+  if(variant==='gui'||variant==='rotation'){
    await typeLine('ventana');
    await canvas.waitFor({timeout:250000});assert(await term.isHidden());
    await color([38,73,186]);
    console.log('APKC_MIXED_GUI_AUTO_VISIBLE',pid);
+   if(variant==='rotation'){
+    const portrait=await canvas.boundingBox();assert(portrait);
+    await page.setViewportSize({width:825,height:425});
+    await page.waitForFunction(width=>document.querySelector('#openjdk').getBoundingClientRect().width>width+100,portrait.width);
+    await color([38,73,186]);
+   }
    await canvas.scrollIntoViewIfNeeded();
    const b=await canvas.boundingBox();assert(b);
    await page.touchscreen.tap(b.x+(160.5/640)*b.width,b.y+(110.5/480)*b.height);
    await color([42,165,76]);
+   if(variant==='rotation'){
+    await page.setViewportSize({width:425,height:825});
+    await page.waitForFunction(width=>document.querySelector('#openjdk').getBoundingClientRect().width<width-100,b.width);
+    await color([42,165,76]);
+   }
    await page.getByRole('button',{name:'Ver consola',exact:true}).tap();
    await term.waitFor();assert(await canvas.isHidden());
    await visibleText('MIXED_FROM_GUI pid='+pid+' count=2');
@@ -178,9 +189,12 @@ const digest=crypto.createHash('sha256').update(fs.readFileSync(jar)).digest('he
   assert.equal(proof.boots,1);
   assert(proof.tx.some(([port,data])=>port===2&&/^I [A-Za-z0-9+/]+=*$/.test(data)));
   assert(!proof.tx.some(([port,data])=>port===1&&/^I [A-Za-z0-9+/]+=*$/.test(data)));
-  if(variant==='gui')assert(proof.tx.some(([port,data])=>port===1&&/^C2 1 /.test(data)));
+  if(variant==='gui'||variant==='rotation'){
+    const clicks=proof.tx.filter(([port,data])=>port===1&&/^C2 1 /.test(data));
+    assert.equal(clicks.length,1,'resizing must not synthesize a guest click');
+  }
   assert.deepEqual([errors,blocked],[[],[]]);
-  console.log(variant==='gui'?'APKC_REAL_MIXED_ONE_PID_PTY_TOUCH_RETURN_OK':'APKC_REAL_MIXED_CLI_STAYS_TERMINAL_OK',pid,proof.boots);
+  console.log(variant==='rotation'?'APKC_REAL_MIXED_LANDSCAPE_TOUCH_PORTRAIT_RESUME_OK':variant==='gui'?'APKC_REAL_MIXED_ONE_PID_PTY_TOUCH_RETURN_OK':'APKC_REAL_MIXED_CLI_STAYS_TERMINAL_OK',pid,proof.boots);
  }catch(e){
   console.error(await page.evaluate(()=>({status:document.querySelector('#status')?.textContent,serial:(window.serial||'').split('\n').filter(x=>!x.startsWith('SWING_FRAME_')).slice(-19),proof:window.proof,screenHidden:document.querySelector('#openjdk')?.hidden,term:document.querySelector('#guest-terminal')?.textContent?.slice(-2000)}))); throw e;
  }finally {clearInterval(debugTimer);await browser.close()}
