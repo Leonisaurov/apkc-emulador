@@ -464,6 +464,18 @@ const server=http.createServer((q,r)=>{
       assert(await page.evaluate(()=>document.activeElement.matches(".apkc-terminal-ime")));
       await page.keyboard.insertText("z");
       assert(await page.evaluate(()=>sent.some(([p,msg])=>p===2&&msg==="I eg==\n")));
+      {
+        const snapshot=await page.evaluate(()=>sent.length);
+        await page.locator("#terminal-workspace-fit").tap();
+        assert(await page.evaluate(()=>document.activeElement.matches(".apkc-terminal-ime")),
+          "touching width fit must keep ongoing terminal keyboard focus");
+        await page.keyboard.insertText("ñ");
+        const input=await page.evaluate(from=>sent.slice(from).filter(([p])=>p===2),snapshot);
+        assert.equal(input.length,2,"one resize and one subsequent edit");
+        assert.match(input[0][1],/^R [0-9]+ [0-9]+\n$/);
+        assert.deepEqual(input[1],[2,"I w7E=\n"]);
+        console.log("APKC_MOBILE_TERMINAL_WIDTH_FIT_KEEPS_INLINE_KEYBOARD_OK");
+      }
       await page.getByRole("button",{name:"Mostrar más teclas y opciones",exact:true}).tap();
       assert(await page.locator("#terminal-manual-text > summary").isVisible());
       await page.getByRole("button",{name:"Ocultar teclas y opciones adicionales",exact:true}).tap();

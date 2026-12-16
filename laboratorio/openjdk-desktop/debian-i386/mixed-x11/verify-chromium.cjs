@@ -1,7 +1,7 @@
 const {chromium}=require('playwright');
 const assert=require('node:assert/strict'),crypto=require('node:crypto'),fs=require('node:fs');
 const [origin, jar, variant='gui']=process.argv.slice(2);
-assert(/^http:\/\/127\.0\.0\.1:\d+$/.test(origin)&&['gui','cli','clipboard','focus','multiline','rotation'].includes(variant));
+assert(/^http:\/\/127\.0\.0\.1:\d+$/.test(origin)&&['gui','cli','clipboard','focus','multiline','rotation','tui'].includes(variant));
 const digest=crypto.createHash('sha256').update(fs.readFileSync(jar)).digest('hex');
 (async()=>{
  const browser=await chromium.launch({executablePath:process.env.CHROME,args:['--disable-background-networking']});
@@ -107,6 +107,26 @@ const digest=crypto.createHash('sha256').update(fs.readFileSync(jar)).digest('he
    const submitted=await page.evaluate(()=>window.proof.tx.filter(([port,data])=>port===2&&data==='I DQ==').length);
    assert.equal(submitted,2,'each Enter must send exactly one CR');
    console.log('APKC_REAL_CONSECUTIVE_COMMANDS_NO_REFOCUS_OK',pid);
+  }else if(variant==='tui'){
+   await page.getByRole('button',{name:'Abrir teclado de la terminal',exact:true}).tap();
+   await page.keyboard.insertText('s');
+   const initial=await (await visibleText('> Rojo')).jsonValue();
+   assert(!initial.includes('MIXED_START'),'primary screen remained visible');
+   assert(await canvas.isHidden());
+   await page.locator('#terminal-down').tap();
+   await visibleText('> Verde');
+   await page.locator('#terminal-up').tap();
+   await visibleText('TUI_VERIFIED');
+   await page.locator('#terminal-enter').tap();
+   const restored=await (await visibleText('CURSOR_NORMAL')).jsonValue();
+   assert(restored.includes('MIXED_START pid='+pid));
+   assert(!restored.includes('TUI_VERIFIED'),'alternate screen content leaked');
+   await page.locator('#terminal-down').tap();
+   await visibleText('TUI_RESTORED pid='+pid);
+   await page.waitForFunction(()=>window.proof.tty.includes('APKC_TTY_EXIT 0'),null,{timeout:15000});
+   const sent=await page.evaluate(()=>window.proof.tx.filter(([port,data])=>port===2&&data.startsWith('I ')).map(([,data])=>data));
+   assert.deepEqual(sent,['I cw==','I G09C','I G09B','I DQ==','I G1tC']);
+   console.log('APKC_REAL_TUI_ALTERNATE_SCREEN_APPLICATION_KEYS_EXACT_OK',pid);
   }else if(variant==='multiline'){
    await page.context().grantPermissions(["clipboard-read","clipboard-write"],{origin});
    await page.getByRole("button",{name:"Abrir teclado de la terminal",exact:true}).tap();
@@ -194,7 +214,7 @@ const digest=crypto.createHash('sha256').update(fs.readFileSync(jar)).digest('he
     assert.equal(clicks.length,1,'resizing must not synthesize a guest click');
   }
   assert.deepEqual([errors,blocked],[[],[]]);
-  console.log(variant==='rotation'?'APKC_REAL_MIXED_LANDSCAPE_TOUCH_PORTRAIT_RESUME_OK':variant==='gui'?'APKC_REAL_MIXED_ONE_PID_PTY_TOUCH_RETURN_OK':'APKC_REAL_MIXED_CLI_STAYS_TERMINAL_OK',pid,proof.boots);
+  console.log(variant==='tui'?'APKC_REAL_TUI_QUIT_ZERO_ONE_VM_OK':variant==='rotation'?'APKC_REAL_MIXED_LANDSCAPE_TOUCH_PORTRAIT_RESUME_OK':variant==='gui'?'APKC_REAL_MIXED_ONE_PID_PTY_TOUCH_RETURN_OK':'APKC_REAL_MIXED_CLI_STAYS_TERMINAL_OK',pid,proof.boots);
  }catch(e){
   console.error(await page.evaluate(()=>({status:document.querySelector('#status')?.textContent,serial:(window.serial||'').split('\n').filter(x=>!x.startsWith('SWING_FRAME_')).slice(-19),proof:window.proof,screenHidden:document.querySelector('#openjdk')?.hidden,term:document.querySelector('#guest-terminal')?.textContent?.slice(-2000)}))); throw e;
  }finally {clearInterval(debugTimer);await browser.close()}

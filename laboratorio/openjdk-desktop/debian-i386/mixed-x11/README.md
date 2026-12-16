@@ -92,6 +92,20 @@ intentar pegar fuera del modo o con un delimitador inyectado. El
 fixture restaura los atributos de la PTY antes de salir. El permiso de
 portapapeles de la prueba solo se concede a su navegador de loopback.
 
+## Aplicación de terminal en pantalla alternativa
+
+    javac --release 17 ApplicationCursorTuiProbe.java
+    jar cfe tui.jar ApplicationCursorTuiProbe ApplicationCursorTuiProbe.class
+    CHROME=/ruta/a/chromium node verify-chromium.cjs http://127.0.0.1:PUERTO tui.jar tui
+
+`tui` arranca Java en una PTY Linux real. La aplicación selecciona
+pantalla alternativa y modo de teclas de cursor y verifica los bytes SS3
+de las flechas que llegan desde los botones táctiles. La selección cambia
+en su pantalla; al salir, el contenido previo vuelve y la flecha envía
+CSI al mismo PID. El arnés exige que se restauren los atributos de la
+PTY antes de salir con cero, que no se abra X11 y que no haya tráfico
+externo. Solo prueba esta combinación, en viewport móvil emulado.
+
 ## Presentación de la vista oculta
 
 Cuando la ventana ya se mostró, volver a la consola detiene las capturas

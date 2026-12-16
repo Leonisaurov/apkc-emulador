@@ -508,8 +508,11 @@ function fitTerminalWidth() {
   terminalSize.querySelector('option[value="fitted"]').textContent = `${size.cols} × ${size.rows} (ajustado)`;
   terminalSize.value = "fitted";
 }
-document.getElementById("terminal-fit-width").addEventListener("click", fitTerminalWidth);
-terminalWorkspaceFit.addEventListener("click",fitTerminalWidth);
+for (const button of [document.getElementById("terminal-fit-width"), terminalWorkspaceFit]) {
+  // Fitting is a one-shot action, not a change of input surface.
+  button.addEventListener("pointerdown", event => active?.terminalView?.keepKeyboardFocus(event));
+  button.addEventListener("click", fitTerminalWidth);
+}
 
 function mixedView(run, graphical, focus = false) {
   if (active !== run || !run.mixed || !run.terminalView || (graphical && !run.graphicsReady)) return;
