@@ -9,14 +9,15 @@ const {performance} = require('node:perf_hooks');
 const {createReadStream} = require('node:fs');
 
 const [work, server, jar, operation] = process.argv.slice(2);
-assert(operation === undefined || operation === '--invert' || operation === '--mobile-roi' || operation === '--mobile-histogram' || operation === '--mobile-histogram-list' || operation === '--mobile-measure-c1');
+assert(operation === undefined || operation === '--invert' || operation === '--mobile-roi' || operation === '--mobile-histogram' || operation === '--mobile-histogram-list' || operation === '--mobile-measure-c1' || operation === '--mobile-edit-fields');
 const histogramList=operation==='--mobile-histogram-list';
 const histogram=operation==='--mobile-histogram'||histogramList;
 const measure=operation==='--mobile-measure-c1';
-const mobile=operation==='--mobile-roi'||histogram||measure;
+const editFields=operation==='--mobile-edit-fields';
+const mobile=operation==='--mobile-roi'||histogram||measure||editFields;
 const digest = crypto.createHash('sha256').update(fs.readFileSync(jar)).digest('hex');
 assert.equal(digest, '28dad2da5c0231beb7bcba050050f4458a9e0ea8b1d3981e8cc609f053233b26');
-const serv = spawn('python3', [server, path.join(work, 'dist'), '--port', '0', ...((histogram||measure) ? ['--java-desktop-only'] : [])],
+const serv = spawn('python3', [server, path.join(work, 'dist'), '--port', '0', ...((histogram||measure||editFields) ? ['--java-desktop-only'] : [])],
   {stdio:['ignore','pipe','inherit']});
 (async () => {
   const base = await new Promise((resolve,reject) => {
@@ -93,7 +94,7 @@ const serv = spawn('python3', [server, path.join(work, 'dist'), '--port', '0', .
       return page.touchscreen.tap(box.x+x*box.width/640,box.y+y*box.height/480);
     };
     let capture = 0;
-    async function scan(stage, bounds, psm, accept, expectedTab) {
+    async function scan(stage, bounds, psm, accept, expectedTab, digits=false) {
       const started=performance.now(), deadline=started+130_000;
       while (performance.now()<deadline) {
         const old = await page.evaluate(()=>window.frames);
@@ -110,7 +111,8 @@ const serv = spawn('python3', [server, path.join(work, 'dist'), '--port', '0', .
         const id=++capture;
         const file=path.join(work,'imagej-'+stage+'-'+id+'.png');
         fs.writeFileSync(file,Buffer.from(picture,'base64'));
-        const text=execFileSync('tesseract',[file,'stdout','--psm',String(psm)],
+        const text=execFileSync('tesseract',[file,'stdout','--psm',String(psm),
+          ...(digits?['-c','tessedit_char_whitelist=0123456789']:[])],
           {timeout:15000,stdio:['ignore','pipe','ignore']}).toString().trim();
         const tab=expectedTab === undefined ? undefined : await page.evaluate(()=>{
           const context=document.querySelector('#openjdk').getContext('2d');
@@ -133,11 +135,22 @@ const serv = spawn('python3', [server, path.join(work, 'dist'), '--port', '0', .
     await click(171,44);
     await scan('file-menu',[151,57,203,275],6,t=>/New/.test(t)&&/Open/.test(t)&&/Quit/.test(t));
     await click(178,63);
-    await scan('new-dialog',[228,66,185,251],6,t=>/8-bit/.test(t)&&/400/.test(t)&&/Height/i.test(t));
+    await scan('new-dialog',[228,66,185,251],6,t=>/8-bit/.test(t)&&/400/.test(t)&&/Height/i.test(t)&&
+      (!editFields||/Width:\s*200\b/i.test(t)&&/Height:\s*400\b/i.test(t)));
     const type=async text=>{
       await page.getByLabel('Escribir en la ventana',{exact:true}).fill(text);
-      await page.getByRole('button',{name:'Enviar',exact:true}).click();
+      await page.getByRole('button',{name:'Enviar',exact:true})[editFields?'tap':'click']();
     };
+    if(editFields){
+      await type('73');
+      await scan('width',[299,170,45,28],7,t=>t==='73',undefined,true);
+      await click(313,216);
+      await type('41');
+      await scan('height',[299,204,45,28],7,t=>t==='41',undefined,true);
+      assert.deepEqual([denied,errors,sockets],[[],[],[]]);
+      console.log('IMAGEJ_ORIGINAL_TOUCH_WIDTH_73_HEIGHT_41_FIELDS_OK',digest);
+      return;
+    }
     await type('64');
     await scan('width',[299,170,45,28],7,t=>/64/.test(t));
     await click(313,216);

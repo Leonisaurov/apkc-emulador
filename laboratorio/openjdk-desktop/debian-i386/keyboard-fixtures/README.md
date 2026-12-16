@@ -47,6 +47,15 @@ exactas en la ventana original; el recorte no incluía el título y el
 criterio inicial que lo exigía no llegó a completar el cierre de sesión.
 No se probó exportar el histograma ni ejecutar en un teléfono físico.
 
+Con `--mobile-edit-fields`, el diálogo AWT debe comenzar con ancho 200 y
+alto 400. El arnés toca la ventana y envía dos valores distintos con el
+control de texto: ancho **73** y alto **41**. En la ejecución de
+referencia se observaron ambos valores en sus recortes reales; un
+recuento posterior con Tesseract limitado a dígitos leyó 73 y 41, incluso
+cuando el OCR general interpretó el cursor como una barra. Esta prueba
+se limita a los campos; no pulsa **OK**, no crea la imagen ni verifica
+el histograma para esas dimensiones.
+
 Con `--mobile-roi`, el mismo arnés usa Chromium con pantalla táctil
 emulada de 390×844. Toca el aviso, el menú y el diálogo AWT, crea
 el lienzo negro de 64×64 y arrastra sobre él para seleccionar una
