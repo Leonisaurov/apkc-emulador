@@ -8,7 +8,7 @@ DIST=$(CDPATH= cd -- "$2" && pwd)
 case "$DIST/" in "$LAB/"*) echo 'La salida debe estar fuera de laboratorio/' >&2; exit 2;; esac
 sh "$LAB/materializar-preview.sh" "$(dirname "$LAB")" "$WEB"
 (cd "$WEB/apkc" && GOOS=js GOARCH=wasm CGO_ENABLED=0 go build -trimpath -o "$DIST/apkc.wasm" .)
-cp "$LAB/index.html" "$LAB/style.css" "$LAB/app.js" "$LAB/host.js" "$LAB/interaccion.js" "$LAB/instaladas.mjs" "$LAB/shared-emulator.mjs" "$LAB/locale-app.js" "$DIST/"
+cp "$LAB/index.html" "$LAB/style.css" "$LAB/app.js" "$LAB/host.js" "$LAB/interaccion.js" "$LAB/instaladas.mjs" "$LAB/shared-emulator.mjs" "$LAB/locale-app.js" "$LAB/permisos-simulados.mjs" "$LAB/pantalla-marco.js" "$DIST/"
 mkdir -p "$DIST/vendor"; cp "$LAB/vendor/"* "$DIST/vendor/"
 sh "$LAB/preparar-java.sh" "$DIST"
 python3 - "$DIST" <<'PY'

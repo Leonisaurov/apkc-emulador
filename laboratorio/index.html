@@ -12,9 +12,11 @@
 <details id="opciones" class="previa-opciones">
   <summary class="previa-control" aria-label="Opciones del emulador" title="Opciones del emulador"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="5" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="12" cy="19" r="1"/></svg></summary>
   <div class="previa-opciones-contenido">
-    <label><input type="checkbox" id="permisoAlmacen"> Almacenamiento virtual</label>
-    <small id="ayuda-almacenamiento">Solo archivos virtuales; escritura limitada a Download. Cambia este ajuste con el emulador apagado.</small>
+    <label><input type="checkbox" id="permisoAlmacen"> Permitir almacenamiento virtual al abrir una APK</label>
+    <small id="ayuda-almacenamiento">Solo para la próxima apertura y los permisos que esa APK declare. No da acceso al dispositivo.</small>
+    <div id="config-pantalla"></div>
     <div id="config-locale"></div>
+    <div id="config-permisos"></div>
     <button id="verRegistro" class="previa-control" type="button">Ver registro</button>
   </div>
 </details>

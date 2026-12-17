@@ -3,10 +3,18 @@ import { modeloDeSalida, pintarModelo, nodosAplanados, maxDesplazamiento,
 import { oyenteEnPunto, editableEnPunto, textoEditableDe, controlDialogoEnPunto } from './interaccion.js';
 import { crearHost } from './host.js';
 import { crearControlLocaleApp } from './locale-app.js';
+import { crearControlMarco } from './pantalla-marco.js';
+import { crearControlPermisosSimulados, argumentosPermisosAlAbrir } from './permisos-simulados.mjs';
 import { mountEmulatorControls } from './shared-emulator.mjs';
 import { identidadInstalada, listarInstaladas, guardarInstalada, abrirInstalada, conInventario, iconosDeInventario } from './instaladas.mjs';
 
 const $ = id => document.getElementById(id);
+const permisoInicial = $('permisoAlmacen');
+let permisoInicialElegido = false;
+permisoInicial.addEventListener('change', evento => {
+  if (evento.isTrusted) permisoInicialElegido = permisoInicial.checked;
+  else permisoInicial.checked = permisoInicialElegido;
+});
 const localeApp = crearControlLocaleApp($('config-locale'));
 const canvas = $('vista-previa'), marco = $('marco'), estado = $('estado'), registro = $('registro');
 const limiteAPK = 128 * 1024 * 1024;
@@ -35,11 +43,16 @@ function comandosEntrada() {
 function log(s) { registro.textContent = (registro.textContent + '\n' + String(s)).slice(-16000); }
 function status(s) { estado.textContent = s; log(s); }
 const host = crearHost(log);
+const permisosApp = crearControlPermisosSimulados($('config-permisos'), cambiarPermisoApp);
+function actualizarPermisosApp() {
+  permisosApp.actualizar(sesion, modelo?.paquete, modelo?.ejecucion?.permisosSimulados, ocupado);
+}
 function controles() {
   $('abrir').disabled = ocupado;
   $('instaladas').disabled = ocupado || $('instaladas').options.length < 2;
   $('abrirInstalada').disabled = ocupado || !$('instaladas').value;
-  $('permisoAlmacen').disabled = ocupado || !!ultimo;
+  actualizarPermisosApp();
+  permisoInicial.disabled = ocupado || !!ultimo;
   $('atrasAndroid').disabled = ocupado || !modelo || !host.activo();
   $('reiniciar').disabled = ocupado || !ultimo;
   const encendido = ocupado || !!ultimo;
@@ -80,17 +93,18 @@ function pintar() {
     ancho: canvas.clientWidth, alto: canvas.clientHeight, desplazamiento,
   });
 }
+const pantallaMarco = crearControlMarco($('config-pantalla'), ajustarMarco);
 function ajustarMarco() {
-  // Mantiene exactamente la relación de pantalla base de Studio, incluso si la ventana
-  // es apaisada. El borde y padding son las reglas originales de .previa-marco.
+  // Solo cambia la superficie de pintura: el worker y el modelo Android no se reinician.
+  const {ancho, alto} = pantallaMarco.medida();
   const disponible = marco.parentElement.getBoundingClientRect();
   const estilo = getComputedStyle(marco);
   const dx = parseFloat(estilo.paddingLeft) + parseFloat(estilo.paddingRight) + 2;
   const dy = parseFloat(estilo.paddingTop) + parseFloat(estilo.paddingBottom) + 2;
-  const factor = Math.max(0.01, Math.min((disponible.width - dx - 2) / 360,
-    (disponible.height - dy - 2) / 640));
-  marco.style.width = `${Math.floor(360 * factor + dx)}px`;
-  marco.style.height = `${Math.floor(640 * factor + dy)}px`;
+  const factor = Math.max(0.01, Math.min((disponible.width - dx - 2) / ancho,
+    (disponible.height - dy - 2) / alto));
+  marco.style.width = `${Math.floor(ancho * factor + dx)}px`;
+  marco.style.height = `${Math.floor(alto * factor + dy)}px`;
   pintar();
 }
 new ResizeObserver(ajustarMarco).observe(marco.parentElement);
@@ -98,7 +112,7 @@ function vigente(turno) { if (turno !== epoca) throw Error('Operación cancelada
 async function ejecutar(argv, turno) {
   const esOrdenViva = argv[0] === 'preview' && argv.includes('--sesion');
   // El volcado se produce desde la misma máquina viva; no se repiten los clics.
-  if (esOrdenViva && rutaRom && !argv.includes('--avanzar')) argv = [...argv,'--guardar-rom',rutaRom];
+  if (esOrdenViva && rutaRom && !argv.includes('--avanzar') && !argv.includes('--permiso-virtual')) argv = [...argv,'--guardar-rom',rutaRom];
   const r = await host.pedir({ tipo: 'ejecutar', argv });
   vigente(turno);
   if (r.codigo !== 0) throw Error('APKC devolvió ' + r.codigo + ': ' + String(r.consola || r.error || '').slice(0, 1000));
@@ -158,6 +172,7 @@ function presentar(m, silencioso = false) {
   if (modelo && cambiaActividad) { desplazamiento = 0; gesto = null; cerrarCampo(); }
   // El lienzo del laboratorio representa el área cliente, no un SystemUI simulado.
   modelo = { ...m, decorSistema: false };
+  actualizarPermisosApp();
   desplazamiento = Math.min(desplazamiento, maxDesplazamiento(modelo));
   pintar();
   if (!silencioso || cambiaActividad) status(`${m.paquete || 'APK'} · ${m.aproximado === false ? 'modelo' : 'modelo aproximado'} · ${m.actividad || ''}`);
@@ -167,6 +182,10 @@ function cerrarCampo() { campo = null; $('entrada').hidden = true; }
 async function arrancar(file, yaInstalada = false) {
   const idiomaArranque = localeApp.argumentos();
   await trabajo(async turno => {
+    // Capturar una elección explícita antes de cualquier await y consumirla incluso si la APK falla.
+    const autorizarAlAbrir = permisoInicialElegido && permisoInicial.checked;
+    permisoInicialElegido = permisoInicial.checked = false;
+
     // No conserva una pantalla que pertenezca a otro APK, tampoco si el nuevo es inválido.
     modelo = null; desplazamiento = 0; ultimo = null; rutaRom = null; observadas.clear(); pendientesEntrada.clear(); cerrarCampo(); pintar();
     if (typeof file === 'function') {
@@ -174,7 +193,6 @@ async function arrancar(file, yaInstalada = false) {
       catch (e) { if (turno === epoca) host.cerrar(e.message); throw e; }
     }
     vigente(turno);
-    const almacenamiento = $('permisoAlmacen').checked;
     status('Abriendo ' + file.name + '…');
     if (!/\.apk$/i.test(file.name) || file.size === 0 || file.size > limiteAPK) {
       host.cerrar(); throw Error('Selecciona un APK de hasta 128 MiB');
@@ -190,8 +208,8 @@ async function arrancar(file, yaInstalada = false) {
       await host.pedir({ tipo: 'montar', ruta: rutaAPK, datos: bytes }); vigente(turno);
       // El worker de Studio recuerda la ruta en preview clásico y abre la sesión
       // persistente en la primera orden. El primer modelo se publica desde esa sesión.
-      const permisos = almacenamiento ? ['--permiso','android.permission.READ_EXTERNAL_STORAGE','--permiso','android.permission.WRITE_EXTERNAL_STORAGE'] : [];
       let rom = [], romGuardada = {}, hash = null, identidad = null, avisoBiblioteca = '';
+      let permisosIniciales = [];
       if (globalThis.isSecureContext && globalThis.crossOriginIsolated && globalThis.crypto?.subtle) {
         hash = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),b=>b.toString(16).padStart(2,'0')).join('');
         rutaRom = '/laboratorio/rom-' + hash + '.json';
@@ -202,6 +220,10 @@ async function arrancar(file, yaInstalada = false) {
             throw Error('El estado guardado del APK no es válido.');
         }
         const estatico = await ejecutar(['preview', '--sin-ejecutar', rutaAPK], turno);
+        if (autorizarAlAbrir) {
+          permisosIniciales = argumentosPermisosAlAbrir(estatico.paquete, estatico.permisosSimulados);
+          if (!permisosIniciales.length) avisoBiblioteca = 'Esta APK no declara almacenamiento virtual configurable';
+        }
         try { identidad = identidadInstalada(estatico, file.name); }
         catch (e) { avisoBiblioteca = e.message; }
         let fichas = [];
@@ -229,7 +251,7 @@ async function arrancar(file, yaInstalada = false) {
         rom = ['--rom', rutaInicio];
         if (iconos.length) rom.push('--iconos-locales', nonceIconos);
       }
-      await ejecutar(['preview', ...permisos, ...idiomaArranque, ...rom, rutaAPK], turno);
+      await ejecutar(['preview', ...permisosIniciales, ...idiomaArranque, ...rom, rutaAPK], turno);
       sesion++;
       const m = await ejecutar(['preview', '--sesion', String(sesion)], turno);
       ultimo = file; presentar(m);
@@ -256,6 +278,13 @@ async function arrancar(file, yaInstalada = false) {
       if (nonceIconos && host.activo() && turno === epoca)
         await host.pedir({tipo:'iconos-locales-limpiar', nonce:nonceIconos}).catch(() => {});
     }
+  });
+}
+async function cambiarPermisoApp(ficha, nombre, conceder) {
+  await trabajo(async turno => {
+    if (ficha.sesion !== sesion || ficha.paquete !== modelo?.paquete || !host.activo()) return;
+    const ordenVirtual = ficha.paquete + ':' + nombre + '=' + (conceder ? '1' : '0');
+    presentar(await ejecutar(['preview', '--sesion', String(ficha.sesion), '--permiso-virtual', ordenVirtual], turno), true);
   });
 }
 async function orden(...args) {

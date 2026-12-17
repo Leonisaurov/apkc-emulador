@@ -196,7 +196,7 @@ with ThreadingHTTPServer(('127.0.0.1', 0), partial(ProjectOnly, directory=site.p
             options = child.locator('#opciones')
             action(options.locator('summary'))
             assert options.evaluate('e=>e.open')
-            expect(options.get_by_label('Almacenamiento virtual')).to_be_disabled()
+            expect(options.get_by_label('Permitir almacenamiento virtual al abrir una APK', exact=True)).to_be_disabled()
             action(options.get_by_role('button',name='Ver registro'))
             expect(child.locator('#registro-panel')).to_be_visible()
             assert not options.evaluate('e=>e.open')

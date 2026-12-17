@@ -1,0 +1,118 @@
+// The package and every enabled permission are supplied by the same live
+// preview model. Host capability does not convey any Android/browser access.
+const ALCANCE_STORAGE = new Set([
+  'android.permission.READ_EXTERNAL_STORAGE',
+  'android.permission.WRITE_EXTERNAL_STORAGE',
+]);
+
+export function argumentosPermisosAlAbrir(paquete, modelo) {
+  if (!paquete || modelo?.paquete !== paquete || !Array.isArray(modelo.declarados)) return [];
+  const declarados = modelo.declarados.filter(p => p?.editable === true && ALCANCE_STORAGE.has(p.nombre));
+  return [...new Set(declarados.map(p => p.nombre))].flatMap(nombre => ['--permiso', nombre]);
+}
+
+export function crearControlPermisosSimulados(montaje, cambiar) {
+  if (!montaje) return { actualizar() {} };
+  const boton = document.createElement('button');
+  boton.className = 'previa-control';
+  boton.type = 'button';
+  boton.textContent = 'Permisos de la app';
+  boton.disabled = true;
+  montaje.append(boton);
+
+  const dialogo = document.createElement('dialog');
+  const titulo = document.createElement('h2');
+  titulo.id = 'permisos-simulados-titulo';
+  titulo.textContent = 'Permisos simulados';
+  dialogo.setAttribute('aria-labelledby', titulo.id);
+  const nota = document.createElement('p');
+  nota.textContent = 'Solo archivos virtuales. Los cambios valen hasta cerrar o reiniciar esta APK. No cambian permisos de tu dispositivo.';
+  const paquete = document.createElement('p');
+  const lista = document.createElement('fieldset');
+  lista.style.maxHeight = 'min(45vh, 22rem)';
+  lista.style.overflowY = 'auto';
+  const salir = document.createElement('button');
+  salir.className = 'previa-control';
+  salir.type = 'button';
+  salir.textContent = 'Cerrar';
+  dialogo.append(titulo, nota, paquete, lista, salir);
+  document.body.append(dialogo);
+
+  let vivo = null, abierto = null, clavePintada = null, ocupado = false;
+  const misma = (a, b) => Boolean(a && b && a.sesion === b.sesion && a.paquete === b.paquete);
+  const cerrar = () => { if (dialogo.open) dialogo.close(); abierto = null; };
+  const pinta = () => {
+    if (!misma(vivo, abierto)) return;
+    const nueva = JSON.stringify([vivo.declarados, vivo.escrituraImplicaLectura]);
+    if (nueva === clavePintada) return;
+    clavePintada = nueva;
+    paquete.textContent = vivo.paquete;
+    const leyenda = document.createElement('legend');
+    leyenda.textContent = 'Permisos declarados';
+    lista.replaceChildren(leyenda);
+    if (!vivo.declarados.length) {
+      const vacio = document.createElement('p');
+      vacio.textContent = 'Esta APK no declara permisos.';
+      lista.append(vacio);
+    }
+    for (const permiso of vivo.declarados) {
+      const fila = document.createElement('p');
+      const codigo = document.createElement('code');
+      codigo.textContent = permiso.nombre;
+      let estado;
+      if (permiso.editable) {
+        const cambiarUno = document.createElement('button');
+        cambiarUno.type = 'button';
+        cambiarUno.className = 'previa-control';
+        cambiarUno.textContent = permiso.explicito ? 'Revocar' : 'Conceder';
+        cambiarUno.setAttribute('aria-label', cambiarUno.textContent + ' ' + permiso.nombre);
+        const ficha = abierto;
+        cambiarUno.addEventListener('click', evento => {
+          if (evento.isTrusted && !ocupado && cambiarUno.isConnected && dialogo.open && misma(ficha, vivo) && misma(ficha, abierto)) {
+            void cambiar(ficha, permiso.nombre, !permiso.explicito);
+          }
+        });
+        estado = document.createElement('span');
+        estado.textContent = permiso.efectivo
+          ? permiso.explicito ? 'Concedido' : 'Concedido por escritura (compatibilidad antigua)'
+          : 'Denegado';
+        fila.append(codigo, document.createTextNode(' '), estado, document.createTextNode(' '), cambiarUno);
+      } else {
+        estado = document.createElement('span');
+        estado.textContent = 'No configurable en esta simulación';
+        fila.append(codigo, document.createTextNode(' '), estado);
+      }
+      lista.append(fila);
+    }
+    if (vivo.escrituraImplicaLectura) {
+      const legacy = document.createElement('p');
+      legacy.textContent = 'En esta APK antigua, conceder escritura también concede lectura.';
+      lista.append(legacy);
+    }
+  };
+  boton.addEventListener('click', () => {
+    if (ocupado || !vivo || dialogo.open) return;
+    abierto = {sesion: vivo.sesion, paquete: vivo.paquete};
+    clavePintada = null;
+    pinta();
+    boton.closest('details')?.removeAttribute('open');
+    dialogo.showModal();
+  });
+  salir.addEventListener('click', cerrar);
+  dialogo.addEventListener('close', () => { abierto = null; });
+
+  return {
+    actualizar(sesion, paqueteActual, modelo, enVuelo) {
+      ocupado = enVuelo;
+      let siguiente = null;
+      if (modelo?.paquete === paqueteActual && paqueteActual && Array.isArray(modelo.declarados)) {
+        siguiente = { ...modelo, sesion };
+      }
+      vivo = siguiente;
+      boton.disabled = ocupado || !vivo;
+      lista.disabled = ocupado;
+      if (abierto && !misma(abierto, vivo)) cerrar();
+      else if (dialogo.open) pinta();
+    },
+  };
+}

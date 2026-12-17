@@ -368,8 +368,9 @@ type resultadoEjecucion struct {
 	PeticionesRed []intencionRedWisp `json:"peticiones_red,omitempty"`
 	// SolicitudesPermisos es el disparador no lossy para la página: qué pidió la app y con qué
 	// resultados se entregó. Se publica donde se emite el aviso, sin parsear su texto.
-	SolicitudesPermisos []solicitudPermisoVista `json:"solicitudesPermisos,omitempty"`
-	Error               string                  `json:"error,omitempty"`
+	SolicitudesPermisos []solicitudPermisoVista  `json:"solicitudesPermisos,omitempty"`
+	PermisosSimulados   *estadoPermisosSimulados `json:"permisosSimulados,omitempty"`
+	Error               string                   `json:"error,omitempty"`
 	// Pantallas es el recorrido de actividades que la ejecución abrió, en orden, con la actual al
 	// final: es la prueba de que `startActivity` y `finish()` movieron la app de pantalla.
 	Pantallas []string `json:"pantallas,omitempty"`

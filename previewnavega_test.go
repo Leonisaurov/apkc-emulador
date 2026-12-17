@@ -1135,3 +1135,117 @@ func TestAtrasAndroidEntregaCallbackYSesion(t *testing.T) {
 		t.Fatalf("sin callback, Atrás debe volver a la actividad conservada: %+v", sinCallback)
 	}
 }
+
+func apkPermisosVirtualesDePrueba(t *testing.T) []byte {
+	t.Helper()
+	manifest := manifiestoDelNavega()
+	for _, nombre := range []string{permisoLeerVirtual, "android.permission.CAMERA"} {
+		manifest.raiz.hijos = append(manifest.raiz.hijos, &elementoEscribir{
+			nombre: "uses-permission", attrs: []atributoEscribir{
+				{ns: "android", nombre: "name", id: 0x01010003, tipo: tipoCadena, texto: nombre},
+			},
+		})
+	}
+	return apkDelNavegaCon(t, manifest, `package com.hola.navega;
+import android.app.*;
+import android.content.pm.PackageManager;
+import android.os.*;
+import android.view.*;
+import android.widget.*;
+public class MainActivity extends Activity {
+    int intentos;
+    TextView total;
+    public void onCreate(Bundle estado) {
+        super.onCreate(estado);
+        setContentView(R.layout.main);
+        total = (TextView)findViewById(R.id.total);
+        Button pedir = (Button)findViewById(R.id.abrir);
+        pedir.setText("Pedir");
+        findViewById(R.id.abrir).setOnClickListener(new View.OnClickListener(){
+            public void onClick(View v){
+                String[] cuales = new String[] {"android.permission.READ_EXTERNAL_STORAGE","android.permission.CAMERA"};
+                requestPermissions(cuales, 7);
+            }
+        });
+    }
+    public void onRequestPermissionsResult(int requestCode, String[] permisos, int[] resultados) {
+        intentos++;
+        PackageManager pm = getPackageManager();
+        String lectura = "android.permission.READ_EXTERNAL_STORAGE";
+        int propia = pm.checkPermission(lectura, "com.hola.navega");
+        int otra = pm.checkPermission(lectura, "otro.paquete");
+        int noDeclarado = pm.checkPermission("android.permission.WRITE_EXTERNAL_STORAGE", "com.hola.navega");
+        total.setText("Petición " + intentos + ": " + resultados[0] + "/" + resultados[1] + " PM " + propia + "/" + otra + "/" + noDeclarado);
+    }
+}`, fuenteSegundaNavega)
+}
+
+func TestEmitBrowserVirtualPermissionFixture(t *testing.T) {
+	target := os.Getenv("PERMISSION_FIXTURE_DIR")
+	if target == "" {
+		t.Skip("browser fixture output not requested")
+	}
+	if err := os.WriteFile(filepath.Join(target, "simulated-permission.apk"), apkPermisosVirtualesDePrueba(t), 0600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestLiveVirtualPermissionExplicitGrantAndLastRevocation(t *testing.T) {
+	apk := apkPermisosVirtualesDePrueba(t)
+	s, err := nuevaSesionPreview(apk, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pide := []string{"--pulsar", "id/abrir"}
+	permiso := func(paquete, nombre, decision string) []string {
+		return []string{"--permiso-virtual", paquete + ":" + nombre + "=" + decision}
+	}
+	lee := func(modelo modeloNavegaSesion, want string) {
+		t.Helper()
+		if modelo.Raiz.Hijos[0].TextoDinamico != want {
+			t.Fatalf("resultado = %q, se esperaba %q", modelo.Raiz.Hijos[0].TextoDinamico, want)
+		}
+	}
+	pkg := "com.hola.navega"
+	lee(modeloNavegaDe(t, mustLinea(t, s, "primera", pide)), "Petición 1: -1/-1 PM -1/-1/-1")
+	for _, argv := range [][]string{
+		permiso("otro.paquete", permisoLeerVirtual, "1"),
+		permiso(pkg, permisoEscribirVirtual, "1"),
+		permiso(pkg, "android.permission.CAMERA", "1"),
+		append(permiso(pkg, permisoLeerVirtual, "1"), pide...),
+		permiso(pkg, permisoLeerVirtual, "sí"),
+	} {
+		if rc := s.ejecutaOrden("negativo", argv, func(string) {}); rc != 2 {
+			t.Fatalf("la orden %v no fue rechazada: %d", argv, rc)
+		}
+		if s.m.romActiva().concedido(permisoLeerVirtual) {
+			t.Fatal("una orden inválida cambió el permiso")
+		}
+	}
+	grant := mustLinea(t, s, "conceder", permiso(pkg, permisoLeerVirtual, "1"))
+	if !strings.Contains(grant, `"nombre":"android.permission.READ_EXTERNAL_STORAGE","editable":true,"explicito":true,"efectivo":true`) {
+		t.Fatalf("falta la concesión explícita en el modelo de la sesión: %s", grant)
+	}
+	lee(modeloNavegaDe(t, mustLinea(t, s, "segunda", pide)), "Petición 2: 0/-1 PM 0/-1/-1")
+	mustLinea(t, s, "revocar", permiso(pkg, permisoLeerVirtual, "0"))
+	if len(s.m.romActiva().concedidos) != 0 {
+		t.Fatal("se conservó el último permiso revocado")
+	}
+	lee(modeloNavegaDe(t, mustLinea(t, s, "tercera", pide)), "Petición 3: -1/-1 PM -1/-1/-1")
+	estatico, err := modeloVistaDeAPKConOpciones(apk, opcionesPreview{sinEjecutar: true})
+	if err != nil || estatico.PermisosSimulados == nil || estatico.PermisosSimulados.Paquete != pkg ||
+		len(estatico.PermisosSimulados.Declarados) != 2 ||
+		estatico.PermisosSimulados.Declarados[0].Nombre != "android.permission.CAMERA" ||
+		estatico.PermisosSimulados.Declarados[0].Editable ||
+		estatico.PermisosSimulados.Declarados[1].Nombre != permisoLeerVirtual ||
+		!estatico.PermisosSimulados.Declarados[1].Editable {
+		t.Fatalf("el filtro previo al arranque no proviene del manifiesto real: %v %+v", err, estatico)
+	}
+	nueva, err := nuevaSesionPreview(apk, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(nueva.m.romActiva().concedidos) != 0 {
+		t.Fatal("la concesión murió fuera de su sesión")
+	}
+}

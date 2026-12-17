@@ -359,16 +359,17 @@ func (n *nodoVista) estaGone() bool { return n.visibilidad == vistaGone }
 // modeloVista es el JSON que sale por stdout. `aproximado` viaja en verdadero siempre: los
 // rectángulos son una estimación y el consumidor no tiene que adivinarlo.
 type modeloVista struct {
-	ContratoVersion int                   `json:"contractVersion"`
-	Paquete         string                `json:"paquete"`
-	Version         string                `json:"version,omitempty"`
-	Actividad       string                `json:"actividad,omitempty"`
-	Layout          string                `json:"layout"`
-	Pantalla        rectVista             `json:"pantalla"`
-	Configuracion   *configuracionPreview `json:"configuracion,omitempty"`
-	Aproximado      bool                  `json:"aproximado"`
-	Nodos           int                   `json:"nodos"`
-	Ejecucion       *resultadoEjecucion   `json:"ejecucion,omitempty"`
+	ContratoVersion   int                      `json:"contractVersion"`
+	Paquete           string                   `json:"paquete"`
+	PermisosSimulados *estadoPermisosSimulados `json:"permisosSimulados,omitempty"` // declaración estática del APK montado
+	Version           string                   `json:"version,omitempty"`
+	Actividad         string                   `json:"actividad,omitempty"`
+	Layout            string                   `json:"layout"`
+	Pantalla          rectVista                `json:"pantalla"`
+	Configuracion     *configuracionPreview    `json:"configuracion,omitempty"`
+	Aproximado        bool                     `json:"aproximado"`
+	Nodos             int                      `json:"nodos"`
+	Ejecucion         *resultadoEjecucion      `json:"ejecucion,omitempty"`
 	// DexCargados contiene las entradas DEX que el lector abrió y parseó correctamente, en el orden
 	// numérico de ART. No significa que todas sus instrucciones se hayan ejecutado.
 	DexCargados []string `json:"dexCargados,omitempty"`
@@ -926,7 +927,8 @@ type opcionesPreview struct {
 	// guardarRom, si no está vacío, vuelca el árbol resultante al terminar. Por defecto no se escribe.
 	guardarRom string
 	// permisos son los permisos que la sesión concede expresamente; denegación es el valor por defecto.
-	permisos []string
+	permisos       []string
+	permisoVirtual string // cambio individual y explícito, solo en una sesión viva
 }
 
 // romPorDefectoJSON es la ROM que viaja dentro del binario: no se lee del FS en cada ejecución, para
@@ -1637,6 +1639,13 @@ func registrarBanderasPreview(set *flag.FlagSet, o *opcionesPreview) {
 	set.StringVar(&o.guardarRom, "guardar-rom", "", "fichero donde volcar la ROM al terminar (desactivado por defecto)")
 	set.Var(listaDePermisos{destino: &o.permisos}, "permiso",
 		"permiso concedido a la sesión (repetible); la denegación es el valor por defecto")
+	set.Func("permiso-virtual", "cambia un permiso simulado de almacenamiento declarado en la APK viva", func(v string) error {
+		if v == "" || o.permisoVirtual != "" {
+			return fmt.Errorf("se requiere exactamente una decisión de permiso simulado")
+		}
+		o.permisoVirtual = v
+		return nil
+	})
 	set.Var(listaDeCaracteristicas{destino: &o.caracteristicas}, "caracteristica",
 		"nombre de una función de dispositivo disponible para hasSystemFeature (repetible)")
 }
@@ -1666,6 +1675,9 @@ func ejecutaPreview(argv []string) (string, error) {
 // ejecutaPreviewValidado es la última capa pura: recibe las opciones ya parseadas y el apk, y
 // devuelve el modelo serializado o un error. Ni imprime ni sale: la sesión lo reutiliza.
 func ejecutaPreviewValidado(o opcionesPreview, rutas []string) (string, error) {
+	if o.permisoVirtual != "" {
+		return "", fmt.Errorf("--permiso-virtual exige una sesión Android viva")
+	}
 	if len(rutas) != 1 {
 		return "", fmt.Errorf("se espera un apk")
 	}
@@ -2186,6 +2198,9 @@ func modeloVistaDeAPKConOpciones(datos []byte, o opcionesPreview) (*modeloVista,
 	nombreActividad := ""
 	if paquete, ok := arbolManifiesto.atributo("", "package"); ok {
 		modelo.Paquete = ctxManifiesto.texto(paquete)
+	}
+	if o.sinEjecutar {
+		modelo.PermisosSimulados = estadoPermisosSimuladosDe(modelo.Paquete, rom, nil)
 	}
 	if version, ok := arbolManifiesto.atributo(uriDeRecursos, "versionName"); ok {
 		modelo.Version = ctxManifiesto.texto(version)

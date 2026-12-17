@@ -1,0 +1,140 @@
+#!/usr/bin/env python3
+"""Verify explicit live Android permission changes on standalone Pages."""
+import argparse
+from functools import partial
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from threading import Thread
+from playwright.sync_api import expect, sync_playwright
+
+parser = argparse.ArgumentParser()
+parser.add_argument("site", type=Path, help="built Pages site named apkc-emulador")
+parser.add_argument("fixtures", type=Path, help="output of TestEmitBrowserVirtualPermissionFixture")
+parser.add_argument("--chromium")
+args = parser.parse_args()
+site = args.site.resolve(strict=True)
+assert site.name == "apkc-emulador"
+
+with ThreadingHTTPServer(("127.0.0.1", 0), partial(SimpleHTTPRequestHandler, directory=site.parent)) as server:
+    Thread(target=server.serve_forever, daemon=True).start()
+    root = f"http://127.0.0.1:{server.server_port}/apkc-emulador/"
+    with sync_playwright() as browser_api:
+        browser = browser_api.chromium.launch(executable_path=args.chromium, args=["--no-sandbox"])
+        for mobile in (False, True):
+            context = browser.new_context(viewport={"width": 390 if mobile else 1040, "height": 844},
+                                          has_touch=mobile, is_mobile=mobile)
+            context.add_init_script(r"""{
+              const p = CanvasRenderingContext2D.prototype, fill = p.fillText, clear = p.clearRect;
+              window.drawn = new Map();
+              p.clearRect = function (...a) {
+                if (this.canvas.id === "vista-previa") drawn.clear();
+                return clear.apply(this, a);
+              };
+              p.fillText = function (...a) {
+                if (this.canvas.id === "vista-previa") {
+                  let [text,x,y] = a;
+                  const t = this.getTransform(), m = this.measureText(String(text));
+                  x += this.textAlign === "center" ? 0 : this.textAlign === "end" || this.textAlign === "right"
+                      ? -m.width/2 : m.width/2;
+                  y += (m.actualBoundingBoxDescent - m.actualBoundingBoxAscent)/2;
+                  drawn.set(String(text),[(t.a*x+t.c*y+t.e)/this.canvas.width,(t.b*x+t.d*y+t.f)/this.canvas.height]);
+                }
+                return fill.apply(this, a);
+              };
+            }""")
+            page = context.new_page()
+            requests, errors = [], []
+            page.on("request", lambda r: requests.append(r.url))
+            page.on("pageerror", lambda error: errors.append(str(error)))
+            page.goto(root)
+            page.wait_for_function("crossOriginIsolated && !!navigator.serviceWorker.controller")
+            child = page.frame_locator('iframe[title="Modo Android"]')
+            canvas = child.locator("#vista-previa")
+            menu = child.get_by_label("Opciones del emulador")
+            panel = child.get_by_role("button", name="Permisos de la app")
+            popup = child.get_by_role("dialog", name="Permisos simulados")
+            pedido = args.fixtures / "simulated-permission.apk"
+            permiso = "android.permission.READ_EXTERNAL_STORAGE"
+            menu.click()
+            expect(panel).to_be_disabled()
+            menu.click()
+            child.locator("#apk").set_input_files(str(pedido))
+            expect(canvas).to_have_attribute("data-instancias-sesion", "1", timeout=60000)
+            expect(canvas).to_have_attribute("aria-busy", "false", timeout=60000)
+            sesion = canvas.get_attribute("data-sesion")
+            assert sesion
+
+            def pedir(want):
+                pos = canvas.evaluate("()=>[...drawn].find(([label])=>label.toUpperCase()==='PEDIR')?.[1]")
+                box = canvas.bounding_box()
+                assert pos and box
+                x, y = box["x"] + pos[0] * box["width"], box["y"] + pos[1] * box["height"]
+                if mobile:
+                    page.touchscreen.tap(x, y)
+                else:
+                    page.mouse.click(x, y)
+                canvas.evaluate("""(_, s) => new Promise((resolve,reject)=>{
+                  const until = Date.now() + 10000;
+                  function tick(){
+                    if (drawn.has(s)) resolve();
+                    else if (Date.now() > until) reject(Error([...drawn.keys()].join(',')));
+                    else requestAnimationFrame(tick);
+                  }
+                  tick();
+                })""", want)
+
+            def abrir():
+                menu.click()
+                panel.click()
+                expect(popup).to_be_visible()
+                expect(popup).to_contain_text("com.hola.navega")
+
+            def cerrar():
+                popup.get_by_role("button", name="Cerrar", exact=True).click()
+                expect(popup).to_be_hidden()
+
+            pedir("Petición 1: -1/-1 PM -1/-1/-1")
+            expect(popup).to_be_hidden()  # the app request never opens or accepts this manual control
+            abrir()
+            expect(popup).to_contain_text("android.permission.CAMERA")
+            expect(popup).to_contain_text("No configurable en esta simulación")
+            expect(popup.get_by_role("button", name="Conceder android.permission.CAMERA")).to_have_count(0)
+            conceder = popup.get_by_role("button", name="Conceder " + permiso)
+            conceder.evaluate("b => b.click()")  # trusted user interaction is required
+            expect(conceder).to_be_enabled()
+            conceder.click()
+            expect(popup.get_by_role("button", name="Revocar " + permiso)).to_be_enabled()
+            cerrar()
+            pedir("Petición 2: 0/-1 PM 0/-1/-1")
+            abrir()
+            popup.get_by_role("button", name="Revocar " + permiso).click()
+            expect(popup.get_by_role("button", name="Conceder " + permiso)).to_be_enabled()
+            cerrar()
+            pedir("Petición 3: -1/-1 PM -1/-1/-1")
+            assert canvas.get_attribute("data-sesion") == sesion
+            expect(canvas).to_have_attribute("data-instancias-sesion", "1")
+            abrir()
+            popup.get_by_role("button", name="Conceder " + permiso).click()
+            expect(popup.get_by_role("button", name="Revocar " + permiso)).to_be_enabled()
+            cerrar()
+            child.get_by_role("button", name="Reiniciar").click()
+            expect(canvas).not_to_have_attribute("data-sesion", sesion, timeout=60000)
+            expect(canvas).to_have_attribute("aria-busy", "false", timeout=60000)
+            pedir("Petición 1: -1/-1 PM -1/-1/-1")
+            child.get_by_role("button", name="Apagar el emulador").click()
+            menu.click()
+            arranque = child.locator("#permisoAlmacen")
+            arranque.check()
+            menu.click()
+            child.locator("#apk").set_input_files(str(pedido))
+            expect(canvas).to_have_attribute("aria-busy", "false", timeout=60000)
+            assert not arranque.is_checked()
+            pedir("Petición 1: 0/-1 PM 0/-1/-1")
+            child.get_by_role("button", name="Reiniciar").click()
+            expect(canvas).to_have_attribute("aria-busy", "false", timeout=60000)
+            pedir("Petición 1: -1/-1 PM -1/-1/-1")
+            assert not errors, errors
+            assert all(r.startswith(root) for r in requests), requests
+            print(f"PAGES_EXPLICIT_VIRTUAL_PERMISSION_REQUEST_DENY_ALLOW_REVOKE_RESET_OK mobile={mobile}", flush=True)
+            context.close()
+        browser.close()

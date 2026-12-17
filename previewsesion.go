@@ -585,6 +585,65 @@ func (s *sesionPreview) aplicaEvento(ev eventoUsuario) error {
 	return nil
 }
 
+const (
+	permisoLeerVirtual     = "android.permission.READ_EXTERNAL_STORAGE"
+	permisoEscribirVirtual = "android.permission.WRITE_EXTERNAL_STORAGE"
+)
+
+type permisoSimuladoVista struct {
+	Nombre    string `json:"nombre"`
+	Editable  bool   `json:"editable"`
+	Explicito bool   `json:"explicito"`
+	Efectivo  bool   `json:"efectivo"`
+}
+type estadoPermisosSimulados struct {
+	Paquete                 string                 `json:"paquete"`
+	EscrituraImplicaLectura bool                   `json:"escrituraImplicaLectura"`
+	Declarados              []permisoSimuladoVista `json:"declarados"`
+}
+
+func editablePermisoVirtual(rom *romDalvik, nombre string) bool {
+	if !rom.declarados[nombre] {
+		return false
+	}
+	return nombre == permisoLeerVirtual || nombre == permisoEscribirVirtual &&
+		(rom.targetSdk < 1 || rom.targetSdk > 29 || rom.declarados[permisoLeerVirtual])
+}
+
+func (s *sesionPreview) estadoPermisosSimulados() *estadoPermisosSimulados {
+	return estadoPermisosSimuladosDe(s.paquete, s.m.romActiva(), s.m.permisoEnEspera)
+}
+
+func estadoPermisosSimuladosDe(paquete string, rom *romDalvik, enEspera func(string) bool) *estadoPermisosSimulados {
+	if paquete == "" || rom == nil {
+		return nil
+	}
+	nombres := make([]string, 0, len(rom.declarados))
+	for nombre := range rom.declarados {
+		nombres = append(nombres, nombre)
+	}
+	sort.Strings(nombres)
+	filas := make([]permisoSimuladoVista, 0, len(nombres))
+	for _, nombre := range nombres {
+		filas = append(filas, permisoSimuladoVista{nombre, editablePermisoVirtual(rom, nombre),
+			rom.concedidos[nombre], rom.concedido(nombre) && (enEspera == nil || !enEspera(nombre))})
+	}
+	return &estadoPermisosSimulados{paquete, rom.targetSdk > 0 && rom.targetSdk <= 29, filas}
+}
+
+func (s *sesionPreview) permisoVirtual(texto string) (*romDalvik, string, bool, error) {
+	paquete, resto, ok := strings.Cut(texto, ":")
+	nombre, decision, completo := strings.Cut(resto, "=")
+	if !ok || !completo || paquete == "" || paquete != s.paquete || (decision != "0" && decision != "1") {
+		return nil, "", false, fmt.Errorf("decisión de permiso simulado no válida para esta APK")
+	}
+	rom := s.m.romActiva()
+	if rom == nil || !editablePermisoVirtual(rom, nombre) {
+		return nil, "", false, fmt.Errorf("permiso no declarado o no configurable en esta simulación")
+	}
+	return rom, nombre, decision == "1", nil
+}
+
 // actualizaRes vuelca la máquina viva sobre el resultado SIN sumar dos veces: los contadores se
 // asignan, no se incrementan, porque la misma pantalla se publica tras cada orden.
 func (s *sesionPreview) actualizaRes() {
@@ -596,6 +655,7 @@ func (s *sesionPreview) actualizaRes() {
 	// un error es de LA orden que lo produjo, no del modelo acumulado: si una orden mala no lo
 	// limpiara, la siguiente buena seguiría publicando `error` con codigo 0 (json:"error,omitempty")
 	res.Error = ""
+	res.PermisosSimulados = s.estadoPermisosSimulados()
 	res.Actividad = claseCorta(m.claseActividad())
 	// el recorrido se publica desde la sesión, no desde la máquina delantera: `startActivity` y
 	// `finish()` cambian la máquina, y el historial de pantallas tiene que seguir acumulado para
@@ -950,6 +1010,30 @@ func (s *sesionPreview) ejecutaOrden(id any, argv []string, escribir func(string
 			o.guion = append(o.guion, eventosPTY...)
 		}
 	}
+	if err == nil && o.permisoVirtual != "" {
+		if len(o.guion) != 0 || len(o.permisos) != 0 || o.guardarRom != "" ||
+			o.rom != "" || o.iconosLocales != "" || o.sinEjecutar || o.locale != "" ||
+			o.layout != "" || o.perfilSistema != "" || len(o.caracteristicas) != 0 {
+			err = fmt.Errorf("un permiso simulado necesita una orden separada")
+		} else {
+			var rom *romDalvik
+			var nombre string
+			var conceder bool
+			rom, nombre, conceder, err = s.permisoVirtual(o.permisoVirtual)
+			if err == nil {
+				permisosPrevios, romConPermisos = clonaConcedidos(rom.concedidos), rom
+				if conceder {
+					if rom.concedidos == nil {
+						rom.concedidos = map[string]bool{}
+					}
+					rom.concedidos[nombre] = true
+				} else {
+					delete(rom.concedidos, nombre)
+				}
+			}
+		}
+	}
+
 	// Una orden viva también puede fijar los permisos de la sesión. La lista que entrega la
 	// interfaz es la completa, así que sustituye a la anterior: conceder y denegar son la misma
 	// decisión, no dos listas que se acumulan. Sin `--permiso` se conserva lo ya concedido.
