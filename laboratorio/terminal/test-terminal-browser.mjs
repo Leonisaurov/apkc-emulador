@@ -373,6 +373,22 @@ try{
   await page.keyboard.press("NumpadEnter");
   assert.equal(await page.locator("#receipt").innerText(),"bytes: 0d");
   console.log("APKC_TOUCH_CHROMIUM_DECNKM_KEYPAD_AND_PRIMARY_ENTER_OK");
+  const centerKeyboard=await page.context().newCDPSession(page);
+  async function physicalClear(code){
+    for(const type of ["rawKeyDown","keyUp"])
+      await centerKeyboard.send("Input.dispatchKeyEvent",{type,key:"Clear",code,
+        windowsVirtualKeyCode:12,location:code==="Numpad5"?3:0,isKeypad:code==="Numpad5"});
+  }
+  await physicalClear("Numpad5");
+  assert.equal(await page.locator("#receipt").innerText(),keyBytes("kbeg"));
+  await decBytes("\x1b[?66h");
+  await physicalClear("Numpad5");
+  assert.equal(await page.locator("#receipt").innerText(),keyBytes("kb2"));
+  await decBytes("\x1b[?66l");
+  await physicalClear("Clear");
+  assert.equal(await page.locator("#receipt").innerText(),keyBytes("kb2"),"standalone Clear sends nothing");
+  await centerKeyboard.detach();
+  console.log("APKC_TOUCH_CHROMIUM_NCURSES_NUMPAD_CENTER_MODES_OK");
   for(const [key,cap] of [["Shift+Tab","kcbt"],["F1","kf1"],["F12","kf12"],
     ["Shift+F1","kf13"],["Shift+F12","kf24"]]){
     await page.keyboard.press(key);

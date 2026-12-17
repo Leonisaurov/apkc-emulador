@@ -159,8 +159,10 @@ finally:
   }
   assert.deepEqual(encodeKey({key:"End",code:"Numpad1"},true,true),
     encodeKey({key:"1",code:"Numpad1"},true,true),"physical key and navigation label agree with NumLock off");
+  // Apps may switch DECNKM off independently of the curses key decoder.
+  keys.push(["Clear","kbeg",false,false,"KEY_BEG",false,"Numpad5"]);
   const encoded=keys.map(([key,name,shiftKey,ctrlKey,,altKey,code])=>{
-    const bytes=Buffer.from(encodeKey({key,shiftKey,ctrlKey,altKey,code},model.applicationCursor,model.applicationKeypad));
+    const bytes=Buffer.from(encodeKey({key,shiftKey,ctrlKey,altKey,code},model.applicationCursor,model.applicationKeypad&&name!=="kbeg"));
     assert.deepEqual(bytes,value("tput",[name]),key);
     return bytes;
   });

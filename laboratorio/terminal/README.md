@@ -592,6 +592,13 @@ antes de pedirlo. No prueba el transporte v86.
   confiable de rueda envía una flecha de cursor. La pantalla principal,
   el paneo táctil y los informes SGR conservan su comportamiento.
 
+- Con Bloq Num apagado, el centro del teclado numérico (`Clear` de
+  `Numpad5`) envía `kbeg`; en modo teclado de aplicación sigue enviando
+  `kb2`. La tecla Clear independiente no envía nada y con Bloq Num
+  activado se conserva el dígito. Se comprueban el evento físico en
+  Chromium con viewport táctil y la decodificación `KEY_BEG` de ncurses
+  en un PTY del anfitrión; no se recompila la imagen del invitado.
+
 - El teclado físico conserva caracteres como `@` y `€` si el navegador
   informa [AltGraph](https://w3c.github.io/uievents-key/#keys-modifier).
   No se convierte Ctrl+Alt en texto por inferencia, ni se capturan teclas

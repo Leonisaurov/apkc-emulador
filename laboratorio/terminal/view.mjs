@@ -109,6 +109,11 @@ export function encodeKey(event,applicationCursor=false,applicationKeypad=false,
   // Browser reports a physical Numpad code even when Num Lock is off
   // and its key label is a navigation key. Keep main/touch keys separate.
   if(usesApplicationKeypad(event,applicationKeypad))return enc.encode("\x1bO"+APPLICATION_KEYPAD[event.code]);
+  // With Num Lock off the physical center is reported as Clear, not "5".
+  // Honor xterm terminfo kbeg outside application keypad mode only. A
+  // separate Clear key or a modified chord still has no wire binding.
+  if(!applicationKeypad&&key==="Clear"&&event.code==="Numpad5"&&
+     !event.shiftKey&&!event.getModifierState?.("NumLock"))return enc.encode("\x1bOE");
   if(key==="Backspace"&&backarrowSendsBs)return Uint8Array.of(8);
   if(key==="Enter"&&newLineMode)return enc.encode("\r\n");
   if(key==="Tab"&&event.shiftKey)return enc.encode("\x1b[Z");

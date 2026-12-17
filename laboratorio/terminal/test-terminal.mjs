@@ -198,10 +198,18 @@ const keys=[
 ];
 
 const keypad=new TerminalModel(10,4), num=(key,code,extra={})=>
-  new TextDecoder().decode(encodeKey({key,code,...extra},keypad.applicationCursor,keypad.applicationKeypad));
+  new TextDecoder().decode(encodeKey({key,code,...extra},keypad.applicationCursor,keypad.applicationKeypad)??undefined);
+const keypadCenter=execFileSync("tput",["-T","xterm-256color","kbeg"]).toString();
+assert.equal(keypadCenter,"\x1bOE");
+assert.equal(num("Clear","Numpad5"),keypadCenter,"physical keypad center reaches ncurses outside application keypad mode");
+assert.equal(encodeKey({key:"Clear",code:"Clear"}),null);
+assert.equal(encodeKey({key:"Clear",code:"Numpad5",shiftKey:true}),null);
+assert.equal(encodeKey({key:"Clear",code:"Numpad5",getModifierState:k=>k==="NumLock"}),null);
+assert.equal(num("5","Numpad5"),"5");
 assert.equal(num("1","Numpad1"),"1");
 send("\x1b[?1h\x1b",keypad);send("=",keypad);
 assert.equal(num("End","Numpad1"),"\x1bOq");
+assert.equal(num("Clear","Numpad5"),"\x1bOu","application keypad keeps the distinct kb2 code");
 assert.equal(num("Enter","NumpadEnter"),"\x1bOM");
 assert.equal(num("Enter","Enter"),"\r");
 assert.equal(num("ArrowRight","ArrowRight"),"\x1bOC");
