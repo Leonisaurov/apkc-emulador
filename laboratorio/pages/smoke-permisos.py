@@ -51,7 +51,7 @@ with ThreadingHTTPServer(("127.0.0.1", 0), partial(SimpleHTTPRequestHandler, dir
             child = page.frame_locator('iframe[title="Modo Android"]')
             canvas = child.locator("#vista-previa")
             menu = child.get_by_label("Opciones del emulador")
-            panel = child.get_by_role("button", name="Permisos de la app")
+            panel = child.locator("#config-permisos button")
             popup = child.get_by_role("dialog", name="Permisos simulados")
             pedido = args.fixtures / "simulated-permission.apk"
             permiso = "android.permission.READ_EXTERNAL_STORAGE"
@@ -87,14 +87,22 @@ with ThreadingHTTPServer(("127.0.0.1", 0), partial(SimpleHTTPRequestHandler, dir
                 menu.click()
                 panel.click()
                 expect(popup).to_be_visible()
+                expect(panel).to_have_attribute("aria-expanded", "true")
                 expect(popup).to_contain_text("com.hola.navega")
 
             def cerrar():
                 popup.get_by_role("button", name="Cerrar", exact=True).click()
                 expect(popup).to_be_hidden()
+                expect(panel).to_have_attribute("aria-expanded", "false")
+                expect(menu).to_be_focused()
 
             pedir("Petición 1: -1/-1 PM -1/-1/-1")
             expect(popup).to_be_hidden()  # the app request never opens or accepts this manual control
+            abrir()
+            page.keyboard.press("Escape")
+            expect(popup).to_be_hidden()
+            expect(panel).to_have_attribute("aria-expanded", "false")
+            expect(menu).to_be_focused()
             abrir()
             expect(popup).to_contain_text("android.permission.CAMERA")
             expect(popup).to_contain_text("No configurable en esta simulación")

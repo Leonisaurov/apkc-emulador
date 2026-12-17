@@ -1,3 +1,5 @@
+import {montarDialogoPermisosAndroid} from "./shared-emulator.mjs";
+
 // The package and every enabled permission are supplied by the same live
 // preview model. Host capability does not convey any Android/browser access.
 const ALCANCE_STORAGE = new Set([
@@ -28,6 +30,7 @@ export function crearControlPermisosSimulados(montaje, cambiar, {contenedor, cla
   montaje.append(boton);
 
   const dialogo = document.createElement('dialog');
+  dialogo.id = 'permisos-simulados-' + clave;
   const titulo = document.createElement('h2');
   titulo.id = 'permisos-simulados-titulo-' + clave;
   titulo.textContent = 'Permisos simulados';
@@ -47,7 +50,6 @@ export function crearControlPermisosSimulados(montaje, cambiar, {contenedor, cla
 
   let vivo = null, abierto = null, clavePintada = null, ocupado = false;
   const misma = (a, b) => Boolean(a && b && a.sesion === b.sesion && a.paquete === b.paquete);
-  const cerrar = () => { if (dialogo.open) dialogo.close(); abierto = null; };
   const pinta = () => {
     if (!misma(vivo, abierto)) return;
     const nueva = JSON.stringify([vivo.declarados, vivo.escrituraImplicaLectura]);
@@ -97,19 +99,20 @@ export function crearControlPermisosSimulados(montaje, cambiar, {contenedor, cla
       lista.append(legacy);
     }
   };
-  boton.addEventListener('click', evento => {
-    if (!evento.isTrusted || ocupado || !vivo || dialogo.open) return;
-    abierto = {sesion: vivo.sesion, paquete: vivo.paquete};
-    clavePintada = null;
-    pinta();
-    boton.closest('details')?.removeAttribute('open');
-    dialogo.showModal();
+  const modal = montarDialogoPermisosAndroid(boton, dialogo, {
+    preparar() {
+      if (ocupado || !vivo) return false;
+      abierto = {sesion: vivo.sesion, paquete: vivo.paquete};
+      clavePintada = null;
+      pinta();
+      return true;
+    },
+    alCerrar() { abierto = null; },
   });
-  salir.addEventListener('click', cerrar);
-  dialogo.addEventListener('close', () => { if (!dialogo.open) abierto = null; });
+  salir.addEventListener('click', modal.cerrar);
 
   return {
-    dispose() { vivo = null; cerrar(); dialogo.remove(); boton.remove(); },
+    dispose() { vivo = null; modal.dispose(); dialogo.remove(); boton.remove(); },
     actualizar(sesion, paqueteActual, modelo, enVuelo) {
       ocupado = enVuelo;
       let siguiente = null;
@@ -119,7 +122,7 @@ export function crearControlPermisosSimulados(montaje, cambiar, {contenedor, cla
       vivo = siguiente;
       boton.disabled = ocupado || !vivo;
       lista.disabled = ocupado;
-      if (abierto && !misma(abierto, vivo)) cerrar();
+      if (abierto && !misma(abierto, vivo)) { abierto = null; modal.cerrar(); }
       else if (dialogo.open) pinta();
     },
   };

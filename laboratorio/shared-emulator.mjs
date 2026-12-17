@@ -122,3 +122,60 @@ export function montarVisorAndroid(canvas, { pintar, geometria } = {}) {
     },
   });
 }
+
+// The dialog only coordinates lifecycle and focus. Permission decisions,
+// identity and persistence always belong to the host adapter.
+export function montarDialogoPermisosAndroid(boton, dialogo, { preparar, alCerrar, alError, primerFoco, soloConfiable = true } = {}) {
+  if (!boton || !dialogo?.id || typeof preparar !== 'function')
+    throw new TypeError('Faltan los controles del diálogo de permisos Android.');
+  const eventos = new AbortController();
+  const {signal} = eventos;
+  let revision = 0, pendiente = false;
+  const abierto = () => dialogo.open || dialogo.hasAttribute('open');
+  boton.setAttribute('aria-haspopup', 'dialog');
+  boton.setAttribute('aria-controls', dialogo.id);
+  boton.setAttribute('aria-expanded', 'false');
+  function restablecer() {
+    boton.setAttribute('aria-expanded', 'false');
+    alCerrar?.();
+    if (!signal.aborted && boton.isConnected) {
+      const plegado = boton.closest('details:not([open])');
+      if (plegado) plegado.querySelector(':scope > summary')?.focus();
+      else if (!boton.disabled) boton.focus();
+    }
+  }
+  function cerrar() {
+    ++revision;
+    pendiente = false;
+    if (!abierto()) return;
+    if (typeof dialogo.close === 'function') dialogo.close();
+    else {
+      dialogo.removeAttribute('open');
+      dialogo.hidden = true;
+    }
+    restablecer();
+  }
+  dialogo.addEventListener('close', () => {
+    if (!abierto() && boton.getAttribute('aria-expanded') === 'true') restablecer();
+  }, {signal});
+  boton.addEventListener('click', async evento => {
+    evento.preventDefault();
+    if ((soloConfiable && !evento.isTrusted) || boton.disabled || pendiente || abierto()) return;
+    const intento = ++revision;
+    pendiente = true;
+    try {
+      const listo = await preparar({vigente: () => intento === revision && !signal.aborted});
+      if (!listo || intento !== revision || signal.aborted || abierto() || boton.disabled || !boton.isConnected) return;
+      boton.closest('details')?.removeAttribute('open');
+      if (typeof dialogo.showModal === 'function') dialogo.showModal();
+      else { dialogo.hidden = false; dialogo.setAttribute('open', ''); }
+      boton.setAttribute('aria-expanded', 'true');
+      primerFoco?.()?.focus();
+    } catch (error) {
+      if (intento === revision && !signal.aborted) alError?.(error);
+    } finally {
+      if (intento === revision) pendiente = false;
+    }
+  }, {signal});
+  return Object.freeze({ cerrar, dispose() { eventos.abort(); cerrar(); } });
+}
