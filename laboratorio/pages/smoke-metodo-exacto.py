@@ -97,7 +97,7 @@ with ThreadingHTTPServer(("127.0.0.1", 0), partial(SimpleHTTPRequestHandler, dir
                                    arg=[contador + texto, boton_texto], timeout=30000)
 
         def sumar():
-            pos = canvas.evaluate("(boton)=>[...drawn].find(([k])=>k.toUpperCase()===boton)?.[1]", boton_texto)
+            pos = canvas.evaluate("(_canvas,boton)=>[...drawn].find(([k])=>k.toUpperCase()===boton)?.[1]", boton_texto)
             box = canvas.bounding_box()
             x, y = box["x"] + pos[0] * box["width"], box["y"] + pos[1] * box["height"]
             (page.touchscreen.tap if args.touch else page.mouse.click)(x, y)
