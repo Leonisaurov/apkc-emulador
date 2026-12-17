@@ -15,17 +15,31 @@ parser.add_argument("fixtures", type=Path, help="output of crea-fixtures-recarga
 parser.add_argument("--chromium")
 parser.add_argument("--touch", action="store_true")
 parser.add_argument("--hosted", action="store_true", help="SDK-free fixtures from hosted-menu-fixture.sh")
+parser.add_argument("--multidex", action="store_true", help="authored fixture from TestSesionIntercambiaMetodoExactoEnSegundoDex")
 args = parser.parse_args()
 site = args.site.resolve(strict=True)
 assert site.name == "apkc-emulador"
-with ZipFile(args.fixtures / "codigo.apk") as apk:
-    codigo = apk.read("classes.dex")
-with ZipFile(args.fixtures / "original.apk") as apk:
-    original = apk.read("classes.dex")
-paquete = "com.hola.contador" if args.hosted else "com.apkc.lab"
-ajena = args.fixtures.parent / "simulated-permission.apk" if args.hosted else args.fixtures / "paquete.apk"
-with ZipFile(ajena) as apk:
-    ajeno = apk.read("classes.dex")
+if args.multidex:
+    apk_inicial = args.fixtures / "start.apk"
+    paquete = "com.hola.contador"
+    codigo = (args.fixtures / "modified.dex").read_bytes()
+    original = (args.fixtures / "original.dex").read_bytes()
+    ajeno = (args.fixtures / "main.dex").read_bytes()
+    vecino = (args.fixtures / "adjacent.dex").read_bytes()
+    boton_texto = "PULSAR"
+    contador = "Pulsos: "
+else:
+    apk_inicial = args.fixtures / "original.apk"
+    boton_texto = "SUMAR"
+    contador = ""
+    with ZipFile(args.fixtures / "codigo.apk") as apk:
+        codigo = apk.read("classes.dex")
+    with ZipFile(args.fixtures / "original.apk") as apk:
+        original = apk.read("classes.dex")
+    paquete = "com.hola.contador" if args.hosted else "com.apkc.lab"
+    ajena = args.fixtures.parent / "simulated-permission.apk" if args.hosted else args.fixtures / "paquete.apk"
+    with ZipFile(ajena) as apk:
+        ajeno = apk.read("classes.dex")
 
 with ThreadingHTTPServer(("127.0.0.1", 0), partial(SimpleHTTPRequestHandler, directory=site.parent)) as server:
     Thread(target=server.serve_forever, daemon=True).start()
@@ -76,13 +90,14 @@ with ThreadingHTTPServer(("127.0.0.1", 0), partial(SimpleHTTPRequestHandler, dir
         menu.click()
         expect(trigger).to_be_disabled()
         menu.click()
-        page.locator("#apk").set_input_files(str(args.fixtures / "original.apk"))
+        page.locator("#apk").set_input_files(str(apk_inicial))
 
         def esperar(texto):
-            page.wait_for_function("texto=>drawn.has(texto) && drawn.has('SUMAR')", arg=texto, timeout=30000)
+            page.wait_for_function("([texto,boton])=>drawn.has(texto) && [...drawn.keys()].some(k=>k.toUpperCase()===boton)",
+                                   arg=[contador + texto, boton_texto], timeout=30000)
 
         def sumar():
-            pos = canvas.evaluate("()=>drawn.get('SUMAR')")
+            pos = canvas.evaluate("(boton)=>[...drawn].find(([k])=>k.toUpperCase()===boton)?.[1]", boton_texto)
             box = canvas.bounding_box()
             x, y = box["x"] + pos[0] * box["width"], box["y"] + pos[1] * box["height"]
             (page.touchscreen.tap if args.touch else page.mouse.click)(x, y)
@@ -103,6 +118,42 @@ with ThreadingHTTPServer(("127.0.0.1", 0), partial(SimpleHTTPRequestHandler, dir
             if firma:
                 expect(apply).to_be_enabled()
 
+        if args.multidex:
+            exacta = "Lcom/hola/contador/Aux;/diez()I"
+            esperar("0")
+            sumar()
+            esperar("1")
+            session = canvas.get_attribute("data-sesion")
+            assert session
+            page.evaluate("wire.length=0")
+            for nombre, dex, mensaje in [("principal", ajeno, "el DEX no declara"),
+                                         ("otro-método", vecino, "otro cambio de código")]:
+                seleccionar(nombre, dex, exacta)
+                apply.click()
+                expect(status).to_contain_text(mensaje)
+                esperar("1")
+            seleccionar("segundo-dex", codigo, exacta)
+            apply.click()
+            expect(status).to_contain_text("Método actualizado en esta sesión")
+            esperar("1")
+            sumar()
+            esperar("6")
+            seleccionar("restaurar-segundo", original, exacta)
+            apply.click()
+            expect(status).to_contain_text("Método actualizado en esta sesión")
+            esperar("6")
+            sumar()
+            esperar("7")
+            assert canvas.get_attribute("data-sesion") == session
+            expect(canvas).to_have_attribute("data-instancias-sesion", "1")
+            trace = page.evaluate("()=>wire.filter(x=>x[0]==='metodo-exacto-local' || x[0]==='montar')")
+            assert trace == [["metodo-exacto-local", None, int(session)]] * 4, trace
+            assert not errors, errors
+            assert all(r.startswith(root) for r in requests), requests
+            print("PAGES_EXACT_METHOD_SECONDARY_DEX_1_6_7_AND_BAD_SHARDS_REFUSED", "touch" if args.touch else "desktop")
+            ctx.close()
+            browser.close()
+            raise SystemExit(0)
         exacta = "L" + paquete.replace(".", "/") + "/MainActivity$1;/onClick(Landroid/view/View;)V"
         esperar("0")
         sumar()

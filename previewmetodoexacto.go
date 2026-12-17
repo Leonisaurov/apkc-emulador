@@ -54,10 +54,31 @@ func (s *sesionPreview) preparaMetodoExacto(argv []string) (*claseDalvik, *metod
 	if err != nil {
 		return nil, nil, err
 	}
-	// El DEX original del programa no cambia al reemplazar recursos o aplicar
-	// el delta masivo. Una declaración añadida por este último no da pertenencia.
-	original := s.m.prog.dex
-	base := s.base
+	// Localiza el DEX de la declaración en el programa cargado desde el APK.
+	// No uses anterior.dex: un intercambio previo puede haberlo sustituido.
+	// Los DEX originales tampoco incorporan clases añadidas por el delta masivo.
+	prog := s.m.prog
+	var original *dexFile
+	dexes := prog.dexes
+	if len(dexes) == 0 && prog.dex != nil {
+		dexes = []*dexFile{prog.dex}
+	}
+	for _, d := range dexes {
+		for _, c := range d.classes {
+			if c.name != clase {
+				continue
+			}
+			if original != nil {
+				return nil, nil, fmt.Errorf("declaración original de clase ambigua")
+			}
+			original = d
+		}
+	}
+	base := original
+	if original == prog.dex {
+		// El delta masivo conserva su línea base únicamente para el DEX primario.
+		base = s.base
+	}
 	if original == nil || base == nil {
 		return nil, nil, fmt.Errorf("no hay DEX original de la aplicación")
 	}

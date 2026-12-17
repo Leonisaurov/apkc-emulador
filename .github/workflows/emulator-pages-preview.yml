@@ -55,6 +55,8 @@ jobs:
           PY="$RUNNER_TEMP/emulator-browser/bin/python"
           "$PY" laboratorio/pages/smoke-metodo-exacto.py "$RUNNER_TEMP/apkc-emulador" "$RUNNER_TEMP/emulator-fixtures/reload" --hosted
           "$PY" laboratorio/pages/smoke-metodo-exacto.py "$RUNNER_TEMP/apkc-emulador" "$RUNNER_TEMP/emulator-fixtures/reload" --hosted --touch
+          node laboratorio/pages/test-metodo-exacto-multidex.mjs "$RUNNER_TEMP/emulator-fixtures/multidex/"{main,original,modified}.dex
+          "$PY" laboratorio/pages/smoke-metodo-exacto.py "$RUNNER_TEMP/apkc-emulador" "$RUNNER_TEMP/emulator-fixtures/multidex" --multidex --touch
       - name: Verify the shared Android Menu and session ownership
         run: |
           "$RUNNER_TEMP/emulator-browser/bin/python" laboratorio/pages/smoke-menu-compartido.py "$RUNNER_TEMP/apkc-emulador" \

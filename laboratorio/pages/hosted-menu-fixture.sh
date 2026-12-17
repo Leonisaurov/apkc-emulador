@@ -80,6 +80,9 @@ JAVA
 "$jdk/bin/jmod" extract --dir "$scratch/base" "$base"
 "$jdk/bin/jar" --create --file "$scratch/abi.jar" -C "$scratch/abi" . -C "$scratch/base/classes" java/lang
 cp "$scripts/hosted-menu-fixture_test.go" "$fixture"
+mkdir "$out/multidex"
 (cd "$web/apkc"; GOTOOLCHAIN=local GOWORK=off APKC_ANDROID_JAR="$scratch/abi.jar" APKC_MENU_FIXTURES="$out" PERMISSION_FIXTURE_DIR="$out" \
-  go test -mod=readonly -count=1 -run '^TestEmit(StandaloneMenuFixtures|BrowserVirtualPermissionFixture)$' .)
+  APKC_EXACT_MULTIDEX_FIXTURES="$out/multidex" go test -mod=readonly -count=1 \
+  -run '^(TestEmit(StandaloneMenuFixtures|BrowserVirtualPermissionFixture)|TestSesionIntercambiaMetodoExactoEnSegundoDex)$' .)
 test -s "$out/menu.apk" && test -s "$out/plain.apk" && test -s "$out/simulated-permission.apk"
+test -s "$out/multidex/start.apk" && test -s "$out/multidex/modified.dex"

@@ -2,6 +2,8 @@ package main
 
 import (
 	"encoding/base64"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -83,4 +85,78 @@ func TestSesionIntercambiaSoloMetodoExacto(t *testing.T) {
 		t.Fatalf("el clic no ejecutó la reversión: rc=%d motivo=%q", rc, s.res.Error)
 	}
 	t.Log("LIVE_EXACT_METHOD_EXISTING_APP_STATE_1_6_7_OTHER_EDITS_REFUSED")
+}
+
+func TestSesionIntercambiaMetodoExactoEnSegundoDex(t *testing.T) {
+	const claseAux = "Lcom/hola/contador/Aux;"
+	const sel = "com.hola.contador:" + claseAux + "/diez()I"
+	fuenteContador := strings.Replace(fuenteContadorStudio, "pulsos + 1", "pulsos + Aux.diez()", 1)
+	fuenteAux := strings.Replace(fuenteAuxMultidex, "return 10;", "return 1;", 1)
+	fuenteAux = strings.Replace(fuenteAux, "public static int diez()", "public static int otro() { return 2; } public static int diez()", 1)
+	apkBase := apkDelContador(t, fuentesDelContador(t)...)
+	z := lectorDeZipAux(t, apkBase)
+	partes := map[string][]byte{}
+	for _, nombre := range []string{"AndroidManifest.xml", "resources.arsc", "res/layout/main.xml"} {
+		p, err := entradaDeZip(z, nombre)
+		if err != nil {
+			t.Fatal(err)
+		}
+		partes[nombre] = p
+	}
+	compilar := func(aux string) ([]byte, []byte) {
+		t.Helper()
+		return dexesDelProyecto(t, map[string]bool{
+			"Lcom/hola/contador/MainActivity;": true, claseListenerContador: true,
+			"Lcom/hola/contador/R;": true, "Lcom/hola/contador/R$id;": true, "Lcom/hola/contador/R$layout;": true,
+		}, fuenteJava{nombre: "R.java", contenido: rContador(t)},
+			fuenteJava{nombre: "MainActivity.java", contenido: fuenteContador},
+			fuenteJava{nombre: "Aux.java", contenido: aux})
+	}
+	partes["classes.dex"], partes["classes2.dex"] = compilar(fuenteAux)
+	_, nuevo := compilar(strings.Replace(fuenteAux, "return 1;", "return 5;", 1))
+	_, vecino := compilar(strings.Replace(fuenteAux, "return 2;", "return 9;", 1))
+	apk := zipDeEntradas(t, partes)
+	if directorio := os.Getenv("APKC_EXACT_MULTIDEX_FIXTURES"); directorio != "" {
+		for nombre, datos := range map[string][]byte{
+			"main.dex": partes["classes.dex"], "original.dex": partes["classes2.dex"],
+			"modified.dex": nuevo, "adjacent.dex": vecino, "start.apk": apk,
+		} {
+			if err := os.WriteFile(filepath.Join(directorio, nombre), datos, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	s, err := nuevaSesionPreview(apk, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	base, maquina, actividad := s.base, s.m, s.m.actividad
+	aux := s.m.prog.clases[claseAux]
+	antes, otro := aux.metodos["diez()I"], aux.metodos["otro()I"]
+	if len(s.m.prog.dexes) != 2 || antes.dex != s.m.prog.dexes[1] || antes.dex == base {
+		t.Fatal("el método experimental debe proceder de classes2.dex")
+	}
+	pulsa := []string{"--pulsar", "id/pulsar"}
+	ordena := func(id string, argv []string, want int, contador string) {
+		t.Helper()
+		linea, rc := entrega(t, s, id, argv)
+		if rc != want || totalDe(t, linea) != "Pulsos: "+contador ||
+			s.base != base || s.m != maquina || s.m.actividad != actividad || aux.metodos["otro()I"] != otro {
+			t.Fatalf("%s: código %d (esperado %d), respuesta %s", id, rc, want, linea)
+		}
+	}
+	swap := func(datos []byte) []string {
+		return []string{banderaMetodoExacto, sel, base64.StdEncoding.EncodeToString(datos)}
+	}
+	ordena("antes", pulsa, 0, "1")
+	ordena("primer DEX incorrecto", swap(partes["classes.dex"]), 2, "1")
+	ordena("otro método cambiado", swap(vecino), 2, "1")
+	if aux.metodos["diez()I"] != antes || len(s.res.Intercambios) != 0 {
+		t.Fatal("un rechazo cambió la sesión")
+	}
+	ordena("cambia segundo DEX", swap(nuevo), 0, "1")
+	ordena("clic tras cambio", pulsa, 0, "6")
+	ordena("restaura segundo DEX", swap(partes["classes2.dex"]), 0, "6")
+	ordena("clic tras restauración", pulsa, 0, "7")
+	t.Log("LIVE_EXACT_METHOD_SECONDARY_DEX_STATE_1_6_7_WRONG_SHARD_AND_ADJACENT_EDITS_REFUSED")
 }

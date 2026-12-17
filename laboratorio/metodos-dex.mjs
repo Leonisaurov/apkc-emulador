@@ -98,3 +98,27 @@ export function listarMetodosDex(bytes, paquete) {
   }
   return [...lista].sort();
 }
+
+// Escoge el DEX del método propio sin aceptar cambios en los demás fragmentos
+// del APK vivo. El intérprete vuelve a validar la pertenencia y el único cuerpo.
+export function dexDeMetodoEnBuild(entradas, paquete, firma, anterior, actual) {
+  const esDex = e => !e.dir && /^classes(?:[2-9]|[1-9][0-9]+)?\.dex$/.test(e.ruta);
+  const fragmentos=entradas.filter(esDex);
+  if (!fragmentos.length || fragmentos.length>32 ||
+      !fragmentos.some(e=>e.ruta==='classes.dex') ||
+      new Set(fragmentos.map(e=>e.ruta)).size!==fragmentos.length)
+    throw Error('No se pudo identificar la estructura DEX de este build.');
+  const candidatos=fragmentos.filter(e=>e.datos?.length && e.datos.length<=2*1024*1024);
+  if (candidatos.reduce((total,e)=>total+e.datos.length,0)>16*1024*1024)
+    throw Error('Los DEX que se deben inspeccionar superan 16 MiB.');
+  const coincidencias=candidatos.filter(e=>fragmentos.length===1 ||
+    listarMetodosDex(Uint8Array.from(e.datos),paquete).includes(firma));
+  if (coincidencias.length!==1)
+    throw Error('Selecciona un método que aparezca en un único DEX del build, de hasta 2 MiB.');
+  const elegido=coincidencias[0];
+  const otros=huella=>String(huella||'').split('|').filter(f=>f && !f.startsWith(elegido.ruta+':')).sort().join('|');
+  if (!anterior || !actual || !anterior.split('|').some(f=>f.startsWith(elegido.ruta+':')) ||
+      !actual.split('|').some(f=>f.startsWith(elegido.ruta+':')) || otros(anterior)!==otros(actual))
+    throw Error('Cambió otro DEX o el manifiesto de la aplicación abierta.');
+  return Uint8Array.from(elegido.datos);
+}
