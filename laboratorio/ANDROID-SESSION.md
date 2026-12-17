@@ -91,3 +91,17 @@ El perfil y los archivos temporales de prueba se descartan. Esto no
 certifica la propiedad simultánea de dos vistas Studio sobre el Worker, ni
 la compilación concurrente con una actividad Android viva, ni un cambio
 de pestaña con Java. No modifica el producto ni su UI.
+
+`APKC_STUDIO_CONCURRENT_WITNESS=1` activa además la prueba del puente actual.
+Una actividad hija de la APK sintética sigue viva mientras una orden
+`build` firma la APK de otro proyecto de prueba y se encola el callback
+Android. El Worker atiende ambas órdenes sin reiniciar la actividad; no
+se supone que ejecuta ambas en paralelo. Después, el mismo arnés reproduce
+el límite de propiedad con dos nombres de sesión del mismo APK sintético:
+el RPC antiguo `cerrar-sesion` carece de identificador esperado. Una orden
+de cierre emitida por el dueño anterior también puede cerrar la sesión
+sustituta (el reemplazo vuelve al contador cero). No se cambian APIs ni
+rutas productivas en este arnés. Antes de conectar el controlador a la
+vista real de Studio hacen falta comandos del Worker con una concesión
+verificable (generación del Worker, ID de sesión e instancia de esa
+sesión) para abrir, enviar órdenes y cerrar sin desplazar a otro dueño.

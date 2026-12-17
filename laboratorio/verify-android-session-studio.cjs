@@ -8,6 +8,7 @@ assert(siteArg&&sdk&&apk,"Pass a packaged Studio, your existing API34 SDK ZIP an
 const site=fs.realpathSync(siteArg);
 const synth=fs.readFileSync(apk);
 assert(synth.length<8192);
+const concurrent=process.env.APKC_STUDIO_CONCURRENT_WITNESS==="1";
 const controller=fs.readFileSync(path.join(__dirname,"android-session.mjs"));
 const prefix="/apkc-studio/";
 const mime={".js":"text/javascript",".mjs":"text/javascript",".wasm":"application/wasm",".json":"application/json",
@@ -64,7 +65,7 @@ const server=http.createServer((req,res)=>{
     await p.waitForFunction(()=>/34 verificada por huella/i.test(document.querySelector("#estado-jar").textContent),null,{timeout:45000});
     await p.locator("#compilar-debug").click();
     await p.waitForFunction(()=>/v2.*ok/i.test(document.querySelector("#estado-verificacion").textContent),null,{timeout:60000});
-    const roundTrip=p.evaluate(async ()=>{
+    const roundTrip=p.evaluate(async concurrent=>{
       const {hospedador,PREVIA_PANEL}=await import("./pestana.js");
       const {modeloDeSalida}=await import("./vista-previa.js");
       const {crearSesionAndroid}=await import("./__session-test-controller.mjs");
@@ -102,7 +103,7 @@ const server=http.createServer((req,res)=>{
       const ref=Object.freeze({ruta:prueba,sha256:await sha(datos)});
       const montado=await hospedador.escribir(prueba,datos);
       verify(montado?.tipo!=="error","could not mount authored APK");
-      let propietaria=null, relecturas=0, cierres=0;
+      let propietaria=null, relecturas=0, cierres=0, overlap=null, unscopedCloseDisplaced=null;
       async function orden(argv,pkgExpected="com.hola.navega") {
         const r=await hospedador.ejecutar(argv);
         verify(r.codigo===0,"Studio rejected command "+r.codigo);
@@ -135,7 +136,8 @@ const server=http.createServer((req,res)=>{
           ++cierres;
         }
       }});
-      const operar=accion=>control.ordenar(control.estado().sesion,accion);
+      const stateSession=()=>control.estado().sesion;
+      const operar=accion=>control.ordenar(stateSession(),accion);
       const texto=(modelo,frase)=>JSON.stringify(modelo).includes(frase);
       try{
         verify((await control.abrir(ref)).actividad.endsWith("MainActivity"),"open");
@@ -144,7 +146,33 @@ const server=http.createServer((req,res)=>{
         control.visible(false);
         verify(control.estado().sesion===primera,"hidden scope changed");
         control.visible(true);
-        verify(texto(await operar("back"),"Android recibió Atrás"),"callback first");
+        if(concurrent) {
+          // Both requests are submitted while the child Activity is alive.
+          // One Worker queues them; this is not a multi-threaded interpreter.
+          const scratch="/studio-compile-concurrent-"+crypto.randomUUID();
+          try {
+            const preparado=await hospedador.ejecutar(["create",scratch]);
+            verify(preparado.codigo===0,"scratch project creation failed");
+            const key=scratch+"/debug.jks";
+            verify((await hospedador.ejecutar(["debug-keystore","--out",key])).codigo===0,"scratch signing key failed");
+            verify((await hospedador.cwd(scratch)).tipo==="cwd","scratch cwd failed");
+            const build=hospedador.ejecutar(["build","--linker","go","--compiler","go","--android-jar","/sdk/android.jar",
+              "--sdk-version","34","--codename","14","--keystore",key,"--storepass","android",
+              "--keyalias","androiddebugkey","--v4=false"]);
+            const back=operar("back");
+            const [compiled,callback]=await Promise.all([build,back]);
+            verify(compiled.codigo===0,"scratch compiler build failed: "+String(compiled.error||compiled.consola||"").slice(-750));
+            const salida=await bytesDe(scratch+"/build/app.apk");
+            verify(salida.length>3000&&salida[0]===80&&salida[1]===75,"scratch compiler output not an APK");
+            verify(stateSession()===primera&&texto(callback,"Android recibió Atrás"),"compile queue changed Android activity");
+            overlap={apk:await sha(salida),sesion:stateSession(),callback:true};
+          }finally{
+            await hospedador.cwd("/proyecto");
+            await hospedador.limpiar(scratch);
+          }
+        }else{
+          verify(texto(await operar("back"),"Android recibió Atrás"),"callback first");
+        }
         const retorno=await operar("back");
         verify(retorno.actividad.endsWith("MainActivity")&&texto(retorno,"Pulsos: 1"),"callback return");
         await control.cerrar();
@@ -165,15 +193,35 @@ const server=http.createServer((req,res)=>{
         await control.destruir();
         verify(compilerWorkers.size===1&&ended.length===0&&cierres===2&&relecturas===2,"compiler lost, stale fixture or leaked close");
         verify(JSON.stringify(await inventario())===JSON.stringify(antes),"workspace bytes changed upon controller disposal");
+        if(concurrent){
+          // Negative ownership witness, only on the authored fixture. An
+          // out-of-date close has no expected ID at the Studio worker boundary.
+          try {
+            await orden(["preview",ref.ruta]);
+            await orden(["preview","--sesion","fixture-owner-old"]);
+            await orden(["preview",ref.ruta]); // legitimate replacement by another host view
+            await orden(["preview","--sesion","fixture-owner-new"]);
+            verify((await orden(["preview","--sesion","fixture-owner-new","--pulsar","id/abrir"]))
+              .actividad.endsWith("SegundaActivity"),"replacement had no child activity");
+            verify((await hospedador.cerrarSesion()).cerrada===true,"unexpected absence of unscoped close");
+            const perdida=await orden(["preview","--sesion","fixture-owner-new"]);
+            verify(perdida.actividad.endsWith("MainActivity")&&texto(perdida,"Pulsos: 0"),
+              "ownership gap changed: unscoped close did not replace expected state");
+            unscopedCloseDisplaced=true;
+          } finally { await hospedador.cerrarSesion(); }
+          verify(compilerWorkers.size===1&&ended.length===0,"ownership witness reset the compiler Worker");
+          verify(JSON.stringify(await inventario())===JSON.stringify(antes),"scratch witnesses changed owned Studio files");
+        }
         return { fixture:ref.sha256, initialPreviewWasLive:inicial.cerrada,
           apkCompilada:antes["/proyecto/build/app.apk"], protectedFiles:protegidas.length,
           compilerWorkers:compilerWorkers.size, terminated:ended.length,
-          appSessionCloses:cierres, referenceReads:relecturas, previewPanelPresent:!!PREVIA_PANEL };
+          appSessionCloses:cierres, referenceReads:relecturas, previewPanelPresent:!!PREVIA_PANEL,
+          overlap, unscopedCloseDisplaced };
       }finally{
         try { await control.destruir(); }
         finally { await hospedador.limpiar(prueba); }
       }
-    });
+    },concurrent);
     const witness=await Promise.race([roundTrip,new Promise((_,reject)=>{
       timeout=setTimeout(()=>reject(Error("Studio controller witness timed out")),90000);
     })]);
