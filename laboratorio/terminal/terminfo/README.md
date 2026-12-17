@@ -3,6 +3,10 @@
 `apkc-256color.ti` es una descripción propia, no una terminal empaquetada.
 No hereda de xterm: anuncia color indexado, posicionamiento y borrado,
 pantalla alternativa, atributos básicos, líneas ACS y teclas concretas.
+Las aplicaciones ncurses pueden combinar atributos con `sgr`, incluido
+ocultar texto (se representa con espacios) y parpadeo (respeta movimiento reducido).
+Cambiar de atributo no arrastra ocultación, parpadeo ni el juego ACS.
+No se anuncia el atributo protegido de ncurses.
 Incluye F1–F12, Shift+F1–F12 y Shift+Tab para que las aplicaciones que
 consultan esta descripción distingan esas teclas de secuencias de Escape. También declara flechas,
 Inicio/Fin, Insertar/Eliminar y página anterior/siguiente con Shift, Ctrl

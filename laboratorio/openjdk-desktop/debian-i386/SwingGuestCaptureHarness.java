@@ -88,6 +88,30 @@ public class SwingGuestCaptureHarness {
                 .equals("SWING_FRAME_REFRESH_TOO_LARGE 42\nSWING_FRAME_REFRESH_DONE 42"));
         check(SwingGuestSerialDisplay.refreshResponse(wide, 43, 1, wideShot)
                 .equals("SWING_FRAME_REFRESH_SAME 43 1\nSWING_FRAME_REFRESH_DONE 43"));
+        var wire = new java.util.ArrayList<String>();
+        // A valid R on an external app can produce a dense untagged frame
+        // before the next S3 command. It must emit neither pixels nor a receipt.
+        SwingGuestSerialDisplay.untaggedFrame(dense, true, wire::add);
+        check(wire.isEmpty());
+        wideShot.setRGB(19, 33, 0xff11cc33);
+        int[] next = SwingGuestSerialDisplay.refreshReceipt("S3 44 1");
+        var response = SwingGuestSerialDisplay.refreshResponse(wide, next[0], next[1], wideShot).split("\n");
+        String recoveredPrefix = "SWING_FRAME_REFRESH_PNG 44 2 ";
+        check(response.length == 2 && response[0].startsWith(recoveredPrefix)
+                && response[1].equals("SWING_FRAME_REFRESH_DONE 44"));
+        var recoveredImage = ImageIO.read(new ByteArrayInputStream(Base64.getDecoder()
+                .decode(response[0].substring(recoveredPrefix.length()))));
+        check(recoveredImage.getRGB(19, 33) == 0xff11cc33);
+        SwingGuestSerialDisplay.untaggedFrame(wideShot, true, wire::add);
+        check(wire.size()==1 && wire.get(0).equals("SWING_FRAME_PNG " +
+                response[0].substring(recoveredPrefix.length())));
+        try {
+            SwingGuestSerialDisplay.untaggedFrame(dense, false, wire::add);
+            throw new AssertionError("bundled demo guard unexpectedly relaxed");
+        } catch (IllegalArgumentException expected) {
+            check("invalid screenshot".equals(expected.getMessage()) && wire.size()==1);
+        }
+        System.out.println("X11_CAPTURE_EXTERNAL_OVERSIZE_UNTAGGED_THEN_TAGGED_RECOVERS_OK");
         System.out.println("X11_CAPTURE_BUDGET_RECEIPT_EXACT_CACHE_REUSE_OK");
         System.out.println("X11_CAPTURE_WIDE_FIRST_FRAME_EXACT_CORNER_OK");
         System.out.println("X11_CAPTURE_TALL_REUSE_INCLUDES_LAST_ROW_AND_COLUMN_OK");

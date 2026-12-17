@@ -1823,6 +1823,10 @@ assert curses.getmouse()[1:]==(4,3,0,curses.REPORT_MOUSE_POSITION)
 import curses, os, sys
 w=curses.initscr()
 w.addstr(0, 0, "X" * 38 + "done")
+w.addstr(1, 0, "HIDE", curses.A_BOLD | curses.A_INVIS)
+w.addstr(1, 4, "VISIBLE")
+w.addstr(2, 0, "RING", curses.A_BLINK | curses.A_UNDERLINE)
+w.addstr(2, 4, "STOP")
 w.refresh()
 sys.stdout.flush()
 os._exit(0)
@@ -1837,6 +1841,13 @@ os._exit(0)
       await native.getByText("X".repeat(38)+"done",{exact:true}).waitFor();
       assert.equal((await native.locator(".apkc-terminal-row").first().textContent()).trimEnd(),"X".repeat(38)+"done");
       console.log("APKC_CHROMIUM_CUSTOM_TERMINFO_NCURSES_REP_OK");
+      const nativeGrid=native.locator(".apkc-terminal-grid");
+      const nativeRows=nativeGrid.locator(".apkc-terminal-row");
+      assert.equal((await nativeRows.nth(1).textContent()).slice(0,11),"    VISIBLE");
+      assert.equal(await nativeGrid.getByText("HIDE").count(),0);
+      assert.equal(await nativeRows.nth(2).locator(".apkc-terminal-text-blink").textContent(),"RING");
+      assert.equal(await nativeRows.nth(2).locator(".apkc-terminal-text-blink").getByText("STOP").count(),0);
+      console.log("APKC_CHROMIUM_CUSTOM_TERMINFO_NCURSES_CONCEAL_BLINK_TRANSITIONS_OK");
       const focus=native.getByRole("region",{name:"Terminal Java"});
       await focus.focus();
       for(const [key,cap] of [["Shift+ArrowLeft","kLFT"],["Control+Home","kHOM5"],

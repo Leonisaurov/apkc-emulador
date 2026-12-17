@@ -48,8 +48,17 @@ public final class SwingGuestSerialDisplay {
         return Base64.getEncoder().encodeToString(png.toByteArray());
     }
 
-    private static void frame(Robot robot, int width, int height) throws Exception {
-        System.out.println("SWING_FRAME_PNG " + png(capture(robot, width, height)));
+    static void untaggedFrame(BufferedImage image, boolean external, Consumer<String> send) throws Exception {
+        final String encoded;
+        try {
+            encoded = png(image);
+        } catch (ScreenshotTooLarge ex) {
+            // External apps can draw a frame too dense for this wire budget.
+            // This best-effort, untagged paint must not starve subsequent S3.
+            if (external) return;
+            throw ex;
+        }
+        send.accept("SWING_FRAME_PNG " + encoded);
     }
 
     // Cache only screenshots produced by the explicit negotiated capture
@@ -300,7 +309,7 @@ public final class SwingGuestSerialDisplay {
             throw new IllegalArgumentException("screen geometry mismatch");
         boolean mapped = false;
         ReusableCapture cached = null;
-        if (x11 == null) frame(robot, width, height);
+        if (x11 == null) untaggedFrame(capture(robot, width, height), false, System.out::println);
         else System.out.println("APKC_LOCAL_JAR_REFRESH_RECEIPT_V1");
         int lastRefreshReceipt = 0;
         PointerDevice device = new PointerDevice() {
@@ -451,7 +460,7 @@ public final class SwingGuestSerialDisplay {
                     default:
                         throw new IllegalArgumentException("unknown fixture event");
                 }
-                frame(robot, width, height);
+                untaggedFrame(capture(robot, width, height), x11 != null, System.out::println);
             }
         }
     }

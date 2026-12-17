@@ -34,6 +34,10 @@ try{
   assert.equal(cap("setaf","196"),"\x1b[38;5;196m");
   assert.equal(cap("setab","25"),"\x1b[48;5;25m");
   assert.equal(cap("cup","2","3"),"\x1b[3;4H");
+  assert.equal(cap("blink"),"\x1b[5m");
+  assert.equal(cap("invis"),"\x1b[8m");
+  assert.equal(cap("sgr","0","0","0","0","0","1","1","0","0"),"\x1b(B\x1b[0;1;8m");
+  assert.equal(cap("sgr","0","0","0","0","0","0","0","1","1"),"\x1b(0\x1b[0m");
   assert.equal(cap("rep","88","1"),"X");
   assert.equal(cap("rep","88","38"),"X\x1b[37b");
   const model=new TerminalModel(16,8);
@@ -118,6 +122,13 @@ try:
   curses.init_pair(1, 196, 25)
   scr.addstr(2, 3, "NC", curses.color_pair(1) | curses.A_BOLD)
   scr.addstr(4, 0, "X" * 38 + "done")
+  scr.addstr(5, 3, "HIDE", curses.A_BOLD | curses.A_INVIS)
+  scr.addstr(5, 7, "REST")
+  scr.addstr(6, 3, "RING", curses.A_BLINK | curses.A_UNDERLINE)
+  scr.addstr(6, 7, "STOP")
+  scr.addstr(7, 3, "FAINT", curses.A_DIM | curses.A_REVERSE)
+  scr.addch(7, 8, curses.ACS_ULCORNER)
+  scr.addch(7, 9, "q")
   scr.refresh()
   sys.stdout.flush()
 finally:
@@ -130,5 +141,12 @@ finally:
   assert.deepEqual(rendered.screen.grid[2].slice(3,5).map(c=>[c.ch,c.fg,c.bg,c.bold]),
     [["N",196,25,true],["C",196,25,true]]);
   assert.equal(rendered.screen.grid[4].map(c=>c.ch).join("").trimEnd(),"X".repeat(38)+"done");
+  const cells=(y,start,len)=>rendered.screen.grid[y].slice(start,start+len);
+  assert.deepEqual(cells(5,3,5).map(c=>[c.ch,c.bold,c.conceal]),
+    [..."HIDE"].map(ch=>[ch,true,true]).concat([["R",false,false]]));
+  assert.deepEqual(cells(6,3,5).map(c=>[c.ch,c.blink,c.underline]),
+    [..."RING"].map(ch=>[ch,true,true]).concat([["S",false,false]]));
+  assert.deepEqual(cells(7,3,7).map(c=>[c.ch,c.faint,c.inverse]),
+    [..."FAINT"].map(ch=>[ch,true,true]).concat([["┌",false,false],["q",false,false]]));
   console.log("APKC_256COLOR_TERMINFO_TIC_TPUT_NCURSES_MODEL_OK");
 }finally{rmSync(tmp,{recursive:true,force:true});}
