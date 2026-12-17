@@ -561,45 +561,39 @@ func TestElPreviewPintaDosNotas(t *testing.T) {
 	}
 }
 
-// TestLaListaVaciaPublicaElTextoCapturadoSinNodo falsa la brecha de ApkShare: un ListView con un
-// adaptador que aún no entregó filas mide cero y la escritura de un TextView con id ajeno al layout
-// («Cargando paquetes. . .») se descarta. El texto capturado tiene que publicarse como contenido de
-// la lista, sin inventar filas de paquete ni textos, y la lista tiene que medir algo más que cero.
-func TestLaListaVaciaPublicaElTextoCapturadoSinNodo(t *testing.T) {
-	lista := &nodoVista{Tipo: "ListView", ID: "id/apps", IDRef: "0x7f020006", Visible: true,
-		declAncho: medidaMatch, declAlto: medidaWrap, layoutGravity: -1}
-	// el índice del árbol trae las tres formas del id del ListView, como en expandeListas
-	porID := map[string]*nodoVista{
-		"id/apps": lista, "0x7f020006": lista, "2130837510": lista,
+// El adaptador vacío es determinista. Los TextView históricos no se vuelven filas;
+// el diálogo de carga aparece mientras esté abierto, solo en su propia capa.
+func TestLaListaVaciaNoReviveCapturasNiPierdeElDialogoActivo(t *testing.T) {
+	const id uint32 = 0x7f020006
+	nodo := &nodoVista{Tipo: "ListView", IDRef: "0x7f020006", Visible: true}
+	raiz := &nodoVista{Tipo: "LinearLayout", Hijos: []*nodoVista{nodo}}
+	m := nuevaMaquina(&programaDalvik{dex: &dexFile{}, clases: map[string]*claseDalvik{}}, nil)
+	adaptador := &objetoDalvik{clase: "Landroid/widget/ArrayAdapter;", elementos: []any{}}
+	m.listas = []*objetoDalvik{{clase: "Landroid/widget/ListView;", id: id, adaptador: adaptador}}
+	rotulo := &objetoDalvik{clase: "Landroid/widget/TextView;", id: id + 1}
+	m.captura("TextView.setText", rotulo, "Antigua fila")
+	dialogo := &objetoDalvik{clase: "Landroid/app/AlertDialog;", campos: map[string]any{campoDialogoMensaje: "Cargando datos"}}
+	m.apilaDialogo(dialogo)
+	e := &resultadoEjecucion{maquina: m, Capturas: m.capturas}
+	filas := m.listasPintadas()
+	if len(filas) != 1 || len(filas[0].Filas) != 0 {
+		t.Fatalf("el adaptador registrado no publicó cero filas: %#v", filas)
 	}
-	capturas := []capturaTexto{
-		{Origen: "TextView.setText", ID: "id/apps", IDRef: "0x7f020006", Texto: "no es huérfana"},
-		{Origen: "TextView.setText", ID: "id/label", IDRef: "0x7f020007", Texto: "Cargando paquetes. . ."},
-		{Origen: "TextView.setText", ID: "id/vacio", IDRef: "0x7f02000a", Texto: ""},
-		{Origen: "println", ID: "id/consola", IDRef: "0x7f02000b", Texto: "no es una vista"},
+	expandeListas(raiz, e, nil, nil)
+	if len(nodo.Hijos) != 0 || dialogoDeObjeto(m.dialogos[0]).Mensaje != "Cargando datos" {
+		t.Fatal("mezcla la capa activa con una lista vacía")
 	}
-	publicaTextoDeListaVacia(lista, capturas, porID)
-	if len(lista.Hijos) != 1 {
-		t.Fatalf("la lista vacía publicó %d hijos, se esperaba 1", len(lista.Hijos))
+	m.cierraDialogo(dialogo)
+	expandeListas(raiz, e, nil, nil)
+	if len(nodo.Hijos) != 0 || len(m.dialogos) != 0 || len(e.Capturas) != 1 {
+		t.Fatal("la lista resucitó texto histórico o perdió el registro")
 	}
-	mensaje := lista.Hijos[0]
-	if mensaje.ID != "id/label" || mensaje.IDRef != "0x7f020007" {
-		t.Errorf("el nodo es %s/%s, se esperaba id/label/0x7f020007", mensaje.ID, mensaje.IDRef)
-	}
-	if mensaje.Texto != "Cargando paquetes. . ." || mensaje.TextoDinamico != "Cargando paquetes. . ." {
-		t.Errorf("el nodo trae %q/%q, se esperaba el texto capturado", mensaje.Texto, mensaje.TextoDinamico)
-	}
-	raiz := &nodoVista{Tipo: "LinearLayout", Visible: true, declAncho: medidaMatch,
-		declAlto: medidaMatch, orientacion: "vertical", Hijos: []*nodoVista{lista}}
-	coloca(raiz, 0, 0, 360, 640)
-	if lista.Rect.Alto <= 0 {
-		t.Errorf("la lista vacía mide alto %d, se esperaba mayor que cero", lista.Rect.Alto)
-	}
-	if mensaje.Rect.Alto <= 0 {
-		t.Errorf("el mensaje mide alto %d, se esperaba mayor que cero", mensaje.Rect.Alto)
-	}
-	if mensaje.Rect.Y < lista.Rect.Y {
-		t.Errorf("el mensaje está en y=%d por encima de la lista en y=%d", mensaje.Rect.Y, lista.Rect.Y)
+	// Un adaptador no resuelto no equivale a cero: conserva el nodo del layout.
+	nodo.Hijos = []*nodoVista{{Tipo: "TextView", Texto: "Contenido del layout"}}
+	m.listas[0].adaptador = &objetoDalvik{clase: "Ldemo/SinGetCount;"}
+	expandeListas(raiz, e, nil, nil)
+	if len(nodo.Hijos) != 1 || nodo.Hijos[0].Texto != "Contenido del layout" {
+		t.Fatal("un adaptador sin getCount no se puede tratar como cero conocido")
 	}
 }
 

@@ -90,6 +90,8 @@ let verificandoApkActiva = false;
 const CLAVE_ULTIMA = 'apkc-emulador:ultima-apk-v1';
 let desplazamiento = 0, campo = null, epoca = 0;
 const textoAndroid = $('texto');
+let esperaEdicion = null;
+const intervaloEdicion = 120;
 
 let pulso = null, avanceReloj = null, relojSuspendido = false;
 const cadenciaReloj = 50;
@@ -280,7 +282,7 @@ async function ejecutar(argv, turno, {menuOpcional=false}={}) {
 function detenerReloj() { if (pulso !== null) clearTimeout(pulso); pulso = null; marcaReloj = null; }
 function programarReloj() {
   if (modoCompartido) return; // la superficie optativa no ofrece reloj ni gestos de sesión
-  if (pulso !== null || avanceReloj || ocupado || campo || visorAndroid.puntero.actual()?.datos?.tactil || !androidVisible() || relojSuspendido ||
+  if (pulso !== null || avanceReloj || ocupado || visorAndroid.puntero.actual()?.datos?.tactil || !androidVisible() || relojSuspendido ||
       !host.activo() || modelo?.ejecucion?.relojPendiente !== true) {
     if (!avanceReloj && pulso === null) marcaReloj = null;
     return;
@@ -288,7 +290,7 @@ function programarReloj() {
   if (marcaReloj === null) marcaReloj = performance.now();
   pulso = setTimeout(() => {
     pulso = null;
-    if (ocupado || campo || !androidVisible() || !host.activo() || modelo?.ejecucion?.relojPendiente !== true) { marcaReloj = null; return; }
+    if (ocupado || !androidVisible() || !host.activo() || modelo?.ejecucion?.relojPendiente !== true) { marcaReloj = null; return; }
     const turno = epoca;
     // Compensa el tiempo de la respuesta anterior sin saltos ilimitados.
     const ahora = performance.now();
@@ -342,11 +344,13 @@ function colocarCampo() {
   return visible;
 }
 function cerrarCampo() {
+  clearTimeout(esperaEdicion);
+  esperaEdicion = null;
   campo = null;
   editorTexto.cerrar();
 }
 function extraerTexto() {
-  const actual=campo, valor=textoAndroid.value;
+  const actual=campo, valor=actual?.borrador;
   cerrarCampo();
   return actual && actual.sesion === sesion && actual.actividad === modelo?.actividad && valor !== actual.valor
     ? ['--escribir',actual.id+'/'+valor] : [];
@@ -354,12 +358,44 @@ function extraerTexto() {
 function abrirCampo(r, valor, dialogo = false) {
   const id=dialogo ? r.id : r.idRef;
   if (campo?.id === id && campo.dialogo === dialogo) { textoAndroid.focus({preventScroll:true}); return; }
-  campo={id,valor,dialogo,tipo:r.tipo,recurso:r.id,sesion,actividad:modelo?.actividad};
+  campo={id,valor,borrador:valor,dialogo,tipo:r.tipo,recurso:r.id,sesion,actividad:modelo?.actividad};
   if (!colocarCampo()) { cerrarCampo(); return; }
   editorTexto.abrir({valor, pista:r.pista, etiqueta:r.pista || 'Editar texto del APK'});
 }
+function cambiarCampo(valor) {
+  const actual = campo;
+  if (!actual) return;
+  actual.borrador = valor;
+  clearTimeout(esperaEdicion);
+  esperaEdicion = setTimeout(() => {
+    esperaEdicion = null;
+    void entregarEdicionEnVivo(actual,valor);
+  },intervaloEdicion);
+}
+async function entregarEdicionEnVivo(actual, valor) {
+  // Comparte la única ranura de operaciones de fondo con el reloj. Una
+  // pulsación espera esta ESCRITURA en trabajo() y manda el último borrador
+  // antes del botón, sin cerrar o deshabilitar el control nativo mientras se teclea.
+  while (avanceReloj) await avanceReloj;
+  if (modoCompartido || !androidVisible() || ocupado || !host.activo() ||
+      campo !== actual || actual.borrador !== valor || actual.valor === valor ||
+      actual.sesion !== sesion || actual.actividad !== modelo?.actividad) return;
+  const turno = epoca;
+  avanceReloj = (async () => {
+    try {
+      presentar(await ejecutar(['preview','--sesion',String(sesion),'--escribir',actual.id+'/'+valor],turno),true);
+      if (campo === actual) actual.valor = valor;
+    } catch(e) {
+      if (turno === epoca) status('Error: '+e.message);
+    } finally {
+      avanceReloj = null;
+      programarReloj();
+    }
+  })();
+}
 const editorTexto = montarCampoEditable(textoAndroid, {
   activo: () => !!campo,
+  cambiar: cambiarCampo,
   confirmar: () => { void orden(); canvas.focus({preventScroll:true}); },
   cancelar: () => { cerrarCampo(); canvas.focus({preventScroll:true}); },
   perderFoco: () => { if (!ocupado) void orden(); },
