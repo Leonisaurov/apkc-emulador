@@ -68,6 +68,7 @@ jobs:
           export NODE_PATH="$prefix/node_modules"
           node laboratorio/pages/verify-shared-android.cjs "$RUNNER_TEMP/apkc-emulador"             "$RUNNER_TEMP/shared-android-fixtures/callback.apk"
           node laboratorio/pages/verify-active-apk.cjs "$RUNNER_TEMP/apkc-emulador"             "$RUNNER_TEMP/shared-android-fixtures/callback.apk"
+          node laboratorio/pages/smoke-shared-controls.cjs "$RUNNER_TEMP/apkc-emulador" "$RUNNER_TEMP/emulator-fixtures/reload/original.apk"
       - uses: actions/upload-pages-artifact@7b1f4a764d45c48632c6b24a0339c27f5614fb0b
         with:
           path: ${{ runner.temp }}/apkc-emulador

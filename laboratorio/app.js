@@ -5,7 +5,7 @@ import { crearHost } from './host.js';
 import { crearControlLocaleApp } from './locale-app.js';
 import { crearControlMarco } from './pantalla-marco.js';
 import { crearControlPermisosSimulados, argumentosPermisosAlAbrir, permisoVirtualEditable } from './permisos-simulados.mjs';
-import { mountEmulatorControls, montarVisorAndroid, actualizarRecursosEnSesion } from './shared-emulator.mjs';
+import { montarAndroidPredeterminado, actualizarRecursosEnSesion } from './shared-emulator.mjs';
 import { identidadInstalada, listarInstaladas, guardarInstalada, abrirInstalada, conInventario, iconosDeInventario } from './instaladas.mjs';
 
 import { crearMenuApp, menuAutorizaItem } from './menu-app.js';
@@ -27,7 +27,6 @@ const entradaLocal = globalThis.crypto?.randomUUID?.() || String(Date.now()) + '
 const rutaAPK = '/laboratorio/entrada.apk';
 const rutaInicio = '/laboratorio/inicio-' + entradaLocal + '.json';
 let rutaRom = null; // snapshot separado por SHA-256 de la APK, solo origen seguro
-const visorAndroid = montarVisorAndroid(canvas, {pintar: pintarModelo});
 let modelo = null, pintado = null, ocupado = false, sesion = 0, ultimo = null;
 let ultimaApertura = null, ultimaInstalada = null, apkActiva = null, consultaBiblioteca = 0;
 let aplicandoIdiomaActivo = false;
@@ -663,34 +662,35 @@ async function alternarCompleta() {
 }
 // Both hosts use the same toolbar, but only this host owns the session.
 const fullscreen = $('completa');
-const sharedControls = mountEmulatorControls(fullscreen.parentElement, {
-  state: {
-    read: () => {
-      const libre = !modoCompartido && !ocupado;
-      const reabrible = !!ultimaApertura || !!ultimaInstalada;
-      return {enabled: {
-        back: libre && !!modelo && host.activo(),
-        restart: libre && !!ultimo,
-        openLast: libre && reabrible,
-        power: !modoCompartido && (ocupado || !!ultimo || reabrible),
-        fullscreen: !modoCompartido,
-        reload: libre && !!ultimo && !!modelo?.paquete && host.activo(),
-        locale: !aplicandoIdiomaActivo && !!fichaIdiomaActivo(),
-      }};
+const visorAndroid = montarAndroidPredeterminado({canvas, visor:{pintar:pintarModelo},
+  raizControles:fullscreen.parentElement, controles:{
+    state: {
+      read: () => {
+        const libre = !modoCompartido && !ocupado;
+        const reabrible = !!ultimaApertura || !!ultimaInstalada;
+        return {enabled: {
+          back: libre && !!modelo && host.activo(),
+          restart: libre && !!ultimo,
+          openLast: libre && reabrible,
+          power: !modoCompartido && (ocupado || !!ultimo || reabrible),
+          fullscreen: !modoCompartido,
+          reload: libre && !!ultimo && !!modelo?.paquete && host.activo(),
+          locale: !aplicandoIdiomaActivo && !!fichaIdiomaActivo(),
+        }};
+      },
+      subscribe(avisar) {
+        cambiosControlAndroid.add(avisar);
+        return () => cambiosControlAndroid.delete(avisar);
+      },
     },
-    subscribe(avisar) {
-      cambiosControlAndroid.add(avisar);
-      return () => cambiosControlAndroid.delete(avisar);
-    },
-  },
-  actions: {back: () => orden('--atras'), restart: abrirUltima, openLast: abrirUltima,
-    power: alternarEnergia, fullscreen: alternarCompleta, reload: pedirRecargaLocal, locale: aplicarIdiomaActivo},
-}, {existing: {back: $('atrasAndroid'), restart: $('reiniciar'), openLast: $('abrirUltima'),
-  power: $('cerrar'), fullscreen, reload: $('recargarRecursos'), locale: $('aplicarIdiomaActivo')}, reportStatus: status, interruptPower:true});
+    actions: {back: () => orden('--atras'), restart: abrirUltima, openLast: abrirUltima,
+      power: alternarEnergia, fullscreen: alternarCompleta, reload: pedirRecargaLocal, locale: aplicarIdiomaActivo},
+  }, interfaz:{existing: {back: $('atrasAndroid'), restart: $('reiniciar'), openLast: $('abrirUltima'),
+  power: $('cerrar'), fullscreen, reload: $('recargarRecursos'), locale: $('aplicarIdiomaActivo')}, reportStatus: status, interruptPower:true},
+});
 // El único dibujo activo viene del pintor de Studio.
 document.addEventListener('visibilitychange', () => { if (document.hidden) detenerReloj(); else programarReloj(); });
-window.addEventListener('pagehide', event => {
-  if (!event.persisted) sharedControls.dispose();
+window.addEventListener('pagehide', () => {
   detenerReloj(); epoca++; host.cerrar('Página cerrada');
 });
 ajustarMarco(); controles();

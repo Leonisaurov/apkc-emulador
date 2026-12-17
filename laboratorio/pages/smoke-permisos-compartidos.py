@@ -22,7 +22,7 @@ with ThreadingHTTPServer(("127.0.0.1", 0), partial(SimpleHTTPRequestHandler, dir
     root = f"http://127.0.0.1:{server.server_port}/apkc-emulador/"
     with sync_playwright() as pw:
         browser = pw.chromium.launch(executable_path=args.chromium, args=[
-            "--no-sandbox", "--disable-background-networking",
+            "--no-sandbox", "--disable-background-networking", "--disable-dev-shm-usage",
             "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost",
         ])
         for touch in (False, True):
@@ -57,7 +57,11 @@ with ThreadingHTTPServer(("127.0.0.1", 0), partial(SimpleHTTPRequestHandler, dir
             page.on("request", lambda r: requests.append(r.url))
             page.on("pageerror", lambda e: errors.append(str(e)))
             page.goto(root+"android/")
-            page.wait_for_function("crossOriginIsolated && !!navigator.serviceWorker.controller")
+            # The service worker can take control before the app module has installed the
+            # file-input listener on the reloaded document.
+            page.wait_for_function("""crossOriginIsolated && !!navigator.serviceWorker.controller
+                && typeof document.querySelector('#apk')?.onchange === 'function'
+                && document.querySelector('#vista-previa')?.getAttribute('aria-busy') === 'false'""")
             seed=args.fixtures / "simulated-permission.apk"
             page.locator("#apk").set_input_files(str(seed))
             expect(page.locator("#apk-activa")).to_contain_text(seed.name,timeout=60000)

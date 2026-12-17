@@ -264,3 +264,41 @@ export function montarSelectorTamanoAndroid({select, personalizada, ancho, alto,
   }
   return () => abortar.abort();
 }
+
+// Default Android component: bind the host's existing canvas and toolbar to
+// one lifetime. The host owns workers, guest sessions, OPFS and layout/input
+// policy; mounting this component never opens an APK or creates an iframe.
+const componentesAndroid = new WeakMap();
+export function montarAndroidPredeterminado({canvas, visor, raizControles, controles, interfaz} = {}) {
+  if (!canvas?.ownerDocument || raizControles?.ownerDocument !== canvas.ownerDocument ||
+      componentesAndroid.has(canvas))
+    throw new TypeError('La superficie Android necesita su propio lienzo y controles.');
+  const eventos = new AbortController();
+  const {signal} = eventos;
+  const pantalla = montarVisorAndroid(canvas, visor);
+  const barra = mountEmulatorControls(raizControles, {
+    ...controles,
+    state:{
+      ...controles.state,
+      read:()=>canvas.isConnected && raizControles.isConnected ? controles.state.read() : {enabled:{}},
+    },
+  }, interfaz);
+  const componente = Object.freeze({
+    pintar:(modelo, opciones) => signal.aborted ? null : pantalla.pintar(modelo, opciones),
+    limpiar:pantalla.limpiar,
+    dibujo:pantalla.dibujo,
+    punto:evento => signal.aborted || !canvas.isConnected ? null : pantalla.punto(evento),
+    dispose() {
+      if (signal.aborted) return;
+      eventos.abort();
+      pantalla.limpiar();
+      try { barra.dispose(); }
+      finally { componentesAndroid.delete(canvas); }
+    },
+  });
+  componentesAndroid.set(canvas, componente);
+  canvas.ownerDocument.defaultView?.addEventListener('pagehide', e => {
+    if (!e.persisted) componente.dispose();
+  }, {signal});
+  return componente;
+}
