@@ -10,6 +10,7 @@ const synth=fs.readFileSync(apk);
 assert(synth.length<8192);
 const concurrent=process.env.APKC_STUDIO_CONCURRENT_WITNESS==="1";
 const guarded=process.env.APKC_STUDIO_GUARDED_WITNESS==="1";
+const transporte=process.env.APKC_STUDIO_TRANSPORT_WITNESS==="1";
 const controller=fs.readFileSync(path.join(__dirname,"android-session.mjs"));
 const prefix="/apkc-studio/";
 const mime={".js":"text/javascript",".mjs":"text/javascript",".wasm":"application/wasm",".json":"application/json",
@@ -66,7 +67,7 @@ const server=http.createServer((req,res)=>{
     await p.waitForFunction(()=>/34 verificada por huella/i.test(document.querySelector("#estado-jar").textContent),null,{timeout:45000});
     await p.locator("#compilar-debug").click();
     await p.waitForFunction(()=>/v2.*ok/i.test(document.querySelector("#estado-verificacion").textContent),null,{timeout:60000});
-    const roundTrip=p.evaluate(async ({concurrent,guarded})=>{
+    const roundTrip=p.evaluate(async ({concurrent,guarded,transporte})=>{
       const {hospedador,PREVIA_PANEL}=await import("./pestana.js");
       const {modeloDeSalida}=await import("./vista-previa.js");
       const {crearSesionAndroid}=await import("./__session-test-controller.mjs");
@@ -299,16 +300,62 @@ const server=http.createServer((req,res)=>{
           verify(compilerWorkers.size===1&&ended.length===0,"guarded operation reset the compiler Worker");
           verify(JSON.stringify(await inventario())===JSON.stringify(antes),"guarded operations changed Studio files");
         }
+        let studioTransportWitness=null;
+        if(transporte) {
+          verify(typeof hospedador.transporteAndroidGuardado==="function","Studio facade lacks shared transport");
+          const compartido=crearSesionAndroid({clave:"studio-facade-test",
+            transporte:hospedador.transporteAndroidGuardado()});
+          const scratch="/studio-compile-guarded-"+crypto.randomUUID();
+          let id;
+          try {
+            verify((await compartido.abrir(ref)).actividad.endsWith("MainActivity"),"open through Studio facade");
+            id=compartido.estado().sesion;
+            const hijo=await compartido.ordenar(id,"pulsar",{vista:"id/abrir"});
+            verify(hijo.actividad.endsWith("SegundaActivity"),"typed click not delivered");
+            const legado=await hospedador.cerrarSesion();
+            verify(legado.ok===false&&legado.motivo==="sesion-guardada","legacy close evicted facade");
+            compartido.visible(false);
+            verify(compartido.estado().sesion===id,"visibility reset facade session");
+            compartido.visible(true);
+            verify((await hospedador.ejecutar(["create",scratch])).codigo===0,"scratch project failed");
+            const key=scratch+"/debug.jks";
+            verify((await hospedador.ejecutar(["debug-keystore","--out",key])).codigo===0,"scratch key failed");
+            verify((await hospedador.cwd(scratch)).tipo==="cwd","scratch cwd failed");
+            const [build,callback]=await Promise.all([
+              hospedador.ejecutar(["build","--linker","go","--compiler","go","--android-jar","/sdk/android.jar",
+                "--sdk-version","34","--codename","14","--keystore",key,"--storepass","android",
+                "--keyalias","androiddebugkey","--v4=false"]),
+              compartido.ordenar(id,"atras"),
+            ]);
+            verify(build.codigo===0,"compiler rejected work while guarded Android live");
+            const apk=await bytesDe(scratch+"/build/app.apk");
+            verify(apk[0]===80&&apk[1]===75&&apk.length>3000,"scratch output not an APK");
+            verify(texto(callback,"Android recibió Atrás"),"actual Android back callback missing");
+            const raiz=await compartido.ordenar(id,"atras");
+            verify(raiz.actividad.endsWith("MainActivity")&&texto(raiz,"Pulsos: 1"),"typed session lost counter");
+            await compartido.cerrar();
+            verify((await hospedador.cerrarSesion()).cerrada===false,"shared shutdown left Android worker session");
+            const nueva=await compartido.abrir(ref);
+            verify(compartido.estado().sesion!==id&&texto(nueva,"Pulsos: 0"),"facade reused old session");
+            studioTransportWitness={retainedCounter:1, compilerApk:await sha(apk), legacyCloseRejected:true, reopened:true};
+          } finally {
+            await compartido.destruir();
+            await hospedador.cwd("/proyecto");
+            await hospedador.limpiar(scratch);
+          }
+          verify(compilerWorkers.size===1&&ended.length===0,"Studio facade replaced compiler worker");
+          verify(JSON.stringify(await inventario())===JSON.stringify(antes),"Studio facade mutated protected files");
+        }
         return { fixture:ref.sha256, initialPreviewWasLive:inicial.cerrada,
           apkCompilada:antes["/proyecto/build/app.apk"], protectedFiles:protegidas.length,
           compilerWorkers:compilerWorkers.size, terminated:ended.length,
           appSessionCloses:cierres, referenceReads:relecturas, previewPanelPresent:!!PREVIA_PANEL,
-          overlap, unscopedCloseDisplaced, leaseWitness };
+          overlap, unscopedCloseDisplaced, leaseWitness, studioTransportWitness };
       }finally{
         try { await control.destruir(); }
         finally { await hospedador.limpiar(prueba); }
       }
-    },{concurrent,guarded});
+    },{concurrent,guarded,transporte});
     const witness=await Promise.race([roundTrip,new Promise((_,reject)=>{
       timeout=setTimeout(()=>reject(Error("Studio controller witness timed out")),90000);
     })]);
