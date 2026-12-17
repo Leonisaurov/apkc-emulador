@@ -4,6 +4,7 @@ const crypto=require("node:crypto");
 const fs=require("node:fs");
 const {chromium}=require("playwright");
 const [origin,jar,profile]=process.argv.slice(2);
+const gamepad=profile==="--terminal-gamepad";
 const rotate=profile==="--mixed-rotate";
 const trace=rotate&&process.env.APKC_2048_ROTATE_TRACE==="1";
 const mixed=profile==="--mixed"||rotate;
@@ -19,6 +20,12 @@ assert.equal(digest,"6bd4a2bcd65731f06a865622803a03362b7e36ac1e2d9a1c8f4d2ee69c8
     const {trace}=options;
     window.proofTrace=[];
     window.proofDraws=0;
+    if(options.gamepad){
+      window.padSamples=0; window.padIndex=-1; window.padWire=[];
+      const map={id:"Test gamepad",mapping:"standard",connected:true,index:0,axes:[0,0]};
+      Object.defineProperty(navigator,"getGamepads",{value:()=>{window.padSamples++;return [{...map,
+        buttons:Array.from({length:16},(_,j)=>({pressed:j===window.padIndex}))}];},configurable:true});
+    }
     window.proofMoves=[];
     if(options.rotate){
       document.addEventListener("click",e=>{
@@ -47,6 +54,13 @@ assert.equal(digest,"6bd4a2bcd65731f06a865622803a03362b7e36ac1e2d9a1c8f4d2ee69c8
       instance=vm;
       if(vm?.serial_send_bytes){
         window.proofBoots++;
+        if(options.gamepad){
+          const padSend=vm.serial_send_bytes;
+          vm.serial_send_bytes=function(port,bytes){
+            if([1,2].includes(port)&&window.padWire.length<120)window.padWire.push([port,...bytes]);
+            return padSend.call(this,port,bytes);
+          };
+        }
         if(trace){
           const send=vm.serial_send_bytes;
           vm.serial_send_bytes=function(port,bytes){
@@ -67,7 +81,7 @@ assert.equal(digest,"6bd4a2bcd65731f06a865622803a03362b7e36ac1e2d9a1c8f4d2ee69c8
         }
       }
     }});
-  },{trace,rotate});
+  },{trace,rotate,gamepad});
   const blocked=[],errors=[];
   let progress;
   page.on("pageerror",e=>errors.push(e.message));
@@ -234,22 +248,60 @@ assert.equal(digest,"6bd4a2bcd65731f06a865622803a03362b7e36ac1e2d9a1c8f4d2ee69c8
       window.board2048=()=>[10,12,14,16].map(y=>document.querySelectorAll(".apkc-terminal-row")[y].textContent.slice(30,54)).join("|");
       window.initialBoard2048=window.board2048();
     });
-    let moved=false;
-    for(const direction of ["izquierda","derecha","arriba","abajo"]){
-      await page.getByRole("button",{name:"Flecha "+direction,exact:true}).tap();
-      try{
-        await page.waitForFunction(()=>window.board2048()!==window.initialBoard2048&&
-          document.querySelectorAll(".apkc-terminal-row")[21]?.textContent.includes("Score:"),
-          undefined,{timeout:12000});
-        moved=true;break;
-      }catch(e){if(e.name!=="TimeoutError")throw e;}
+    if(gamepad){
+      assert.equal(await page.evaluate(()=>window.padSamples),0,"no gamepad polling before opt-in");
+      const toggle=page.locator("#gamepad-enable");
+      await toggle.tap();
+      await wait(()=>window.padSamples>=5);
+      let moved=false;
+      for(const [index,final] of [[14,68],[15,67],[12,65],[13,66]]){
+        const before=await page.evaluate(()=>({n:window.padWire.length,board:window.board2048(),polls:window.padSamples}));
+        await page.evaluate(i=>window.padIndex=i,index);
+        await wait(()=>window.padSamples>=5);
+        await page.waitForFunction(n=>window.padSamples>=n+10,before.polls,{timeout:8000});
+        const wire=await page.evaluate(n=>window.padWire.slice(n),before.n);
+        assert.equal(wire.length,1,"one real guest UART message during the hold");
+        assert.equal(wire[0][0],1,"pure console input stays on its UART");
+        const encoded=Buffer.from(wire[0].slice(1)).toString("ascii");
+        const packet=/^I ([A-Za-z0-9+/]+={0,2})\n$/.exec(encoded);
+        assert.ok(packet,"real PTY input envelope");
+        const bytes=[...Buffer.from(packet[1],"base64")];
+        assert.ok(bytes.length===3 && bytes[0]===27 && [79,91].includes(bytes[1]) && bytes[2]===final,
+         "exact guest direction payload: "+bytes);
+        await page.evaluate(()=>window.padIndex=-1);
+        const release=await page.evaluate(()=>window.padSamples);
+        await page.waitForFunction(n=>window.padSamples>=n+4,release,{timeout:8000});
+        try{
+          await page.waitForFunction(board=>window.board2048()!==board&&
+           document.querySelectorAll(".apkc-terminal-row")[21]?.textContent.includes("Score:"),before.board,{timeout:12000});
+          moved=true;break;
+        }catch(e){if(e.name!=="TimeoutError")throw e;}
+      }
+      assert(moved,"upstream TUI board did not change after Gamepad-fed arrows");
+      await toggle.tap();
+      const disabled=await page.evaluate(()=>[window.padSamples,window.padWire.length]);
+      await page.evaluate(()=>window.padIndex=12);
+      await page.evaluate(()=>new Promise(r=>{let i=0;function frame(){if(++i>=12)r();else requestAnimationFrame(frame);}requestAnimationFrame(frame);}));
+      assert.deepEqual(await page.evaluate(()=>[window.padSamples,window.padWire.length]),disabled);
+    }else{
+      let moved=false;
+      for(const direction of ["izquierda","derecha","arriba","abajo"]){
+        await page.getByRole("button",{name:"Flecha "+direction,exact:true}).tap();
+        try{
+          await page.waitForFunction(()=>window.board2048()!==window.initialBoard2048&&
+            document.querySelectorAll(".apkc-terminal-row")[21]?.textContent.includes("Score:"),
+            undefined,{timeout:12000});
+          moved=true;break;
+        }catch(e){if(e.name!=="TimeoutError")throw e;}
+      }
+      assert(moved,"upstream TUI board did not change after arrows");
     }
-    assert(moved,"upstream TUI board did not change after arrows");
     await page.getByRole("button",{name:"Cerrar sesión",exact:true}).tap();
     await page.getByText("Sesión cerrada. Puedes volver a abrir el mismo JAR.",{exact:true}).waitFor({timeout:35000});
     assert.equal(await page.locator("#terminal-input").isVisible(),false);
     assert.deepEqual([errors,blocked],[[],[]]);
-    console.log("APKC_OFFICIAL_2048_UNMODIFIED_LANTERNA_TUI_ARROW_AND_CLOSE_OK",digest,mixed?"mixed-default":"terminal");
+    console.log(gamepad?"APKC_OFFICIAL_2048_LANTERNA_GAMEPAD_TUI_ONE_PULSE_AND_CLOSE_OK":
+      "APKC_OFFICIAL_2048_UNMODIFIED_LANTERNA_TUI_ARROW_AND_CLOSE_OK",digest,mixed?"mixed-default":"terminal");
   }catch(error){
     console.error("UPSTREAM_2048_FAIL",await page.evaluate(()=>({status:document.querySelector("#status")?.textContent,
       serial:(window.serial||"").slice(-1500),screen:document.querySelector(".apkc-terminal-grid")?.textContent?.trim()})).catch(()=>({state:"page unavailable"})),
