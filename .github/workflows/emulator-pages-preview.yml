@@ -47,6 +47,10 @@ jobs:
           # Neither fixtures nor the venv are in the uploaded Pages tree.
           "$PY" laboratorio/pages/smoke-menu-android.py "$RUNNER_TEMP/apkc-emulador" \
             "$RUNNER_TEMP/emulator-fixtures/menu.apk" "$RUNNER_TEMP/emulator-fixtures/plain.apk" --hosted-exact-denial
+      - name: Verify the shared Android Menu and session ownership
+        run: |
+          "$RUNNER_TEMP/emulator-browser/bin/python" laboratorio/pages/smoke-menu-compartido.py "$RUNNER_TEMP/apkc-emulador" \
+            "$RUNNER_TEMP/emulator-fixtures/menu.apk" "$RUNNER_TEMP/emulator-fixtures/plain.apk"
       - name: Exercise the common Android surface and original workspace
         run: |
           set -euo pipefail

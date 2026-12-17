@@ -8,6 +8,9 @@ function entradas(menu) {
     ids.add(i.id); return true;
   });
 }
+export function menuAutorizaItem(menu, id) {
+  return entradas(menu).some(item => item.id === id && item.deshabilitado !== true);
+}
 export function crearMenuApp(boton, lista, { abrir, cerrar, pulsar }) {
   let firma = '', visible = false, alAbrir = false, alCerrar = false;
   const doc = lista.ownerDocument;

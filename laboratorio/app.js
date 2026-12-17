@@ -8,7 +8,7 @@ import { crearControlPermisosSimulados, argumentosPermisosAlAbrir } from './perm
 import { mountEmulatorControls } from './shared-emulator.mjs';
 import { identidadInstalada, listarInstaladas, guardarInstalada, abrirInstalada, conInventario, iconosDeInventario } from './instaladas.mjs';
 
-import { crearMenuApp } from './menu-app.js';
+import { crearMenuApp, menuAutorizaItem } from './menu-app.js';
 import { crearControlMetodoExacto } from './metodo-exacto.js';
 
 const $ = id => document.getElementById(id);
@@ -102,7 +102,7 @@ const menuApp = crearMenuApp($('menuAndroid'), $('menuAndroidItems'), {
   pulsar: id => { if (!ocupado) void ordenConGuarda(m => m?.ejecucion?.menu?.abierto === true && menuApp.tiene(id), '--menu-item', id); },
 });
 function actualizarMenuApp() {
-  menuApp.actualizar(modelo?.ejecucion?.menu, !!modelo && host.activo() && !modelo.dialogoVista, ocupado);
+  menuApp.actualizar(modelo?.ejecucion?.menu, !modoCompartido && !!modelo && host.activo() && !modelo.dialogoVista, ocupado);
 }
 function controles() {
   $('abrir').disabled = ocupado;
@@ -640,6 +640,7 @@ async function prepararSuperficieCompartida() {
     const panel = montarSuperficieAndroid($('montaje-compartido'), {
       clave:'laboratorio-compartido',
       pantallaCompleta:true,
+      adaptarMenu:crearMenuApp,
       obtenerReferencia:()=>({hash:$('instaladas').value || ultimaInstalada}),
       // An installed digest identifies immutable bytes. Never reopen a newly
       // selected APK or an alias to whatever was built after this session.
@@ -676,6 +677,10 @@ async function prepararSuperficieCompartida() {
             if (accion === 'modelo') return modelo;
             let args;
             if (accion === 'atras') args=['--atras'];
+            else if (accion === 'menu' && !modelo.dialogoVista && !modelo.ejecucion?.menu?.abierto)
+              args=['--menu'];
+            else if (accion === 'menu-item' && !modelo.dialogoVista && menuAutorizaItem(modelo.ejecucion?.menu,vista))
+              args=['--menu-item',vista];
             else if (accion === 'pulsar' && !modelo.dialogoVista && !modelo.ejecucion?.menu?.abierto &&
               typeof vista === 'string' && vista.length>0 && vista.length<=160 &&
               nodosAplanados(modelo).some(v=>v.nodo?.idRef===vista)) args=['--pulsar',vista];

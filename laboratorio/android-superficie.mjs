@@ -3,7 +3,7 @@ import {mountEmulatorControls} from "./shared-emulator.mjs";
 
 // Surface only. The owner supplies the APK reference, rendering policy and
 // transport; no cross-frame bridge, network, worker creation or OPFS here.
-export function montarSuperficieAndroid(root, {clave, transporte, obtenerReferencia, pintar, vistaEnPunto, referenciaReinicio, pantallaCompleta=false} = {}) {
+export function montarSuperficieAndroid(root, {clave, transporte, obtenerReferencia, pintar, vistaEnPunto, referenciaReinicio, adaptarMenu, pantallaCompleta=false} = {}) {
   if (!root?.ownerDocument || ![obtenerReferencia,pintar,vistaEnPunto].every(fn=>typeof fn==="function"))
     throw new TypeError("Faltan los adaptadores de la superficie Android.");
   const controller=crearSesionAndroid({clave,transporte});
@@ -27,11 +27,40 @@ export function montarSuperficieAndroid(root, {clave, transporte, obtenerReferen
     pantalla.type="button";
     botones.insertBefore(pantalla,cerrar);
   }
-  dom.append(botones,canvas,estado);
+  const botonMenu=typeof adaptarMenu==="function"?doc.createElement("button"):null;
+  const listaMenu=botonMenu?doc.createElement("div"):null;
+  if(botonMenu) {
+    botonMenu.type="button";botonMenu.textContent="Menú Android";
+    listaMenu.id="menu-android-"+clave;listaMenu.hidden=true;
+    listaMenu.setAttribute("role","group");listaMenu.setAttribute("aria-label","Opciones de la aplicación");
+    botonMenu.setAttribute("aria-controls",listaMenu.id);
+    botones.insertBefore(botonMenu,atras);
+  }
+  dom.append(botones);
+  if(listaMenu)dom.append(listaMenu);
+  dom.append(canvas,estado);
   root.append(dom);
   const listeners=new AbortController();
   let dibujo=null, modeloDibujado=null, pending=false, ultimaMedida="", error="";
   let disposing=null, referenciaActiva=null;
+  const menu=botonMenu?adaptarMenu(botonMenu,listaMenu,{
+    abrir:()=>pedirMenu("menu"),
+    cerrar:()=>pedirMenu("atras"),
+    pulsar:vista=>pedirMenu("menu-item",vista),
+  }):null;
+  function pedirMenu(accion,vista) {
+    const s=controller.estado();
+    if(pending||s.ocupada||!s.visible||s.fase!=="lista"||!s.modelo||s.modelo.dialogoVista)return;
+    void operar(async()=>{
+      await controller.ordenar(s.sesion,accion,vista?{vista}:undefined);
+      if(accion==="menu"&&!menu.visible())error="La app no publicó un menú de opciones.";
+    },"Android no respondió al menú.");
+  }
+  if(menu)dom.addEventListener("keydown",event=>{
+    if(event.key!=="Escape"||!menu.visible())return;
+    event.preventDefault();event.stopPropagation();
+    pedirMenu("atras");
+  },{signal:listeners.signal});
   const claseExpandida="apkc-superficie-expandida";
   const ampliada=()=>doc.fullscreenElement===dom||dom.classList.contains(claseExpandida);
   function sincronizarPantalla() {
@@ -83,6 +112,8 @@ export function montarSuperficieAndroid(root, {clave, transporte, obtenerReferen
     cerrar.disabled=pending||s.fase!=="lista";
     if(reiniciar)
       reiniciar.disabled=pending||s.ocupada||!s.visible||s.fase!=="lista"||!referenciaActiva;
+    menu?.actualizar(s.modelo?.ejecucion?.menu,
+      s.visible&&s.fase==="lista"&&!!s.modelo&&!s.modelo.dialogoVista,pending||s.ocupada);
     estado.textContent=error||(s.fase==="lista"?"Android en ejecución":s.fase==="abriendo"?"Abriendo Android…":"Android cerrado");
     if(pantalla&&(!s.visible||s.fase!=="lista")&&ampliada())
       void reducirPantalla().catch(()=>{});
