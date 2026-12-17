@@ -7,7 +7,7 @@ export const emulatorActions = Object.freeze({
   dex: 'DEX avanzado', menu: 'Menú Android', buildRun: 'Compilar y abrir',
 });
 
-export function mountEmulatorControls(root, adapters, { existing = null, reportStatus = null } = {}) {
+export function mountEmulatorControls(root, adapters, { existing = null, reportStatus = null, interruptPower = false } = {}) {
   if (!root || !adapters?.state || !adapters?.actions ||
       typeof adapters.state.read !== 'function' || typeof adapters.state.subscribe !== 'function')
     throw new TypeError('Se requieren raíz, estado y acciones del anfitrión.');
@@ -20,12 +20,17 @@ export function mountEmulatorControls(root, adapters, { existing = null, reportS
   status.setAttribute('role', 'status');
   const nodes = new Map();
   const listeners = new AbortController();
-  let running = false, disposed = false;
+  const running = new Set();
+  let disposed = false;
   // Async operations belong to the host; it can honor signal on teardown.
   // This component never stores APK data or passes ROM paths across hosts.
   const context = Object.freeze({registry, storage, signal: listeners.signal});
   const handler = key => key === 'buildRun' ? compiler?.buildRun : actions[key];
   const supported = key => typeof handler(key) === 'function';
+  // Power may cancel an in-flight open on hosts whose owner already supports
+  // cancellation. A second power action is never admitted while it is running.
+  const ocupado = key => running.size > 0 &&
+    !(key === 'power' && interruptPower === true && !running.has('power'));
   function refresh() {
     if (disposed) return;
     const enabled = state.read()?.enabled ?? {};
@@ -33,14 +38,14 @@ export function mountEmulatorControls(root, adapters, { existing = null, reportS
       const available = supported(key);
       // Never blur a host-owned focused control by disabling it mid-click.
       // run() still rejects concurrent activation, while the host keeps focus.
-      button.disabled = (!existing && running) || !available || enabled[key] !== true;
+      button.disabled = (!existing && ocupado(key)) || !available || enabled[key] !== true;
       if (!existing || !available)
         button.title = available ? '' : 'No disponible en este modo';
     }
   }
   async function run(key) {
-    if (disposed || running || !supported(key) || state.read()?.enabled?.[key] !== true) return;
-    running = true;
+    if (disposed || ocupado(key) || !supported(key) || state.read()?.enabled?.[key] !== true) return;
+    running.add(key);
     if (!existing) status.textContent = '';
     refresh();
     try {
@@ -54,7 +59,7 @@ export function mountEmulatorControls(root, adapters, { existing = null, reportS
         else status.textContent = message;
       }
     } finally {
-      running = false;
+      running.delete(key);
       refresh();
     }
   }

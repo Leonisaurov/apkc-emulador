@@ -104,6 +104,7 @@ const menuApp = crearMenuApp($('menuAndroid'), $('menuAndroidItems'), {
 function actualizarMenuApp() {
   menuApp.actualizar(modelo?.ejecucion?.menu, !modoCompartido && !!modelo && host.activo() && !modelo.dialogoVista, ocupado);
 }
+const cambiosControlAndroid = new Set();
 function controles() {
   $('abrir').disabled = ocupado;
   $('instaladas').disabled = ocupado || $('instaladas').options.length < 2;
@@ -111,20 +112,16 @@ function controles() {
   actualizarPermisosApp();
   metodoExacto.actualizar();
   permisoInicial.disabled = ocupado || !!ultimo;
-  $('atrasAndroid').disabled = ocupado || !modelo || !host.activo();
   actualizarMenuApp();
-  $('reiniciar').disabled = ocupado || !ultimo;
   $('recargarRecursos').disabled = ocupado || !ultimo || !modelo?.paquete || !host.activo();
   const encendido = ocupado || !!ultimo;
-  const puedeReabrir = !!ultimaApertura || !!ultimaInstalada;
   const energia = $('cerrar');
-  energia.disabled = !encendido && !puedeReabrir;
   const etiqueta = encendido ? 'Apagar' : 'Encender';
   $('energia-texto').textContent = etiqueta;
   energia.setAttribute('aria-label', etiqueta + ' el emulador');
   energia.setAttribute('aria-pressed', String(encendido));
-  $('abrirUltima').disabled = ocupado || !puedeReabrir;
   canvas.setAttribute('aria-busy', String(ocupado));
+  for (const avisar of cambiosControlAndroid) avisar();
 }
 function marcarApkActiva(ficha) {
   apkActiva = ficha;
@@ -486,28 +483,25 @@ $('abrirInstalada').onclick = () => {
 };
 marco.ondragover = e => e.preventDefault();
 marco.ondrop = e => { e.preventDefault(); const f = e.dataTransfer.files[0]; if (f && !ocupado) arrancar(f); };
-$('atrasAndroid').onclick = () => { if (modelo && host.activo()) void orden('--atras'); };
 function abrirUltima() {
   if (ocupado) return;
-  if (ultimaApertura) arrancar(ultimaApertura.file, ultimaApertura.yaInstalada);
+  if (ultimaApertura) return arrancar(ultimaApertura.file, ultimaApertura.yaInstalada);
   else if (ultimaInstalada) {
     const hash = ultimaInstalada;
-    arrancar(() => abrirInstalada(hash), true);
+    return arrancar(() => abrirInstalada(hash), true);
   }
 }
-$('abrirUltima').onclick = abrirUltima;
-$('reiniciar').onclick = () => { if (ultimo && !ocupado) abrirUltima(); };
 function apagarActivo() {
   detenerReloj(); epoca++; ocupado = false; host.cerrar(); modelo = null; ultimo = null; desplazamiento = 0;
   cerrarCampo(); pintar();
   status(ultimaApertura || ultimaInstalada ? 'Emulador apagado. Puedes volver a abrir la última APK.' : 'Emulador apagado. Abre o arrastra un archivo.');
   controles();
 }
-$('cerrar').onclick = () => {
+function alternarEnergia() {
   if (modoCompartido) return;
-  if (!ocupado && !ultimo) { abrirUltima(); return; }
-  apagarActivo();
-};
+  if (!ocupado && !ultimo) return abrirUltima();
+  return apagarActivo();
+}
 const opciones = $('opciones'), resumenOpciones = opciones.querySelector('summary');
 // The settings panel is positioned below the whole toolbar, which can wrap
 // at any viewport width. Bound the panel, not the document or the canvas.
@@ -600,16 +594,30 @@ async function alternarCompleta() {
   }
   sincronizarCompleta();
 }
-// Bind only fullscreen to the shared component; preserve the exact lifecycle,
-// native/fallback implementation, existing button, label, and viewport.
+// Both hosts use the same toolbar, but only this host owns the session.
 const fullscreen = $('completa');
 const sharedControls = mountEmulatorControls(fullscreen.parentElement, {
   state: {
-    read: () => ({enabled: {fullscreen: true}}), // CSS fallback also works without Permissions Policy
-    subscribe: () => () => {},
+    read: () => {
+      const libre = !modoCompartido && !ocupado;
+      const reabrible = !!ultimaApertura || !!ultimaInstalada;
+      return {enabled: {
+        back: libre && !!modelo && host.activo(),
+        restart: libre && !!ultimo,
+        openLast: libre && reabrible,
+        power: !modoCompartido && (ocupado || !!ultimo || reabrible),
+        fullscreen: !modoCompartido,
+      }};
+    },
+    subscribe(avisar) {
+      cambiosControlAndroid.add(avisar);
+      return () => cambiosControlAndroid.delete(avisar);
+    },
   },
-  actions: { fullscreen: alternarCompleta },
-}, {existing: {fullscreen}, reportStatus: status});
+  actions: {back: () => orden('--atras'), restart: abrirUltima, openLast: abrirUltima,
+    power: alternarEnergia, fullscreen: alternarCompleta},
+}, {existing: {back: $('atrasAndroid'), restart: $('reiniciar'), openLast: $('abrirUltima'),
+  power: $('cerrar'), fullscreen}, reportStatus: status, interruptPower:true});
 // El único dibujo activo viene del pintor de Studio.
 document.addEventListener('visibilitychange', () => { if (document.hidden) detenerReloj(); else programarReloj(); });
 window.addEventListener('pagehide', event => {

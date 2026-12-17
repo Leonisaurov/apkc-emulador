@@ -74,6 +74,19 @@ const server = http.createServer((req,res) => {
       await frame().waitForFunction(() => document.querySelector('#vista-previa').getAttribute('aria-busy') === 'false');
       assert.notEqual(await canvas.getAttribute('data-sesion'),session);
       assert.deepEqual(await marked(),[hashB]);
+      const sessionB=await canvas.getAttribute('data-sesion');
+      await android.locator('#atrasAndroid').click();
+      await frame().waitForFunction(() => document.querySelector('#vista-previa').getAttribute('aria-busy') === 'false');
+      assert.equal(await canvas.getAttribute('data-sesion'),sessionB);
+      assert.equal(await canvas.getAttribute('data-instancias-sesion'),'1');
+      await list.selectOption(hashA);
+      await android.locator('#reiniciar').click();
+      await frame().waitForFunction(previous=>document.querySelector('#vista-previa').dataset.sesion!==previous &&
+        document.querySelector('#vista-previa').getAttribute('aria-busy')==='false',sessionB);
+      await label(hashB);
+      assert.deepEqual(await marked(),[hashB]);
+      assert.equal(await list.inputValue(),hashA);
+      await list.selectOption(hashB);
       await android.locator('#cerrar').click();
       assert.equal(await status.textContent(),'');
       assert.deepEqual(await marked(),[]);
