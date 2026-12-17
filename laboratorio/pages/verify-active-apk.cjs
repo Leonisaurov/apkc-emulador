@@ -64,9 +64,38 @@ const server = http.createServer((req,res) => {
       const marked=()=>list.locator('option').evaluateAll(opts=>opts.filter(o=>o.text.startsWith('En ejecución ·')).map(o=>o.value));
       assert.deepEqual(await marked(),[hashA]);
       assert.equal(await list.inputValue(),hashB);
+      const observarLienzo = () => {
+        const c = document.querySelector('#vista-previa');
+        const contexto = c.getContext('2d');
+        window.__pausaAndroid = {pintadas:0, dimensiones:0};
+        for (const nombre of ['fillRect','clearRect','fillText','drawImage']) {
+          const base = contexto[nombre];
+          contexto[nombre] = function(...args) {
+            window.__pausaAndroid.pintadas++;
+            return base.apply(this,args);
+          };
+        }
+        new MutationObserver(cambios => {
+          window.__pausaAndroid.dimensiones += cambios.length;
+        }).observe(c,{attributes:true,attributeFilter:['width','height']});
+      };
+      await frame().evaluate(observarLienzo);
+      const captura = () => frame().evaluate(() => {
+        const c = document.querySelector('#vista-previa');
+        return {width:c.width,height:c.height,...window.__pausaAndroid,oculto:document.hidden};
+      });
+      const antes = await captura();
       await tab('Java 8 JAR').click();
+      // Parent tab switching is not document visibility, even on touch.
+      // A resize must not clear/paint the off-screen Android surface.
+      await page.setViewportSize({width:mobile ? 390 : 990,height:780});
+      await page.evaluate(() => new Promise(ok => requestAnimationFrame(() => requestAnimationFrame(ok))));
+      assert.deepEqual(await captura(),antes,'hidden Android must not repaint or reset the surface');
       await tab('Android APK').click();
+      await frame().waitForFunction(antes => window.__pausaAndroid.pintadas > antes.pintadas,antes);
+      assert.equal((await captura()).oculto,false);
       assert.equal(await canvas.getAttribute('data-sesion'),session);
+      console.log('ANDROID_HIDDEN_NOT_PAINTED_SESSION_PRESERVED mobile='+mobile);
       assert.equal(await list.inputValue(),hashB);
       assert.deepEqual(await marked(),[hashA]);
       await android.locator('#abrirInstalada').click();

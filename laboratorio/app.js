@@ -12,7 +12,13 @@ import { crearMenuApp, menuAutorizaItem } from './menu-app.js';
 import { crearControlMetodoExacto } from './metodo-exacto.js';
 
 const $ = id => document.getElementById(id);
-const modoCompartido = new URLSearchParams(location.search).get('superficie') === '1';
+const parametros = new URLSearchParams(location.search);
+const modoCompartido = parametros.get('superficie') === '1';
+// Ocultar un iframe no cambia visibilityState de su documento. Solo el
+// contenedor Android del espacio de trabajo puede pausar este panel.
+const panelTrabajo = parametros.get('panel') === '1' &&
+  window.frameElement?.parentElement?.id === 'panel-android' ? window.frameElement.parentElement : null;
+const androidVisible = () => !document.hidden && !panelTrabajo?.hidden;
 let titularCompartido = null;
 const permisoInicial = $('permisoAlmacen'), reusarPermisos = $('reusarPermisos');
 const guardarPermisos = $('guardarPermisos'), olvidarPermisos = $('olvidarPermisos');
@@ -197,6 +203,7 @@ function negro() {
   actualizarMenuApp();
 }
 function pintar() {
+  if (!androidVisible()) return;
   if (!modelo) { negro(); return; }
   pintado = visorAndroid.pintar(modeloConMinimos(modelo), {
     ancho: canvas.clientWidth, alto: canvas.clientHeight, desplazamiento,
@@ -204,6 +211,7 @@ function pintar() {
 }
 const pantallaMarco = crearControlMarco($('config-pantalla'), ajustarMarco);
 function ajustarMarco() {
+  if (!androidVisible()) return;
   // Solo cambia la superficie de pintura: el worker y el modelo Android no se reinician.
   const {ancho, alto} = pantallaMarco.medida();
   const disponible = marco.parentElement.getBoundingClientRect();
@@ -245,7 +253,7 @@ async function ejecutar(argv, turno, {menuOpcional=false}={}) {
 function detenerReloj() { if (pulso !== null) clearTimeout(pulso); pulso = null; marcaReloj = null; }
 function programarReloj() {
   if (modoCompartido) return; // la superficie optativa no ofrece reloj ni gestos de sesión
-  if (pulso !== null || avanceReloj || ocupado || gesto?.tactil || document.hidden || relojSuspendido ||
+  if (pulso !== null || avanceReloj || ocupado || gesto?.tactil || !androidVisible() || relojSuspendido ||
       !host.activo() || modelo?.ejecucion?.relojPendiente !== true) {
     if (!avanceReloj && pulso === null) marcaReloj = null;
     return;
@@ -253,7 +261,7 @@ function programarReloj() {
   if (marcaReloj === null) marcaReloj = performance.now();
   pulso = setTimeout(() => {
     pulso = null;
-    if (ocupado || document.hidden || !host.activo() || modelo?.ejecucion?.relojPendiente !== true) { marcaReloj = null; return; }
+    if (ocupado || !androidVisible() || !host.activo() || modelo?.ejecucion?.relojPendiente !== true) { marcaReloj = null; return; }
     const turno = epoca;
     // Compensa el tiempo de la respuesta anterior sin saltos ilimitados.
     const ahora = performance.now();
@@ -735,9 +743,19 @@ const visorAndroid = montarAndroidPredeterminado({canvas, visor:{pintar:pintarMo
   power: $('cerrar'), fullscreen, reload: $('recargarRecursos'), locale: $('aplicarIdiomaActivo')}, reportStatus: status, interruptPower:true},
 });
 // El único dibujo activo viene del pintor de Studio.
-document.addEventListener('visibilitychange', () => { if (document.hidden) detenerReloj(); else programarReloj(); });
+let androidEstabaVisible = androidVisible();
+function sincronizarVisibilidadAndroid() {
+  const visible = androidVisible();
+  if (visible === androidEstabaVisible) return;
+  androidEstabaVisible = visible;
+  if (visible) { ajustarMarco(); programarReloj(); }
+  else detenerReloj();
+}
+document.addEventListener('visibilitychange', sincronizarVisibilidadAndroid);
+const visibilidadPanel = panelTrabajo && new MutationObserver(sincronizarVisibilidadAndroid);
+visibilidadPanel?.observe(panelTrabajo, {attributes:true, attributeFilter:['hidden']});
 window.addEventListener('pagehide', () => {
-  detenerReloj(); epoca++; host.cerrar('Página cerrada');
+  visibilidadPanel?.disconnect(); detenerReloj(); epoca++; host.cerrar('Página cerrada');
 });
 ajustarMarco(); controles();
 refrescarInstaladas().catch(e => log('Biblioteca local no disponible: ' + e.message));
@@ -846,8 +864,14 @@ async function prepararSuperficieCompartida() {
         },
       },
     });
-    document.addEventListener('visibilitychange',()=>panel.visible(!document.hidden));
-    panel.visible(!document.hidden);
+    const comunicarVisibilidad = () => panel.visible(androidVisible());
+    document.addEventListener('visibilitychange',comunicarVisibilidad);
+    if (panelTrabajo) {
+      const visibilidad = new MutationObserver(comunicarVisibilidad);
+      visibilidad.observe(panelTrabajo, {attributes:true, attributeFilter:['hidden']});
+      window.addEventListener('pagehide', () => visibilidad.disconnect(), {once:true});
+    }
+    panel.visible(androidVisible());
     window.addEventListener('pagehide',e=>{if (!e.persisted) void panel.dispose().catch(()=>{});});
   } catch (error) {status(error.message);}
 }
