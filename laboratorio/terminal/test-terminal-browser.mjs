@@ -846,6 +846,22 @@ try{
     console.log("APKC_TERMINAL_CHROMIUM_SIXEL_ITERM_KITTY_EXACT_PIXELS_OK");
     console.log("APKC_TERMINAL_CHROMIUM_MULTIPART_ITERM_KITTY_ATOMIC_PIXELS_OK");
   }
+  const backdrop=await page.evaluate(async()=>{
+    const {mountTerminal}=await import("/view.mjs");
+    const host=document.createElement("div"), e=new TextEncoder();
+    document.body.append(host);
+    const term=mountTerminal(host,{cols:12,rows:8});
+    const raster=(params)=>'\x1bP7;'+params+'q"1;1;1;2#2;2;100;0;0@\x1b\\';
+    try{
+      for(const byte of e.encode(raster(0)+"\x1b[?5h\x1b[2;1H"+raster(2)+
+          "\x1b[3;1H"+raster(1)+"\x1b[?5l"))term.output(Uint8Array.of(byte));
+      await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+      return [...host.querySelectorAll("canvas.apkc-terminal-image")].map(c=>
+        [...c.getContext("2d").getImageData(0,0,1,2).data]);
+    }finally{term.destroy();host.remove();}
+  });
+  assert.deepEqual(backdrop,[[255,0,0,255,16,21,29,255],[255,0,0,255,228,233,240,255],[255,0,0,255,0,0,0,0]]);
+  console.log("APKC_CHROMIUM_TOUCH_SIXEL_OPAQUE_AND_TRANSPARENT_BACKGROUND_OK");
   // The actual view emits the response into the same byte input as keystrokes,
   // even when unfocused; screen mutations that follow the query cannot change it.
   const query=execFileSync("tput",["-T","xterm-256color","u7"]);

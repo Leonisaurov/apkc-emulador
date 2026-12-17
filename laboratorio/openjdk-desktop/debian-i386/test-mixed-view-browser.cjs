@@ -158,6 +158,8 @@ const server=http.createServer((q,r)=>{
     await visible(terminal,true);
     await page.getByText("first-local-line",{exact:true}).waitFor();
     assert(await canvas.isHidden() && await toggle.isHidden());
+    const status=page.locator("#status");
+    assert.equal(await status.textContent(),"Consola Java lista.", "wrong-lane mapping cannot change status");
     await page.locator("#terminal-enter").tap();
     assert(await page.evaluate(()=>sent.some(([port,msg])=>port===2&&msg==="I DQ==\n")));
     if(gamepad){
@@ -176,6 +178,11 @@ const server=http.createServer((q,r)=>{
       line(0,png(64,48)); // wrong geometry
     },live);
     assert(await canvas.isHidden());
+    assert.equal(await status.textContent(),"Ventana X11 detectada. Preparando la primera imagen…");
+    await visible(terminal,true);
+    assert(await toggle.isHidden());
+    await page.evaluate(()=>line(2,"APKC_TTY_DATA "+btoa("\r\nduring-first-frame")));
+    await page.getByText("during-first-frame",{exact:true}).waitFor();
     if(wide){
       await page.evaluate(()=>line(0,png(1024,768)));
       assert(await canvas.isHidden(),"wide frame without the guest geometry marker");
@@ -184,6 +191,7 @@ const server=http.createServer((q,r)=>{
     await page.evaluate(wide=>line(0,wide?png(1024,768):png()),wide);
     await visible(canvas,true);
     await visible(terminal,false);
+    assert.equal(await status.textContent(),"Ventana X11 de la aplicación lista.");
     assert.equal(await toggle.textContent(),"Ver consola");
     assert.equal(await toggle.getAttribute("aria-controls"),"guest-terminal");
     if(gamepad){

@@ -53,6 +53,17 @@ for(const cancel of ["\x18","\x1a"]){
 }
 console.log("APKC_TERMINAL_IMAGE_STREAM_LIMITS_ERASE_SCROLL_AND_SCREEN_ISOLATION_OK");
 
+const backdrop=new TerminalModel(12,4);
+const paintSixel=(seq)=>{for(const byte of enc.encode(seq))backdrop.write(Uint8Array.of(byte));};
+const raster=(params)=>'\x1bP'+params+'q"1;1;1;2#2;2;100;0;0@\x1b\\';
+paintSixel(raster("")+"\x1b[2;1H"+raster("7;2")+"\x1b[?5h\x1b[3;1H"+raster("7;0")+
+  "\x1b[4;1H"+raster("7;1")+"\x1b[?5l");
+assert.deepEqual(backdrop.screen.images.map(i=>Array.from(i.rgba)),[
+  [255,0,0,255,16,21,29,255],[255,0,0,255,16,21,29,255],
+  [255,0,0,255,228,233,240,255],[255,0,0,255,0,0,0,0]
+],"opaque SIXEL snapshots only the virtual background; transparency and explicit RGB are unchanged");
+console.log("APKC_TERMINAL_SIXEL_OPAQUE_BACKGROUND_SNAPSHOTS_VIRTUAL_PANE_OK");
+
 const across=new TerminalModel(8,5), feedAcross=s=>across.write(enc.encode(s));
 feedAcross("\x1b[1;1H"+small+"\x1b[2;1H"+small+"\x1b[2;4H"+small+"\x1b[3;8H"+kitty);
 assert.deepEqual(across.screen.images.map(i=>[i.x,i.y]),[[0,0],[0,1],[3,1],[7,2]]);

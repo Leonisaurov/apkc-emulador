@@ -373,7 +373,11 @@ terminal externo ni convertir la salida invitada en HTML o URLs:
 
 Las imágenes se anclan a la celda actual sin mover el cursor. iTerm2 acepta
 tamaño en píxeles, celdas o porcentaje de la sesión y la opción de estirar;
-SIXEL aplica la proporción vertical/horizontal del raster. Cuando un borrado de
+SIXEL aplica la proporción vertical/horizontal del raster. Los píxeles sin
+dato usan el fondo base del panel virtual (incluido el modo inverso al
+recibir la imagen) con P2=0/2; P2=1 conserva la transparencia. No se consulta
+el fondo del anfitrión ni la celda de texto. Véase la
+[guía DEC VT330/VT340 §2.14](https://vt100.net/dec/ek-vt3xx-hr-002.pdf#page=106). Cuando un borrado de
 texto alcanza solo la mitad de un carácter de dos columnas, desaparecen las
 imágenes SIXEL o iTerm2 ancladas sobre cualquiera de las dos mitades. Esto no
 cambia el borrado independiente de las imágenes Kitty. La geometría no cambia

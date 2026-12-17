@@ -31,6 +31,9 @@ export function virtualPaletteColor(index,reverse=false){
   return PALETTE[(reverse?INVERSE_NEUTRALS.get(index):undefined)??index];
 }
 const oscRgb=hex=>hex.slice(1).match(/../g).map(c=>c+c).join("/");
+const rgbChannels=hex=>Object.freeze(hex.slice(1).match(/../g).map(channel=>parseInt(channel,16)));
+const SIXEL_PANE_BACKGROUND=rgbChannels(DEFAULT_TERMINAL_BG);
+const SIXEL_REVERSE_BACKGROUND=rgbChannels(DEFAULT_TERMINAL_FG);
 export const MAX_TERMINAL_REPLY_BURST=8;
 export const MAX_DSR_BURST=MAX_TERMINAL_REPLY_BURST; // existing status-report test/API alias
 const BASIC_DEVICE_ATTRIBUTES="\x1b[?1;0c"; // VT100 class, no optional hardware/extensions.
@@ -315,7 +318,14 @@ export class TerminalModel {
     if(!piece&&this.remainingGraphics===0){this.resetGraphicTransfers();return;}
     if(!piece)this.remainingGraphics--;
     let decoded=null;
-    if(mode==="sixel")decoded=decodeSixel(this.graphicHead,payload);
+    if(mode==="sixel"){
+      // DEC P2=0/2 fills unset bits with the current background. Snapshot
+      // only this virtual pane's default background, never a host color;
+      // P2=1 remains transparent inside the decoder.
+      decoded=decodeSixel(this.graphicHead,payload,{
+        background:this.reverseScreen?SIXEL_REVERSE_BACKGROUND:SIXEL_PANE_BACKGROUND,
+      });
+    }
     else if(mode==="osc")decoded=this.itermMultipart.record(payload)??(payload.startsWith("File=")?decodeItermImage(payload):null);
     else if(mode==="apc")decoded=this.kittyMultipart.push(payload);
     if(!decoded)return;

@@ -514,6 +514,12 @@ for (const button of [document.getElementById("terminal-fit-width"), terminalWor
   button.addEventListener("click", fitTerminalWidth);
 }
 
+function mixedConsoleStatus(run) {
+  if (run.graphicsFailed) return "La ventana X11 dejó de estar disponible. La consola Java sigue activa.";
+  if (run.graphicsMapped && !run.graphicsReady) return "Ventana X11 detectada. Preparando la primera imagen…";
+  return "Consola Java lista.";
+}
+
 function mixedView(run, graphical, focus = false) {
   if (active !== run || !run.mixed || !run.terminalView || (graphical && !run.graphicsReady)) return;
   // A first window still needs to be detected while text is visible.
@@ -534,9 +540,7 @@ function mixedView(run, graphical, focus = false) {
   mixedToggle.textContent = graphical ? "Ver consola" : "Ver ventana";
   mixedToggle.setAttribute("aria-controls", graphical ? "guest-terminal" : "openjdk");
   syncGamepad(run);
-  status.textContent = graphical ? "Ventana X11 de la aplicación lista." : run.graphicsFailed
-    ? "La ventana X11 dejó de estar disponible. La consola Java sigue activa."
-    : "Consola Java lista.";
+  status.textContent = graphical ? "Ventana X11 de la aplicación lista." : mixedConsoleStatus(run);
   if (focus) {
     if (graphical) canvas.focus({preventScroll:true});
     else run.terminalView.focus();
@@ -585,6 +589,12 @@ function observeBoot(run, line) {
   if (line === "APKC_LOCAL_JAR_STARTED_AS_UID_1000") run.startup?.started();
   if (line === "APKC_LOCAL_JAR_WINDOW_MAPPED" && run.lifecycle.acceptsFrame()) {
     if (!run.mixed) run.startup?.mapped();
+    else if (run.mixedMarker && !run.graphicsFailed && !run.graphicsReady && !run.closing) {
+      run.graphicsMapped = true;
+      // Mapping is not a decoded image. Leave the live console and its
+      // focus intact throughout a potentially slow first capture.
+      status.textContent = mixedConsoleStatus(run);
+    }
   }
   return true;
 }
