@@ -11,6 +11,9 @@ assert(synth.length<8192);
 const concurrent=process.env.APKC_STUDIO_CONCURRENT_WITNESS==="1";
 const guarded=process.env.APKC_STUDIO_GUARDED_WITNESS==="1";
 const transporte=process.env.APKC_STUDIO_TRANSPORT_WITNESS==="1";
+const superficie=process.env.APKC_STUDIO_SURFACE_WITNESS==="1";
+const initialModules=new Map(["android-superficie.mjs","android-session.mjs","shared-emulator.mjs"].map(n=>
+  [n,()=>fs.readFileSync(path.join(__dirname,n))]));
 const controller=fs.readFileSync(path.join(__dirname,"android-session.mjs"));
 const prefix="/apkc-studio/";
 const mime={".js":"text/javascript",".mjs":"text/javascript",".wasm":"application/wasm",".json":"application/json",
@@ -19,6 +22,7 @@ const server=http.createServer((req,res)=>{
   const pathname=new URL(req.url,"http://127.0.0.1").pathname;
   if(req.method!=="GET"||!pathname.startsWith(prefix)) return res.writeHead(404).end();
   const send=(data,contentType)=>res.writeHead(200,{"Content-Type":contentType}).end(data);
+  if(initialModules.has(pathname.slice(prefix.length))) return send(initialModules.get(pathname.slice(prefix.length))(),"text/javascript");
   if(pathname===prefix+"__session-test-controller.mjs") return send(controller,"text/javascript");
   if(pathname===prefix+"__session-test-callback.apk") return send(synth,"application/vnd.android.package-archive");
   try{
@@ -67,7 +71,7 @@ const server=http.createServer((req,res)=>{
     await p.waitForFunction(()=>/34 verificada por huella/i.test(document.querySelector("#estado-jar").textContent),null,{timeout:45000});
     await p.locator("#compilar-debug").click();
     await p.waitForFunction(()=>/v2.*ok/i.test(document.querySelector("#estado-verificacion").textContent),null,{timeout:60000});
-    const roundTrip=p.evaluate(async ({concurrent,guarded,transporte})=>{
+    const roundTrip=p.evaluate(async ({concurrent,guarded,transporte,superficie})=>{
       const {hospedador,PREVIA_PANEL}=await import("./pestana.js");
       const {modeloDeSalida}=await import("./vista-previa.js");
       const {crearSesionAndroid}=await import("./__session-test-controller.mjs");
@@ -346,16 +350,96 @@ const server=http.createServer((req,res)=>{
           verify(compilerWorkers.size===1&&ended.length===0,"Studio facade replaced compiler worker");
           verify(JSON.stringify(await inventario())===JSON.stringify(antes),"Studio facade mutated protected files");
         }
+        let surfaceWitness=null;
+        if(superficie) {
+          const {montarSuperficieAndroid}=await import("./android-superficie.mjs");
+          const {pintarModelo,modeloConMinimos}=await import("./vista-previa.js");
+          const {oyenteEnPunto}=await import("./previa-panel.js");
+          const host=document.createElement("div");
+          host.id="qa-shared-surface";
+          Object.assign(host.style,{position:"fixed",inset:"24px auto auto 24px",zIndex:"9999",background:"#111",width:"320px"});
+          document.body.append(host);
+          let dibujado;
+          const hit=(d,x,y)=>{
+            if(!d?.valida||d.modelo?.dialogoVista||d.modelo?.ejecucion?.menu?.abierto)return null;
+            const top=d.decor?.arriba||0, bottom=d.decor?.abajo||0;
+            if(y<top||y>=d.alto-bottom)return null;
+            return oyenteEnPunto(d.modelo,d.ancho,d.alto,x,y-top)?.idRef??null;
+          };
+          const montado=montarSuperficieAndroid(host,{clave:"studio-surface-witness",
+            transporte:hospedador.transporteAndroidGuardado(),obtenerReferencia:()=>ref,
+            pintar:(canvas,modelo,tam)=>(dibujado=pintarModelo(canvas,modeloConMinimos(modelo),tam)),
+            vistaEnPunto:hit});
+          const cuadro=host.querySelector("canvas");
+          Object.assign(cuadro.style,{width:"300px",height:"430px"});
+          window.__androidSurfaceTest={
+            estado:montado.estado, visible:montado.visible,
+            punto(){
+              if(!dibujado?.valida)return null;
+              const rect=cuadro.getBoundingClientRect();
+              for(let y=1;y<dibujado.alto;y+=3)for(let x=1;x<dibujado.ancho;x+=3)
+                if(["id/abrir","0x7f010000"].includes(hit(dibujado,x,y)))
+                  return {x:rect.left+x*rect.width/dibujado.ancho,y:rect.top+y*rect.height/dibujado.alto};
+              return null;
+            },
+            terminado:null,
+          };
+          try {
+            await new Promise((resolve,reject)=>{
+              window.__androidSurfaceTest.terminado=resolve;
+              setTimeout(()=>reject(Error("Studio DOM Android witness timeout")),50000);
+            });
+            verify(montado.estado().fase==="cerrada","shared surface did not close");
+            surfaceWitness={nativeCanvas:true,iframe:host.querySelectorAll("iframe").length,closed:true};
+          }finally{
+            delete window.__androidSurfaceTest;await montado.dispose();host.remove();
+          }
+          verify(compilerWorkers.size===1&&ended.length===0,"DOM surface replaced compiler");
+          verify(JSON.stringify(await inventario())===JSON.stringify(antes),"DOM surface changed project files");
+        }
         return { fixture:ref.sha256, initialPreviewWasLive:inicial.cerrada,
           apkCompilada:antes["/proyecto/build/app.apk"], protectedFiles:protegidas.length,
           compilerWorkers:compilerWorkers.size, terminated:ended.length,
           appSessionCloses:cierres, referenceReads:relecturas, previewPanelPresent:!!PREVIA_PANEL,
-          overlap, unscopedCloseDisplaced, leaseWitness, studioTransportWitness };
+          overlap, unscopedCloseDisplaced, leaseWitness, studioTransportWitness, surfaceWitness };
       }finally{
         try { await control.destruir(); }
         finally { await hospedador.limpiar(prueba); }
       }
-    },{concurrent,guarded,transporte});
+    },{concurrent,guarded,transporte,superficie});
+    roundTrip.catch(()=>{}); // Always observe failures while driving page interactions.
+    if(superficie) {
+      await Promise.race([p.waitForFunction(()=>!!window.__androidSurfaceTest,null,{timeout:30000}),roundTrip]);
+      const mount=p.locator("#qa-shared-surface");
+      await mount.getByRole("button",{name:"Abrir APK",exact:true}).click();
+      await p.waitForFunction(()=>window.__androidSurfaceTest?.estado().fase==="lista");
+      console.log("APKC_STUDIO_DOM_SURFACE_OPENED");
+      const inicial=await p.evaluate(()=>window.__androidSurfaceTest.estado().sesion);
+      const canvas=mount.locator("canvas");
+      const imagen=await canvas.evaluate(c=>c.toDataURL());
+      await p.waitForFunction(()=>!!window.__androidSurfaceTest?.punto(),null,{timeout:7000});
+      const punto=await p.evaluate(()=>window.__androidSurfaceTest.punto());
+      assert(await p.evaluate(({x,y})=>document.elementFromPoint(x,y)?.tagName==="CANVAS",punto));
+      await p.mouse.click(punto.x,punto.y);
+      await p.waitForFunction(()=>window.__androidSurfaceTest?.estado().modelo?.actividad.endsWith("SegundaActivity"));
+      console.log("APKC_STUDIO_DOM_SURFACE_CLICKED");
+      assert.notEqual(await canvas.evaluate(c=>c.toDataURL()),imagen);
+      await p.evaluate(()=>window.__androidSurfaceTest.visible(false));
+      assert(!(await canvas.isVisible()));
+      await p.evaluate(()=>window.__androidSurfaceTest.visible(true));
+      assert(await canvas.isVisible());
+      assert.equal(await p.evaluate(()=>window.__androidSurfaceTest.estado().sesion),inicial);
+      const atras=mount.getByRole("button",{name:"Atrás Android",exact:true});
+      await atras.click();
+      await p.waitForFunction(()=>JSON.stringify(window.__androidSurfaceTest?.estado().modelo).includes("Android recibió Atrás"));
+      await p.waitForFunction(()=>!window.__androidSurfaceTest?.estado().ocupada);
+      await atras.click();
+      await p.waitForFunction(()=>window.__androidSurfaceTest?.estado().modelo?.actividad.endsWith("MainActivity"));
+      assert(await p.evaluate(()=>JSON.stringify(window.__androidSurfaceTest.estado().modelo).includes("Pulsos: 1")));
+      await mount.getByRole("button",{name:"Cerrar Android",exact:true}).click();
+      await p.waitForFunction(()=>window.__androidSurfaceTest?.estado().fase==="cerrada");
+      await p.evaluate(()=>window.__androidSurfaceTest.terminado());
+    }
     const witness=await Promise.race([roundTrip,new Promise((_,reject)=>{
       timeout=setTimeout(()=>reject(Error("Studio controller witness timed out")),90000);
     })]);
