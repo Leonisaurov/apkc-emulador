@@ -1863,6 +1863,9 @@ function textoVisibleDe(nodo) {
 // LinearLayout sin texto propio. Dos contenedores con el mismo rect son el mismo hueco repetido
 // por el inflater, así que se cuentan una sola vez. Devuelve coordenadas del modelo, en dp.
 export function regionesDeLista(modelo) {
+  // Tras ejecutar el adaptador, cero o una fila son resultados válidos. Los
+  // marcadores solo tienen sentido en una vista previa estática sin ejecución.
+  if (modelo?.ejecucion) return [];
   const salida = [];
   const pantalla = (modelo && modelo.pantalla) || PANTALLA_POR_DEFECTO;
   const yPantalla = aNumeroOFinito(pantalla.y);
@@ -2056,7 +2059,7 @@ function listaDeFilasReales(modelo) {
       }
       if (icono && etiqueta) filas.push(hijo);
     }
-    if (filas.length >= 2) return { contenedor: nodo, filas };
+    if (filas.length >= (modelo.ejecucion ? 1 : 2)) return { contenedor: nodo, filas };
   }
   return null;
 }

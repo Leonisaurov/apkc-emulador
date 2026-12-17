@@ -158,3 +158,63 @@ func TestEmitStandalonePaintFixture(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestEmitStandaloneEditTextFixture(t *testing.T) {
+	out := os.Getenv("APKC_MENU_FIXTURES")
+	if out == "" {
+		t.Fatal("private destination missing")
+	}
+	const source = `package com.hola.contador;
+import android.app.*;
+import android.os.*;
+import android.view.*;
+import android.widget.*;
+
+public class MainActivity extends Activity {
+    TextView field;
+    @Override public void onCreate(Bundle state) {
+        super.onCreate(state);
+        setContentView(R.layout.main);
+        field = (TextView) findViewById(R.id.total);
+        findViewById(R.id.pulsar).setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                TextView result = (TextView) v;
+                result.setText("RECEIVED " + field.getText());
+            }
+        });
+    }
+}
+`
+	dex := dexDeFuentes(t, fuenteJava{nombre: "R.java", contenido: rContador(t)},
+		fuenteJava{nombre: "MainActivity.java", contenido: source})
+	layout := layoutDelContador()
+	field, button := layout.raiz.hijos[0], layout.raiz.hijos[1]
+	field.nombre = "EditText"
+	for _, attr := range []*atributoEscribir{&field.attrs[4], &button.attrs[3]} {
+		if attr.nombre != "text" {
+			t.Fatal("pinned layout fixture changed")
+		}
+	}
+	field.attrs[2].datos = 0xffffffff
+	field.attrs[4].texto = "Edit here"
+	button.attrs[3].texto = "SEARCH"
+	manifest, err := escribeAXML(manifiestoDelContador())
+	if err != nil {
+		t.Fatal(err)
+	}
+	xml, err := escribeAXML(layout)
+	if err != nil {
+		t.Fatal(err)
+	}
+	arsc, err := escribeTablaRecursos(tablaDelContador())
+	if err != nil {
+		t.Fatal(err)
+	}
+	apk := zipDeEntradas(t, map[string][]byte{
+		"AndroidManifest.xml": manifest, "res/layout/main.xml": xml,
+		"resources.arsc": arsc, "classes.dex": dex,
+	})
+	if err := os.WriteFile(filepath.Join(out, "edittext.apk"), apk, 0600); err != nil {
+		t.Fatal(err)
+	}
+}

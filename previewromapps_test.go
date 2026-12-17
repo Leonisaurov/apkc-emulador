@@ -239,3 +239,38 @@ func TestAvisosDelGestorRegistranUnSoloHelper(t *testing.T) {
 		t.Errorf("el aviso de canRead desapareció: %s", avisos)
 	}
 }
+
+func TestInventarioRealEliminaMuestrasYDuplicados(t *testing.T) {
+	for _, contenido := range []string{"{}", `{"apps":[]}`, `{"apps":[{"paquete":"org.demo","etiqueta":"anterior"},{"paquete":"org.demo","etiqueta":"duplicada"}]}`} {
+		t.Run(contenido, func(t *testing.T) {
+			rom, err := cargaRom(ficheroRomDePrueba(t, contenido), nil, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			rom.fijaInventarioReal("org.demo", "Etiqueta medida", ".Main")
+			m := maquinaDeStubs()
+			m.rom = rom
+			filas := paquetesDelPackageManager(t, m)
+			if len(filas) != 1 {
+				t.Fatalf("debe quedar exactamente una app; se obtuvieron %d", len(filas))
+			}
+			fila := filas[0]
+			info, _ := fila.campos["Landroid/content/pm/PackageInfo;.applicationInfo"].(*objetoDalvik)
+			if info == nil || etiquetaDeAplicacion(info) != "Etiqueta medida" ||
+				textoDe(fila.campos["Landroid/content/pm/PackageInfo;.packageName"]) != "org.demo" ||
+				textoDe(fila.campos["app.actividad"]) != ".Main" {
+				t.Fatal("el inventario no publicó la identidad medida del APK activo")
+			}
+		})
+	}
+}
+
+func TestInventarioRealSinIdentidadNoInventaPaquetes(t *testing.T) {
+	rom := &romDalvik{}
+	rom.fijaInventarioReal("", "", "")
+	m := maquinaDeStubs()
+	m.rom = rom
+	if filas := paquetesDelPackageManager(t, m); len(filas) != 0 {
+		t.Fatalf("se inventaron %d paquetes sin APK", len(filas))
+	}
+}

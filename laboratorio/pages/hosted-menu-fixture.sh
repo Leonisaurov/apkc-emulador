@@ -85,6 +85,7 @@ cat >"$scratch/src/android/widget/TextView.java" <<'JAVA'
 package android.widget;
 public class TextView extends android.view.View {
   public void setText(CharSequence text) {}
+  public CharSequence getText() { return null; }
 }
 JAVA
 cat >"$scratch/src/android/app/Activity.java" <<'JAVA'
@@ -118,7 +119,7 @@ cp "$scripts/hosted-menu-fixture_test.go" "$fixture"
 mkdir "$out/multidex"
 (cd "$web/apkc"; GOTOOLCHAIN=local GOWORK=off APKC_ANDROID_JAR="$scratch/abi.jar" APKC_MENU_FIXTURES="$out" PERMISSION_FIXTURE_DIR="$out" \
   APKC_EXACT_MULTIDEX_FIXTURES="$out/multidex" go test -mod=readonly -count=1 \
-  -run '^(TestEmit(StandaloneMenuFixtures|BrowserVirtualPermissionFixture|StandalonePaintFixture)|TestSesionIntercambiaMetodoExactoEnSegundoDex)$' .)
-test -s "$out/paint.apk"
+  -run '^(TestEmit(StandaloneMenuFixtures|BrowserVirtualPermissionFixture|StandalonePaintFixture|StandaloneEditTextFixture)|TestSesionIntercambiaMetodoExactoEnSegundoDex)$' .)
+test -s "$out/paint.apk" && test -s "$out/edittext.apk"
 test -s "$out/menu.apk" && test -s "$out/plain.apk" && test -s "$out/simulated-permission.apk"
 test -s "$out/multidex/start.apk" && test -s "$out/multidex/modified.dex"

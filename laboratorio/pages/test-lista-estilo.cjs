@@ -1,4 +1,4 @@
-// Chromium pixel check using two authored adapter-shaped rows.
+// Chromium pixel checks for authored adapter-shaped lists, including empty and single results.
 const assert = require("node:assert/strict");
 const http = require("node:http");
 const path = require("node:path");
@@ -26,9 +26,9 @@ const server = http.createServer((req, res) => {
         const { pintarModelo } = await import("/vista-previa.js");
         const canvas = document.querySelector("canvas");
         const root = { x: 0, y: 0, ancho: 160, alto: 120 };
-        const row = (y, color) => ({
+        const row = (y, color, imagen) => ({
           tipo: "LinearLayout", rect: { x: 0, y, ancho: 160, alto: 32 }, hijos: [
-            { tipo: "ImageView", id: "id/app_icon", rect: { x: 2, y: y+4, ancho: 24, alto: 24 } },
+            { tipo: "ImageView", id: "id/app_icon", imagen, rect: { x: 2, y: y+4, ancho: 24, alto: 24 } },
             { tipo: "TextView", texto: "MMMM", color, tamTexto: "20sp",
               rect: { x: 39, y: y+3, ancho: 111, alto: 27 } },
           ],
@@ -49,7 +49,25 @@ const server = http.createServer((req, res) => {
           return { row: sample(150,22), separator: sample(150,47), outside: sample(150,90),
             explicit, legacy, color: rendered.lista?.fondo };
         }
-        return [measure("#f6e8c0", "#30323a"), measure(undefined, "#30323a"), measure(undefined,undefined)];
+        function measureSparse(count, imagen) {
+          const model = { pantalla: root, ejecucion: {}, raiz: { tipo: "FrameLayout", fondo: "#ffffff",
+            rect: root, hijos: [{ tipo: "ListView", fondo: "#333333",
+              rect: { x: 0, y: 16, ancho: 160, alto: 104 },
+              hijos: count ? [row(16, "#eeeeee", imagen)] : [] }] } };
+          const rendered = pintarModelo(canvas, model, { ancho: 160, alto: 120 });
+          const ctx = canvas.getContext("2d");
+          const sample = (x,y) => [...ctx.getImageData(x,y,1,1).data].slice(0,3);
+          const blank = ctx.getImageData(0,49,160,71).data;
+          let phantom = 0;
+          for (let i = 0; i < blank.length; i += 4) {
+            if (blank[i] !== 51 || blank[i+1] !== 51 || blank[i+2] !== 51) phantom++;
+          }
+          return { filas: rendered.lista?.filas ?? 0, phantom,
+            synthesized: rendered.sintesis.filas, pixelIcon: sample(14,32) };
+        }
+        const icono = { ancho: 8, alto: 8, pixeles: Array(64).fill("#24ab42ff") };
+        return [measure("#f6e8c0", "#30323a"), measure(undefined, "#30323a"), measure(undefined,undefined),
+          measureSparse(0), measureSparse(1), measureSparse(1, icono)];
       });
       assert.deepEqual(result[0].row,[246,232,192],"explicit list background pixel");
       assert.deepEqual(result[0].separator,[234,220,180],"separator against declared background");
@@ -58,6 +76,13 @@ const server = http.createServer((req, res) => {
       assert.ok(result[1].explicit > 25 && result[1].legacy < 25,"declared ink even without explicit list background");
       assert.ok(result[2].legacy > 25 && result[2].explicit === 0 && result[2].color === "#333333",
         "unconfigured list keeps legacy fallback");
+      assert.deepEqual(result[3], { filas: 0, phantom: 0, synthesized: 0,
+        pixelIcon: [51,51,51] }, "empty runtime lists contain no synthetic marks");
+      assert.equal(result[4].filas, 1, "singleton receives real list rendering");
+      assert.equal(result[4].phantom, 0, "space below a singleton is blank");
+      assert.equal(result[4].synthesized, 0, "singleton cannot fabricate rows");
+      assert.notDeepEqual(result[4].pixelIcon, [51,51,51], "default icon instead of a blank item");
+      assert.deepEqual(result[5].pixelIcon, [36,171,66], "the declared drawable takes precedence");
       await context.close();
     }
     console.log("CHROMIUM_LIST_DECLARED_STYLE_PIXELS_OK desktop+touch");

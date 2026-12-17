@@ -52,6 +52,10 @@ jobs:
           # Neither fixtures nor the venv are in the uploaded Pages tree.
           "$PY" laboratorio/pages/smoke-menu-android.py "$RUNNER_TEMP/apkc-emulador" \
             "$RUNNER_TEMP/emulator-fixtures/menu.apk" "$RUNNER_TEMP/emulator-fixtures/plain.apk" --hosted-exact-denial
+      - name: Verify direct Android text entry, Search, and caret on desktop and touch
+        run: |
+          "$RUNNER_TEMP/emulator-browser/bin/python" laboratorio/pages/smoke-edittext.py "$RUNNER_TEMP/apkc-emulador" \
+            "$RUNNER_TEMP/emulator-fixtures/edittext.apk"
       - name: Load the reusable Android design package in Chromium
         run: |
           "$RUNNER_TEMP/emulator-browser/bin/python" laboratorio/pages/smoke-android-diseno.py "$RUNNER_TEMP/apkc-emulador/android"

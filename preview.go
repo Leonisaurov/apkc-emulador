@@ -50,6 +50,7 @@ import (
 	"math"
 	"os"
 	"path"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -2234,6 +2235,11 @@ func modeloVistaDeAPKConOpciones(datos []byte, o opcionesPreview) (*modeloVista,
 		modelo.Actividad = nombreActividad
 	}
 	etiquetaApp := etiquetaDeLaApp(arbolManifiesto, ctxManifiesto)
+	// El invitado web no tiene paquetes de Android anfitrión. Incluye el APK
+	// medido antes de onCreate aunque el usuario aún no lo haya guardado.
+	if runtime.GOOS == "js" || rom.appsDefinidas {
+		rom.fijaInventarioReal(modelo.Paquete, etiquetaApp, nombreActividad)
+	}
 	temaManifiesto := temaDelManifiesto(arbolManifiesto, nombreActividad, modelo.Paquete, ctxManifiesto)
 	if tabla != nil {
 		tabla.temaManifiesto = temaManifiesto

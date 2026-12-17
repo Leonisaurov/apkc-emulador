@@ -1819,6 +1819,37 @@ var appsSembradas = []appInstaladaSembrada{
 	{paquete: "com.google.android.telephony.storage", etiqueta: "Phone and Messaging Storage"},
 }
 
+// fijaInventarioReal conserva las fichas registradas en orden, una por paquete,
+// y completa la aplicación abierta con la identidad medida en su manifiesto.
+// Se llama después de resolver iconos locales para no eludir su guard de duplicados.
+func (r *romDalvik) fijaInventarioReal(paquete, etiqueta, actividad string) {
+	r.appsDefinidas = true
+	vistos := make(map[string]bool, len(r.apps)+1)
+	apps := r.apps[:0]
+	for _, app := range r.apps {
+		if app.paquete == "" || vistos[app.paquete] {
+			continue
+		}
+		vistos[app.paquete] = true
+		if app.paquete == paquete {
+			if etiqueta != "" {
+				app.etiqueta = etiqueta
+			}
+			if actividad != "" {
+				app.actividad = actividad
+			}
+		}
+		apps = append(apps, app)
+	}
+	if paquete != "" && !vistos[paquete] {
+		if etiqueta == "" {
+			etiqueta = paquete
+		}
+		apps = append(apps, appInstaladaSembrada{paquete: paquete, etiqueta: etiqueta, actividad: actividad})
+	}
+	r.apps = apps
+}
+
 // appsDelPackageManager es la única fuente del `getInstalledPackages` del emulador. Con `apps` en el
 // JSON se publican exactamente las apps instaladas que la página registró, en su orden; sin ese
 // campo cae la lista sembrada de compatibilidad. Un `apps: []` legítimo no se rellena con las seis.

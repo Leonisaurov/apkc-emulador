@@ -1,3 +1,4 @@
+import { posicionarCampoEditable } from './campo-editable.js';
 import { modeloDeSalida, pintarModelo, nodosAplanados, maxDesplazamiento,
   modeloConMinimos } from './vendor/vista-previa.js';
 import { oyenteEnPunto, editableEnPunto, textoEditableDe, controlDialogoEnPunto } from './interaccion.js';
@@ -10,6 +11,27 @@ import { identidadInstalada, listarInstaladas, guardarInstalada, abrirInstalada,
 
 import { crearMenuApp, menuAutorizaItem } from './menu-app.js';
 import { crearControlMetodoExacto } from './metodo-exacto.js';
+
+import { montarBotonReproductor, montarLienzoReproductor, montarMenuReproductor } from "./android-reproductor.mjs";
+
+const controlesCanonicos = {
+  atras: {id: "atrasAndroid", disabled: true},
+  reiniciar: {id: "reiniciar", disabled: true},
+  energia: {id: "cerrar", idTexto: "energia-texto", etiqueta: "Encender",
+    titulo: "Encender el emulador", "aria-pressed": "false", disabled: true},
+  ultima: {id: "abrirUltima", disabled: true},
+  completa: {id: "completa", idTexto: "completa-texto", "aria-pressed": "false"},
+};
+for (const ancla of document.querySelectorAll("[data-apkc-control]")) {
+  const clave = ancla.dataset.apkcControl;
+  ancla.replaceWith(montarBotonReproductor(ancla, clave, controlesCanonicos[clave]));
+}
+const marcoCanonico = document.getElementById("marco");
+montarLienzoReproductor(marcoCanonico, {id: "vista-previa", estado: "estado"});
+const menuCanonico = document.querySelector("[data-apkc-menu]");
+menuCanonico.replaceWith(montarMenuReproductor(menuCanonico, marcoCanonico, {
+  control: "menuAndroid", lista: "menuAndroidItems",
+}, {disabled: true}).boton);
 
 const $ = id => document.getElementById(id);
 const parametros = new URLSearchParams(location.search);
@@ -65,6 +87,8 @@ let ultimaApertura = null, ultimaInstalada = null, apkActiva = null, consultaBib
 let verificandoApkActiva = false;
 const CLAVE_ULTIMA = 'apkc-emulador:ultima-apk-v1';
 let desplazamiento = 0, campo = null, gesto = null, epoca = 0;
+const textoAndroid = $('texto');
+let componiendoTexto = false, blurTexto = null;
 let pulso = null, avanceReloj = null, relojSuspendido = false;
 const cadenciaReloj = 50;
 let marcaReloj = null;
@@ -208,6 +232,7 @@ function pintar() {
   pintado = visorAndroid.pintar(modeloConMinimos(modelo), {
     ancho: canvas.clientWidth, alto: canvas.clientHeight, desplazamiento,
   });
+  colocarCampo();
 }
 const pantallaMarco = crearControlMarco($('config-pantalla'), ajustarMarco);
 function ajustarMarco() {
@@ -253,7 +278,7 @@ async function ejecutar(argv, turno, {menuOpcional=false}={}) {
 function detenerReloj() { if (pulso !== null) clearTimeout(pulso); pulso = null; marcaReloj = null; }
 function programarReloj() {
   if (modoCompartido) return; // la superficie optativa no ofrece reloj ni gestos de sesión
-  if (pulso !== null || avanceReloj || ocupado || gesto?.tactil || !androidVisible() || relojSuspendido ||
+  if (pulso !== null || avanceReloj || ocupado || campo || gesto?.tactil || !androidVisible() || relojSuspendido ||
       !host.activo() || modelo?.ejecucion?.relojPendiente !== true) {
     if (!avanceReloj && pulso === null) marcaReloj = null;
     return;
@@ -261,7 +286,7 @@ function programarReloj() {
   if (marcaReloj === null) marcaReloj = performance.now();
   pulso = setTimeout(() => {
     pulso = null;
-    if (ocupado || !androidVisible() || !host.activo() || modelo?.ejecucion?.relojPendiente !== true) { marcaReloj = null; return; }
+    if (ocupado || campo || !androidVisible() || !host.activo() || modelo?.ejecucion?.relojPendiente !== true) { marcaReloj = null; return; }
     const turno = epoca;
     // Compensa el tiempo de la respuesta anterior sin saltos ilimitados.
     const ahora = performance.now();
@@ -307,7 +332,51 @@ function presentar(m, silencioso = false) {
   if (!silencioso || cambiaActividad) status(`${m.paquete || 'APK'} · ${m.aproximado === false ? 'modelo' : 'modelo aproximado'} · ${m.actividad || ''}`);
   canvas.dataset.sesion = String(sesion);
 }
-function cerrarCampo() { campo = null; $('entrada').hidden = true; }
+// La entrada HTML es el mismo campo que se ve dibujado, no un formulario al lado.
+function colocarCampo() {
+  if (!campo) return false;
+  const visible = posicionarCampoEditable(textoAndroid, canvas, pintado, campo);
+  textoAndroid.style.visibility = visible ? '' : 'hidden';
+  return visible;
+}
+function cerrarCampo() {
+  clearTimeout(blurTexto); blurTexto = null;
+  campo = null; componiendoTexto = false;
+  textoAndroid.hidden = true;
+}
+function extraerTexto() {
+  const actual=campo, valor=textoAndroid.value;
+  cerrarCampo();
+  return actual && actual.sesion === sesion && actual.actividad === modelo?.actividad && valor !== actual.valor
+    ? ['--escribir',actual.id+'/'+valor] : [];
+}
+function abrirCampo(r, valor, dialogo = false) {
+  const id=dialogo ? r.id : r.idRef;
+  if (campo?.id === id && campo.dialogo === dialogo) { textoAndroid.focus({preventScroll:true}); return; }
+  campo={id,valor,dialogo,tipo:r.tipo,recurso:r.id,sesion,actividad:modelo?.actividad};
+  if (!colocarCampo()) { cerrarCampo(); return; }
+  textoAndroid.value=valor;
+  textoAndroid.placeholder=r.pista || '';
+  textoAndroid.setAttribute('aria-label',r.pista || 'Editar texto del APK');
+  textoAndroid.hidden=false;
+  textoAndroid.focus({preventScroll:true});
+  textoAndroid.select();
+}
+textoAndroid.addEventListener('compositionstart',()=>{componiendoTexto=true;});
+textoAndroid.addEventListener('compositionend',()=>{componiendoTexto=false;});
+textoAndroid.addEventListener('keydown',e=>{
+  if (!campo || e.isComposing || componiendoTexto || e.keyCode===229) return;
+  if(e.key==='Enter'){e.preventDefault(); void orden(); canvas.focus({preventScroll:true});}
+  else if(e.key==='Escape'){e.preventDefault(); cerrarCampo(); canvas.focus({preventScroll:true});}
+});
+textoAndroid.addEventListener('focus',()=>{clearTimeout(blurTexto);blurTexto=null;});
+textoAndroid.addEventListener('blur',()=>{
+  if(!campo)return;
+  // Una acción de la app puede recoger el texto antes de su propio comando.
+  blurTexto=setTimeout(()=>{blurTexto=null;if(campo && !ocupado)void orden();},0);
+});
+window.addEventListener('scroll',()=>{if(campo)colocarCampo();},true);
+window.visualViewport?.addEventListener('resize',()=>{if(campo)colocarCampo();});
 async function arrancar(file, yaInstalada = false, titular = null, bytesComprobados = null) {
   const idiomaArranque = localeApp.argumentos();
   return trabajo(async turno => {
@@ -437,12 +506,15 @@ async function ordenConGuarda(permitida, ...args) {
   await trabajo(async turno => {
     if (!modelo || modelo.actividad !== origen || !permitida(modelo)) return;
     const tipos = [...pendientesEntrada];
-    presentar(await ejecutar(['preview', '--sesion', String(sesion), ...comandosEntrada(), ...args], turno));
+    const texto = extraerTexto();
+    const entradas = comandosEntrada();
+    if (!texto.length && !entradas.length && !args.length) return;
+    presentar(await ejecutar(['preview', '--sesion', String(sesion), ...entradas, ...texto, ...args], turno));
     for (const tipo of tipos) { observadas.add(tipo); pendientesEntrada.delete(tipo); }
     if (args[0] === '--menu' && !menuApp.visible()) status('La app no publicó un menú de opciones.');
   });
 }
-function elegir(e) {
+async function elegir(e) {
   if (!pintado?.valida || ocupado) return;
   if (menuApp.visible()) { void ordenConGuarda(m => m?.ejecucion?.menu?.abierto === true, '--atras'); return; }
   const punto = visorAndroid.punto(e);
@@ -450,40 +522,33 @@ function elegir(e) {
   const x = punto.x;
   let y = punto.y;
   if (pintado.modelo?.dialogoVista) {
-    cerrarCampo();
     const z = controlDialogoEnPunto(pintado,x,y);
     if (z?.editable) {
-      campo=z.id; $('texto').value=z.texto || '';
-      const form=$('entrada'); form.style.left='8px';form.style.right='8px';form.style.top=Math.max(4,Math.min(pintado.alto-40,z.y+z.alto+5))+'px';
-      form.hidden=false; $('texto').focus();
-    } else if(z) orden('--pulsar',z.id);
+      if (campo && (campo.id !== z.id || !campo.dialogo)) await orden();
+      abrirCampo(z,z.texto || '',true);
+    } else if(z) await orden('--pulsar',z.id);
+    else if(campo) await orden();
     return; // modal: nunca atraviesa la capa hacia vistas de la actividad
   }
   if (y >= pintado.alto - (pintado.decor?.abajo || 0)) return;
   y -= pintado.decor?.arriba || 0;
   let r = editableEnPunto(pintado.modelo, pintado.ancho, pintado.alto, x, y, desplazamiento, 0, pintado.rects);
   if (r) {
-    campo = r.idRef;
-    const n = nodosAplanados(pintado.modelo).map(v => v.nodo).find(n => n?.idRef === campo);
+    if (campo && (campo.id !== r.idRef || campo.dialogo)) await orden();
+    const n = nodosAplanados(pintado?.modelo).map(v => v.nodo).find(n => n?.idRef === r.idRef && n.tipo === r.tipo && n.id === r.id);
     const capturas = (modelo.ejecucion?.capturas || []).filter(c =>
-      ['TextView.setText', 'usuario.escribir'].includes(c.origen) && (c.idRef || c.id) === campo && typeof c.texto === 'string');
-    $('texto').value = capturas.length ? capturas.at(-1).texto : textoEditableDe(r, n);
-    const form = $('entrada');
-    form.style.left = '8px'; form.style.right = '8px';
-    form.style.top = Math.max(4, Math.min(pintado.alto - 40, r.y + (pintado.decor?.arriba || 0) + 10)) + 'px';
-    form.hidden = false; $('texto').focus(); return;
+      ['TextView.setText', 'usuario.escribir'].includes(c.origen) && (c.idRef || c.id) === r.idRef && typeof c.texto === 'string');
+    abrirCampo(r,capturas.length ? capturas.at(-1).texto : textoEditableDe(r,n));
+    return;
   }
-  cerrarCampo();
   r = oyenteEnPunto(pintado.modelo, pintado.ancho, pintado.alto, x, y, desplazamiento, 0, pintado.rects);
-  if (r) orden('--pulsar', r.idRef);
+  if (r) await orden('--pulsar', r.idRef);
+  else if (campo) await orden();
 }
-$('entrada').addEventListener('submit', e => {
-  e.preventDefault(); const id = campo, valor = $('texto').value; cerrarCampo();
-  if (id) orden('--escribir', id + '/' + valor);
-});
-$('cancelarTexto').onclick = cerrarCampo;
 canvas.addEventListener('pointerdown', e => {
   if (!modelo || ocupado || !e.isPrimary) return;
+  // Evita que el blur del input inicie otra orden antes del toque al botón del APK.
+  if (campo) e.preventDefault();
   gesto = { id: e.pointerId, y: e.clientY, x: e.clientX, base: desplazamiento, movido: false, start:e.timeStamp };
   if (!menuApp.visible() && pintado?.valida && !pintado.modelo?.dialogoVista) {
     const bounds=canvas.getBoundingClientRect();
@@ -506,7 +571,7 @@ canvas.addEventListener('pointermove', e => {
     pintar();
   }
 });
-canvas.addEventListener('pointerup', e => {
+canvas.addEventListener('pointerup', async e => {
   if (!gesto || gesto.id !== e.pointerId) return;
   const g=gesto; gesto = null;
   observarEntrada(e.pointerType,e);
@@ -515,8 +580,8 @@ canvas.addEventListener('pointerup', e => {
     orden('--arrastrar',`${t.ref}:${(e.clientX-g.x)*t.sx}:${(e.clientY-g.y)*t.sy}:${t.fx}:${t.fy}:${Math.max(1,Math.min(10000,Math.round(e.timeStamp-g.start)))}`);
     return;
   }
-  if (!g.movido) elegir(e);
-  if (!ocupado && pendientesEntrada.size) orden();
+  if (!g.movido) await elegir(e);
+  if (!ocupado && !campo && pendientesEntrada.size) void orden();
   programarReloj();
 });
 canvas.addEventListener('pointercancel', () => {gesto = null;programarReloj();});
@@ -749,7 +814,7 @@ function sincronizarVisibilidadAndroid() {
   if (visible === androidEstabaVisible) return;
   androidEstabaVisible = visible;
   if (visible) { ajustarMarco(); programarReloj(); }
-  else detenerReloj();
+  else { if(campo && !ocupado) void orden(); detenerReloj(); }
 }
 document.addEventListener('visibilitychange', sincronizarVisibilidadAndroid);
 const visibilidadPanel = panelTrabajo && new MutationObserver(sincronizarVisibilidadAndroid);
