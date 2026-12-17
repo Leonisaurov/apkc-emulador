@@ -1,0 +1,187 @@
+// Opt-in: actual packaged Studio, original compiler/preview Worker, authored APK.
+// Usage: CHROME=/path/chromium node verify-android-session-studio.cjs STUDIO_SITE SDK34.zip CALLBACK.apk
+const assert = require("node:assert/strict"), fs = require("node:fs");
+const path = require("node:path"), http = require("node:http");
+const { chromium } = require("playwright");
+const [siteArg,sdk,apk] = process.argv.slice(2);
+assert(siteArg&&sdk&&apk,"Pass a packaged Studio, your existing API34 SDK ZIP and the authored callback test APK");
+const site=fs.realpathSync(siteArg);
+const synth=fs.readFileSync(apk);
+assert(synth.length<8192);
+const controller=fs.readFileSync(path.join(__dirname,"android-session.mjs"));
+const prefix="/apkc-studio/";
+const mime={".js":"text/javascript",".mjs":"text/javascript",".wasm":"application/wasm",".json":"application/json",
+  ".html":"text/html",".css":"text/css",".png":"image/png",".svg":"image/svg+xml",".webmanifest":"application/manifest+json"};
+const server=http.createServer((req,res)=>{
+  const pathname=new URL(req.url,"http://127.0.0.1").pathname;
+  if(req.method!=="GET"||!pathname.startsWith(prefix)) return res.writeHead(404).end();
+  const send=(data,contentType)=>res.writeHead(200,{"Content-Type":contentType}).end(data);
+  if(pathname===prefix+"__session-test-controller.mjs") return send(controller,"text/javascript");
+  if(pathname===prefix+"__session-test-callback.apk") return send(synth,"application/vnd.android.package-archive");
+  try{
+    const local=path.resolve(site,decodeURIComponent(pathname.slice(prefix.length))||"index.html");
+    assert(local.startsWith(site+path.sep));
+    send(fs.readFileSync(local),mime[path.extname(local)]||"application/octet-stream");
+  }catch{res.writeHead(404).end();}
+});
+(async ()=>{
+  await new Promise(resolve=>server.listen(0,"127.0.0.1",resolve));
+  let browser, timeout;
+  try{
+    const origin="http://127.0.0.1:"+server.address().port;
+    browser=await chromium.launch({executablePath:process.env.CHROME||undefined,
+      args:["--disable-background-networking","--disable-dev-shm-usage"]});
+    const context=await browser.newContext({viewport:{width:1440,height:1000}});
+    await context.addInitScript(() => {
+      const Original=Worker, terminate=Worker.prototype.terminate, compilerWorkers=new Set(), ended=[];
+      window.__studioWorkerAudit={ compilerWorkers, ended };
+      window.Worker=new Proxy(Original,{construct(target,args,newTarget){
+        const worker=Reflect.construct(target,args,newTarget);
+        if(new URL(String(args[0]),document.baseURI).pathname.endsWith("/hospedador.js")) compilerWorkers.add(worker);
+        return worker;
+      }});
+      Worker.prototype.terminate=function() {
+        if(compilerWorkers.has(this)) ended.push(this);
+        return terminate.call(this);
+      };
+    });
+    const p=await context.newPage(), denied=[],errors=[];
+    p.on("pageerror",e=>errors.push(String(e)));
+    await p.route("**/*",r=>{
+      if(r.request().url().startsWith(origin+"/")) return r.continue();
+      denied.push(r.request().url()); return r.abort();
+    });
+    await p.goto(origin+prefix);
+    await p.waitForFunction(()=>Boolean(window.LAUNCHER)&&crossOriginIsolated,null,{timeout:60000});
+    await p.locator("#api-version").selectOption("34");
+    await p.locator("#plantilla").selectOption("contador");
+    await p.locator("#crear-proyecto").click();
+    await p.waitForFunction(()=>/proyecto creado/i.test(document.querySelector("#estado-crear").textContent));
+    await p.locator("#alternar-panel").click();
+    await p.locator("#detalle-sdk summary").click();
+    await p.locator("#android-jar").setInputFiles(sdk);
+    await p.locator("#usar-android-jar").click();
+    await p.waitForFunction(()=>/34 verificada por huella/i.test(document.querySelector("#estado-jar").textContent),null,{timeout:45000});
+    await p.locator("#compilar-debug").click();
+    await p.waitForFunction(()=>/v2.*ok/i.test(document.querySelector("#estado-verificacion").textContent),null,{timeout:60000});
+    const roundTrip=p.evaluate(async ()=>{
+      const {hospedador,PREVIA_PANEL}=await import("./pestana.js");
+      const {modeloDeSalida}=await import("./vista-previa.js");
+      const {crearSesionAndroid}=await import("./__session-test-controller.mjs");
+      const {RUTA_ULTIMA_APK,RUTA_ULTIMA_META}=await import("./ultima-apk.js");
+      const verify=(cond,message)=>{if(!cond) throw Error(message);};
+      const {compilerWorkers,ended}=window.__studioWorkerAudit;
+      verify(compilerWorkers.size===1 && ended.length===0,"expected one live original Studio Worker");
+      // This isolated fixture compile leaves the preview idle. Do not claim
+      // concurrent ownership if the packaged build changes that behavior.
+      const inicial=await hospedador.cerrarSesion();
+      verify(inicial.cerrada===false,"Studio preview was not idle before the controller witness");
+      const sha=async bytes=>[...new Uint8Array(await crypto.subtle.digest("SHA-256",bytes))]
+        .map(x=>x.toString(16).padStart(2,"0")).join("");
+      const protegidas=["/sdk/android.jar","/proyecto/AndroidManifest.xml","/proyecto/res/layout/main.xml",
+        "/proyecto/src/com/mi/app/MainActivity.java","/proyecto/build/app.apk",RUTA_ULTIMA_APK,RUTA_ULTIMA_META];
+      async function bytesDe(ruta){
+        const data=await hospedador.bytes(ruta);
+        verify(data?.length>0,"missing real OPFS file "+ruta);
+        return data;
+      }
+      async function inventario(){
+        const datos={};
+        for(const ruta of protegidas) datos[ruta]=await sha(await bytesDe(ruta));
+        return datos;
+      }
+      // MainActivity's project location is taken from the compiler worker's tree.
+      const arbol=await hospedador.arbol();
+      const java=arbol.nodos.find(n=>String(n.ruta).startsWith("/proyecto/")&&n.ruta.endsWith("/MainActivity.java"));
+      verify(java,"missing project source");
+      protegidas[3]=java.ruta;
+      const antes=await inventario();
+      verify(antes["/sdk/android.jar"]==="6cea1df3efb77103ac3e2beb9bf4718964b0e0869ab16d39d29d5cbae1c147ad","wrong SDK34 binary");
+      const prueba = "/studio-session-witness-" + crypto.randomUUID() + ".apk";
+      const datos = new Uint8Array(await (await fetch("./__session-test-callback.apk")).arrayBuffer());
+      const ref=Object.freeze({ruta:prueba,sha256:await sha(datos)});
+      const montado=await hospedador.escribir(prueba,datos);
+      verify(montado?.tipo!=="error","could not mount authored APK");
+      let propietaria=null, relecturas=0, cierres=0;
+      async function orden(argv,pkgExpected="com.hola.navega") {
+        const r=await hospedador.ejecutar(argv);
+        verify(r.codigo===0,"Studio rejected command "+r.codigo);
+        const m=modeloDeSalida(r.consola);
+        verify(m?.paquete===pkgExpected,"unexpected application model");
+        return m;
+      }
+      const control=crearSesionAndroid({clave:"studio-test",transporte:{
+        async abrir({sesion,referencia,signal}){
+          verify(!propietaria&&referencia===ref,"wrong Android ownership or reopen reference");
+          propietaria=sesion;
+          verify(await sha(await bytesDe(referencia.ruta))===ref.sha256,"owned APK hash changed");
+          ++relecturas;
+          signal.throwIfAborted();
+          await orden(["preview",referencia.ruta]);
+          signal.throwIfAborted();
+          return orden(["preview","--sesion",sesion]);
+        },
+        orden({sesion,accion,signal}){
+          verify(propietaria===sesion,"wrong Studio worker session ID");
+          signal.throwIfAborted();
+          verify(accion==="abrir"||accion==="back","unsupported synthetic action");
+          return orden(["preview","--sesion",sesion,...(accion==="abrir"?["--pulsar","id/abrir"]:["--atras"])]);
+        },
+        async cerrar({sesion}){
+          verify(propietaria===sesion,"attempt to close a session not owned by test controller");
+          const r=await hospedador.cerrarSesion();
+          verify(r.tipo==="sesion-cerrada"&&r.cerrada===true,"shared Studio Worker did not acknowledge a live session close");
+          propietaria=null;
+          ++cierres;
+        }
+      }});
+      const operar=accion=>control.ordenar(control.estado().sesion,accion);
+      const texto=(modelo,frase)=>JSON.stringify(modelo).includes(frase);
+      try{
+        verify((await control.abrir(ref)).actividad.endsWith("MainActivity"),"open");
+        const primera=control.estado().sesion;
+        verify((await operar("abrir")).actividad.endsWith("SegundaActivity"),"child");
+        control.visible(false);
+        verify(control.estado().sesion===primera,"hidden scope changed");
+        control.visible(true);
+        verify(texto(await operar("back"),"Android recibió Atrás"),"callback first");
+        const retorno=await operar("back");
+        verify(retorno.actividad.endsWith("MainActivity")&&texto(retorno,"Pulsos: 1"),"callback return");
+        await control.cerrar();
+        verify(compilerWorkers.size===1&&ended.length===0,"Android close reset compiler Worker");
+        verify((await hospedador.cerrarSesion()).cerrada===false,"Android session still alive after close");
+        const despues=await inventario();
+        verify(JSON.stringify(despues)===JSON.stringify(antes),"SDK, project, build or last APK changed");
+        // A compiler command runs on the same Worker after closing Android. Use
+        // an owned project path outside the working project, and remove it.
+        const proyectoPrueba="/studio-compiler-witness-"+crypto.randomUUID();
+        try{
+          const test=await hospedador.ejecutar(["create",proyectoPrueba]);
+          verify(test.codigo===0,"compiler not usable after closing Android");
+          verify((await bytesDe(proyectoPrueba+"/AndroidManifest.xml")).length>32,"compiler produced no manifest");
+        }finally{await hospedador.limpiar(proyectoPrueba);}
+        const nueva=await control.abrir(ref);
+        verify(control.estado().sesion!==primera&&texto(nueva,"Pulsos: 0"),"existing reference did not reopen cleanly");
+        await control.destruir();
+        verify(compilerWorkers.size===1&&ended.length===0&&cierres===2&&relecturas===2,"compiler lost, stale fixture or leaked close");
+        verify(JSON.stringify(await inventario())===JSON.stringify(antes),"workspace bytes changed upon controller disposal");
+        return { fixture:ref.sha256, initialPreviewWasLive:inicial.cerrada,
+          apkCompilada:antes["/proyecto/build/app.apk"], protectedFiles:protegidas.length,
+          compilerWorkers:compilerWorkers.size, terminated:ended.length,
+          appSessionCloses:cierres, referenceReads:relecturas, previewPanelPresent:!!PREVIA_PANEL };
+      }finally{
+        try { await control.destruir(); }
+        finally { await hospedador.limpiar(prueba); }
+      }
+    });
+    const witness=await Promise.race([roundTrip,new Promise((_,reject)=>{
+      timeout=setTimeout(()=>reject(Error("Studio controller witness timed out")),90000);
+    })]);
+    assert.deepEqual([errors,denied],[[],[]]);
+    console.log("APKC_STUDIO_CONTROLLER_SHARED_COMPILER_WORKER_SURVIVES_OK",JSON.stringify(witness));
+  }finally{
+    clearTimeout(timeout);
+    await browser?.close();
+    server.close();
+  }
+})().catch(error=>{console.error(error);process.exitCode=1;});

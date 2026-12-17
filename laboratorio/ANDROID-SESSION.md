@@ -70,3 +70,24 @@ del resultado de la Activity anterior no se aplica. No se termina ningún
 Worker hasta que el arnés recoge el resultado y limpia. No es todavía
 prueba del Worker combinado del editor/compilador, de un montaje en
 producción, de pestañas Android/Java reales ni de pulsación física.
+
+### Test aislado del Worker compartido de Studio
+
+Con Studio Pages ya empaquetado, su SDK34 oficial ya obtenido localmente
+y la misma APK sintética de Atrás, ejecutar:
+
+```sh
+CHROME=/ruta/chromium node laboratorio/verify-android-session-studio.cjs \
+  /ruta/artefacto/apkc-studio /ruta/sdk34.zip /ruta/privada/callback.apk
+```
+
+La prueba compila **Contador** en el navegador y verifica su firma v2.
+Sobre el mismo Worker, con el preview inicialmente inactivo, ejecuta una
+APK de prueba y cierra **solo su sesión Android** mediante el protocolo
+existente. Comprueba que el Worker no se termina, aún crea un proyecto
+temporal, y vuelve a abrir exactamente la misma referencia de APK. Se
+comparan las siete huellas de SDK/proyecto/build/última APK antes y después.
+El perfil y los archivos temporales de prueba se descartan. Esto no
+certifica la propiedad simultánea de dos vistas Studio sobre el Worker, ni
+la compilación concurrente con una actividad Android viva, ni un cambio
+de pestaña con Java. No modifica el producto ni su UI.
