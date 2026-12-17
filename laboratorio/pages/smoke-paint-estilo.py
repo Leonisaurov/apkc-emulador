@@ -47,7 +47,7 @@ with ThreadingHTTPServer(("127.0.0.1", 0), partial(SimpleHTTPRequestHandler, dir
         ctx.route("**/*", lambda r: r.continue_() if r.request.url.startswith(origin + "/") else
                   (out.append(r.request.url), r.abort()))
         page.goto(origin + "/apkc-emulador/android/")
-        page.wait_for_function("crossOriginIsolated && !!navigator.serviceWorker.controller")
+        page.wait_for_function("crossOriginIsolated && !!navigator.serviceWorker.controller && typeof document.getElementById('apk')?.onchange === 'function'")
         page.locator("#apk").set_input_files(str(a.apk))
         page.wait_for_function("paintLab.bounds", timeout=45_000)
         result = page.evaluate("""()=>{
