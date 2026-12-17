@@ -8,7 +8,7 @@ function recortaACaja(r, c) {
 }
 
 export function montarCampoEditable(input, {
-  activo, cambiar, confirmar, cancelar, perderFoco,
+  activo, cambiar, confirmar, cancelar, perderFoco, diferirBlur = true,
 }) {
   let componiendo = false, blur = null;
   const desarmarBlur = () => { clearTimeout(blur); blur = null; };
@@ -19,7 +19,11 @@ export function montarCampoEditable(input, {
   input.addEventListener('focus',desarmarBlur);
   input.addEventListener('blur',() => {
     desarmarBlur();
-    if (activo()) blur = setTimeout(() => {
+    if (!activo()) return;
+    // Studio oculta la entrada ya durante blur; la entrega asíncrona sigue
+    // en su cola. Standalone puede juntar lo escrito y el toque en una orden.
+    if (!diferirBlur) { perderFoco?.(); return; }
+    blur = setTimeout(() => {
       blur = null;
       if (activo()) perderFoco?.();
     },0);

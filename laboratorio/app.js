@@ -588,8 +588,15 @@ const gestosAndroid = {
     pintar();
   },
 };
-$('abrir').onclick = () => $('apk').click();
-$('apk').onchange = () => { const f = $('apk').files[0]; $('apk').value = ''; if (f) arrancar(f); };
+const entradaApk = $('apk');
+function abrirArchivoElegido() {
+  const archivo = entradaApk.files[0];
+  if (!archivo) return;
+  entradaApk.value = '';
+  void arrancar(archivo);
+}
+$('abrir').onclick = () => entradaApk.click();
+entradaApk.addEventListener('change', abrirArchivoElegido);
 $('instaladas').onchange = controles;
 $('abrirInstalada').onclick = () => {
   const hash = $('instaladas').value;
@@ -818,6 +825,9 @@ window.addEventListener('pagehide', () => {
 ajustarMarco(); controles();
 refrescarInstaladas().catch(e => log('Biblioteca local no disponible: ' + e.message));
 if (modoCompartido) void prepararSuperficieCompartida();
+// Después de la recarga de aislamiento, el documento puede recibir un archivo
+// antes de que termine de evaluar este módulo. El gesto no se vuelve a emitir.
+else abrirArchivoElegido();
 
 async function prepararSuperficieCompartida() {
   for (const id of ['abrir','abrirInstalada','abrirUltima','atrasAndroid','cerrar','reiniciar','menuAndroid','completa','opciones','marco']) {
