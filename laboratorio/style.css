@@ -191,3 +191,9 @@ body.previa-expandida .previa-marco{border-color:transparent;padding:4px}
 #montaje-compartido button{min-height:36px;margin:2px}
 #montaje-compartido canvas{height:100%;max-width:100%;aspect-ratio:360/640;background:#000;touch-action:manipulation}
 #montaje-compartido p,#superficie-compartida>p{margin:3px}
+
+#montaje-compartido>section:is(:fullscreen,.apkc-superficie-expandida){
+  background:var(--fondo);width:100%;height:100%;padding:8px;
+}
+#montaje-compartido>section.apkc-superficie-expandida{position:fixed;inset:0;z-index:15;}
+@media(pointer:coarse){#montaje-compartido button{min-height:44px;}}

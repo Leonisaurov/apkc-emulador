@@ -3,7 +3,7 @@ import {mountEmulatorControls} from "./shared-emulator.mjs";
 
 // Surface only. The owner supplies the APK reference, rendering policy and
 // transport; no cross-frame bridge, network, worker creation or OPFS here.
-export function montarSuperficieAndroid(root, {clave, transporte, obtenerReferencia, pintar, vistaEnPunto} = {}) {
+export function montarSuperficieAndroid(root, {clave, transporte, obtenerReferencia, pintar, vistaEnPunto, referenciaReinicio, pantallaCompleta=false} = {}) {
   if (!root?.ownerDocument || ![obtenerReferencia,pintar,vistaEnPunto].every(fn=>typeof fn==="function"))
     throw new TypeError("Faltan los adaptadores de la superficie Android.");
   const controller=crearSesionAndroid({clave,transporte});
@@ -16,11 +16,58 @@ export function montarSuperficieAndroid(root, {clave, transporte, obtenerReferen
   for(const [node,label] of [[abrir,"Abrir APK"],[atras,"Atrás Android"],[cerrar,"Cerrar Android"]]) {
     node.type="button";node.textContent=label;botones.append(node);
   }
+  const reiniciar=typeof referenciaReinicio==="function"?doc.createElement("button"):null;
+  if(reiniciar) {
+    reiniciar.type="button";
+    reiniciar.textContent="Reiniciar Android";
+    botones.insertBefore(reiniciar,cerrar);
+  }
+  const pantalla=pantallaCompleta===true?doc.createElement("button"):null;
+  if(pantalla) {
+    pantalla.type="button";
+    botones.insertBefore(pantalla,cerrar);
+  }
   dom.append(botones,canvas,estado);
   root.append(dom);
   const listeners=new AbortController();
   let dibujo=null, modeloDibujado=null, pending=false, ultimaMedida="", error="";
-  let disposing=null;
+  let disposing=null, referenciaActiva=null;
+  const claseExpandida="apkc-superficie-expandida";
+  const ampliada=()=>doc.fullscreenElement===dom||dom.classList.contains(claseExpandida);
+  function sincronizarPantalla() {
+    if(!pantalla)return;
+    const activa=ampliada();
+    pantalla.textContent=activa?"Salir de pantalla completa":"Pantalla completa";
+    pantalla.setAttribute("aria-pressed",String(activa));
+  }
+  async function reducirPantalla() {
+    dom.classList.remove(claseExpandida);
+    if(doc.fullscreenElement===dom)await doc.exitFullscreen();
+    sincronizarPantalla();
+  }
+  async function alternarPantalla() {
+    if(ampliada())return reducirPantalla();
+    if(doc.fullscreenElement)throw Error("Otra vista está en pantalla completa.");
+    try {
+      if(typeof dom.requestFullscreen!=="function")throw Error("No hay pantalla completa nativa.");
+      await dom.requestFullscreen();
+      if(!dom.isConnected||!controller.estado().visible||controller.estado().fase!=="lista")
+        await reducirPantalla();
+    } catch {
+      const s=controller.estado();
+      if(dom.isConnected&&!disposing&&s.visible&&s.fase==="lista"&&!doc.fullscreenElement)
+        dom.classList.add(claseExpandida);
+    }
+    sincronizarPantalla();
+  }
+  if(pantalla) {
+    sincronizarPantalla();
+    doc.addEventListener("fullscreenchange",sincronizarPantalla,{signal:listeners.signal});
+    doc.addEventListener("keydown",event=>{
+      if(event.key==="Escape"&&dom.classList.contains(claseExpandida))
+        void reducirPantalla().catch(()=>{});
+    },{signal:listeners.signal});
+  }
   function pintarAhora(s=controller.estado()) {
     canvas.hidden=!s.visible||s.fase!=="lista"||!s.modelo;
     if(canvas.hidden) {dibujo=null;modeloDibujado=null;ultimaMedida="";return;}
@@ -34,17 +81,25 @@ export function montarSuperficieAndroid(root, {clave, transporte, obtenerReferen
   function actualizar(s=controller.estado()) {
     abrir.disabled=pending||s.fase==="lista";
     cerrar.disabled=pending||s.fase!=="lista";
+    if(reiniciar)
+      reiniciar.disabled=pending||s.ocupada||!s.visible||s.fase!=="lista"||!referenciaActiva;
     estado.textContent=error||(s.fase==="lista"?"Android en ejecución":s.fase==="abriendo"?"Abriendo Android…":"Android cerrado");
+    if(pantalla&&(!s.visible||s.fase!=="lista")&&ampliada())
+      void reducirPantalla().catch(()=>{});
     pintarAhora(s);
   }
   const unsub=controller.suscribir(actualizar);
   const toolbar=mountEmulatorControls(botones,{
     state:{
-      read:()=>({enabled:{back:controller.estado().visible&&controller.estado().fase==="lista"}}),
+      read:()=>{
+        const s=controller.estado(), listo=s.visible&&s.fase==="lista"&&!s.ocupada;
+        return {enabled:{back:listo,fullscreen:listo}};
+      },
       subscribe:fn=>controller.suscribir(fn),
     },
-    actions:{back:()=>controller.ordenar(controller.estado().sesion,"atras")},
-  },{existing:{back:atras},reportStatus:texto=>{error=texto;actualizar();}});
+    actions:{back:()=>controller.ordenar(controller.estado().sesion,"atras"),
+      fullscreen:pantalla?alternarPantalla:null},
+  },{existing:{back:atras,fullscreen:pantalla},reportStatus:texto=>{error=texto;actualizar();}});
   async function operar(fn,fallo) {
     if(pending||disposing)return;
     pending=true;error="";actualizar();
@@ -54,9 +109,20 @@ export function montarSuperficieAndroid(root, {clave, transporte, obtenerReferen
   }
   abrir.addEventListener("click",()=>void operar(async()=>{
     const ref=await obtenerReferencia();
-    if(!disposing)await controller.abrir(ref);
+    if(disposing)return;
+    const copia=reiniciar?referenciaReinicio(ref):null;
+    await controller.abrir(ref);
+    if(!disposing)referenciaActiva=copia;
   },"No se pudo abrir Android."),{signal:listeners.signal});
-  cerrar.addEventListener("click",()=>void operar(()=>controller.cerrar(),"No se confirmó el cierre."),{signal:listeners.signal});
+  reiniciar?.addEventListener("click",event=>{
+    if(!event.isTrusted||reiniciar.disabled)return;
+    const ref=referenciaActiva;
+    void operar(()=>controller.abrir(ref),"No se pudo reiniciar la misma APK.");
+  },{signal:listeners.signal});
+  cerrar.addEventListener("click",()=>void operar(async()=>{
+    referenciaActiva=null;
+    await controller.cerrar();
+  },"No se confirmó el cierre."),{signal:listeners.signal});
   canvas.addEventListener("click",event=>{
     const s=controller.estado();
     if(!event.isTrusted||s.ocupada||!s.visible||canvas.hidden||!dibujo||modeloDibujado!==s.modelo)return;
@@ -77,7 +143,9 @@ export function montarSuperficieAndroid(root, {clave, transporte, obtenerReferen
     visible:controller.visible,
     dispose(){
       if(disposing)return disposing;
-      listeners.abort();observe?.disconnect();unsub();toolbar.dispose();dom.remove();
+      listeners.abort();observe?.disconnect();unsub();toolbar.dispose();
+      if(pantalla&&ampliada())void reducirPantalla().catch(()=>{});
+      dom.remove();
       disposing=controller.destruir();
       return disposing;
     },

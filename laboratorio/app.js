@@ -639,7 +639,11 @@ async function prepararSuperficieCompartida() {
     const {montarSuperficieAndroid} = await import('./android-superficie.mjs');
     const panel = montarSuperficieAndroid($('montaje-compartido'), {
       clave:'laboratorio-compartido',
+      pantallaCompleta:true,
       obtenerReferencia:()=>({hash:$('instaladas').value || ultimaInstalada}),
+      // An installed digest identifies immutable bytes. Never reopen a newly
+      // selected APK or an alias to whatever was built after this session.
+      referenciaReinicio:ref=>/^[0-9a-f]{64}$/.test(ref?.hash ?? '')?Object.freeze({hash:ref.hash}):null,
       pintar:(c,m,tam)=>pintarModelo(c,modeloConMinimos({...m,decorSistema:false}),{...tam,desplazamiento:0}),
       vistaEnPunto:capaSinPulsos,
       transporte:{

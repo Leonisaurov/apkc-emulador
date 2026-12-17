@@ -28,8 +28,10 @@ const server = http.createServer((req,res) => {
   const file = path.resolve(site, rel);
   if (!file.startsWith(site + path.sep)) return res.writeHead(404).end();
   try {
+    const policy=rel==='android/index.html'&&url.searchParams.get('fullscreen-fallback')==='1'?
+      {'Permissions-Policy':'fullscreen=()'}:{};
     res.writeHead(200, {'Content-Type':mime[path.extname(file)] || 'application/octet-stream',
-      'Cross-Origin-Opener-Policy':'same-origin', 'Cross-Origin-Embedder-Policy':'require-corp'});
+      'Cross-Origin-Opener-Policy':'same-origin', 'Cross-Origin-Embedder-Policy':'require-corp',...policy});
     res.end(fs.readFileSync(file));
   } catch { if (!res.headersSent) res.writeHead(404); res.end(); }
 });
@@ -72,13 +74,15 @@ const server = http.createServer((req,res) => {
         await page.waitForFunction(()=>document.querySelector('#vista-previa').getAttribute('aria-busy') === 'false');
       }
       assert(await page.locator('#superficie-compartida').isHidden());
-      await page.goto(origin+'android/?superficie=1');
+      await page.goto(origin+'android/?superficie=1'+(mobile?'&fullscreen-fallback=1':''));
       await page.waitForFunction(()=>document.querySelector('#instaladas').options.length===3);
       assert.equal(await page.locator('iframe').count(),0);
       const panel=page.locator('#montaje-compartido'), canvas=panel.locator('canvas');
       const open=panel.getByRole('button',{name:'Abrir APK',exact:true});
       const back=panel.getByRole('button',{name:'Atrás Android',exact:true});
       const close=panel.getByRole('button',{name:'Cerrar Android',exact:true});
+      const restart=panel.getByRole('button',{name:'Reiniciar Android',exact:true});
+      assert.equal(await restart.isDisabled(),true);
       const tocar=async l=>mobile?l.tap():l.click();
       assert(await page.locator('#vista-previa').isHidden());
       await select.selectOption(hashB);
@@ -103,17 +107,45 @@ const server = http.createServer((req,res) => {
       await dibujo('Pulsos: 1');
       assert.deepEqual(await page.evaluate(()=>[location.href,history.length]),before);
       assert.equal(await page.evaluate(()=>window.workersAndroid),1);
+      const expandir=panel.getByRole('button',{name:'Pantalla completa',exact:true});
+      const reducir=panel.getByRole('button',{name:'Salir de pantalla completa',exact:true});
+      await page.evaluate(()=>window.dibujado.clear());
+      await tocar(expandir);
+      await reducir.waitFor();
+      assert.equal(await reducir.getAttribute('aria-pressed'),'true');
+      assert.equal(await page.evaluate(mobile=>{
+        const seccion=document.querySelector('#montaje-compartido>section');
+        return mobile?seccion.classList.contains('apkc-superficie-expandida'):
+          document.fullscreenElement===seccion;
+      },mobile),true);
+      await dibujo('Pulsos: 1');
+      assert.equal(await page.evaluate(()=>window.workersAndroid),1);
+      assert.match(await status.textContent(),new RegExp(hashB.slice(0,8)));
+      if(mobile) await page.keyboard.press('Escape'); else await tocar(reducir);
+      await expandir.waitFor();
+      assert.equal(await expandir.getAttribute('aria-pressed'),'false');
+      assert.equal(await page.evaluate(()=>window.workersAndroid),1);
+      assert.equal(await page.evaluate(()=>document.getElementById('vista-previa').dataset.instanciasSesion),'1');
+      await page.evaluate(()=>window.dibujado.clear());
+      await tocar(restart);
+      await page.waitForFunction(()=>window.workersAndroid===2);
+      await label(hashB);
+      await dibujo('Pulsos: 0');
+      assert.equal(await select.inputValue(),hashA);
+      assert.equal(await page.evaluate(()=>window.workersAndroid),2);
+      assert.deepEqual(await page.evaluate(()=>[location.href,history.length]),before);
       await tocar(close);
       await canvas.waitFor({state:'hidden'});
       await page.waitForFunction(()=>document.querySelector('#apk-activa').textContent==='');
       assert.equal(await status.textContent(),'');
+      assert.equal(await restart.isDisabled(),true);
       assert.equal(await select.locator('option').count(),3);
       await page.goto(origin+'android/');
       await page.waitForFunction(()=>!document.getElementById('abrirUltima').disabled);
       await tocar(page.locator('#abrirUltima'));
       await label(hashB);
       assert.deepEqual([errores,ajenas],[[],[]]);
-      console.log('APKC_SHARED_ANDROID_OWNER_DIGEST_BACK_CLOSE_OK touch='+mobile);
+      console.log('APKC_SHARED_ANDROID_OWNER_DIGEST_BACK_FULLSCREEN_RESTART_CLOSE_OK touch='+mobile);
       await context.close();
     }
   } finally { await browser?.close(); await new Promise(resolve=>server.close(resolve)); }
