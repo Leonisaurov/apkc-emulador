@@ -32,6 +32,8 @@ previewinterprete_try_test.go
 previewlienzo_toques_test.go
 previewlistas_test.go
 previewmenu_test.go
+previewmetodoexacto.go
+previewmetodoexacto_test.go
 previewnavega_test.go
 previewreloj_test.go
 previewromapps_test.go
