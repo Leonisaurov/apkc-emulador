@@ -24,11 +24,13 @@ PY
 export GOOS=js GOARCH=wasm CGO_ENABLED=0
 (cd "$WEB/apkc" && go build -buildvcs=false -trimpath -o "$OUT/android/apkc.wasm" .)
 (cd "$LAB/../javase" && go build -buildvcs=false -trimpath -o "$OUT/java/java-preview.wasm" ./cmd/jar-browser)
-cp "$LAB/pages/"{index.html,home.css} "$OUT/"
-cp "$LAB/"{style.css,app.js,host.js,interaccion.js} "$OUT/android/"
-cp "$LAB/pages/"{isolate.js,isolate-sw.js} "$OUT/android/"
+cp "$LAB/pages/"{index.html,home.css,workspace.js} "$OUT/"
+cp "$LAB/pages/workspace-sw.js" "$OUT/isolate-sw.js"
+cp "$LAB/"{style.css,app.js,host.js,interaccion.js,instaladas.mjs} "$OUT/android/"
+cp "$LAB/pages/"{isolate.js,isolate-sw.js,panel-link.js} "$OUT/android/"
+cp "$LAB/pages/panel-link.js" "$OUT/java/"
 cp "$LAB/vendor/"{fs-fragmento.js,lienzo.js,vista-previa.js} "$OUT/android/vendor/"
-cp "$LAB/"{java-preview.css,java-preview.js,java-preview-worker.js} "$OUT/java/"
+cp "$LAB/"{java-preview.css,java-preview-worker.js} "$OUT/java/"
 GOROOT=$(go env GOROOT)
 cp "$GOROOT/lib/wasm/wasm_exec.js" "$OUT/android/"
 cp "$GOROOT/lib/wasm/wasm_exec.js" "$OUT/java/"
@@ -60,13 +62,23 @@ def adapt(src, dest, replacements):
     dest.write_text(text)
 adapt(lab/'index.html', out/'android/index.html', [
     ('<a class="previa-control" href="./java-desktop/">Java de escritorio</a>',
-     '<a class="previa-control" href="../">Inicio</a>'),
-    ('href="./java-preview.html"', 'href="../java/"'),
+     '<a data-pages-nav class="previa-control" href="../#android">Inicio</a>'),
+    ('href="./java-preview.html"', 'data-pages-nav href="../#java"'),
     ('<script type="module" src="app.js"></script>',
-     '<script type="module" src="app.js"></script><script type="module" src="isolate.js"></script>'),
+     '<script type="module" src="app.js"></script><script type="module" src="isolate.js"></script><script type="module" src="panel-link.js"></script>'),
 ])
-adapt(lab/'java-preview.html', out/'java/index.html', [('href="./index.html"', 'href="../"'),
-                                                     ('← Emulador Android', '← APKC Emulador')])
+adapt(lab/'java-preview.html', out/'java/index.html', [
+    ('<a href="./index.html">← Emulador Android</a>', '<a data-pages-nav href="../#java">← APKC Emulador</a>'),
+    ('<script type="module" src="./java-preview.js"></script>', '<script type="module" src="./java-preview.js"></script><script type="module" src="./panel-link.js"></script>'),
+    ('Ejecuta un JAR Java 8 compatible. El archivo no sale de tu navegador. Admite consola, una imagen simple y una ventana Swing experimental con un botón. El modo X11 experimental abre una pantalla local sin servidor externo. No admite Swing completo ni bibliotecas nativas.',
+     'Abre un archivo JAR Java 8 compatible. Se ejecuta dentro del navegador y no se sube. El modo gráfico es una demostración; no es OpenJDK de escritorio.'),
+    ('Usar pantalla X11 local', 'Usar pantalla gráfica experimental'),
+])
+adapt(lab/'java-preview.js', out/'java/java-preview.js', [
+    ('Ejecutando localmente…', 'Abriendo el JAR en el motor del navegador…'),
+])
+with (out/'java/java-preview.css').open('a') as css:
+    css.write('\n[data-pages-nav][hidden]{display:none} .pages-panel main{margin:1.1rem auto}\n')
 adapt(lab/'vendor/hospedador.js', out/'android/vendor/hospedador.js', [
     ('import("/wasm_exec.js")', 'import("../wasm_exec.js")'),
     ('fetch("/wasm-manifest.json")', 'fetch("../wasm-manifest.json")'),

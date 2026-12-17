@@ -2,11 +2,14 @@ import { modeloDeSalida, pintarModelo, nodosAplanados, maxDesplazamiento,
   modeloConMinimos } from './vendor/vista-previa.js';
 import { oyenteEnPunto, editableEnPunto, textoEditableDe, controlDialogoEnPunto } from './interaccion.js';
 import { crearHost } from './host.js';
+import { identidadInstalada, listarInstaladas, guardarInstalada, abrirInstalada, conInventario } from './instaladas.mjs';
 
 const $ = id => document.getElementById(id);
 const canvas = $('vista-previa'), marco = $('marco'), estado = $('estado'), registro = $('registro');
 const limiteAPK = 128 * 1024 * 1024;
+const entradaLocal = globalThis.crypto?.randomUUID?.() || String(Date.now()) + '-' + Math.random().toString(36).slice(2);
 const rutaAPK = '/laboratorio/entrada.apk';
+const rutaInicio = '/laboratorio/inicio-' + entradaLocal + '.json';
 let rutaRom = null; // snapshot separado por SHA-256 de la APK, solo origen seguro
 let modelo = null, pintado = null, ocupado = false, sesion = 0, ultimo = null;
 let desplazamiento = 0, campo = null, gesto = null, epoca = 0;
@@ -29,11 +32,22 @@ function status(s) { estado.textContent = s; log(s); }
 const host = crearHost(log);
 function controles() {
   $('abrir').disabled = ocupado;
+  $('instaladas').disabled = ocupado || $('instaladas').options.length < 2;
+  $('abrirInstalada').disabled = ocupado || !$('instaladas').value;
   $('permisoAlmacen').disabled = ocupado || !!ultimo;
   $('reiniciar').disabled = ocupado || !ultimo;
   // No se permite una segunda carga durante el arranque; apagar sí cancela el worker.
   $('cerrar').disabled = !ocupado && !ultimo && !modelo;
   canvas.setAttribute('aria-busy', String(ocupado));
+}
+async function refrescarInstaladas() {
+  const select = $('instaladas'), actual = select.value;
+  const fichas = await listarInstaladas();
+  select.replaceChildren(new Option(fichas.length ? 'Elige una APK' : 'Sin APKs instaladas', ''),
+    ...fichas.map(f => new Option(fichas.some(otra => otra !== f && otra.paquete === f.paquete) ?
+      `${f.paquete} · ${f.archivo} · ${f.sha256.slice(0, 8)}` : f.etiqueta, f.sha256)));
+  if (fichas.some(f => f.sha256 === actual)) select.value = actual;
+  controles();
 }
 function negro() {
   const d = Math.min(2, devicePixelRatio || 1);
@@ -134,7 +148,7 @@ function presentar(m, silencioso = false) {
   canvas.dataset.sesion = String(sesion);
 }
 function cerrarCampo() { campo = null; $('entrada').hidden = true; }
-async function arrancar(file) {
+async function arrancar(file, yaInstalada = false) {
   await trabajo(async turno => {
     // No conserva una pantalla que pertenezca a otro APK, tampoco si el nuevo es inválido.
     modelo = null; desplazamiento = 0; ultimo = null; rutaRom = null; observadas.clear(); pendientesEntrada.clear(); cerrarCampo(); pintar();
@@ -153,17 +167,39 @@ async function arrancar(file) {
       // El worker de Studio recuerda la ruta en preview clásico y abre la sesión
       // persistente en la primera orden. El primer modelo se publica desde esa sesión.
       const permisos = $('permisoAlmacen').checked ? ['--permiso','android.permission.READ_EXTERNAL_STORAGE','--permiso','android.permission.WRITE_EXTERNAL_STORAGE'] : [];
-      let rom = [];
+      let rom = [], romGuardada = {}, hash = null, identidad = null, avisoBiblioteca = '';
       if (globalThis.isSecureContext && globalThis.crossOriginIsolated && globalThis.crypto?.subtle) {
-        const hash = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),b=>b.toString(16).padStart(2,'0')).join('');
+        hash = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),b=>b.toString(16).padStart(2,'0')).join('');
         rutaRom = '/laboratorio/rom-' + hash + '.json';
         const guardada = await host.pedir({tipo:'leer',ruta:rutaRom}); vigente(turno);
-        if (guardada.bytes?.length) rom=['--rom',rutaRom];
+        if (guardada.bytes?.length) {
+          romGuardada = JSON.parse(new TextDecoder().decode(guardada.bytes));
+          if (!romGuardada || typeof romGuardada !== 'object' || Array.isArray(romGuardada))
+            throw Error('El estado guardado del APK no es válido.');
+        }
+        const estatico = await ejecutar(['preview', '--sin-ejecutar', rutaAPK], turno);
+        try { identidad = identidadInstalada(estatico, file.name); }
+        catch (e) { avisoBiblioteca = e.message; }
+        let fichas = [];
+        try { fichas = await listarInstaladas(); }
+        catch (e) { avisoBiblioteca = 'Biblioteca local no disponible: ' + e.message; }
+        vigente(turno);
+        await host.pedir({tipo:'montar', ruta:rutaInicio, datos:new TextEncoder().encode(
+          JSON.stringify(conInventario(romGuardada, fichas, identidad)))});
+        vigente(turno);
+        rom = ['--rom', rutaInicio];
       }
       await ejecutar(['preview', ...permisos, ...rom, rutaAPK], turno);
       sesion++;
       const m = await ejecutar(['preview', '--sesion', String(sesion)], turno);
       ultimo = file; presentar(m);
+      if (identidad && hash && !yaInstalada) {
+        try { await guardarInstalada(bytes, identidad, hash); await refrescarInstaladas(); }
+        catch (e) { avisoBiblioteca ||= 'No se pudo guardar en la biblioteca local: ' + e.message; }
+      }
+      if (turno === epoca && avisoBiblioteca) status(estado.textContent + ' · ' + avisoBiblioteca);
+      if (turno === epoca && rom.length)
+        await host.pedir({tipo:'limpiar', ruta:rutaInicio}).catch(e => log(e.message));
     } catch (e) { if (turno === epoca) host.cerrar(e.message); throw e; }
   });
 }
@@ -264,6 +300,14 @@ canvas.addEventListener('wheel', e => {
 }, { passive: false });
 $('abrir').onclick = () => $('apk').click();
 $('apk').onchange = () => { const f = $('apk').files[0]; $('apk').value = ''; if (f) arrancar(f); };
+$('instaladas').onchange = controles;
+$('abrirInstalada').onclick = async () => {
+  if (ocupado) return;
+  try {
+    const archivo = await abrirInstalada($('instaladas').value);
+    if (!ocupado) await arrancar(archivo, true);
+  } catch (e) { status('No se pudo abrir la APK instalada: ' + e.message); }
+};
 marco.ondragover = e => e.preventDefault();
 marco.ondrop = e => { e.preventDefault(); const f = e.dataTransfer.files[0]; if (f && !ocupado) arrancar(f); };
 $('reiniciar').onclick = () => { if (ultimo) arrancar(ultimo); };
@@ -275,7 +319,8 @@ $('completa').onclick = async () => {
   try { if (document.fullscreenElement) await document.exitFullscreen(); else await document.documentElement.requestFullscreen(); }
   catch (e) { status('Pantalla completa no disponible: ' + e.message); }
 };
-// Sin launcher ni reloj sintético: el único dibujo activo viene del pintor de Studio.
+// El único dibujo activo viene del pintor de Studio.
 document.addEventListener('visibilitychange', () => { if (document.hidden) detenerReloj(); else programarReloj(); });
 window.addEventListener('pagehide', () => { detenerReloj(); epoca++; host.cerrar('Página cerrada'); });
 ajustarMarco(); controles();
+refrescarInstaladas().catch(e => log('Biblioteca local no disponible: ' + e.message));

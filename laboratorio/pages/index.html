@@ -1,15 +1,37 @@
 <!doctype html>
-<html lang="es"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>APKC Emulador</title><link rel="stylesheet" href="home.css">
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>APKC Emulador</title>
+<link rel="stylesheet" href="home.css">
+<script type="module" src="workspace.js"></script>
+</head>
+<body>
 <main>
+<header>
 <p class="tag">APKC · LABORATORIO</p>
 <h1>Abre una app en tu navegador</h1>
-<p>Elige APK para Android o JAR para Java. Tu archivo se procesa localmente; no se sube.</p>
-<div class="modes">
-<section><h2>Android</h2><p>Vista previa interactiva de APK compatibles. No es un teléfono Android completo.</p><a class="button" href="./android/">Abrir Android</a></section>
-<section><h2>Java</h2><p>Consola de prueba para JAR Java 8 compatibles, con gráficos y ventana de demostración limitados.</p><a class="button" href="./java/">Abrir Java</a></section>
+<p class="intro">Los archivos se procesan en este navegador. No se suben.</p>
+</header>
+<nav aria-label="Alternativas de acceso" id="direct">
+<a class="tab" href="./android/">Abrir Android</a>
+<a class="tab" href="./java/">Abrir Java 8</a>
+</nav>
+<p id="workspace-status" role="status" hidden></p>
+<div class="tabs" role="tablist" aria-label="Motor del emulador" hidden>
+<button class="tab" type="button" id="tab-android" role="tab" aria-controls="panel-android" aria-selected="true">Android <span>APK</span></button>
+<button class="tab" type="button" id="tab-java" role="tab" aria-controls="panel-java" aria-selected="false" tabindex="-1">Java 8 <span>JAR</span></button>
 </div>
-<p class="note">OpenJDK de escritorio con Swing/X11 y terminal interactiva <a href="https://github.com/Leonisaurov/apkc-emulador/blob/integracion-apkc-emulador/laboratorio/JAVA-DESKTOP-READY.md">se prepara aparte en tu equipo</a>. No se distribuye el disco del invitado en este sitio.</p>
-<a href="./licenses/">Licencias y procedencia</a>
+<section id="panel-android" role="tabpanel" aria-labelledby="tab-android" tabindex="0" hidden>
+<p class="tip">Abre una APK compatible. Puedes cambiar de modo sin reiniciar la app.</p>
+</section>
+<section id="panel-java" role="tabpanel" aria-labelledby="tab-java" tabindex="0" hidden>
+<p class="tip">Abre un JAR compatible. Se ejecuta en un motor Java 8 del navegador. No es la terminal de OpenJDK.</p>
+</section>
+<footer>
+<p>Para Swing/X11 y una terminal interactiva, <a href="https://github.com/Leonisaurov/apkc-emulador/blob/integracion-apkc-emulador/laboratorio/JAVA-DESKTOP-READY.md">prepara OpenJDK de escritorio en tu equipo</a>. <a href="./licenses/">Licencias</a></p>
+</footer>
 </main>
+</body>
 </html>

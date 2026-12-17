@@ -1,0 +1,69 @@
+import assert from 'node:assert/strict';
+import { File } from 'node:buffer';
+import { webcrypto } from 'node:crypto';
+import { abrirInstalada, conInventario, guardarInstalada, identidadInstalada, listarInstaladas } from '../instaladas.mjs';
+
+const disco = new Map(), espera = Promise.resolve();
+let ultimo = espera, cerrarConError = false;
+const directorio = {
+  async *entries() { for (const k of disco.keys()) yield [k, await this.getFileHandle(k)]; },
+  async getFileHandle(nombre, {create=false}={}) {
+    if (!disco.has(nombre)) {
+      if (!create) throw new DOMException('No existe', 'NotFoundError');
+      disco.set(nombre, new Blob());
+    }
+    return {
+      kind:'file',
+      getFile: async () => disco.get(nombre),
+      createWritable: async () => {
+        let provisional;
+        return {
+          write: async bytes => { provisional = bytes; },
+          close: async () => {
+            if (cerrarConError) throw new DOMException('Sin cuota', 'QuotaExceededError');
+            disco.set(nombre, provisional);
+          },
+          abort: async () => {},
+        };
+      },
+    };
+  },
+};
+Object.defineProperty(globalThis, 'navigator', {value:{
+  storage:{getDirectory:async()=>({getDirectoryHandle:async()=>directorio})},
+  locks:{request:(_, fn)=>{ const p=ultimo.then(fn); ultimo=p.catch(()=>{}); return p; }},
+}});
+if (!globalThis.crypto) Object.defineProperty(globalThis, 'crypto', {value:webcrypto});
+if (!globalThis.File) Object.defineProperty(globalThis, 'File', {value:File});
+const sha = async b => Buffer.from(await crypto.subtle.digest('SHA-256', b)).toString('hex');
+const bytes = (n) => new Uint8Array([80,75,3,4,n]);
+const modelo = (p, nombre) => identidadInstalada({paquete:p, actividad:p+'.Main', nombre}, p+'.apk');
+const alfa = modelo('ejemplo.alfa','Alfa'), beta = modelo('ejemplo.beta','Beta');
+const huella1 = await sha(bytes(1)), huella2 = await sha(bytes(2)), huella3 = await sha(bytes(3));
+
+assert.deepEqual(await listarInstaladas(), []);
+await Promise.all([guardarInstalada(bytes(1),alfa,huella1),guardarInstalada(bytes(2),beta,huella2)]);
+await guardarInstalada(bytes(1),alfa,huella1);
+await guardarInstalada(bytes(3),alfa,huella3);
+let fichas = await listarInstaladas();
+assert.equal(fichas.length, 3, 'same package versions persist, exact copies do not duplicate');
+assert.deepEqual([...new Uint8Array(await (await abrirInstalada(huella1)).arrayBuffer())], [...bytes(1)]);
+assert.deepEqual([...new Uint8Array(await (await abrirInstalada(huella3)).arrayBuffer())], [...bytes(3)]);
+assert.deepEqual(conInventario({arbol:['preservado'],apps:[{paquete:'stale'}]},fichas,alfa),
+  {arbol:['preservado'],apps:[
+    {paquete:alfa.paquete,actividad:alfa.actividad,etiqueta:alfa.etiqueta},
+    {paquete:beta.paquete,actividad:beta.actividad,etiqueta:beta.etiqueta}]});
+assert.deepEqual(conInventario({},[],null),{apps:[]});
+await assert.rejects(abrirInstalada('../escape'), /no válido/);
+assert.throws(()=>identidadInstalada({paquete:'../escape',actividad:'.Main'},'x'), /no declara/);
+
+const blob=disco.get(huella2+'.apkpack');
+disco.set(huella2+'.apkpack',new Blob([blob.slice(0,-1),new Uint8Array([99])]));
+await assert.rejects(abrirInstalada(huella2), /SHA-256/);
+disco.set(huella2+'.apkpack',new Blob([blob.slice(0,10)]));
+assert.equal((await listarInstaladas()).length, 2, 'truncated bundle is never advertised');
+cerrarConError = true;
+await assert.rejects(guardarInstalada(bytes(4), alfa, await sha(bytes(4))), {name:'QuotaExceededError'});
+fichas = await listarInstaladas();
+assert.equal(fichas.length, 2, 'failed commit preserves prior bundles');
+console.log('PAGES_APK_BUNDLE_ATOMIC_VERSIONS_QUOTA_AND_INVENTORY_OK');
