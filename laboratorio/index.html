@@ -5,6 +5,7 @@
 <label class="previa-control" for="instaladas">APKs instaladas</label><select id="instaladas" class="previa-control" disabled aria-label="APKs instaladas"><option value="">Sin APKs instaladas</option></select><button id="abrirInstalada" class="previa-control" disabled>Abrir instalada</button>
 <button id="abrir" class="previa-control">Abrir APK</button><input type="file" id="apk" accept=".apk,application/vnd.android.package-archive" hidden>
 <button id="atrasAndroid" class="previa-control" type="button" aria-label="Atrás de Android" title="Atrás de Android" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5m7-7-7 7 7 7"/></svg>Atrás</button>
+<button id="menuAndroid" class="previa-control" type="button" aria-label="Menú de la app Android" aria-controls="menuAndroidItems" aria-expanded="false" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>Menú</button>
 <button id="reiniciar" class="previa-control" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 10-2.3 5.7"/><path d="M20 4v7h-7"/></svg>Reiniciar</button>
 <button id="cerrar" class="previa-control" type="button" aria-pressed="false" aria-label="Encender el emulador" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v8"/><path d="M6.6 6.6a8 8 0 1010.8 0"/></svg><span id="energia-texto">Encender</span></button>
 <button id="abrirUltima" class="previa-control" type="button" disabled>Usar última APK</button>
@@ -23,7 +24,7 @@
   </div>
 </details>
 </div>
-<main><div id="marco" class="previa-marco previa-marco-vista"><canvas id="vista-previa" class="previa-canvas previa-canvas-vista" width="360" height="640" tabindex="0" role="img" aria-label="Pantalla del APK" aria-describedby="estado"></canvas><form id="entrada" hidden><input id="texto" aria-label="Texto para la vista Android" autocomplete="off"><button class="previa-control" type="submit">Enviar</button><button class="previa-control" id="cancelarTexto" type="button">Cancelar</button></form></div></main>
+<main><div id="marco" class="previa-marco previa-marco-vista"><canvas id="vista-previa" class="previa-canvas previa-canvas-vista" width="360" height="640" tabindex="0" role="img" aria-label="Pantalla del APK" aria-describedby="estado"></canvas><div id="menuAndroidItems" role="group" aria-label="Opciones de la app Android" hidden></div><form id="entrada" hidden><input id="texto" aria-label="Texto para la vista Android" autocomplete="off"><button class="previa-control" type="submit">Enviar</button><button class="previa-control" id="cancelarTexto" type="button">Cancelar</button></form></div></main>
 <footer id="estado" role="status" aria-live="polite">Sin APK. Abre o arrastra un archivo.</footer>
 <details id="registro-panel" hidden><summary>Registro</summary><pre id="registro"></pre></details>
 <script type="module" src="app.js"></script></body></html>

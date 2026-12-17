@@ -8,6 +8,8 @@ import { crearControlPermisosSimulados, argumentosPermisosAlAbrir } from './perm
 import { mountEmulatorControls } from './shared-emulator.mjs';
 import { identidadInstalada, listarInstaladas, guardarInstalada, abrirInstalada, conInventario, iconosDeInventario } from './instaladas.mjs';
 
+import { crearMenuApp } from './menu-app.js';
+
 const $ = id => document.getElementById(id);
 const permisoInicial = $('permisoAlmacen');
 let permisoInicialElegido = false;
@@ -47,6 +49,14 @@ const permisosApp = crearControlPermisosSimulados($('config-permisos'), cambiarP
 function actualizarPermisosApp() {
   permisosApp.actualizar(sesion, modelo?.paquete, modelo?.ejecucion?.permisosSimulados, ocupado);
 }
+const menuApp = crearMenuApp($('menuAndroid'), $('menuAndroidItems'), {
+  abrir: () => { if (!ocupado) void ordenConGuarda(m => !m?.dialogoVista, '--menu'); },
+  cerrar: () => { if (!ocupado) void ordenConGuarda(m => m?.ejecucion?.menu?.abierto === true, '--atras'); },
+  pulsar: id => { if (!ocupado) void ordenConGuarda(m => m?.ejecucion?.menu?.abierto === true && menuApp.tiene(id), '--menu-item', id); },
+});
+function actualizarMenuApp() {
+  menuApp.actualizar(modelo?.ejecucion?.menu, !!modelo && host.activo() && !modelo.dialogoVista, ocupado);
+}
 function controles() {
   $('abrir').disabled = ocupado;
   $('instaladas').disabled = ocupado || $('instaladas').options.length < 2;
@@ -54,6 +64,7 @@ function controles() {
   actualizarPermisosApp();
   permisoInicial.disabled = ocupado || !!ultimo;
   $('atrasAndroid').disabled = ocupado || !modelo || !host.activo();
+  actualizarMenuApp();
   $('reiniciar').disabled = ocupado || !ultimo;
   $('recargarRecursos').disabled = ocupado || !ultimo || !modelo?.paquete || !host.activo();
   const encendido = ocupado || !!ultimo;
@@ -87,6 +98,7 @@ function negro() {
   ctx.fillStyle = '#000'; ctx.fillRect(0, 0, canvas.width, canvas.height);
   canvas.dataset.nodos = ''; delete canvas.dataset.sesion; delete canvas.dataset.instanciasSesion;
   pintado = null;
+  actualizarMenuApp();
 }
 function pintar() {
   if (!modelo) { negro(); return; }
@@ -173,7 +185,7 @@ function presentar(m, silencioso = false) {
   if (modelo && cambiaActividad) { desplazamiento = 0; gesto = null; cerrarCampo(); }
   // El lienzo del laboratorio representa el área cliente, no un SystemUI simulado.
   modelo = { ...m, decorSistema: false };
-  actualizarPermisosApp();
+  actualizarPermisosApp(); actualizarMenuApp();
   desplazamiento = Math.min(desplazamiento, maxDesplazamiento(modelo));
   pintar();
   if (!silencioso || cambiaActividad) status(`${m.paquete || 'APK'} · ${m.aproximado === false ? 'modelo' : 'modelo aproximado'} · ${m.actividad || ''}`);
@@ -288,17 +300,20 @@ async function cambiarPermisoApp(ficha, nombre, conceder) {
     presentar(await ejecutar(['preview', '--sesion', String(ficha.sesion), '--permiso-virtual', ordenVirtual], turno), true);
   });
 }
-async function orden(...args) {
+function orden(...args) { return ordenConGuarda(() => true, ...args); }
+async function ordenConGuarda(permitida, ...args) {
   const origen = modelo?.actividad;
   await trabajo(async turno => {
-    if (!modelo || modelo.actividad !== origen) return;
+    if (!modelo || modelo.actividad !== origen || !permitida(modelo)) return;
     const tipos = [...pendientesEntrada];
     presentar(await ejecutar(['preview', '--sesion', String(sesion), ...comandosEntrada(), ...args], turno));
     for (const tipo of tipos) { observadas.add(tipo); pendientesEntrada.delete(tipo); }
+    if (args[0] === '--menu' && !menuApp.visible()) status('La app no publicó un menú de opciones.');
   });
 }
 function elegir(e) {
   if (!pintado?.valida || ocupado) return;
+  if (menuApp.visible()) { void ordenConGuarda(m => m?.ejecucion?.menu?.abierto === true, '--atras'); return; }
   const rect = canvas.getBoundingClientRect();
   const x = (e.clientX - rect.left) * pintado.ancho / rect.width;
   let y = (e.clientY - rect.top) * pintado.alto / rect.height;
@@ -338,7 +353,7 @@ $('cancelarTexto').onclick = cerrarCampo;
 canvas.addEventListener('pointerdown', e => {
   if (!modelo || ocupado || !e.isPrimary) return;
   gesto = { id: e.pointerId, y: e.clientY, x: e.clientX, base: desplazamiento, movido: false, start:e.timeStamp };
-  if (pintado?.valida && !pintado.modelo?.dialogoVista) {
+  if (!menuApp.visible() && pintado?.valida && !pintado.modelo?.dialogoVista) {
     const bounds=canvas.getBoundingClientRect();
     const px=(e.clientX-bounds.left)*pintado.ancho/bounds.width;
     const py=(e.clientY-bounds.top)*pintado.alto/bounds.height-(pintado.decor?.arriba||0);
@@ -354,7 +369,7 @@ canvas.addEventListener('pointerdown', e => {
 canvas.addEventListener('pointermove', e => {
   if (!gesto || gesto.id !== e.pointerId || ocupado) return;
   if (Math.hypot(e.clientX - gesto.x, e.clientY - gesto.y) > 8) gesto.movido = true;
-  if (gesto.movido && !gesto.tactil && !pintado?.modelo?.dialogoVista) {
+  if (!menuApp.visible() && gesto.movido && !gesto.tactil && !pintado?.modelo?.dialogoVista) {
     desplazamiento = Math.max(0, Math.min(maxDesplazamiento(modelo), gesto.base + (gesto.y - e.clientY) / (pintado?.escala || 1)));
     pintar();
   }
@@ -375,13 +390,13 @@ canvas.addEventListener('pointerup', e => {
 canvas.addEventListener('pointercancel', () => {gesto = null;programarReloj();});
 canvas.addEventListener('keydown', e => {
   // Solo se anuncia la fuente si el teclado realmente llegó al canvas. No se simula KeyEvent.
-  if (e.key === 'Tab') return;
+  if (e.key === 'Tab' || menuApp.visible()) return;
   observarEntrada('keyboard',e);
   if (!ocupado && pendientesEntrada.size) orden();
 });
 canvas.addEventListener('wheel', e => {
   if (!modelo || ocupado) return;
-  e.preventDefault(); if (pintado?.modelo?.dialogoVista) return; desplazamiento = Math.max(0, Math.min(maxDesplazamiento(modelo), desplazamiento + e.deltaY / (pintado?.escala || 1))); pintar();
+  e.preventDefault(); if (menuApp.visible() || pintado?.modelo?.dialogoVista) return; desplazamiento = Math.max(0, Math.min(maxDesplazamiento(modelo), desplazamiento + e.deltaY / (pintado?.escala || 1))); pintar();
 }, { passive: false });
 $('abrir').onclick = () => $('apk').click();
 $('apk').onchange = () => { const f = $('apk').files[0]; $('apk').value = ''; if (f) arrancar(f); };
@@ -474,6 +489,10 @@ document.addEventListener('pointerdown', e => { if (!opciones.contains(e.target)
 document.addEventListener('keydown', e => {
   if (e.key !== 'Escape') return;
   if (opciones.open) { opciones.open = false; resumenOpciones.focus(); }
+  else if (menuApp.visible()) {
+    e.preventDefault();
+    if (!ocupado) void ordenConGuarda(m => m?.ejecucion?.menu?.abierto === true, '--atras');
+  }
   else if ($('registro-panel').open) { $('registro-panel').open = false; resumenOpciones.focus(); }
   else if (!document.fullscreenElement && document.body.classList.contains('previa-expandida')) {
     document.body.classList.remove('previa-expandida'); sincronizarCompleta();

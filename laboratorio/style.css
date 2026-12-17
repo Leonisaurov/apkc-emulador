@@ -169,3 +169,7 @@ body.previa-expandida .previa-marco{border-color:transparent;padding:4px}
 @media (pointer: coarse) {
   #instaladas, .previa-controles > a.previa-control { min-block-size: 44px; }
 }
+#menuAndroidItems {position:absolute;z-index:5;right:10px;top:10px;max-width:calc(100% - 20px);
+  max-height:calc(100% - 20px);overflow:auto;display:grid;gap:4px;padding:8px;
+  background:var(--superficie2);border:1px solid var(--borde2);border-radius:6px}
+#menuAndroidItems button {min-height:40px;white-space:normal;overflow-wrap:anywhere;text-align:left;justify-content:flex-start}

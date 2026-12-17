@@ -265,11 +265,12 @@ type menuVista struct {
 // itemMenuVista es un ítem de ese menú: lo que se ve y el id con el que la app lo reconoce en
 // `onOptionsItemSelected`.
 type itemMenuVista struct {
-	ID      string `json:"id"`
-	Titulo  string `json:"titulo"`
-	ItemID  int32  `json:"itemId,omitempty"`
-	Orden   int32  `json:"orden,omitempty"`
-	Marcado bool   `json:"marcado,omitempty"`
+	ID            string `json:"id"`
+	Titulo        string `json:"titulo"`
+	ItemID        int32  `json:"itemId,omitempty"`
+	Orden         int32  `json:"orden,omitempty"`
+	Marcado       bool   `json:"marcado,omitempty"`
+	Deshabilitado bool   `json:"deshabilitado,omitempty"`
 }
 
 // oyenteVista es una vista que registró un `OnClickListener`: su id de recurso y su nombre, que es
@@ -8261,7 +8262,7 @@ func (m *maquinaDalvik) menuVista() *menuVista {
 		}
 		vista.Items = append(vista.Items, itemMenuVista{
 			ID: fmt.Sprintf("menu/%d", i), Titulo: item.itemTitulo, ItemID: item.itemID,
-			Orden: item.itemOrden, Marcado: item.itemMarcado,
+			Orden: item.itemOrden, Marcado: item.itemMarcado, Deshabilitado: !item.itemHabilitado,
 		})
 	}
 	return vista
