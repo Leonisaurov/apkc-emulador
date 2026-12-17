@@ -30,6 +30,7 @@ let rutaRom = null; // snapshot separado por SHA-256 de la APK, solo origen segu
 const visorAndroid = montarVisorAndroid(canvas, {pintar: pintarModelo});
 let modelo = null, pintado = null, ocupado = false, sesion = 0, ultimo = null;
 let ultimaApertura = null, ultimaInstalada = null, apkActiva = null, consultaBiblioteca = 0;
+let aplicandoIdiomaActivo = false;
 const CLAVE_ULTIMA = 'apkc-emulador:ultima-apk-v1';
 let desplazamiento = 0, campo = null, gesto = null, epoca = 0;
 let pulso = null, avanceReloj = null, relojSuspendido = false;
@@ -269,7 +270,7 @@ function presentar(m, silencioso = false) {
   canvas.dataset.sesion = String(sesion);
 }
 function cerrarCampo() { campo = null; $('entrada').hidden = true; }
-async function arrancar(file, yaInstalada = false, titular = null) {
+async function arrancar(file, yaInstalada = false, titular = null, bytesComprobados = null) {
   const idiomaArranque = localeApp.argumentos();
   return trabajo(async turno => {
     // Capturar una elección explícita antes de cualquier await y consumirla incluso si la APK falla.
@@ -287,7 +288,7 @@ async function arrancar(file, yaInstalada = false, titular = null) {
     if (!/\.apk$/i.test(file.name) || file.size === 0 || file.size > limiteAPK) {
       host.cerrar(); throw Error('Selecciona un APK de hasta 128 MiB');
     }
-    const bytes = new Uint8Array(await file.arrayBuffer()); vigente(turno);
+    const bytes = bytesComprobados ?? new Uint8Array(await file.arrayBuffer()); vigente(turno);
     if (bytes[0] !== 0x50 || bytes[1] !== 0x4b || bytes[2] !== 3 || bytes[3] !== 4) {
       host.cerrar(); throw Error('El archivo no contiene una cabecera ZIP válida');
     }
@@ -345,7 +346,7 @@ async function arrancar(file, yaInstalada = false, titular = null) {
       sesion++;
       const m = await ejecutar(['preview', '--sesion', String(sesion)], turno);
       ultimo = file; presentar(m); marcarApkActiva({hash, archivo: file.name});
-      ultimaApertura = {file, yaInstalada};
+      ultimaApertura = {file, yaInstalada, idioma: idiomaArranque[1] || ""};
       if (identidad && hash && !yaInstalada) {
         try {
           await guardarInstalada(bytes, identidad, hash);
@@ -501,6 +502,39 @@ function abrirUltima() {
     return arrancar(() => abrirInstalada(hash), true);
   }
 }
+function fichaIdiomaActivo() {
+  const idioma = localeApp.argumentos()[1] || '';
+  if (modoCompartido || ocupado || !host.activo() || !modelo?.paquete ||
+      !ultimo || ultimaApertura?.file !== ultimo || !/^[a-f0-9]{64}$/.test(apkActiva?.hash || '') ||
+      ultimaApertura.idioma === idioma) return null;
+  return {sesion, generacion:host.generacion(), paquete:modelo.paquete, hash:apkActiva.hash,
+    file:ultimo, yaInstalada:ultimaApertura.yaInstalada, idioma};
+}
+async function aplicarIdiomaActivo() {
+  const ficha = fichaIdiomaActivo();
+  if (!ficha || aplicandoIdiomaActivo) return;
+  aplicandoIdiomaActivo = true;
+  controles();
+  const vigente = () => {
+    const actual = fichaIdiomaActivo();
+    return actual && Object.keys(ficha).every(k => ficha[k] === actual[k]);
+  };
+  try {
+    const bytes = new Uint8Array(await ficha.file.arrayBuffer());
+    if (!vigente()) return;
+    const digest = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)),
+      b=>b.toString(16).padStart(2,'0')).join('');
+    if (!vigente()) return;
+    if (digest !== ficha.hash) throw Error('El archivo original ya no coincide con la APK activa.');
+    opciones.open = false;
+    await arrancar(ficha.file, ficha.yaInstalada, null, bytes);
+  } catch (e) {
+    if (vigente()) status('No se cambió el idioma: ' + e.message);
+  } finally {
+    aplicandoIdiomaActivo = false;
+    controles();
+  }
+}
 function apagarActivo() {
   detenerReloj(); epoca++; ocupado = false; host.cerrar(); modelo = null; ultimo = null; desplazamiento = 0;
   cerrarCampo(); pintar();
@@ -522,6 +556,7 @@ function ajustarOpciones() {
   opciones.style.setProperty('--previa-opciones-alto', Math.max(32, Math.floor(innerHeight - abajo - 8)) + 'px');
 }
 opciones.addEventListener('toggle', ajustarOpciones);
+$('config-locale').addEventListener('change', controles);
 window.addEventListener('resize', ajustarOpciones);
 if (barraOpciones) new ResizeObserver(ajustarOpciones).observe(barraOpciones);
 async function aplicarRecargaLocal(f,permiso,turno,misma) {
@@ -640,6 +675,7 @@ const sharedControls = mountEmulatorControls(fullscreen.parentElement, {
         power: !modoCompartido && (ocupado || !!ultimo || reabrible),
         fullscreen: !modoCompartido,
         reload: libre && !!ultimo && !!modelo?.paquete && host.activo(),
+        locale: !aplicandoIdiomaActivo && !!fichaIdiomaActivo(),
       }};
     },
     subscribe(avisar) {
@@ -648,9 +684,9 @@ const sharedControls = mountEmulatorControls(fullscreen.parentElement, {
     },
   },
   actions: {back: () => orden('--atras'), restart: abrirUltima, openLast: abrirUltima,
-    power: alternarEnergia, fullscreen: alternarCompleta, reload: pedirRecargaLocal},
+    power: alternarEnergia, fullscreen: alternarCompleta, reload: pedirRecargaLocal, locale: aplicarIdiomaActivo},
 }, {existing: {back: $('atrasAndroid'), restart: $('reiniciar'), openLast: $('abrirUltima'),
-  power: $('cerrar'), fullscreen, reload: $('recargarRecursos')}, reportStatus: status, interruptPower:true});
+  power: $('cerrar'), fullscreen, reload: $('recargarRecursos'), locale: $('aplicarIdiomaActivo')}, reportStatus: status, interruptPower:true});
 // El único dibujo activo viene del pintor de Studio.
 document.addEventListener('visibilitychange', () => { if (document.hidden) detenerReloj(); else programarReloj(); });
 window.addEventListener('pagehide', event => {

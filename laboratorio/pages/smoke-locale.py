@@ -3,6 +3,7 @@
 import argparse
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from hashlib import sha256
 from pathlib import Path
 from threading import Thread
 from playwright.sync_api import expect, sync_playwright
@@ -64,14 +65,32 @@ with ThreadingHTTPServer(('127.0.0.1', 0), partial(SimpleHTTPRequestHandler, dir
             assert page.evaluate('async()=> (await import("./locale-app.js")).argumentosLocaleApp("fr-CA")')==[]
             host_lang=page.evaluate('()=>[document.documentElement.lang,navigator.language]')
             canvas=page.locator('#vista-previa')
+            aplicar=page.locator('#aplicarIdiomaActivo')
+            expect(aplicar).to_be_disabled()
+            locale.select_option('es-MX')
+            expect(aplicar).to_be_disabled()  # a preference does not boot a stopped app
+            assert page.evaluate('()=>boots.length===0')
+            locale.select_option('')
             def wait_picture(label, session=None):
                 expect(canvas).to_have_attribute('aria-busy','false',timeout=60000)
                 page.wait_for_function('(t)=>drawn.has(t)',arg=label,timeout=60000)
                 got=canvas.get_attribute('data-sesion')
                 assert got and (session is None or got==session), (got,session)
                 return got
+            apk=args.apk.read_bytes()
+            fin=apk.rfind(b"PK\x05\x06")
+            assert fin+22==len(apk)
+            comentario=b'otra copia instalada'
+            otro=apk[:fin+20]+len(comentario).to_bytes(2,'little')+comentario
+            page.locator('#apk').set_input_files(dict(name='otra.apk',mimeType='application/vnd.android.package-archive',buffer=otro))
+            prep=wait_picture('LOCALE_BASE')
+            page.wait_for_function('(h)=>[...document.querySelectorAll("#instaladas option")].some(o=>o.value===h)',arg=sha256(otro).hexdigest())
             page.locator('#apk').set_input_files(str(args.apk.resolve()))
             first=wait_picture('LOCALE_BASE')
+            assert first!=prep
+            hash_activo=sha256(apk).hexdigest()
+            page.wait_for_function('(h)=>[...document.querySelectorAll("#instaladas option")].some(o=>o.value===h)',arg=hash_activo)
+            page.locator('#instaladas').select_option(sha256(otro).hexdigest())
             # The real settings menu overlays the app. Close it deliberately before
             # directing a trusted touch to the app, not to anything above the canvas.
             summary=page.locator('#opciones > summary')
@@ -87,17 +106,34 @@ with ThreadingHTTPServer(('127.0.0.1', 0), partial(SimpleHTTPRequestHandler, dir
             open_locale()
             locale.select_option('es')
             wait_picture('1',first)
-            assert page.evaluate('()=>drawn.has("LOCALE_BASE")&&boots.length===1')
-            page.locator('#reiniciar').click()
+            assert page.evaluate('()=>drawn.has("LOCALE_BASE")&&boots.length===2')
+            expect(aplicar).to_be_enabled()
+            # A retained File can disappear or change on disk. Mutate only the
+            # bytes this browser test sees before confirmation; do not replace
+            # either library entry, and do not allow a failed hash to restart.
+            page.evaluate('''()=>{const read=File.prototype.arrayBuffer;
+              File.prototype.arrayBuffer=async function(...a){
+                File.prototype.arrayBuffer=read;
+                const b=await read.apply(this,a);
+                new Uint8Array(b)[b.byteLength-1]^=1;
+                return b;
+              };}''')
+            aplicar.tap() if mobile else aplicar.click()
+            expect(page.locator('#estado')).to_contain_text('ya no coincide')
+            wait_picture('1',first)
+            assert page.evaluate('()=>boots.length===2')
+            aplicar.tap() if mobile else aplicar.click()
             second=wait_picture('LOCALE_ESPANA')
             assert first!=second
+            expect(page.locator('#apk-activa')).to_contain_text(hash_activo[:8])
             open_locale()
+            expect(aplicar).to_be_disabled()
             locale.select_option('es-MX')
             wait_picture('LOCALE_ESPANA',second)
             page.locator('#reiniciar').click()
             third=wait_picture('LOCALE_MEXICO')
             assert second!=third
-            assert page.evaluate('()=>boots')==['','es','es-MX']
+            assert page.evaluate('()=>boots')==['','','es','es-MX']
             assert page.evaluate('()=>[document.documentElement.lang,navigator.language]')==host_lang
             # SessionStorage is scoped to this tab, and never written to the APK.
             fresh=ctx.new_page()
