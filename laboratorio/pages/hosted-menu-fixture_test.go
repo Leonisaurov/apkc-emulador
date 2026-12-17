@@ -135,3 +135,26 @@ func TestEmitStandaloneMenuFixtures(t *testing.T) {
 		}
 	}
 }
+
+// Link only this authored layout against the built-in Android attribute IDs.
+func TestEmitStandalonePaintFixture(t *testing.T) {
+	out := os.Getenv("APKC_MENU_FIXTURES")
+	if out == "" {
+		t.Fatal("private destination missing")
+	}
+	match := valorEscribir{tipo: tipoEnteroDec, datos: 0xffffffff}
+	marco := &marcoRecursos{
+		ids: map[string]uint32{
+			"attr/name": 0x01010003, "attr/id": 0x010100d0,
+			"attr/layout_width": 0x010100f4, "attr/layout_height": 0x010100f5,
+			"attr/compileSdkVersion": 0x01010572, "attr/compileSdkVersionCodename": 0x01010573,
+		},
+		valores: map[string]map[string]valorEscribir{
+			"layout_width": {"match_parent": match}, "layout_height": {"match_parent": match},
+		},
+	}
+	apk := apkConFuenteDibujoYMarco(t, fuenteLienzoPaintEstilo, marco)
+	if err := os.WriteFile(filepath.Join(out, "paint.apk"), apk, 0600); err != nil {
+		t.Fatal(err)
+	}
+}

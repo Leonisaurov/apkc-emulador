@@ -8,6 +8,7 @@ package main
 // dice con su motivo, y nunca se inventa un trazo.
 
 import (
+	"os"
 	"strings"
 	"testing"
 )
@@ -193,6 +194,11 @@ func apkConFuenteDibujo(t *testing.T, fuenteLienzo string) []byte {
 	if err != nil {
 		t.Fatalf("la tabla del framework: %v", err)
 	}
+	return apkConFuenteDibujoYMarco(t, fuenteLienzo, m)
+}
+
+func apkConFuenteDibujoYMarco(t *testing.T, fuenteLienzo string, m *marcoRecursos) []byte {
+	t.Helper()
 	manifiesto := fuenteXML{nombre: "AndroidManifest.xml", contenido: []byte(manifiestoDibujo)}
 	layouts := []fuenteXML{{nombre: "res/layout/main.xml", contenido: []byte(layoutDibujo)}}
 	salida, err := enlazarProyecto(nil, layouts, nil, manifiesto, m,
@@ -382,5 +388,62 @@ func TestPreviewMarcaLaFronteraDelOnDrawSinEjecucion(t *testing.T) {
 	}
 	if !strings.Contains(nodo.Dibujo.Frontera, "no se ejecutó onDraw") {
 		t.Errorf("la frontera no dice qué pasó: %q", nodo.Dibujo.Frontera)
+	}
+}
+
+const fuenteLienzoPaintEstilo = `package p.q;
+import android.content.Context;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.view.View;
+public class Lienzo extends View {
+    public Lienzo(Context ctx) { super(ctx); }
+    protected void onDraw(Canvas c) {
+        Paint p = new Paint();
+        c.drawColor(0xFF102030);
+        p.setColor(0xFFCC1933);
+        p.setStrokeWidth(12f);
+        c.drawRect(0f, 20f, 40f, 60f, p);
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(0f);
+        p.setColor(0xFF22EE44);
+        c.drawCircle(75f, 40f, 20f, p);
+        p.setStyle(Paint.Style.FILL_AND_STROKE);
+        p.setStrokeWidth(12f);
+        p.setStrokeWidth(-7f);
+        p.setColor(0x804080E0);
+        c.drawCircle(135f, 40f, 20f, p);
+        p.setStyle(Paint.Style.FILL);
+        p.setColor(0xFFAABB11);
+        c.drawRect(170f, 20f, 210f, 60f, p);
+    }
+}`
+
+func TestPreviewPaintEstiloEnLienzoDeVista(t *testing.T) {
+	apk := apkConFuenteDibujo(t, fuenteLienzoPaintEstilo)
+	if nombre := os.Getenv("APKC_PAINT_ESTILO_FIXTURE"); nombre != "" {
+		if err := os.WriteFile(nombre, apk, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	modelo, err := modeloVistaDeAPKCon(apk, "main", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dibujo := nodoConDibujo(t, modelo).Dibujo
+	if dibujo == nil || dibujo.Frontera != "" || len(dibujo.Operaciones) != 5 {
+		t.Fatalf("dibujo incompleto: %+v", dibujo)
+	}
+	esperados := []struct {
+		estilo string
+		grosor float64
+	}{
+		{"FILL", 12}, {"STROKE", 0}, {"FILL_AND_STROKE", 12}, {"FILL", 12},
+	}
+	for i, e := range esperados {
+		op := dibujo.Operaciones[i+1]
+		if op.Estilo != e.estilo || op.Grosor != e.grosor {
+			t.Errorf("operación %d: %+v, se esperaba %+v", i+1, op, e)
+		}
 	}
 }

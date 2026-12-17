@@ -21,14 +21,38 @@ scratch=$(mktemp -d)
 fixture="$web/apkc/pages_menu_fixture_test.go"
 test ! -e "$fixture"
 trap 'rm -rf -- "$scratch"; rm -f -- "$fixture"' EXIT
-mkdir -p "$scratch"/{abi,src/android/{app,content/pm,os,view,widget}}
+mkdir -p "$scratch"/{abi,src/android/{app,content/pm,graphics,os,view,widget}}
 cat >"$scratch/src/android/os/Bundle.java" <<'JAVA'
 package android.os;
 public class Bundle {}
 JAVA
+cat >"$scratch/src/android/content/Context.java" <<'JAVA'
+package android.content;
+public class Context {}
+JAVA
+cat >"$scratch/src/android/graphics/Canvas.java" <<'JAVA'
+package android.graphics;
+public class Canvas {
+  public void drawColor(int color) {}
+  public void drawRect(float left, float top, float right, float bottom, Paint paint) {}
+  public void drawCircle(float cx, float cy, float radius, Paint paint) {}
+}
+JAVA
+cat >"$scratch/src/android/graphics/Paint.java" <<'JAVA'
+package android.graphics;
+public class Paint {
+  public enum Style { FILL, STROKE, FILL_AND_STROKE }
+  public void setColor(int color) {}
+  public void setStyle(Style style) {}
+  public void setStrokeWidth(float width) {}
+}
+JAVA
 cat >"$scratch/src/android/view/View.java" <<'JAVA'
 package android.view;
 public class View {
+  public View() {}
+  public View(android.content.Context context) {}
+  protected void onDraw(android.graphics.Canvas canvas) {}
   public interface OnClickListener { void onClick(View view); }
   public void setOnClickListener(OnClickListener callback) {}
 }
@@ -65,7 +89,7 @@ public class TextView extends android.view.View {
 JAVA
 cat >"$scratch/src/android/app/Activity.java" <<'JAVA'
 package android.app;
-public class Activity {
+public class Activity extends android.content.Context {
   protected void onCreate(android.os.Bundle bundle) {}
   public void setContentView(int id) {}
   public <T extends android.view.View> T findViewById(int id) { return null; }
@@ -77,12 +101,24 @@ public class Activity {
 }
 JAVA
 "$jdk/bin/javac" --release 8 -d "$scratch/abi" "$scratch/src/android/"*/*.java "$scratch/src/android/content/pm/"*.java
-"$jdk/bin/jmod" extract --dir "$scratch/base" "$base"
+# The compiler fixture only uses java.lang; avoid expanding the whole JDK.
+python3 - "$base" "$scratch/base" <<'PYJMOD'
+import sys
+import zipfile
+
+with zipfile.ZipFile(sys.argv[1]) as mod:
+    classes = [name for name in mod.namelist()
+               if name.startswith("classes/java/lang/") and name.endswith(".class")]
+    if "classes/java/lang/Object.class" not in classes:
+        raise SystemExit("java.base missing Object.class")
+    mod.extractall(sys.argv[2], classes)
+PYJMOD
 "$jdk/bin/jar" --create --file "$scratch/abi.jar" -C "$scratch/abi" . -C "$scratch/base/classes" java/lang
 cp "$scripts/hosted-menu-fixture_test.go" "$fixture"
 mkdir "$out/multidex"
 (cd "$web/apkc"; GOTOOLCHAIN=local GOWORK=off APKC_ANDROID_JAR="$scratch/abi.jar" APKC_MENU_FIXTURES="$out" PERMISSION_FIXTURE_DIR="$out" \
   APKC_EXACT_MULTIDEX_FIXTURES="$out/multidex" go test -mod=readonly -count=1 \
-  -run '^(TestEmit(StandaloneMenuFixtures|BrowserVirtualPermissionFixture)|TestSesionIntercambiaMetodoExactoEnSegundoDex)$' .)
+  -run '^(TestEmit(StandaloneMenuFixtures|BrowserVirtualPermissionFixture|StandalonePaintFixture)|TestSesionIntercambiaMetodoExactoEnSegundoDex)$' .)
+test -s "$out/paint.apk"
 test -s "$out/menu.apk" && test -s "$out/plain.apk" && test -s "$out/simulated-permission.apk"
 test -s "$out/multidex/start.apk" && test -s "$out/multidex/modified.dex"

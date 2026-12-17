@@ -23443,7 +23443,10 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 		}
 	case "setStrokeWidth":
 		if len(vals) == 1 && obj != nil && es("Landroid/graphics/Paint;") {
-			obj.paintGrosor = flotanteDeDibujo(vals[0])
+			// SkPaint conserva el ancho anterior si recibe un valor negativo.
+			if grosor := flotanteDeDibujo(vals[0]); grosor >= 0 && !math.IsInf(grosor, 0) {
+				obj.paintGrosor = grosor
+			}
 			return nil, true, nil
 		}
 	case "getStrokeWidth":
@@ -23577,6 +23580,7 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 				Y2:        flotanteDeDibujo(vals[3]),
 				Color:     colorDeArgumento(vals[4]),
 				Grosor:    grosorDeArgumento(vals[4]),
+				Estilo:    estiloDePaint(vals[4]),
 			})
 			return nil, true, nil
 		}
@@ -23589,6 +23593,7 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 				Radio:     flotanteDeDibujo(vals[2]),
 				Color:     colorDeArgumento(vals[3]),
 				Grosor:    grosorDeArgumento(vals[3]),
+				Estilo:    estiloDePaint(vals[3]),
 			})
 			return nil, true, nil
 		}
@@ -28849,10 +28854,7 @@ func (m *maquinaDalvik) canvasD20(o *objetoDalvik, b *image.NRGBA, cfg, n, p str
 			return nil, true, nuevaExcepcion("Ljava/lang/NullPointerException;", "Canvas paint")
 		}
 		w := math.Max(pen.paintGrosor, 1) / 2
-		style := "FILL"
-		if q, _ := pen.campos["paint.styleD19"].(*objetoDalvik); q != nil {
-			style, _ = q.campos["graphics.enumD19"].(string)
-		}
+		style := estiloDePaint(pen)
 		stroke := style == "STROKE" || style == "FILL_AND_STROKE"
 		fill := style != "STROKE"
 		col := argbD19(int32(colorDePaint(pen)))

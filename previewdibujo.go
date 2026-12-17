@@ -32,10 +32,11 @@ type operacionDibujo struct {
 	Operacion string  `json:"operacion"`
 	Color     string  `json:"color,omitempty"`
 	Grosor    float64 `json:"grosor,omitempty"`
-	X1        float64 `json:"x1,omitempty"`
-	Y1        float64 `json:"y1,omitempty"`
-	X2        float64 `json:"x2,omitempty"`
-	Y2        float64 `json:"y2,omitempty"`
+	Estilo    string  `json:"estilo,omitempty"`
+	X1        float64 `json:"x1"`
+	Y1        float64 `json:"y1"`
+	X2        float64 `json:"x2"`
+	Y2        float64 `json:"y2"`
 	Radio     float64 `json:"radio,omitempty"`
 	Texto     string  `json:"texto,omitempty"`
 	Tamano    float64 `json:"tamano,omitempty"`
@@ -90,6 +91,21 @@ func colorDeArgumento(v any) string {
 		return formatoColor(colorDePaint(p))
 	}
 	return formatoColor(0xff000000)
+}
+
+// estiloDePaint separa Style de strokeWidth; un Paint nuevo siempre rellena.
+func estiloDePaint(v any) string {
+	if p, ok := v.(*objetoDalvik); ok && p != nil {
+		if enum, ok := p.campos["paint.styleD19"].(*objetoDalvik); ok && enum != nil {
+			if style, ok := enum.campos["graphics.enumD19"].(string); ok {
+				switch style {
+				case "FILL", "STROKE", "FILL_AND_STROKE":
+					return style
+				}
+			}
+		}
+	}
+	return "FILL"
 }
 
 // grosorDeArgumento es el `strokeWidth` del Paint que un `drawX` recibió.

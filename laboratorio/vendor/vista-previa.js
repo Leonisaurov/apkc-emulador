@@ -2121,11 +2121,9 @@ function pintarFondoBoton(ctx, r, escala) {
 // proyecto pidió al Canvas del modelo, en el orden en que lo pidió: `color` (fondo), `linea`,
 // `rectangulo`, `circulo` y `texto`, con el `color` y el `grosor` del `Paint`. Aquí se consumen
 // dentro del rect del nodo y con la escala de la pantalla: no cambia el tamaño del canvas ni la
-// escala, y un nodo sin `dibujo` se pinta exactamente como antes. El modelo no publica el
-// `Style` del `Paint` (el intérprete acepta `setStyle` sin inventar el efecto): con `grosor`
-// mayor que cero se traza el contorno, que es lo que se busca al dar grosor, y con grosor cero se
-// rellena, que es el estilo por defecto del framework. La cota evita que un JSON hostil deje la
-// pestaña dibujando sin fin.
+// escala, y un nodo sin `dibujo` se pinta exactamente como antes. Rectángulos
+// y círculos nuevos declaran el Style. Para modelos viejos sin ese campo se
+// conserva su convención de grosor. La cota limita el coste del dibujo.
 const OPERACIONES_MAXIMAS = 256;
 const TEXTO_DIBUJO = 12; // el `textSize` por defecto de un `Paint`, en píxeles del modelo
 
@@ -2165,6 +2163,9 @@ function pintarOperaciones(ctx, r, escala, tinta) {
     const radio = aNumeroOFinito(op.radio);
     const grosor = aNumeroOFinito(op.grosor);
     const color = colorDeOperacion(op.color, tinta);
+    const explicito = ["FILL", "STROKE", "FILL_AND_STROKE"].includes(op.estilo);
+    const estilo = explicito ? op.estilo : grosor > 0 ? "STROKE" : "FILL";
+    const anchoTrazo = grosor > 0 ? grosor * escala : 1 / Math.abs(ctx.getTransform?.().a || 1);
     switch (op.operacion) {
       case "color": {
         // `drawColor` pinta todo el lienzo de la vista: el rect entero del nodo
@@ -2186,27 +2187,32 @@ function pintarOperaciones(ctx, r, escala, tinta) {
       }
       case "rectangulo": {
         if (x1 === null || y1 === null || x2 === null || y2 === null) break;
-        const ancho = Math.max(0, (x2 - x1) * escala);
-        const alto = Math.max(0, (y2 - y1) * escala);
-        if (grosor !== null && grosor > 0) {
+        const ancho = (x2 - x1) * escala, alto = (y2 - y1) * escala;
+        if (ancho <= 0 || alto <= 0) break;
+        const x = alLienzo(x1), y = altoLienzo(y1);
+        if (estilo === "STROKE") {
           ctx.strokeStyle = color;
-          ctx.lineWidth = Math.max(0.5, grosor * escala);
-          ctx.strokeRect(alLienzo(x1), altoLienzo(y1), ancho, alto);
+          ctx.lineWidth = explicito ? anchoTrazo : Math.max(0.5, anchoTrazo);
+          ctx.strokeRect(x, y, ancho, alto);
         } else {
+          // Unión de relleno y contorno en una sola operación; no duplica
+          // la opacidad sobre el borde cuando el Paint es translúcido.
+          const extra = estilo === "FILL_AND_STROKE" && grosor > 0 ? anchoTrazo / 2 : 0;
           ctx.fillStyle = color;
-          ctx.fillRect(alLienzo(x1), altoLienzo(y1), ancho, alto);
+          ctx.fillRect(x - extra, y - extra, ancho + 2 * extra, alto + 2 * extra);
         }
         pintadas++;
         break;
       }
       case "circulo": {
         if (x1 === null || y1 === null || radio === null) break;
-        const rl = Math.max(0, radio * escala);
+        if (radio <= 0) break;
+        const extra = estilo === "FILL_AND_STROKE" && grosor > 0 ? anchoTrazo / 2 : 0;
         ctx.beginPath();
-        ctx.arc(alLienzo(x1), altoLienzo(y1), rl, 0, Math.PI * 2);
-        if (grosor !== null && grosor > 0) {
+        ctx.arc(alLienzo(x1), altoLienzo(y1), radio * escala + extra, 0, Math.PI * 2);
+        if (estilo === "STROKE") {
           ctx.strokeStyle = color;
-          ctx.lineWidth = Math.max(0.5, grosor * escala);
+          ctx.lineWidth = explicito ? anchoTrazo : Math.max(0.5, anchoTrazo);
           ctx.stroke();
         } else {
           ctx.fillStyle = color;
