@@ -2761,7 +2761,7 @@ func TestImagenConAjusteCentradoExplicito(t *testing.T) {
 			if tc.val != nil {
 				el.attrs = append(el.attrs, *tc.val)
 			}
-			compilado, err := escribeAXML(documentoAXML{raiz: el})
+			compilado, err := escribeAXML(documentoAXML{ns: []declaracionNS{{prefijo: "android", uri: uriAndroid, linea: 1}}, raiz: el})
 			if err != nil {
 				t.Fatal(err)
 			}

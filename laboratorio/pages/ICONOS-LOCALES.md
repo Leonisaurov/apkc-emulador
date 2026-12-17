@@ -49,3 +49,16 @@ Chromium de escritorio y táctil distingue este caso del dibujo anterior
 escala para una vista sin ese atributo ni implementa el resto de ScaleType.
 
 [Referencia de Android: ImageView.ScaleType](https://developer.android.com/reference/android/widget/ImageView.ScaleType)
+
+Para comprobar la lista que ve la propia app invitada, sin comprobar colores:
+
+```sh
+python3 laboratorio/pages/smoke-inventario-invitado.py "$SITE/apkc-emulador" "$FIXTURES"
+```
+
+La biblioteca conserva cuatro SHA-256 distintos: dos paquetes de prueba, una
+segunda revisión de uno de ellos y el visor. En el modelo de la lista que
+construye el visor mediante `PackageManager.getInstalledPackages(0)`, cada
+paquete figura una sola vez, también al alternar Android y Java sin reiniciar
+y al volver a abrir el visor después de recargar. Son APK sintéticos; no
+se prueba APK Share directamente ni el Android del dispositivo anfitrión.
