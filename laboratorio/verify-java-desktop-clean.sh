@@ -51,6 +51,10 @@ for variant in gui cli; do
     "$origin" "$work/mixed.jar" "$variant"
 done
 # Also exercise the static readiness route without publishing the guest.
+# Capture the Debian notices omitted from the slim guest. The check is
+# offline and leaves every guest/runtime byte unchanged.
+python3 "$lab/collect-java-desktop-notices.py" "$work/cache/debs" "$work/dist"
+python3 "$lab/collect-java-desktop-notices.py" "$work/cache/debs" "$work/dist" --verify
 python3 "$lab/preparar-java-desktop-estatico.py" "$work/dist"
 node "$lab/test-java-desktop-estatico.cjs" "$work/dist"
 sha256sum --check "$work/disk.sha256"

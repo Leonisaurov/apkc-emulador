@@ -30,6 +30,7 @@ for script in "$desktop"/test-{mixed-x11-wide-profile,mixed-x11-capture-lifecycl
     "$desktop"/swt-fixture/gtk3-dialog/test-{prepare-local,build-cli}.py; do
     python3 "$script"
 done
+python3 "$lab/test-java-desktop-notices.py"
 printf '%s\n' 'APKC_DESKTOP_SOURCE_CHECKS_OK'
 if ((browser)); then
     node "$desktop/test-desktop-suspend-browser.cjs"

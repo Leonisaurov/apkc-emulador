@@ -262,3 +262,39 @@ Comprueba el tamaño y el tráfico del sitio completo frente a los
 no asumas que una prueba local garantiza cómo el CDN sirve el disco.
 Esta página no habilita Java de escritorio en APKC Studio ni cambia el
 emulador Android.
+
+
+### Conservar los avisos de los paquetes Debian
+
+La construcción recorta `/usr/share/doc` dentro del disco. Antes de
+retirar la caché, genera y verifica un directorio **separado** junto al
+invitado, sin modificar los binarios:
+
+```sh
+python3 laboratorio/collect-java-desktop-notices.py /ruta/cache-apkc/debs /ruta/dist-java
+python3 laboratorio/collect-java-desktop-notices.py /ruta/cache-apkc/debs /ruta/dist-java --verify
+```
+
+El recolector no necesita red. Comprueba longitud, SHA-256 y metadatos
+de cada archivo Debian fijado. Conserva su `copyright`, los avisos
+encontrados y los textos de `legal/` de OpenJDK sin ejecutar scripts
+del paquete. Resuelve enlaces entre paquetes dentro del conjunto fijado,
+por ejemplo el aviso de `libgcc-s1` en `gcc-12-base`. Un paquete
+ausente, un aviso obligatorio roto o una diferencia de bytes hacen fallar
+la prueba. El inventario guarda tanto los hashes observados del invitado
+mixto como los de los archivos Debian, sin inferir una reconstrucción
+reproducible de un disco previo solo por sus hashes.
+
+`inventory.json` identifica versión binaria, arquitectura, fuente y
+versión leídas del control Debian, y enlaza una referencia de Debian
+Snapshot. La fuente no se descarga ni se declara verificada. Los textos
+idénticos se guardan una vez, con sus rutas y paquetes asociados.
+`externalCommonLicenses` lista referencias a textos comunes de Debian
+que no están en estos archivos fijados. No los toma del sistema anfitrión.
+Este recuento corresponde a las entradas Debian de la receta, no a una
+lista exhaustiva de todos los archivos presentes en el disco.
+
+El resultado no autoriza publicación: siguen pendientes las fuentes
+correspondientes y esos textos externos, y las obligaciones del kernel,
+v86, BIOS y demás componentes ajenos a los .deb. El flujo de verificación
+limpia genera el inventario solo de forma local; no lo sube.
