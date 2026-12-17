@@ -1840,7 +1840,8 @@ os._exit(0)
       const focus=native.getByRole("region",{name:"Terminal Java"});
       await focus.focus();
       for(const [key,cap] of [["Shift+ArrowLeft","kLFT"],["Control+Home","kHOM5"],
-        ["Control+Shift+PageDown","kNXT6"],["Control+Delete","kDC5"]]){
+        ["Control+Shift+PageDown","kNXT6"],["Control+Delete","kDC5"],
+        ["Alt+ArrowRight","kRIT3"],["Alt+Shift+Home","kHOM4"],["Control+Alt+Delete","kDC7"]]){
         const expected=[...execFileSync("tput",["-x",cap],{env,timeout:3000})];
         await native.keyboard.press(key);
         assert.equal(await native.locator("#receipt").innerText(),

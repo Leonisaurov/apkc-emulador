@@ -74,6 +74,15 @@ export function encodeKey(event,applicationCursor=false,applicationKeypad=false,
   // explicitly reported modifier, never infer it from that chord.
   if(event.getModifierState?.("AltGraph"))
     return typeof key==="string"&&[...key].length===1?encodeTerminalText(key):null;
+  if((event.shiftKey||event.altKey||event.ctrlKey)&&!event.code?.startsWith("Numpad")){
+    const modifier=1+(event.shiftKey?1:0)+(event.altKey?2:0)+(event.ctrlKey?4:0);
+    // Declare only the navigation modifiers defined by xterm terminfo (2–7).
+    // Other Alt chords keep their browser/OS behavior; no Meta prefix for text.
+    if(modifier<8){
+      if(Object.hasOwn(APPLICATION_CURSOR,key))return enc.encode(`\x1b[1;${modifier}${APPLICATION_CURSOR[key]}`);
+      if(Object.hasOwn(EDITING_KEY_CODES,key))return enc.encode(`\x1b[${EDITING_KEY_CODES[key]};${modifier}~`);
+    }
+  }
   if(event.altKey)return null;
   const functionIndex=FUNCTION_KEYS.indexOf(key);
   if(functionIndex>=0){
@@ -88,11 +97,6 @@ export function encodeKey(event,applicationCursor=false,applicationKeypad=false,
       return enc.encode(modifier===1?"\x1bO"+final:`\x1b[1;${modifier}${final}`);
     }
     return enc.encode(`\x1b[${FUNCTION_CSI[index-4]}${modifier===1?"":";"+modifier}~`);
-  }
-  if((event.shiftKey||event.ctrlKey)&&!event.code?.startsWith("Numpad")){
-    const modifier=1+(event.shiftKey?1:0)+(event.ctrlKey?4:0);
-    if(Object.hasOwn(APPLICATION_CURSOR,key))return enc.encode(`\x1b[1;${modifier}${APPLICATION_CURSOR[key]}`);
-    if(Object.hasOwn(EDITING_KEY_CODES,key))return enc.encode(`\x1b[${EDITING_KEY_CODES[key]};${modifier}~`);
   }
   if(event.ctrlKey){
     const c=/^[A-Za-z]$/.test(key)?key.toUpperCase().charCodeAt(0):0;

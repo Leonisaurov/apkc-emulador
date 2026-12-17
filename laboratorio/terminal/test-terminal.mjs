@@ -1163,7 +1163,17 @@ for(const applicationCursor of [false,true]){
     [{key:"PageDown",code:"PageDown",ctrlKey:true},"\x1b[6;5~"],
   ])assert.deepEqual(encodeKey(event,applicationCursor),e.encode(expected));
 }
-assert.equal(encodeKey({key:"ArrowLeft",code:"ArrowLeft",altKey:true}),null);
+const altNav=[["ArrowUp","kUP"],["ArrowDown","kDN"],["ArrowLeft","kLFT"],["ArrowRight","kRIT"],
+  ["Home","kHOM"],["End","kEND"],["Insert","kIC"],["Delete","kDC"],["PageUp","kPRV"],["PageDown","kNXT"]];
+for(const [shiftKey,ctrlKey,suffix] of [[false,false,3],[true,false,4],[false,true,7]])
+  for(const [key,cap] of altNav)
+    for(const mode of [false,true])
+      assert.deepEqual(Buffer.from(encodeKey({key,altKey:true,shiftKey,ctrlKey},mode)),
+        execFileSync("tput",["-T","xterm-256color","-x",cap+suffix]));
+for(const event of [{key:"x",altKey:true},{key:"ArrowLeft",altKey:true,code:"Numpad4"},
+  {key:"ArrowRight",altKey:true,shiftKey:true,ctrlKey:true},
+  {key:"ArrowLeft",altKey:true,getModifierState:s=>s==="AltGraph"}])
+  assert.equal(encodeKey(event,true,true),null);
 assert.equal(encodeKey({key:"ArrowLeft",code:"ArrowLeft",metaKey:true,ctrlKey:true}),null);
 assert.equal(encodeKey({key:"ArrowLeft",code:"ArrowLeft",isComposing:true,shiftKey:true}),null);
 assert.equal(encodeKey({key:"ArrowLeft",code:"Numpad4",ctrlKey:true},true,true),null);

@@ -57,12 +57,14 @@ try{
     ["ArrowLeft","kLFT","KEY_SLEFT"],["Home","kHOM","KEY_SHOME"],["End","kEND","KEY_SEND"],
     ["Insert","kIC","KEY_SIC"],["Delete","kDC","KEY_SDC"],["PageUp","kPRV","KEY_SPREVIOUS"],
     ["PageDown","kNXT","KEY_SNEXT"]];
-  for(const [shiftKey,ctrlKey,suffix] of [[true,false,""],[false,true,"5"],[true,true,"6"]]){
+  for(const [shiftKey,ctrlKey,altKey,suffix] of [
+    [true,false,false,""],[false,true,false,"5"],[true,true,false,"6"],
+    [false,false,true,"3"],[true,false,true,"4"],[false,true,true,"7"]]){
     for(const [key,name,known] of navigation)
-      keys.push([key,name+suffix,shiftKey,ctrlKey,(!suffix&&known)||name+suffix]);
+      keys.push([key,name+suffix,shiftKey,ctrlKey,(!suffix&&known)||name+suffix,altKey]);
   }
-  const encoded=keys.map(([key,name,shiftKey,ctrlKey])=>{
-    const bytes=Buffer.from(encodeKey({key,shiftKey,ctrlKey}));
+  const encoded=keys.map(([key,name,shiftKey,ctrlKey,,altKey])=>{
+    const bytes=Buffer.from(encodeKey({key,shiftKey,ctrlKey,altKey}));
     assert.deepEqual(bytes,value("tput",[name]),key);
     return bytes;
   });
