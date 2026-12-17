@@ -206,3 +206,11 @@ real de Java y el alcance del service worker
 sin agregar cabeceras manuales al servidor. Usa archivos de confianza: OPFS y
 los permisos del navegador pertenecen al origen, no a cada sitio de proyectos
 que comparta ese origen.
+
+### Controles Android de la vista independiente
+
+- **Apagar / Encender** termina el worker y vacía el lienzo. Encender vuelve a abrir la última APK correcta, sin reanudar la actividad anterior. No borra los archivos virtuales ni la APK de la biblioteca.
+- **Reiniciar** inicia la APK activa desde `onCreate` sin abrir otro archivo. **Usar última APK** también funciona después de recargar si la APK pasó a la biblioteca; el navegador recuerda su huella SHA-256. Si la biblioteca no estaba disponible, la última APK solo dura lo que dure la página.
+- **Pantalla completa** conserva los controles y la misma sesión. Si el navegador niega el modo nativo, expande la vista dentro de la página. **⋮** agrupa el registro y el permiso de almacenamiento virtual; no pide acceso al almacenamiento del equipo.
+
+El selector inicial de almacenamiento virtual solo controla las dos concesiones virtuales del laboratorio y no equivale al panel de permisos de Studio. Idioma y medidas dp requieren comprobar por separado el arranque de la app y los recursos/configuración que recibe; cambiar solo el tamaño CSS no basta. Hot Reload y el intercambio de DEX son flujos diferentes: dependen de artefactos locales y del protocolo de sesión, y no se ofrecen aquí como botones sin un resultado comprobable.

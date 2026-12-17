@@ -26,7 +26,7 @@ export GOOS=js GOARCH=wasm CGO_ENABLED=0
 (cd "$LAB/../javase" && go build -buildvcs=false -trimpath -o "$OUT/java/java-preview.wasm" ./cmd/jar-browser)
 cp "$LAB/pages/"{index.html,home.css,workspace.js} "$OUT/"
 cp "$LAB/pages/workspace-sw.js" "$OUT/isolate-sw.js"
-cp "$LAB/"{style.css,app.js,host.js,interaccion.js,instaladas.mjs} "$OUT/android/"
+cp "$LAB/"{style.css,app.js,host.js,interaccion.js,instaladas.mjs,locale-app.js,shared-emulator.mjs} "$OUT/android/"
 cp "$LAB/pages/"{isolate.js,isolate-sw.js,panel-link.js} "$OUT/android/"
 cp "$LAB/pages/panel-link.js" "$OUT/java/"
 cp "$LAB/vendor/"{fs-fragmento.js,lienzo.js,vista-previa.js} "$OUT/android/vendor/"

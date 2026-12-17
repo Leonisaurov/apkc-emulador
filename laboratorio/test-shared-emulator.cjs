@@ -1,0 +1,80 @@
+const http = require('node:http'), fs = require('node:fs'), assert = require('node:assert/strict');
+const {chromium} = require('playwright');
+const server = http.createServer((req, res) => {
+  if (req.url === '/') {
+    res.setHeader('Content-Type', 'text/html');
+    return res.end('<meta name="viewport" content="width=device-width"><div id="studio"><canvas></canvas></div><div id="standalone"><canvas></canvas></div>');
+  }
+  if (req.url !== '/shared-emulator.mjs') return res.writeHead(404).end();
+  res.setHeader('Content-Type', 'text/javascript');
+  res.end(fs.readFileSync(__dirname + req.url));
+});
+(async () => {
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  let browser;
+  try {
+    browser = await chromium.launch({executablePath: process.env.CHROME || undefined});
+    for (const mobile of [false, true]) {
+      const page = await browser.newPage({isMobile: mobile, hasTouch: mobile});
+      await page.goto('http://127.0.0.1:' + server.address().port);
+      await page.evaluate(async () => {
+        const {mountEmulatorControls} = await import('/shared-emulator.mjs');
+        const calls = window.calls = [];
+        window.testHosts = {};
+        for (const name of ['studio', 'standalone']) {
+          const root = document.getElementById(name), canvas = root.querySelector('canvas');
+          canvas.dataset.session = name;
+          const listeners = new Set();
+          const state = {enabled: {back: false, openLast: true, buildRun: true, restart: true}};
+          const storage = Object.freeze({key: name}), registry = Object.freeze({name});
+          const actions = {back() { calls.push([name, 'back']); },
+            openLast(ctx) {
+              if (storage !== ctx.storage || registry !== ctx.registry) throw Error('cross-host storage');
+              calls.push([name, 'openLast']);
+              state.enabled.back = true;
+              for (const notify of listeners) notify();
+            },
+            restart(ctx) { return new Promise((_, reject) => {
+              ctx.signal.addEventListener('abort', () => reject(new Error('private name')), {once: true});
+              calls.push([name, 'restart']);
+            }); }};
+          const compiler = name === 'studio' ? {buildRun() { calls.push([name, 'buildRun']); }} : null;
+          window.testHosts[name] = {canvas, listeners, mounted: mountEmulatorControls(root, {
+            state: {read: () => state, subscribe: fn => { listeners.add(fn); return () => listeners.delete(fn); }},
+            actions, compiler, registry, storage
+          })};
+        }
+      });
+      const studio = page.locator('#studio'), standalone = page.locator('#standalone');
+      const button = (root, name) => root.getByRole('button', {name, exact: true});
+      const press = b => mobile ? b.tap() : b.click();
+      assert.equal(await page.locator('iframe').count(), 0);
+      assert(await button(studio, 'Atrás Android').isDisabled());
+      assert(await button(standalone, 'Compilar y abrir').isDisabled());
+      assert.equal(await button(standalone, 'DEX avanzado').getAttribute('title'), 'No disponible en este modo');
+      await press(button(studio, 'Abrir última APK'));
+      await press(button(studio, 'Atrás Android'));
+      assert(await button(standalone, 'Atrás Android').isDisabled());
+      await press(button(studio, 'Compilar y abrir'));
+      await press(button(studio, 'Reiniciar'));
+      assert(await button(studio, 'Compilar y abrir').isDisabled());
+      const result = await page.evaluate(() => {
+        const {canvas, listeners, mounted} = testHosts.studio;
+        mounted.dispose();
+        mounted.dispose();
+        return [listeners.size, canvas === document.querySelector('#studio canvas'), calls];
+      });
+      assert.deepEqual(result, [0, true, [['studio', 'openLast'], ['studio', 'back'],
+        ['studio', 'buildRun'], ['studio', 'restart']]]);
+      assert.equal(await studio.getByRole('toolbar').count(), 0);
+      await press(button(standalone, 'Abrir última APK'));
+      await press(button(standalone, 'Atrás Android'));
+      assert.deepEqual(await page.evaluate(() => calls.slice(-2)), [['standalone', 'openLast'], ['standalone', 'back']]);
+      await page.close();
+      console.log('SHARED_EMULATOR_NO_FRAME_LIFECYCLE_OK', mobile ? 'touch' : 'desktop');
+    }
+  } finally {
+    await browser?.close();
+    server.close();
+  }
+})().catch(error => { console.error(error); process.exitCode = 1; });

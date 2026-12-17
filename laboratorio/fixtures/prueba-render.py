@@ -11,7 +11,7 @@ lienzo=mod((lab/'vendor/lienzo.js').read_text())
 vista=mod((lab/'vendor/vista-previa.js').read_text().replace('"./lienzo.js"',json.dumps(lienzo)))
 inter=mod((lab/'interaccion.js').read_text().replace('"./vendor/vista-previa.js"',json.dumps(vista)))
 host=mod((lab/'host.js').read_text())
-app=mod((lab/'app.js').read_text().replace("'./vendor/vista-previa.js'",json.dumps(vista)).replace("'./interaccion.js'",json.dumps(inter)).replace("'./host.js'",json.dumps(host)))
+app=mod((lab/'app.js').read_text().replace("'./locale-app.js'",json.dumps(mod((lab/'locale-app.js').read_text()))).replace("'./shared-emulator.mjs'",json.dumps(mod((lab/'shared-emulator.mjs').read_text()))).replace("'./instaladas.mjs'",json.dumps(mod((lab/'instaladas.mjs').read_text()))).replace("'./vendor/vista-previa.js'",json.dumps(vista)).replace("'./interaccion.js'",json.dumps(inter)).replace("'./host.js'",json.dumps(host)))
 html=(lab/'index.html').read_text().replace('<link rel="stylesheet" href="style.css">','<style>'+(lab/'style.css').read_text()+'</style>').replace('<script type="module" src="app.js"></script>','')
 with sync_playwright() as p:
     b=p.chromium.launch(executable_path='/usr/bin/chromium',args=['--no-sandbox','--disable-dev-shm-usage'],headless=True)

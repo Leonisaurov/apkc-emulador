@@ -2,9 +2,12 @@ import { modeloDeSalida, pintarModelo, nodosAplanados, maxDesplazamiento,
   modeloConMinimos } from './vendor/vista-previa.js';
 import { oyenteEnPunto, editableEnPunto, textoEditableDe, controlDialogoEnPunto } from './interaccion.js';
 import { crearHost } from './host.js';
+import { crearControlLocaleApp } from './locale-app.js';
+import { mountEmulatorControls } from './shared-emulator.mjs';
 import { identidadInstalada, listarInstaladas, guardarInstalada, abrirInstalada, conInventario, iconosDeInventario } from './instaladas.mjs';
 
 const $ = id => document.getElementById(id);
+const localeApp = crearControlLocaleApp($('config-locale'));
 const canvas = $('vista-previa'), marco = $('marco'), estado = $('estado'), registro = $('registro');
 const limiteAPK = 128 * 1024 * 1024;
 const entradaLocal = globalThis.crypto?.randomUUID?.() || String(Date.now()) + '-' + Math.random().toString(36).slice(2);
@@ -12,6 +15,8 @@ const rutaAPK = '/laboratorio/entrada.apk';
 const rutaInicio = '/laboratorio/inicio-' + entradaLocal + '.json';
 let rutaRom = null; // snapshot separado por SHA-256 de la APK, solo origen seguro
 let modelo = null, pintado = null, ocupado = false, sesion = 0, ultimo = null;
+let ultimaApertura = null, ultimaInstalada = null;
+const CLAVE_ULTIMA = 'apkc-emulador:ultima-apk-v1';
 let desplazamiento = 0, campo = null, gesto = null, epoca = 0;
 let pulso = null, avanceReloj = null, relojSuspendido = false;
 const cadenciaReloj = 50;
@@ -37,8 +42,15 @@ function controles() {
   $('permisoAlmacen').disabled = ocupado || !!ultimo;
   $('atrasAndroid').disabled = ocupado || !modelo || !host.activo();
   $('reiniciar').disabled = ocupado || !ultimo;
-  // No se permite una segunda carga durante el arranque; apagar sí cancela el worker.
-  $('cerrar').disabled = !ocupado && !ultimo && !modelo;
+  const encendido = ocupado || !!ultimo;
+  const puedeReabrir = !!ultimaApertura || !!ultimaInstalada;
+  const energia = $('cerrar');
+  energia.disabled = !encendido && !puedeReabrir;
+  const etiqueta = encendido ? 'Apagar' : 'Encender';
+  $('energia-texto').textContent = etiqueta;
+  energia.setAttribute('aria-label', etiqueta + ' el emulador');
+  energia.setAttribute('aria-pressed', String(encendido));
+  $('abrirUltima').disabled = ocupado || !puedeReabrir;
   canvas.setAttribute('aria-busy', String(ocupado));
 }
 async function refrescarInstaladas() {
@@ -48,6 +60,9 @@ async function refrescarInstaladas() {
     ...fichas.map(f => new Option(fichas.some(otra => otra !== f && otra.paquete === f.paquete) ?
       `${f.paquete} · ${f.archivo} · ${f.sha256.slice(0, 8)}` : f.etiqueta, f.sha256)));
   if (fichas.some(f => f.sha256 === actual)) select.value = actual;
+  let guardado;
+  try { guardado = localStorage.getItem(CLAVE_ULTIMA); } catch { /* memoria solo */ }
+  ultimaInstalada = fichas.find(f => f.sha256 === guardado)?.sha256 || null;
   controles();
 }
 function negro() {
@@ -150,9 +165,16 @@ function presentar(m, silencioso = false) {
 }
 function cerrarCampo() { campo = null; $('entrada').hidden = true; }
 async function arrancar(file, yaInstalada = false) {
+  const idiomaArranque = localeApp.argumentos();
   await trabajo(async turno => {
     // No conserva una pantalla que pertenezca a otro APK, tampoco si el nuevo es inválido.
     modelo = null; desplazamiento = 0; ultimo = null; rutaRom = null; observadas.clear(); pendientesEntrada.clear(); cerrarCampo(); pintar();
+    if (typeof file === 'function') {
+      try { file = await file(); }
+      catch (e) { if (turno === epoca) host.cerrar(e.message); throw e; }
+    }
+    vigente(turno);
+    const almacenamiento = $('permisoAlmacen').checked;
     status('Abriendo ' + file.name + '…');
     if (!/\.apk$/i.test(file.name) || file.size === 0 || file.size > limiteAPK) {
       host.cerrar(); throw Error('Selecciona un APK de hasta 128 MiB');
@@ -168,7 +190,7 @@ async function arrancar(file, yaInstalada = false) {
       await host.pedir({ tipo: 'montar', ruta: rutaAPK, datos: bytes }); vigente(turno);
       // El worker de Studio recuerda la ruta en preview clásico y abre la sesión
       // persistente en la primera orden. El primer modelo se publica desde esa sesión.
-      const permisos = $('permisoAlmacen').checked ? ['--permiso','android.permission.READ_EXTERNAL_STORAGE','--permiso','android.permission.WRITE_EXTERNAL_STORAGE'] : [];
+      const permisos = almacenamiento ? ['--permiso','android.permission.READ_EXTERNAL_STORAGE','--permiso','android.permission.WRITE_EXTERNAL_STORAGE'] : [];
       let rom = [], romGuardada = {}, hash = null, identidad = null, avisoBiblioteca = '';
       if (globalThis.isSecureContext && globalThis.crossOriginIsolated && globalThis.crypto?.subtle) {
         hash = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),b=>b.toString(16).padStart(2,'0')).join('');
@@ -207,13 +229,24 @@ async function arrancar(file, yaInstalada = false) {
         rom = ['--rom', rutaInicio];
         if (iconos.length) rom.push('--iconos-locales', nonceIconos);
       }
-      await ejecutar(['preview', ...permisos, ...rom, rutaAPK], turno);
+      await ejecutar(['preview', ...permisos, ...idiomaArranque, ...rom, rutaAPK], turno);
       sesion++;
       const m = await ejecutar(['preview', '--sesion', String(sesion)], turno);
       ultimo = file; presentar(m);
+      ultimaApertura = {file, yaInstalada};
       if (identidad && hash && !yaInstalada) {
-        try { await guardarInstalada(bytes, identidad, hash); await refrescarInstaladas(); }
+        try {
+          await guardarInstalada(bytes, identidad, hash);
+          vigente(turno);
+          yaInstalada = true;
+        }
         catch (e) { avisoBiblioteca ||= 'No se pudo guardar en la biblioteca local: ' + e.message; }
+      }
+      if (turno === epoca && identidad && hash && yaInstalada) {
+        ultimaApertura.yaInstalada = true;
+        try { localStorage.setItem(CLAVE_ULTIMA, hash); } catch { /* disponible en memoria */ }
+        try { await refrescarInstaladas(); }
+        catch (e) { avisoBiblioteca ||= 'Biblioteca local no disponible: ' + e.message; }
       }
       if (turno === epoca && avisoBiblioteca) status(estado.textContent + ' · ' + avisoBiblioteca);
       if (turno === epoca && rom.length)
@@ -323,27 +356,82 @@ canvas.addEventListener('wheel', e => {
 $('abrir').onclick = () => $('apk').click();
 $('apk').onchange = () => { const f = $('apk').files[0]; $('apk').value = ''; if (f) arrancar(f); };
 $('instaladas').onchange = controles;
-$('abrirInstalada').onclick = async () => {
-  if (ocupado) return;
-  try {
-    const archivo = await abrirInstalada($('instaladas').value);
-    if (!ocupado) await arrancar(archivo, true);
-  } catch (e) { status('No se pudo abrir la APK instalada: ' + e.message); }
+$('abrirInstalada').onclick = () => {
+  const hash = $('instaladas').value;
+  if (!ocupado && hash) arrancar(() => abrirInstalada(hash), true);
 };
 marco.ondragover = e => e.preventDefault();
 marco.ondrop = e => { e.preventDefault(); const f = e.dataTransfer.files[0]; if (f && !ocupado) arrancar(f); };
 $('atrasAndroid').onclick = () => { if (modelo && host.activo()) void orden('--atras'); };
-$('reiniciar').onclick = () => { if (ultimo) arrancar(ultimo); };
+function abrirUltima() {
+  if (ocupado) return;
+  if (ultimaApertura) arrancar(ultimaApertura.file, ultimaApertura.yaInstalada);
+  else if (ultimaInstalada) {
+    const hash = ultimaInstalada;
+    arrancar(() => abrirInstalada(hash), true);
+  }
+}
+$('abrirUltima').onclick = abrirUltima;
+$('reiniciar').onclick = () => { if (ultimo && !ocupado) abrirUltima(); };
 $('cerrar').onclick = () => {
+  if (!ocupado && !ultimo) { abrirUltima(); return; }
   detenerReloj(); epoca++; ocupado = false; host.cerrar(); modelo = null; ultimo = null; desplazamiento = 0;
-  cerrarCampo(); pintar(); status('Sin APK. Abre o arrastra un archivo.'); controles();
+  cerrarCampo(); pintar();
+  status(ultimaApertura || ultimaInstalada ? 'Emulador apagado. Puedes volver a abrir la última APK.' : 'Emulador apagado. Abre o arrastra un archivo.');
+  controles();
 };
-$('completa').onclick = async () => {
-  try { if (document.fullscreenElement) await document.exitFullscreen(); else await document.documentElement.requestFullscreen(); }
-  catch (e) { status('Pantalla completa no disponible: ' + e.message); }
+const opciones = $('opciones'), resumenOpciones = opciones.querySelector('summary');
+$('verRegistro').onclick = () => {
+  const panel = $('registro-panel');
+  opciones.open = false;
+  panel.hidden = false;
+  panel.open = true;
+  panel.querySelector('summary').focus();
 };
+$('registro-panel').addEventListener('toggle', e => { if (!e.target.open) e.target.hidden = true; });
+document.addEventListener('pointerdown', e => { if (!opciones.contains(e.target)) opciones.open = false; });
+document.addEventListener('keydown', e => {
+  if (e.key !== 'Escape') return;
+  if (opciones.open) { opciones.open = false; resumenOpciones.focus(); }
+  else if ($('registro-panel').open) { $('registro-panel').open = false; resumenOpciones.focus(); }
+  else if (!document.fullscreenElement && document.body.classList.contains('previa-expandida')) {
+    document.body.classList.remove('previa-expandida'); sincronizarCompleta();
+  }
+});
+function sincronizarCompleta() {
+  const activa = !!document.fullscreenElement || document.body.classList.contains('previa-expandida');
+  const etiqueta = activa ? 'Salir de pantalla completa' : 'Pantalla completa';
+  $('completa').setAttribute('aria-pressed', String(activa));
+  $('completa').setAttribute('aria-label', etiqueta);
+  $('completa-texto').textContent = etiqueta;
+}
+document.addEventListener('fullscreenchange', sincronizarCompleta);
+async function alternarCompleta() {
+  if (document.fullscreenElement) {
+    try { await document.exitFullscreen(); } catch { log('El navegador no pudo salir de pantalla completa.'); }
+  } else if (document.body.classList.contains('previa-expandida')) {
+    document.body.classList.remove('previa-expandida');
+  } else {
+    try { await document.documentElement.requestFullscreen(); }
+    catch { document.body.classList.add('previa-expandida'); log('Vista expandida dentro de la página.'); }
+  }
+  sincronizarCompleta();
+}
+// Bind only fullscreen to the shared component; preserve the exact lifecycle,
+// native/fallback implementation, existing button, label, and viewport.
+const fullscreen = $('completa');
+const sharedControls = mountEmulatorControls(fullscreen.parentElement, {
+  state: {
+    read: () => ({enabled: {fullscreen: true}}), // CSS fallback also works without Permissions Policy
+    subscribe: () => () => {},
+  },
+  actions: { fullscreen: alternarCompleta },
+}, {existing: {fullscreen}, reportStatus: status});
 // El único dibujo activo viene del pintor de Studio.
 document.addEventListener('visibilitychange', () => { if (document.hidden) detenerReloj(); else programarReloj(); });
-window.addEventListener('pagehide', () => { detenerReloj(); epoca++; host.cerrar('Página cerrada'); });
+window.addEventListener('pagehide', event => {
+  if (!event.persisted) sharedControls.dispose();
+  detenerReloj(); epoca++; host.cerrar('Página cerrada');
+});
 ajustarMarco(); controles();
 refrescarInstaladas().catch(e => log('Biblioteca local no disponible: ' + e.message));
