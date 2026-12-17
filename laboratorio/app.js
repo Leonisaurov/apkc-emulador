@@ -9,6 +9,7 @@ import { mountEmulatorControls } from './shared-emulator.mjs';
 import { identidadInstalada, listarInstaladas, guardarInstalada, abrirInstalada, conInventario, iconosDeInventario } from './instaladas.mjs';
 
 import { crearMenuApp } from './menu-app.js';
+import { crearControlMetodoExacto } from './metodo-exacto.js';
 
 const $ = id => document.getElementById(id);
 const permisoInicial = $('permisoAlmacen');
@@ -45,6 +46,50 @@ function comandosEntrada() {
 function log(s) { registro.textContent = (registro.textContent + '\n' + String(s)).slice(-16000); }
 function status(s) { estado.textContent = s; log(s); }
 const host = crearHost(log);
+function fichaMetodoExacto(anterior) {
+  const paquete = modelo?.paquete;
+  const instancia = Number(canvas.dataset.instanciasSesion);
+  if (!paquete || !ultimo || !host.activo() || !Number.isSafeInteger(instancia) || instancia < 1) return null;
+  const ficha = {sesion, paquete, instancia, archivo: ultimo, generacion: host.generacion()};
+  if (anterior && Object.keys(ficha).some(k => anterior[k] !== ficha[k])) return null;
+  return ficha;
+}
+const metodoExacto = crearControlMetodoExacto($('config-metodo-exacto'),
+  anterior => ocupado && !anterior ? null : fichaMetodoExacto(anterior), cambiarMetodoExacto);
+async function cambiarMetodoExacto(ficha, firma, archivo) {
+  if (!fichaMetodoExacto(ficha)) { status('La sesión de la app cambió.'); return; }
+  await trabajo(async turno => {
+    if (!fichaMetodoExacto(ficha)) return;
+    try {
+      if (!/\.dex$/i.test(archivo.name) || archivo.size === 0 || archivo.size > 2 * 1024 * 1024)
+        throw Error('Selecciona un archivo .dex de hasta 2 MiB.');
+      if (!firma.startsWith('L' + ficha.paquete.replaceAll('.', '/') + '/') ||
+          !/^L[^;]+;\/[^(/]+\([^)]*\).+$/.test(firma))
+        throw Error('Indica la firma DEX completa de un método de esta app.');
+      const datos = await archivo.arrayBuffer();
+      vigente(turno);
+      if (!fichaMetodoExacto(ficha)) throw Error('La sesión de la app cambió.');
+      const r = await host.pedir({tipo:'metodo-exacto-local', sesion:ficha.sesion,
+        instancia:ficha.instancia, paquete:ficha.paquete, firma, datos});
+      vigente(turno);
+      const nuevo = modeloDeSalida(r.consola);
+      if (r.codigo !== 0 || nuevo?.paquete !== ficha.paquete ||
+          r.instanciasSesion !== ficha.instancia || !fichaMetodoExacto(ficha)) {
+        let detalle = '';
+        try {
+          const lineas = String(r.consola || '').trim().split('\n');
+          const fallo = JSON.parse(lineas.at(-1));
+          detalle = fallo.ejecucion?.error || fallo.error;
+        } catch {}
+        throw Error(detalle || 'El emulador no confirmó el cambio en la misma sesión.');
+      }
+      presentar(nuevo, true);
+      status('Método actualizado en esta sesión. Tu APK no cambió.');
+    } catch (e) {
+      if (turno === epoca) status('No se cambió el método: ' + e.message);
+    }
+  });
+}
 const permisosApp = crearControlPermisosSimulados($('config-permisos'), cambiarPermisoApp);
 function actualizarPermisosApp() {
   permisosApp.actualizar(sesion, modelo?.paquete, modelo?.ejecucion?.permisosSimulados, ocupado);
@@ -62,6 +107,7 @@ function controles() {
   $('instaladas').disabled = ocupado || $('instaladas').options.length < 2;
   $('abrirInstalada').disabled = ocupado || !$('instaladas').value;
   actualizarPermisosApp();
+  metodoExacto.actualizar();
   permisoInicial.disabled = ocupado || !!ultimo;
   $('atrasAndroid').disabled = ocupado || !modelo || !host.activo();
   actualizarMenuApp();

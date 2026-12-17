@@ -1013,6 +1013,9 @@ func (s *sesionPreview) ejecutaOrden(id any, argv []string, escribir func(string
 		publica(0)
 		return 0
 	}
+	if esOrdenMetodoExacto(argv) {
+		return s.ejecutaMetodoExacto(argv, escribir, publica, falla)
+	}
 	argvSinPTY, eventosPTY, errPTY := extraeOrdenesPTY(argv)
 	argvLimpio, recursos, errRecursos := extraeIntercambiarRecursos(argvSinPTY)
 	o, posicionales, err := parsePreview(argvLimpio)

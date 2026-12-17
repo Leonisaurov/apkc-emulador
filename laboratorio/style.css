@@ -173,3 +173,12 @@ body.previa-expandida .previa-marco{border-color:transparent;padding:4px}
   max-height:calc(100% - 20px);overflow:auto;display:grid;gap:4px;padding:8px;
   background:var(--superficie2);border:1px solid var(--borde2);border-radius:6px}
 #menuAndroidItems button {min-height:40px;white-space:normal;overflow-wrap:anywhere;text-align:left;justify-content:flex-start}
+
+#dialogoMetodoExacto { width:min(90vw,32rem); max-height:90vh; border:1px solid #697587; border-radius:12px; padding:1rem; color:#edf2fc; background:#222936; }
+#dialogoMetodoExacto::backdrop { background:#0009; }
+#dialogoMetodoExacto form { display:grid; gap:.65rem; }
+#dialogoMetodoExacto h2, #dialogoMetodoExacto p { margin:0; }
+#dialogoMetodoExacto label { display:grid; gap:.25rem; min-width:0; }
+#dialogoMetodoExacto input:not([type=checkbox]) { box-sizing:border-box; width:100%; font:inherit; }
+#dialogoMetodoExacto .confirmacion-metodo { display:flex; align-items:center; }
+#dialogoMetodoExacto .acciones-metodo { display:flex; justify-content:flex-end; gap:.5rem; }

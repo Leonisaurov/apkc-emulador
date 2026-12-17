@@ -59,5 +59,5 @@ export function crearHost(aviso = () => {}) {
     arranque = init().catch(e => { if (generacion === actual) cerrar(e.message); throw e; });
     return arranque;
   }
-  return { abrir, pedir, cerrar, activo: () => worker !== null };
+  return { abrir, pedir, cerrar, generacion: () => generacion, activo: () => worker !== null };
 }

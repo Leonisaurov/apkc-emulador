@@ -697,6 +697,26 @@ self.onmessage = async (evento) => {
       });
       return void postMessage({id:m.id, tipo:"terminado", ...r});
     }
+    if (m.tipo === "metodo-exacto-local") {
+      const r = await enCola(async () => {
+        if (!sesion || String(m.sesion) !== sesion.id || m.instancia !== instanciasSesion)
+          return {ok:false, error:"La sesión activa ya no corresponde a esta APK."};
+        if (typeof m.paquete !== "string" || !/^[a-zA-Z][a-zA-Z0-9_.]{0,255}$/.test(m.paquete) ||
+            typeof m.firma !== "string" || m.firma.length === 0 || m.firma.length > 1600 ||
+            !(m.datos instanceof ArrayBuffer) || m.datos.byteLength === 0 || m.datos.byteLength > 2 * 1024 * 1024)
+          return {ok:false, error:"Firma o DEX local inválido."};
+        const bytes = new Uint8Array(m.datos), trozos = [];
+        for (let i = 0; i < bytes.length; i += 8192)
+          trozos.push(String.fromCharCode(...bytes.subarray(i, i + 8192)));
+        const b64 = btoa(trozos.join(""));
+        sistema.consola.volcar();
+        // La cola posee la sesión: a diferencia de ejecutar(), no arranca un
+        // preview nuevo ni escribe el DEX en el sistema local del navegador.
+        return usarSesion(sesion.id, ["preview", "--sesion", sesion.id,
+          "--intercambiar-metodo-v1", m.paquete + ":" + m.firma, b64]);
+      });
+      return void postMessage({id:m.id, tipo:"terminado", ...r});
+    }
     if (m.tipo === "ejecutar") {
       const idSesion = argumentoDe(m.argv, "--sesion");
       const r = await enCola(() => ejecutar(m.argv, m.env, idSesion));
