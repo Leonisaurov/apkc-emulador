@@ -1246,6 +1246,10 @@ export class TerminalModel {
       return;
     }
     if(n>=32&&(n<127||n>=160)){
+      // ncurses emits these three layout separators at width zero. Do not
+      // give them cells or alter the preceding glyph's combining/REP state.
+      // This does not attempt general bidi or emoji joiner shaping.
+      if(n===0x200b||n===0x2060||n===0xfeff)return;
       if(combiningMark.test(ch)){this.combine(ch,n);return;}
       const b=this.screen;
       const graphic=this.mapGraphic(ch,b.singleShift??b.gl);

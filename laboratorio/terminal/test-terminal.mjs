@@ -1,10 +1,19 @@
 import {execFileSync} from "node:child_process";
 import assert from "node:assert/strict";
+import {ncursesZeroWidthFixture} from "./ncurses-zero-width-fixture.mjs";
 import {TerminalModel,MAX_TERMINAL_CHUNK,DIRECT_COLOR,MAX_DSR_BURST} from "./model.mjs";
 import {encodeKey,encodeTerminalText,encodeTerminalPaste,terminalReplyBudget} from "./view.mjs";
 const e=new TextEncoder(), m=new TerminalModel(8,4);
 const send=(value,terminal=m)=>terminal.write(e.encode(value));
 const row=(y=0,terminal=m)=>terminal.screen.grid[y].map(c=>c.ch).join("");
+
+const zeroWidth=new TerminalModel(8,4);
+for(const byte of ncursesZeroWidthFixture())zeroWidth.write(Uint8Array.of(byte));
+assert.deepEqual(send("\x1b[6n",zeroWidth),["\x1b[1;5R"]);
+assert.equal(row(0,zeroWidth),"ABCD    ");
+send("\x1b[2;1HA\u200B\u0301\u2060\x1b[2b",zeroWidth);
+assert.equal(row(1,zeroWidth),"A\u0301A\u0301A\u0301     ");
+console.log("APKC_TERMINAL_NCURSES_ZERO_WIDTH_SEPARATORS_KEEP_CURSOR_AND_REP_OK");
 
 const cursorGuard=new TerminalModel(12,8);
 const cursorWrite=(...parts)=>send(parts.join(""),cursorGuard);

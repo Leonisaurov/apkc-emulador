@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import {ncursesZeroWidthFixture} from "./ncurses-zero-width-fixture.mjs";
 import http from "node:http";
 import {execFileSync} from "node:child_process";
 import {readFile,mkdtemp,writeFile,rm} from "node:fs/promises";
@@ -962,6 +963,22 @@ try{
   await visibleRows.first().getByText("KEEP",{exact:true}).waitFor();
   assert.equal(await visibleRows.first().getByText("KEEP",{exact:true}).evaluate(n=>getComputedStyle(n).color),"rgb(224, 91, 98)");
   console.log("APKC_TOUCH_CHROMIUM_REAL_TERMINFO_DA1_DECID_STATIC_REPLY_OK");
+  const narrowUnicode=await page.evaluate(async bytes=>{
+    const {mountTerminal}=await import("/view.mjs");
+    const host=document.createElement("div"), e=new TextEncoder();
+    document.body.append(host);
+    const replies=[];
+    const term=mountTerminal(host,{cols:12,rows:8,onInput:input=>replies.push(new TextDecoder().decode(input))});
+    try{
+      for(const byte of bytes)term.output(Uint8Array.of(byte));
+      term.output(e.encode("\x1b[6n"));
+      await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+      const first=host.querySelector(".apkc-terminal-row");
+      return [first.textContent.trimEnd(),first.querySelector(".apkc-terminal-cursor")?.textContent,replies];
+    }finally{term.destroy();host.remove();}
+  },[...ncursesZeroWidthFixture()]);
+  assert.deepEqual(narrowUnicode,["ABCD"," ",["\x1b[1;5R"]]);
+  console.log("APKC_CHROMIUM_TOUCH_NCURSES_ZERO_WIDTH_SEPARATORS_KEEP_COLUMNS_OK");
   const marginBytes=execFileSync("tput",["-x","-T","xterm-256color","smglr","2","7"]);
   const guardedRestore=await page.evaluate(async bytes=>{
     const {mountTerminal}=await import("/view.mjs");

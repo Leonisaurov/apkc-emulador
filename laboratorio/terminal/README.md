@@ -545,6 +545,11 @@ app envía la capacidad `smglr` de terminfo de xterm, su `CSI izquierda;derecha 
 no modifica el cursor guardado. Los márgenes horizontales no están
 implementados. [Referencia de xterm](https://invisible-island.net/xterm/ctlseqs/ctlseqs.html).
 
+En la cuadrícula no consumen columna U+200B (espacio sin ancho),
+U+2060 (unión de palabras) ni U+FEFF en medio del texto. El cursor coincide
+con la posición que calcula ncurses en UTF‑8. Esto no implementa
+composición de emoji por unión ni reordenamiento bidireccional.
+
 ### Teclas de función
 
 La vista de consola acepta F1–F12 con teclado físico, también con
