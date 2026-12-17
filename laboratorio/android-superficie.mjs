@@ -3,7 +3,7 @@ import {mountEmulatorControls} from "./shared-emulator.mjs";
 
 // Surface only. The owner supplies the APK reference, rendering policy and
 // transport; no cross-frame bridge, network, worker creation or OPFS here.
-export function montarSuperficieAndroid(root, {clave, transporte, obtenerReferencia, pintar, vistaEnPunto, referenciaReinicio, adaptarMenu, pantallaCompleta=false} = {}) {
+export function montarSuperficieAndroid(root, {clave, transporte, obtenerReferencia, pintar, vistaEnPunto, referenciaReinicio, adaptarMenu, elegirRecursos, pantallaCompleta=false} = {}) {
   if (!root?.ownerDocument || ![obtenerReferencia,pintar,vistaEnPunto].every(fn=>typeof fn==="function"))
     throw new TypeError("Faltan los adaptadores de la superficie Android.");
   const controller=crearSesionAndroid({clave,transporte});
@@ -35,6 +35,12 @@ export function montarSuperficieAndroid(root, {clave, transporte, obtenerReferen
     listaMenu.setAttribute("role","group");listaMenu.setAttribute("aria-label","Opciones de la aplicación");
     botonMenu.setAttribute("aria-controls",listaMenu.id);
     botones.insertBefore(botonMenu,atras);
+  }
+  const recargar=typeof elegirRecursos==="function"?doc.createElement("button"):null;
+  if(recargar) {
+    recargar.type="button";
+    recargar.textContent="Actualizar recursos sin reiniciar";
+    botones.insertBefore(recargar,cerrar);
   }
   dom.append(botones);
   if(listaMenu)dom.append(listaMenu);
@@ -124,19 +130,33 @@ export function montarSuperficieAndroid(root, {clave, transporte, obtenerReferen
     state:{
       read:()=>{
         const s=controller.estado(), listo=s.visible&&s.fase==="lista"&&!s.ocupada;
-        return {enabled:{back:listo,fullscreen:listo}};
+        return {enabled:{back:listo,fullscreen:listo,reload:listo&&!!s.modelo?.paquete}};
       },
       subscribe:fn=>controller.suscribir(fn),
     },
     actions:{back:()=>controller.ordenar(controller.estado().sesion,"atras"),
-      fullscreen:pantalla?alternarPantalla:null},
-  },{existing:{back:atras,fullscreen:pantalla},reportStatus:texto=>{error=texto;actualizar();}});
+      fullscreen:pantalla?alternarPantalla:null, reload:recargar?pedirRecursos:null},
+  },{existing:{back:atras,fullscreen:pantalla,reload:recargar},reportStatus:texto=>{error=texto;actualizar();}});
   async function operar(fn,fallo) {
     if(pending||disposing)return;
     pending=true;error="";actualizar();
     try {await fn();}
     catch {error=fallo;}
     finally {pending=false;if(!disposing)actualizar();}
+  }
+  async function pedirRecursos() {
+    const s=controller.estado(), archivo=await elegirRecursos();
+    if(!archivo)return;
+    const actual=controller.estado();
+    if(!actual.visible||actual.fase!=="lista"||s.sesion!==actual.sesion) {
+      error="No se actualizaron los recursos: la sesión cambió.";
+      actualizar();
+      return;
+    }
+    await operar(async()=>{
+      await controller.ordenar(s.sesion,"recursos",{archivo});
+      error="Recursos actualizados sin reiniciar.";
+    },"No se pudieron actualizar los recursos de esta APK.");
   }
   abrir.addEventListener("click",()=>void operar(async()=>{
     const ref=await obtenerReferencia();

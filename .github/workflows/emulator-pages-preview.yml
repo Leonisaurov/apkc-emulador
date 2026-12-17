@@ -51,6 +51,9 @@ jobs:
         run: |
           "$RUNNER_TEMP/emulator-browser/bin/python" laboratorio/pages/smoke-menu-compartido.py "$RUNNER_TEMP/apkc-emulador" \
             "$RUNNER_TEMP/emulator-fixtures/menu.apk" "$RUNNER_TEMP/emulator-fixtures/plain.apk"
+      - name: Verify live resource reload and reject files chosen in an expired session
+        run: |
+          "$RUNNER_TEMP/emulator-browser/bin/python" laboratorio/pages/smoke-recarga-compartida.py "$RUNNER_TEMP/apkc-emulador" "$RUNNER_TEMP/emulator-fixtures/reload"
       - name: Exercise the common Android surface and original workspace
         run: |
           set -euo pipefail

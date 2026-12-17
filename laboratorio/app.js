@@ -514,6 +514,40 @@ function ajustarOpciones() {
 opciones.addEventListener('toggle', ajustarOpciones);
 window.addEventListener('resize', ajustarOpciones);
 if (barraOpciones) new ResizeObserver(ajustarOpciones).observe(barraOpciones);
+async function aplicarRecargaLocal(f,permiso,turno,misma) {
+  if (!misma()) throw Error('La sesión cambió.');
+  if (!f || !/\.apk$/i.test(f.name) || f.size === 0 || f.size > 16 * 1024 * 1024)
+    throw Error('Selecciona una APK reconstruida de hasta 16 MiB.');
+  const datos = await f.arrayBuffer();
+  vigente(turno);
+  if (!misma()) throw Error('La sesión cambió.');
+  const r = await host.pedir({tipo:'recarga-recursos-local', sesion:permiso.sesion, paquete:permiso.paquete, datos});
+  vigente(turno);
+  const m = modeloDeSalida(r.consola);
+  if (r.codigo !== 0 || m?.paquete !== permiso.paquete ||
+      Number(r.instanciasSesion) !== Number(canvas.dataset.instanciasSesion)) {
+    let detalle = '';
+    try { detalle = JSON.parse(String(r.consola || '').trim().split('\n').at(-1)).error; } catch {}
+    throw Error(detalle || 'El emulador no confirmó el cambio en la misma sesión.');
+  }
+  if (!misma()) throw Error('La sesión cambió.');
+  presentar(m, true);
+  return modelo;
+}
+function elegirApkDeRecursos(raiz) {
+  // This chooser belongs to the host; the shared toolbar never reads OPFS.
+  return new Promise(resolve => {
+    const input=raiz.ownerDocument.createElement('input');
+    input.type='file';
+    input.accept='.apk,application/vnd.android.package-archive';
+    input.hidden=true;
+    const terminar=()=>{const archivo=input.files[0]??null;input.remove();resolve(archivo);};
+    input.addEventListener('change',terminar,{once:true});
+    input.addEventListener('cancel',terminar,{once:true});
+    raiz.append(input);
+    try {input.click();} catch {terminar();}
+  });
+}
 let permisoRecarga = null;
 $('recargarRecursos').onclick = () => {
   if (!modelo?.paquete || !ultimo || ocupado || !host.activo()) return;
@@ -533,21 +567,7 @@ $('apkRecursos').onchange = () => {
   void trabajo(async turno => {
     if (!misma()) return;
     try {
-      if (!/\.apk$/i.test(f.name) || f.size === 0 || f.size > 16 * 1024 * 1024)
-        throw Error('Selecciona una APK reconstruida de hasta 16 MiB.');
-      const datos = await f.arrayBuffer();
-      vigente(turno);
-      if (!misma()) return;
-      const r = await host.pedir({tipo:'recarga-recursos-local', sesion, paquete:permiso.paquete, datos});
-      vigente(turno);
-      const m = modeloDeSalida(r.consola);
-      if (r.codigo !== 0 || m?.paquete !== permiso.paquete ||
-          Number(r.instanciasSesion) !== Number(canvas.dataset.instanciasSesion)) {
-        let detalle = '';
-        try { detalle = JSON.parse(String(r.consola || '').trim().split('\n').at(-1)).error; } catch {}
-        throw Error(detalle || 'El emulador no confirmó el cambio en la misma sesión.');
-      }
-      presentar(m, true);
+      await aplicarRecargaLocal(f,permiso,turno,misma);
       status('Recursos actualizados sin reiniciar. La APK de la biblioteca no se reemplazó.');
     } catch (e) {
       if (turno === epoca) status('No se actualizaron los recursos: ' + e.message);
@@ -656,6 +676,7 @@ async function prepararSuperficieCompartida() {
       clave:'laboratorio-compartido',
       pantallaCompleta:true,
       adaptarMenu:crearMenuApp,
+      elegirRecursos:()=>elegirApkDeRecursos($('montaje-compartido')),
       obtenerReferencia:()=>({hash:$('instaladas').value || ultimaInstalada}),
       // An installed digest identifies immutable bytes. Never reopen a newly
       // selected APK or an alias to whatever was built after this session.
@@ -690,6 +711,11 @@ async function prepararSuperficieCompartida() {
             signal.throwIfAborted();
             exige(ficha);
             if (accion === 'modelo') return modelo;
+            if (accion === 'recursos' && modelo?.paquete) {
+              const permiso={sesion:ficha.identidad.sesion,paquete:modelo.paquete};
+              const misma=()=>!signal.aborted&&propia(ficha)&&modelo?.paquete===permiso.paquete;
+              return aplicarRecargaLocal(datos?.archivo,permiso,turno,misma);
+            }
             let args;
             if (accion === 'atras') args=['--atras'];
             else if (accion === 'menu' && !modelo.dialogoVista && !modelo.ejecucion?.menu?.abierto)

@@ -64,4 +64,74 @@ func TestEmitStandaloneMenuFixtures(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+
+	reload := filepath.Join(out, "reload")
+	if err := os.Mkdir(reload, 0700); err != nil {
+		t.Fatal(err)
+	}
+	counter := strings.Replace(plain, `"Pulsos: " + pulsos`, `"" + pulsos`, 1)
+	if counter == plain {
+		t.Fatal("counter label fixture changed")
+	}
+	for _, name := range []string{"original", "recursos", "codigo", "manifiesto", "paquete"} {
+		source := counter
+		manifest := manifiestoDelContador()
+		layout := layoutDelContador()
+		for i := range layout.raiz.hijos[0].attrs {
+			a := &layout.raiz.hijos[0].attrs[i]
+			if a.nombre == "text" {
+				a.texto = "0"
+			}
+		}
+		for i := range layout.raiz.hijos[1].attrs {
+			a := &layout.raiz.hijos[1].attrs[i]
+			if a.nombre == "text" {
+				a.texto = "SUMAR"
+				if name == "recursos" {
+					a.texto = "CONTAR AHORA"
+				}
+			}
+		}
+		switch name {
+		case "codigo":
+			source = strings.Replace(source, "pulsos = pulsos + 1", "pulsos = pulsos + 7", 1)
+			if source == counter {
+				t.Fatal("counter mutation did not change source")
+			}
+		case "manifiesto":
+			manifest = manifiestoConActividad(".OtherActivity")
+		case "paquete":
+			found := false
+			for i := range manifest.raiz.attrs {
+				attr := &manifest.raiz.attrs[i]
+				if attr.nombre == "package" {
+					attr.texto = "com.hola.otro"
+					found = true
+				}
+			}
+			if !found {
+				t.Fatal("package mutation did not change manifest")
+			}
+		}
+		dex := dexDeFuentes(t, fuenteJava{nombre: "R.java", contenido: rContador(t)},
+			fuenteJava{nombre: "MainActivity.java", contenido: source})
+		man, err := escribeAXML(manifest)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, err := escribeAXML(layout)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res, err := escribeTablaRecursos(tablaDelContador())
+		if err != nil {
+			t.Fatal(err)
+		}
+		apk := zipDeEntradas(t, map[string][]byte{
+			"AndroidManifest.xml": man, "res/layout/main.xml": body, "resources.arsc": res, "classes.dex": dex,
+		})
+		if err := os.WriteFile(filepath.Join(reload, name+".apk"), apk, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
 }
