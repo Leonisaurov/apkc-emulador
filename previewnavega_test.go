@@ -9,6 +9,8 @@ import (
 	"archive/zip"
 	"bytes"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -1062,5 +1064,74 @@ func TestElPlegadoDelIncludeDescartaVisibilidadYParametros(t *testing.T) {
 	}
 	if hermano.Rect.Y != 40 {
 		t.Errorf("el hermano empieza en y=%d: el gone descartado dejó al plegado ocupando 40 dp", hermano.Rect.Y)
+	}
+}
+
+func apkDelNavegaConAtras(t *testing.T) []byte {
+	t.Helper()
+	fuente := strings.Replace(fuenteSegundaNavega, "    public void onStart()", `    int atras;
+    public void onBackPressed() {
+        atras++;
+        if (atras == 2) {
+            finish();
+        } else {
+            TextView texto = (TextView) findViewById(R.id.texto);
+            texto.setText("Android recibió Atrás");
+        }
+    }
+    public void onStart()`, 1)
+	return apkDelNavegaConSegunda(t, manifiestoDelNavega(), fuente)
+}
+
+func TestEmitBrowserBackFixtures(t *testing.T) {
+	target := os.Getenv("BACK_FIXTURE_DIR")
+	if target == "" {
+		t.Skip("browser fixture output not requested")
+	}
+	for _, f := range []struct {
+		name string
+		data []byte
+	}{{"callback.apk", apkDelNavegaConAtras(t)}, {"fallback.apk", apkDelNavega(t)}} {
+		if err := os.WriteFile(filepath.Join(target, f.name), f.data, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestAtrasAndroidEntregaCallbackYSesion(t *testing.T) {
+	datos := apkDelNavegaConAtras(t)
+	abrir := eventoUsuario{Tipo: ordenPulsarTipo, Dato: "id/abrir"}
+	atras := eventoUsuario{Tipo: ordenAtrasTipo}
+	modelo, err := modeloVistaDeAPKConOpciones(datos, opcionesPreview{guion: []eventoUsuario{abrir, atras}})
+	if err != nil || modelo.Ejecucion.Error != "" || modelo.Layout != "res/layout/segunda.xml" ||
+		modelo.Raiz.Hijos[0].TextoDinamico != "Android recibió Atrás" {
+		t.Fatalf("pasada única no ejecutó el callback: modelo=%+v error=%v", modelo, err)
+	}
+
+	s, err := nuevaSesionPreview(datos, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustLinea(t, s, "abrir", []string{"--pulsar", "id/abrir"})
+	primera := modeloNavegaDe(t, mustLinea(t, s, "atras1", []string{"--atras"}))
+	if primera.Layout != "res/layout/segunda.xml" || primera.Raiz.Hijos[0].TextoDinamico != "Android recibió Atrás" {
+		t.Fatalf("primer Atrás debe cambiar el texto sin salir: %+v", primera)
+	}
+	segunda := modeloNavegaDe(t, mustLinea(t, s, "atras2", []string{"--atras"}))
+	if segunda.Layout != "res/layout/main.xml" || segunda.Raiz.Hijos[0].TextoDinamico != "Pulsos: 1" {
+		t.Fatalf("el segundo Atrás no conservó la primera pantalla: %+v", segunda)
+	}
+	if err := s.aplicaEvento(atras); err == nil || !strings.Contains(err.Error(), "el lanzador Android no se emula") {
+		t.Fatalf("no debe fingir la pantalla de inicio de Android: %v", err)
+	}
+
+	s, err = nuevaSesionPreview(apkDelNavega(t), "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustLinea(t, s, "abrir", []string{"--pulsar", "id/abrir"})
+	sinCallback := modeloNavegaDe(t, mustLinea(t, s, "atras", []string{"--atras"}))
+	if sinCallback.Layout != "res/layout/main.xml" || sinCallback.Raiz.Hijos[0].TextoDinamico != "Pulsos: 1" {
+		t.Fatalf("sin callback, Atrás debe volver a la actividad conservada: %+v", sinCallback)
 	}
 }

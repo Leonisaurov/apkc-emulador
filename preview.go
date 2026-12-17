@@ -1626,6 +1626,7 @@ func registrarBanderasPreview(set *flag.FlagSet, o *opcionesPreview) {
 		"recrea la actividad actual con su Bundle, como una rotación (repetible, en orden)")
 	set.Var(ordenDeMenu{eventos: &o.guion}, "menu",
 		"abre el menú de opciones: ejecuta onCreateOptionsMenu y publica sus ítems (repetible, en orden)")
+	set.Var(ordenDeAtras{eventos: &o.guion}, "atras", "envía Atrás a la actividad visible (repetible, en orden)")
 	set.Var(guionDeEntrada{tipo: ordenMenuItemTipo, eventos: &o.guion}, "menu-item",
 		"menu/N: pulsa el ítem N del menú (repetible, en orden)")
 	set.Var(guionDeEntrada{tipo: "avanzar", eventos: &o.guion}, "avanzar",
@@ -1690,7 +1691,7 @@ func preview() {
 	set := flag.NewFlagSet("preview", flag.ContinueOnError)
 	set.SetOutput(os.Stderr)
 	set.Usage = func() {
-		fmt.Fprint(os.Stderr, `usage: apkc preview [--layout nombre] [--locale idioma] [--perfil-sistema perfil.zip] [--sin-ejecutar] [--pulsar id]… [--recrear]… [--menu]… [--menu-item menu/N]… [--escribir id/texto]… [--marcar id]… [--desmarcar id]… [--avanzar ms]… [--intercambiar clase/metodo(proto)=fichero.dex]… [--rom fichero.json] [--guardar-rom fichero.json] [--permiso android.permission.…]… [--caracteristica android.hardware.…]… app.apk
+		fmt.Fprint(os.Stderr, `usage: apkc preview [--layout nombre] [--locale idioma] [--perfil-sistema perfil.zip] [--sin-ejecutar] [--pulsar id]… [--recrear]… [--menu]… [--atras]… [--menu-item menu/N]… [--escribir id/texto]… [--marcar id]… [--desmarcar id]… [--avanzar ms]… [--intercambiar clase/metodo(proto)=fichero.dex]… [--rom fichero.json] [--guardar-rom fichero.json] [--permiso android.permission.…]… [--caracteristica android.hardware.…]… app.apk
 
 Read one apk and print, as one line of JSON on stdout, the model of its first screen: type, id,
 text, children and an approximate rectangle for every node. --locale idioma reads the values from
@@ -1758,6 +1759,7 @@ process is started and nothing is written, so it runs inside the tab.
 		"recrea la actividad actual con su Bundle, como una rotación (repetible, en orden)")
 	set.Var(ordenDeMenu{eventos: &guion}, "menu",
 		"abre el menú de opciones: ejecuta onCreateOptionsMenu y publica sus ítems (repetible, en orden)")
+	set.Var(ordenDeAtras{eventos: &guion}, "atras", "envía Atrás a la actividad visible (repetible, en orden)")
 	set.Var(guionDeEntrada{tipo: ordenMenuItemTipo, eventos: &guion}, "menu-item",
 		"menu/N: pulsa el ítem N del menú, por su OnMenuItemClickListener o onOptionsItemSelected "+
 			"(repetible, en orden)")
@@ -1806,6 +1808,7 @@ const (
 	ordenRecrearTipo      = "recrear"
 	ordenAvanzarTipo      = "avanzar"
 	ordenMenuTipo         = "menu"
+	ordenAtrasTipo        = "atras"
 	ordenMenuItemTipo     = "menu-item"
 	ordenIntercambiarTipo = "intercambiar"
 )
@@ -1996,6 +1999,22 @@ func (o ordenDeRecrear) Set(v string) error {
 
 // IsBoolFlag deja que `--recrear` se escriba sin valor, como una bandera.
 func (o ordenDeRecrear) IsBoolFlag() bool { return true }
+
+// ordenDeAtras conserva el orden respecto a las demás acciones, en ambos modos.
+type ordenDeAtras struct{ eventos *[]eventoUsuario }
+
+func (o ordenDeAtras) String() string   { return "false" }
+func (o ordenDeAtras) IsBoolFlag() bool { return true }
+func (o ordenDeAtras) Set(v string) error {
+	activo, err := strconv.ParseBool(v)
+	if err != nil {
+		return err
+	}
+	if activo {
+		*o.eventos = append(*o.eventos, eventoUsuario{Tipo: ordenAtrasTipo})
+	}
+	return nil
+}
 
 // ordenDeMenu es la bandera sin valor de `--menu`: desplegar el menú de opciones entra en el mismo
 // guion que las demás órdenes, así que puede ir entre dos clics y cada ítem ve el estado anterior.

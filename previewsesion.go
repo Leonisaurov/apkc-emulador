@@ -514,6 +514,11 @@ func (s *sesionPreview) aplicaEvento(ev eventoUsuario) error {
 		}
 		s.res.Pulsaciones = append(s.res.Pulsaciones, ev.Dato)
 		atendida = true
+	} else if ev.Tipo == ordenAtrasTipo {
+		if err := s.m.entregaAtras(len(s.pila) > 0); err != nil {
+			return err
+		}
+		atendida = true
 	} else if ev.Tipo == ordenPulsarTipo {
 		var err error
 		atendida, err = s.m.pulsaFilaPedida(s.m.tabla, s.res, ev.Dato)

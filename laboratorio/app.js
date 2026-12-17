@@ -35,6 +35,7 @@ function controles() {
   $('instaladas').disabled = ocupado || $('instaladas').options.length < 2;
   $('abrirInstalada').disabled = ocupado || !$('instaladas').value;
   $('permisoAlmacen').disabled = ocupado || !!ultimo;
+  $('atrasAndroid').disabled = ocupado || !modelo || !host.activo();
   $('reiniciar').disabled = ocupado || !ultimo;
   // No se permite una segunda carga durante el arranque; apagar sí cancela el worker.
   $('cerrar').disabled = !ocupado && !ultimo && !modelo;
@@ -331,6 +332,7 @@ $('abrirInstalada').onclick = async () => {
 };
 marco.ondragover = e => e.preventDefault();
 marco.ondrop = e => { e.preventDefault(); const f = e.dataTransfer.files[0]; if (f && !ocupado) arrancar(f); };
+$('atrasAndroid').onclick = () => { if (modelo && host.activo()) void orden('--atras'); };
 $('reiniciar').onclick = () => { if (ultimo) arrancar(ultimo); };
 $('cerrar').onclick = () => {
   detenerReloj(); epoca++; ocupado = false; host.cerrar(); modelo = null; ultimo = null; desplazamiento = 0;
