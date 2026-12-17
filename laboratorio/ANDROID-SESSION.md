@@ -46,3 +46,27 @@ alternar con Java, y que desprender Android no cierra el Worker del editor
 ni el Worker Java. Verificar SHA y registro intactos, retorno del foco y
 medidas en Chromium de escritorio y táctil bajo aislamiento COOP/COEP.
 Ninguna ruta Pages ni iframe se modifica en este primer paso.
+
+### Test aislado del transporte real
+
+Con un artefacto Pages ya construido y la APK sintética `callback.apk` del
+test de Atrás (por ejemplo, la que genera `pages-back-fixture.sh` de Studio
+sin SDK de Google), ejecutar:
+
+```sh
+CHROME=/ruta/chromium node laboratorio/verify-android-session-browser.cjs \
+  /ruta/al/artefacto/apkc-emulador /ruta/privada/callback.apk
+```
+
+El servidor temporal solo escucha en loopback, con COOP/COEP; no cambia el
+Service Worker ni las rutas publicadas. Monta dos controladores sobre
+**dos Workers reales**, porque el hospedador standalone guarda una sola
+sesión viva por Worker. Comparten el directorio OPFS del origen de prueba,
+pero se monta un fichero distinto por controlador y se limpia al cerrar.
+La prueba observa el pintor y el modelo del Worker: A y B abren la misma
+APK, mantienen estados independientes, B conserva el contador y sigue
+ejecutando órdenes después de cerrar A. Tras reabrir A, la entrega tardía
+del resultado de la Activity anterior no se aplica. No se termina ningún
+Worker hasta que el arnés recoge el resultado y limpia. No es todavía
+prueba del Worker combinado del editor/compilador, de un montaje en
+producción, de pestañas Android/Java reales ni de pulsación física.
