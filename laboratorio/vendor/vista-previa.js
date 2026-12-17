@@ -1757,6 +1757,7 @@ export function rectsEscalados(modelo, ancho, alto, tema, desplazamiento = 0, de
       imagen,
       medidaHoja: nodo.medidaHoja || null,
       imagenVista: /(?:^|\.)ImageView$/.test(String(nodo.tipo || "")),
+      imagenAjuste: nodo.imagenAjuste,
       scaleX: Number.isFinite(nodo.scaleX) ? nodo.scaleX : 1,
       scaleY: Number.isFinite(nodo.scaleY) ? nodo.scaleY : 1,
       // el nombre del drawable (`drawable/folder`, `mipmap/ic_launcher`) viaja con los píxeles:
@@ -2682,7 +2683,9 @@ export function pintarModelo(canvas, modelo, medir) {
       const dp = medidaDp(r.imagen, modelo.icono && modelo.icono.densidad);
       const topeW = dp ? dp.ancho * marcoRect.escala : r.ancho;
       const topeH = dp ? dp.alto * marcoRect.escala : r.alto;
-      const escalaImagen = Math.min(iwCaja / iw, ihCaja / ih, topeW / iw, topeH / ih);
+      const escalaImagen = esImagenPura && r.imagenAjuste === "fitCenter"
+        ? Math.min(iwCaja / iw, ihCaja / ih)
+        : Math.min(iwCaja / iw, ihCaja / ih, topeW / iw, topeH / ih);
       const w = Math.max(1, iw * escalaImagen), h = Math.max(1, ih * escalaImagen);
       // Un renglón con imagen y texto es un `ImageView` junto a un `TextView` (las filas del
       // Gestor): el icono va a la izquierda y la etiqueta detrás, no al revés. Ningún píxel se

@@ -108,6 +108,7 @@ const (
 	idVistaBackground = 0x010100d4
 	idVistaVisibility = 0x010100dc
 	idVistaSrc        = 0x01010119
+	idVistaScaleType  = 0x0101011d
 	idVistaMinAncho   = 0x0101013f
 	idVistaMinAlto    = 0x01010140
 	idVistaPadding    = 0x010100d5
@@ -275,14 +276,15 @@ type nodoVista struct {
 	// Visible es la visibilidad medida por la ejecución. False cuando la app retiró la vista con
 	// removeView/removeAllViews o llamó a setVisibility con GONE/INVISIBLE: esas filas no se publican.
 	// El campo viaja en los nodos que quedan, sin filtrar cadenas de texto.
-	Visible     bool         `json:"visible"`
-	TamTexto    string       `json:"tamTexto,omitempty"`
-	Color       string       `json:"color,omitempty"`
-	EstiloTexto string       `json:"estiloTexto,omitempty"`
-	Fondo       string       `json:"fondo,omitempty"`
-	Imagen      *imagenVista `json:"imagen,omitempty"`
-	ScaleX      *float32     `json:"scaleX,omitempty"`
-	ScaleY      *float32     `json:"scaleY,omitempty"`
+	Visible      bool         `json:"visible"`
+	TamTexto     string       `json:"tamTexto,omitempty"`
+	Color        string       `json:"color,omitempty"`
+	EstiloTexto  string       `json:"estiloTexto,omitempty"`
+	Fondo        string       `json:"fondo,omitempty"`
+	Imagen       *imagenVista `json:"imagen,omitempty"`
+	ImagenAjuste string       `json:"imagenAjuste,omitempty"`
+	ScaleX       *float32     `json:"scaleX,omitempty"`
+	ScaleY       *float32     `json:"scaleY,omitempty"`
 	// Recurso es el id del drawable que la vista puso con setImageResource, leído del resources.arsc
 	// del APK y publicado en hexadecimal. El pintor de la pestaña ya consume este campo. No se
 	// escribe a mano: si la tabla no trae la clave, el campo queda vacío.
@@ -4766,6 +4768,14 @@ func (c *contextoVista) nodoDe(e *elementoLeido) *nodoVista {
 	}
 	if src, ok := valorDeVista(e, estilo, "src", idVistaSrc); ok && src.tipo == tipoReferencia {
 		n.srcRef = src.datos
+	}
+	// FIT_CENTER explícito permite ampliar el drawable al área interior, manteniendo
+	// la proporción. No se simulan aquí otros valores de ScaleType.
+	if ajuste, ok := valorDeVista(e, estilo, "scaleType", idVistaScaleType); ok {
+		if v, entero := enteroDeValor(ajuste); entero && v == 3 ||
+			ajuste.tipo == tipoCadena && c.axml != nil && c.texto(ajuste) == "fitCenter" {
+			n.ImagenAjuste = "fitCenter"
+		}
 	}
 	if peso, ok := e.atributo(uriDeRecursos, "layout_weight"); ok {
 		n.Peso = c.numeroDe(peso)

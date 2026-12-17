@@ -2744,3 +2744,43 @@ func TestIconoLocalDePaqueteRespetaDuenioYLimites(t *testing.T) {
 		}
 	}
 }
+
+func TestImagenConAjusteCentradoExplicito(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		val  *atributoEscribir
+		want bool
+	}{
+		{"fitCenter", &atributoEscribir{ns: "android", nombre: "scaleType", id: 0x0101011d, tipo: tipoEnteroDec, datos: 3}, true},
+		{"fitCenter textual", &atributoEscribir{ns: "android", nombre: "scaleType", id: 0x0101011d, tipo: tipoCadena, texto: "fitCenter"}, true},
+		{"centerInside", &atributoEscribir{ns: "android", nombre: "scaleType", id: 0x0101011d, tipo: tipoEnteroDec, datos: 7}, false},
+		{"omitted", nil, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			el := &elementoEscribir{nombre: "ImageView", linea: 1}
+			if tc.val != nil {
+				el.attrs = append(el.attrs, *tc.val)
+			}
+			compilado, err := escribeAXML(documentoAXML{raiz: el})
+			if err != nil {
+				t.Fatal(err)
+			}
+			ax, err := leeAXML(compilado)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx := &contextoVista{axml: ax}
+			arbol, err := ctx.arbol()
+			if err != nil {
+				t.Fatal(err)
+			}
+			body, err := json.Marshal(ctx.nodoDe(arbol))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := bytes.Contains(body, []byte(`"imagenAjuste":"fitCenter"`)); got != tc.want {
+				t.Fatalf("explicit ImageView scaling selection: got %t, want %t (%s)", got, tc.want, body)
+			}
+		})
+	}
+}

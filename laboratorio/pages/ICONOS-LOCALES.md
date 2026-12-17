@@ -37,3 +37,15 @@ local, sobre COOP/COEP y OPFS reales. Verifica colores de ambas filas aun con
 ids de recurso y de vista iguales, iconos faltantes/dañados sin píxeles
 prestados, recarga, limpieza del lote y ningún metadato de iconos en el volcado.
 No publicar los APK de prueba: se generan fuera del directorio desplegado.
+
+## Escalado explícito en la vista Android
+
+Un `ImageView` con `android:scaleType="fitCenter"` puede ampliar un bitmap
+pequeño para aprovechar el área interior: centra la imagen manteniendo su
+proporción y dejando intacto el relleno asimétrico. El campo opcional
+`imagenAjuste` conecta el AXML compilado con el render común. La prueba en
+Chromium de escritorio y táctil distingue este caso del dibujo anterior
+(`8×4` frente a `24×12` en un bitmap sintético con padding); no altera la
+escala para una vista sin ese atributo ni implementa el resto de ScaleType.
+
+[Referencia de Android: ImageView.ScaleType](https://developer.android.com/reference/android/widget/ImageView.ScaleType)
