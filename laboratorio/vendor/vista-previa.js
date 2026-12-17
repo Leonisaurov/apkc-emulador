@@ -2165,7 +2165,7 @@ function pintarOperaciones(ctx, r, escala, tinta) {
     const color = colorDeOperacion(op.color, tinta);
     const explicito = ["FILL", "STROKE", "FILL_AND_STROKE"].includes(op.estilo);
     const estilo = explicito ? op.estilo : grosor > 0 ? "STROKE" : "FILL";
-    const anchoTrazo = grosor > 0 ? grosor * escala : 1 / Math.abs(ctx.getTransform?.().a || 1);
+    const anchoTrazo = grosor > 0 ? grosor * escala : 1 / Math.abs(ctx.getTransform?.()?.a || 1);
     switch (op.operacion) {
       case "color": {
         // `drawColor` pinta todo el lienzo de la vista: el rect entero del nodo

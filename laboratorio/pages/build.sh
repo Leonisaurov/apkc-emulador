@@ -28,6 +28,12 @@ cp "$LAB/pages/"{index.html,home.css,workspace.js} "$OUT/"
 cp "$LAB/pages/workspace-sw.js" "$OUT/isolate-sw.js"
 cp "$LAB/"{style.css,app.js,host.js,interaccion.js,instaladas.mjs,locale-app.js,shared-emulator.mjs,android-session.mjs,android-superficie.mjs,permisos-simulados.mjs,pantalla-marco.js,menu-app.js,metodo-exacto.js,metodos-dex.mjs} "$OUT/android/"
 cp "$LAB/pages/"{isolate.js,isolate-sw.js,panel-link.js} "$OUT/android/"
+# Public consumer entry point, not an authoring UI in the running emulator.
+mkdir "$OUT/android/android-diseno"
+cp "$LAB/android-diseno/LICENCIA.md" "$OUT/android/android-diseno/"
+for componente in index vista-xml layout-editor xml-editor autocompletado-datos geometria; do
+  cp "$LAB/android-diseno/$componente.mjs" "$OUT/android/android-diseno/"
+done
 cp "$LAB/pages/panel-link.js" "$OUT/java/"
 cp "$LAB/vendor/"{fs-fragmento.js,lienzo.js,vista-previa.js} "$OUT/android/vendor/"
 cp "$LAB/"{java-preview.css,java-preview-worker.js} "$OUT/java/"

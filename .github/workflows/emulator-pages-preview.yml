@@ -31,6 +31,8 @@ jobs:
           go-version: '1.24.4'
           cache: false
       - run: bash laboratorio/pages/build.sh web-pages-build "$RUNNER_TEMP/apkc-emulador"
+      - name: Exercise the Android preview package without Studio
+        run: node --experimental-default-type=module laboratorio/pages/test-android-diseno.mjs
       - name: Preserve the explicit ImageView scale through binary XML
         working-directory: web-pages-build/apkc
         run: go test -mod=readonly -count=1 -run '^Test(ImagenConAjusteCentradoExplicito|BarraDeEstadoOpacaDeclarada)$' .
@@ -50,6 +52,9 @@ jobs:
           # Neither fixtures nor the venv are in the uploaded Pages tree.
           "$PY" laboratorio/pages/smoke-menu-android.py "$RUNNER_TEMP/apkc-emulador" \
             "$RUNNER_TEMP/emulator-fixtures/menu.apk" "$RUNNER_TEMP/emulator-fixtures/plain.apk" --hosted-exact-denial
+      - name: Load the reusable Android design package in Chromium
+        run: |
+          "$RUNNER_TEMP/emulator-browser/bin/python" laboratorio/pages/smoke-android-diseno.py "$RUNNER_TEMP/apkc-emulador/android"
       - name: Verify local DEX method discovery and exact guest body replacement
         run: |
           PY="$RUNNER_TEMP/emulator-browser/bin/python"
