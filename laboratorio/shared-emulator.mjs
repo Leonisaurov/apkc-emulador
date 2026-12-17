@@ -179,3 +179,17 @@ export function montarDialogoPermisosAndroid(boton, dialogo, { preparar, alCerra
   }, {signal});
   return Object.freeze({ cerrar, dispose() { eventos.abort(); cerrar(); } });
 }
+
+// The host selects and authorizes artifacts; this lifecycle rejects a result
+// associated with an obsolete live session.
+export async function actualizarRecursosEnSesion(identidad, {vigente, obtener, aplicar}) {
+  const comprobar = () => {
+    if (!identidad || !vigente(identidad)) throw Error('La sesión cambió.');
+  };
+  comprobar();
+  const artefacto = await obtener(identidad);
+  comprobar();
+  const resultado = await aplicar(identidad, artefacto, comprobar);
+  comprobar();
+  return resultado;
+}

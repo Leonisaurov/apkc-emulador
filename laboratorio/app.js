@@ -5,7 +5,7 @@ import { crearHost } from './host.js';
 import { crearControlLocaleApp } from './locale-app.js';
 import { crearControlMarco } from './pantalla-marco.js';
 import { crearControlPermisosSimulados, argumentosPermisosAlAbrir, permisoVirtualEditable } from './permisos-simulados.mjs';
-import { mountEmulatorControls, montarVisorAndroid } from './shared-emulator.mjs';
+import { mountEmulatorControls, montarVisorAndroid, actualizarRecursosEnSesion } from './shared-emulator.mjs';
 import { identidadInstalada, listarInstaladas, guardarInstalada, abrirInstalada, conInventario, iconosDeInventario } from './instaladas.mjs';
 
 import { crearMenuApp, menuAutorizaItem } from './menu-app.js';
@@ -114,7 +114,6 @@ function controles() {
   metodoExacto.actualizar();
   permisoInicial.disabled = ocupado || !!ultimo;
   actualizarMenuApp();
-  $('recargarRecursos').disabled = ocupado || !ultimo || !modelo?.paquete || !host.activo();
   const encendido = ocupado || !!ultimo;
   const energia = $('cerrar');
   const etiqueta = encendido ? 'Apagar' : 'Encender';
@@ -529,21 +528,23 @@ async function aplicarRecargaLocal(f,permiso,turno,misma) {
   if (!misma()) throw Error('La sesión cambió.');
   if (!f || !/\.apk$/i.test(f.name) || f.size === 0 || f.size > 16 * 1024 * 1024)
     throw Error('Selecciona una APK reconstruida de hasta 16 MiB.');
-  const datos = await f.arrayBuffer();
-  vigente(turno);
-  if (!misma()) throw Error('La sesión cambió.');
-  const r = await host.pedir({tipo:'recarga-recursos-local', sesion:permiso.sesion, paquete:permiso.paquete, datos});
-  vigente(turno);
-  const m = modeloDeSalida(r.consola);
-  if (r.codigo !== 0 || m?.paquete !== permiso.paquete ||
-      Number(r.instanciasSesion) !== Number(canvas.dataset.instanciasSesion)) {
-    let detalle = '';
-    try { detalle = JSON.parse(String(r.consola || '').trim().split('\n').at(-1)).error; } catch {}
-    throw Error(detalle || 'El emulador no confirmó el cambio en la misma sesión.');
-  }
-  if (!misma()) throw Error('La sesión cambió.');
-  presentar(m, true);
-  return modelo;
+  return actualizarRecursosEnSesion(permiso, {vigente: misma, obtener: () => f.arrayBuffer(),
+    aplicar: async (ficha, datos, comprobar) => {
+      vigente(turno);
+      const r = await host.pedir({tipo:'recarga-recursos-local', sesion:ficha.sesion, paquete:ficha.paquete, datos});
+      vigente(turno);
+      const m = modeloDeSalida(r.consola);
+      if (r.codigo !== 0 || m?.paquete !== permiso.paquete ||
+          Number(r.instanciasSesion) !== Number(canvas.dataset.instanciasSesion)) {
+        let detalle = '';
+        try { detalle = JSON.parse(String(r.consola || '').trim().split('\n').at(-1)).error; } catch {}
+        throw Error(detalle || 'El emulador no confirmó el cambio en la misma sesión.');
+      }
+      comprobar();
+      presentar(m, true);
+      return modelo;
+    },
+  });
 }
 function elegirApkDeRecursos(raiz) {
   // This chooser belongs to the host; the shared toolbar never reads OPFS.
@@ -560,12 +561,12 @@ function elegirApkDeRecursos(raiz) {
   });
 }
 let permisoRecarga = null;
-$('recargarRecursos').onclick = () => {
+function pedirRecargaLocal() {
   if (!modelo?.paquete || !ultimo || ocupado || !host.activo()) return;
   // Opening a chooser is not authorization for a different APK/session.
   permisoRecarga = {sesion, paquete:modelo.paquete, archivo:ultimo};
   $('apkRecursos').click();
-};
+}
 $('apkRecursos').onchange = () => {
   const input = $('apkRecursos'), f = input.files[0], permiso = permisoRecarga;
   input.value = '';
@@ -638,6 +639,7 @@ const sharedControls = mountEmulatorControls(fullscreen.parentElement, {
         openLast: libre && reabrible,
         power: !modoCompartido && (ocupado || !!ultimo || reabrible),
         fullscreen: !modoCompartido,
+        reload: libre && !!ultimo && !!modelo?.paquete && host.activo(),
       }};
     },
     subscribe(avisar) {
@@ -646,9 +648,9 @@ const sharedControls = mountEmulatorControls(fullscreen.parentElement, {
     },
   },
   actions: {back: () => orden('--atras'), restart: abrirUltima, openLast: abrirUltima,
-    power: alternarEnergia, fullscreen: alternarCompleta},
+    power: alternarEnergia, fullscreen: alternarCompleta, reload: pedirRecargaLocal},
 }, {existing: {back: $('atrasAndroid'), restart: $('reiniciar'), openLast: $('abrirUltima'),
-  power: $('cerrar'), fullscreen}, reportStatus: status, interruptPower:true});
+  power: $('cerrar'), fullscreen, reload: $('recargarRecursos')}, reportStatus: status, interruptPower:true});
 // El único dibujo activo viene del pintor de Studio.
 document.addEventListener('visibilitychange', () => { if (document.hidden) detenerReloj(); else programarReloj(); });
 window.addEventListener('pagehide', event => {
