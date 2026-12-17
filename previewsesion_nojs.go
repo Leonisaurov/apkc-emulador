@@ -16,3 +16,5 @@ func previewSesion() {
 }
 
 func leeIconoLocalWorker(_, _ string, _ int64) []byte { return nil }
+
+func leeRecargaLocalWorker(_ string) []byte { return nil }

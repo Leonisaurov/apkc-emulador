@@ -39,6 +39,17 @@ let iconosLocales = null;
 Object.defineProperty(globalThis, "apkcIconoLocal", {
   value: (nonce, sha) => iconosLocales?.nonce === nonce ? iconosLocales.datos.get(sha) : undefined,
 });
+// One approved APK copy for one existing worker session. It never enters
+// OPFS, and the Go side consumes it once while handling this precise order.
+let recargaLocal = null;
+Object.defineProperty(globalThis, "apkcRecargaLocal", {
+  value: nonce => {
+    if (recargaLocal?.nonce !== nonce || recargaLocal.sesion !== sesion) return undefined;
+    const datos = recargaLocal.datos;
+    recargaLocal = null;
+    return datos;
+  },
+});
 let sesion = null;            // { id, go, corriendo, codigo }
 let ordenes = [];             // órdenes nuevas para el bucle Go, una por invocación
 const finOrdenes = new Map(); // id de orden → { resuelve }; lo llena `ejecutar`, lo vacía `fin-orden`
@@ -665,6 +676,26 @@ self.onmessage = async (evento) => {
       // instancia SIN reiniciar el contador, así que pasa de 1 a 2 (el caso negativo a rechazar).
       const cerrada = await cerrarSesion({ forzar: true });
       return void postMessage({ id: m.id, tipo: "instancia-forzada", cerrada, instanciasWasm, instanciasSesion });
+    }
+    if (m.tipo === "recarga-recursos-local") {
+      const r = await enCola(async () => {
+        if (!sesion || String(m.sesion) !== sesion.id || !m.paquete ||
+            typeof m.paquete !== "string" || !/^[a-zA-Z][a-zA-Z0-9_.]{0,255}$/.test(m.paquete))
+          return {ok:false, error:"La sesión activa ya no corresponde a esta APK."};
+        if (!(m.datos instanceof ArrayBuffer) || m.datos.byteLength === 0 ||
+            m.datos.byteLength > 16 * 1024 * 1024)
+          return {ok:false, error:"Selecciona una APK reconstruida de hasta 16 MiB."};
+        sistema.consola.volcar();
+        const nonce = String(++siguienteOrden);
+        recargaLocal = {nonce, sesion, datos:new Uint8Array(m.datos)};
+        try {
+          return await usarSesion(sesion.id,
+            ["preview", "--sesion", sesion.id, "--recarga-recursos-local", nonce, m.paquete]);
+        } finally {
+          recargaLocal = null;
+        }
+      });
+      return void postMessage({id:m.id, tipo:"terminado", ...r});
     }
     if (m.tipo === "ejecutar") {
       const idSesion = argumentoDe(m.argv, "--sesion");

@@ -33,6 +33,8 @@ previewlienzo_toques_test.go
 previewlistas_test.go
 previewmenu_test.go
 previewnavega_test.go
+previewrecargalocal.go
+previewrecargalocal_test.go
 previewreloj_test.go
 previewromapps_test.go
 previewservicios.go

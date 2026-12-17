@@ -64,6 +64,7 @@ type sesionPreview struct {
 const (
 	banderaIntercambiarRecursos   = "intercambiar-recursos"
 	ordenIntercambiarRecursosTipo = "intercambiar-recursos"
+	ordenRecargaLocalTipo         = "recarga-recursos-local"
 	banderaEscribirPTY            = "pty-escribir"
 	ordenEscribirPTYTipo          = "pty-escribir"
 	banderaRedimensionarPTY       = "pty-redimensionar"
@@ -425,7 +426,7 @@ func (s *sesionPreview) aplicaEvento(ev eventoUsuario) error {
 		}
 		return nil
 	}
-	if ev.Tipo == ordenIntercambiarRecursosTipo {
+	if ev.Tipo == ordenIntercambiarRecursosTipo || ev.Tipo == ordenRecargaLocalTipo {
 		// Validar antes de mutar: un zip válido sin el layout de esta actividad también es un apk
 		// irrepresentable, y basta con mirar el zip para no verlo. Se construye el modelo contra
 		// una copia de la sesión con los bytes candidatos; solo si se resuelve y lee el AXML se
@@ -433,7 +434,7 @@ func (s *sesionPreview) aplicaEvento(ev eventoUsuario) error {
 		// re-parsea resources.arsc y el layout en CADA orden. La máquina (y su contador) no se toca.
 		candidata := *s
 		candidata.datos = ev.Dex
-		if _, err := candidata.modeloConResultado(); err != nil {
+		if _, err := candidata.modeloConLayoutD20(ev.Tipo != ordenRecargaLocalTipo); err != nil {
 			return fmt.Errorf("--%s: el apk nuevo no sirve para esta sesión: %w",
 				banderaIntercambiarRecursos, err)
 		}
@@ -985,6 +986,32 @@ func (s *sesionPreview) ejecutaOrden(id any, argv []string, escribir func(string
 		escribir(string(datos))
 		publica(2)
 		return 2
+	}
+	// The standalone transport allows one operation only. Refusals return
+	// before the ordinary interpreter loop or the ROM save, preserving state.
+	if len(argv) > 0 && argv[0] == "--"+ordenRecargaLocalTipo {
+		if len(argv) != 3 || argv[2] == "" || argv[2] != s.paquete ||
+			s.res == nil || len(s.res.Intercambios) != 0 {
+			return falla("la APK o la sesión activa no corresponde a esta actualización")
+		}
+		nueva := leeRecargaLocalWorker(argv[1])
+		if err := validaRecargaLocal(s.datos, nueva); err != nil {
+			return falla(err.Error())
+		}
+		if err := s.aplicaEvento(eventoUsuario{Tipo: ordenRecargaLocalTipo, Dex: nueva}); err != nil {
+			return falla(err.Error())
+		}
+		modelo, err := s.modeloConLayoutD20(false)
+		if err != nil {
+			return falla(err.Error())
+		}
+		datos, err := json.Marshal(modelo)
+		if err != nil {
+			return falla(err.Error())
+		}
+		escribir(string(datos))
+		publica(0)
+		return 0
 	}
 	argvSinPTY, eventosPTY, errPTY := extraeOrdenesPTY(argv)
 	argvLimpio, recursos, errRecursos := extraeIntercambiarRecursos(argvSinPTY)

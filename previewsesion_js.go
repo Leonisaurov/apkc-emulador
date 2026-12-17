@@ -133,3 +133,22 @@ func leeIconoLocalWorker(nonce, sha string, limite int64) []byte {
 	}
 	return b
 }
+
+func leeRecargaLocalWorker(nonce string) []byte {
+	if fn := js.Global().Get("apkcRecargaLocal"); fn.Type() != js.TypeFunction {
+		return nil
+	}
+	v := js.Global().Call("apkcRecargaLocal", nonce)
+	if v.Type() != js.TypeObject || !v.InstanceOf(js.Global().Get("Uint8Array")) {
+		return nil
+	}
+	n := v.Length()
+	if n <= 0 || n > limiteRecargaLocal {
+		return nil
+	}
+	datos := make([]byte, n)
+	if js.CopyBytesToGo(datos, v) != n {
+		return nil
+	}
+	return datos
+}

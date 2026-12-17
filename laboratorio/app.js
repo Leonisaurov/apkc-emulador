@@ -55,6 +55,7 @@ function controles() {
   permisoInicial.disabled = ocupado || !!ultimo;
   $('atrasAndroid').disabled = ocupado || !modelo || !host.activo();
   $('reiniciar').disabled = ocupado || !ultimo;
+  $('recargarRecursos').disabled = ocupado || !ultimo || !modelo?.paquete || !host.activo();
   const encendido = ocupado || !!ultimo;
   const puedeReabrir = !!ultimaApertura || !!ultimaInstalada;
   const energia = $('cerrar');
@@ -410,6 +411,46 @@ $('cerrar').onclick = () => {
   controles();
 };
 const opciones = $('opciones'), resumenOpciones = opciones.querySelector('summary');
+let permisoRecarga = null;
+$('recargarRecursos').onclick = () => {
+  if (!modelo?.paquete || !ultimo || ocupado || !host.activo()) return;
+  // Opening a chooser is not authorization for a different APK/session.
+  permisoRecarga = {sesion, paquete:modelo.paquete, archivo:ultimo};
+  $('apkRecursos').click();
+};
+$('apkRecursos').onchange = () => {
+  const input = $('apkRecursos'), f = input.files[0], permiso = permisoRecarga;
+  input.value = '';
+  permisoRecarga = null;
+  if (!f || !permiso) return;
+  const misma = () => permiso.sesion === sesion && permiso.paquete === modelo?.paquete &&
+    permiso.archivo === ultimo && host.activo();
+  if (!misma()) { status('No se actualizaron los recursos: la sesión cambió.'); return; }
+  opciones.open = false;
+  void trabajo(async turno => {
+    if (!misma()) return;
+    try {
+      if (!/\.apk$/i.test(f.name) || f.size === 0 || f.size > 16 * 1024 * 1024)
+        throw Error('Selecciona una APK reconstruida de hasta 16 MiB.');
+      const datos = await f.arrayBuffer();
+      vigente(turno);
+      if (!misma()) return;
+      const r = await host.pedir({tipo:'recarga-recursos-local', sesion, paquete:permiso.paquete, datos});
+      vigente(turno);
+      const m = modeloDeSalida(r.consola);
+      if (r.codigo !== 0 || m?.paquete !== permiso.paquete ||
+          Number(r.instanciasSesion) !== Number(canvas.dataset.instanciasSesion)) {
+        let detalle = '';
+        try { detalle = JSON.parse(String(r.consola || '').trim().split('\n').at(-1)).error; } catch {}
+        throw Error(detalle || 'El emulador no confirmó el cambio en la misma sesión.');
+      }
+      presentar(m, true);
+      status('Recursos actualizados sin reiniciar. La APK de la biblioteca no se reemplazó.');
+    } catch (e) {
+      if (turno === epoca) status('No se actualizaron los recursos: ' + e.message);
+    }
+  });
+};
 $('verRegistro').onclick = () => {
   const panel = $('registro-panel');
   opciones.open = false;
