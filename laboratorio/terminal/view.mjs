@@ -771,13 +771,15 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
     },
     pressKey(key,ctrlKey=false){
       if(!canType())return;
-      const editorEnter=key==="Enter"&&editor&&doc.activeElement===editor;
-      if(editorEnter){
-        if(composing)return; // Don't submit an IME candidate as a separate PTY Enter.
-        flushComposition();
-      }
+      const editorFocused=editor&&doc.activeElement===editor;
+      const editorEnter=editorFocused&&key==="Enter";
+      if(editorEnter&&composing)return; // Don't submit an IME candidate as a separate PTY Enter.
       const bytes=encodeKey({key,ctrlKey},model.applicationCursor,false,model.newLineMode,model.backarrowSendsBs);
-      if(bytes&&onInput(bytes)!==false&&editorEnter)editorSubmitted=true;
+      if(!bytes)return;
+      // Accessory buttons keep the editor focused. Commit text the IME has
+      // already confirmed before sending an arrow, Tab or any other key.
+      if(editorFocused&&!composing)flushComposition();
+      if(canType()&&onInput(bytes)!==false&&editorEnter)editorSubmitted=true;
     },
     output(bytes){
       if(destroyed)return;

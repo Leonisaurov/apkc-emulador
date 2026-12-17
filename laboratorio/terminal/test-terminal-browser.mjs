@@ -106,6 +106,20 @@ try{
     assert.deepEqual(await page.evaluate(()=>imePackets),["\x1b[O"],
       "canceled composition cannot enter the PTY even when focus-out is negotiated");
     console.log("APKC_CHROMIUM_IME_TEXT_PRECEDES_NEGOTIATED_FOCUS_OUT_OK");
+    await page.evaluate(()=>{
+      imeBlurProbe.openKeyboard();
+      imePackets.length=0;
+      document.querySelector("#ime-blur-probe textarea").addEventListener("compositionend",()=>{
+        queueMicrotask(()=>imeBlurProbe.pressKey("ArrowRight"));
+      },{once:true});
+    });
+    await cdp.send("Input.imeSetComposition",{text:"東",selectionStart:1,selectionEnd:1});
+    assert.deepEqual(await page.evaluate(()=>imePackets),[],"interim composition stays local");
+    await cdp.send("Input.insertText",{text:"東京"});
+    await page.waitForFunction(()=>imePackets.length===2);
+    assert.deepEqual(await page.evaluate(()=>imePackets),["東京","\x1b[C"],
+      "accepted accessory arrow cannot overtake confirmed IME text");
+    console.log("APKC_CHROMIUM_IME_TEXT_PRECEDES_ACCESSORY_ARROW_OK");
     await cdp.detach();
     await page.evaluate(()=>{imeBlurProbe.destroy();document.querySelector("#ime-blur-probe").remove();});
     console.log("APKC_TERMINAL_CONFIRMED_IME_SURVIVES_FOCUS_AND_GUI_HANDOFF_OK");
