@@ -193,3 +193,74 @@ export async function actualizarRecursosEnSesion(identidad, {vigente, obtener, a
   comprobar();
   return resultado;
 }
+
+// These are viewport dimensions. They never describe or change guest resolution.
+export const tamanosAndroid = Object.freeze({
+  '360x640': Object.freeze({ancho:360, alto:640}),
+  '411x823': Object.freeze({ancho:411, alto:823}),
+});
+export const limitesTamanoAndroid = Object.freeze({
+  ancho: Object.freeze({min:200, max:1600}),
+  alto: Object.freeze({min:240, max:2000}),
+});
+const ejeValido = (eje, n) => Number.isInteger(n) &&
+  n >= limitesTamanoAndroid[eje].min && n <= limitesTamanoAndroid[eje].max;
+export function tamanoAndroidValido(ancho, alto) {
+  return ejeValido('ancho', ancho) && ejeValido('alto', alto);
+}
+export function presetTamanoAndroid({ancho, alto}) {
+  const clave = `${ancho}x${alto}`;
+  return Object.hasOwn(tamanosAndroid, clave) ? clave : 'personalizado';
+}
+
+export function montarSelectorTamanoAndroid({select, personalizada, ancho, alto, estado, ayuda,
+    confirmar, medida, aplicar, personalizar} = {}) {
+  const abortar = new AbortController();
+  const opciones = {signal:abortar.signal};
+  for (const [eje, campo] of [['ancho', ancho], ['alto', alto]]) {
+    campo.min = String(limitesTamanoAndroid[eje].min);
+    campo.max = String(limitesTamanoAndroid[eje].max);
+    campo.step = '1';
+    if (ayuda?.id) campo.setAttribute('aria-describedby', ayuda.id);
+  }
+  if (ayuda?.id) select.setAttribute('aria-describedby', ayuda.id);
+  select.addEventListener('change', () => {
+    estado.textContent = '';
+    for (const campo of [ancho,alto]) campo.removeAttribute('aria-invalid');
+    if (select.value === 'personalizado') {
+      personalizada.hidden = false;
+      const m = medida();
+      ancho.value = String(m.ancho); alto.value = String(m.alto);
+      personalizar?.();
+    } else if (Object.hasOwn(tamanosAndroid, select.value)) {
+      personalizada.hidden = true;
+      aplicar(tamanosAndroid[select.value]);
+    }
+  }, opciones);
+  function editar(evento) {
+    evento.preventDefault();
+    const candidato = {ancho:ancho.valueAsNumber, alto:alto.valueAsNumber};
+    for (const [eje, campo] of [['ancho', ancho], ['alto', alto]]) {
+      if (ejeValido(eje, candidato[eje])) campo.removeAttribute('aria-invalid');
+      else campo.setAttribute('aria-invalid','true');
+    }
+    if (!tamanoAndroidValido(candidato.ancho,candidato.alto)) {
+      estado.textContent = 'Usa valores enteros dentro de los límites.';
+      return;
+    }
+    aplicar(candidato);
+    estado.textContent = 'Tamaño aplicado';
+  }
+  if (confirmar) {
+    confirmar.addEventListener('submit',editar,opciones);
+    confirmar.addEventListener('invalid',evento => {
+      evento.target.setAttribute('aria-invalid','true');
+      estado.textContent = 'Usa valores enteros dentro de los límites.';
+    },
+      {signal:abortar.signal,capture:true});
+  } else {
+    ancho.addEventListener('change',editar,opciones);
+    alto.addEventListener('change',editar,opciones);
+  }
+  return () => abortar.abort();
+}
