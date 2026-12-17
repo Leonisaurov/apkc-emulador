@@ -411,6 +411,17 @@ $('cerrar').onclick = () => {
   controles();
 };
 const opciones = $('opciones'), resumenOpciones = opciones.querySelector('summary');
+// The settings panel is positioned below the whole toolbar, which can wrap
+// at any viewport width. Bound the panel, not the document or the canvas.
+const barraOpciones = opciones.closest('.previa-controles');
+function ajustarOpciones() {
+  if (!opciones.open || !barraOpciones) return;
+  const abajo = barraOpciones.getBoundingClientRect().bottom;
+  opciones.style.setProperty('--previa-opciones-alto', Math.max(32, Math.floor(innerHeight - abajo - 8)) + 'px');
+}
+opciones.addEventListener('toggle', ajustarOpciones);
+window.addEventListener('resize', ajustarOpciones);
+if (barraOpciones) new ResizeObserver(ajustarOpciones).observe(barraOpciones);
 let permisoRecarga = null;
 $('recargarRecursos').onclick = () => {
   if (!modelo?.paquete || !ultimo || ocupado || !host.activo()) return;
