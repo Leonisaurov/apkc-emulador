@@ -5,6 +5,7 @@ from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Thread
+from zipfile import ZipFile
 from playwright.sync_api import expect, sync_playwright
 
 p = argparse.ArgumentParser()
@@ -12,6 +13,7 @@ p.add_argument('site', type=Path)
 p.add_argument('menu_apk', type=Path)
 p.add_argument('plain_apk', type=Path, help='counter fixture without menu callbacks')
 p.add_argument('--chromium')
+p.add_argument('--hosted-exact-denial', action='store_true', help='exercise the authored APK denied exact DEX path')
 args = p.parse_args()
 site=args.site.resolve(strict=True)
 assert site.name=='apkc-emulador'
@@ -24,7 +26,7 @@ with ThreadingHTTPServer(('127.0.0.1',0),partial(SimpleHTTPRequestHandler,direct
             ctx=browser.new_context(viewport={'width':390 if mobile else 1040,'height':844},
                                     has_touch=mobile,is_mobile=mobile)
             ctx.add_init_script(r'''
-                window.drawn=new Map(); window.commands=[]; window.menus=[];
+                window.drawn=new Map(); window.commands=[]; window.menus=[]; window.exactos=[];
                 const proto=CanvasRenderingContext2D.prototype,send=Worker.prototype.postMessage;
                 const base=proto.fillText,clear=proto.clearRect;
                 proto.clearRect=function(...a){if(this.canvas.id==='vista-previa')drawn.clear();return clear.apply(this,a)};
@@ -39,6 +41,7 @@ with ThreadingHTTPServer(('127.0.0.1',0),partial(SimpleHTTPRequestHandler,direct
                 };
                 Worker.prototype.postMessage=function(m,...a){
                     if(m?.argv?.includes('--sesion')) commands.push(m.argv);
+                    if(m?.tipo==='metodo-exacto-local') exactos.push([m.paquete,m.sesion]);
                     if(!this.witness){this.witness=true;this.addEventListener('message',({data})=>{
                       for(const l of (data?.consola||'').split('\n'))try{
                         const m=JSON.parse(l);if(m.ejecucion?.menu)menus.push(m.ejecucion.menu);
@@ -49,6 +52,8 @@ with ThreadingHTTPServer(('127.0.0.1',0),partial(SimpleHTTPRequestHandler,direct
             ''')
             page=ctx.new_page()
             errors=[]
+            requests=[]
+            page.on('request',lambda q:requests.append(q.url))
             page.on('pageerror',lambda e:errors.append(str(e)))
             page.goto(url)
             page.wait_for_function('crossOriginIsolated && !!navigator.serviceWorker.controller')
@@ -59,7 +64,7 @@ with ThreadingHTTPServer(('127.0.0.1',0),partial(SimpleHTTPRequestHandler,direct
                 if mobile: loc.tap()
                 else: loc.click()
             def click_count(outside=False):
-                xy=page.evaluate('()=>drawn.get("SUMAR")')
+                xy=page.evaluate('()=>drawn.get("SUMAR") || drawn.get("PULSAR")')
                 assert xy, page.evaluate('()=>[...drawn.keys()]')
                 box=canvas.bounding_box()
                 x,y=box['x']+(0.18 if outside else xy[0])*box['width'],box['y']+xy[1]*box['height']
@@ -107,6 +112,32 @@ with ThreadingHTTPServer(('127.0.0.1',0),partial(SimpleHTTPRequestHandler,direct
             assert page.evaluate('()=>menus.at(-1).seleccionado==="menu/1"')
             expect(canvas).to_have_attribute('data-sesion',first)
             assert page.evaluate('()=>commands.filter(a=>a.includes("--menu-item")).map(a=>a[a.indexOf("--menu-item")+1])')==['menu/1']
+            if args.hosted_exact_denial:
+                with ZipFile(args.menu_apk) as apk:
+                    dex=apk.read("classes.dex")
+                press(options)
+                press(page.locator('#metodoExacto'))
+                dialog=page.locator('#dialogoMetodoExacto')
+                expect(dialog).to_be_visible()
+                expect(page.locator('#paqueteMetodoExacto')).to_have_text('com.hola.contador')
+                page.locator('#firmaMetodoExacto').fill(
+                    'Lcom/hola/contador/MainActivity$1;/inexistente(Landroid/view/View;)V')
+                with page.expect_file_chooser() as picker:
+                    press(page.locator('#archivoMetodoExacto'))
+                picker.value.set_files({'name':'authored.dex','mimeType':'application/octet-stream','buffer':dex})
+                apply=page.locator('#aplicarMetodoExacto')
+                expect(apply).to_be_disabled()
+                page.locator('#propioMetodoExacto').check()
+                apply.evaluate("b=>b.click()")
+                expect(dialog).to_be_visible()
+                assert page.evaluate("()=>exactos.length") == 0
+                press(apply)
+                expect(page.locator('#estado')).to_contain_text('el método seleccionado no está declarado')
+                page.wait_for_function('()=>drawn.has("MENU_OK 1")')
+                expect(canvas).to_have_attribute('data-sesion',first)
+                expect(canvas).to_have_attribute('data-instancias-sesion','1')
+                assert page.evaluate("()=>exactos")==[['com.hola.contador',int(first)]]
+                print('ANDROID_EXACT_METHOD_UNTRUSTED_AND_UNDECLARED_WITHHELD', 'touch' if mobile else 'desktop')
             page.locator('#apk').set_input_files(str(args.plain_apk.resolve()))
             expect(menu).to_be_enabled(timeout=60000)
             expect(canvas).not_to_have_attribute('data-sesion',first)
@@ -115,7 +146,9 @@ with ThreadingHTTPServer(('127.0.0.1',0),partial(SimpleHTTPRequestHandler,direct
             expect(items).to_be_hidden()
             assert 'onCreateOptionsMenu' in page.locator('#estado').inner_text() or 'no publicó' in page.locator('#estado').inner_text()
             expect(canvas).to_have_attribute('data-instancias-sesion','1')
+            assert page.evaluate('()=>commands.filter(a=>a.includes("--menu-item")).length')==1
             assert not errors,errors
+            assert all(r.startswith(url.rsplit('/android/',1)[0]+'/') for r in requests),requests
             print('ANDROID_APP_MENU_OK', 'touch' if mobile else 'desktop',first)
             ctx.close()
         browser.close()

@@ -30,10 +30,26 @@ jobs:
         with:
           go-version: '1.24.4'
           cache: false
-      - run: bash laboratorio/pages/build.sh web-pages-build "$RUNNER_TEMP/emulator-pages"
+      - run: bash laboratorio/pages/build.sh web-pages-build "$RUNNER_TEMP/apkc-emulador"
+      - name: Select Temurin for isolated browser fixtures
+        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Build authored unsigned APK-shaped fixtures
+        run: bash laboratorio/pages/hosted-menu-fixture.sh web-pages-build "$RUNNER_TEMP/emulator-fixtures"
+      - name: Check Android Menu and exact-method denial in Chromium
+        run: |
+          python3 -m venv "$RUNNER_TEMP/emulator-browser"
+          PY="$RUNNER_TEMP/emulator-browser/bin/python"
+          "$PY" -m pip install --disable-pip-version-check playwright==1.62.0
+          "$PY" -m playwright install --only-shell --with-deps chromium
+          # Neither fixtures nor the venv are in the uploaded Pages tree.
+          "$PY" laboratorio/pages/smoke-menu-android.py "$RUNNER_TEMP/apkc-emulador" \
+            "$RUNNER_TEMP/emulator-fixtures/menu.apk" "$RUNNER_TEMP/emulator-fixtures/plain.apk" --hosted-exact-denial
       - uses: actions/upload-pages-artifact@7b1f4a764d45c48632c6b24a0339c27f5614fb0b
         with:
-          path: ${{ runner.temp }}/emulator-pages
+          path: ${{ runner.temp }}/apkc-emulador
   deploy:
     if: contains(github.event.head_commit.message, '[deploy-pages]')
     needs: build
