@@ -273,6 +273,14 @@ const server=http.createServer((req,res)=>{
             esperado(await cerrar(a.lease),"sesion-obsoleta");
             esperado(await cerrar({...b.lease,epoca:"worker-foreign"}),"sesion-obsoleta");
             esperado(await paso(b.lease,"--guardar-rom"),"orden-invalida");
+            const legacyDuringLease=[
+              ["cerrar-sesion",{}],
+              ["forzar-nueva-instancia",{}],
+              ["ejecutar",{argv:["preview",ref.ruta]}],
+              ["ejecutar",{argv:["preview","--sesion",b.lease.sesion]}],
+            ];
+            for(const [type,payload] of legacyDuringLease)
+              esperado(await rpc(type,payload),"sesion-guardada");
             const primero=live(await paso(b.lease,"atras"),"SegundaActivity");
             verify(texto(primero,"Android recibió Atrás"),"stale close affected replacement callback");
             const segundo=live(await paso(b.lease,"atras"),"MainActivity");
@@ -281,7 +289,8 @@ const server=http.createServer((req,res)=>{
             verify(fin.ok&&fin.cerrada,"current lease cannot close");
             esperado(await cerrar(b.lease),"sesion-obsoleta");
             leaseWitness={old:a.lease.instancia,reopened:b.lease.instancia,
-              queuedOldDispatchRejected:true,staleCloseRejected:true,busyOpenRejected:true};
+              queuedOldDispatchRejected:true,staleCloseRejected:true,busyOpenRejected:true,
+              legacyCommandsRejected:legacyDuringLease.length};
           }finally{
             // Cleanup uses the lease if it is still live; no forced takeover.
             if(b?.lease) await cerrar(b.lease);
