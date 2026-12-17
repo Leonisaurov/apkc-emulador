@@ -18,6 +18,11 @@ seis operadores y Enter del teclado numérico cuando la app solicita modo
 de aplicación y Bloq Num está desactivado. No cambia los bytes de las
 teclas normales ni se anuncia una secuencia para la tecla igual del teclado
 numérico.
+Un programa puede pedir o cancelar los informes de foco con `fe`/`fd`.
+Solo se informa de cambios de foco reales en la terminal; activar el modo
+no envía un informe por sí mismo y cambiar de vista no duplica la pérdida
+de foco. Comprobado con esta descripción en Chromium táctil, no en un
+invitado reconstruido.
 Anuncia también REP para que ncurses pueda comprimir las tiras de
 caracteres ASCII en vez de transmitir cada celda (verificado con
 ncurses en locale C y Chromium táctil). No cambia el perfil xterm por defecto.

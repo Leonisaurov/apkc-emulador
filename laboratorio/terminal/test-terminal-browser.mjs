@@ -1229,7 +1229,14 @@ try{
       Math.abs(width(3,5)-width(5,6))<0.3,Math.abs(width(0,6)-width(0,1)*5)<0.5];
   }),["Cafe\u0301Z","rgb(224, 91, 98)",true,true]);
   console.log("APKC_CHROMIUM_DECOMPOSED_ACCENT_ONE_CELL_WITH_STYLE_AND_TEXT_OK");
-  const focusCaps=["fe","fd"].map(cap=>[...execFileSync("tput",["-T","xterm-256color",cap])]);
+  const focusDb=await mkdtemp(join(tmpdir(),"apkc-focus-terminfo-"));
+  let focusCaps;
+  try{
+    const source=fileURLToPath(new URL("./terminfo/apkc-256color.ti",root));
+    const env={...process.env,TERM:"apkc-256color",TERMINFO:focusDb,TERMINFO_DIRS:focusDb,HOME:focusDb,LC_ALL:"C"};
+    execFileSync("tic",["-x","-o",focusDb,source],{env});
+    focusCaps=["fe","fd"].map(cap=>[...execFileSync("tput",[cap],{env})]);
+  }finally{await rm(focusDb,{recursive:true,force:true});}
   assert.deepEqual(focusCaps,[[27,91,63,49,48,48,52,104],[27,91,63,49,48,48,52,108]]);
   const previousReceipt=await page.locator("#receipt").innerText();
   const noFocusReport=()=>page.evaluate(()=>{document.querySelector("#receipt").textContent="quiet";});
@@ -1270,7 +1277,7 @@ try{
   await surface.focus();
   assert.equal(await focusReport(),"quiet","full reset clears the subscription");
   await page.evaluate(text=>{document.querySelector("#receipt").textContent=text;},previousReceipt);
-  console.log("APKC_CHROMIUM_MOBILE_TERMINAL_FOCUS_TERMINFO_FE_FD_OK");
+  console.log("APKC_CHROMIUM_MOBILE_TERMINAL_FOCUS_APKC_TERMINFO_FE_FD_OK");
 
   const historyToggle=page.getByText("Salida anterior",{exact:true});
   const history=page.locator(".apkc-terminal-history");

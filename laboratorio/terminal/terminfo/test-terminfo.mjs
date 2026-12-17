@@ -36,6 +36,9 @@ try{
   assert.equal(cap("cup","2","3"),"\x1b[3;4H");
   assert.equal(cap("blink"),"\x1b[5m");
   assert.equal(cap("invis"),"\x1b[8m");
+  assert.equal(cap("fe"),"\x1b[?1004h");
+  assert.equal(cap("fd"),"\x1b[?1004l");
+
   assert.equal(cap("sgr","0","0","0","0","0","1","1","0","0"),"\x1b(B\x1b[0;1;8m");
   assert.equal(cap("sgr","0","0","0","0","0","0","0","1","1"),"\x1b(0\x1b[0m");
   assert.equal(cap("rep","88","1"),"X");
