@@ -64,6 +64,13 @@ pero carecía del borde. La prueba toma como evidencia el área y el
 borde, no solo el subtítulo que el OCR corta. No se verificó el
 histograma de ese tamaño.
 
+Una repetición con Chromium táctil y el invitado sin NIC mostró
+`73x41 pixels` y los mismos 2 993 píxeles negros después de pulsar
+**OK**. El borde apareció en las coordenadas anteriores, pero blanco
+y negro en lugar de dos tonos grises. El arnés admite ambos relieves
+sin aceptar el fondo negro: los cuadros anterior al clic y anterior
+al dibujo se rechazaron. En esta comprobación no se abrió el histograma.
+
 Con `--mobile-roi`, el mismo arnés usa Chromium con pantalla táctil
 emulada de 390×844. Toca el aviso, el menú y el diálogo AWT, crea
 el lienzo negro de 64×64 y arrastra sobre él para seleccionar una

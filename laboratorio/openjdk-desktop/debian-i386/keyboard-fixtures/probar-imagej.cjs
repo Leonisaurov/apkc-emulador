@@ -172,10 +172,14 @@ const serv = spawn('python3', [server, path.join(work, 'dist'), '--port', '0', .
       async function isExactCreatedImage(){
         return page.evaluate(()=>{
           const c=document.getElementById('openjdk').getContext('2d');
-          const rgb=(x,y)=>Array.from(c.getImageData(x,y,1,1).data).slice(0,3).join(',');
-          const white='255,255,255',gray='239,239,239';
-          if(rgb(6,136)!==white||rgb(85,136)!==white||rgb(8,136)!==gray||
-            rgb(83,136)!=='15,15,15'||rgb(10,114)!==gray||rgb(10,157)!=='15,15,15')return false;
+          const px=(x,y)=>c.getImageData(x,y,1,1).data;
+          const gray=(p,min,max)=>p[0]>=min&&p[0]<=max&&p[0]===p[1]&&p[0]===p[2]&&p[3]===255;
+          // AWT's raised bezel can be flat white/black or shaded, depending
+          // on the capture. Require contrasting samples on all four edges.
+          for (const [x,y] of [[6,136],[85,136],[8,136],[10,114],[30,158],[64,158]])
+            if (!gray(px(x,y),224,255)) return false;
+          for (const [x,y] of [[9,136],[83,136],[50,115],[10,157]])
+            if (!gray(px(x,y),0,31)) return false;
           const image=c.getImageData(10,116,73,41).data;
           for(let i=0;i<image.length;i+=4){
             if(image[i]||image[i+1]||image[i+2]||image[i+3]!==255)return false;
