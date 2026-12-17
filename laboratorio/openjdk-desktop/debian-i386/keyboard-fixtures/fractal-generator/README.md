@@ -107,3 +107,15 @@ The witness now prints bounded post-release refresh requests plus the
 guest's PNG tags, SAME, DONE, and TOO_LARGE receipts. Only a PNG for a
 request sent after release advances the visual test; other receipts help
 locate an incomplete capture without counting it as new pixels.
+
+On a later isolated offline run, the 68-color app presented a correlated
+post-Console paint for request 15 (picture 4), then the same trusted
+touch drag reached outbound UART. The bounded post-release trace was
+`[[16,5],"S3 17 0"]`: request 16's PNG was solicited earlier, and the
+browser **did** send one new request 17 after release. The bridge did not
+report PNG, SAME, DONE, or TOO_LARGE for 17 before the witness stopped.
+This separates a missing fresh response from a missing request or an
+explicit unchanged-frame response. It does not tell whether the guest
+received request 17 or why it did not respond in time; no zoom or
+persistence was verified. A synthetic Chromium control checks that
+pending, unchanged, too large and new PNG remain distinguishable.

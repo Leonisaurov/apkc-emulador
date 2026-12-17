@@ -3,7 +3,7 @@ const {chromium}=require("playwright");
 const assert=require("node:assert/strict"),fs=require("node:fs"),http=require("node:http"),path=require("node:path");
 const html='<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">'+
   '<canvas id="openjdk" tabindex="0" width="640" height="480" style="width:360px;touch-action:none"></canvas>';
-const {viewportPoints,observe,requireGesture,afterReleaseTrace,freshAfterRelease,presentedAfter}=require("./keyboard-fixtures/fractal-generator/witness-touch.cjs");
+const {viewportPoints,observe,requireGesture,afterReleaseTrace,afterReleaseRequests,freshAfterRelease,presentedAfter}=require("./keyboard-fixtures/fractal-generator/witness-touch.cjs");
 const server=http.createServer((req,res)=>{
   if(req.url==="/")return res.writeHead(200,{"Content-Type":"text/html"}).end(html);
   if(!["/desktop-panel.js","/desktop-session.js"].includes(req.url))return res.writeHead(404).end();
@@ -68,6 +68,13 @@ const server=http.createServer((req,res)=>{
     });
     assert.deepEqual(afterReleaseTrace(await receipt()).slice(-5),
       ['S3 15 0',[14,30],'SAME 15 29','DONE 15','TOO_LARGE 16']);
+    assert.deepEqual(afterReleaseRequests([[16,5],'S3 17 0']),[
+      {id:17,png:null,same:false,done:false,tooLarge:false}]);
+    assert.deepEqual(afterReleaseRequests(['SAME 17 2','S3 17 0','S3 18 0',
+      'SAME 17 3','DONE 17','TOO_LARGE 18','DONE 18','S3 19 0',[19,6]]),[
+      {id:17,png:null,same:true,done:true,tooLarge:false},
+      {id:18,png:null,same:false,done:true,tooLarge:true},
+      {id:19,png:6,same:false,done:false,tooLarge:false}]);
     assert.equal(freshAfterRelease(await receipt()),null,'wrong receipt must stay stale');
     await page.evaluate(()=>rx('SWING_FRAME_REFRESH_PNG 15 31 AAAA'));
     assert.deepEqual(freshAfterRelease(await receipt()),[15,31]);

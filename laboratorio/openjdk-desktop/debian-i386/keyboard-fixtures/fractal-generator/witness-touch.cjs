@@ -62,6 +62,20 @@ function afterReleaseTrace(receipt) {
   return end<0?[]:receipt.order.slice(end+1).filter(e=>
     Array.isArray(e)||typeof e==='string'&&/^(?:S3|SAME|DONE|TOO_LARGE) /.test(e));
 }
+function afterReleaseRequests(trace) {
+  const requests=new Map();
+  for(const event of trace){
+    if(Array.isArray(event)){
+      if(requests.has(event[0]))requests.get(event[0]).png=event[1];
+      continue;
+    }
+    const [,kind,raw]=/^(S3|SAME|DONE|TOO_LARGE) ([1-9][0-9]{0,9})(?: |$)/.exec(event)||[];
+    const id=Number(raw);
+    if(kind==='S3')requests.set(id,{id,png:null,same:false,done:false,tooLarge:false});
+    else if(requests.has(id))requests.get(id)[{SAME:'same',DONE:'done',TOO_LARGE:'tooLarge'}[kind]]=true;
+  }
+  return [...requests.values()];
+}
 function freshAfterRelease(receipt) {
   const ids=new Set();
   for(const event of afterReleaseTrace(receipt)){
@@ -89,4 +103,4 @@ function presentedAfter(receipt, checkpoint) {
   }
   return null;
 }
-module.exports={viewportPoints,observe,requireGesture,afterReleaseTrace,freshAfterRelease,presentedAfter};
+module.exports={viewportPoints,observe,requireGesture,afterReleaseTrace,afterReleaseRequests,freshAfterRelease,presentedAfter};

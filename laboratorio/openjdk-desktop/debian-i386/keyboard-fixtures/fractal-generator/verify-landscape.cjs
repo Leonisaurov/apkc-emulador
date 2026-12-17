@@ -1,6 +1,6 @@
 const {chromium}=require('playwright');
 const assert=require('node:assert/strict'), crypto=require('node:crypto'), fs=require('node:fs');
-const {viewportPoints,observe,requireGesture,afterReleaseTrace,freshAfterRelease,presentedAfter}=require('./witness-touch.cjs');
+const {viewportPoints,observe,requireGesture,afterReleaseTrace,afterReleaseRequests,freshAfterRelease,presentedAfter}=require('./witness-touch.cjs');
 const [origin,jar]=process.argv.slice(2);
 const sha='8136f4da83cfb300d176ec94c820be86c3552484a12aedd1273bbf2501695012';
 assert(/^http:\/\/127\.0\.0\.1:\d+$/.test(origin));
@@ -95,7 +95,8 @@ assert.equal(crypto.createHash('sha256').update(bytes).digest('hex'),sha);
    await refresh.tap(); await page.waitForTimeout(1500);
   }
   const tagged=await receipt();
-  console.log('FRACTAL_TOUCH_POST_RELEASE_FRAME',JSON.stringify({fresh,tags:tagged.fresh,trace:afterReleaseTrace(tagged)}));
+  const trace=afterReleaseTrace(tagged);
+  console.log('FRACTAL_TOUCH_POST_RELEASE_FRAME',JSON.stringify({fresh,tags:tagged.fresh,trace,requests:afterReleaseRequests(trace)}));
   assert(fresh,'no post-release tagged guest refresh PNG');
   const changed=f=>f.data.reduce((a,v,i)=>a+(i%3===0&&(v!==before.data[i]||
     f.data[i+1]!==before.data[i+1]||f.data[i+2]!==before.data[i+2])?1:0),0);
