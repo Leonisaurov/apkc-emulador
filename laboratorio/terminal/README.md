@@ -543,16 +543,21 @@ Referencia: [modo de pantalla del VT520](https://vt100.net/dec/ek-vt520-rm.pdf#p
 ### Teclas de función
 
 La vista de consola acepta F1–F12 con teclado físico, también con
-Mayús, Ctrl y Mayús+Ctrl, mientras la terminal tiene el foco. En equipos
-táctiles se pueden pulsar las teclas sin modificadores desde «Teclas
-F1–F12», cerrado al inicio. Los 48 resultados se comparan con
-`tput -T xterm-256color kf1`…`kf48`; la prueba Chromium móvil valida el
-selector real y los bytes que entrega a un sustituto de UART. No es una
-prueba de teclado físico ni del invitado v86. Si Chromium informa
-F13–F24 sin modificadores, se envían como los alias xterm de Mayús+F1–F12;
-las combinaciones con esas teclas superiores no se interceptan.
-La prueba de navegador entrega los bytes a ncurses y confirma
-`KEY_F(13)`…`KEY_F(24)`.
+Mayús, Ctrl y Mayús+Ctrl, mientras la terminal tiene el foco. Si el
+sistema entrega las pulsaciones al navegador, acepta además Alt+F1–F12
+y Alt+Mayús+F1–F3. El perfil opcional `apkc-256color` anuncia estas
+combinaciones. Los 63 resultados coinciden con
+`tput -T xterm-256color kf1`…`kf63`. Otros atajos Alt no cambian de
+comportamiento y el terminal no intercepta Meta, AltGr ni Ctrl+Alt
+con teclas de función.
+
+En equipos táctiles se pueden pulsar las teclas sin modificadores desde
+«Teclas F1–F12», cerrado al inicio. Si Chromium informa F13–F24 sin
+modificadores, se envían como los alias xterm de Mayús+F1–F12; las
+combinaciones con esas teclas superiores no se interceptan. Las pruebas
+de navegador de escritorio y táctil entregan los bytes a ncurses real
+y confirman `KEY_F(13)`…`KEY_F(24)` y `KEY_F(49)`…`KEY_F(63)`;
+no son pruebas en un teclado físico ni en el invitado v86.
 
 La pantalla alternativa `CSI ?1047 h/l` reutiliza el búfer alternativo si
 existe y lo descarta al salir, sin borrar la salida de la pantalla principal.

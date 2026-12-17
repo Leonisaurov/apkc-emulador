@@ -1409,8 +1409,51 @@ w=curses.initscr()
 w.keypad(True)
 assert [curses.keyname(w.getch()) for _ in range(12)]==[("KEY_F(%d)" % n).encode() for n in range(13,25)]
 `],{input:Buffer.concat(functionBytes),timeout:3000,env:{...process.env,TERM:"xterm-256color",LINES:"24",COLUMNS:"80"}});
+    const altFunctionBytes=[],altFunctionNames=[];
+    for(const [modifiers,offset,last] of [[1,48,12],[9,60,3]])for(let n=1;n<=last;n++){
+      await mark();
+      await hardwareKey(n,modifiers);
+      const expected=[...execFileSync("tput",["-T","xterm-256color","kf"+(n+offset)])];
+      assert.equal(await status(),textBytes(expected),"Alt function key should match terminfo");
+      altFunctionBytes.push(Buffer.from((await status()).slice(7).replaceAll(" ",""),"hex"));
+      altFunctionNames.push("KEY_F("+(n+offset)+")");
+    }
+    for(const [n,modifiers] of [[4,9],[1,3],[2,11],[13,1],[3,5]]){
+      await mark();
+      await hardwareKey(n,modifiers);
+      assert.equal(await status(),"quiet","unsupported Alt function key is not intercepted");
+    }
+    execFileSync("python3",["-c",`
+import curses, sys
+w=curses.initscr()
+w.keypad(True)
+expected=[name.encode() for name in sys.argv[1:]]
+assert [curses.keyname(w.getch()) for _ in expected]==expected
+`,...altFunctionNames],{input:Buffer.concat(altFunctionBytes),timeout:3000,
+      env:{...process.env,TERM:"xterm-256color",LINES:"24",COLUMNS:"80"}});
+    await mark();
+    await mpage.getByRole("region",{name:"Terminal Java"}).evaluate(el=>el.dispatchEvent(
+      new KeyboardEvent("keydown",{key:"F2",code:"F2",altKey:true,bubbles:true})));
+    assert.equal(await status(),"quiet","synthetic Alt function key cannot be forwarded");
+    const outside=mpage.locator("#outside-keyboard");
+    await mpage.evaluate(()=>{
+      const button=document.createElement("button");
+      button.id="outside-keyboard";
+      document.body.append(button);
+    });
+    await outside.focus();
+    await mark();
+    await hardwareKey(2,1);
+    assert.equal(await status(),"quiet","an unfocused terminal cannot forward Alt function keys");
+    await outside.evaluate(node=>node.remove());
+    await mpage.getByRole("region",{name:"Terminal Java"}).focus();
+    await mpage.evaluate(()=>window.apkcTerminalFixture.suspend());
+    await mark();
+    await hardwareKey(2,1);
+    assert.equal(await status(),"quiet","a suspended terminal cannot forward Alt function keys");
+    await mpage.evaluate(()=>window.apkcTerminalFixture.resume());
     await functionCdp.detach();
-    console.log("APKC_CHROMIUM_NCURSES_EXTENDED_FUNCTION_KEYBOARD_ALIASES_OK",mobile?"touch":"desktop");
+    console.log("APKC_CHROMIUM_NCURSES_EXTENDED_AND_ALT_FUNCTION_KEYBOARD_OK",mobile?"touch":"desktop");
 
     await mark();
     await tap();

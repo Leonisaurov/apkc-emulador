@@ -1186,6 +1186,12 @@ for(const [shiftKey,ctrlKey,offset] of [[false,false,0],[true,false,12],[false,t
     for(const cursor of [false,true])
       assert.deepEqual(Buffer.from(encodeKey({key:"F"+i,shiftKey,ctrlKey},cursor)),expected);
   }
+for(const [shiftKey,offset,last] of [[false,48,12],[true,60,3]])
+  for(let i=1;i<=last;i++){
+    const expected=execFileSync("tput",["-T","xterm-256color","kf"+(i+offset)]);
+    for(const cursor of [false,true])
+      assert.deepEqual(encodeKey({key:"F"+i,altKey:true,shiftKey},cursor),Uint8Array.from(expected));
+  }
 for(let i=13;i<=24;i++){
   const expected=execFileSync("tput",["-T","xterm-256color","kf"+i]);
   for(const cursor of [false,true])
@@ -1193,7 +1199,9 @@ for(let i=13;i<=24;i++){
 }
 for(const event of [{key:"F25"},{key:"F13",shiftKey:true},{key:"F13",ctrlKey:true},
   {key:"F13",altKey:true},{key:"F13",metaKey:true},{key:"F13",isComposing:true},
-  {key:"F2",altKey:true},{key:"F2",metaKey:true},{key:"F2",isComposing:true}])
+  {key:"F4",altKey:true,shiftKey:true},{key:"F4",altKey:true,ctrlKey:true},
+  {key:"F4",altKey:true,shiftKey:true,ctrlKey:true},{key:"F2",altKey:true,getModifierState:s=>s==="AltGraph"},
+  {key:"F2",metaKey:true},{key:"F2",isComposing:true}])
   assert.equal(encodeKey(event),null);
 console.log("APKC_TERMINAL_NCURSES_FUNCTION_KEYS_AND_EXTENDED_HARDWARE_ALIASES_OK");
 

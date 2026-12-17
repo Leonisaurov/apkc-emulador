@@ -81,6 +81,8 @@ try{
     const group=Math.floor((i-1)/12);
     keys.push([`F${(i-1)%12+1}`,`kf${i}`,Boolean(group&1),Boolean(group&2),`KEY_F(${i})`]);
   }
+  for(let i=49;i<=63;i++)
+    keys.push([`F${(i-1)%12+1}`,`kf${i}`,i>=61,false,`KEY_F(${i})`,true]);
   const navigation=[["ArrowUp","kUP"],["ArrowDown","kDN"],["ArrowRight","kRIT","KEY_SRIGHT"],
     ["ArrowLeft","kLFT","KEY_SLEFT"],["Home","kHOM","KEY_SHOME"],["End","kEND","KEY_SEND"],
     ["Insert","kIC","KEY_SIC"],["Delete","kDC","KEY_SDC"],["PageUp","kPRV","KEY_SPREVIOUS"],
