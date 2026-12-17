@@ -361,6 +361,7 @@ func (s *sesionPreview) estabilizaSesion() {
 			nueva := nuevaMaquina(m.prog, m.tabla)
 			nueva.declaradas = m.declaradas
 			nueva.apkPackage = m.apkPackage
+			nueva.manifest = m.manifest
 			nueva.registro = m.registro
 			nueva.almacen = m.almacen
 			nueva.reloj = m.reloj
@@ -664,6 +665,7 @@ func (s *sesionPreview) actualizaRes() {
 	res.Pantallas = append([]string(nil), s.pantallas...)
 	res.Capturas = append([]capturaTexto(nil), m.capturas...)
 	res.Oyentes = m.oyentesDeVista()
+	res.OyentesItem = m.oyentesDeAdaptador()
 	res.Marcas = m.marcasDeVista()
 	res.Pistas = m.pistasDeVista()
 	res.Recursos = m.recursosDeVista()
@@ -683,6 +685,7 @@ func (s *sesionPreview) actualizaRes() {
 	res.Cortes = append(res.Cortes[:0], m.cortes...)
 	res.Diagnosticos = append(res.Diagnosticos[:0], m.diagnosticos...)
 	res.IntentosNativos = append(res.IntentosNativos[:0], s.intentosNativos...)
+	res.ExportacionPreparada = m.reciboExportacion
 	s.actualizaTerminales()
 	res.Reloj = m.ahora()
 	res.RelojPendiente = len(m.cola) > 0 && !m.cortada

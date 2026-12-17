@@ -1,6 +1,9 @@
 package main
 
 import (
+	"archive/zip"
+	"bytes"
+	"crypto/sha256"
 	"fmt"
 	"io/fs"
 	"path"
@@ -992,4 +995,113 @@ func (f filesystemVirtualDalvik) Readlink(ruta string) (string, error) {
 		return "", fs.ErrInvalid
 	}
 	return nodo.enlace, nil
+}
+
+// These sources are selected by the host out of its verified installed APK
+// catalog; they never come from ROM JSON, host paths, or a guest pathname.
+const (
+	maxLecturaApksInvitadas  = 4 << 20
+	maxCatalogoApksInvitadas = 8 << 20
+	maxFuentesApksInvitadas  = 32
+)
+
+type fuenteApkInvitada struct {
+	paquete string
+	sha     [32]byte
+	bytes   []byte
+}
+
+type apkPreparadaInvitada struct {
+	duenio, ruta string
+	fuente       fuenteApkInvitada
+}
+
+func rutaApkInvitada(paquete string) string {
+	if paquete == "" || len(paquete) > 220 || !strings.Contains(paquete, ".") {
+		return ""
+	}
+	for _, segmento := range strings.Split(paquete, ".") {
+		if segmento == "" {
+			return ""
+		}
+		for _, c := range segmento {
+			if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_') {
+				return ""
+			}
+		}
+	}
+	return "/data/app/" + paquete + "/base.apk"
+}
+
+func (r *romDalvik) registraFuenteApkInvitada(paquete string, datos []byte, sha [32]byte) {
+	ruta := rutaApkInvitada(paquete)
+	if ruta == "" {
+		return
+	}
+	// First discard the old revision: if the active bytes cannot be used, the
+	// same package must not transparently export the previously installed APK.
+	delete(r.apksLocales, ruta)
+	if len(datos) == 0 || len(datos) > maxLecturaApksInvitadas || sha256.Sum256(datos) != sha {
+		return
+	}
+	total := len(datos)
+	for _, f := range r.apksLocales {
+		total += len(f.bytes)
+	}
+	if total > maxCatalogoApksInvitadas || len(r.apksLocales) >= maxFuentesApksInvitadas {
+		return
+	}
+	zr, err := zip.NewReader(bytes.NewReader(datos), int64(len(datos)))
+	if err != nil || len(zr.File) > 8192 {
+		return
+	}
+	axml, err := leeAXML(entradaIconoLocal(zr, "AndroidManifest.xml", 256<<10))
+	if err != nil {
+		return
+	}
+	ctx := &contextoVista{axml: axml}
+	arbol, err := ctx.arbol()
+	if err != nil || arbol == nil || arbol.nombre != "manifest" {
+		return
+	}
+	duenio, ok := arbol.atributo("", "package")
+	if !ok || duenio.tipo != tipoCadena || ctx.texto(duenio) != paquete {
+		return
+	}
+	if r.apksLocales == nil {
+		r.apksLocales = make(map[string]fuenteApkInvitada)
+	}
+	r.apksLocales[ruta] = fuenteApkInvitada{paquete: paquete, sha: sha, bytes: datos}
+}
+
+func (m *maquinaDalvik) destinoApkInvitada(ruta string) bool {
+	if m.apkPackage == "" || ruta == "" || ruta != path.Clean(ruta) ||
+		strings.ContainsAny(ruta, "\x00\\") || !strings.HasSuffix(strings.ToLower(ruta), ".apk") {
+		return false
+	}
+	return path.Dir(ruta) == m.romActiva().almacen+"/Android/data/"+m.apkPackage+"/files"
+}
+
+func (m *maquinaDalvik) guardaPreparacionApk(ruta string, datos []byte) bool {
+	r := m.romActiva()
+	r.apkPreparada = apkPreparadaInvitada{}
+	if !m.destinoApkInvitada(ruta) || len(datos) == 0 || len(datos) > maxLecturaApksInvitadas {
+		return false
+	}
+	sha := sha256.Sum256(datos)
+	for _, f := range r.apksLocales {
+		if f.sha == sha && bytes.Equal(f.bytes, datos) {
+			r.apkPreparada = apkPreparadaInvitada{duenio: m.apkPackage, ruta: ruta, fuente: f}
+			return true
+		}
+	}
+	return false
+}
+
+func (m *maquinaDalvik) exportacionApkPreparada(ruta string) (paquete string, huella [32]byte, tam int, ok bool) {
+	p := m.romActiva().apkPreparada
+	if p.duenio != m.apkPackage || p.ruta != ruta || len(p.fuente.bytes) == 0 || !m.destinoApkInvitada(ruta) {
+		return "", [32]byte{}, 0, false
+	}
+	return p.fuente.paquete, p.fuente.sha, len(p.fuente.bytes), true
 }

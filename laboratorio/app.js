@@ -1,12 +1,12 @@
-import { posicionarCampoEditable } from './campo-editable.js';
+import { montarCampoEditable, posicionarCampoEditable } from './campo-editable.js';
 import { modeloDeSalida, pintarModelo, nodosAplanados, maxDesplazamiento,
   modeloConMinimos } from './vendor/vista-previa.js';
-import { oyenteEnPunto, editableEnPunto, textoEditableDe, controlDialogoEnPunto } from './interaccion.js';
+import { oyenteEnPunto, editableEnPunto, textoEditableDe } from './interaccion.js';
 import { crearHost } from './host.js';
 import { crearControlLocaleApp } from './locale-app.js';
 import { crearControlMarco } from './pantalla-marco.js';
 import { crearControlPermisosSimulados, argumentosPermisosAlAbrir, permisoVirtualEditable, guardarPermisosVirtuales, olvidarPermisosVirtuales, restaurarPermisosVirtuales } from './permisos-simulados.mjs';
-import { montarAndroidPredeterminado, actualizarRecursosEnSesion } from './shared-emulator.mjs';
+import { montarAndroidPredeterminado, actualizarRecursosEnSesion, objetivoDialogoAndroid } from './shared-emulator.mjs';
 import { identidadInstalada, listarInstaladas, guardarInstalada, abrirInstalada, conInventario, iconosDeInventario } from './instaladas.mjs';
 
 import { crearMenuApp, menuAutorizaItem } from './menu-app.js';
@@ -88,9 +88,9 @@ let modelo = null, pintado = null, ocupado = false, sesion = 0, ultimo = null;
 let ultimaApertura = null, ultimaInstalada = null, apkActiva = null, consultaBiblioteca = 0;
 let verificandoApkActiva = false;
 const CLAVE_ULTIMA = 'apkc-emulador:ultima-apk-v1';
-let desplazamiento = 0, campo = null, gesto = null, epoca = 0;
+let desplazamiento = 0, campo = null, epoca = 0;
 const textoAndroid = $('texto');
-let componiendoTexto = false, blurTexto = null;
+
 let pulso = null, avanceReloj = null, relojSuspendido = false;
 const cadenciaReloj = 50;
 let marcaReloj = null;
@@ -280,7 +280,7 @@ async function ejecutar(argv, turno, {menuOpcional=false}={}) {
 function detenerReloj() { if (pulso !== null) clearTimeout(pulso); pulso = null; marcaReloj = null; }
 function programarReloj() {
   if (modoCompartido) return; // la superficie optativa no ofrece reloj ni gestos de sesión
-  if (pulso !== null || avanceReloj || ocupado || campo || gesto?.tactil || !androidVisible() || relojSuspendido ||
+  if (pulso !== null || avanceReloj || ocupado || campo || visorAndroid.puntero.actual()?.datos?.tactil || !androidVisible() || relojSuspendido ||
       !host.activo() || modelo?.ejecucion?.relojPendiente !== true) {
     if (!avanceReloj && pulso === null) marcaReloj = null;
     return;
@@ -325,7 +325,7 @@ async function trabajo(fn, titular = null) {
 }
 function presentar(m, silencioso = false) {
   const cambiaActividad = modelo?.actividad !== m.actividad;
-  if (modelo && cambiaActividad) { desplazamiento = 0; gesto = null; cerrarCampo(); }
+  if (modelo && cambiaActividad) { desplazamiento = 0; visorAndroid.puntero.cancelar(); cerrarCampo(); }
   // El lienzo del laboratorio representa el área cliente, no un SystemUI simulado.
   modelo = { ...m, decorSistema: false };
   actualizarPermisosApp(); actualizarMenuApp();
@@ -342,9 +342,8 @@ function colocarCampo() {
   return visible;
 }
 function cerrarCampo() {
-  clearTimeout(blurTexto); blurTexto = null;
-  campo = null; componiendoTexto = false;
-  textoAndroid.hidden = true;
+  campo = null;
+  editorTexto.cerrar();
 }
 function extraerTexto() {
   const actual=campo, valor=textoAndroid.value;
@@ -357,28 +356,17 @@ function abrirCampo(r, valor, dialogo = false) {
   if (campo?.id === id && campo.dialogo === dialogo) { textoAndroid.focus({preventScroll:true}); return; }
   campo={id,valor,dialogo,tipo:r.tipo,recurso:r.id,sesion,actividad:modelo?.actividad};
   if (!colocarCampo()) { cerrarCampo(); return; }
-  textoAndroid.value=valor;
-  textoAndroid.placeholder=r.pista || '';
-  textoAndroid.setAttribute('aria-label',r.pista || 'Editar texto del APK');
-  textoAndroid.hidden=false;
-  textoAndroid.focus({preventScroll:true});
-  textoAndroid.select();
+  editorTexto.abrir({valor, pista:r.pista, etiqueta:r.pista || 'Editar texto del APK'});
 }
-textoAndroid.addEventListener('compositionstart',()=>{componiendoTexto=true;});
-textoAndroid.addEventListener('compositionend',()=>{componiendoTexto=false;});
-textoAndroid.addEventListener('keydown',e=>{
-  if (!campo || e.isComposing || componiendoTexto || e.keyCode===229) return;
-  if(e.key==='Enter'){e.preventDefault(); void orden(); canvas.focus({preventScroll:true});}
-  else if(e.key==='Escape'){e.preventDefault(); cerrarCampo(); canvas.focus({preventScroll:true});}
-});
-textoAndroid.addEventListener('focus',()=>{clearTimeout(blurTexto);blurTexto=null;});
-textoAndroid.addEventListener('blur',()=>{
-  if(!campo)return;
-  // Una acción de la app puede recoger el texto antes de su propio comando.
-  blurTexto=setTimeout(()=>{blurTexto=null;if(campo && !ocupado)void orden();},0);
+const editorTexto = montarCampoEditable(textoAndroid, {
+  activo: () => !!campo,
+  confirmar: () => { void orden(); canvas.focus({preventScroll:true}); },
+  cancelar: () => { cerrarCampo(); canvas.focus({preventScroll:true}); },
+  perderFoco: () => { if (!ocupado) void orden(); },
 });
 window.addEventListener('scroll',()=>{if(campo)colocarCampo();},true);
 window.visualViewport?.addEventListener('resize',()=>{if(campo)colocarCampo();});
+window.visualViewport?.addEventListener('scroll',()=>{if(campo)colocarCampo();});
 async function arrancar(file, yaInstalada = false, titular = null, bytesComprobados = null) {
   const idiomaArranque = localeApp.argumentos();
   return trabajo(async turno => {
@@ -523,8 +511,9 @@ async function elegir(e) {
   if (!punto) return;
   const x = punto.x;
   let y = punto.y;
-  if (pintado.modelo?.dialogoVista) {
-    const z = controlDialogoEnPunto(pintado,x,y);
+  const modal = objetivoDialogoAndroid(pintado, punto);
+  if (modal) {
+    const z = modal.zona;
     if (z?.editable) {
       if (campo && (campo.id !== z.id || !campo.dialogo)) await orden();
       abrirCampo(z,z.texto || '',true);
@@ -547,56 +536,58 @@ async function elegir(e) {
   if (r) await orden('--pulsar', r.idRef);
   else if (campo) await orden();
 }
-canvas.addEventListener('pointerdown', e => {
-  if (!modelo || ocupado || !e.isPrimary) return;
-  // Evita que el blur del input inicie otra orden antes del toque al botón del APK.
-  if (campo) e.preventDefault();
-  gesto = { id: e.pointerId, y: e.clientY, x: e.clientX, base: desplazamiento, movido: false, start:e.timeStamp };
-  if (!menuApp.visible() && pintado?.valida && !pintado.modelo?.dialogoVista) {
-    const bounds=canvas.getBoundingClientRect();
-    const px=(e.clientX-bounds.left)*pintado.ancho/bounds.width;
-    const py=(e.clientY-bounds.top)*pintado.alto/bounds.height-(pintado.decor?.arriba||0);
-    const r=oyenteEnPunto(pintado.modelo,pintado.ancho,pintado.alto,px,py,desplazamiento,0,pintado.rects);
-    const n=r && nodosAplanados(pintado.modelo).map(v=>v.nodo).find(n=>n?.idRef===r.idRef);
-    if(n?.tactil && (r.idRef.startsWith('vista-dinamica-') || r.idRef.startsWith('vista-codigo-'))) {
-      gesto.tactil={ref:r.idRef, fx:Math.max(0,Math.min(1,(px-r.x)/r.ancho)), fy:Math.max(0,Math.min(1,(py-r.y)/r.alto)), sx:pintado.ancho/bounds.width/pintado.escala,sy:pintado.alto/bounds.height/pintado.escala};
-      detenerReloj();
+const gestosAndroid = {
+  admite: e => !!modelo && !ocupado && e.isPrimary,
+  admiteMover: () => !ocupado,
+  preparar(e) {
+    // Evita que el blur inicie otra orden antes del toque al botón Android.
+    if (campo) e.preventDefault();
+    const datos = {base:desplazamiento};
+    if (!menuApp.visible() && pintado?.valida && !pintado.modelo?.dialogoVista) {
+      const bounds=canvas.getBoundingClientRect();
+      const px=(e.clientX-bounds.left)*pintado.ancho/bounds.width;
+      const py=(e.clientY-bounds.top)*pintado.alto/bounds.height-(pintado.decor?.arriba||0);
+      const r=oyenteEnPunto(pintado.modelo,pintado.ancho,pintado.alto,px,py,desplazamiento,0,pintado.rects);
+      const n=r && nodosAplanados(pintado.modelo).map(v=>v.nodo).find(n=>n?.idRef===r.idRef);
+      if(n?.tactil && (r.idRef.startsWith('vista-dinamica-') || r.idRef.startsWith('vista-codigo-'))) {
+        datos.tactil={ref:r.idRef, fx:Math.max(0,Math.min(1,(px-r.x)/r.ancho)), fy:Math.max(0,Math.min(1,(py-r.y)/r.alto)), sx:pintado.ancho/bounds.width/pintado.escala,sy:pintado.alto/bounds.height/pintado.escala};
+        detenerReloj();
+      }
     }
-  }
-  try { canvas.setPointerCapture(e.pointerId); } catch (_) { /* sin captura */ }
-});
-canvas.addEventListener('pointermove', e => {
-  if (!gesto || gesto.id !== e.pointerId || ocupado) return;
-  if (Math.hypot(e.clientX - gesto.x, e.clientY - gesto.y) > 8) gesto.movido = true;
-  if (!menuApp.visible() && gesto.movido && !gesto.tactil && !pintado?.modelo?.dialogoVista) {
-    desplazamiento = Math.max(0, Math.min(maxDesplazamiento(modelo), gesto.base + (gesto.y - e.clientY) / (pintado?.escala || 1)));
+    return datos;
+  },
+  mover(_e, g, _dx, dy) {
+    if (!menuApp.visible() && !g.datos.tactil && !pintado?.modelo?.dialogoVista) {
+      desplazamiento = Math.max(0, Math.min(maxDesplazamiento(modelo), g.datos.base - dy / (pintado?.escala || 1)));
+      pintar();
+    }
+  },
+  soltar(e) { observarEntrada(e.pointerType,e); },
+  arrastrar(e, g) {
+    const t = g.datos.tactil;
+    if (!t) return false;
+    orden('--arrastrar',`${t.ref}:${(e.clientX-g.x)*t.sx}:${(e.clientY-g.y)*t.sy}:${t.fx}:${t.fy}:${Math.max(1,Math.min(10000,Math.round(e.timeStamp-g.inicio)))}`);
+    return true;
+  },
+  pulsar: elegir,
+  despues() {
+    if (!ocupado && !campo && pendientesEntrada.size) void orden();
+    programarReloj();
+  },
+  cancelar: programarReloj,
+  tecla(e) {
+    // Solo se anuncia la fuente si el teclado llegó al canvas. No se fabrica KeyEvent.
+    if (e.key === 'Tab' || menuApp.visible()) return;
+    observarEntrada('keyboard',e);
+    if (!ocupado && pendientesEntrada.size) orden();
+  },
+  admiteRueda: () => !!modelo && !ocupado,
+  rueda(e) {
+    if (menuApp.visible() || pintado?.modelo?.dialogoVista) return;
+    desplazamiento = Math.max(0, Math.min(maxDesplazamiento(modelo), desplazamiento + e.deltaY / (pintado?.escala || 1)));
     pintar();
-  }
-});
-canvas.addEventListener('pointerup', async e => {
-  if (!gesto || gesto.id !== e.pointerId) return;
-  const g=gesto; gesto = null;
-  observarEntrada(e.pointerType,e);
-  if (g.movido && g.tactil) {
-    const t=g.tactil;
-    orden('--arrastrar',`${t.ref}:${(e.clientX-g.x)*t.sx}:${(e.clientY-g.y)*t.sy}:${t.fx}:${t.fy}:${Math.max(1,Math.min(10000,Math.round(e.timeStamp-g.start)))}`);
-    return;
-  }
-  if (!g.movido) await elegir(e);
-  if (!ocupado && !campo && pendientesEntrada.size) void orden();
-  programarReloj();
-});
-canvas.addEventListener('pointercancel', () => {gesto = null;programarReloj();});
-canvas.addEventListener('keydown', e => {
-  // Solo se anuncia la fuente si el teclado realmente llegó al canvas. No se simula KeyEvent.
-  if (e.key === 'Tab' || menuApp.visible()) return;
-  observarEntrada('keyboard',e);
-  if (!ocupado && pendientesEntrada.size) orden();
-});
-canvas.addEventListener('wheel', e => {
-  if (!modelo || ocupado) return;
-  e.preventDefault(); if (menuApp.visible() || pintado?.modelo?.dialogoVista) return; desplazamiento = Math.max(0, Math.min(maxDesplazamiento(modelo), desplazamiento + e.deltaY / (pintado?.escala || 1))); pintar();
-}, { passive: false });
+  },
+};
 $('abrir').onclick = () => $('apk').click();
 $('apk').onchange = () => { const f = $('apk').files[0]; $('apk').value = ''; if (f) arrancar(f); };
 $('instaladas').onchange = controles;
@@ -783,7 +774,7 @@ async function alternarCompleta() {
 }
 // Both hosts use the same toolbar, but only this host owns the session.
 const fullscreen = $('completa');
-const visorAndroid = montarAndroidPredeterminado({canvas, visor:{pintar:pintarModelo},
+const visorAndroid = montarAndroidPredeterminado({canvas, visor:{pintar:pintarModelo}, gestos:gestosAndroid,
   raizControles:fullscreen.parentElement, controles:{
     state: {
       read: () => {

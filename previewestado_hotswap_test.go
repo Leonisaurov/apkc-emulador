@@ -372,3 +372,23 @@ func TestElDeltaNoConfundeCambioConAltaNiBaja(t *testing.T) {
 		t.Fatalf("el delta dio %d cambios y se esperaban 3: %+v", len(cambios), cambios)
 	}
 }
+
+func TestOyentesDeAdaptadorPublicaSoloRegistrosActivos(t *testing.T) {
+	lista := &objetoDalvik{id: 0x7f020003}
+	quitada := &objetoDalvik{id: 0x7f020004}
+	oyente := &objetoDalvik{clase: "Ldemo/Listener;"}
+	m := nuevaMaquina(nil, nil)
+	m.oyentesItem = []oyenteItemRegistrado{
+		{vista: lista, oyente: oyente},
+		{vista: quitada, oyente: oyente},
+		{vista: lista, oyente: oyente},
+		{vista: quitada, oyente: nil},
+	}
+	recibido := m.oyentesDeAdaptador()
+	if len(recibido) != 1 || recibido[0].IDRef != "0x7f020003" {
+		t.Fatalf("no se publicó exactamente el registro activo: %+v", recibido)
+	}
+	if ordinarios := m.oyentesDeVista(); len(ordinarios) != 0 {
+		t.Fatalf("OnItemClick no equivale a OnClick: %+v", ordinarios)
+	}
+}

@@ -1060,17 +1060,19 @@ type romNodo struct {
 // romDalvik es el estado de la ROM durante una ejecución. No se serializa en el JSON del modelo:
 // el único rastro público son los avisos y las filas que la app decide pintar.
 type romDalvik struct {
-	usuario     string
-	almacen     string
-	bloques     int64
-	alias       []romAlias
-	reglas      map[string][]romRegla
-	reglasOrden []romRegla
-	arbol       map[string]*romNodo
-	orden       []string
-	concedidos  map[string]bool
-	declarados  map[string]bool
-	apps        []appInstaladaSembrada
+	usuario      string
+	almacen      string
+	bloques      int64
+	alias        []romAlias
+	reglas       map[string][]romRegla
+	reglasOrden  []romRegla
+	arbol        map[string]*romNodo
+	orden        []string
+	concedidos   map[string]bool
+	declarados   map[string]bool
+	apps         []appInstaladaSembrada
+	apksLocales  map[string]fuenteApkInvitada
+	apkPreparada apkPreparadaInvitada
 	// appsDefinidas distingue «la ROM trae apps» de «el campo no está». Un array vacío es una
 	// respuesta legítima (la página no tiene apps instaladas) y no debe caer en las seis sembradas.
 	appsDefinidas bool
@@ -2239,6 +2241,16 @@ func modeloVistaDeAPKConOpciones(datos []byte, o opcionesPreview) (*modeloVista,
 	// medido antes de onCreate aunque el usuario aún no lo haya guardado.
 	if runtime.GOOS == "js" || rom.appsDefinidas {
 		rom.fijaInventarioReal(modelo.Paquete, etiquetaApp, nombreActividad)
+		rom.fijaIconoDelApkActivo(modelo.Paquete, datos)
+		// An open file is not itself an approved installed source. If it
+		// replaces a recorded revision, do not expose that old revision.
+		if ruta := rutaApkInvitada(modelo.Paquete); ruta != "" {
+			if f, existe := rom.apksLocales[ruta]; existe &&
+				(len(datos) != len(f.bytes) || sha256.Sum256(datos) != f.sha) {
+				delete(rom.apksLocales, ruta)
+			}
+		}
+
 	}
 	temaManifiesto := temaDelManifiesto(arbolManifiesto, nombreActividad, modelo.Paquete, ctxManifiesto)
 	if tabla != nil {
@@ -3720,7 +3732,7 @@ func resuelveIconosLocalesROM(r *romDalvik, nonce string, leer func(string, stri
 	if !r.appsDefinidas || !hexLocalExacto(nonce, 32) {
 		return
 	}
-	const maxAppsIcono, limiteTotal = 8, 4 << 20
+	const maxAppsIcono = 8
 	var intentos int
 	var total int64
 	veces := map[string]int{}
@@ -3729,14 +3741,14 @@ func resuelveIconosLocalesROM(r *romDalvik, nonce string, leer func(string, stri
 	}
 	for i := range r.apps {
 		a := &r.apps[i]
-		if intentos >= maxAppsIcono || total >= limiteTotal {
+		if intentos >= maxFuentesApksInvitadas || total >= maxCatalogoApksInvitadas {
 			break
 		}
 		if veces[a.paquete] != 1 || !hexLocalExacto(a.iconoSHA256, 64) {
 			continue
 		}
 		intentos++
-		n := limiteTotal - total
+		n := min(int64(maxCatalogoApksInvitadas)-total, int64(maxLecturaApksInvitadas))
 		b := leer(nonce, a.iconoSHA256, n)
 		if int64(len(b)) > n {
 			return
@@ -3745,7 +3757,33 @@ func resuelveIconosLocalesROM(r *romDalvik, nonce string, leer func(string, stri
 		decoded, _ := hex.DecodeString(a.iconoSHA256)
 		var huella [32]byte
 		copy(huella[:], decoded)
-		a.icono = iconoLocalDePaquete(b, a.paquete, huella)
+		if intentos <= maxAppsIcono {
+			a.icono = iconoLocalDePaquete(b, a.paquete, huella)
+		}
+		r.registraFuenteApkInvitada(a.paquete, b, huella)
+	}
+}
+
+// fijaIconoDelApkActivo chooses the actual opened bytes, not a previously
+// saved revision of the same package. Keep the shared PNG decoder and avoid
+// duplicating large APKs merely to obtain a thumbnail.
+func (r *romDalvik) fijaIconoDelApkActivo(paquete string, datos []byte) {
+	for i := range r.apps {
+		ficha := &r.apps[i]
+		if paquete == "" || ficha.paquete != paquete {
+			continue
+		}
+		if len(datos) == 0 || len(datos) > 4<<20 {
+			ficha.icono, ficha.iconoSHA256 = nil, ""
+			return
+		}
+		huella := sha256.Sum256(datos)
+		if ficha.icono != nil && ficha.iconoSHA256 == hex.EncodeToString(huella[:]) {
+			return
+		}
+		ficha.icono = iconoLocalDePaquete(datos, paquete, huella)
+		ficha.iconoSHA256 = ""
+		return
 	}
 }
 

@@ -7,6 +7,8 @@ preview_locale_test.go
 preview_native_test.go
 preview_regex.go
 preview_regex_test.go
+preview_share.go
+preview_share_test.go
 preview_test.go
 preview_uri.go
 preview_uri_test.go

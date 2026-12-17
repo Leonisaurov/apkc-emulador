@@ -2673,6 +2673,113 @@ func TestIconoLocalDePaqueteRespetaDuenioYLimites(t *testing.T) {
 			t.Fatalf("icono real de %s: %v", prueba.p, i)
 		}
 	}
+	t.Run("revision activa del mismo paquete", func(t *testing.T) {
+		h1 := sha256.Sum256(uno)
+		rom := &romDalvik{appsDefinidas: true, apps: []appInstaladaSembrada{
+			{paquete: a, iconoSHA256: hex.EncodeToString(h1[:]), icono: iconoLocalDePaquete(uno, a, h1)},
+			{paquete: b, icono: iconoLocalDePaquete(dos, b, sha256.Sum256(dos))},
+		}}
+		verde := color.NRGBA{G: 180, A: 255}
+		rom.fijaIconoDelApkActivo(a, apkDe(a, a, ruta, pngDe(2, verde)))
+		if got := rom.apps[0].icono; got == nil || got.NRGBAAt(0, 0) != verde || rom.apps[0].iconoSHA256 != "" {
+			t.Fatal("la revision activa debe pintar verde, no el icono rojo registrado")
+		}
+		rom.fijaIconoDelApkActivo(a, apkDe(a, a, ruta, []byte("no es PNG")))
+		if rom.apps[0].icono != nil || rom.apps[1].icono == nil || rom.apps[1].icono.NRGBAAt(0, 0) != azul {
+			t.Fatal("la revision sin icono no puede heredar uno ni tocar el de otro paquete")
+		}
+	})
+	t.Run("preparacion confinada con bytes exactos", func(t *testing.T) {
+		m := maquinaDeStubs()
+		m.apkPackage = "org.prueba.compartir"
+		r := m.romActiva()
+		h := sha256.Sum256(uno)
+		r.registraFuenteApkInvitada(a, uno, h)
+		r.registraFuenteApkInvitada(b, uno, h) // same SHA, different declared owner
+		if len(r.apksLocales) != 1 || r.apksLocales[rutaApkInvitada(a)].sha != h {
+			t.Fatal("solo debe montar la fuente medida del dueño declarado")
+		}
+		salida := r.almacen + "/Android/data/" + m.apkPackage + "/files/Prueba APK.apk"
+		entrada := objDe("Ljava/io/FileInputStream;")
+		out := objDe("Ljava/io/FileOutputStream;")
+		llamar := func(obj *objetoDalvik, nombre, proto string, args ...any) (any, error) {
+			v, ok, err := m.intentaStub([]string{obj.clase}, nombre, proto, args, obj)
+			if !ok {
+				t.Fatalf("stub ausente: %s.%s%s", obj.clase, nombre, proto)
+			}
+			return v, err
+		}
+		if _, err := llamar(entrada, "<init>", "(Ljava/io/File;)V", objetoDeRuta(rutaApkInvitada(a))); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := llamar(out, "<init>", "(Ljava/io/File;)V", objetoDeRuta(salida)); err != nil {
+			t.Fatal(err)
+		}
+		chunk := &arregloDalvik{tipo: "[B", bytes: make([]byte, 31)}
+		for {
+			n, err := llamar(entrada, "read", "([B)I", chunk)
+			if err != nil {
+				t.Fatal(err)
+			}
+			cantidad, err := aInt32(n)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if cantidad <= 0 {
+				break
+			}
+			if _, err := llamar(out, "write", "([BII)V", chunk, int32(0), cantidad); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, _, _, ok := m.exportacionApkPreparada(salida); ok {
+			t.Fatal("no se debe publicar antes de cerrar la salida")
+		}
+		if _, err := llamar(out, "close", "()V"); err != nil {
+			t.Fatal(err)
+		}
+		if pkg, got, size, ok := m.exportacionApkPreparada(salida); !ok || pkg != a || got != h || size != len(uno) ||
+			r.arbol[salida] != nil || bytes.Contains(r.volcado(), []byte("Prueba APK.apk")) {
+			t.Fatalf("copia no verificada o persistida inesperadamente: pkg=%s size=%d ok=%v", pkg, size, ok)
+		}
+		if _, err := llamar(objDe("Ljava/io/FileInputStream;"), "<init>", "(Ljava/io/File;)V",
+			objetoDeRuta("/data/app/../app/"+a+"/base.apk")); err == nil {
+			t.Fatal("la ruta no canónica accedió a los bytes")
+		}
+		if _, _, _, ok := m.exportacionApkPreparada(salida); ok {
+			t.Fatal("un intento de abrir otra fuente debe invalidar la preparación anterior")
+		}
+		if m.guardaPreparacionApk(salida, dos) ||
+			m.guardaPreparacionApk(r.almacen+"/Android/data/"+m.apkPackage+"/files/../Prueba.apk", uno) {
+			t.Fatal("salida alterada o fuera del destino privado aceptada")
+		}
+	})
+
+	t.Run("fila posterior conserva fuente pero limita raster", func(t *testing.T) {
+		r := &romDalvik{appsDefinidas: true}
+		archivo := make(map[string][]byte)
+		png := pngDe(2, azul)
+		for j := 0; j < 15; j++ {
+			pkg := fmt.Sprintf("org.prueba.fuente%d", j)
+			datos := apkDe(pkg, pkg, ruta, png)
+			digest := sha256.Sum256(datos)
+			sha := hex.EncodeToString(digest[:])
+			archivo[sha] = datos
+			r.apps = append(r.apps, appInstaladaSembrada{paquete: pkg, iconoSHA256: sha})
+		}
+		resuelveIconosLocalesROM(r, strings.Repeat("a", 32), func(_, sha string, limite int64) []byte {
+			if b := archivo[sha]; int64(len(b)) <= limite {
+				return b
+			}
+			return nil
+		})
+		ultima := r.apps[14]
+		fuente := r.apksLocales[rutaApkInvitada(ultima.paquete)]
+		if len(r.apksLocales) != 15 || len(fuente.bytes) == 0 || ultima.icono != nil || r.apps[7].icono == nil {
+			t.Fatal("la fila posterior debe tener fuente verificada sin ampliar el presupuesto de raster")
+		}
+	})
+
 	h1, h2 := sha256.Sum256(uno), sha256.Sum256(dos)
 	shaA, shaB := hex.EncodeToString(h1[:]), hex.EncodeToString(h2[:])
 	rom := &romDalvik{appsDefinidas: true, apps: []appInstaladaSembrada{

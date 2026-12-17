@@ -172,3 +172,27 @@ func TestElPreviewMuestraUnDialogoPropio(t *testing.T) {
 		t.Errorf("tras pulsar Cancelar el diálogo sigue abierto: %+v", cancela.Ejecucion.Dialogos)
 	}
 }
+
+func TestDialogoXMLExponeContenidoYAccionesVisibles(t *testing.T) {
+	m := maquinaDeStubs()
+	d := objDe("Landroid/app/Dialog;")
+	visible := &objetoDalvik{clase: "Landroid/widget/ImageView;", id: 3, oyente: objDe("Lprueba/Listener;"),
+		campos: map[string]any{"dialogo.accion": "Exportar"}}
+	oculto := &objetoDalvik{clase: "Landroid/widget/ImageView;", id: 4, oyente: objDe("Lprueba/Listener;"),
+		campos: map[string]any{"dialogo.accion": "Oculto", "vista.visibilidad": int32(8)}}
+	d.vistas = map[uint32]*objetoDalvik{
+		1: {clase: "Landroid/widget/TextView;", texto: "APK medida"},
+		2: {clase: "Landroid/widget/TextView;", texto: "org.ejemplo.prueba"},
+		3: visible, 4: oculto,
+	}
+	d.campos["dialogo.ids"] = []uint32{1, 2, 3, 4}
+	m.apilaDialogo(d)
+	obtenido := dialogoDeObjeto(d)
+	if obtenido.Mensaje != "APK medida\norg.ejemplo.prueba" || len(obtenido.Botones) != 1 ||
+		obtenido.Botones[0].Tipo != "vista-00000003" || obtenido.Botones[0].Texto != "Exportar" {
+		t.Fatalf("el diálogo no refleja los controles visibles: %+v", obtenido)
+	}
+	if err := m.pulsaBotonDeDialogo("dialogo/vista-00000004"); err == nil {
+		t.Fatal("el control oculto aceptó una pulsación")
+	}
+}

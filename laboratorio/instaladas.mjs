@@ -1,3 +1,5 @@
+import { conInventarioAndroid, iconosDeInventarioAndroid } from "./shared-emulator.mjs";
+
 // APK files and metadata commit together through OPFS; Studio owns a different directory.
 const carpeta = 'apkc-emulador-pages-instaladas-v1';
 const bloqueo = carpeta + ':escritura';
@@ -97,35 +99,9 @@ export async function abrirInstalada(suma, esperada = null) {
   return new File([bytes], ficha.archivo, {type:'application/vnd.android.package-archive'});
 }
 
-export function conInventario(rom, fichas, actual, iconos = []) {
-  // Always override data captured by an older launcher; the rest of the saved guest remains intact.
-  const apps = new Map();
-  for (const f of fichas) apps.set(f.paquete, {paquete:f.paquete, actividad:f.actividad, etiqueta:f.etiqueta});
-  if (actual) apps.set(actual.paquete, {paquete:actual.paquete, actividad:actual.actividad, etiqueta:actual.etiqueta});
-  for (const i of iconos) {
-    const fila = apps.get(i.paquete);
-    if (fila && sumaValida.test(i.sha256)) fila.iconoSha256 = i.sha256;
-  }
-  return { ...rom, apps:[...apps.values()] };
-}
+export const conInventario = conInventarioAndroid;
 
-// Choose the same version as the inventory for each package, preferring the
-// active APK. Reopen saved bytes through the existing SHA-verifying entry point.
-export async function iconosDeInventario(fichas, actual, cargar = abrirInstalada) {
-  const limite = 4 * 1024 * 1024, candidatos = new Map(), iconos = [];
-  for (const f of fichas) candidatos.set(f.paquete, f);
-  if (actual) candidatos.set(actual.paquete, actual);
-  let restante = limite, intentos = 0;
-  for (const f of candidatos.values()) {
-    if (intentos >= 8 || restante < 4) break;
-    if (!sumaValida.test(f.sha256) || !Number.isInteger(f.bytes) || f.bytes < 4 || f.bytes > restante) continue;
-    intentos++;
-    try {
-      const datos = f.datos ?? new Uint8Array(await (await cargar(f.sha256, f)).arrayBuffer());
-      if (!(datos instanceof Uint8Array) || datos.length !== f.bytes || datos.length > restante) continue;
-      restante -= datos.length;
-      iconos.push({paquete:f.paquete, sha256:f.sha256, datos});
-    } catch { /* An unusable saved entry is not a reason to block startup. */ }
-  }
-  return iconos;
+export function iconosDeInventario(fichas, actual, cargar = abrirInstalada) {
+  return iconosDeInventarioAndroid(fichas, actual,
+    async (sha, ficha) => new Uint8Array(await (await cargar(sha, ficha)).arrayBuffer()));
 }

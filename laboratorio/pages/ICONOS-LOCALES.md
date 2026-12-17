@@ -5,7 +5,10 @@ la aplicación de la lista usa `ApplicationInfo.loadIcon` y la aplica a un
 `ImageView`. La prueba no depende de ApkShare ni de archivos de terceros.
 
 Se elige la misma versión de cada paquete que publica la ROM de arranque; el
-APK activo prevalece. Se intentan hasta 8 APK, con un máximo agregado de 4 MiB.
+APK activo prevalece. Se intentan rasterizar hasta 8 iconos. El catálogo de bytes locales usado
+también por la preparación de una APK admite 32 fuentes, hasta 8 MiB en total
+y 4 MiB por fuente. Una APK sin bytes disponibles o que exceda estos límites
+puede figurar en la lista, pero no puede prepararse y se indica al solicitarla.
 Solo se admite PNG con dimensiones de hasta 256 × 256, resuelto por el
 manifiesto y la tabla de recursos del mismo paquete. Si está ausente, es
 adaptativo/XML, vectorial, WebP/JPEG, excede las cotas, está dañado o su
@@ -80,3 +83,16 @@ El fondo opaco declarado por la lista y su divisor quedan dentro de su área
 medida. Los renglones conservan su color de texto declarado, aunque coincida
 con el color por defecto del visor. Sin un estilo declarado, se mantiene
 el respaldo visual de la lista anterior.
+
+## Host integrado en APKC Studio
+
+Ambos anfitriones comparten en `shared-emulator.mjs` la selección por
+paquete, la precedencia de la versión activa y el presupuesto del catálogo.
+Cada uno conserva su almacén OPFS existente, sin fusionar proyectos ni
+migrar las APK guardadas. Studio toma sus fichas de identidad medida, lee
+solo las candidatas que caben en el presupuesto y comprueba el SHA-256
+antes de enviarlas junto con la orden de arranque. El nonce liga esos
+bytes al comando y a la primera sesión viva que lo reproduce. Cuando se
+abre otro APK se sustituye esa copia en RAM; no se escriben bitmaps ni
+copias del APK para el icono. La ROM de arranque solo cita la huella.
+El mismo decodificador Go verifica que el icono PNG pertenece al paquete.

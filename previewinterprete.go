@@ -347,7 +347,11 @@ type resultadoEjecucion struct {
 	Capturas      []capturaTexto `json:"capturas,omitempty"`
 	Consola       []lineaConsola `json:"consola,omitempty"`
 	Oyentes       []oyenteVista  `json:"oyentes,omitempty"`
-	Pulsaciones   []string       `json:"pulsaciones,omitempty"`
+	// OyentesItem contiene solo los Adaptadores cuyo listener de fila sigue activo.
+	OyentesItem []oyenteVista `json:"oyentesItem,omitempty"`
+	Pulsaciones []string      `json:"pulsaciones,omitempty"`
+	// ExportacionPreparada is a local-only chooser receipt; no receiver was started.
+	ExportacionPreparada *reciboExportacionVista `json:"exportacionPreparada,omitempty"`
 	// Escrituras es el guion de `--escribir` entregado, en orden; Marcas y Pistas son el estado que
 	// dejó en las vistas que lo declaran o lo tocaron, para que el modelo y el render lo enseñen.
 	Escrituras []string       `json:"escrituras,omitempty"`
@@ -1660,6 +1664,9 @@ type maquinaDalvik struct {
 	// intentosNativos conserva cada llamada System.load* una vez por contexto.
 	intentosNativos       []intentoCargaNativa
 	intentosNativosVistos map[intentoCargaNativa]bool
+
+	reciboExportacion *reciboExportacionVista
+
 	// nativeArrays mantiene la identidad Java↔JNI de los float[] ya pasados a una DSO; las
 	// llamadas sucesivas actualizan el mismo handle en vez de reservar copias por interacción.
 	nativeArrays map[*arregloDalvik]uint64
@@ -6065,6 +6072,7 @@ func ejecutaOnCreateConEventosConRom(dxs []*dexFile, tabla *tablaRecursos, activ
 			res.Cortes = append(res.Cortes, m.cortes...)
 			res.Diagnosticos = append(res.Diagnosticos, m.diagnosticos...)
 			res.IntentosNativos = append(res.IntentosNativos, m.intentosNativos...)
+			res.ExportacionPreparada = m.reciboExportacion
 			res.Marcas = m.marcasDeVista()
 			res.Pistas = m.pistasDeVista()
 			res.Recursos = m.recursosDeVista()
@@ -6337,12 +6345,16 @@ func ejecutaOnCreateConEventosConRom(dxs []*dexFile, tabla *tablaRecursos, activ
 	res.Actividad = claseCorta(m.claseActividad())
 	res.Capturas = m.capturas
 	res.Oyentes = m.oyentesDeVista()
+	res.OyentesItem = m.oyentesDeAdaptador()
 	res.Marcas = m.marcasDeVista()
 	res.Pistas = m.pistasDeVista()
 	res.Recursos = m.recursosDeVista()
 	diagnosticosVistos := map[diagnosticoEjecucion]bool{}
 	intentosNativosVistos := map[intentoCargaNativa]bool{}
 	for _, x := range todas {
+		if x.reciboExportacion != nil {
+			res.ExportacionPreparada = x.reciboExportacion
+		}
 		res.Pasos += x.pasos
 		res.Interacciones += x.interaccion
 		res.Tareas += x.tareas
@@ -7093,6 +7105,32 @@ func (m *maquinaDalvik) oyentesDeVista() []oyenteVista {
 		for _, c := range m.composicion.clics {
 			salida = append(salida, oyenteVista{IDRef: c.clave})
 		}
+	}
+	return salida
+}
+
+// OnItemClickListener pertenece al adaptador, no al id de un TextView reciclado.
+func (m *maquinaDalvik) oyentesDeAdaptador() []oyenteVista {
+	vistos := make(map[uint32]bool, len(m.oyentesItem))
+	var salida []oyenteVista
+	for i := len(m.oyentesItem) - 1; i >= 0; i-- {
+		reg := m.oyentesItem[i]
+		vista, ok := reg.vista.(*objetoDalvik)
+		if !ok || vista == nil || vista.id == 0 || vistos[vista.id] {
+			continue
+		}
+		vistos[vista.id] = true
+		oyente, ok := reg.oyente.(*objetoDalvik)
+		if !ok || oyente == nil {
+			continue
+		}
+		ref := oyenteVista{IDRef: fmt.Sprintf("%#08x", vista.id)}
+		if m.tabla != nil {
+			if tipo, clave, ok := m.tabla.nombreDeId(vista.id); ok {
+				ref.ID = tipo + "/" + clave
+			}
+		}
+		salida = append(salida, ref)
 	}
 	return salida
 }
@@ -7984,6 +8022,24 @@ func (m *maquinaDalvik) inflaDialogo(d *objetoDalvik, id uint32) {
 				clase = "L" + strings.ReplaceAll(tipo, ".", "/") + ";"
 			}
 			v := &objetoDalvik{clase: clase, id: a.datos, campos: map[string]any{}, texto: ctx.textoDeAtributo(e, uriDeRecursos, "text"), pista: ctx.textoDeAtributo(e, uriDeRecursos, "hint")}
+			if tipo == "ImageView" || tipo == "ImageButton" {
+				etiqueta := ctx.textoDeAtributo(e, uriDeRecursos, "contentDescription")
+				if etiqueta == "" {
+					_, clave, _ := tabla.nombreDeId(a.datos)
+					if src, ok := e.atributo(uriDeRecursos, "src"); ok && src.tipo == tipoReferencia {
+						if _, nombre, declarado := tabla.nombreDeId(src.datos); declarado {
+							clave = nombre
+						}
+					}
+					etiqueta = strings.ReplaceAll(clave, "_", " ")
+				}
+				v.campos["dialogo.accion"] = etiqueta
+			}
+			if vis, ok := e.atributo(uriDeRecursos, "visibility"); ok && vis.tipo == tipoEnteroDec {
+				if vis.datos == 1 || vis.datos == 2 {
+					v.campos["vista.visibilidad"] = int32(vis.datos * 4)
+				}
+			}
 			d.vistas[a.datos] = v
 			orden = append(orden, a.datos)
 		}
@@ -8025,15 +8081,36 @@ func dialogoDeObjeto(d *objetoDalvik) dialogoVista {
 		v.Botones = append(v.Botones, botonDialogo{Tipo: tipo, Texto: texto})
 	}
 	if ids, ok := d.campos["dialogo.ids"].([]uint32); ok {
+		var contenido []string
 		for _, id := range ids {
-			if c := d.vistas[id]; c != nil {
-				clave := fmt.Sprintf("vista-%08x", id)
-				if admiteTecleo(tipoDeVista(c.clase)) {
-					v.Campos = append(v.Campos, campoDialogoVista{ID: "dialogo-campo-" + clave, Texto: c.texto, Pista: c.pista})
-				} else if c.oyente != nil && c.texto != "" {
-					v.Botones = append(v.Botones, botonDialogo{Tipo: clave, Texto: c.texto})
-				}
+			c := d.vistas[id]
+			if c == nil {
+				continue
 			}
+			if bits, ok := bitsDeVisibilidad(c.campos["vista.visibilidad"]); ok && bits != 0 {
+				continue
+			}
+			clave := fmt.Sprintf("vista-%08x", id)
+			tipo := tipoDeVista(c.clase)
+			if admiteTecleo(tipo) {
+				v.Campos = append(v.Campos, campoDialogoVista{ID: "dialogo-campo-" + clave, Texto: c.texto, Pista: c.pista})
+			} else if c.oyente != nil {
+				etiqueta := c.texto
+				if etiqueta == "" {
+					etiqueta, _ = c.campos["dialogo.accion"].(string)
+				}
+				if strings.TrimSpace(etiqueta) != "" {
+					v.Botones = append(v.Botones, botonDialogo{Tipo: clave, Texto: etiqueta})
+				}
+			} else if tipo == "TextView" && strings.TrimSpace(c.texto) != "" {
+				contenido = append(contenido, c.texto)
+			}
+		}
+		if len(contenido) > 0 {
+			if v.Mensaje != "" {
+				contenido = append([]string{v.Mensaje}, contenido...)
+			}
+			v.Mensaje = strings.Join(contenido, "\n")
 		}
 	}
 	return v
@@ -8061,6 +8138,9 @@ func (m *maquinaDalvik) pulsaBotonDeDialogo(pedido string) error {
 		v := m.controlDialogo(tipo)
 		if v == nil || v.oyente == nil {
 			return fmt.Errorf("control de diálogo no pulsable: %q", pedido)
+		}
+		if bits, ok := bitsDeVisibilidad(v.campos["vista.visibilidad"]); ok && bits != 0 {
+			return fmt.Errorf("control de diálogo no visible: %q", pedido)
 		}
 		base := m.pasosBase
 		m.pasosBase = m.pasos
@@ -11253,6 +11333,9 @@ func (m *maquinaDalvik) invoca(op byte, d *dexFile, idx uint32, palabras []int, 
 		}
 	}
 	if v, ok, err := m.atiendeRegex(&ref, receptor, vals); ok || err != nil {
+		return v, err
+	}
+	if v, ok, err := m.atiendeExportacion(&ref, receptor, vals); ok || err != nil {
 		return v, err
 	}
 	if v, ok, err := m.atiendeURI(&ref, receptor, vals); ok || err != nil {
@@ -15310,7 +15393,7 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			"Landroid/widget/EditText;", "Landroid/widget/CheckBox;", "Landroid/widget/Switch;",
 			"Landroid/widget/RadioButton;", "Landroid/widget/CompoundButton;",
 			"Landroid/widget/ToggleButton;", "Landroid/widget/CheckedTextView;",
-			"Landroid/widget/ImageView;", "Landroid/widget/LinearLayout;",
+			"Landroid/widget/ImageView;", "Landroid/widget/ImageButton;", "Landroid/widget/ListView;", "Landroid/widget/LinearLayout;",
 			"Landroid/widget/FrameLayout;", "Landroid/widget/RelativeLayout;", "Landroid/widget/TableLayout;", "Landroid/widget/TableRow;")
 	}
 	// esMarcable es el subconjunto de vistas con estado de marcado: el CompoundButton y sus hijos
@@ -17878,6 +17961,18 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			}
 			return fallback, true, nil
 		}
+	case "requestWindowFeature":
+		if obj != nil && (es("Landroid/app/Dialog;", "Landroid/app/AlertDialog;")) && proto == "(I)Z" && len(vals) == 1 {
+			feature, err := aInt32(vals[0])
+			if err != nil {
+				return nil, true, err
+			}
+			if feature == 1 && !m.dialogoAbierto(obj) {
+				obj.campos["dialogo.sinTitulo"] = true
+				return int32(1), true, nil
+			}
+			return int32(0), true, nil
+		}
 	case "getWindow":
 		// AppCompat observa la ventana de la actividad en `ensureWindow`; sin objeto llegaba a
 		// `attachToWindow` con cero y lanzaba «We have not been given a Window». Se entrega una
@@ -18668,6 +18763,11 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 		}
 	case "startActivity":
 		if len(vals) == 1 && obj != nil && obj == m.actividad {
+			if o, _ := vals[0].(*objetoDalvik); proto == "(Landroid/content/Intent;)V" {
+				if ok, err := m.startChooserExportacion(o); ok {
+					return nil, true, err
+				}
+			}
 			if o, ok := vals[0].(*objetoDalvik); ok && o.clase == "Landroid/content/Intent;" && o.intentClase != "" {
 				m.pendiente = o.intentClase
 				m.intentoSaliente = o
@@ -18841,6 +18941,26 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 				ruta = textoDe(vals[0])
 			}
 			rom := m.romActiva()
+			// Exact opaque virtual package path only. Never open a host file,
+			// follow symlinks, or resolve another path via APK metadata.
+			if strings.HasPrefix(ruta, "/data/app/") {
+				rom.apkPreparada = apkPreparadaInvitada{}
+				if f, existe := rom.apksLocales[ruta]; existe {
+					obj.campos["stream.array"] = &arregloDalvik{tipo: "[B", bytes: f.bytes}
+					obj.campos["stream.offset"] = int32(0)
+					obj.campos["stream.closed"] = false
+					return nil, true, nil
+				}
+				for _, instalada := range rom.apps {
+					if ruta != rutaApkInvitada(instalada.paquete) {
+						continue
+					}
+					m.toast = "Esta APK instalada no está disponible para preparar una copia local."
+					m.avisa("fuente APK no disponible para %s: fuera del catálogo local verificado o de sus límites",
+						instalada.paquete)
+					break
+				}
+			}
 			privado := m.esRutaPrivadaPropia(ruta)
 			if !privado && !rom.accesoPermitido(ruta, "android.permission.READ_EXTERNAL_STORAGE") {
 				return nil, true, nuevaExcepcion("Ljava/io/FileNotFoundException;", "%s (Permission denied)", ruta)
@@ -18872,6 +18992,14 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 				ruta = textoDe(vals[0])
 			}
 			rom := m.romActiva()
+			if len(rom.apksLocales) > 0 && m.destinoApkInvitada(ruta) && (len(vals) == 1 || !boolDe(vals[1])) {
+				rom.apkPreparada = apkPreparadaInvitada{}
+				obj.campos["fileOutput.path"] = ruta
+				obj.campos["fileOutput.bytes"] = &arregloDalvik{tipo: "[B", bytes: []byte{}}
+				obj.campos["fileOutput.closed"] = false
+				obj.campos["fileOutput.preparacion"] = true
+				return nil, true, nil
+			}
 			privado := m.esRutaPrivadaPropia(ruta)
 			if !privado && !rom.accesoPermitido(ruta, "android.permission.WRITE_EXTERNAL_STORAGE") {
 				return nil, true, nuevaExcepcion("Ljava/io/FileNotFoundException;", "%s (Permission denied)", ruta)
@@ -24144,7 +24272,11 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 		// se entrega como File, nunca como una ruta del FS del dispositivo.
 		if esContexto() {
 			rom := m.romActiva()
-			base := rom.almacen + "/Android/data/" + paqueteDeLaApp(m) + "/files"
+			paquete := m.apkPackage
+			if paquete == "" {
+				paquete = paqueteDeLaApp(m)
+			}
+			base := rom.almacen + "/Android/data/" + paquete + "/files"
 			rom.pone(base, true, "")
 			if nombre == "getExternalFilesDirs" {
 				return &arregloDalvik{tipo: "[Ljava/io/File;", datos: []any{objetoDeRuta(base)}}, true, nil
@@ -24574,6 +24706,13 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			if err != nil {
 				return nil, true, nuevaExcepcion("Ljava/io/IOException;", "%v", err)
 			}
+			if obj.campos["fileOutput.preparacion"] == true {
+				obj.campos["fileOutput.closed"] = true
+				if !m.guardaPreparacionApk(ruta, bytesSalida) {
+					return nil, true, nuevaExcepcion("Ljava/io/IOException;", "APK preparation did not match a verified installed APK")
+				}
+				return nil, true, nil
+			}
 			if !m.romActiva().cabeEnRom(ruta, (int64(len(bytesSalida))+bytesBloqueRom-1)/bytesBloqueRom) {
 				return nil, true, nuevaExcepcion("Ljava/io/IOException;", "No space left on device")
 			}
@@ -24673,6 +24812,14 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			ruta, _ := obj.campos["fileOutput.path"].(string)
 			rom := m.romActiva()
 			tamano := int64(len(salida)) + int64(len(nuevos))
+			if obj.campos["fileOutput.preparacion"] == true {
+				if tamano > maxLecturaApksInvitadas {
+					return nil, true, nuevaExcepcion("Ljava/io/IOException;", "Preparation exceeds the local APK staging limit")
+				}
+				buffer.bytes = append(salida, nuevos...)
+				obj.campos["fileOutput.bytes"] = buffer
+				return nil, true, nil
+			}
 			bloques := (tamano + bytesBloqueRom - 1) / bytesBloqueRom
 			if !rom.cabeEnRom(ruta, bloques) {
 				return nil, true, nuevaExcepcion("Ljava/io/IOException;", "No space left on device")
@@ -26288,11 +26435,15 @@ func (m *maquinaDalvik) openXMLD17(id uint32) (*objetoDalvik, error) {
 	if err != nil {
 		return nil, err
 	}
+	return openXMLBytesD17(data, m.tabla)
+}
+
+func openXMLBytesD17(data []byte, tabla *tablaRecursos) (*objetoDalvik, error) {
 	ax, err := leeAXML(data)
 	if err != nil {
 		return nil, err
 	}
-	c := &contextoVista{axml: ax, tabla: m.tabla}
+	c := &contextoVista{axml: ax, tabla: tabla}
 	root, err := c.arbol()
 	if err != nil {
 		return nil, err

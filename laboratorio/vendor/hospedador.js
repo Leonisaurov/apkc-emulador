@@ -1,3 +1,5 @@
+import { catalogoIconosAndroid } from "../shared-emulator.mjs";
+
 // El worker que hace correr apkc.wasm en la pestaña: da el fs con forma de Node que exige
 // Go (fs-fragmento.js, respaldado en OPFS), carga el binario y ejecuta un comando cada vez.
 //
@@ -573,17 +575,7 @@ self.onmessage = async (evento) => {
     await iniciar();
     if (m.tipo === "iconos-locales-preparar") {
       const r = await enCola(async () => {
-        if (!/^[0-9a-f]{32}$/.test(m.nonce) || !Array.isArray(m.iconos) ||
-            !m.iconos.length || m.iconos.length > 8) throw new Error("catálogo efímero inválido");
-        const datos = new Map();
-        let total = 0;
-        for (const i of m.iconos) {
-          if (!i || !/^[0-9a-f]{64}$/.test(i.sha256) || datos.has(i.sha256) ||
-              !(i.datos instanceof Uint8Array) || i.datos.length < 4 ||
-              (total += i.datos.length) > 4 * 1024 * 1024) throw new Error("iconos locales inválidos");
-          datos.set(i.sha256, i.datos);
-        }
-        iconosLocales = {nonce:m.nonce, datos};
+        iconosLocales = catalogoIconosAndroid(m.nonce, m.iconos);
         return {ok:true};
       });
       return void postMessage({id:m.id, tipo:"iconos-listos", ...r});

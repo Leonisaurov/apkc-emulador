@@ -36,6 +36,13 @@ jobs:
       - name: Preserve the explicit ImageView scale through binary XML
         working-directory: web-pages-build/apkc
         run: go test -mod=readonly -count=1 -run '^Test(ImagenConAjusteCentradoExplicito|BarraDeEstadoOpacaDeclarada)$' .
+      - name: Preserve real adapter identity and confine APK export
+        run: |
+          set -euo pipefail
+          node laboratorio/prueba-texto-filas-android.mjs
+          node laboratorio/prueba-gestos-android.mjs
+          cd web-pages-build/apkc
+          go test -mod=readonly -count=1 -run '^Test(DialogoXMLExponeContenidoYAccionesVisibles|IconoLocalDePaqueteRespetaDuenioYLimites|ExportacionLocalProviderYChooser)$' .
       - name: Select Temurin for isolated browser fixtures
         uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
         with:

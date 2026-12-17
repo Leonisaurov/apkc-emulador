@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { File } from 'node:buffer';
 import { webcrypto } from 'node:crypto';
+import { catalogoIconosAndroid } from "../shared-emulator.mjs";
 import { abrirInstalada, conInventario, iconosDeInventario, guardarInstalada, identidadInstalada, listarInstaladas } from '../instaladas.mjs';
 
 const disco = new Map(), espera = Promise.resolve();
@@ -66,13 +67,17 @@ assert.equal(iconoRom.apps[1].iconoSha256,huella2);
 assert.equal(JSON.stringify(iconoRom).includes('"datos"'),false);
 await assert.rejects(abrirInstalada(huella1,{paquete:beta.paquete,bytes:5}), /cambió/);
 let lecturas = 0;
-const lote = Array.from({length:12},(_,i)=>({paquete:'prueba.p'+i,sha256:String(i).padStart(64,'0'),bytes:512*1024}));
+const lote = Array.from({length:40},(_,i)=>({paquete:'prueba.p'+i,etiqueta:'Prueba '+i,sha256:String(i).padStart(64,'0'),bytes:256*1024}));
 const maximo = await iconosDeInventario(lote,null, async (_, f)=>{
   lecturas++;
   return new Blob([new Uint8Array(f.bytes)]);
 });
-assert.equal(maximo.length,8);
-assert.equal(lecturas,8);
+assert.equal(maximo.length,32);
+assert.equal(lecturas,32);
+assert.equal(maximo[14].paquete,'prueba.p14');
+assert.equal(catalogoIconosAndroid('b'.repeat(32),maximo).datos.size,32);
+assert.throws(()=>catalogoIconosAndroid('b'.repeat(32),[...maximo,maximo[0]]), /inválido/);
+assert.throws(()=>catalogoIconosAndroid('b'.repeat(32),[{...maximo[0], datos:new Uint8Array(4*1024*1024+1)}]), /inválidos/);
 console.log('PAGES_ICON_OWNER_ACTIVE_VERSION_AND_AGGREGATE_BOUND_OK');
 
 const blob=disco.get(huella2+'.apkpack');

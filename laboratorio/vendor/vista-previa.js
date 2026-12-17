@@ -1353,11 +1353,14 @@ export function modeloConEjecucion(modelo) {
   const textosPorFila = filas.slice(-filasNodos.length);
 
   const visitados = new Set();
-  const copiar = (nodo, dentroDeLista, profundidad) => {
+  const copiar = (nodo, dentroDeLista, dentroDeAdaptador, profundidad) => {
     if (!visitarNodo(nodo, visitados, profundidad)) return null;
     const copia = { ...nodo };
     const clave = String(nodo.idRef || nodo.id || "");
-    if (clave && porClave.has(clave)) copia.textoDinamico = porClave.get(clave);
+    // Cada fila del adaptador infla los mismos IDs. Su texto dinámico pertenece a ESA
+    // instancia; una captura por ID no puede sustituirlo por el de la última fila.
+    const tieneTextoPropio = dentroDeAdaptador && typeof nodo.textoDinamico === "string";
+    if (!tieneTextoPropio && clave && porClave.has(clave)) copia.textoDinamico = porClave.get(clave);
     const indice = filasNodos.findIndex(({ nodo: n }) => n === nodo);
     if (indice >= 0 && indice < textosPorFila.length) copia.textoDinamico = textosPorFila[indice];
     const enLista = dentroDeLista || /(?:ListView|RecyclerView|GridView|AdapterView|ScrollView)/i
@@ -1367,14 +1370,15 @@ export function modeloConEjecucion(modelo) {
     if (enLista && !clave && !nodo.imagen && !nodo.recurso &&
         /TextView/i.test(String(nodo.tipo || "")) &&
         esMensajeTransitorio(textoDeNodo(copia))) copia.visible = false;
+    const enAdaptador = dentroDeAdaptador || /(?:^|\.)(?:ListView|RecyclerView|GridView|AdapterView)$/.test(String(nodo.tipo || ""));
     if (Array.isArray(nodo.hijos)) {
       copia.hijos = nodo.hijos
-        .map((h) => copiar(h, enLista, profundidad + 1))
+        .map((h) => copiar(h, enLista, enAdaptador, profundidad + 1))
         .filter(Boolean);
     }
     return copia;
   };
-  const raizCopiada = copiar(modelo.raiz, false, 0);
+  const raizCopiada = copiar(modelo.raiz, false, false, 0);
   if (!raizCopiada) return modelo;
   const salida = { ...modelo, raiz: raizCopiada };
   if (capa) salida.dialogoVista = capa;
@@ -1533,13 +1537,17 @@ function hermanosDelModelo(modelo) {
   return indices;
 }
 
-function idRefSintetico(nodo, hermanos) {
+function idRefSintetico(nodo, hermanos, adaptadoresPulsables) {
   if (!nodo || nodo.id || nodo.idRef) return "";
   const info = hermanos.get(nodo);
   if (!info || !info.padre) return "";
   const padre = String(info.padre.id || info.padre.idRef || "");
-  if (padre !== "id/list") return "";
-  return "id/list:" + info.indice;
+  // Solo una lista con registro real puede publicar destinos de fila genéricos.
+  // El respaldo del Gestor conserva su guarda de oyentes de código más abajo.
+  if (adaptadoresPulsables?.has(padre)) return padre + ":" + info.indice;
+  const padreRef = String(info.padre.idRef || "");
+  if (adaptadoresPulsables?.has(padreRef)) return padreRef + ":" + info.indice;
+  return padre === "id/list" ? padre + ":" + info.indice : "";
 }
 
 // Un hijo no se pinta nunca si ALGÚN ancestro está oculto, aunque él declare `visible:true`.
@@ -1634,6 +1642,13 @@ export function rectsEscalados(modelo, ancho, alto, tema, desplazamiento = 0, de
   // ejecución haya publicado AL MENOS un listener sobre una vista con id sintético (el caso del
   // Gestor, documentado en `ID_OYENTE_CODIGO`). Sin esa señal, `id/list:N` sigue sin responder.
   const idRefsOyentes = new Set();
+  const adaptadoresPulsables = new Set();
+  const oyentesItem = modelo?.ejecucion?.oyentesItem;
+  for (const o of Array.isArray(oyentesItem) ? oyentesItem : []) {
+    for (const ref of [o?.id, o?.idRef]) {
+      if (typeof ref === "string" && /^(?:id\/[\w.$-]+|0x[0-9a-f]+)$/i.test(ref)) adaptadoresPulsables.add(ref);
+    }
+  }
   let conOyenteDeCodigo = false;
   const oyentes = modelo && modelo.ejecucion && modelo.ejecucion.oyentes;
   for (const o of Array.isArray(oyentes) ? oyentes : []) {
@@ -1706,7 +1721,7 @@ export function rectsEscalados(modelo, ancho, alto, tema, desplazamiento = 0, de
     // Se valida antes de reenviarlo al pintor: el canvas solo acepta un bitmap real, y un campo
     // con otro tipo lanzaba al llamar a `drawImage`, abortando el pintado completo del modelo.
     const imagen = imagenParaPintar(nodo.imagen);
-    const sintetico = idRefSintetico(nodo, hermanos);
+    const sintetico = idRefSintetico(nodo, hermanos, adaptadoresPulsables);
     const escalado = {
       // La palanca horizontal mueve el panel del menú y sus ítems (todos llevan `id/menu_`,
       // incluido el contenedor `id/menu_list`) en la cuenta escalada; el fondo y la tinta leen
@@ -1722,7 +1737,7 @@ export function rectsEscalados(modelo, ancho, alto, tema, desplazamiento = 0, de
       // idRef real recibe la referencia sintética del adaptador, nunca una etiqueta escrita a mano.
       idRef: String(nodo.idRef || "") || sintetico,
       oyente: nodo.oyente === true ||
-        (!!sintetico && (idRefsOyentes.has(sintetico) || conOyenteDeCodigo)),
+        (!!sintetico && (adaptadoresPulsables.has(sintetico.split(":")[0]) || idRefsOyentes.has(sintetico) || conOyenteDeCodigo)),
       texto: textoDeNodo(nodo),
       // La pista (`android:hint`) es del layout, no de la ejecución: viaja aparte de `texto` para
       // que `textoDeNodo` siga sin confundirla con lo que la app escribió.
@@ -2323,7 +2338,9 @@ function pintarDialogo(ctx, capa, marcoRect, tema) {
   const altoBoton = Math.max(18, 40 * escalaY);
   const campos = Array.isArray(capa.campos) ? capa.campos : [];
   const altoCampo = Math.max(24, 44 * escalaY);
-  const altoTexto = tituloPx + (capa.mensaje ? hueco + mensajePx : 0) + campos.length * (hueco + altoCampo) + items.length * (hueco + altoBoton);
+  const lineasMensaje = capa.mensaje ? capa.mensaje.split(/\r?\n/).slice(0, 8) : [];
+  const altoMensaje = lineasMensaje.length ? hueco + mensajePx * lineasMensaje.length : 0;
+  const altoTexto = tituloPx + altoMensaje + campos.length * (hueco + altoCampo) + items.length * (hueco + altoBoton);
   const anchoCaja = Math.min(marcoRect.ancho * 0.9, 300 * escala);
   const altoCaja = Math.min(marcoRect.alto * 0.72,
     relleno * 2 + altoTexto + (botones.length ? hueco + altoBoton : 0));
@@ -2354,12 +2371,13 @@ function pintarDialogo(ctx, capa, marcoRect, tema) {
     ctx.font = "600 " + tituloPx + "px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
     ctx.fillText(capa.titulo, centro, y + relleno + tituloPx / 2);
   }
-  if (capa.mensaje) {
+  if (lineasMensaje.length) {
     ctx.font = mensajePx + "px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
-    ctx.fillText(capa.mensaje, centro, y + relleno + tituloPx + hueco + mensajePx / 2);
+    lineasMensaje.forEach((linea, i) => ctx.fillText(linea, centro,
+      y + relleno + tituloPx + hueco + mensajePx * (i + 0.5), Math.max(1, anchoCaja - relleno * 2)));
   }
   const zonas = [];
-  let campoY = y + relleno + tituloPx + (capa.mensaje ? hueco + mensajePx : 0) + hueco;
+  let campoY = y + relleno + tituloPx + altoMensaje + hueco;
   for (const campo of campos) {
     const cx = x + relleno, cw = Math.max(1, anchoCaja - relleno*2);
     ctx.fillStyle = colorCampoDe(tema); ctx.fillRect(cx,campoY,cw,altoCampo);
@@ -2626,6 +2644,14 @@ export function pintarModelo(canvas, modelo, medir) {
       }
     }
     const altoFondo = r.creceAlto ? Math.max(r.alto, altoTexto) : r.alto;
+    // Publica la caja y el color exactos que verá el campo DOM al recibir foco.
+    // Es metadato del rect pintado, no una mutación del modelo ni del layout.
+    if (TIPOS_CON_TECLADO.has(r.tipo)) {
+      const fondo = r.fondo && !r.fondoCabecera ? colorParaPintar(r.fondo, tema.fondo) : colorCampoDe(tema);
+      r.campoEditable = {alto: altoFondo, fondo,
+        texto: colorParaPintar(r.colorTexto !== TEMA_APARATO.texto ? r.colorTexto : tema.texto, tema.texto),
+        pista: colorPistaSobre(fondo), px: medida?.px, fuente: FUENTE_APP};
+    }
     // Un TextView sin `android:background` no pinta nada: deja ver el fondo blanco del tema.
     // El Button sin fondo declarado sí pinta el gris de Widget.Material.Button medido en ART.
     if (r.id === "id/menu_list" && fondoMenu) {

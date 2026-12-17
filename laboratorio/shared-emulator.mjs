@@ -94,6 +94,16 @@ export function mountEmulatorControls(root, adapters, { existing = null, reportS
   });
 }
 
+// Modal geometry is taken only from the current painted frame. A modal still
+// captures clicks outside its controls; those clicks never reach the Activity below.
+export function objetivoDialogoAndroid(dibujo, {x,y} = {}) {
+  if (!dibujo?.modelo?.dialogoVista) return null;
+  const zonas = dibujo.dialogo?.zonas;
+  const zona = Number.isFinite(x) && Number.isFinite(y) && Array.isArray(zonas)
+    ? zonas.find(z => x >= z.x && x < z.x + z.ancho && y >= z.y && y < z.y + z.alto) : null;
+  return {zona:zona ?? null};
+}
+
 // The same Android viewport may bind to a canvas already owned by an editor.
 // Painting never opens/closes an APK or listens for input: those remain host
 // decisions. A failed/cleared frame cannot subsequently receive a hit.
@@ -265,17 +275,76 @@ export function montarSelectorTamanoAndroid({select, personalizada, ancho, alto,
   return () => abortar.abort();
 }
 
+// One pointer lifecycle for live Android screens. The hosts only translate
+// deltas and guest operations; neither binds an independent pointer surface.
+export function montarGestosAndroid(canvas, adaptador, signal) {
+  let gesto = null;
+  const opciones = {signal};
+  const noPasivo = {signal, passive:false};
+  // El navegador no debe cancelar un arrastre Android al empezar a mover la página
+  // anfitriona. Solo reclama el lienzo activo: las pestañas y el editor siguen desplazándose.
+  const accionAnterior = canvas.style?.touchAction;
+  if (canvas.style) canvas.style.touchAction = "none";
+
+  const cancelar = () => { gesto = null; };
+  canvas.addEventListener("pointerdown", e => {
+    if (adaptador.admite?.(e) === false || gesto) return;
+    if (adaptador.inmediato?.(e)) {
+      adaptador.pulsar?.(e);
+      return;
+    }
+    gesto = {id:e.pointerId, x:e.clientX, y:e.clientY, inicio:e.timeStamp, movido:false};
+    gesto.datos = adaptador.preparar?.(e, gesto);
+    try { canvas.setPointerCapture(e.pointerId); } catch { /* El navegador puede negar la captura. */ }
+  }, opciones);
+  canvas.addEventListener("pointermove", e => {
+    if (!gesto || gesto.id !== e.pointerId || adaptador.admiteMover?.(e) === false) return;
+    const dx = e.clientX - gesto.x, dy = e.clientY - gesto.y;
+    gesto.movido ||= (adaptador.esArrastre ?? ((x,y) => Math.hypot(x,y) > 8))(dx,dy);
+    if (gesto.movido) adaptador.mover?.(e, gesto, dx, dy);
+  }, noPasivo);
+  canvas.addEventListener("pointerup", async e => {
+    if (!gesto || gesto.id !== e.pointerId) return;
+    const g = gesto;
+    cancelar();
+    adaptador.soltar?.(e, g);
+    if (g.movido) {
+      if (adaptador.arrastrar?.(e, g)) return;
+    } else await adaptador.pulsar?.(e, g);
+    adaptador.despues?.(e, g);
+  }, opciones);
+  const perder = e => {
+    if (!gesto || gesto.id !== e.pointerId) return;
+    cancelar();
+    adaptador.cancelar?.(e);
+  };
+  canvas.addEventListener("pointercancel", perder, opciones);
+  canvas.addEventListener("lostpointercapture", perder, opciones);
+  canvas.addEventListener("keydown", e => adaptador.tecla?.(e), opciones);
+  canvas.addEventListener("wheel", e => {
+    if (adaptador.admiteRueda?.(e) === false || !adaptador.rueda) return;
+    e.preventDefault();
+    adaptador.rueda(e);
+  }, noPasivo);
+  signal?.addEventListener("abort", () => {
+    cancelar();
+    if (canvas.style?.touchAction === "none") canvas.style.touchAction = accionAnterior;
+  }, {once:true});
+  return Object.freeze({cancelar, actual:() => gesto});
+}
+
 // Default Android component: bind the host's existing canvas and toolbar to
 // one lifetime. The host owns workers, guest sessions, OPFS and layout/input
 // policy; mounting this component never opens an APK or creates an iframe.
 const componentesAndroid = new WeakMap();
-export function montarAndroidPredeterminado({canvas, visor, raizControles, controles, interfaz} = {}) {
+export function montarAndroidPredeterminado({canvas, visor, raizControles, controles, interfaz, gestos} = {}) {
   if (!canvas?.ownerDocument || raizControles?.ownerDocument !== canvas.ownerDocument ||
       componentesAndroid.has(canvas))
     throw new TypeError('La superficie Android necesita su propio lienzo y controles.');
   const eventos = new AbortController();
   const {signal} = eventos;
   const pantalla = montarVisorAndroid(canvas, visor);
+  const puntero = gestos ? montarGestosAndroid(canvas, gestos, signal) : null;
   const barra = mountEmulatorControls(raizControles, {
     ...controles,
     state:{
@@ -286,6 +355,7 @@ export function montarAndroidPredeterminado({canvas, visor, raizControles, contr
   const componente = Object.freeze({
     pintar:(modelo, opciones) => signal.aborted ? null : pantalla.pintar(modelo, opciones),
     limpiar:pantalla.limpiar,
+    puntero,
     dibujo:pantalla.dibujo,
     punto:evento => signal.aborted || !canvas.isConnected ? null : pantalla.punto(evento),
     dispose() {
@@ -301,4 +371,67 @@ export function montarAndroidPredeterminado({canvas, visor, raizControles, contr
     if (!e.persisted) componente.dispose();
   }, {signal});
   return componente;
+}
+
+
+// Guest package inventory. Hosts supply only previously verified local metadata;
+// persistence and credentials belong to each host, not the embedded emulator.
+const sumaIconoValida = /^[0-9a-f]{64}$/;
+// The PNG decoder has a separate eight-icon limit in Go. The source
+// catalog also feeds local APK preparation for rows farther down the list.
+const tamApkMax = 4 * 1024 * 1024;
+const tamCatalogoMax = 8 * 1024 * 1024;
+const cantCatalogoMax = 32;
+
+function fichasPorPaquete(fichas, actual) {
+  const mapa = new Map();
+  for (const f of [...fichas, actual]) {
+    if (!f || typeof f.paquete !== 'string' || !f.paquete || typeof f.etiqueta !== 'string' || !f.etiqueta) continue;
+    mapa.set(f.paquete, f);
+  }
+  return mapa;
+}
+
+export function conInventarioAndroid(rom, fichas, actual, iconos = []) {
+  const apps = new Map();
+  for (const f of fichasPorPaquete(fichas, actual).values())
+    apps.set(f.paquete, {paquete:f.paquete, etiqueta:f.etiqueta, actividad:f.actividad || ''});
+  for (const i of iconos) {
+    const fila = apps.get(i.paquete);
+    if (fila && sumaIconoValida.test(i.sha256)) fila.iconoSha256 = i.sha256;
+  }
+  return { ...rom, apps:[...apps.values()] };
+}
+
+export async function iconosDeInventarioAndroid(fichas, actual, cargar) {
+  const iconos = [], vistos = new Set();
+  let restante = tamCatalogoMax, intentos = 0;
+  for (const f of fichasPorPaquete(fichas, actual).values()) {
+    if (intentos >= cantCatalogoMax || restante < 4) break;
+    if (!sumaIconoValida.test(f.sha256) || vistos.has(f.sha256) ||
+        !Number.isInteger(f.bytes) || f.bytes < 4 || f.bytes > tamApkMax || f.bytes > restante) continue;
+    intentos++;
+    try {
+      const datos = f.datos ?? await cargar(f.sha256, f);
+      if (!(datos instanceof Uint8Array) || datos.length !== f.bytes) continue;
+      restante -= datos.length;
+      vistos.add(f.sha256);
+      iconos.push({paquete:f.paquete, sha256:f.sha256, datos});
+    } catch { /* A missing or corrupt APK is never an icon source. */ }
+  }
+  return iconos;
+}
+
+export function catalogoIconosAndroid(nonce, iconos) {
+  if (!/^[0-9a-f]{32}$/.test(nonce) || !Array.isArray(iconos) ||
+      !iconos.length || iconos.length > cantCatalogoMax) throw new Error('catálogo efímero inválido');
+  const datos = new Map();
+  let total = 0;
+  for (const i of iconos) {
+    if (!i || !sumaIconoValida.test(i.sha256) || datos.has(i.sha256) ||
+        !(i.datos instanceof Uint8Array) || i.datos.length < 4 || i.datos.length > tamApkMax ||
+        (total += i.datos.length) > tamCatalogoMax) throw new Error('iconos locales inválidos');
+    datos.set(i.sha256, i.datos);
+  }
+  return {nonce, datos};
 }
