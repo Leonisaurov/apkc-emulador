@@ -1,6 +1,7 @@
 const {chromium}=require('playwright');
 const assert=require('node:assert/strict'), crypto=require('node:crypto'), fs=require('node:fs');
-const [origin,jar]=process.argv.slice(2);
+const [origin,jar,mode]=process.argv.slice(2);
+assert(mode===undefined||mode==='--verify-resume');
 const sha='8136f4da83cfb300d176ec94c820be86c3552484a12aedd1273bbf2501695012';
 assert(/^http:\/\/127\.0\.0\.1:\d+$/.test(origin));
 const bytes=fs.readFileSync(jar);
@@ -86,6 +87,32 @@ assert.equal(crypto.createHash('sha256').update(bytes).digest('hex'),sha);
   await shot('zoomed');
   const commands=await page.evaluate(()=>window.fractalPointer);
   assert.match(commands.join(';'),/^P 1 [\d ]+;(?:M [\d ]+;)+R 1 [\d ]+$/);
+  if (mode==='--verify-resume') {
+   const fingerprint=f=>crypto.createHash('sha256').update(Buffer.from(f.data)).digest('hex');
+   let previous='', consecutive=0;
+   const settled=await until(f=>{
+    if (f.palette<25||changed(f)<=before.data.length/3*.2) return false;
+    const digest=fingerprint(f);
+    consecutive=digest===previous?consecutive+1:1;
+    previous=digest;
+    return consecutive>=3;
+   },'the zoomed application frame did not settle');
+   const vmId=await page.evaluate(()=>{window.expectedFractalVM=window.vm;return Boolean(window.expectedFractalVM);});
+   assert(vmId);
+   await page.getByRole('button',{name:'Ver consola',exact:true}).tap();
+   assert(await canvas.isHidden());
+   await page.setViewportSize({width:825,height:425});
+   await page.waitForFunction(()=>innerWidth===825&&innerHeight===425);
+   await page.getByRole('button',{name:'Ver ventana',exact:true}).tap();
+   await canvas.waitFor();
+   const painted=await page.evaluate(()=>window.frames);
+   await refresh.tap();
+   await page.waitForFunction(n=>window.frames>n,painted,{timeout:65000});
+   const resumed=await sample();
+   assert.equal(fingerprint(resumed),fingerprint(settled),'fresh frame changed the zoomed document after rotation');
+   assert(await page.evaluate(()=>window.vm===window.expectedFractalVM));
+   console.log('APKC_AUTHOR_FRACTAL_ZOOM_RETAINED_AFTER_TTY_AND_ROTATION',fingerprint(resumed));
+  }
   await page.getByRole('button',{name:'Cerrar sesión'}).tap();
   await page.waitForFunction(()=>window.vm===null,null,{timeout:30000});
   assert.deepEqual([denied,errors],[[],[]]);

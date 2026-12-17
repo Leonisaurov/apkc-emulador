@@ -33,6 +33,21 @@ Marcador: `APKC_AUTHOR_FRACTAL_JAR_TOUCH_X11_REDRAW_OK`.
 No se probaron los controles fuera del recorte X11 de 640 × 480,
 la vista completa ni un móvil físico.
 
+## Conservar la ampliación al cambiar de vista
+
+Añade `--verify-resume` a la orden de ejecución. Tras ampliar por
+arrastre, espera tres muestras iguales del dibujo ampliado. Abre la
+consola, gira de 425 × 825 a 825 × 425, vuelve a la ventana y espera
+otro cuadro aceptado por el puente. La muestra RGB debe coincidir con
+la ampliación anterior y la VM debe ser la misma.
+
+Esta prueba pasó en Chromium táctil con el JAR original:
+13 144 de 14 976 muestras cambiaron tras el arrastre y la ampliación
+se conservó al volver. El cierre normal liberó la VM y no hubo errores
+de página ni solicitudes fuera del sitio de pruebas. No se probó
+arrastrar en horizontal, un teléfono físico ni persistencia al
+reiniciar.
+
 ## Diagnóstico optativo del foco nativo
 
 En un **worktree descartable** aplica el parche de diagnóstico y recompila
