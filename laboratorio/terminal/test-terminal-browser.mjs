@@ -1012,8 +1012,15 @@ try{
   assert.match(await visibleRows.nth(1).innerText(),/^FGABCD/);
   assert.equal(await visibleRows.nth(2).getByText("FGHI",{exact:true}).evaluate(n=>getComputedStyle(n).color),"rgb(255, 0, 0)");
   console.log("APKC_CHROMIUM_VT_DECCRA_OVERLAP_RENDERED_OK");
-  const ttyBytes=(cap,n)=>[...execFileSync("tput",["-T","xterm-256color",cap,String(n)])];
-  const up=ttyBytes("indn",2),down=ttyBytes("rin",1);
+  const scrollDb=await mkdtemp(join(tmpdir(),"apkc-scroll-terminfo-"));
+  let up,down;
+  try{
+    const source=fileURLToPath(new URL("./terminfo/apkc-256color.ti",root));
+    const env={...process.env, TERM:"apkc-256color", TERMINFO:scrollDb, TERMINFO_DIRS:scrollDb, HOME:scrollDb, LC_ALL:"C"};
+    execFileSync("tic",["-x","-o",scrollDb,source],{env});
+    const scrollBytes=(cap,n)=>[...execFileSync("tput",[cap,String(n)],{env})];
+    up=scrollBytes("indn",2);down=scrollBytes("rin",1);
+  }finally{await rm(scrollDb,{recursive:true,force:true});}
   assert.deepEqual(up,[27,91,50,83]);
   assert.deepEqual(down,[27,91,49,84]);
   await page.evaluate(()=>window.apkcTerminalFixture.output(new TextEncoder().encode(

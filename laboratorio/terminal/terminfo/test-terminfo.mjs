@@ -43,6 +43,23 @@ try{
   assert.equal(cap("sgr","0","0","0","0","0","0","0","1","1"),"\x1b(0\x1b[0m");
   assert.equal(cap("rep","88","1"),"X");
   assert.equal(cap("rep","88","38"),"X\x1b[37b");
+  // Multi-line scrolling uses the application's active band, preserving its
+  // footer, header and cursor, including during the reverse scroll.
+  const scrollModel=new TerminalModel(16,8);
+  const scrollWrite=(...parts)=>scrollModel.write(Buffer.from(parts.join("")));
+  for(const [i,row] of ["HEADER","B","C","D","E","F","G","FOOTER"].entries())
+    scrollWrite(cap("cup",String(i),"0"),row);
+  scrollWrite(cap("csr","1","6"),cap("cup","7","4"));
+  const text=()=>scrollModel.screen.grid.map(row=>row.map(c=>c.ch).join("").trimEnd());
+  assert.equal(cap("indn","2"),"\x1b[2S");
+  scrollWrite(cap("indn","2"));
+  assert.deepEqual(text(),["HEADER","D","E","F","G","","","FOOTER"]);
+  assert.deepEqual([scrollModel.screen.x,scrollModel.screen.y],[4,7]);
+  assert.equal(cap("rin","3"),"\x1b[3T");
+  scrollWrite(cap("rin","3"));
+  assert.deepEqual(text(),["HEADER","","","","D","E","F","FOOTER"]);
+  assert.deepEqual([scrollModel.screen.x,scrollModel.screen.y],[4,7]);
+
   const model=new TerminalModel(16,8);
   const write=(...parts)=>model.write(Buffer.from(parts.join("")));
   write(cap("clear"),"original",cap("smcup"),cap("cup","2","3"),cap("setaf","196"),cap("setab","25"),"A",cap("op"),"B");
