@@ -15,6 +15,9 @@
   <div class="previa-opciones-contenido">
     <label><input type="checkbox" id="permisoAlmacen"> Permitir almacenamiento virtual al abrir una APK</label>
     <small id="ayuda-almacenamiento">Solo para la próxima apertura y los permisos que esa APK declare. No da acceso al dispositivo.</small>
+    <label><input type="checkbox" id="reusarPermisos" autocomplete="off" aria-describedby="ayuda-reusar-permisos"> Restaurar permisos guardados en la próxima apertura</label>
+    <small id="ayuda-reusar-permisos">Solo si la APK coincide byte por byte. Si no hay una decisión guardada, no se concede nada.</small>
+    <button id="guardarPermisos" class="previa-control" type="button" disabled>Guardar permisos virtuales actuales</button>
     <div id="config-pantalla"></div>
     <div id="config-locale"></div>
     <button id="aplicarIdiomaActivo" class="previa-control" type="button" disabled>Aplicar idioma y reiniciar la app</button>

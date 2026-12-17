@@ -11,10 +11,19 @@ reemplazan.
 **Permitir almacenamiento virtual al abrir una APK** sirve para apps que
 consultan permisos desde el arranque. Debe seleccionarse expresamente, se
 consume con la próxima apertura y solo se aplica a permisos modelados que
-declare el manifiesto leído del APK que se abre. Nada se guarda para otra
-apertura. En las apps antiguas, la escritura puede implicar lectura; se
+declare el manifiesto leído del APK que se abre. Es independiente de guardar
+una decisión. En las apps antiguas, la escritura puede implicar lectura; se
 muestra ese estado y no se permite conceder escritura si implicaría una
 lectura no declarada.
+
+El emulador habitual también permite **Guardar permisos virtuales actuales**
+desde ⋮. Solo guarda las concesiones explícitas de almacenamiento virtual
+para esos bytes exactos, en este navegador. Al volver a abrir, los permisos
+siguen denegados salvo que marques **Restaurar permisos guardados en la
+próxima apertura**. La casilla se consume una vez, no se combina con la
+opción de permitir todo el almacenamiento y no restaura nada para otro SHA-256
+(incluso si coincide el nombre o el paquete). Guardar con todos denegados
+reemplaza una decisión guardada anterior.
 
 La [superficie compartida](../SHARED-EMULATOR.md) ofrece el mismo panel de
 permisos para la APK activa, sin afectar al almacenamiento del navegador.

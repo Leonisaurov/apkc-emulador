@@ -167,6 +167,49 @@ with ThreadingHTTPServer(("127.0.0.1", 0), partial(SimpleHTTPRequestHandler, dir
             pedir("Petición 1: 0/-1 PM 0/-1/-1")
             reiniciar()
             pedir("Petición 1: -1/-1 PM -1/-1/-1")
+            # Save only after an explicit live grant on the exact active SHA.
+            abrir()
+            popup.get_by_role("button", name="Conceder " + permiso).click()
+            expect(popup.get_by_role("button", name="Revocar " + permiso)).to_be_enabled()
+            cerrar()
+            menu.click()
+            child.locator("#guardarPermisos").click()
+            expect(child.locator("#estado")).to_contain_text("Permisos guardados solo para esta APK")
+            menu.click()
+            reiniciar()
+            pedir("Petición 1: -1/-1 PM -1/-1/-1")  # saved is not automatically reapplied
+
+            def abrir_con_restauracion(archivo, digest):
+                anterior = int(canvas.get_attribute("data-sesion"))
+                child.get_by_role("button", name="Apagar el emulador").click()
+                menu.click()
+                reusar = child.locator("#reusarPermisos")
+                expect(reusar).not_to_be_checked()
+                reusar.evaluate("""b => { b.checked=true; b.dispatchEvent(new Event('change')); }""")
+                expect(reusar).not_to_be_checked()  # no JS-driven opt-in
+                reusar.check()
+                expect(child.locator("#permisoAlmacen")).not_to_be_checked()
+                menu.click()
+                child.locator("#apk").set_input_files(archivo)
+                expect(canvas).to_have_attribute("data-sesion", str(anterior+1), timeout=60000)
+                expect(apk_activa).to_contain_text(digest, timeout=60000)
+                expect(canvas).to_have_attribute("data-instancias-sesion", "1", timeout=60000)
+                expect(canvas).to_have_attribute("aria-busy", "false", timeout=60000)
+                expect(reusar).not_to_be_checked()
+
+            abrir_con_restauracion(str(pedido), hash_apk)
+            pedir("Petición 1: 0/-1 PM 0/-1/-1")  # explicit choice restores only supported read
+            # Same package and name, different file digest (valid ZIP comment).
+            cambiado = bytearray(pedido.read_bytes())
+            comentario = b"distinta revision de APK de prueba"
+            assert cambiado[-22:-18] == b"PK\x05\x06" and cambiado[-2:] == bytes(2)
+            cambiado[-2:] = len(comentario).to_bytes(2, "little")
+            cambiado += comentario
+            otro = hashlib.sha256(cambiado).hexdigest()[:8]
+            assert otro != hash_apk
+            abrir_con_restauracion({"name": pedido.name, "mimeType": "application/vnd.android.package-archive",
+                                    "buffer": bytes(cambiado)}, otro)
+            pedir("Petición 1: -1/-1 PM -1/-1/-1")
             assert not errors, errors
             assert all(r.startswith(root) for r in requests), requests
             print(f"PAGES_EXPLICIT_VIRTUAL_PERMISSION_REQUEST_DENY_ALLOW_REVOKE_RESET_OK mobile={mobile}", flush=True)

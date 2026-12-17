@@ -7,16 +7,43 @@ const ALCANCE_STORAGE = new Set([
   'android.permission.WRITE_EXTERNAL_STORAGE',
 ]);
 
-export function argumentosPermisosAlAbrir(paquete, modelo) {
+export function argumentosPermisosAlAbrir(paquete, modelo, elegidos = null) {
   if (!paquete || modelo?.paquete !== paquete || !Array.isArray(modelo.declarados)) return [];
   const declarados = modelo.declarados.filter(p => p?.editable === true && ALCANCE_STORAGE.has(p.nombre));
-  return [...new Set(declarados.map(p => p.nombre))].flatMap(nombre => ['--permiso', nombre]);
+  return [...new Set(declarados.map(p => p.nombre))]
+    .filter(nombre => elegidos === null || elegidos.includes(nombre))
+    .flatMap(nombre => ['--permiso', nombre]);
 }
 
 export function permisoVirtualEditable(paquete, modelo, nombre) {
   return typeof nombre === 'string' && ALCANCE_STORAGE.has(nombre) &&
     !!paquete && modelo?.paquete === paquete && Array.isArray(modelo.declarados) &&
     modelo.declarados.some(p => p?.nombre === nombre && p.editable === true);
+}
+
+const clavePermisosGuardados = sha => /^[a-f0-9]{64}$/.test(sha || '')
+  ? 'apkc-emulador:permisos-virtuales-v1:' + sha : null;
+
+export function guardarPermisosVirtuales(storage, sha, paquete, modelo) {
+  const clave = clavePermisosGuardados(sha);
+  if (!clave || !paquete || modelo?.paquete !== paquete || !Array.isArray(modelo.declarados)) return false;
+  const concedidos = modelo.declarados.filter(p => p?.explicito === true &&
+    permisoVirtualEditable(paquete, modelo, p.nombre)).map(p => p.nombre);
+  try {
+    storage.setItem(clave, JSON.stringify({ paquete, concedidos: [...new Set(concedidos)] }));
+    return true;
+  } catch { return false; }
+}
+
+export function restaurarPermisosVirtuales(storage, sha, paquete, modelo) {
+  const clave = clavePermisosGuardados(sha);
+  if (!clave || !paquete) return [];
+  try {
+    const ficha = JSON.parse(storage.getItem(clave));
+    if (ficha?.paquete !== paquete || !Array.isArray(ficha.concedidos) ||
+        ficha.concedidos.length > ALCANCE_STORAGE.size || !ficha.concedidos.every(p => ALCANCE_STORAGE.has(p))) return [];
+    return argumentosPermisosAlAbrir(paquete, modelo, ficha.concedidos);
+  } catch { return []; }
 }
 
 export function crearControlPermisosSimulados(montaje, cambiar, {contenedor, clave='standalone'} = {}) {

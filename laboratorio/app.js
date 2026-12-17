@@ -4,7 +4,7 @@ import { oyenteEnPunto, editableEnPunto, textoEditableDe, controlDialogoEnPunto 
 import { crearHost } from './host.js';
 import { crearControlLocaleApp } from './locale-app.js';
 import { crearControlMarco } from './pantalla-marco.js';
-import { crearControlPermisosSimulados, argumentosPermisosAlAbrir, permisoVirtualEditable } from './permisos-simulados.mjs';
+import { crearControlPermisosSimulados, argumentosPermisosAlAbrir, permisoVirtualEditable, guardarPermisosVirtuales, restaurarPermisosVirtuales } from './permisos-simulados.mjs';
 import { montarAndroidPredeterminado, actualizarRecursosEnSesion } from './shared-emulator.mjs';
 import { identidadInstalada, listarInstaladas, guardarInstalada, abrirInstalada, conInventario, iconosDeInventario } from './instaladas.mjs';
 
@@ -14,11 +14,29 @@ import { crearControlMetodoExacto } from './metodo-exacto.js';
 const $ = id => document.getElementById(id);
 const modoCompartido = new URLSearchParams(location.search).get('superficie') === '1';
 let titularCompartido = null;
-const permisoInicial = $('permisoAlmacen');
-let permisoInicialElegido = false;
-permisoInicial.addEventListener('change', evento => {
-  if (evento.isTrusted) permisoInicialElegido = permisoInicial.checked;
-  else permisoInicial.checked = permisoInicialElegido;
+const permisoInicial = $('permisoAlmacen'), reusarPermisos = $('reusarPermisos');
+const guardarPermisos = $('guardarPermisos');
+let permisoProximaApertura = null;
+function pintarEleccionPermisos() {
+  permisoInicial.checked = permisoProximaApertura === 'todos';
+  reusarPermisos.checked = permisoProximaApertura === 'guardados';
+}
+for (const [caja, tipo] of [[permisoInicial, 'todos'], [reusarPermisos, 'guardados']]) {
+  caja.addEventListener('change', evento => {
+    if (evento.isTrusted && !ocupado && !ultimo && !modoCompartido)
+      permisoProximaApertura = caja.checked ? tipo : null;
+    pintarEleccionPermisos();
+  });
+}
+pintarEleccionPermisos();
+guardarPermisos.addEventListener('click', evento => {
+  if (!evento.isTrusted || modoCompartido || ocupado || !host.activo() || !ultimo || !apkActiva?.hash) return;
+  let guardado = false;
+  try {
+    guardado = guardarPermisosVirtuales(localStorage, apkActiva.hash, modelo?.paquete, modelo?.ejecucion?.permisosSimulados);
+  } catch { /* Safari/private mode can deny storage access */ }
+  status(guardado ? 'Permisos guardados solo para esta APK. Elige restaurarlos al volver a abrirla.'
+    : 'No se pudieron guardar los permisos virtuales de esta APK.');
 });
 const localeApp = crearControlLocaleApp($('config-locale'));
 const canvas = $('vista-previa'), marco = $('marco'), estado = $('estado'), registro = $('registro');
@@ -112,7 +130,10 @@ function controles() {
   $('abrirInstalada').disabled = ocupado || !$('instaladas').value;
   actualizarPermisosApp();
   metodoExacto.actualizar();
-  permisoInicial.disabled = ocupado || !!ultimo;
+  permisoInicial.disabled = reusarPermisos.disabled = modoCompartido || ocupado || !!ultimo;
+  guardarPermisos.disabled = modoCompartido || ocupado || !ultimo || !apkActiva?.hash ||
+    !modelo?.ejecucion?.permisosSimulados?.declarados?.some(p => permisoVirtualEditable(modelo.paquete,
+      modelo.ejecucion.permisosSimulados, p?.nombre));
   actualizarMenuApp();
   const encendido = ocupado || !!ultimo;
   const energia = $('cerrar');
@@ -273,8 +294,11 @@ async function arrancar(file, yaInstalada = false, titular = null, bytesComproba
   const idiomaArranque = localeApp.argumentos();
   return trabajo(async turno => {
     // Capturar una elección explícita antes de cualquier await y consumirla incluso si la APK falla.
-    const autorizarAlAbrir = permisoInicialElegido && permisoInicial.checked;
-    permisoInicialElegido = permisoInicial.checked = false;
+    const modoPermisosAlAbrir = modoCompartido ? null
+      : permisoProximaApertura === 'guardados' && reusarPermisos.checked ? 'guardados'
+      : permisoProximaApertura === 'todos' && permisoInicial.checked ? 'todos' : null;
+    permisoProximaApertura = null;
+    pintarEleccionPermisos();
 
     // No conserva una pantalla que pertenezca a otro APK, tampoco si el nuevo es inválido.
     marcarApkActiva(null); modelo = null; desplazamiento = 0; ultimo = null; rutaRom = null; observadas.clear(); pendientesEntrada.clear(); cerrarCampo(); pintar();
@@ -310,9 +334,13 @@ async function arrancar(file, yaInstalada = false, titular = null, bytesComproba
             throw Error('El estado guardado del APK no es válido.');
         }
         const estatico = await ejecutar(['preview', '--sin-ejecutar', rutaAPK], turno);
-        if (autorizarAlAbrir) {
+        if (modoPermisosAlAbrir === 'todos') {
           permisosIniciales = argumentosPermisosAlAbrir(estatico.paquete, estatico.permisosSimulados);
           if (!permisosIniciales.length) avisoBiblioteca = 'Esta APK no declara almacenamiento virtual configurable';
+        } else if (modoPermisosAlAbrir === 'guardados') {
+          try {
+            permisosIniciales = restaurarPermisosVirtuales(localStorage, hash, estatico.paquete, estatico.permisosSimulados);
+          } catch { /* Default to no grant if storage is unavailable. */ }
         }
         try { identidad = identidadInstalada(estatico, file.name); }
         catch (e) { avisoBiblioteca = e.message; }
