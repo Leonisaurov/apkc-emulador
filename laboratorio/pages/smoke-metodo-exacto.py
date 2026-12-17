@@ -14,6 +14,7 @@ parser.add_argument("site", type=Path, help="fresh built apkc-emulador site")
 parser.add_argument("fixtures", type=Path, help="output of crea-fixtures-recarga.sh")
 parser.add_argument("--chromium")
 parser.add_argument("--touch", action="store_true")
+parser.add_argument("--hosted", action="store_true", help="SDK-free fixtures from hosted-menu-fixture.sh")
 args = parser.parse_args()
 site = args.site.resolve(strict=True)
 assert site.name == "apkc-emulador"
@@ -21,7 +22,9 @@ with ZipFile(args.fixtures / "codigo.apk") as apk:
     codigo = apk.read("classes.dex")
 with ZipFile(args.fixtures / "original.apk") as apk:
     original = apk.read("classes.dex")
-with ZipFile(args.fixtures / "paquete.apk") as apk:
+paquete = "com.hola.contador" if args.hosted else "com.apkc.lab"
+ajena = args.fixtures.parent / "simulated-permission.apk" if args.hosted else args.fixtures / "paquete.apk"
+with ZipFile(ajena) as apk:
     ajeno = apk.read("classes.dex")
 
 with ThreadingHTTPServer(("127.0.0.1", 0), partial(SimpleHTTPRequestHandler, directory=site.parent)) as server:
@@ -88,17 +91,19 @@ with ThreadingHTTPServer(("127.0.0.1", 0), partial(SimpleHTTPRequestHandler, dir
             menu.click()
             trigger.click()
             expect(dialog).to_be_visible()
-            expect(page.locator("#paqueteMetodoExacto")).to_have_text("com.apkc.lab")
-            page.locator("#firmaMetodoExacto").fill(firma)
+            expect(page.locator("#paqueteMetodoExacto")).to_have_text(paquete)
+            if firma:
+                page.locator("#firmaMetodoExacto").fill(firma)
             with page.expect_file_chooser() as picker:
                 page.locator("#archivoMetodoExacto").click()
             picker.value.set_files(
                 {"name": nombre + ".dex", "mimeType": "application/octet-stream", "buffer": dex})
             expect(apply).to_be_disabled()
             page.locator("#propioMetodoExacto").check()
-            expect(apply).to_be_enabled()
+            if firma:
+                expect(apply).to_be_enabled()
 
-        exacta = "Lcom/apkc/lab/MainActivity$1;/onClick(Landroid/view/View;)V"
+        exacta = "L" + paquete.replace(".", "/") + "/MainActivity$1;/onClick(Landroid/view/View;)V"
         esperar("0")
         sumar()
         esperar("1")
@@ -114,10 +119,24 @@ with ThreadingHTTPServer(("127.0.0.1", 0), partial(SimpleHTTPRequestHandler, dir
         expect(status).to_contain_text("el método seleccionado no está declarado")
         esperar("1")
         seleccionar("otro-proyecto", ajeno, exacta)
+        expect(page.locator("#estadoMetodosExactos")).to_contain_text("no declara métodos con cuerpo")
+        expect(page.locator("#inventarioMetodoExacto")).to_be_hidden()
         apply.click()
         expect(status).to_contain_text("el DEX no declara")
         esperar("1")
-        seleccionar("compilado", codigo, exacta)
+        seleccionar("no-es-dex", b"dex\x00", "")
+        expect(page.locator("#estadoMetodosExactos")).to_contain_text("No se pudo leer el índice")
+        expect(page.locator("#inventarioMetodoExacto")).to_be_hidden()
+        expect(apply).to_be_disabled()
+        page.locator("#cancelarMetodoExacto").click()
+        seleccionar("compilado", codigo, "")
+        expect(page.locator("#inventarioMetodoExacto")).to_be_visible()
+        page.locator("#buscarMetodoExacto").fill("onClick")
+        opcion=page.locator("#elegirMetodoExacto")
+        expect(opcion.locator("option").nth(1)).to_have_attribute("value",exacta)
+        opcion.press("ArrowDown")
+        expect(page.locator("#firmaMetodoExacto")).to_have_value(exacta)
+        expect(apply).to_be_enabled()
         apply.click()
         expect(status).to_contain_text("Método actualizado en esta sesión")
         esperar("1")

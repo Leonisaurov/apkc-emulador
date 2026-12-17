@@ -47,6 +47,11 @@ jobs:
           # Neither fixtures nor the venv are in the uploaded Pages tree.
           "$PY" laboratorio/pages/smoke-menu-android.py "$RUNNER_TEMP/apkc-emulador" \
             "$RUNNER_TEMP/emulator-fixtures/menu.apk" "$RUNNER_TEMP/emulator-fixtures/plain.apk" --hosted-exact-denial
+      - name: Verify local DEX method discovery and exact guest body replacement
+        run: |
+          PY="$RUNNER_TEMP/emulator-browser/bin/python"
+          "$PY" laboratorio/pages/smoke-metodo-exacto.py "$RUNNER_TEMP/apkc-emulador" "$RUNNER_TEMP/emulator-fixtures/reload" --hosted
+          "$PY" laboratorio/pages/smoke-metodo-exacto.py "$RUNNER_TEMP/apkc-emulador" "$RUNNER_TEMP/emulator-fixtures/reload" --hosted --touch
       - name: Verify the shared Android Menu and session ownership
         run: |
           "$RUNNER_TEMP/emulator-browser/bin/python" laboratorio/pages/smoke-menu-compartido.py "$RUNNER_TEMP/apkc-emulador" \

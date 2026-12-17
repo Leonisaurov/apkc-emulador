@@ -1,3 +1,5 @@
+import {listarMetodosDex} from "./metodos-dex.mjs";
+
 // Dialog only supplies a local DEX from the developer's own project. The exact
 // original method declaration and body-only compatibility are verified by Go.
 export function crearControlMetodoExacto(montaje, obtenerFicha, aplicar) {
@@ -18,6 +20,11 @@ export function crearControlMetodoExacto(montaje, obtenerFicha, aplicar) {
       autocomplete="off" autocapitalize="off" spellcheck="false"
       placeholder="Lmi/app/Clase;/metodo()V"></label>
     <label>Archivo DEX <input id="archivoMetodoExacto" type="file" accept=".dex" required></label>
+    <div id="inventarioMetodoExacto" hidden>
+      <label>Buscar método en el DEX <input id="buscarMetodoExacto" type="search" maxlength="1600" autocomplete="off"></label>
+      <label>Métodos de esta app <select id="elegirMetodoExacto" aria-describedby="estadoMetodosExactos"></select></label>
+    </div>
+    <small id="estadoMetodosExactos" role="status"></small>
     <label class="confirmacion-metodo"><input id="propioMetodoExacto" type="checkbox" required> Es mi aplicación o mi proyecto de prueba</label>
     <div class="acciones-metodo"><button type="button" class="previa-control" id="cancelarMetodoExacto">Cancelar</button>
       <button class="previa-control" id="aplicarMetodoExacto" type="submit" disabled>Aplicar al método</button></div>
@@ -27,7 +34,47 @@ export function crearControlMetodoExacto(montaje, obtenerFicha, aplicar) {
   const archivo = form.querySelector('#archivoMetodoExacto');
   const propio = form.querySelector('#propioMetodoExacto');
   const aplicarBoton = form.querySelector('#aplicarMetodoExacto');
+  const inventario = form.querySelector('#inventarioMetodoExacto');
+  const buscar = form.querySelector('#buscarMetodoExacto'), elegir = form.querySelector('#elegirMetodoExacto');
+  const estado = form.querySelector('#estadoMetodosExactos');
   let ficha = null, archivoElegido = null, confirmado = false, permiteElegir = false;
+  let metodos = [], lectura = 0;
+  function pintarMetodos() {
+    const termino = buscar.value.trim().toLowerCase();
+    const visibles = metodos.filter(m=>m.toLowerCase().includes(termino));
+    elegir.replaceChildren(new Option('Selecciona un método', ''),
+      ...visibles.slice(0,150).map(m=>new Option(m,m)));
+    inventario.hidden = !metodos.length;
+    estado.textContent = visibles.length > 150
+      ? `150 de ${visibles.length} métodos; filtra para ver los demás.`
+      : visibles.length ? `${visibles.length} métodos con cuerpo.` : 'Sin métodos coincidentes.';
+  }
+  buscar.addEventListener('input',pintarMetodos);
+  elegir.addEventListener('change',e=>{
+    if (!e.isTrusted || !ficha || !dialogo.open || !metodos.includes(elegir.value)) return;
+    firma.value=elegir.value;
+    actualizaFormulario();
+  });
+  async function leerMetodos(file) {
+    const token = ++lectura, activa = ficha;
+    metodos = []; elegir.replaceChildren(); inventario.hidden = true; buscar.value = ''; estado.textContent = '';
+    if (!file || !activa) return;
+    if (!/\.dex$/i.test(file.name) || file.size===0 || file.size>2*1024*1024) {
+      estado.textContent = 'Selecciona un DEX de hasta 2 MiB.';
+      return;
+    }
+    const vigente = ()=>token===lectura && ficha===activa && archivoElegido===file && dialogo.open && !!obtenerFicha(activa);
+    estado.textContent = 'Leyendo las firmas de este DEX…';
+    try {
+      const bytes=new Uint8Array(await file.arrayBuffer());
+      if (!vigente()) return;
+      metodos=listarMetodosDex(bytes,activa.paquete);
+      pintarMetodos();
+      if(!metodos.length) estado.textContent = 'Este DEX no declara métodos con cuerpo para la app activa.';
+    } catch {
+      if(vigente()) estado.textContent = 'No se pudo leer el índice del DEX.';
+    }
+  }
   function actualizaFormulario() {
     aplicarBoton.disabled = !ficha || !archivoElegido || !confirmado || !firma.value.trim();
   }
@@ -35,6 +82,7 @@ export function crearControlMetodoExacto(montaje, obtenerFicha, aplicar) {
     ficha = archivoElegido = null;
     confirmado = permiteElegir = false;
     form.reset();
+    void leerMetodos(null);
     actualizaFormulario();
   }
   boton.addEventListener('click', e => {
@@ -56,6 +104,7 @@ export function crearControlMetodoExacto(montaje, obtenerFicha, aplicar) {
     archivoElegido = permiteElegir ? archivo.files[0] || null : null;
     permiteElegir = false;
     if (!archivoElegido) archivo.value = '';
+    void leerMetodos(archivoElegido);
     actualizaFormulario();
   });
   archivo.addEventListener('cancel', () => { permiteElegir = false; });
