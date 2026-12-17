@@ -197,3 +197,14 @@ body.previa-expandida .previa-marco{border-color:transparent;padding:4px}
 }
 #montaje-compartido>section.apkc-superficie-expandida{position:fixed;inset:0;z-index:15;}
 @media(pointer:coarse){#montaje-compartido button{min-height:44px;}}
+/* App menu occupies its own row; it must never sit underneath the canvas. */
+#montaje-compartido>section:has(>.apkc-menu-compartido:not([hidden])){
+  grid-template-rows:auto auto minmax(0,1fr) auto;
+}
+#montaje-compartido .apkc-menu-compartido{
+  display:flex;flex-wrap:wrap;justify-content:center;gap:4px;
+  inline-size:100%;max-block-size:min(30dvh,12rem);overflow:auto;
+}
+#montaje-compartido .apkc-menu-compartido button{
+  max-inline-size:100%;overflow-wrap:anywhere;white-space:normal;
+}

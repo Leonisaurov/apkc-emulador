@@ -189,14 +189,21 @@ function ajustarMarco() {
 }
 new ResizeObserver(ajustarMarco).observe(marco.parentElement);
 function vigente(turno) { if (turno !== epoca) throw Error('Operación cancelada'); }
-async function ejecutar(argv, turno) {
+async function ejecutar(argv, turno, {menuOpcional=false}={}) {
   const esOrdenViva = argv[0] === 'preview' && argv.includes('--sesion');
   // El volcado se produce desde la misma máquina viva; no se repiten los clics.
   if (esOrdenViva && rutaRom && !argv.includes('--avanzar') && !argv.includes('--permiso-virtual')) argv = [...argv,'--guardar-rom',rutaRom];
   const r = await host.pedir({ tipo: 'ejecutar', argv });
   vigente(turno);
-  if (r.codigo !== 0) throw Error('APKC devolvió ' + r.codigo + ': ' + String(r.consola || r.error || '').slice(0, 1000));
   const m = modeloDeSalida(r.consola);
+  if (r.codigo !== 0) {
+    // A missing guest callback is an explicit, non-fatal answer.
+    if (menuOpcional && r.codigo === 2 && m?.actividad && m.paquete === modelo?.paquete &&
+        m.actividad === modelo?.actividad &&
+        m.ejecucion?.error === m.actividad+' no tiene onCreateOptionsMenu(Menu): no hay menú de opciones que abrir')
+      return null;
+    throw Error('APKC devolvió ' + r.codigo + ': ' + String(r.consola || r.error || '').slice(0, 1000));
+  }
   if (!m) throw Error('La ejecución no devolvió un modelo de pantalla compatible');
   if (r.instanciasSesion !== undefined) canvas.dataset.instanciasSesion = String(r.instanciasSesion);
   for (const k of ['avisos', 'errores', 'noSoportado']) {
@@ -685,9 +692,10 @@ async function prepararSuperficieCompartida() {
               typeof vista === 'string' && vista.length>0 && vista.length<=160 &&
               nodosAplanados(modelo).some(v=>v.nodo?.idRef===vista)) args=['--pulsar',vista];
             else throw Error('Acción no disponible en la superficie compartida.');
-            const nuevo = await ejecutar(['preview','--sesion',String(ficha.identidad.sesion),...args],turno);
+            const nuevo = await ejecutar(['preview','--sesion',String(ficha.identidad.sesion),...args],turno,
+              {menuOpcional:accion === 'menu'});
             exige(ficha);
-            presentar(nuevo,true);
+            if (nuevo) presentar(nuevo,true);
             return modelo;
           },ficha);
         },

@@ -31,7 +31,7 @@ export function montarSuperficieAndroid(root, {clave, transporte, obtenerReferen
   const listaMenu=botonMenu?doc.createElement("div"):null;
   if(botonMenu) {
     botonMenu.type="button";botonMenu.textContent="Menú Android";
-    listaMenu.id="menu-android-"+clave;listaMenu.hidden=true;
+    listaMenu.id="menu-android-"+clave;listaMenu.className="apkc-menu-compartido";listaMenu.hidden=true;
     listaMenu.setAttribute("role","group");listaMenu.setAttribute("aria-label","Opciones de la aplicación");
     botonMenu.setAttribute("aria-controls",listaMenu.id);
     botones.insertBefore(botonMenu,atras);
