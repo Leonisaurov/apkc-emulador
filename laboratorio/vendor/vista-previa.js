@@ -1727,6 +1727,7 @@ export function rectsEscalados(modelo, ancho, alto, tema, desplazamiento = 0, de
       // `src` y, si el panel ya lo decodificó, el mapa de bits del PNG del proyecto
       recurso: typeof nodo.recurso === "string" ? nodo.recurso : "",
       imagen,
+      imagenVista: /(?:^|\.)ImageView$/.test(String(nodo.tipo || "")),
       scaleX: Number.isFinite(nodo.scaleX) ? nodo.scaleX : 1,
       scaleY: Number.isFinite(nodo.scaleY) ? nodo.scaleY : 1,
       // el nombre del drawable (`drawable/folder`, `mipmap/ic_launcher`) viaja con los píxeles:
@@ -2635,21 +2636,29 @@ export function pintarModelo(canvas, modelo, medir) {
       pintarRobotDeLista(ctx, r.x, r.y, r.ancho, r.alto);
     }
     let xTextoFinal = xTexto;
-    if (bitmap && typeof ctx.drawImage === "function") {
+    // Solo ImageView sin etiqueta centra el drawable en el área de contenido.
+    // La caja exterior que usa el hit-test y las filas con icono/texto no cambian.
+    const esImagenPura = r.imagenVista && !r.texto;
+    const ix = esImagenPura ? r.relleno.izq * marcoRect.escala : 0;
+    const iy = esImagenPura ? r.relleno.arr * escalaYMarco : 0;
+    const iwCaja = r.ancho - ix - (esImagenPura ? r.relleno.der * marcoRect.escala : 0);
+    const ihCaja = r.alto - iy - (esImagenPura ? r.relleno.aba * escalaYMarco : 0);
+    const hayContenidoImagen = iwCaja > 0 && ihCaja > 0;
+    if (bitmap && hayContenidoImagen && typeof ctx.drawImage === "function") {
       const iw = bitmap.width || 1, ih = bitmap.height || 1;
       // La densidad del recurso (o la del icono de la app, 160 por defecto) fija su tamaño
       // intrínseco en dp: un drawable de alta densidad no se agranda como si fuera mdpi.
       const dp = medidaDp(r.imagen, modelo.icono && modelo.icono.densidad);
       const topeW = dp ? dp.ancho * marcoRect.escala : r.ancho;
       const topeH = dp ? dp.alto * marcoRect.escala : r.alto;
-      const escalaImagen = Math.min(r.ancho / iw, r.alto / ih, topeW / iw, topeH / ih);
+      const escalaImagen = Math.min(iwCaja / iw, ihCaja / ih, topeW / iw, topeH / ih);
       const w = Math.max(1, iw * escalaImagen), h = Math.max(1, ih * escalaImagen);
       // Un renglón con imagen y texto es un `ImageView` junto a un `TextView` (las filas del
       // Gestor): el icono va a la izquierda y la etiqueta detrás, no al revés. Ningún píxel se
       // inventa: solo se coloca el bitmap que el propio nodo trae en el JSON.
       const conEtiqueta = !!r.texto && !r.boton;
       const xImagen = conEtiqueta ? r.x + r.relleno.izq * escalaTexto
-        : r.x + (r.ancho - w) / 2;
+        : r.x + ix + (iwCaja - w) / 2;
       // El hueco entre icono y etiqueta es el del adaptador (6 px) más el relleno derecho que
       // la fila declare; en los modelos sin ese relleno no cambia nada.
       if (conEtiqueta) xTextoFinal = xImagen + w + (6 + r.relleno.der) * escalaTexto;
@@ -2657,13 +2666,15 @@ export function pintarModelo(canvas, modelo, medir) {
       ctx.translate(r.x+r.ancho/2,r.y+r.alto/2);
       ctx.scale(r.scaleX ?? 1,r.scaleY ?? 1);
       ctx.translate(-r.x-r.ancho/2,-r.y-r.alto/2);
-      ctx.drawImage(bitmap, xImagen, r.y + (r.alto - h) / 2, w, h);
+      ctx.drawImage(bitmap, xImagen, r.y + iy + (ihCaja - h) / 2, w, h);
       ctx.restore();
-    } else if (!enLinea && r.imagen && typeof ctx.drawImage === "function") {
+    } else if (!enLinea && r.imagen && hayContenidoImagen && typeof ctx.drawImage === "function") {
       const iw = r.imagen.width || 1, ih = r.imagen.height || 1;
-      const escalaImagen = Math.min(r.ancho / iw, r.alto / ih);
+      const escalaImagen = Math.min(iwCaja / iw, ihCaja / ih);
       const w = Math.max(1, iw * escalaImagen), h = Math.max(1, ih * escalaImagen);
-      ctx.drawImage(r.imagen, r.x + (r.ancho - w) / 2, r.y + (r.alto - h) / 2, w, h);
+      ctx.drawImage(r.imagen, r.x + ix + (iwCaja - w) / 2, r.y + iy + (ihCaja - h) / 2, w, h);
+    } else if (r.imagen && !hayContenidoImagen) {
+      // El relleno agotó el espacio; no hay drawable visible que sustituir.
     } else if (r.recurso && r.alto >= 10) {
       ctx.setLineDash([4, 3]);
       ctx.strokeStyle = bordeFuerte;
