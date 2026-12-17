@@ -93,3 +93,32 @@ export function mountEmulatorControls(root, adapters, { existing = null, reportS
     }
   });
 }
+
+// The same Android viewport may bind to a canvas already owned by an editor.
+// Painting never opens/closes an APK or listens for input: those remain host
+// decisions. A failed/cleared frame cannot subsequently receive a hit.
+export function montarVisorAndroid(canvas, { pintar, geometria } = {}) {
+  if (!canvas || typeof pintar !== 'function')
+    throw new TypeError('Se requiere un lienzo Android y su pintor.');
+  let dibujo = null;
+  return Object.freeze({
+    pintar(modelo, opciones) {
+      dibujo = null;
+      const siguiente = pintar(canvas, modelo, opciones);
+      if (!siguiente || !Number.isFinite(siguiente.ancho) || siguiente.ancho <= 0 ||
+          !Number.isFinite(siguiente.alto) || siguiente.alto <= 0) return siguiente;
+      geometria?.(canvas, siguiente);
+      dibujo = siguiente;
+      return dibujo;
+    },
+    limpiar() { dibujo = null; },
+    dibujo: () => dibujo,
+    punto({clientX, clientY}) {
+      if (!dibujo?.valida || !Number.isFinite(clientX) || !Number.isFinite(clientY)) return null;
+      const rect = canvas.getBoundingClientRect();
+      if (!(rect.width > 0) || !(rect.height > 0)) return null;
+      return {x: (clientX - rect.left) * dibujo.ancho / rect.width,
+        y: (clientY - rect.top) * dibujo.alto / rect.height};
+    },
+  });
+}

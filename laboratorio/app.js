@@ -5,7 +5,7 @@ import { crearHost } from './host.js';
 import { crearControlLocaleApp } from './locale-app.js';
 import { crearControlMarco } from './pantalla-marco.js';
 import { crearControlPermisosSimulados, argumentosPermisosAlAbrir, permisoVirtualEditable } from './permisos-simulados.mjs';
-import { mountEmulatorControls } from './shared-emulator.mjs';
+import { mountEmulatorControls, montarVisorAndroid } from './shared-emulator.mjs';
 import { identidadInstalada, listarInstaladas, guardarInstalada, abrirInstalada, conInventario, iconosDeInventario } from './instaladas.mjs';
 
 import { crearMenuApp, menuAutorizaItem } from './menu-app.js';
@@ -27,6 +27,7 @@ const entradaLocal = globalThis.crypto?.randomUUID?.() || String(Date.now()) + '
 const rutaAPK = '/laboratorio/entrada.apk';
 const rutaInicio = '/laboratorio/inicio-' + entradaLocal + '.json';
 let rutaRom = null; // snapshot separado por SHA-256 de la APK, solo origen seguro
+const visorAndroid = montarVisorAndroid(canvas, {pintar: pintarModelo});
 let modelo = null, pintado = null, ocupado = false, sesion = 0, ultimo = null;
 let ultimaApertura = null, ultimaInstalada = null, apkActiva = null, consultaBiblioteca = 0;
 const CLAVE_ULTIMA = 'apkc-emulador:ultima-apk-v1';
@@ -161,12 +162,13 @@ function negro() {
   const ctx = canvas.getContext('2d');
   ctx.fillStyle = '#000'; ctx.fillRect(0, 0, canvas.width, canvas.height);
   canvas.dataset.nodos = ''; delete canvas.dataset.sesion; delete canvas.dataset.instanciasSesion;
+  visorAndroid.limpiar();
   pintado = null;
   actualizarMenuApp();
 }
 function pintar() {
   if (!modelo) { negro(); return; }
-  pintado = pintarModelo(canvas, modeloConMinimos(modelo), {
+  pintado = visorAndroid.pintar(modeloConMinimos(modelo), {
     ancho: canvas.clientWidth, alto: canvas.clientHeight, desplazamiento,
   });
 }
@@ -398,9 +400,10 @@ async function ordenConGuarda(permitida, ...args) {
 function elegir(e) {
   if (!pintado?.valida || ocupado) return;
   if (menuApp.visible()) { void ordenConGuarda(m => m?.ejecucion?.menu?.abierto === true, '--atras'); return; }
-  const rect = canvas.getBoundingClientRect();
-  const x = (e.clientX - rect.left) * pintado.ancho / rect.width;
-  let y = (e.clientY - rect.top) * pintado.alto / rect.height;
+  const punto = visorAndroid.punto(e);
+  if (!punto) return;
+  const x = punto.x;
+  let y = punto.y;
   if (pintado.modelo?.dialogoVista) {
     cerrarCampo();
     const z = controlDialogoEnPunto(pintado,x,y);
