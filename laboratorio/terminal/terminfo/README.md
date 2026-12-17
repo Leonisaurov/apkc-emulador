@@ -13,7 +13,10 @@ Inicio/Fin, Insertar/Eliminar y página anterior/siguiente con Shift, Ctrl
 o ambos, usando los nombres de terminfo de ncurses y los bytes que el
 navegador ya envía. Anuncia también Alt, Alt+Shift y Alt+Ctrl con esas
 mismas teclas de navegación. Alt con texto u otras teclas sigue sin
-capturarse, tampoco se apropia de AltGraph ni de las teclas del teclado
+capturarse y tampoco se apropia de AltGraph. Anuncia los diez dígitos,
+seis operadores y Enter del teclado numérico cuando la app solicita modo
+de aplicación y Bloq Num está desactivado. No cambia los bytes de las
+teclas normales ni se anuncia una secuencia para la tecla igual del teclado
 numérico.
 Anuncia también REP para que ncurses pueda comprimir las tiras de
 caracteres ASCII en vez de transmitir cada celda (verificado con
@@ -31,7 +34,7 @@ Usa `tic` y `tput` nativos en un directorio temporal; una salida ncurses
 de pantalla completa también pasa por el modelo APKC, incluidos color,
 negrita, teclado de cursor y restauración de pantalla. La prueba comprueba
 que el nombre no existía antes de compilarlo y que capacidades ajenas no
-producen bytes. Un proceso ncurses en un PTY del anfitrión con `keypad` reconoce las 109
+producen bytes. Un proceso ncurses en un PTY del anfitrión con `keypad` reconoce las 126
 teclas a partir de los bytes del codificador de APKC.
 No requiere instalar nada en el invitado.
 

@@ -119,5 +119,41 @@ const server=http.createServer((req,res)=>{
     assert.match((await pointerLines()).slice(afterPen.length).join(";"),/^C [\d ]+$/,
       "a subsequent unmodified pen tap still works");
     console.log("APKC_X11_PEN_BARREL_CANNOT_DELAY_OR_REPLAY_TIP_GESTURE_OK");
+    // Inject packed history into one real Chromium PointerEvent, since CDP
+    // dispatchTouchEvent does not guarantee the browser will coalesce input.
+    async function packNextMove(x,y) {
+      await page.evaluate(({x,y})=>{
+        document.addEventListener("pointermove",ev=>{
+          if (ev.pointerType!=="touch") return;
+          Object.defineProperty(ev,"getCoalescedEvents",{value:()=>[
+            {clientX:x,clientY:y}, {clientX:ev.clientX,clientY:ev.clientY}
+          ]});
+        },{capture:true,once:true});
+      },{x,y});
+    }
+    const beforePacked=await pointerLines();
+    await touch("touchStart",120,120);
+    await packNextMove(170,120);
+    await touch("touchMove",121,120);
+    await touch("touchEnd");
+    const afterInside=await pointerLines();
+    const packedDrag=afterInside.slice(beforePacked.length);
+    assert.match(packedDrag.join(";"),/^P 1 [\d ]+;M [\d ]+;(?:M [\d ]+;)?R 1 [\d ]+$/,
+      "a packed excursion returning to the origin must be a drag, never a tap");
+    assert.ok(Number(packedDrag[1].split(" ")[1])-Number(packedDrag[0].split(" ")[2])>=80,
+      "the first guest move must represent the excursion, not a 1 px return");
+    await touch("touchStart",120,120);
+    await packNextMove(380,120);
+    await touch("touchMove",121,120);
+    await touch("touchEnd");
+    assert.deepEqual(await pointerLines(),afterInside,"an out-of-canvas packed sample cancels before any guest gesture");
+    await touch("touchStart",120,120);
+    await touch("touchMove",170,120);
+    await packNextMove(380,120);
+    await touch("touchMove",125,120);
+    await touch("touchEnd");
+    assert.match((await pointerLines()).slice(afterInside.length).join(";"),/^P 1 [\d ]+;M [\d ]+;X$/,
+      "already held drag cancels exactly once on packed out-of-canvas history");
+    console.log("APKC_X11_PACKED_POINTER_HISTORY_DOES_NOT_FABRICATE_TAPS_OK");
   }finally{await browser.close();server.close();}
 })().catch(error=>{console.error(error);process.exitCode=1;});

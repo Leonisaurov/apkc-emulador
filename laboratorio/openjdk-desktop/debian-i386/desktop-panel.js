@@ -474,10 +474,22 @@ export function desktopPanel(vm, canvas, session, onMarker, onFrame, {tall=false
     if (contactUsesPrimaryButton(pointer.kind) && !(ev.buttons & 1)) { abandonPointer(); return; }
     const layout = transform();
     if (!sameTransform(pointer.layout,layout)) { abandonPointer(); return; }
-    pointer.moved ||= Math.hypot(ev.clientX - pointer.x, ev.clientY - pointer.y) > 8;
-    if (!pointer.moved || !dragSupported) return;
-    const target = point(ev,layout);
-    if (!target) { abandonPointer(); return; }
+    // Browsers may pack an excursion and return into one pointermove.
+    // Decide click vs. drag from the full path, not just its last location.
+    let firstDragTarget=null, target=null;
+    function sample(position) {
+      pointer.moved ||= Math.hypot(position.clientX - pointer.x, position.clientY - pointer.y) > 8;
+      if (!pointer.moved || !dragSupported) return true;
+      target = point(position,layout);
+      if (!target) return false;
+      firstDragTarget ??= target;
+      return true;
+    }
+    for (const position of ev.getCoalescedEvents?.() ?? []) {
+      if (!sample(position)) { abandonPointer(); return; }
+    }
+    if (!sample(ev)) { abandonPointer(); return; }
+    if (!target) return;
     if (!pointer.held) {
       clearTimeout(timer);
       flush();
@@ -490,8 +502,8 @@ export function desktopPanel(vm, canvas, session, onMarker, onFrame, {tall=false
       // Establish the drag before a fast cancel can release at its origin.
       // Only later motion is coalesced.
       send("P 1 " + pointer.origin);
-      send("M " + target);
-      pointer.last = target;
+      send("M " + firstDragTarget);
+      pointer.last = firstDragTarget;
     }
     pointer.next = target;
     if (dragTimer === undefined) dragTimer = setTimeout(pumpDrag, 80);

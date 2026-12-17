@@ -50,6 +50,7 @@ try{
   write(cap("civis"),cap("smkx"));
   assert.equal(model.cursorVisible,false);
   assert.equal(model.applicationCursor,true);
+  assert.equal(model.applicationKeypad,true);
   for(const [key,name] of [["ArrowUp","kcuu1"],["ArrowDown","kcud1"],["ArrowRight","kcuf1"],
     ["ArrowLeft","kcub1"],["Home","khome"],["End","kend"],["PageUp","kpp"],["PageDown","knp"]]){
     const encoded=encodeKey({key},model.applicationCursor,model.applicationKeypad);
@@ -70,8 +71,29 @@ try{
     for(const [key,name,known] of navigation)
       keys.push([key,name+suffix,shiftKey,ctrlKey,(!suffix&&known)||name+suffix,altKey]);
   }
-  const encoded=keys.map(([key,name,shiftKey,ctrlKey,,altKey])=>{
-    const bytes=Buffer.from(encodeKey({key,shiftKey,ctrlKey,altKey}));
+  // keypad(True) sends smkx and requests application keypad mode. Digits and
+  // operators are still plain text when that mode or physical NumLock says so.
+  const keypad=[
+    ["0","Numpad0","kpZRO"],["1","Numpad1","kc1","KEY_C1"],
+    ["2","Numpad2","kc2"],["3","Numpad3","kc3","KEY_C3"],
+    ["4","Numpad4","kb1"],["5","Numpad5","kb2","KEY_B2"],
+    ["6","Numpad6","kb3"],["7","Numpad7","ka1","KEY_A1"],
+    ["8","Numpad8","ka2"],["9","Numpad9","ka3","KEY_A3"],
+    ["*","NumpadMultiply","kpMUL"],["+","NumpadAdd","kpADD"],
+    [",","NumpadComma","kpCMA"],["-","NumpadSubtract","kpSUB"],
+    [".","NumpadDecimal","kpDOT"],["/","NumpadDivide","kpDIV"],
+    ["Enter","NumpadEnter","kent","KEY_ENTER"],
+  ];
+  for(const [key,code,capability,decoded=capability] of keypad){
+    keys.push([key,capability,false,false,decoded,false,code]);
+    const plain=key==="Enter"?"\r":key;
+    for(const [enabled,numlock] of [[false,false],[true,true]])
+      assert.equal(Buffer.from(encodeKey({key,code,getModifierState:k=>numlock&&k==="NumLock"},true,enabled)).toString(),plain,code);
+  }
+  assert.deepEqual(encodeKey({key:"End",code:"Numpad1"},true,true),
+    encodeKey({key:"1",code:"Numpad1"},true,true),"physical key and navigation label agree with NumLock off");
+  const encoded=keys.map(([key,name,shiftKey,ctrlKey,,altKey,code])=>{
+    const bytes=Buffer.from(encodeKey({key,shiftKey,ctrlKey,altKey,code},model.applicationCursor,model.applicationKeypad));
     assert.deepEqual(bytes,value("tput",[name]),key);
     return bytes;
   });
@@ -112,6 +134,7 @@ with subprocess.Popen([sys.executable,"-c",child_code],stdin=slave,stdout=slave,
   write(cap("rmkx"),cap("cnorm"),cap("rmcup"));
   assert.equal(model.cursorVisible,true);
   assert.equal(model.applicationCursor,false);
+  assert.equal(model.applicationKeypad,false);
   assert.equal(model.alt,null);
   assert.equal(model.screen.grid[0].slice(0,8).map(c=>c.ch).join(""),"original");
 
