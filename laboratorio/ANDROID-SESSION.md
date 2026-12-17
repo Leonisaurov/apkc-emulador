@@ -105,3 +105,26 @@ rutas productivas en este arnés. Antes de conectar el controlador a la
 vista real de Studio hacen falta comandos del Worker con una concesión
 verificable (generación del Worker, ID de sesión e instancia de esa
 sesión) para abrir, enviar órdenes y cerrar sin desplazar a otro dueño.
+
+`APKC_STUDIO_GUARDED_WITNESS=1` añade la prueba de los mensajes opcionales
+del Worker en un artefacto Studio que incluya ese parche. El test usa el
+transporte original del mismo Worker, con IDs de petición separados del
+anfitrión. Protocolo v1:
+
+- `android-sesion-capacidad` emite la época de ese Worker.
+- `android-sesion-abrir` recibe la época, ID y ruta local de una APK. Solo
+  abre cuando no hay otra sesión activa. Devuelve la concesión con época,
+  ID e instancia única de esa máquina.
+- `android-sesion-orden` admite solo la concesión existente y una orden
+  acotada: `modelo`, `pulsar` (con ID de vista) o `atras`.
+- `android-sesion-cerrar` cierra solo la máquina de la concesión vigente.
+  La validación ocurre al ejecutar en la cola, no al enviar. Otra época,
+  otra instancia o una concesión cerrada se rechazan sin reemplazar nada.
+
+Combinado con la prueba concurrente, se ve la pérdida de estado mediante
+el RPC anterior (que se conserva por compatibilidad) y el rechazo de la
+misma clase de cierre mediante el RPC nuevo. Abrir con una sesión viva
+es un rechazo explícito. Al encolar cierre, reapertura con **el mismo ID**,
+y orden de la concesión anterior, la nueva instancia queda intacta y
+conserva `Pulsos: 1` tras el callback. El Worker original y las siete
+huellas siguen iguales. Ninguna interfaz activa aún el nuevo protocolo.

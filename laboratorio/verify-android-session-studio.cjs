@@ -9,6 +9,7 @@ const site=fs.realpathSync(siteArg);
 const synth=fs.readFileSync(apk);
 assert(synth.length<8192);
 const concurrent=process.env.APKC_STUDIO_CONCURRENT_WITNESS==="1";
+const guarded=process.env.APKC_STUDIO_GUARDED_WITNESS==="1";
 const controller=fs.readFileSync(path.join(__dirname,"android-session.mjs"));
 const prefix="/apkc-studio/";
 const mime={".js":"text/javascript",".mjs":"text/javascript",".wasm":"application/wasm",".json":"application/json",
@@ -65,7 +66,7 @@ const server=http.createServer((req,res)=>{
     await p.waitForFunction(()=>/34 verificada por huella/i.test(document.querySelector("#estado-jar").textContent),null,{timeout:45000});
     await p.locator("#compilar-debug").click();
     await p.waitForFunction(()=>/v2.*ok/i.test(document.querySelector("#estado-verificacion").textContent),null,{timeout:60000});
-    const roundTrip=p.evaluate(async concurrent=>{
+    const roundTrip=p.evaluate(async ({concurrent,guarded})=>{
       const {hospedador,PREVIA_PANEL}=await import("./pestana.js");
       const {modeloDeSalida}=await import("./vista-previa.js");
       const {crearSesionAndroid}=await import("./__session-test-controller.mjs");
@@ -103,7 +104,7 @@ const server=http.createServer((req,res)=>{
       const ref=Object.freeze({ruta:prueba,sha256:await sha(datos)});
       const montado=await hospedador.escribir(prueba,datos);
       verify(montado?.tipo!=="error","could not mount authored APK");
-      let propietaria=null, relecturas=0, cierres=0, overlap=null, unscopedCloseDisplaced=null;
+      let propietaria=null, relecturas=0, cierres=0, overlap=null, unscopedCloseDisplaced=null, leaseWitness=null;
       async function orden(argv,pkgExpected="com.hola.navega") {
         const r=await hospedador.ejecutar(argv);
         verify(r.codigo===0,"Studio rejected command "+r.codigo);
@@ -212,16 +213,93 @@ const server=http.createServer((req,res)=>{
           verify(compilerWorkers.size===1&&ended.length===0,"ownership witness reset the compiler Worker");
           verify(JSON.stringify(await inventario())===JSON.stringify(antes),"scratch witnesses changed owned Studio files");
         }
+        if(guarded){
+          const worker=[...compilerWorkers][0];
+          let numero=0;
+          function rpc(tipo, datos={}) {
+            return new Promise((resolve,reject)=>{
+              const id="studio-lease-witness-"+ ++numero;
+              let timer;
+              const recibir=evento=>{
+                if(evento.data?.id!==id) return;
+                clearTimeout(timer);
+                worker.removeEventListener("message",recibir);
+                resolve(evento.data);
+              };
+              timer=setTimeout(()=>{
+                worker.removeEventListener("message",recibir);
+                reject(Error("No response to "+tipo));
+              },15000);
+              worker.addEventListener("message",recibir);
+              worker.postMessage({id,tipo,...datos});
+            });
+          }
+          const capacidad=await rpc("android-sesion-capacidad");
+          verify(capacidad.ok&&capacidad.version===1&&capacidad.epoca,"guarded RPC unavailable");
+          const abrir=(epoca,sesion)=>rpc("android-sesion-abrir",{epoca,sesion,apk:ref.ruta});
+          const paso=(lease,accion,vista)=>rpc("android-sesion-orden",{lease,accion,vista});
+          const cerrar=lease=>rpc("android-sesion-cerrar",{lease});
+          const esperado=(r,motivo)=>verify(r.ok===false&&r.motivo===motivo,"expected "+motivo+": "+JSON.stringify(r));
+          const live=(r,nombre)=>{
+            const m=modeloDeSalida(r.consola);
+            verify(r.ok===true&&r.codigo===0&&m?.actividad?.endsWith(nombre),"wrong guarded model: "+JSON.stringify(r).slice(0,150));
+            return m;
+          };
+          let a,b;
+          try {
+            esperado(await abrir("worker-foreign","lease-synthetic"),"epoca-obsoleta");
+            a=await abrir(capacidad.epoca,"lease-synthetic");
+            live(a,"MainActivity");
+            verify(a.lease,"missing lease");
+            live(await paso(a.lease,"pulsar","id/abrir"),"SegundaActivity");
+            esperado(await abrir(capacidad.epoca,"intruder-synthetic"),"sesion-ocupada");
+            live(await paso(a.lease,"modelo"),"SegundaActivity");
+
+            // Send before awaiting any result: the stale command is already
+            // queued when the same textual ID is granted a new incarnation.
+            const enCola=[
+              cerrar(a.lease),
+              abrir(capacidad.epoca,"lease-synthetic"),
+              paso(a.lease,"pulsar","id/abrir"),
+            ];
+            const [cerrada,reabierta,antigua]=await Promise.all(enCola);
+            b=reabierta;
+            verify(cerrada.ok&&cerrada.cerrada,"old guarded session not closed");
+            verify(b.lease?.sesion===a.lease.sesion&&b.lease.instancia!==a.lease.instancia,"same-ID reopen reused the lease");
+            live(b,"MainActivity");
+            esperado(antigua,"sesion-obsoleta");
+            live(await paso(b.lease,"modelo"),"MainActivity");
+            live(await paso(b.lease,"pulsar","id/abrir"),"SegundaActivity");
+            esperado(await cerrar(a.lease),"sesion-obsoleta");
+            esperado(await cerrar({...b.lease,epoca:"worker-foreign"}),"sesion-obsoleta");
+            esperado(await paso(b.lease,"--guardar-rom"),"orden-invalida");
+            const primero=live(await paso(b.lease,"atras"),"SegundaActivity");
+            verify(texto(primero,"Android recibió Atrás"),"stale close affected replacement callback");
+            const segundo=live(await paso(b.lease,"atras"),"MainActivity");
+            verify(texto(segundo,"Pulsos: 1"),"stale close reset replacement model");
+            const fin=await cerrar(b.lease);
+            verify(fin.ok&&fin.cerrada,"current lease cannot close");
+            esperado(await cerrar(b.lease),"sesion-obsoleta");
+            leaseWitness={old:a.lease.instancia,reopened:b.lease.instancia,
+              queuedOldDispatchRejected:true,staleCloseRejected:true,busyOpenRejected:true};
+          }finally{
+            // Cleanup uses the lease if it is still live; no forced takeover.
+            if(b?.lease) await cerrar(b.lease);
+            if(a?.lease) await cerrar(a.lease);
+          }
+          verify(compilerWorkers.size===1&&ended.length===0,"guarded operation reset the compiler Worker");
+          verify(JSON.stringify(await inventario())===JSON.stringify(antes),"guarded operations changed Studio files");
+        }
         return { fixture:ref.sha256, initialPreviewWasLive:inicial.cerrada,
           apkCompilada:antes["/proyecto/build/app.apk"], protectedFiles:protegidas.length,
           compilerWorkers:compilerWorkers.size, terminated:ended.length,
           appSessionCloses:cierres, referenceReads:relecturas, previewPanelPresent:!!PREVIA_PANEL,
-          overlap, unscopedCloseDisplaced };
+          overlap, unscopedCloseDisplaced, leaseWitness };
       }finally{
         try { await control.destruir(); }
         finally { await hospedador.limpiar(prueba); }
       }
-    },concurrent);
+    },{concurrent,guarded});
     const witness=await Promise.race([roundTrip,new Promise((_,reject)=>{
       timeout=setTimeout(()=>reject(Error("Studio controller witness timed out")),90000);
     })]);
