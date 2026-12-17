@@ -4,7 +4,7 @@ import { oyenteEnPunto, editableEnPunto, textoEditableDe, controlDialogoEnPunto 
 import { crearHost } from './host.js';
 import { crearControlLocaleApp } from './locale-app.js';
 import { crearControlMarco } from './pantalla-marco.js';
-import { crearControlPermisosSimulados, argumentosPermisosAlAbrir, permisoVirtualEditable, guardarPermisosVirtuales, restaurarPermisosVirtuales } from './permisos-simulados.mjs';
+import { crearControlPermisosSimulados, argumentosPermisosAlAbrir, permisoVirtualEditable, guardarPermisosVirtuales, olvidarPermisosVirtuales, restaurarPermisosVirtuales } from './permisos-simulados.mjs';
 import { montarAndroidPredeterminado, actualizarRecursosEnSesion } from './shared-emulator.mjs';
 import { identidadInstalada, listarInstaladas, guardarInstalada, abrirInstalada, conInventario, iconosDeInventario } from './instaladas.mjs';
 
@@ -15,7 +15,7 @@ const $ = id => document.getElementById(id);
 const modoCompartido = new URLSearchParams(location.search).get('superficie') === '1';
 let titularCompartido = null;
 const permisoInicial = $('permisoAlmacen'), reusarPermisos = $('reusarPermisos');
-const guardarPermisos = $('guardarPermisos');
+const guardarPermisos = $('guardarPermisos'), olvidarPermisos = $('olvidarPermisos');
 let permisoProximaApertura = null;
 function pintarEleccionPermisos() {
   permisoInicial.checked = permisoProximaApertura === 'todos';
@@ -37,6 +37,15 @@ guardarPermisos.addEventListener('click', evento => {
   } catch { /* Safari/private mode can deny storage access */ }
   status(guardado ? 'Permisos guardados solo para esta APK. Elige restaurarlos al volver a abrirla.'
     : 'No se pudieron guardar los permisos virtuales de esta APK.');
+});
+olvidarPermisos.addEventListener('click', evento => {
+  if (!evento.isTrusted || modoCompartido || ocupado || !host.activo() || !ultimo || !apkActiva?.hash) return;
+  let borrado = false;
+  try {
+    borrado = olvidarPermisosVirtuales(localStorage, apkActiva.hash, modelo?.paquete);
+  } catch { /* Storage can be denied in a restricted browser context. */ }
+  status(borrado ? 'Permisos guardados olvidados. Los de esta sesión no cambian.'
+    : 'No hay decisión guardada para esta APK o no se pudo borrar.');
 });
 const localeApp = crearControlLocaleApp($('config-locale'));
 const canvas = $('vista-previa'), marco = $('marco'), estado = $('estado'), registro = $('registro');
@@ -131,6 +140,7 @@ function controles() {
   actualizarPermisosApp();
   metodoExacto.actualizar();
   permisoInicial.disabled = reusarPermisos.disabled = modoCompartido || ocupado || !!ultimo;
+  olvidarPermisos.disabled = modoCompartido || ocupado || !ultimo || !apkActiva?.hash || !modelo?.paquete;
   guardarPermisos.disabled = modoCompartido || ocupado || !ultimo || !apkActiva?.hash ||
     !modelo?.ejecucion?.permisosSimulados?.declarados?.some(p => permisoVirtualEditable(modelo.paquete,
       modelo.ejecucion.permisosSimulados, p?.nombre));

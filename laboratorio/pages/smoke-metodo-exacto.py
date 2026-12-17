@@ -137,6 +137,26 @@ with ThreadingHTTPServer(("127.0.0.1", 0), partial(SimpleHTTPRequestHandler, dir
         opcion.press("ArrowDown")
         expect(page.locator("#firmaMetodoExacto")).to_have_value(exacta)
         expect(apply).to_be_enabled()
+        # A different DEX invalidates its predecessor's suggested signature
+        # and confirmation even with the same filename and an overlapping method.
+        with page.expect_file_chooser() as picker:
+            page.locator("#archivoMetodoExacto").click()
+        picker.value.set_files({"name": "compilado.dex", "mimeType": "application/octet-stream", "buffer": original})
+        expect(page.locator("#firmaMetodoExacto")).to_have_value("")
+        expect(page.locator("#propioMetodoExacto")).not_to_be_checked()
+        expect(apply).to_be_disabled()
+        expect(page.locator("#inventarioMetodoExacto")).to_be_visible()
+        with page.expect_file_chooser() as picker:
+            page.locator("#archivoMetodoExacto").click()
+        picker.value.set_files({"name": "compilado.dex", "mimeType": "application/octet-stream", "buffer": codigo})
+        expect(page.locator("#inventarioMetodoExacto")).to_be_visible()
+        page.locator("#buscarMetodoExacto").fill("onClick")
+        opcion.press("ArrowDown")
+        expect(page.locator("#firmaMetodoExacto")).to_have_value(exacta)
+        expect(apply).to_be_disabled()
+        assert page.evaluate("wire.filter(x=>x[0]==='metodo-exacto-local').length") == 2
+        page.locator("#propioMetodoExacto").check()
+        expect(apply).to_be_enabled()
         apply.click()
         expect(status).to_contain_text("Método actualizado en esta sesión")
         esperar("1")

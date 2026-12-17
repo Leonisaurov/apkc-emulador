@@ -35,6 +35,17 @@ export function guardarPermisosVirtuales(storage, sha, paquete, modelo) {
   } catch { return false; }
 }
 
+export function olvidarPermisosVirtuales(storage, sha, paquete) {
+  const clave = clavePermisosGuardados(sha);
+  if (!clave || !paquete) return false;
+  try {
+    const ficha = JSON.parse(storage.getItem(clave));
+    if (ficha?.paquete !== paquete) return false;
+    storage.removeItem(clave);
+    return true;
+  } catch { return false; }
+}
+
 export function restaurarPermisosVirtuales(storage, sha, paquete, modelo) {
   const clave = clavePermisosGuardados(sha);
   if (!clave || !paquete) return [];

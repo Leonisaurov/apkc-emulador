@@ -210,6 +210,29 @@ with ThreadingHTTPServer(("127.0.0.1", 0), partial(SimpleHTTPRequestHandler, dir
             abrir_con_restauracion({"name": pedido.name, "mimeType": "application/vnd.android.package-archive",
                                     "buffer": bytes(cambiado)}, otro)
             pedir("Petición 1: -1/-1 PM -1/-1/-1")
+            # Forget the exact active revision, never another saved digest.
+            abrir_con_restauracion(str(pedido), hash_apk)
+            pedir("Petición 1: 0/-1 PM 0/-1/-1")
+            otra_clave = "apkc-emulador:permisos-virtuales-v1:" + hashlib.sha256(cambiado).hexdigest()
+            otra_decision = '{"paquete":"com.hola.navega","concedidos":[]}'
+            canvas.evaluate("(_, [clave, valor])=>localStorage.setItem(clave,valor)", [otra_clave, otra_decision])
+            propia_clave = "apkc-emulador:permisos-virtuales-v1:" + hashlib.sha256(pedido.read_bytes()).hexdigest()
+            menu.click()
+            olvidar = child.get_by_role("button", name="Olvidar permisos guardados de esta APK")
+            expect(olvidar).to_be_enabled()
+            olvidar.evaluate("b=>b.click()")
+            assert canvas.evaluate("(_, k)=>localStorage.getItem(k)", propia_clave) is not None
+            anterior = canvas.get_attribute("data-sesion")
+            olvidar.click()
+            expect(child.locator("#estado")).to_contain_text("Los de esta sesión no cambian")
+            assert canvas.evaluate("(_, k)=>localStorage.getItem(k)", propia_clave) is None
+            assert canvas.evaluate("(_, k)=>localStorage.getItem(k)", otra_clave) == otra_decision
+            menu.click()
+            pedir("Petición 2: 0/-1 PM 0/-1/-1")
+            expect(canvas).to_have_attribute("data-sesion", anterior)
+            abrir_con_restauracion(str(pedido), hash_apk)
+            pedir("Petición 1: -1/-1 PM -1/-1/-1")
+            print(f"PAGES_FORGET_EXACT_PERMISSION_KEEP_LIVE_SESSION_OK mobile={mobile}", flush=True)
             assert not errors, errors
             assert all(r.startswith(root) for r in requests), requests
             print(f"PAGES_EXPLICIT_VIRTUAL_PERMISSION_REQUEST_DENY_ALLOW_REVOKE_RESET_OK mobile={mobile}", flush=True)

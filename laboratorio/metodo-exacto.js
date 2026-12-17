@@ -25,7 +25,7 @@ export function crearControlMetodoExacto(montaje, obtenerFicha, aplicar) {
       <label>Métodos de esta app <select id="elegirMetodoExacto" aria-describedby="estadoMetodosExactos"></select></label>
     </div>
     <small id="estadoMetodosExactos" role="status"></small>
-    <label class="confirmacion-metodo"><input id="propioMetodoExacto" type="checkbox" required> Es mi aplicación o mi proyecto de prueba</label>
+    <label class="confirmacion-metodo"><input id="propioMetodoExacto" type="checkbox" required> Este DEX es de mi aplicación o proyecto de prueba</label>
     <div class="acciones-metodo"><button type="button" class="previa-control" id="cancelarMetodoExacto">Cancelar</button>
       <button class="previa-control" id="aplicarMetodoExacto" type="submit" disabled>Aplicar al método</button></div>
   </form>`;
@@ -37,7 +37,7 @@ export function crearControlMetodoExacto(montaje, obtenerFicha, aplicar) {
   const inventario = form.querySelector('#inventarioMetodoExacto');
   const buscar = form.querySelector('#buscarMetodoExacto'), elegir = form.querySelector('#elegirMetodoExacto');
   const estado = form.querySelector('#estadoMetodosExactos');
-  let ficha = null, archivoElegido = null, confirmado = false, permiteElegir = false;
+  let ficha = null, archivoElegido = null, confirmadoPara = null, firmaSugerida = false, permiteElegir = false;
   let metodos = [], lectura = 0;
   function pintarMetodos() {
     const termino = buscar.value.trim().toLowerCase();
@@ -53,6 +53,7 @@ export function crearControlMetodoExacto(montaje, obtenerFicha, aplicar) {
   elegir.addEventListener('change',e=>{
     if (!e.isTrusted || !ficha || !dialogo.open || !metodos.includes(elegir.value)) return;
     firma.value=elegir.value;
+    firmaSugerida = true;
     actualizaFormulario();
   });
   async function leerMetodos(file) {
@@ -76,11 +77,14 @@ export function crearControlMetodoExacto(montaje, obtenerFicha, aplicar) {
     }
   }
   function actualizaFormulario() {
-    aplicarBoton.disabled = !ficha || !archivoElegido || !confirmado || !firma.value.trim();
+    propio.disabled = !archivoElegido;
+    propio.checked = !!archivoElegido && confirmadoPara === archivoElegido;
+    aplicarBoton.disabled = !ficha || !archivoElegido || confirmadoPara !== archivoElegido || !firma.value.trim();
   }
   function limpia() {
     ficha = archivoElegido = null;
-    confirmado = permiteElegir = false;
+    confirmadoPara = null;
+    firmaSugerida = permiteElegir = false;
     form.reset();
     void leerMetodos(null);
     actualizaFormulario();
@@ -95,13 +99,21 @@ export function crearControlMetodoExacto(montaje, obtenerFicha, aplicar) {
     dialogo.showModal();
     firma.focus();
   });
-  firma.addEventListener('input', actualizaFormulario);
+  firma.addEventListener('input', () => { firmaSugerida = false; actualizaFormulario(); });
   archivo.addEventListener('click', e => {
     permiteElegir = e.isTrusted && dialogo.open && !!ficha;
     if (!permiteElegir) e.preventDefault();
   });
   archivo.addEventListener('change', () => {
-    archivoElegido = permiteElegir ? archivo.files[0] || null : null;
+    const siguiente = permiteElegir ? archivo.files[0] || null : null;
+    // La firma seleccionada del inventario y la confirmación pertenecen al
+    // archivo escogido, no a cualquier DEX que aparezca después en el diálogo.
+    if (siguiente !== archivoElegido) {
+      confirmadoPara = null;
+      if (firmaSugerida) firma.value = '';
+      firmaSugerida = false;
+    }
+    archivoElegido = siguiente;
     permiteElegir = false;
     if (!archivoElegido) archivo.value = '';
     void leerMetodos(archivoElegido);
@@ -109,8 +121,8 @@ export function crearControlMetodoExacto(montaje, obtenerFicha, aplicar) {
   });
   archivo.addEventListener('cancel', () => { permiteElegir = false; });
   propio.addEventListener('change', e => {
-    if (e.isTrusted) confirmado = propio.checked;
-    else propio.checked = confirmado;
+    if (e.isTrusted && dialogo.open && ficha && archivoElegido && archivo.files[0] === archivoElegido)
+      confirmadoPara = propio.checked ? archivoElegido : null;
     actualizaFormulario();
   });
   form.querySelector('#cancelarMetodoExacto').addEventListener('click', e => {
@@ -127,7 +139,7 @@ export function crearControlMetodoExacto(montaje, obtenerFicha, aplicar) {
     e.preventDefault();
     if (!e.isTrusted || aplicarBoton.disabled || !ficha || !dialogo.open) return;
     const destino = ficha, seleccion = firma.value.trim(), f = archivoElegido;
-    if (!f || archivo.files[0] !== f || !propio.checked || !confirmado) return;
+    if (!f || archivo.files[0] !== f || !propio.checked || confirmadoPara !== f) return;
     dialogo.close();
     limpia();
     void aplicar(destino, seleccion, f);

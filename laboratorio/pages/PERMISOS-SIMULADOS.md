@@ -23,7 +23,10 @@ siguen denegados salvo que marques **Restaurar permisos guardados en la
 próxima apertura**. La casilla se consume una vez, no se combina con la
 opción de permitir todo el almacenamiento y no restaura nada para otro SHA-256
 (incluso si coincide el nombre o el paquete). Guardar con todos denegados
-reemplaza una decisión guardada anterior.
+reemplaza una decisión guardada anterior. **Olvidar permisos guardados de esta
+APK** borra esa decisión local sin tocar otras revisiones ni los permisos de
+la sesión abierta. Para revocar un permiso de inmediato, usa **Permisos de la
+app**.
 
 La [superficie compartida](../SHARED-EMULATOR.md) ofrece el mismo panel de
 permisos para la APK activa, sin afectar al almacenamiento del navegador.
