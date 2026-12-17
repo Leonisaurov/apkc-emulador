@@ -2,6 +2,8 @@ const {chromium}=require('playwright');
 const assert=require('node:assert/strict'),crypto=require('node:crypto'),fs=require('node:fs');
 const [origin, jar, variant='gui']=process.argv.slice(2);
 assert(/^http:\/\/127\.0\.0\.1:\d+$/.test(origin)&&['gui','cli','clipboard','focus','multiline','rotation','tui','tabstops'].includes(variant));
+const base=process.env.MIXED_BASE_PATH||'/java-desktop/';
+assert(/^(?:\/[a-z0-9-]+)*\/java-desktop\/$/.test(base));
 const digest=crypto.createHash('sha256').update(fs.readFileSync(jar)).digest('hex');
 (async()=>{
  const browser=await chromium.launch({executablePath:process.env.CHROME,args:['--disable-background-networking']});
@@ -28,7 +30,7 @@ const digest=crypto.createHash('sha256').update(fs.readFileSync(jar)).digest('he
  page.on('pageerror',e=>errors.push(String(e)));page.on('websocket',w=>blocked.push(w.url()));
  await page.route('**/*',route=>{
   const r=route.request();
-  if(r.url().startsWith(origin+'/java-desktop/')&&r.method()==='GET'&&r.postData()===null)return route.continue();
+  if(r.url().startsWith(origin+base)&&r.method()==='GET'&&r.postData()===null)return route.continue();
   blocked.push(r.url());return route.abort();
  });
  const term=page.locator('#guest-terminal'),canvas=page.locator('#openjdk');
@@ -50,7 +52,7 @@ const digest=crypto.createHash('sha256').update(fs.readFileSync(jar)).digest('he
  let debugTimer;
  try {
   if(process.env.MIXED_PROGRESS)debugTimer=setInterval(async()=>{try{console.log("PROGRESS",await page.evaluate(()=>({s:document.querySelector("#status")?.textContent, t:window.proof?.tty?.length,x:window.proof?.tx?.slice(-4),markers:(window.serial||"").split("\n").filter(x=>x.startsWith("APKC")).slice(-5)})));}catch{}},12000);
-  await page.goto(origin+'/java-desktop/');
+  await page.goto(origin+base);
   await page.waitForFunction(()=>!document.querySelector('option[value="mixed"]').disabled&&!document.querySelector('option[value="mixed"]').hidden);
   // Validate the shipped default rather than silently correcting it in the test.
   assert.equal(await page.locator('#executable-mode').inputValue(),'mixed','the standard distribution opens JARs in mixed mode by default');

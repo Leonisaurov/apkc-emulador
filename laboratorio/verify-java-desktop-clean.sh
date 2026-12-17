@@ -50,5 +50,8 @@ for variant in gui cli; do
   MIXED_PROGRESS=1 timeout 360s node "$fixture/verify-chromium.cjs" \
     "$origin" "$work/mixed.jar" "$variant"
 done
+# Also exercise the static readiness route without publishing the guest.
+python3 "$lab/preparar-java-desktop-estatico.py" "$work/dist"
+node "$lab/test-java-desktop-estatico.cjs" "$work/dist"
 sha256sum --check "$work/disk.sha256"
 printf '%s\n' 'APKC_JAVA_DESKTOP_CLEAN_BUILD_AND_REAL_GUEST_OK'

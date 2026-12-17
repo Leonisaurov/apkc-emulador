@@ -219,3 +219,46 @@ El mismo control se puede ejecutar con las dependencias de compilación,
 Playwright y Chromium instalados:
 
     bash laboratorio/verify-java-desktop-clean.sh
+
+## Prueba de preparación para un alojamiento estático (no publica)
+
+El lanzador funciona con el `/sizes` del servidor local. Para un sitio
+estático que no pueda ejecutar Python, prepara **solo** los metadatos
+`java-desktop/sizes.json` a partir de una distribución mixta estándar
+ya construida:
+
+```sh
+python3 laboratorio/preparar-java-desktop-estatico.py /ruta/dist-java
+node laboratorio/test-java-desktop-estatico.cjs /ruta/dist-java
+```
+
+El segundo comando necesita Playwright y Chromium. Prueba una subruta
+como la de GitHub Pages con Chromium táctil, sin iniciar un invitado.
+Para probar el arranque real y el cambio PTY → Swing/X11 en ese mismo
+servidor de prueba, compila el JAR propio `MixedModeProbe.java` como se
+muestra en `verify-java-desktop-clean.sh` y pasa la ruta del JAR como
+segundo argumento al comando Node. Nunca uses un JAR privado para una
+prueba de publicación.
+El lanzador usa `sizes.json` si `sizes` responde HTTP 404, y comprueba que
+el servidor entregue un byte del disco con **HTTP 206**, longitud y rango
+correctos. Si el sitio devuelve el disco completo o una longitud distinta,
+no habilita el botón. No uses una regla que reescriba el 404 de `sizes` a HTML.
+
+Este paso no copia ni aprueba binarios. Rechaza perfiles no estándar y
+pines incompatibles. La ruta pública de escritorio aún requiere revisar
+el derecho de redistribución, avisos y fuentes aplicables al kernel,
+Debian/OpenJDK/X11, firmware v86 y todo el disco de arranque. No publiques
+JAR de pruebas, ROM, cachés, discos privados ni artefactos huérfanos de
+procedencia. La receta estándar usa un disco de 448 MiB; antes de ofrecer
+un enlace público faltan una prueba de rangos en el host real y un arranque
+con los bytes exactos de esa publicación. No lo incluyas en Git:
+[GitHub bloquea los archivos que superan 100 MiB](https://docs.github.com/en/repositories/working-with-files/managing-large-files/about-large-files-on-github).
+Si se autoriza la redistribución, una opción es construir desde fuentes
+dentro del workflow y empaquetar la salida estática aprobada, sin enlaces
+físicos o simbólicos, en el
+[artefacto de Pages](https://docs.github.com/en/pages/getting-started-with-github-pages/using-custom-workflows-with-github-pages).
+Comprueba el tamaño y el tráfico del sitio completo frente a los
+[límites de Pages](https://docs.github.com/en/pages/getting-started-with-github-pages/github-pages-limits);
+no asumas que una prueba local garantiza cómo el CDN sirve el disco.
+Esta página no habilita Java de escritorio en APKC Studio ni cambia el
+emulador Android.

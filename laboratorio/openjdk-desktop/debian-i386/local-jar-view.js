@@ -281,10 +281,26 @@ const canOpenPreparedFx = () => validPin(images?.javafxSha256) &&
 const canOpenXcalc = () => images?.xcalcBuiltIn === 1 && images.elfSha256 === XCALC_I386_SHA256 && !validPin(images.javafxSha256);
 async function readiness() {
   try {
-    const response = await fetch(asset("sizes"), options);
+    let response = await fetch(asset("sizes"), options);
+    // Static hosts cannot generate the local server's /sizes endpoint.
+    const staticHost = response.status === 404;
+    if (staticHost) response = await fetch(asset("sizes.json"), {...options, cache:"no-store"});
     if (!response.ok) throw new Error();
     const info = await response.json();
     if (![info.kernel, info.boot, info.disk].every(n => Number.isSafeInteger(n) && n > 0 && n <= max)) throw new Error();
+    if (staticHost) {
+      // v86 reads disk sectors via Range. Reject a full/mismatched reply
+      // before starting the emulator or downloading the entire guest disk.
+      const range = await fetch(asset("guest-disk"), {...options, cache:"no-store",
+        headers:{Range:"bytes=0-0"}});
+      if (range.status !== 206 || range.headers.get("Content-Range") !== `bytes 0-0/${info.disk}` ||
+          range.headers.get("Content-Length") !== "1") {
+        await range.body?.cancel();
+        status.textContent = "El sitio no ofrece rangos HTTP correctos para el disco. Usa la distribución local.";
+        return;
+      }
+      if ((await range.arrayBuffer()).byteLength !== 1) throw new Error();
+    }
     images = info;
     const canFx = validPin(info.javafxSha256);
     const canElf = !canFx && validPin(info.elfSha256);
