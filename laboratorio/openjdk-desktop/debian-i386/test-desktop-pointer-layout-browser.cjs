@@ -97,5 +97,27 @@ const server=http.createServer((req,res)=>{
     assert.match((await pointerLines()).slice(afterMouse.length).join(";"),/^C [\d ]+$/,
       "fresh primary click still works after the chord");
     console.log("APKC_X11_MOUSE_CHORD_CANNOT_DELAY_OR_REPLAY_LEFT_GESTURE_OK");
+    const pen=(type,x,y,button,buttons)=>cdp.send("Input.dispatchMouseEvent",
+      {type,x,y,button,buttons,clickCount:1,pointerType:"pen"});
+    const beforePen=await pointerLines();
+    await pen("mousePressed",100,120,"left",1);
+    await pen("mousePressed",100,120,"right",3);
+    await pen("mouseReleased",100,120,"left",2);
+    await pen("mouseReleased",100,120,"right",0);
+    assert.deepEqual(await pointerLines(),beforePen,"pen barrel release cannot replay a tip tap");
+    await pen("mousePressed",100,120,"left",1);
+    await pen("mouseMoved",160,120,"none",1);
+    await pen("mousePressed",160,120,"right",3);
+    await pen("mouseReleased",160,120,"left",2);
+    await pen("mouseMoved",190,120,"none",2);
+    await pen("mouseReleased",190,120,"right",0);
+    assert.match((await pointerLines()).slice(beforePen.length).join(";"),/^P 1 [\d ]+;M [\d ]+;X$/,
+      "lifting pen tip with a held barrel button cancels precisely one guest drag");
+    const afterPen=await pointerLines();
+    await pen("mousePressed",100,120,"left",1);
+    await pen("mouseReleased",100,120,"left",0);
+    assert.match((await pointerLines()).slice(afterPen.length).join(";"),/^C [\d ]+$/,
+      "a subsequent unmodified pen tap still works");
+    console.log("APKC_X11_PEN_BARREL_CANNOT_DELAY_OR_REPLAY_TIP_GESTURE_OK");
   }finally{await browser.close();server.close();}
 })().catch(error=>{console.error(error);process.exitCode=1;});

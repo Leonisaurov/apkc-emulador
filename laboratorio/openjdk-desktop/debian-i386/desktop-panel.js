@@ -466,11 +466,12 @@ export function desktopPanel(vm, canvas, session, onMarker, onFrame, {tall=false
       refresh.request();
     }
   }
+  const contactUsesPrimaryButton = kind => kind === "mouse" || kind === "pen";
   function move(ev) {
     if (!pointer || pointer.id !== ev.pointerId) return;
-    // In a mouse chord, releasing left while another button stays down is
-    // delivered as pointermove. Do not drag/click until that other release.
-    if (pointer.kind === "mouse" && !(ev.buttons & 1)) { abandonPointer(); return; }
+    // With a mouse or pen chord, releasing primary contact while another
+    // button stays down arrives as pointermove, not pointerup.
+    if (contactUsesPrimaryButton(pointer.kind) && !(ev.buttons & 1)) { abandonPointer(); return; }
     const layout = transform();
     if (!sameTransform(pointer.layout,layout)) { abandonPointer(); return; }
     pointer.moved ||= Math.hypot(ev.clientX - pointer.x, ev.clientY - pointer.y) > 8;
@@ -526,7 +527,7 @@ export function desktopPanel(vm, canvas, session, onMarker, onFrame, {tall=false
   }
   function up(ev) {
     if (!pointer || pointer.id !== ev.pointerId) return;
-    if (pointer.kind === "mouse" && ev.button !== 0) { abandonPointer(); return; }
+    if (contactUsesPrimaryButton(pointer.kind) && ev.button !== 0) { abandonPointer(); return; }
     // Do not dispatch the release coordinates from a new layout against the
     // old press. This can happen during rotation or a mobile layout change.
     const layout = transform();

@@ -56,7 +56,10 @@ try{
     assert.equal(Buffer.from(encoded).toString(),cap(name),key);
   }
   const keys=[["Tab","kcbt",true,false,"KEY_BTAB"]];
-  for(let i=1;i<=24;i++)keys.push([`F${i>12?i-12:i}`,`kf${i}`,i>12,false,`KEY_F(${i})`]);
+  for(let i=1;i<=48;i++){
+    const group=Math.floor((i-1)/12);
+    keys.push([`F${(i-1)%12+1}`,`kf${i}`,Boolean(group&1),Boolean(group&2),`KEY_F(${i})`]);
+  }
   const navigation=[["ArrowUp","kUP"],["ArrowDown","kDN"],["ArrowRight","kRIT","KEY_SRIGHT"],
     ["ArrowLeft","kLFT","KEY_SLEFT"],["Home","kHOM","KEY_SHOME"],["End","kEND","KEY_SEND"],
     ["Insert","kIC","KEY_SIC"],["Delete","kDC","KEY_SDC"],["PageUp","kPRV","KEY_SPREVIOUS"],

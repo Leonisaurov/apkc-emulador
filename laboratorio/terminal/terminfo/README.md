@@ -7,7 +7,7 @@ Las aplicaciones ncurses pueden combinar atributos con `sgr`, incluido
 ocultar texto (se representa con espacios) y parpadeo (respeta movimiento reducido).
 Cambiar de atributo no arrastra ocultación, parpadeo ni el juego ACS.
 No se anuncia el atributo protegido de ncurses.
-Incluye F1–F12, Shift+F1–F12 y Shift+Tab para que las aplicaciones que
+Incluye F1–F12 con Shift, Ctrl o ambos, y Shift+Tab, para que las aplicaciones que
 consultan esta descripción distingan esas teclas de secuencias de Escape. También declara flechas,
 Inicio/Fin, Insertar/Eliminar y página anterior/siguiente con Shift, Ctrl
 o ambos, usando los nombres de terminfo de ncurses y los bytes que el
@@ -31,7 +31,7 @@ Usa `tic` y `tput` nativos en un directorio temporal; una salida ncurses
 de pantalla completa también pasa por el modelo APKC, incluidos color,
 negrita, teclado de cursor y restauración de pantalla. La prueba comprueba
 que el nombre no existía antes de compilarlo y que capacidades ajenas no
-producen bytes. Un proceso ncurses en un PTY del anfitrión con `keypad` reconoce las 85
+producen bytes. Un proceso ncurses en un PTY del anfitrión con `keypad` reconoce las 109
 teclas a partir de los bytes del codificador de APKC.
 No requiere instalar nada en el invitado.
 
