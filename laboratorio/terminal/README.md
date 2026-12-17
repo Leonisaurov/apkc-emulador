@@ -277,6 +277,17 @@ origen, y las huellas SHA‑256 del disco y del JAR no cambiaron.
 Es un resultado de una corrida: no identifica la causa de los fallos
 anteriores ni confirma compatibilidad en hardware móvil.
 
+Una repetición en la revisión `57eb054d59074182fffc31e80a01d86b50ff6c33`
+volvió a pasar la regresión completa en Chromium con tacto emulado,
+con el JAR original y el invitado Linux/v86 sin NIC. La traza confirmó
+clics de confianza y comandos `N` en UART1 en ambas orientaciones. El
+arnés comprobó cambios visibles del tablero, la vuelta de consola a X11
+y el retorno a vertical con un solo arranque. El cierre fue limpio, no
+hubo peticiones a otro origen y no cambiaron las huellas del JAR, disco,
+kernel ni initrd. Una variante experimental con un solo toque permitido
+por orientación agotó el tiempo antes de mostrar el saludo: no aporta
+evidencia sobre flechas horizontales ni sobre adquisición de foco.
+
 ### Aventura de texto con dependencias vacías
 
 El JAR original de [Mike’s Text Adventure](https://github.com/kaledev/MikesTextAdventure/tree/dcbc1b433b1576516d0362eedefbc1fc369a8f0b)
