@@ -10,8 +10,8 @@ async function viewportPoints(canvas, points) {
     });
   },points);
 }
-async function observe(page, selector) {
-  await page.evaluate(selector=>{
+async function observe(page, selector, uartDiagnostic=false) {
+  await page.evaluate(({selector,uartDiagnostic})=>{
     const c=document.querySelector(selector),vm=window.vm;
     if(!c||!vm)throw new Error('missing guest canvas or VM');
     const w=window.fractalTouch={events:[],commands:[],fresh:[],order:[],dropped:false};
@@ -29,19 +29,59 @@ async function observe(page, selector) {
       if(port===1&&/^(?:C2?|P|M|R|X|S3)(?: |$)/.test(cmd)){add(w.commands,cmd);add(w.order,cmd);}
       return send(port,bytes);
     };
-    let prefix='',atEnd=false;
+    const fifo=vm.v86?.cpu?.devices?.uart1?.input;
+    let shifted=0;
+    if(uartDiagnostic){
+      if(!Array.isArray(fifo)||fifo.shift!==Array.prototype.shift)
+        throw new Error('COM2 FIFO diagnostic unavailable on this v86 build');
+      const transport=w.transport={shifted:0,tx:[],rx:[],partial:null};
+      fifo.shift=function(){
+        const hadByte=fifo.length>0;
+        const value=Array.prototype.shift.call(fifo);
+        if(hadByte)transport.shifted=++shifted;
+        return value;
+      };
+      const prior=vm.serial_send_bytes.bind(vm);
+      vm.serial_send_bytes=(port,bytes)=>{
+        const cmd=port===1?new TextDecoder().decode(bytes).trim():'';
+        const result=prior(port,bytes);
+        if(/^(?:P|M|R|S3) /.test(cmd)){
+          const [kind,...tokens]=cmd.split(' ');
+          add(transport.tx,{kind,id:kind==='S3'?Number(tokens[0]):null,
+            end:shifted+fifo.length});
+        }
+        return result;
+      };
+    }
+    let prefix='',atEnd=false,lineBytes=0;
     vm.add_listener('serial0-output-byte',byte=>{
       if(byte===10){const m=/^SWING_FRAME_REFRESH_PNG (\d+) (\d+) /.exec(prefix);
         if(m){const tag=[Number(m[1]),Number(m[2])];add(w.fresh,tag);add(w.order,tag);}
         else if(/^SWING_FRAME_REFRESH_(?:SAME [1-9]\d{0,9} [1-9]\d{0,9}|(?:DONE|TOO_LARGE) [1-9]\d{0,9})$/.test(prefix))
           add(w.order,prefix.slice('SWING_FRAME_REFRESH_'.length));
-        prefix='';atEnd=false;
-      }else if(!atEnd){
-        prefix+=String.fromCharCode(byte);
-        if(prefix.length>=64)atEnd=true;
+        if(w.transport){
+          const kind=rxKind();
+          if(kind)add(w.transport.rx,{kind,bytes:lineBytes});
+          w.transport.partial=null;
+        }
+        prefix='';atEnd=false;lineBytes=0;
+      }else{
+        ++lineBytes;
+        if(!atEnd){
+          prefix+=String.fromCharCode(byte);
+          if(prefix.length>=64)atEnd=true;
+        }
+        if(w.transport&&(!atEnd||lineBytes===64||lineBytes%1024===0)){
+          const kind=rxKind();
+          if(kind&&(!w.transport.partial||lineBytes%1024===0))
+            w.transport.partial={kind,bytes:lineBytes};
+        }
       }
     });
-  },selector);
+    function rxKind(){
+      return /^(?:SWING_FRAME_(?:REFRESH_(?:PNG|SAME|DONE|TOO_LARGE)|PNG)|APKC_LOCAL_JAR_DISPLAY_FAILED)(?= |$)/.exec(prefix)?.[0];
+    }
+  },{selector,uartDiagnostic});
 }
 function requireGesture(receipt, points) {
   assert(!receipt.dropped,'pointer diagnostics overflow');

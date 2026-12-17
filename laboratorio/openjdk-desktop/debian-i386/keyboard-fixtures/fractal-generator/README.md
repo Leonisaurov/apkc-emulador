@@ -119,3 +119,14 @@ explicit unchanged-frame response. It does not tell whether the guest
 received request 17 or why it did not respond in time; no zoom or
 persistence was verified. A synthetic Chromium control checks that
 pending, unchanged, too large and new PNG remain distinguishable.
+
+For a **single** subsequent landscape run, set
+`APKC_FRACTAL_UART_DIAGNOSTIC=1` on the same verifier. This opt-in tap
+requires the fixed v86 build's COM2 receive FIFO. It distinguishes an
+outbound release or S3 request from all its bytes being consumed by guest
+port reads; that is not proof that Java received or processed a command.
+It also reports COM1 frame/receipt/failure kinds and wire line byte counts,
+without payloads. An incomplete line's count is sampled in 1 KiB steps.
+It sends no extra commands, does not change any freshness assertion, and
+does not modify the guest disk or JAR. A missing diagnostic boundary is
+not evidence against X11 or the application.

@@ -19,10 +19,12 @@ const server=http.createServer((req,res)=>{
       const {desktopPanel}=await import("/desktop-panel.js"),{desktopSession}=await import("/desktop-session.js");
       const canvas=document.querySelector("canvas"),session=desktopSession();
       let listener;
+      const fifo=[];
       window.sent=[];
       const listeners=[];
-      window.vm={add_listener(_,cb){listeners.push(cb);},serial_send_bytes(port,bytes){
+      window.vm={v86:{cpu:{devices:{uart1:{input:fifo}}}},add_listener(_,cb){listeners.push(cb);},serial_send_bytes(port,bytes){
         sent.push([port,new TextDecoder().decode(bytes).trim()]);
+        if(port===1)fifo.push(...bytes);
       }};
       desktopPanel(window.vm,canvas,session,line=>session.marker(line),()=>window.ready=true);
       listener=byte=>listeners.forEach(cb=>cb(byte));
@@ -49,7 +51,7 @@ const server=http.createServer((req,res)=>{
     assert.equal((await viewportPoints(canvas,coords))[1].hit,false,'covered point is rejected');
     await page.locator('#occluder').evaluate(e=>e.remove());
     assert.equal((await viewportPoints(canvas,[[640,240]]))[0].hit,false,'outside point is rejected');
-    await observe(page,'#openjdk');
+    await observe(page,'#openjdk',true);
     const receipt=()=>page.evaluate(()=>window.fractalTouch);
     await touch('touchStart',hit[0].x,hit[0].y);
     await touch('touchMove',hit[1].x,hit[1].y);
@@ -90,6 +92,18 @@ const server=http.createServer((req,res)=>{
     assert.equal(presentedAfter(await receipt(),checkpoint),null,'stale paint and header alone cannot unblock the gesture test');
     await page.evaluate(()=>document.querySelector('canvas').getContext('2d').drawImage(document.createElement('canvas'),0,0));
     assert.deepEqual(presentedAfter(await receipt(),checkpoint),[71,43]);
+    await page.evaluate(()=>{
+      const queue=vm.v86.cpu.devices.uart1.input;
+      while(queue.length)queue.shift();
+      vm.serial_send_bytes(1,new TextEncoder().encode('S3 72 0\n'));
+      vm.serial_send_bytes(1,new TextEncoder().encode('S3 73 0\n'));
+      for(let i=0;i<8;i++)queue.shift();
+      rx('APKC_LOCAL_JAR_DISPLAY_FAILED private text not to be captured');
+    });
+    const {transport}=await receipt();
+    assert.deepEqual(transport.tx.slice(-2).map(({id,end})=>[id,transport.shifted>=end]),[[72,true],[73,false]]);
+    assert.deepEqual(transport.rx.at(-1),{kind:'APKC_LOCAL_JAR_DISPLAY_FAILED',bytes:61});
+    assert.equal(transport.partial,null);
     console.log('APKC_FRACTAL_WITNESS_TRUSTED_TOUCH_AND_TAG_CORRELATION_COMPONENT_OK');
   }finally{await browser.close();server.close();}
 })().catch(error=>{console.error(error);process.exitCode=1;});

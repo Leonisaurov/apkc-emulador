@@ -62,7 +62,7 @@ assert.equal(crypto.createHash('sha256').update(bytes).digest('hex'),sha);
   assert(await canvas.isHidden());
   await page.setViewportSize({width:825,height:425});
   await page.waitForFunction(()=>window.innerWidth===825&&window.innerHeight===425);
-  await observe(page,'#openjdk');
+  await observe(page,'#openjdk', process.env.APKC_FRACTAL_UART_DIAGNOSTIC==='1');
   const receipt=()=>page.evaluate(()=>window.fractalTouch);
   const resumeCheckpoint=(await receipt()).order.length;
   await page.getByRole('button',{name:'Ver ventana',exact:true}).tap();
@@ -97,6 +97,14 @@ assert.equal(crypto.createHash('sha256').update(bytes).digest('hex'),sha);
   const tagged=await receipt();
   const trace=afterReleaseTrace(tagged);
   console.log('FRACTAL_TOUCH_POST_RELEASE_FRAME',JSON.stringify({fresh,tags:tagged.fresh,trace,requests:afterReleaseRequests(trace)}));
+  if(tagged.transport){
+   const {shifted,tx,rx,partial}=tagged.transport;
+   const release=tx.findLastIndex(entry=>entry.kind==='R');
+   console.log('FRACTAL_POST_RELEASE_UART',JSON.stringify({
+    tx:release<0?[]:tx.slice(release).map(({kind,id,end})=>({kind,id,drained:shifted>=end})),
+    rx,partial
+   }));
+  }
   assert(fresh,'no post-release tagged guest refresh PNG');
   const changed=f=>f.data.reduce((a,v,i)=>a+(i%3===0&&(v!==before.data[i]||
     f.data[i+1]!==before.data[i+1]||f.data[i+2]!==before.data[i+2])?1:0),0);
