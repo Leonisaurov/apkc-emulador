@@ -62,3 +62,14 @@ construye el visor mediante `PackageManager.getInstalledPackages(0)`, cada
 paquete figura una sola vez, también al alternar Android y Java sin reiniciar
 y al volver a abrir el visor después de recargar. Son APK sintéticos; no
 se prueba APK Share directamente ni el Android del dispositivo anfitrión.
+
+## Color declarado de la barra de estado
+
+Si el visor ya dibuja la decoración clásica, la banda superior usa un
+`android:statusBarColor` opaco del tema activo que se pueda resolver. El
+fondo de la actividad, la banda inferior y el criterio para mostrar las bandas
+no cambian. No se añaden iconos de sistema, no se emula
+`windowLightStatusBar` y no se interpreta edge-to-edge ni colores
+translúcidos. Esto no demuestra fidelidad de toda una app.
+
+[Referencia de Android: statusBarColor](https://developer.android.com/reference/android/R.attr#statusBarColor)

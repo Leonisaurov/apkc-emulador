@@ -948,6 +948,7 @@ function decorDelSistema(modelo, caja, altoLienzo) {
     DECORO_SISTEMA.referencia;
   return {
     color: DECORO_SISTEMA.color,
+    colorEstado: colorOpacoDe(modelo.barraEstado) || DECORO_SISTEMA.color,
     arriba: Math.max(1, Math.round(DECORO_SISTEMA.arriba * factor)),
     abajo: Math.max(1, Math.round(DECORO_SISTEMA.abajo * factor)),
   };
@@ -2854,8 +2855,9 @@ export function pintarModelo(canvas, modelo, medir) {
   // Las bandas del sistema se pintan al final, como la franja de la cabecera: son decoración del
   // framebuffer, no contenido de la app. El color y las medidas vienen de `decorDelSistema`.
   if (decor) {
-    ctx.fillStyle = decor.color;
+    ctx.fillStyle = decor.colorEstado;
     ctx.fillRect(marcoRect.x, marcoRect.y, marcoRect.ancho, decor.arriba);
+    ctx.fillStyle = decor.color;
     // La banda inferior se ancla al lienzo, no al marco escalado: con 960/360 el marco mide
     // 1707px de alto y una banda pegada a su borde caería fuera del canvas de 640px.
     ctx.fillRect(marcoRect.x, alto - decor.abajo, marcoRect.ancho, decor.abajo);

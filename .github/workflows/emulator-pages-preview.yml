@@ -33,7 +33,7 @@ jobs:
       - run: bash laboratorio/pages/build.sh web-pages-build "$RUNNER_TEMP/apkc-emulador"
       - name: Preserve the explicit ImageView scale through binary XML
         working-directory: web-pages-build/apkc
-        run: go test -mod=readonly -count=1 -run '^TestImagenConAjusteCentradoExplicito$' .
+        run: go test -mod=readonly -count=1 -run '^Test(ImagenConAjusteCentradoExplicito|BarraDeEstadoOpacaDeclarada)$' .
       - name: Select Temurin for isolated browser fixtures
         uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
         with:
@@ -78,6 +78,7 @@ jobs:
           node laboratorio/pages/verify-active-apk.cjs "$RUNNER_TEMP/apkc-emulador"             "$RUNNER_TEMP/shared-android-fixtures/callback.apk"
           node laboratorio/pages/smoke-shared-controls.cjs "$RUNNER_TEMP/apkc-emulador" "$RUNNER_TEMP/emulator-fixtures/reload/original.apk"
           node laboratorio/pages/test-imagen-fit-center.cjs "$RUNNER_TEMP/apkc-emulador/android/vendor"
+          node laboratorio/pages/test-barra-estado.cjs "$RUNNER_TEMP/apkc-emulador/android/vendor"
       - uses: actions/upload-pages-artifact@7b1f4a764d45c48632c6b24a0339c27f5614fb0b
         with:
           path: ${{ runner.temp }}/apkc-emulador

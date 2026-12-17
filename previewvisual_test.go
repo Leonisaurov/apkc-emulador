@@ -2784,3 +2784,54 @@ func TestImagenConAjusteCentradoExplicito(t *testing.T) {
 		})
 	}
 }
+
+func TestBarraDeEstadoOpacaDeclarada(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		item *valorEscribir
+		want string
+	}{
+		{"referencia local", &valorEscribir{tipo: tipoReferencia, datos: 0x7f030000}, "#123456"},
+		{"literal opaco", &valorEscribir{tipo: tipoColor, datos: 0xffd8e7f0}, "#d8e7f0"},
+		{"translúcido queda sin aproximar", &valorEscribir{tipo: tipoColor, datos: 0x77d8e7f0}, ""},
+		{"no declarado", nil, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tabla := tablaDeListasConTema()
+			if tc.item != nil {
+				estilo := &tabla.tipos[3].bloques[0].entradas[0]
+				estilo.registros = append(estilo.registros, registroEscribir{nombre: 0x01010451, valor: *tc.item})
+			}
+			man, err := escribeAXML(manifiestoDeListasConTema())
+			if err != nil {
+				t.Fatal(err)
+			}
+			lyt, err := escribeAXML(layoutDeLaLista())
+			if err != nil {
+				t.Fatal(err)
+			}
+			arsc, err := escribeTablaRecursos(tabla)
+			if err != nil {
+				t.Fatal(err)
+			}
+			apk := zipDeEntradas(t, map[string][]byte{"AndroidManifest.xml": man, "res/layout/main.xml": lyt, "resources.arsc": arsc})
+			m, err := modeloVistaDeAPKConPulsos(apk, "main", false, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			jsonModelo, err := json.Marshal(m)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var barra struct {
+				BarraEstado string `json:"barraEstado"`
+			}
+			if err := json.Unmarshal(jsonModelo, &barra); err != nil || barra.BarraEstado != tc.want {
+				t.Fatalf("statusBarColor en modelo: %q, se esperaba %q; err=%v", barra.BarraEstado, tc.want, err)
+			}
+			if m.Raiz.Fondo != "#ffffff" {
+				t.Fatalf("fondo de ventana no debe ser el color de la banda: %q", m.Raiz.Fondo)
+			}
+		})
+	}
+}

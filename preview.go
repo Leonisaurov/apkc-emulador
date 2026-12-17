@@ -135,6 +135,7 @@ const (
 	idAtributoTextoTema    = 0x01010036 // textColorPrimary
 	idAtributoFondoTema    = 0x01010031 // colorBackground
 	idAtributoFondoVentana = 0x01010054 // windowBackground
+	idAtributoBarraEstado  = 0x01010451 // statusBarColor
 	// los colores del framework que el enlazador escribe como referencia y no viven en la tabla del apk
 	idColorBlanco       = 0x0106000b
 	idColorNegro        = 0x0106000c
@@ -345,14 +346,15 @@ type referenciaRelativa struct {
 	ref    string
 }
 
-// coloresTema son los colores que el tema de la app aporta a la pantalla. No se publican como un
-// campo nuevo del JSON: se copian a `color` y `fondo`, que el modelo ya traía para lo declarado en el
-// layout y en un `@style` propio. El tema es el defecto; lo que la vista declara gana siempre.
+// coloresTema son los colores que el tema de la app aporta a la pantalla. Los colores de la
+// actividad se copian a los campos existentes `color` y `fondo`; lo que la vista declara gana.
+// La banda simulada del sistema viaja por separado, sin colorear nodos de la actividad.
 type coloresTema struct {
-	Texto string // foreground: el color de las vistas que muestran texto
-	Fondo string // background: el fondo de la pantalla
-	Boton string // buttonBackground: el fondo de los botones
-	Barra string // topbarbg: el fondo de la barra superior
+	Texto       string // foreground: el color de las vistas que muestran texto
+	Fondo       string // background: el fondo de la pantalla
+	Boton       string // buttonBackground: el fondo de los botones
+	Barra       string // topbarbg: el fondo de la barra superior
+	BarraEstado string // fondo opaco de la barra de estado simulada, no de la actividad
 }
 
 // estaOculta: `gone` no se mide ni se coloca; `invisible` sí ocupa su sitio.
@@ -379,6 +381,8 @@ type modeloVista struct {
 	// mensaje y botones. Es el mismo dato que `ejecucion.dialogos`, en la forma que el consumidor
 	// necesita para pintarlo sobre la actividad.
 	Dialogo *dialogoVista `json:"dialogo,omitempty"`
+	// Color de la banda de estado clásica, si es opaco y el tema lo declara. No crea una barra.
+	BarraEstado string `json:"barraEstado,omitempty"`
 	// Icono es el drawable o mipmap que `<application android:icon>` declara, resuelto contra la
 	// tabla de recursos del APK con la densidad del modelo. Es un dato de la app, no una pantalla
 	// inventada: sobrevive incluso cuando la actividad no tiene layout XML.
@@ -2235,6 +2239,7 @@ func modeloVistaDeAPKConOpciones(datos []byte, o opcionesPreview) (*modeloVista,
 		tabla.temaManifiesto = temaManifiesto
 	}
 	coloresTema := ctxManifiesto.coloresDelTema(temaManifiesto)
+	modelo.BarraEstado = coloresTema.BarraEstado
 	// La portada se decide en un solo sitio, compartido con la sesión viva. Aquí todavía no hay
 	// ejecución: esto fija el icono y deja cubierto el arranque sin dex; tras ejecutar se vuelve a
 	// llamar con el resultado para que la composición pueda tomar la pantalla.
@@ -5104,6 +5109,13 @@ func (c *contextoVista) coloresDelTema(id uint32) coloresTema {
 	if salida.Fondo == "" {
 		if v, ok := items[idAtributoFondoVentana]; ok {
 			salida.Fondo = colorDeItem(v, 0)
+		}
+	}
+	if v, ok := items[idAtributoBarraEstado]; ok {
+		// El decor aproximado no compone el contenido edge-to-edge bajo la barra.
+		// Solo los colores opacos se pueden pintar sin inventar esa composición.
+		if col := colorDeItem(v, 0); len(col) == 7 && col[0] == '#' {
+			salida.BarraEstado = col
 		}
 	}
 	return salida
