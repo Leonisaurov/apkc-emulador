@@ -1124,8 +1124,11 @@ export class TerminalModel {
         break;
       case "K":this.erase(p[0],false);break;
       case "m":this.sgr(p,parts);break;
-      case "s":this.save();break;
-      case "u":this.restore();break;
+      // Bare SCO aliases only. In particular, xterm terminfo's smglr
+      // emits parameterized CSI s for unsupported horizontal margins.
+      // It must not overwrite our saved cursor.
+      case "s":if(seq==="")this.save();break;
+      case "u":if(seq==="")this.restore();break;
     }
   }
   singleShiftControl(code){

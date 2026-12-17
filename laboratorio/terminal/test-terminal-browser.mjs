@@ -962,6 +962,26 @@ try{
   await visibleRows.first().getByText("KEEP",{exact:true}).waitFor();
   assert.equal(await visibleRows.first().getByText("KEEP",{exact:true}).evaluate(n=>getComputedStyle(n).color),"rgb(224, 91, 98)");
   console.log("APKC_TOUCH_CHROMIUM_REAL_TERMINFO_DA1_DECID_STATIC_REPLY_OK");
+  const marginBytes=execFileSync("tput",["-x","-T","xterm-256color","smglr","2","7"]);
+  const guardedRestore=await page.evaluate(async bytes=>{
+    const {mountTerminal}=await import("/view.mjs");
+    const host=document.createElement("div"), e=new TextEncoder();
+    document.body.append(host);
+    const replies=[];
+    const term=mountTerminal(host,{cols:12,rows:8,onInput:input=>replies.push(new TextDecoder().decode(input))});
+    const output=text=>term.output(e.encode(text));
+    try{
+      output("\x1b[2;3H\x1b[s\x1b[4;5H");
+      for(const byte of bytes)term.output(Uint8Array.of(byte));
+      output("\x1b[0uA");
+      output("\x1b[uB\x1b[6n");
+      await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+      const rows=host.querySelectorAll(".apkc-terminal-row");
+      return [rows[1].textContent.trimEnd(),rows[3].textContent.trimEnd(),replies];
+    }finally{term.destroy();host.remove();}
+  },[...marginBytes]);
+  assert.deepEqual(guardedRestore,["  B","    A",["\x1b[2;4R"]]);
+  console.log("APKC_CHROMIUM_TOUCH_NCURSES_HORIZONTAL_MARGIN_DOES_NOT_TOUCH_SAVED_CURSOR_OK");
   const irm=["smir","rmir"].map(cap=>[...execFileSync("tput",["-T","vt220",cap])]);
   assert.deepEqual(irm,[[27,91,52,104],[27,91,52,108]]);
   await page.evaluate(([on,off])=>{

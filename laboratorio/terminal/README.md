@@ -540,6 +540,11 @@ SGR de cada celda. No recolorea las imágenes. DECSTR no desconecta el modo;
 RIS lo restablece.
 Referencia: [modo de pantalla del VT520](https://vt100.net/dec/ek-vt520-rm.pdf#page=277).
 
+`CSI s` y `CSI u` sin parámetros guardan y restauran el cursor. Si una
+app envía la capacidad `smglr` de terminfo de xterm, su `CSI izquierda;derecha s`
+no modifica el cursor guardado. Los márgenes horizontales no están
+implementados. [Referencia de xterm](https://invisible-island.net/xterm/ctlseqs/ctlseqs.html).
+
 ### Teclas de función
 
 La vista de consola acepta F1–F12 con teclado físico, también con

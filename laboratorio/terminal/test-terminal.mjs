@@ -6,6 +6,17 @@ const e=new TextEncoder(), m=new TerminalModel(8,4);
 const send=(value,terminal=m)=>terminal.write(e.encode(value));
 const row=(y=0,terminal=m)=>terminal.screen.grid[y].map(c=>c.ch).join("");
 
+const cursorGuard=new TerminalModel(12,8);
+const cursorWrite=(...parts)=>send(parts.join(""),cursorGuard);
+const margins=execFileSync("tput",["-x","-T","xterm-256color","smglr","2","7"]).toString();
+assert.equal(margins,"\x1b[?69h\x1b[3;8s","real ncurses horizontal-margin capability");
+cursorWrite("\x1b[2;3H\x1b[s\x1b[4;5H");
+for(const ch of margins)cursorWrite(ch);
+assert.deepEqual(cursorWrite("\x1b[6n"),["\x1b[4;5R"]);
+assert.deepEqual(cursorWrite("\x1b[6;7H\x1b[0u\x1b[6n"),["\x1b[6;7R"],"unsupported restore alias must not move the cursor");
+assert.deepEqual(cursorWrite("\x1b[u\x1b[6n"),["\x1b[2;3R"],"unsupported margin update must not overwrite saved position");
+console.log("APKC_TERMINAL_NCURSES_HORIZONTAL_MARGIN_BYTES_DO_NOT_OVERRIDE_CURSOR_SAVE_OK");
+
 const screenCursor=new TerminalModel(10,4);
 const screenCap=cap=>execFileSync("tput",["-T","screen-256color",cap]).toString();
 const [screenNormal,screenHidden,screenVery]=["cnorm","civis","cvvis"].map(screenCap);
