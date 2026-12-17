@@ -33,7 +33,7 @@ clases adicionales ni garantiza que las bibliotecas durante la ejecución
 sean compatibles. [Formato JVM de referencia, §4.1](https://docs.oracle.com/javase/specs/jvms/se17/html/jvms-4.html#jvms-4.1).
 Un atributo `Class-Path` vacío no declara dependencias; `.` y otras rutas
 de directorio siguen sin admitirse.
-Se admiten hasta 512 entradas ZIP por JAR y 2,048 en total con sus bibliotecas.
+Se admiten hasta 512 entradas ZIP por JAR (salvo el principal en el perfil optativo de 2 MiB) y 2.048 en total con sus bibliotecas.
 La prueba de estos límites no inicia la JVM invitada ni ejecuta el JAR elegido:
 `javac -d /tmp/apkc-intake-check LocalJarGuard.java intake-fixtures/CheckArchiveLimits.java`,
 luego `java -cp /tmp/apkc-intake-check CheckArchiveLimits` desde este directorio.
@@ -475,11 +475,12 @@ si el disco también se prepara con su perfil correspondiente.
 
 El perfil permite **2 MiB comprimidos para el JAR principal**, hasta 12
 bibliotecas declaradas de hasta 1 MiB cada una, y **13 MiB comprimidos
-sumados**. Se conservan 512 entradas por JAR, 2.048 por lote,
+sumados**. Solo este JAR principal admite hasta 1.024 entradas ZIP.
+Se conservan 512 por biblioteca y 2.048 por lote,
 4 MiB por entrada expandida, 8 MiB expandidos por JAR y 32.000.000 bytes
-expandidos por lote. El navegador aplica los límites antes de leer
-archivos y al crear el ISO; el invitado verifica antes de leer/hash,
-repite los límites de admisión y no lanza el JAR si faltan los marcadores
+expandidos por lote. El navegador limita los bytes comprimidos antes de
+leer archivos y al crear el ISO; el invitado vuelve a comprobar los
+límites de bytes y también verifica las entradas ZIP. No lanza el JAR si faltan los marcadores
 del perfil y puente. No se extraen los archivos ni se cambian permisos,
 rutas, orígenes permitidos o requisitos de aislamiento.
 

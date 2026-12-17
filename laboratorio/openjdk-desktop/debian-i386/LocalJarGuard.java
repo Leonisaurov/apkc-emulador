@@ -28,6 +28,7 @@ public final class LocalJarGuard {
     private static final long MAX_ENTRY_BYTES = 4_194_304;
     private static final long MAX_BUNDLE_BYTES = 32_000_000;
     private static final int MAX_JAR_ENTRIES = 512;
+    private static final int MAX_MAIN_V2_ENTRIES = 1_024;
     private static final int MAX_BUNDLE_ENTRIES = 2_048;
 
     private static final class IntakeProblem extends IllegalArgumentException {
@@ -106,9 +107,9 @@ public final class LocalJarGuard {
         return size;
     }
 
-    private static CheckedJar check(Path file, boolean mainJar) throws IOException {
+    private static CheckedJar check(Path file, boolean mainJar, int maxEntries) throws IOException {
         try (JarFile jar = new JarFile(file.toFile(), false, ZipFile.OPEN_READ, Runtime.version())) {
-            if (jar.size() > MAX_JAR_ENTRIES) throw new IntakeProblem("archive");
+            if (jar.size() > maxEntries) throw new IntakeProblem("archive");
             long total = 0;
             var names = new HashSet<String>();
             for (var it = jar.entries(); it.hasMoreElements();) {
@@ -201,7 +202,7 @@ public final class LocalJarGuard {
     static Admission checkBundle(Path media, boolean wideMain, boolean terminalArgv) throws IOException {
         Path main = media.resolve(MAIN);
         long compressed = archiveSize(main, wideMain ? MAX_MAIN_V2_BYTES : MAX_ARCHIVE_BYTES);
-        CheckedJar app = check(main, true);
+        CheckedJar app = check(main, true, wideMain ? MAX_MAIN_V2_ENTRIES : MAX_JAR_ENTRIES);
         String manifest = manifestClassPath(app.attributes());
         Set<String> libraries = new HashSet<>();
         if (manifest != null) {
@@ -233,7 +234,7 @@ public final class LocalJarGuard {
             Path dependency = media.resolve(library);
             compressed += archiveSize(dependency, MAX_ARCHIVE_BYTES);
             if (compressed > MAX_COMPRESSED_BUNDLE) throw new IntakeProblem("bundle-size");
-            CheckedJar dep = check(dependency,false);
+            CheckedJar dep = check(dependency, false, MAX_JAR_ENTRIES);
             expanded += dep.expandedBytes();
             entries += dep.entries();
             if (expanded > MAX_BUNDLE_BYTES || entries > MAX_BUNDLE_ENTRIES)

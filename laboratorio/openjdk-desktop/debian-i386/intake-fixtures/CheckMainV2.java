@@ -23,6 +23,33 @@ final class CheckMainV2 {
             jar.putNextEntry(entry);jar.write(bytes);jar.closeEntry();
         }
     }
+    static void writeEntries(Path file,int count,String libs,boolean main)throws Exception{
+        if(count<2)throw new AssertionError("test count");
+        var manifest=new Manifest();
+        var attrs=manifest.getMainAttributes();
+        attrs.putValue("Manifest-Version","1.0");
+        if(main)attrs.putValue("Main-Class","CheckMainV2");
+        if(libs!=null)attrs.putValue("Class-Path",libs);
+        try(var jar=new JarOutputStream(Files.newOutputStream(file),manifest);
+            var cls=CheckMainV2.class.getResourceAsStream("/CheckMainV2.class")){
+            jar.putNextEntry(new JarEntry("CheckMainV2.class"));cls.transferTo(jar);jar.closeEntry();
+            for(int i=2;i<count;i++){jar.putNextEntry(new JarEntry("item"+i));jar.closeEntry();}
+        }
+    }
+    static void checkEntryBudgets(Path root,Path main)throws Exception{
+        writeEntries(main,512,null,true);admit(root,false,0);
+        writeEntries(main,513,null,true);reject(root,false,"archive");admit(root,true,0);
+        writeEntries(main,1_024,null,true);admit(root,true,0);
+        writeEntries(main,1_025,null,true);reject(root,true,"archive");
+        Path dep1=root.resolve("a.jar"),dep2=root.resolve("b.jar"),dep3=root.resolve("c.jar");
+        writeEntries(main,1_024,"a.jar b.jar",true);
+        writeEntries(dep1,513,null,false);writeEntries(dep2,512,null,false);reject(root,true,"archive");
+        writeEntries(dep1,512,null,false);admit(root,true,2); // Exactly 2,048 entries.
+        writeEntries(main,1_024,"a.jar b.jar c.jar",true);
+        writeEntries(dep2,511,null,false);writeEntries(dep3,2,null,false); // Exactly 2,049 entries.
+        reject(root,true,"bundle-size");
+        Files.delete(dep1);Files.delete(dep2);Files.delete(dep3);
+    }
     static void sized(Path file,int size,String libs)throws Exception{
         write(file,0,libs,false);
         int base=(int)Files.size(file);
@@ -39,6 +66,7 @@ final class CheckMainV2 {
     public static void main(String[] args)throws Exception{
         Path root=Files.createTempDirectory("apkc-jar-v2-"),main=root.resolve("app.jar");
         try{
+            checkEntryBudgets(root,main);
             sized(main,MIB,null);admit(root,false,0);
             sized(main,MIB+1,null);reject(root,false,"media-file");admit(root,true,0);
             sized(main,2*MIB,null);admit(root,true,0);
