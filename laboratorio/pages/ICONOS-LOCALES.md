@@ -73,3 +73,10 @@ no cambian. No se añaden iconos de sistema, no se emula
 translúcidos. Esto no demuestra fidelidad de toda una app.
 
 [Referencia de Android: statusBarColor](https://developer.android.com/reference/android/R.attr#statusBarColor)
+
+## Estilo de lista declarado por la app
+
+El fondo opaco declarado por la lista y su divisor quedan dentro de su área
+medida. Los renglones conservan su color de texto declarado, aunque coincida
+con el color por defecto del visor. Sin un estilo declarado, se mantiene
+el respaldo visual de la lista anterior.

@@ -79,6 +79,7 @@ jobs:
           node laboratorio/pages/smoke-shared-controls.cjs "$RUNNER_TEMP/apkc-emulador" "$RUNNER_TEMP/emulator-fixtures/reload/original.apk"
           node laboratorio/pages/test-imagen-fit-center.cjs "$RUNNER_TEMP/apkc-emulador/android/vendor"
           node laboratorio/pages/test-barra-estado.cjs "$RUNNER_TEMP/apkc-emulador/android/vendor"
+          node laboratorio/pages/test-lista-estilo.cjs "$RUNNER_TEMP/apkc-emulador/android/vendor"
       - uses: actions/upload-pages-artifact@7b1f4a764d45c48632c6b24a0339c27f5614fb0b
         with:
           path: ${{ runner.temp }}/apkc-emulador

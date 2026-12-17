@@ -640,6 +640,11 @@ export function partirTextoEnLineas(ctx, texto, px, hueco, peso, familia, opcion
 // La apariencia por defecto de una vista sin atributos, tal como la pinta ART con el tema medido.
 // Es pura y se prueba en node: decide el relleno del fondo, el tamaño y peso de la letra, las
 // mayúsculas del Button y el relleno interior. Lo que el modelo declare gana siempre al respaldo.
+function colorTextoDeclarado(nodo) {
+  const directo = typeof nodo?.colorTexto === "string" && nodo.colorTexto.trim() !== "" ? nodo.colorTexto : nodo?.color;
+  return typeof directo === "string" ? directo.trim() : "";
+}
+
 export function aparienciaDe(nodo, tema) {
   // El segundo argumento es OPCIONAL: los nueve llamadores que solo pasan el nodo siguen válidos.
   // Se deriva del PROPIO nodo —nunca de un `modelo` que aquí no existe— con la MISMA regla de
@@ -678,9 +683,7 @@ export function aparienciaDe(nodo, tema) {
   // normaliza aquí: el #00rrggbb de apkc pasa a rrggbb opaco y el tema nunca se inventa.
   const fondo = typeof nodo?.fondo === "string" && nodo.fondo.trim() !== ""
     ? colorParaPintar(nodo.fondo, temaNodo.fondo) : "";
-  const declarado = typeof nodo?.colorTexto === "string" && nodo.colorTexto.trim() !== ""
-    ? nodo.colorTexto : (typeof nodo?.color === "string" && nodo.color.trim() !== ""
-      ? nodo.color : "");
+  const declarado = colorTextoDeclarado(nodo);
   // Un botón sin color declarado hereda la tinta del tema medido del aparato en los dos caminos
   // (con `tema` y sin él), aunque el tema efectivo del modelo haya derivado una tinta de contraste
   // para un fondo declarado en la raíz: el gris del drawable del botón es el del aparato, no el del
@@ -1731,6 +1734,7 @@ export function rectsEscalados(modelo, ancho, alto, tema, desplazamiento = 0, de
       // colores y letra del layout o, si no los declara, los del tema medido del aparato
       fondo: apariencia.fondo,
       colorTexto: apariencia.colorTexto,
+      colorTextoDeclarado: !!colorTextoDeclarado(nodo),
       boton: apariencia.boton,
       // Los botones de acción de la cabecera no pintan fondo: su gris aproximado sería tinta
       // ajena en la comparación con la captura del aparato, donde solo se ve el icono.
@@ -2459,9 +2463,12 @@ export function pintarModelo(canvas, modelo, medir) {
       alto: Math.max(1, Number(r.alto) * escalaYMarco),
     };
   };
+  const fondoListaDeclarado = colorOpacoDe(listaReal?.contenedor.fondo);
   const listaPintada = listaReal ? {
     ...aLienzoLista(listaReal.contenedor),
     filas: listaReal.filas.map(aLienzoLista),
+    fondoDeclarado: fondoListaDeclarado,
+    tinta: fondoListaDeclarado ? temaDerivado({ raiz: { fondo: fondoListaDeclarado } }).texto : LISTA_TINTA,
   } : null;
   const enListaPintada = (r) => !!listaPintada &&
     r.x + r.ancho / 2 >= listaPintada.x &&
@@ -2512,7 +2519,7 @@ export function pintarModelo(canvas, modelo, medir) {
   // inferior: se extiende SOLO el relleno, nunca filas, iconos ni divisores. El recorte del marco
   // (y de la banda inferior del sistema) sigue gobernando; la franja de búsqueda queda por encima
   // del inicio del rect y no se toca.
-  if (listaPintada) {
+  if (listaPintada && !listaPintada.fondoDeclarado) {
     const bordeInferior = marcoRect.y + marcoRect.alto - (decor ? decor.abajo : 0) - bajada;
     const altoFondo = Math.max(listaPintada.alto, bordeInferior - listaPintada.y);
     ctx.fillStyle = LISTA_FONDO;
@@ -2744,10 +2751,11 @@ export function pintarModelo(canvas, modelo, medir) {
       ctx.font = r.peso + " " + Math.round(medida.px * 100) / 100 + "px " + FUENTE_APP;
       // Lo que el nodo declaró gana siempre; la pista, en cambio, se lee por contraste con el
       // campo que la contiene y no por la tinta del tema de la app.
+      const enLista = enListaPintada(r);
       ctx.fillStyle = esPista ? colorPistaSobre(colorCampoDe(tema))
-        : enListaPintada(r) && r.colorTexto === TEMA_APARATO.texto
-          ? LISTA_TINTA
-          : colorParaPintar(r.colorTexto && r.colorTexto !== TEMA_APARATO.texto
+        : enLista && !r.colorTextoDeclarado && r.colorTexto === TEMA_APARATO.texto
+          ? listaPintada.tinta
+          : colorParaPintar(r.colorTexto && ((enLista && r.colorTextoDeclarado) || r.colorTexto !== TEMA_APARATO.texto)
             ? r.colorTexto : tema.texto, tema.texto);
       // El cell alinea la etiqueta del desplegable al borde derecho con un relleno medido de 12 dp;
       // el botón general la centra y deja ver el gris de cada caja, que aquí ya no se pinta.
@@ -2820,7 +2828,7 @@ export function pintarModelo(canvas, modelo, medir) {
   // Los divisores van entre los renglones REAL medidos; no se sintetiza ninguna fila. Van después
   // de la tinta pero en el hueco de separación, así que no tapan las etiquetas.
   if (listaPintada) {
-    ctx.fillStyle = divisorDe(LISTA_FONDO);
+    ctx.fillStyle = divisorDe(listaPintada.fondoDeclarado || LISTA_FONDO);
     const grosor = Math.max(1, marcoRect.escala);
     for (let i = 0; i < listaPintada.filas.length - 1; i++) {
       const fila = listaPintada.filas[i];
@@ -2878,8 +2886,9 @@ export function pintarModelo(canvas, modelo, medir) {
   return { ancho, alto, nodos: rects.length, escala: marcoRect.escala, valida: true, modelo, resumen,
     desplazamiento: corre, cabecera, decor, rects, operaciones: operacionesPintadas, texto: metricasTexto, densidad: dpr,
     dialogo: capaDialogo ? { titulo: capaDialogo.titulo || "", ...botonesDialogo } : null,
-    lista: listaPintada ? { filas: listaPintada.filas.length, fondo: LISTA_FONDO,
-      texto: LISTA_TINTA, divisor: divisorDe(LISTA_FONDO) } : null,
+    lista: listaPintada ? { filas: listaPintada.filas.length, fondo: listaPintada.fondoDeclarado || LISTA_FONDO,
+      texto: listaPintada.tinta,
+      divisor: divisorDe(listaPintada.fondoDeclarado || LISTA_FONDO) } : null,
     sintesis: { filas: filasCompuestas, cabeceras: cabecerasCompuestas } };
 }
 
