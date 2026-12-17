@@ -29,7 +29,7 @@ const rutaInicio = '/laboratorio/inicio-' + entradaLocal + '.json';
 let rutaRom = null; // snapshot separado por SHA-256 de la APK, solo origen seguro
 let modelo = null, pintado = null, ocupado = false, sesion = 0, ultimo = null;
 let ultimaApertura = null, ultimaInstalada = null, apkActiva = null, consultaBiblioteca = 0;
-let aplicandoIdiomaActivo = false;
+let verificandoApkActiva = false;
 const CLAVE_ULTIMA = 'apkc-emulador:ultima-apk-v1';
 let desplazamiento = 0, campo = null, gesto = null, epoca = 0;
 let pulso = null, avanceReloj = null, relojSuspendido = false;
@@ -501,21 +501,23 @@ function abrirUltima() {
     return arrancar(() => abrirInstalada(hash), true);
   }
 }
-function fichaIdiomaActivo() {
-  const idioma = localeApp.argumentos()[1] || '';
+function fichaApkActiva() {
   if (modoCompartido || ocupado || !host.activo() || !modelo?.paquete ||
-      !ultimo || ultimaApertura?.file !== ultimo || !/^[a-f0-9]{64}$/.test(apkActiva?.hash || '') ||
-      ultimaApertura.idioma === idioma) return null;
+      !ultimo || ultimaApertura?.file !== ultimo || !/^[a-f0-9]{64}$/.test(apkActiva?.hash || '')) return null;
   return {sesion, generacion:host.generacion(), paquete:modelo.paquete, hash:apkActiva.hash,
-    file:ultimo, yaInstalada:ultimaApertura.yaInstalada, idioma};
+    file:ultimo, yaInstalada:ultimaApertura.yaInstalada, idiomaEnUso:ultimaApertura.idioma};
 }
-async function aplicarIdiomaActivo() {
-  const ficha = fichaIdiomaActivo();
-  if (!ficha || aplicandoIdiomaActivo) return;
-  aplicandoIdiomaActivo = true;
+function fichaIdiomaActivo() {
+  const ficha = fichaApkActiva(), idioma = localeApp.argumentos()[1] || '';
+  return ficha && ficha.idiomaEnUso !== idioma ? {...ficha, idioma} : null;
+}
+async function conBytesActivos(obtenerFicha, motivo, alAbrir) {
+  const ficha = obtenerFicha();
+  if (!ficha || verificandoApkActiva) return;
+  verificandoApkActiva = true;
   controles();
   const vigente = () => {
-    const actual = fichaIdiomaActivo();
+    const actual = obtenerFicha();
     return actual && Object.keys(ficha).every(k => ficha[k] === actual[k]);
   };
   try {
@@ -525,14 +527,20 @@ async function aplicarIdiomaActivo() {
       b=>b.toString(16).padStart(2,'0')).join('');
     if (!vigente()) return;
     if (digest !== ficha.hash) throw Error('El archivo original ya no coincide con la APK activa.');
-    opciones.open = false;
+    alAbrir?.();
     await arrancar(ficha.file, ficha.yaInstalada, null, bytes);
   } catch (e) {
-    if (vigente()) status('No se cambió el idioma: ' + e.message);
+    if (vigente()) status(motivo + ': ' + e.message);
   } finally {
-    aplicandoIdiomaActivo = false;
+    verificandoApkActiva = false;
     controles();
   }
+}
+function aplicarIdiomaActivo() {
+  return conBytesActivos(fichaIdiomaActivo, 'No se cambió el idioma', () => { opciones.open = false; });
+}
+function reiniciarActivo() {
+  return conBytesActivos(fichaApkActiva, 'No se reinició');
 }
 function apagarActivo() {
   detenerReloj(); epoca++; ocupado = false; host.cerrar(); modelo = null; ultimo = null; desplazamiento = 0;
@@ -670,12 +678,12 @@ const visorAndroid = montarAndroidPredeterminado({canvas, visor:{pintar:pintarMo
         const reabrible = !!ultimaApertura || !!ultimaInstalada;
         return {enabled: {
           back: libre && !!modelo && host.activo(),
-          restart: libre && !!ultimo,
+          restart: libre && !verificandoApkActiva && !!fichaApkActiva(),
           openLast: libre && reabrible,
           power: !modoCompartido && (ocupado || !!ultimo || reabrible),
           fullscreen: !modoCompartido,
           reload: libre && !!ultimo && !!modelo?.paquete && host.activo(),
-          locale: !aplicandoIdiomaActivo && !!fichaIdiomaActivo(),
+          locale: !verificandoApkActiva && !!fichaIdiomaActivo(),
         }};
       },
       subscribe(avisar) {
@@ -683,7 +691,7 @@ const visorAndroid = montarAndroidPredeterminado({canvas, visor:{pintar:pintarMo
         return () => cambiosControlAndroid.delete(avisar);
       },
     },
-    actions: {back: () => orden('--atras'), restart: abrirUltima, openLast: abrirUltima,
+    actions: {back: () => orden('--atras'), restart: reiniciarActivo, openLast: abrirUltima,
       power: alternarEnergia, fullscreen: alternarCompleta, reload: pedirRecargaLocal, locale: aplicarIdiomaActivo},
   }, interfaz:{existing: {back: $('atrasAndroid'), restart: $('reiniciar'), openLast: $('abrirUltima'),
   power: $('cerrar'), fullscreen, reload: $('recargarRecursos'), locale: $('aplicarIdiomaActivo')}, reportStatus: status, interruptPower:true},

@@ -86,6 +86,41 @@ const server = http.createServer((req,res) => {
       await label(hashB);
       assert.deepEqual(await marked(),[hashB]);
       assert.equal(await list.inputValue(),hashA);
+      const activeSession=await canvas.getAttribute('data-sesion');
+      const instances=await canvas.getAttribute('data-instancias-sesion');
+      const frameVisible=()=>canvas.evaluate(c=>Boolean(c.width && c.height &&
+        c.getContext('2d').getImageData(0,0,c.width,c.height).data.some((v,i)=>i%4===3 && v)));
+      assert.equal(await frameVisible(),true);
+      // A File retained from the picker can become unreadable or yield changed
+      // bytes. Inject that condition only for the actual active File, not for
+      // the guest/registry, and prove the original presentation survives it.
+      for (const failure of ['modificada','no legible']) {
+        await frame().evaluate(({failure,wrong})=>{
+          const proto=File.prototype, read=proto.arrayBuffer;
+          const propio=Object.getOwnPropertyDescriptor(proto,'arrayBuffer');
+          window.restaurarLectura=()=>{if(propio)Object.defineProperty(proto,'arrayBuffer',propio);else delete proto.arrayBuffer;};
+          Object.defineProperty(proto,'arrayBuffer',{configurable:true, value(){
+            if (this.name!=='B.apk') return read.call(this);
+            if (failure==='no legible') return Promise.reject(new DOMException('Archivo original no legible','NotReadableError'));
+            return Promise.resolve(Uint8Array.from(wrong).buffer);
+          }});
+        },{failure,wrong:[...original]});
+        try {
+          await android.locator('#reiniciar').click();
+          await frame().waitForFunction(()=>document.querySelector('#estado').textContent.startsWith('No se reinició:'));
+          assert.match(await android.locator('#estado').textContent(),failure==='modificada'?/no coincide/:/no legible/);
+          await label(hashB);
+          assert.equal(await canvas.getAttribute('data-sesion'),activeSession);
+          assert.equal(await canvas.getAttribute('data-instancias-sesion'),instances);
+          assert.equal(await frameVisible(),true);
+          assert.deepEqual(await marked(),[hashB]);
+          assert.equal(await list.inputValue(),hashA);
+        } finally { await frame().evaluate(()=>window.restaurarLectura()); }
+      }
+      await android.locator('#reiniciar').click();
+      await frame().waitForFunction(previous=>document.querySelector('#vista-previa').dataset.sesion!==previous &&
+        document.querySelector('#vista-previa').getAttribute('aria-busy')==='false',activeSession);
+      await label(hashB);
       await list.selectOption(hashB);
       await android.locator('#cerrar').click();
       assert.equal(await status.textContent(),'');
