@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Verify explicit live Android permission changes on standalone Pages."""
 import argparse
+import hashlib
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -55,12 +56,28 @@ with ThreadingHTTPServer(("127.0.0.1", 0), partial(SimpleHTTPRequestHandler, dir
             popup = child.get_by_role("dialog", name="Permisos simulados")
             pedido = args.fixtures / "simulated-permission.apk"
             permiso = "android.permission.READ_EXTERNAL_STORAGE"
+            apk_activa = child.locator("#apk-activa")
+            hash_apk = hashlib.sha256(pedido.read_bytes()).hexdigest()[:8]
+
+            def esperar_sesion():
+                expect(canvas).to_have_attribute("data-instancias-sesion", "1", timeout=60000)
+                expect(apk_activa).to_contain_text(hash_apk, timeout=60000)
+                expect(canvas).to_have_attribute("aria-busy", "false", timeout=60000)
+
+            def reiniciar():
+                anterior = canvas.get_attribute("data-sesion")
+                assert anterior
+                child.get_by_role("button", name="Reiniciar").click()
+                # The file/hash preflight leaves the old guest visible and idle.
+                # aria-busy=false alone can still refer to that old session.
+                expect(canvas).to_have_attribute("data-sesion", str(int(anterior) + 1), timeout=60000)
+                esperar_sesion()
+
             menu.click()
             expect(panel).to_be_disabled()
             menu.click()
             child.locator("#apk").set_input_files(str(pedido))
-            expect(canvas).to_have_attribute("data-instancias-sesion", "1", timeout=60000)
-            expect(canvas).to_have_attribute("aria-busy", "false", timeout=60000)
+            esperar_sesion()
             sesion = canvas.get_attribute("data-sesion")
             assert sesion
 
@@ -125,21 +142,20 @@ with ThreadingHTTPServer(("127.0.0.1", 0), partial(SimpleHTTPRequestHandler, dir
             popup.get_by_role("button", name="Conceder " + permiso).click()
             expect(popup.get_by_role("button", name="Revocar " + permiso)).to_be_enabled()
             cerrar()
-            child.get_by_role("button", name="Reiniciar").click()
-            expect(canvas).not_to_have_attribute("data-sesion", sesion, timeout=60000)
-            expect(canvas).to_have_attribute("aria-busy", "false", timeout=60000)
+            reiniciar()
             pedir("Petición 1: -1/-1 PM -1/-1/-1")
+            anterior = canvas.get_attribute("data-sesion")
             child.get_by_role("button", name="Apagar el emulador").click()
             menu.click()
             arranque = child.locator("#permisoAlmacen")
             arranque.check()
             menu.click()
             child.locator("#apk").set_input_files(str(pedido))
-            expect(canvas).to_have_attribute("aria-busy", "false", timeout=60000)
+            expect(canvas).to_have_attribute("data-sesion", str(int(anterior) + 1), timeout=60000)
+            esperar_sesion()
             assert not arranque.is_checked()
             pedir("Petición 1: 0/-1 PM 0/-1/-1")
-            child.get_by_role("button", name="Reiniciar").click()
-            expect(canvas).to_have_attribute("aria-busy", "false", timeout=60000)
+            reiniciar()
             pedir("Petición 1: -1/-1 PM -1/-1/-1")
             assert not errors, errors
             assert all(r.startswith(root) for r in requests), requests
