@@ -51,6 +51,11 @@ jobs:
         run: |
           "$RUNNER_TEMP/emulator-browser/bin/python" laboratorio/pages/smoke-menu-compartido.py "$RUNNER_TEMP/apkc-emulador" \
             "$RUNNER_TEMP/emulator-fixtures/menu.apk" "$RUNNER_TEMP/emulator-fixtures/plain.apk"
+      - name: Verify simulated storage permission decisions on both Android views
+        run: |
+          PY="$RUNNER_TEMP/emulator-browser/bin/python"
+          "$PY" laboratorio/pages/smoke-permisos.py "$RUNNER_TEMP/apkc-emulador" "$RUNNER_TEMP/emulator-fixtures"
+          "$PY" laboratorio/pages/smoke-permisos-compartidos.py "$RUNNER_TEMP/apkc-emulador" "$RUNNER_TEMP/emulator-fixtures"
       - name: Verify live resource reload and reject files chosen in an expired session
         run: |
           "$RUNNER_TEMP/emulator-browser/bin/python" laboratorio/pages/smoke-recarga-compartida.py "$RUNNER_TEMP/apkc-emulador" "$RUNNER_TEMP/emulator-fixtures/reload"

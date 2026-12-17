@@ -11,8 +11,15 @@ export function argumentosPermisosAlAbrir(paquete, modelo) {
   return [...new Set(declarados.map(p => p.nombre))].flatMap(nombre => ['--permiso', nombre]);
 }
 
-export function crearControlPermisosSimulados(montaje, cambiar) {
-  if (!montaje) return { actualizar() {} };
+export function permisoVirtualEditable(paquete, modelo, nombre) {
+  return typeof nombre === 'string' && ALCANCE_STORAGE.has(nombre) &&
+    !!paquete && modelo?.paquete === paquete && Array.isArray(modelo.declarados) &&
+    modelo.declarados.some(p => p?.nombre === nombre && p.editable === true);
+}
+
+export function crearControlPermisosSimulados(montaje, cambiar, {contenedor, clave='standalone'} = {}) {
+  if (!montaje) return { actualizar() {}, dispose() {} };
+  const document = montaje.ownerDocument;
   const boton = document.createElement('button');
   boton.className = 'previa-control';
   boton.type = 'button';
@@ -22,7 +29,7 @@ export function crearControlPermisosSimulados(montaje, cambiar) {
 
   const dialogo = document.createElement('dialog');
   const titulo = document.createElement('h2');
-  titulo.id = 'permisos-simulados-titulo';
+  titulo.id = 'permisos-simulados-titulo-' + clave;
   titulo.textContent = 'Permisos simulados';
   dialogo.setAttribute('aria-labelledby', titulo.id);
   const nota = document.createElement('p');
@@ -36,7 +43,7 @@ export function crearControlPermisosSimulados(montaje, cambiar) {
   salir.type = 'button';
   salir.textContent = 'Cerrar';
   dialogo.append(titulo, nota, paquete, lista, salir);
-  document.body.append(dialogo);
+  (contenedor ?? document.body).append(dialogo);
 
   let vivo = null, abierto = null, clavePintada = null, ocupado = false;
   const misma = (a, b) => Boolean(a && b && a.sesion === b.sesion && a.paquete === b.paquete);
@@ -90,8 +97,8 @@ export function crearControlPermisosSimulados(montaje, cambiar) {
       lista.append(legacy);
     }
   };
-  boton.addEventListener('click', () => {
-    if (ocupado || !vivo || dialogo.open) return;
+  boton.addEventListener('click', evento => {
+    if (!evento.isTrusted || ocupado || !vivo || dialogo.open) return;
     abierto = {sesion: vivo.sesion, paquete: vivo.paquete};
     clavePintada = null;
     pinta();
@@ -99,9 +106,10 @@ export function crearControlPermisosSimulados(montaje, cambiar) {
     dialogo.showModal();
   });
   salir.addEventListener('click', cerrar);
-  dialogo.addEventListener('close', () => { abierto = null; });
+  dialogo.addEventListener('close', () => { if (!dialogo.open) abierto = null; });
 
   return {
+    dispose() { vivo = null; cerrar(); dialogo.remove(); boton.remove(); },
     actualizar(sesion, paqueteActual, modelo, enVuelo) {
       ocupado = enVuelo;
       let siguiente = null;

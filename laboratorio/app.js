@@ -4,7 +4,7 @@ import { oyenteEnPunto, editableEnPunto, textoEditableDe, controlDialogoEnPunto 
 import { crearHost } from './host.js';
 import { crearControlLocaleApp } from './locale-app.js';
 import { crearControlMarco } from './pantalla-marco.js';
-import { crearControlPermisosSimulados, argumentosPermisosAlAbrir } from './permisos-simulados.mjs';
+import { crearControlPermisosSimulados, argumentosPermisosAlAbrir, permisoVirtualEditable } from './permisos-simulados.mjs';
 import { mountEmulatorControls } from './shared-emulator.mjs';
 import { identidadInstalada, listarInstaladas, guardarInstalada, abrirInstalada, conInventario, iconosDeInventario } from './instaladas.mjs';
 
@@ -369,12 +369,20 @@ async function arrancar(file, yaInstalada = false, titular = null) {
     }
   }, titular);
 }
-async function cambiarPermisoApp(ficha, nombre, conceder) {
-  await trabajo(async turno => {
-    if (ficha.sesion !== sesion || ficha.paquete !== modelo?.paquete || !host.activo()) return;
-    const ordenVirtual = ficha.paquete + ':' + nombre + '=' + (conceder ? '1' : '0');
-    presentar(await ejecutar(['preview', '--sesion', String(ficha.sesion), '--permiso-virtual', ordenVirtual], turno), true);
-  });
+async function aplicarPermisoVirtual(ficha,nombre,conceder,turno,vigente) {
+  if (!vigente() || !host.activo() || ficha.sesion !== sesion || ficha.paquete !== modelo?.paquete ||
+    typeof conceder !== 'boolean' ||
+    !permisoVirtualEditable(ficha.paquete,modelo.ejecucion?.permisosSimulados,nombre))
+    throw Error('El permiso no pertenece a la sesión Android activa.');
+  const ordenVirtual = ficha.paquete + ':' + nombre + '=' + (conceder ? '1' : '0');
+  const nuevo = await ejecutar(['preview', '--sesion', String(ficha.sesion), '--permiso-virtual', ordenVirtual], turno);
+  if (!vigente() || ficha.sesion !== sesion || nuevo?.paquete !== ficha.paquete)
+    throw Error('La sesión Android cambió durante el permiso.');
+  presentar(nuevo,true);
+  return modelo;
+}
+async function cambiarPermisoApp(ficha,nombre,conceder) {
+  await trabajo(turno=>aplicarPermisoVirtual(ficha,nombre,conceder,turno,()=>turno===epoca));
 }
 function orden(...args) { return ordenConGuarda(() => true, ...args); }
 async function ordenConGuarda(permitida, ...args) {
@@ -676,6 +684,7 @@ async function prepararSuperficieCompartida() {
       clave:'laboratorio-compartido',
       pantallaCompleta:true,
       adaptarMenu:crearMenuApp,
+      adaptarPermisos:crearControlPermisosSimulados,
       elegirRecursos:()=>elegirApkDeRecursos($('montaje-compartido')),
       obtenerReferencia:()=>({hash:$('instaladas').value || ultimaInstalada}),
       // An installed digest identifies immutable bytes. Never reopen a newly
@@ -711,6 +720,11 @@ async function prepararSuperficieCompartida() {
             signal.throwIfAborted();
             exige(ficha);
             if (accion === 'modelo') return modelo;
+            if (accion === 'permiso-virtual') {
+              const permiso={sesion:ficha.identidad.sesion,paquete:modelo?.paquete};
+              return aplicarPermisoVirtual(permiso,datos?.nombre,datos?.conceder,turno,
+                ()=>!signal.aborted&&propia(ficha));
+            }
             if (accion === 'recursos' && modelo?.paquete) {
               const permiso={sesion:ficha.identidad.sesion,paquete:modelo.paquete};
               const misma=()=>!signal.aborted&&propia(ficha)&&modelo?.paquete===permiso.paquete;

@@ -3,7 +3,7 @@ import {mountEmulatorControls} from "./shared-emulator.mjs";
 
 // Surface only. The owner supplies the APK reference, rendering policy and
 // transport; no cross-frame bridge, network, worker creation or OPFS here.
-export function montarSuperficieAndroid(root, {clave, transporte, obtenerReferencia, pintar, vistaEnPunto, referenciaReinicio, adaptarMenu, elegirRecursos, pantallaCompleta=false} = {}) {
+export function montarSuperficieAndroid(root, {clave, transporte, obtenerReferencia, pintar, vistaEnPunto, referenciaReinicio, adaptarMenu, elegirRecursos, adaptarPermisos, pantallaCompleta=false} = {}) {
   if (!root?.ownerDocument || ![obtenerReferencia,pintar,vistaEnPunto].every(fn=>typeof fn==="function"))
     throw new TypeError("Faltan los adaptadores de la superficie Android.");
   const controller=crearSesionAndroid({clave,transporte});
@@ -54,6 +54,14 @@ export function montarSuperficieAndroid(root, {clave, transporte, obtenerReferen
     cerrar:()=>pedirMenu("atras"),
     pulsar:vista=>pedirMenu("menu-item",vista),
   }):null;
+  const permisos = typeof adaptarPermisos==="function" ? adaptarPermisos(botones,
+    async (ficha,nombre,conceder)=>{
+      const s=controller.estado();
+      if(pending||s.ocupada||!s.visible||s.fase!=="lista"||s.sesion!==ficha.sesion||
+        s.modelo?.paquete!==ficha.paquete)return;
+      await operar(()=>controller.ordenar(s.sesion,"permiso-virtual",{nombre,conceder}),
+        "No se pudo cambiar el permiso virtual de esta APK.");
+    },{contenedor:dom,clave}):null;
   function pedirMenu(accion,vista) {
     const s=controller.estado();
     if(pending||s.ocupada||!s.visible||s.fase!=="lista"||!s.modelo||s.modelo.dialogoVista)return;
@@ -120,6 +128,8 @@ export function montarSuperficieAndroid(root, {clave, transporte, obtenerReferen
       reiniciar.disabled=pending||s.ocupada||!s.visible||s.fase!=="lista"||!referenciaActiva;
     menu?.actualizar(s.modelo?.ejecucion?.menu,
       s.visible&&s.fase==="lista"&&!!s.modelo&&!s.modelo.dialogoVista,pending||s.ocupada);
+    const modeloPermisos=s.visible&&s.fase==="lista"?s.modelo:null;
+    permisos?.actualizar(s.sesion,modeloPermisos?.paquete,modeloPermisos?.ejecucion?.permisosSimulados,pending||s.ocupada);
     estado.textContent=error||(s.fase==="lista"?"Android en ejecución":s.fase==="abriendo"?"Abriendo Android…":"Android cerrado");
     if(pantalla&&(!s.visible||s.fase!=="lista")&&ampliada())
       void reducirPantalla().catch(()=>{});
@@ -194,7 +204,7 @@ export function montarSuperficieAndroid(root, {clave, transporte, obtenerReferen
     visible:controller.visible,
     dispose(){
       if(disposing)return disposing;
-      listeners.abort();observe?.disconnect();unsub();toolbar.dispose();
+      listeners.abort();observe?.disconnect();unsub();toolbar.dispose();permisos?.dispose();
       if(pantalla&&ampliada())void reducirPantalla().catch(()=>{});
       dom.remove();
       disposing=controller.destruir();

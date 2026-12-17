@@ -16,14 +16,18 @@ apertura. En las apps antiguas, la escritura puede implicar lectura; se
 muestra ese estado y no se permite conceder escritura si implicaría una
 lectura no declarada.
 
-Para verificar, materializar y construir Pages con `laboratorio/pages/build.sh`.
-Desde el directorio `apkc/` del clon desechable de APKC Web:
+La [superficie compartida](../SHARED-EMULATOR.md) ofrece el mismo panel de
+permisos para la APK activa, sin afectar al almacenamiento del navegador.
+La decisión se pierde al reiniciar, igual que en el emulador habitual. La
+opción de preparación para el arranque solo está en el emulador habitual.
+
+La CI construye la página y el APK sintético fuera de ella. Para ejecutar
+ambos tests localmente en un clon desechable de APKC Web ya materializado:
 
 ```sh
-APKC_ANDROID_JAR=/ruta/android.jar PERMISSION_FIXTURE_DIR=/directorio/privado \
-  go test -run 'TestLiveVirtualPermission|TestEmitBrowserVirtualPermissionFixture' -v .
-python3 /ruta/emulador/laboratorio/pages/smoke-permisos.py \
-  /salida/apkc-emulador /directorio/privado
+bash laboratorio/pages/hosted-menu-fixture.sh /clon/apkc-web /salida/fixtures-privados
+python3 laboratorio/pages/smoke-permisos.py /salida/apkc-emulador /salida/fixtures-privados
+python3 laboratorio/pages/smoke-permisos-compartidos.py /salida/apkc-emulador /salida/fixtures-privados
 ```
 
 El APK es sintético y se conserva fuera del sitio. Esta prueba usa el intérprete
