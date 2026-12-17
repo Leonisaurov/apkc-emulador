@@ -1,0 +1,38 @@
+// Test-only glue copied into the pinned, materialized APKC engine's Go suite.
+package main
+
+import (
+	"os"
+	"strings"
+	"testing"
+)
+
+func TestStudioPagesBackFixture(t *testing.T) {
+	path := os.Getenv("STUDIO_BACK_APK")
+	if path == "" {
+		t.Fatal("missing private fixture path")
+	}
+	if got, want := jarDelSDK(t), os.Getenv("APKC_ANDROID_JAR"); got != want || want == "" {
+		t.Fatal("fixture did not select the generated ABI classpath")
+	}
+	const point = "    public void onStart()"
+	if strings.Count(fuenteSegundaNavega, point) != 1 {
+		t.Fatal("pinned sample changed")
+	}
+	source := strings.Replace(fuenteSegundaNavega, point, `    private boolean vioAtras;
+    public void onBackPressed() {
+        if (vioAtras) {
+            finish();
+        } else {
+            vioAtras = true;
+            TextView texto = (TextView) findViewById(R.id.texto);
+            texto.setText("Android recibió Atrás");
+        }
+    }
+
+`+point, 1)
+	apk := apkDelNavegaConSegunda(t, manifiestoDelNavega(), source)
+	if err := os.WriteFile(path, apk, 0600); err != nil {
+		t.Fatal(err)
+	}
+}

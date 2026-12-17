@@ -47,6 +47,15 @@ jobs:
           # Neither fixtures nor the venv are in the uploaded Pages tree.
           "$PY" laboratorio/pages/smoke-menu-android.py "$RUNNER_TEMP/apkc-emulador" \
             "$RUNNER_TEMP/emulator-fixtures/menu.apk" "$RUNNER_TEMP/emulator-fixtures/plain.apk" --hosted-exact-denial
+      - name: Exercise the common Android surface and original workspace
+        run: |
+          set -euo pipefail
+          STUDIO_BACK_JDK_MAJOR=17 bash laboratorio/pages/pages-back-fixture.sh             web-pages-build "$RUNNER_TEMP/shared-android-fixtures"
+          prefix="$RUNNER_TEMP/shared-android-node"
+          npm install --prefix "$prefix" --no-save --ignore-scripts --no-audit --no-fund             --registry=https://registry.npmjs.org playwright@1.62.0
+          export NODE_PATH="$prefix/node_modules"
+          node laboratorio/pages/verify-shared-android.cjs "$RUNNER_TEMP/apkc-emulador"             "$RUNNER_TEMP/shared-android-fixtures/callback.apk"
+          node laboratorio/pages/verify-active-apk.cjs "$RUNNER_TEMP/apkc-emulador"             "$RUNNER_TEMP/shared-android-fixtures/callback.apk"
       - uses: actions/upload-pages-artifact@7b1f4a764d45c48632c6b24a0339c27f5614fb0b
         with:
           path: ${{ runner.temp }}/apkc-emulador

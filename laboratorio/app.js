@@ -12,6 +12,8 @@ import { crearMenuApp } from './menu-app.js';
 import { crearControlMetodoExacto } from './metodo-exacto.js';
 
 const $ = id => document.getElementById(id);
+const modoCompartido = new URLSearchParams(location.search).get('superficie') === '1';
+let titularCompartido = null;
 const permisoInicial = $('permisoAlmacen');
 let permisoInicialElegido = false;
 permisoInicial.addEventListener('change', evento => {
@@ -206,6 +208,7 @@ async function ejecutar(argv, turno) {
 // ni se fabrica un reloj de Android. Se congela al ocultar el laboratorio.
 function detenerReloj() { if (pulso !== null) clearTimeout(pulso); pulso = null; marcaReloj = null; }
 function programarReloj() {
+  if (modoCompartido) return; // la superficie optativa no ofrece reloj ni gestos de sesión
   if (pulso !== null || avanceReloj || ocupado || gesto?.tactil || document.hidden || relojSuspendido ||
       !host.activo() || modelo?.ejecucion?.relojPendiente !== true) {
     if (!avanceReloj && pulso === null) marcaReloj = null;
@@ -227,7 +230,10 @@ function programarReloj() {
     })();
   }, cadenciaReloj);
 }
-async function trabajo(fn) {
+async function trabajo(fn, titular = null) {
+  if (modoCompartido && !titular) return;
+  if (modoCompartido && (titular !== titularCompartido || ocupado))
+    throw Error('La superficie compartida no tiene el turno Android.');
   if (ocupado) return;
   ocupado = true; controles(); detenerReloj();
   const anterior = epoca;
@@ -236,13 +242,14 @@ async function trabajo(fn) {
   if (anterior !== epoca) return; // apagado/cancelación durante la espera
   const turno = ++epoca;
   relojSuspendido = false;
-  try { await fn(turno); }
+  try { return await fn(turno); }
   catch (e) {
     if (turno === epoca) {
       relojSuspendido = true;
       status('Error: ' + e.message);
       if (!host.activo()) { modelo = null; pintar(); }
     }
+    if (titular) throw e;
   } finally { if (turno === epoca) { ocupado = false; controles(); programarReloj(); } }
 }
 function presentar(m, silencioso = false) {
@@ -257,9 +264,9 @@ function presentar(m, silencioso = false) {
   canvas.dataset.sesion = String(sesion);
 }
 function cerrarCampo() { campo = null; $('entrada').hidden = true; }
-async function arrancar(file, yaInstalada = false) {
+async function arrancar(file, yaInstalada = false, titular = null) {
   const idiomaArranque = localeApp.argumentos();
-  await trabajo(async turno => {
+  return trabajo(async turno => {
     // Capturar una elección explícita antes de cualquier await y consumirla incluso si la APK falla.
     const autorizarAlAbrir = permisoInicialElegido && permisoInicial.checked;
     permisoInicialElegido = permisoInicial.checked = false;
@@ -356,7 +363,7 @@ async function arrancar(file, yaInstalada = false) {
       if (nonceIconos && host.activo() && turno === epoca)
         await host.pedir({tipo:'iconos-locales-limpiar', nonce:nonceIconos}).catch(() => {});
     }
-  });
+  }, titular);
 }
 async function cambiarPermisoApp(ficha, nombre, conceder) {
   await trabajo(async turno => {
@@ -483,12 +490,16 @@ function abrirUltima() {
 }
 $('abrirUltima').onclick = abrirUltima;
 $('reiniciar').onclick = () => { if (ultimo && !ocupado) abrirUltima(); };
-$('cerrar').onclick = () => {
-  if (!ocupado && !ultimo) { abrirUltima(); return; }
+function apagarActivo() {
   detenerReloj(); epoca++; ocupado = false; host.cerrar(); modelo = null; ultimo = null; desplazamiento = 0;
   cerrarCampo(); pintar();
   status(ultimaApertura || ultimaInstalada ? 'Emulador apagado. Puedes volver a abrir la última APK.' : 'Emulador apagado. Abre o arrastra un archivo.');
   controles();
+}
+$('cerrar').onclick = () => {
+  if (modoCompartido) return;
+  if (!ocupado && !ultimo) { abrirUltima(); return; }
+  apagarActivo();
 };
 const opciones = $('opciones'), resumenOpciones = opciones.querySelector('summary');
 // The settings panel is positioned below the whole toolbar, which can wrap
@@ -600,3 +611,91 @@ window.addEventListener('pagehide', event => {
 });
 ajustarMarco(); controles();
 refrescarInstaladas().catch(e => log('Biblioteca local no disponible: ' + e.message));
+if (modoCompartido) void prepararSuperficieCompartida();
+
+async function prepararSuperficieCompartida() {
+  for (const id of ['abrir','abrirInstalada','abrirUltima','atrasAndroid','cerrar','reiniciar','menuAndroid','completa','opciones','marco']) {
+    const pieza = $(id);
+    pieza.hidden = true;
+    pieza.inert = true;
+  }
+  const root = $('superficie-compartida');
+  root.hidden = false;
+  const propia = ficha => ficha === titularCompartido && ficha.identidad &&
+    host.activo() && ficha.identidad.generacion === host.generacion() &&
+    ficha.identidad.sesion === sesion && apkActiva?.hash === ficha.hash && ultimo?.name === ficha.identidad.archivo;
+  const exige = ficha => {
+    if (!propia(ficha)) throw Error('No se pudo verificar la sesión de esta APK.');
+  };
+  function capaSinPulsos(dibujo,x,y) {
+    if (!dibujo?.valida || dibujo.modelo?.dialogoVista || dibujo.modelo?.ejecucion?.menu?.abierto) return null;
+    const arriba = dibujo.decor?.arriba || 0, abajo = dibujo.decor?.abajo || 0;
+    if (y < arriba || y >= dibujo.alto-abajo) return null;
+    const {modelo:m,ancho,alto,rects} = dibujo;
+    if (editableEnPunto(m,ancho,alto,x,y-arriba,0,0,rects)) return null;
+    return oyenteEnPunto(m,ancho,alto,x,y-arriba,0,0,rects)?.idRef ?? null;
+  }
+  try {
+    const {montarSuperficieAndroid} = await import('./android-superficie.mjs');
+    const panel = montarSuperficieAndroid($('montaje-compartido'), {
+      clave:'laboratorio-compartido',
+      obtenerReferencia:()=>({hash:$('instaladas').value || ultimaInstalada}),
+      pintar:(c,m,tam)=>pintarModelo(c,modeloConMinimos({...m,decorSistema:false}),{...tam,desplazamiento:0}),
+      vistaEnPunto:capaSinPulsos,
+      transporte:{
+        abrir({sesion:control,referencia,signal}) {
+          const hash = referencia?.hash;
+          if (titularCompartido || ocupado || ultimo || host.activo() || !/^[0-9a-f]{64}$/.test(hash ?? ''))
+            throw Error('Selecciona una APK instalada o cierra la sesión anterior.');
+          const ficha = {control,hash,identidad:null,apertura:null};
+          titularCompartido = ficha;
+          ficha.apertura = (async()=>{
+            try {
+              signal.throwIfAborted();
+              await arrancar(()=>abrirInstalada(hash),true,ficha);
+            } finally {
+              if (host.activo() && ultimo && apkActiva?.hash === hash)
+                ficha.identidad = {generacion:host.generacion(),sesion,archivo:ultimo.name};
+            }
+            exige(ficha);
+            return modelo;
+          })();
+          return ficha.apertura;
+        },
+        orden({sesion:control,accion,datos,signal}) {
+          const ficha = titularCompartido;
+          if (!ficha || ficha.control !== control) throw Error('Control Android ajeno.');
+          const vista = datos?.vista;
+          return trabajo(async turno => {
+            signal.throwIfAborted();
+            exige(ficha);
+            if (accion === 'modelo') return modelo;
+            let args;
+            if (accion === 'atras') args=['--atras'];
+            else if (accion === 'pulsar' && !modelo.dialogoVista && !modelo.ejecucion?.menu?.abierto &&
+              typeof vista === 'string' && vista.length>0 && vista.length<=160 &&
+              nodosAplanados(modelo).some(v=>v.nodo?.idRef===vista)) args=['--pulsar',vista];
+            else throw Error('Acción no disponible en la superficie compartida.');
+            const nuevo = await ejecutar(['preview','--sesion',String(ficha.identidad.sesion),...args],turno);
+            exige(ficha);
+            presentar(nuevo,true);
+            return modelo;
+          },ficha);
+        },
+        async cerrar({sesion:control}) {
+          const ficha = titularCompartido;
+          if (!ficha || ficha.control !== control) return;
+          await ficha.apertura?.catch(()=>{});
+          if (titularCompartido !== ficha) return;
+          if (propia(ficha)) apagarActivo();
+          else if (host.activo()) throw Error('No se confirmó qué sesión se puede cerrar.');
+          else if (ultimo) apagarActivo(); // caída del dueño; no queda Worker que cerrar
+          titularCompartido = null;
+        },
+      },
+    });
+    document.addEventListener('visibilitychange',()=>panel.visible(!document.hidden));
+    panel.visible(!document.hidden);
+    window.addEventListener('pagehide',e=>{if (!e.persisted) void panel.dispose().catch(()=>{});});
+  } catch (error) {status(error.message);}
+}

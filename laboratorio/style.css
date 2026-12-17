@@ -184,3 +184,10 @@ body.previa-expandida .previa-marco{border-color:transparent;padding:4px}
 #dialogoMetodoExacto input:not([type=checkbox]) { box-sizing:border-box; width:100%; font:inherit; }
 #dialogoMetodoExacto .confirmacion-metodo { display:flex; align-items:center; }
 #dialogoMetodoExacto .acciones-metodo { display:flex; justify-content:flex-end; gap:.5rem; }
+
+#superficie-compartida{display:grid;grid-template-rows:auto minmax(0,1fr);height:100%;width:min(600px,100%);min-height:0;padding:4px;text-align:center}
+#montaje-compartido,#montaje-compartido>section{height:100%;min-height:0}
+#montaje-compartido>section{display:grid;grid-template-rows:auto minmax(0,1fr) auto;justify-items:center;gap:4px}
+#montaje-compartido button{min-height:36px;margin:2px}
+#montaje-compartido canvas{height:100%;max-width:100%;aspect-ratio:360/640;background:#000;touch-action:manipulation}
+#montaje-compartido p,#superficie-compartida>p{margin:3px}
