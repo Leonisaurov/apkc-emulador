@@ -1,6 +1,6 @@
 // Transporte privado del laboratorio al worker original de Studio. La raíz OPFS
 // es distinta de la del editor; no se montan proyectos ni se instala un puente de red.
-export function crearHost(aviso = () => {}) {
+export function crearHost(aviso = () => {}, alCerrar = () => {}) {
   let worker = null, siguiente = 0, arranque = null, generacion = 0;
   const pendientes = new Map();
   function cerrar(motivo = 'Emulador apagado') {
@@ -14,6 +14,7 @@ export function crearHost(aviso = () => {}) {
       p.reject(new Error(motivo));
     }
     pendientes.clear();
+    alCerrar();
   }
   function pedir(mensaje) {
     if (!worker) return Promise.reject(new Error('El hospedador no está abierto'));

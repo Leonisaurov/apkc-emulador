@@ -155,6 +155,8 @@ body.previa-expandida .previa-marco{border-color:transparent;padding:4px}
    package label widen the viewport or displace the toolbar actions. */
 .previa-controles { min-inline-size: 0; }
 #instaladas { min-inline-size: 0; max-inline-size: min(100%, 25ch); text-overflow: ellipsis; }
+#apk-activa { min-inline-size: 0; max-inline-size: min(100%, 35ch); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#apk-activa:empty { position: absolute; inline-size: 1px; block-size: 1px; }
 
 /* Anchor the panel to the fixed-width toolbar, not the position of the ⋮
    button on a wrapped row. Short/landscape screens scroll inside the panel. */

@@ -26,7 +26,7 @@ const rutaAPK = '/laboratorio/entrada.apk';
 const rutaInicio = '/laboratorio/inicio-' + entradaLocal + '.json';
 let rutaRom = null; // snapshot separado por SHA-256 de la APK, solo origen seguro
 let modelo = null, pintado = null, ocupado = false, sesion = 0, ultimo = null;
-let ultimaApertura = null, ultimaInstalada = null;
+let ultimaApertura = null, ultimaInstalada = null, apkActiva = null, consultaBiblioteca = 0;
 const CLAVE_ULTIMA = 'apkc-emulador:ultima-apk-v1';
 let desplazamiento = 0, campo = null, gesto = null, epoca = 0;
 let pulso = null, avanceReloj = null, relojSuspendido = false;
@@ -45,7 +45,7 @@ function comandosEntrada() {
 }
 function log(s) { registro.textContent = (registro.textContent + '\n' + String(s)).slice(-16000); }
 function status(s) { estado.textContent = s; log(s); }
-const host = crearHost(log);
+const host = crearHost(log, () => marcarApkActiva(null));
 function fichaMetodoExacto(anterior) {
   const paquete = modelo?.paquete;
   const instancia = Number(canvas.dataset.instanciasSesion);
@@ -124,13 +124,32 @@ function controles() {
   $('abrirUltima').disabled = ocupado || !puedeReabrir;
   canvas.setAttribute('aria-busy', String(ocupado));
 }
+function marcarApkActiva(ficha) {
+  apkActiva = ficha;
+  for (const opcion of $('instaladas').options) {
+    if (!opcion.dataset.etiqueta) continue;
+    const etiqueta = opcion.value === ficha?.hash ? 'En ejecución · ' + opcion.dataset.etiqueta : opcion.dataset.etiqueta;
+    if (opcion.text !== etiqueta) opcion.text = etiqueta;
+  }
+  const aviso = $('apk-activa');
+  const texto = ficha ? 'En ejecución: ' + ficha.archivo + (ficha.hash ? ' · ' + ficha.hash.slice(0, 8) : '') : '';
+  if (aviso.textContent !== texto) aviso.textContent = texto;
+}
 async function refrescarInstaladas() {
-  const select = $('instaladas'), actual = select.value;
+  const consulta = ++consultaBiblioteca;
   const fichas = await listarInstaladas();
+  if (consulta !== consultaBiblioteca) return;
+  const select = $('instaladas'), actual = select.value;
   select.replaceChildren(new Option(fichas.length ? 'Elige una APK' : 'Sin APKs instaladas', ''),
-    ...fichas.map(f => new Option(fichas.some(otra => otra !== f && otra.paquete === f.paquete) ?
-      `${f.paquete} · ${f.archivo} · ${f.sha256.slice(0, 8)}` : f.etiqueta, f.sha256)));
+    ...fichas.map(f => {
+      const etiqueta = fichas.some(otra => otra !== f && otra.paquete === f.paquete) ?
+        `${f.paquete} · ${f.archivo} · ${f.sha256.slice(0, 8)}` : f.etiqueta;
+      const opcion = new Option(etiqueta, f.sha256);
+      opcion.dataset.etiqueta = etiqueta;
+      return opcion;
+    }));
   if (fichas.some(f => f.sha256 === actual)) select.value = actual;
+  marcarApkActiva(apkActiva);
   let guardado;
   try { guardado = localStorage.getItem(CLAVE_ULTIMA); } catch { /* memoria solo */ }
   ultimaInstalada = fichas.find(f => f.sha256 === guardado)?.sha256 || null;
@@ -246,7 +265,7 @@ async function arrancar(file, yaInstalada = false) {
     permisoInicialElegido = permisoInicial.checked = false;
 
     // No conserva una pantalla que pertenezca a otro APK, tampoco si el nuevo es inválido.
-    modelo = null; desplazamiento = 0; ultimo = null; rutaRom = null; observadas.clear(); pendientesEntrada.clear(); cerrarCampo(); pintar();
+    marcarApkActiva(null); modelo = null; desplazamiento = 0; ultimo = null; rutaRom = null; observadas.clear(); pendientesEntrada.clear(); cerrarCampo(); pintar();
     if (typeof file === 'function') {
       try { file = await file(); }
       catch (e) { if (turno === epoca) host.cerrar(e.message); throw e; }
@@ -313,7 +332,7 @@ async function arrancar(file, yaInstalada = false) {
       await ejecutar(['preview', ...permisosIniciales, ...idiomaArranque, ...rom, rutaAPK], turno);
       sesion++;
       const m = await ejecutar(['preview', '--sesion', String(sesion)], turno);
-      ultimo = file; presentar(m);
+      ultimo = file; presentar(m); marcarApkActiva({hash, archivo: file.name});
       ultimaApertura = {file, yaInstalada};
       if (identidad && hash && !yaInstalada) {
         try {
