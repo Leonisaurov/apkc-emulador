@@ -1,58 +1,52 @@
-# Controles Android importables
+# Componente Android para anfitriones web
 
-`shared-emulator.mjs` es la primera pieza, sin dependencias ni iframe. Un anfitrión
-llama a `mountEmulatorControls(root, adapters)` y conserva su canvas, proceso y
-almacenamiento. La ruta Android independiente conecta únicamente su botón
-de pantalla completa existente al módulo, con la misma acción nativa/fallback.
-Studio y la navegación Android/Java del índice se mantienen sin cambios.
+APKC Emulador publica el componente. El emulador independiente y Studio lo
+consumen sin iframe en sus superficies directas. El selector Android/Java de la
+portada del Emulador todavía usa marcos para conservar vivos ambos modos; no es
+la misma integración que la superficie Android de Studio.
 
-`test-shared-emulator.cjs` prueba dos montajes y su desmontaje con adaptadores
-simulados. `pages/smoke-shared-controls.cjs` prueba la ruta real, con una APK
-sintética Contador: misma sesión WASM y registro OPFS, clic en el juego antes y
-después de entrar y salir de fullscreen. Esto no certifica paridad del motor.
+## Contratos
 
-- `state: {read, subscribe}`: disponibilidad actual de cada acción (por
-  ejemplo, Atrás solo con sesión abierta). `subscribe(cb)` devuelve la baja.
-- `actions`: operaciones del anfitrión; una ausente se muestra deshabilitada.
-- `registry`, `storage`: referencias explícitas del anfitrión, nunca se leen
-  automáticamente ni se replican entre orígenes.
-- `compiler.buildRun`: exclusiva de un anfitrión con compilación; no instala
-  un compilador en el emulador autónomo.
-- `dispose()`: quita únicamente las vistas propias y desuscribe. Aborta la
-  señal de las acciones; no destruye el canvas ni borra la sesión o los datos.
+- `shared-emulator.mjs` monta controles nuevos o conecta los que ya tiene el
+  anfitrión. `state.read()` publica las acciones disponibles y `subscribe()`
+  permite actualizarlas. El anfitrión conserva los permisos, el worker, los
+  archivos y la identidad de la aplicación.
+- `android-superficie.mjs` monta la superficie autónoma opcional. Su transporte
+  tipado jamás recibe una línea de órdenes genérica. `android-session.mjs`
+  vigila el dueño y el ciclo de la superficie; cerrar no borra la biblioteca.
+- `menu-app.js` dibuja el menú publicado por la aplicación, no el de ajustes
+  del emulador. Oculta ítems no publicados y distingue deshabilitados. El
+  anfitrión vuelve a autorizar el ID contra el modelo vivo antes de enviarlo.
+- `vendor/lienzo.js` decodifica imágenes cuyas dimensiones de muestreo pueden
+  diferir de sus dimensiones Android. `vendor/vista-previa.js` define el
+  contrato de modelo y la geometría, con medición de texto para el editor. No
+  ejecuta APKs, abre archivos ni controla el OPFS del anfitrión.
 
-## Host audit
+## Integración sin pérdida de estado
 
-Studio Pages `b0d6912` ejecuta el panel sin iframe. `previa-panel.js` conserva
-el modelo, identidad APK/ROM/sesión y modo; `pestana.js` crea el Worker y
-`hospedador.js` negocia el protocolo de sesión. Los ficheros OPFS del proyecto,
-las APKs instaladas y el compilador no deben mudarse ni mezclarse al usar el
-módulo. Studio ya requiere aislamiento de documento para sus handles OPFS
-síncronos, con cabeceras COOP/COEP en servidor o su SW de Pages.
+Una acción de Android requiere comprobar la aplicación, la generación del
+worker y la sesión todavía activas. Abrir la última APK no significa abrir la
+que el usuario acaba de seleccionar en la lista. Actualizar recursos en caliente
+tampoco equivale a reiniciar o intercambiar un método. El bytecode, el acceso a
+archivos locales y los permisos virtuales siguen siendo responsabilidad del
+anfitrión y de su intérprete, no del componente visual.
 
-Emulador Pages `d8f706`: el índice crea iframes perezosos, uno por motor, les
-delega aislamiento y fullscreen, y los oculta sin quitar para no recrear la
-sesión Android, sus handles OPFS ni el Worker Java. Las rutas independientes
-también funcionan. El iframe no es un requisito de COOP/COEP: actualmente aísla
-ciclo de vida, selectores, CSS y rutas de assets de páginas completas. Antes de
-quitarlo hay que acotar sus listeners al host y ofrecer assets y Workers con
-URLs explícitas; las cabeceras/aislamiento del documento superior siguen.
-Inyectar HTML de una ruta existente en el documento no constituye integración.
+Studio construye sus proyectos y conserva el enlace entre una vista ejecutada y
+su XML. El montaje directo no debe crear un segundo intérprete para la misma
+aplicación, convertir un clic de selección de XML en una pulsación del juego ni
+restablecer el historial al cambiar de modo. El compilador no es dependencia
+de la barra o del pintor.
 
-| Acción | Android autónomo auditado | Studio auditado |
-| --- | --- | --- |
-| Apagar y reiniciar | botones y lifecycle propios en `app.js` | operaciones del panel y anfitrión |
-| Atrás | no está en la barra de este commit; no emularlo con historial web | `atrasAndroid` usa la sesión viva |
-| Última APK | selector de instaladas/sesión actual; no implica autoabrir última al cargar | el registro vive en la sesión de Studio; no cruzar rutas con el autónomo |
-| Permisos | toggle de almacenamiento virtual; no un gestor general | permisos virtuales/respuestas ligados a la APK/ROM activa |
-| Recargar | reinicio sobre APK actual; no confundirlo con reabrir sin perder estado | compilación/actualización y sesión son capas distintas |
-| Idioma y tamaño | no hay controles de barra equivalentes; no fingirlos | `cambiarLocale` y ajuste del panel |
-| Pantalla completa | API fullscreen; conservar activación del usuario y acotar a la superficie | presentación ajustada del panel; adaptador fullscreen por comprobar |
-| DEX y menú | no expuestos por esa barra | DEX vivo y menú desde panel; no exponer si la sesión no los admite |
+## Pruebas que deben mantenerse
 
-Siguiente integración: enlazar primero controles comunes sobre ambas rutas
-reales conservando los workers (no compartir estado). Demostrar con APK
-sintética por ruta que abrir, pulsar, ir al otro modo y volver conserva el
-mismo contador y el registro; después extraer el canvas/listeners y montar
-Android en el índice sin iframe. Java conserva aislamiento y ruta propios
-hasta tener un contrato equivalente; no es una JVM completa por añadidura.
+- `test-shared-emulator.cjs`: dos anfitriones, suscripciones y desmontaje.
+- `pages/verify-active-apk.cjs`: dos APKs distinguibles por digest real, una
+  sesión por ejecución; Atrás no cambia de sesión y reiniciar usa la APK activa.
+- `pages/verify-shared-android.cjs` y `pages/smoke-menu-compartido.py`: menú
+  real, pantalla completa, entrada, apertura, cierre y conservación de la sesión.
+- `pages/verify-image-padding.cjs`: bitmap en raíz, área de contenido y
+  geometría de entrada. Studio debe pasar también su prueba de selección de XML
+  en runtime, con cambio real, deshacer/rehacer y la misma partida.
+
+Estas pruebas cubren las operaciones que ejercen. No demuestran paridad
+universal de Java, de permisos de Android o de todas las APK.
