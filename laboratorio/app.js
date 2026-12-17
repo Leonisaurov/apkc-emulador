@@ -596,7 +596,7 @@ function abrirArchivoElegido() {
   void arrancar(archivo);
 }
 $('abrir').onclick = () => entradaApk.click();
-entradaApk.addEventListener('change', abrirArchivoElegido);
+entradaApk.onchange = abrirArchivoElegido;
 $('instaladas').onchange = controles;
 $('abrirInstalada').onclick = () => {
   const hash = $('instaladas').value;
