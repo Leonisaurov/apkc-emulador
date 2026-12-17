@@ -89,7 +89,9 @@ assert.equal(crypto.createHash('sha256').update(bytes).digest('hex'),sha);
   console.log('FRACTAL_TOUCH_TRANSPORT',JSON.stringify(delivered));
   requireGesture(delivered,points);
   let fresh;
-  for(let i=0;i<12;i++){
+  // The guest sends its untagged release paint before servicing S3. Give
+  // the same request up to 120 seconds to drain; keep the fresh receipt gate.
+  for(let i=0;i<80;i++){
    fresh=freshAfterRelease(await receipt());
    if(fresh)break;
    await refresh.tap(); await page.waitForTimeout(1500);
