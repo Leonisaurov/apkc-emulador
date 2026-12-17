@@ -2,6 +2,7 @@
 apkc-256color|APKC browser terminal with indexed color,
 	am, bce, xenl,
 	cols#80, lines#24, it#8, colors#256, pairs#65536,
+	flash=^G,
 	clear=\E[H\E[2J, ed=\E[J, el=\E[K, el1=\E[1K,
 	cr=\r, ht=^I, hts=\EH, tbc=\E[3g,
 	home=\E[H, cup=\E[%i%p1%d;%p2%dH,

@@ -7,6 +7,10 @@ Las aplicaciones ncurses pueden combinar atributos con `sgr`, incluido
 ocultar texto (se representa con espacios) y parpadeo (respeta movimiento reducido).
 Cambiar de atributo no arrastra ocultación, parpadeo ni el juego ACS.
 No se anuncia el atributo protegido de ncurses.
+`flash` usa BEL para mostrar un aviso visual local que no parpadea;
+ncurses usa esa misma alternativa si una aplicación solicita `beep()`.
+El perfil no anuncia sonido. Un aviso recibido mientras la terminal
+está suspendida no se vuelve a mostrar al regresar.
 Incluye F1–F12 con Shift, Ctrl o ambos, y Shift+Tab, para que las aplicaciones que
 consultan esta descripción distingan esas teclas de secuencias de Escape. También declara flechas,
 Inicio/Fin, Insertar/Eliminar y página anterior/siguiente con Shift, Ctrl
@@ -42,8 +46,8 @@ Usa `tic` y `tput` nativos en un directorio temporal; una salida ncurses
 de pantalla completa también pasa por el modelo APKC, incluidos color,
 negrita, teclado de cursor y restauración de pantalla. La prueba comprueba
 que el nombre no existía antes de compilarlo y que capacidades ajenas no
-producen bytes. Un proceso ncurses en un PTY del anfitrión con `keypad` reconoce las 126
-teclas a partir de los bytes del codificador de APKC.
+producen bytes. Un proceso ncurses en un PTY del anfitrión con `keypad` reconoce las combinaciones
+de teclas a partir de los bytes del codificador de APKC.
 No requiere instalar nada en el invitado.
 
 ## Perfil de invitado opcional de compilación

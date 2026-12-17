@@ -278,6 +278,36 @@ try{
   },ncurses("flash"));
   assert.deepEqual(flashResult,[true,true,true,"KEEP","none"],"coalesced real ncurses flash remains visible as a nonflashing notice");
   console.log("APKC_CHROMIUM_TOUCH_COALESCED_NCURSES_FLASH_NOTICE_OK");
+  const alertDb=await mkdtemp(join(tmpdir(),"apkc-visual-alert-"));
+  try{
+    const source=fileURLToPath(new URL("./terminfo/apkc-256color.ti",root));
+    const env={...process.env,TERM:"apkc-256color",TERMINFO:alertDb,TERMINFO_DIRS:alertDb,HOME:alertDb,LC_ALL:"C"};
+    execFileSync("tic",["-x","-o",alertDb,source],{env});
+    const alert=[...execFileSync("tput",["flash"],{env})];
+    assert.deepEqual(alert,[7]);
+    const result=await page.evaluate(async bytes=>{
+      const {mountTerminal}=await import("/view.mjs");
+      const host=document.createElement("div"), e=new TextEncoder();
+      document.body.append(host);
+      const writes=[];
+      const term=mountTerminal(host,{onInput:input=>writes.push([...input])});
+      const notice=host.querySelector(".apkc-terminal-bell");
+      try{
+        term.output(e.encode("KEEP"));
+        term.suspend();
+        term.output(Uint8Array.from(bytes));
+        term.resume();
+        const noReplay=notice.hidden;
+        term.output(Uint8Array.from(bytes));
+        const visible=!notice.hidden;
+        await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+        return [noReplay,visible,host.querySelector(".apkc-terminal-row").textContent.trimEnd(),
+          getComputedStyle(notice).animationName,writes];
+      }finally{term.destroy();host.remove();}
+    },alert);
+    assert.deepEqual(result,[true,true,"KEEP","none",[]]);
+  }finally{await rm(alertDb,{recursive:true,force:true});}
+  console.log("APKC_CHROMIUM_TOUCH_CUSTOM_TERMINFO_VISUAL_ALERT_NO_REPLAY_OK");
   await emit(ncurses("smkx"));
   await page.keyboard.press("Numpad7");
   assert.equal(await page.locator("#receipt").innerText(),keyBytes("ka1"));

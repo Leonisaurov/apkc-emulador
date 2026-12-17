@@ -36,6 +36,51 @@ try{
   assert.equal(cap("cup","2","3"),"\x1b[3;4H");
   assert.equal(cap("blink"),"\x1b[5m");
   assert.equal(cap("invis"),"\x1b[8m");
+  assert.equal(cap("flash"),"\x07","the optional profile can request a local visual notice");
+  assert.notEqual(native("tput",["bel"]).status,0,"do not advertise an audible bell");
+  const alerts=value("python3",["-c",`
+import errno, os, pty, select, subprocess, sys
+master, slave=pty.openpty()
+code="""
+import curses, os
+curses.initscr().refresh()
+os.write(1,b"__FLASH__")
+curses.flash()
+os.write(1,b"__BEEP__")
+curses.beep()
+os.write(1,b"__END__")
+os._exit(0)
+"""
+try:
+  with subprocess.Popen([sys.executable,"-c",code],stdin=slave,stdout=slave,
+                        stderr=subprocess.DEVNULL) as child:
+    os.close(slave)
+    try:
+      packet=bytearray()
+      while len(packet)<4096:
+        assert select.select([master],[],[],2)[0],"PTY alert timed out"
+        try: data=os.read(master,4096-len(packet))
+        except OSError as e:
+          if e.errno!=errno.EIO: raise
+          break
+        if not data: break
+        packet.extend(data)
+      assert child.wait(timeout=2)==0
+      sys.stdout.buffer.write(packet)
+    finally:
+      if child.poll() is None: child.kill()
+finally:
+  os.close(master)
+`]);
+  assert.ok(alerts.includes(Buffer.from("__FLASH__\x07__BEEP__\x07__END__")),
+    "actual ncurses flash and beep fallback should both emit one visual alert");
+  const noticeModel=new TerminalModel(8,4);
+  for(const index of [alerts.indexOf("__FLASH__")+9,alerts.indexOf("__BEEP__")+8]){
+    const picked=alerts.subarray(index,index+1);
+    assert.deepEqual(noticeModel.write(picked),[]);
+    assert.equal(noticeModel.bell,true);
+    assert.equal(noticeModel.reverseScreen,false);
+  }
   assert.equal(cap("fe"),"\x1b[?1004h");
   assert.equal(cap("fd"),"\x1b[?1004l");
 

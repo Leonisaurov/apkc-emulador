@@ -21,7 +21,8 @@ for script in \
     "$desktop"/test-desktop-{session,live-refresh,refresh-receipt,click-receipt,suspend}.cjs \
     "$desktop"/test-{local-jar,jar-classpath,local-elf}-iso.cjs \
     "$desktop/test-gamepad-input.cjs" \
-    "$lab"/terminal/test-{terminal,graphics-model,sixel,iterm-image,iterm-multipart,kitty-image,kitty-multipart,kitty-png}.mjs; do
+    "$lab"/terminal/test-{terminal,graphics-model,sixel,iterm-image,iterm-multipart,kitty-image,kitty-multipart,kitty-png}.mjs \
+    "$lab/terminal/terminfo/test-terminfo.mjs"; do
     node "$script"
 done
 for script in "$desktop"/test-{mixed-x11-wide-profile,mixed-x11-capture-lifecycle,terminal-argv-profile,desktop-terminfo-cli}.py \
