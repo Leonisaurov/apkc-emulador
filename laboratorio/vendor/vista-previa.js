@@ -190,6 +190,7 @@ const ALTO_PESTANA_DP = 48;
 // Theme.DeviceDefault.Light usa 14sp por defecto; TextAppearance.Large/Medium/Small son
 // 22/18/14sp. `sp` y `dp` coinciden con la escala de fuente del aparato (factor 1).
 const TEXTO_DP = 14;
+const TEXTO_POR_NOMBRE = { Large: 22, Medium: 18, Small: 14 };
 const TEXTO_POR_ESTILO = {
   "1030042": 22, // @android:style/TextAppearance.Large
   "1030044": 18, // @android:style/TextAppearance.Medium
@@ -551,7 +552,7 @@ export function partirTextoEnLineas(ctx, texto, px, hueco, peso, familia, opcion
   };
   // Un renglón que cabe se mide con `ajustarTexto`, que conserva su contrato de una línea.
   if (inicial && (!(hueco > 0) || inicial.ancho <= hueco)) {
-    const base = ajustarTexto(ctx, cadena, deseado, hueco, peso, familia, dpr);
+    const base = ajustarTexto(ctx, cadena, deseado, hueco, peso, familia, dpr, minPx);
     return { ...base, ...comun, ancho: base.ancho };
   }
   const salida = {
@@ -647,11 +648,15 @@ export function aparienciaDe(nodo, tema) {
   const temaNodo = tema || temaEfectivo({ raiz: nodo });
   const tipo = typeof nodo?.tipo === "string" ? nodo.tipo : "";
   const boton = /Button/.test(tipo);
-  const estilo = String(nodo?.estilo || "");
-  const idEstilo = (/0x([0-9a-f]+)/i.exec(estilo) || [])[1];
-  const porEstilo = idEstilo
-    ? TEXTO_POR_ESTILO[idEstilo.toLowerCase().replace(/^0+/, "")] || null : null;
-  const tamanoDp = dpDeValor(nodo?.tamTexto) || porEstilo || TEXTO_DP;
+  const escalaEstilo = (valor) => {
+    const estilo = String(valor || "").trim();
+    const nombre = /^@android:style\/TextAppearance\.(Large|Medium|Small)$/.exec(estilo);
+    if (nombre) return TEXTO_POR_NOMBRE[nombre[1]];
+    const id = /^@?0x([0-9a-f]+)$/i.exec(estilo);
+    return id ? TEXTO_POR_ESTILO[id[1].toLowerCase().replace(/^0+/, "")] : undefined;
+  };
+  const tamanoDp = dpDeValor(nodo?.tamTexto) ||
+    escalaEstilo(atributoDeTexto(nodo, "textAppearance")) || escalaEstilo(nodo?.estilo) || TEXTO_DP;
   const peso = /bold/i.test(String(nodo?.estiloTexto || "")) ? 700 : (boton ? 500 : 400);
   const pad = nodo?.padding && typeof nodo.padding === "object" ? nodo.padding : {};
   // apkc escribe `arr`/`aba`; el modelo del editor (vista-xml.js) escribe `arriba`/`abajo`.
@@ -685,6 +690,28 @@ export function aparienciaDe(nodo, tema) {
     : ((boton && !fondo) ? TEMA_APARATO.texto : (temaNodo.texto || TEMA_APARATO.texto));
   return { boton, tamanoDp, peso,
     mayusculas: boton && !esItemDeMenu(nodo && nodo.id), relleno, fondo, colorTexto };
+}
+
+// Measure a live XML label before the Android-style parent places its children.
+export function medirEtiquetaDelLayout(nodo) {
+  if (!/^(TextView|MaterialTextView|AppCompatTextView)$/.test(nodo?.tipo || "") ||
+      !nodo.texto || /[\r\n]/.test(nodo.texto)) return null;
+  const ctx = contextoDeMedida();
+  if (!ctx) return null;
+  const { tamanoDp, peso } = aparienciaDe(nodo);
+  ctx.save();
+  try {
+    ctx.font = peso + " " + tamanoDp + "px " + FUENTE_APP;
+    ctx.textAlign = "left";
+    ctx.textBaseline = "alphabetic";
+    const m = ctx.measureText(nodo.texto);
+    const izquierda = Math.max(0, m.actualBoundingBoxLeft || 0);
+    const derecha = Math.max(m.width, m.actualBoundingBoxRight || 0);
+    const alto = Math.max(m.fontBoundingBoxAscent || 0, m.actualBoundingBoxAscent || 0) +
+      Math.max(m.fontBoundingBoxDescent || 0, m.actualBoundingBoxDescent || 0);
+    return { ancho: Math.ceil(izquierda + derecha + 1),
+      alto: Math.ceil(alto + 2), izquierda };
+  } finally { ctx.restore(); }
 }
 
 // El tema de la PANTALLA se deriva del propio modelo: `apkc preview` publica el fondo de la vista
@@ -1439,7 +1466,8 @@ export function modeloConLineas(ctx, modelo, ancho, alto) {
     const medida = partirTextoEnLineas(medidor, visibleTexto,
       apariencia.tamanoDp * unidad, hueco, apariencia.peso, FUENTE_APP,
       { ...opcionesDeTexto(nodo), boton: filasConNombre.has(nodo) || esItemDeMenu(nodo.id), densidad: dpr,
-        minPx: esItemDeMenu(nodo.id) ? 8 : PX_APARATO_LEGIBLES / dpr });
+        minPx: nodo.medidaHoja ? apariencia.tamanoDp * unidad :
+          esItemDeMenu(nodo.id) ? 8 : PX_APARATO_LEGIBLES / dpr });
     copia.lineas = medida.lineas;
     copia.interlineado = medida.interlineado;
     copia.medidaTexto = medida;
@@ -1727,6 +1755,7 @@ export function rectsEscalados(modelo, ancho, alto, tema, desplazamiento = 0, de
       // `src` y, si el panel ya lo decodificó, el mapa de bits del PNG del proyecto
       recurso: typeof nodo.recurso === "string" ? nodo.recurso : "",
       imagen,
+      medidaHoja: nodo.medidaHoja || null,
       imagenVista: /(?:^|\.)ImageView$/.test(String(nodo.tipo || "")),
       scaleX: Number.isFinite(nodo.scaleX) ? nodo.scaleX : 1,
       scaleY: Number.isFinite(nodo.scaleY) ? nodo.scaleY : 1,
@@ -2543,7 +2572,8 @@ export function pintarModelo(canvas, modelo, medir) {
         : Math.max(0, r.ancho - (r.relleno.izq + r.relleno.der) * escalaTexto);
       const hueco = Number.isFinite(huecoBase)
         ? Math.max(0, huecoBase - (marca && marca.hueco ? marca.hueco : 0)) : huecoBase;
-      xTexto = r.boton ? r.x + r.ancho / 2 : r.x + r.relleno.izq * escalaTexto;
+      xTexto = r.boton ? r.x + r.ancho / 2 : r.x +
+        (r.relleno.izq + (r.medidaHoja?.izquierda || 0)) * escalaTexto;
       // La casilla, el círculo y la marca van a la IZQUIERDA: su hueco desplaza la etiqueta. La
       // pista del interruptor va a la DERECHA; sumar su hueco aquí metería el texto dentro de ella.
       // Para el Switch el hueco se reserva ensanchando el rect en `modeloConLineas` y restando el
@@ -2561,7 +2591,8 @@ export function pintarModelo(canvas, modelo, medir) {
               lineas: [{ texto: visible, ancho: null }] }
           : partirTextoEnLineas(ctx, visible, r.tamanoDp * escalaTexto, hueco,
             r.peso, FUENTE_APP, { ...r.opcionesTexto, boton: !!r.boton,
-              densidad: dpr, minPx: esItemDeMenu(r.id) ? 6 : PX_APARATO_LEGIBLES / dpr });
+              densidad: dpr, minPx: r.medidaHoja ? r.tamanoDp * escalaTexto :
+                esItemDeMenu(r.id) ? 6 : PX_APARATO_LEGIBLES / dpr });
       }
       if (sinAltura) {
         const sube = medida.sube !== null ? medida.sube : medida.px;
@@ -2620,7 +2651,7 @@ export function pintarModelo(canvas, modelo, medir) {
     ctx.beginPath();
     // La caja del renglón no es una vista con borde: no le corresponde el margen de un píxel que
     // se aplica a los rectángulos reales, o el ascenso del glifo queda cortado en la primera fila.
-    if (sinAltura) ctx.rect(r.x, r.y, r.ancho, altoTexto);
+    if (sinAltura || r.medidaHoja) ctx.rect(r.x, r.y, r.ancho, altoTexto);
     else ctx.rect(r.x + 1, r.y + 1, Math.max(1, r.ancho - 2), Math.max(1, altoTexto - 2));
     ctx.clip();
     // Una vista con `android:src` pinta su drawable. El modelo publica los píxeles del recurso
@@ -2752,7 +2783,14 @@ export function pintarModelo(canvas, modelo, medir) {
           const y = primera + i * interlineado;
           if (medida.medido && medida.sube !== null && medida.baja !== null) {
             ctx.textBaseline = "alphabetic";
-            ctx.fillText(lineas[i].texto, xTextoFinal, y + (medida.sube - medida.baja) / 2);
+            let base = y + (medida.sube - medida.baja) / 2;
+            if (r.medidaHoja && lineas.length === 1) {
+              const tinta = ctx.measureText(lineas[i].texto);
+              const min = r.y + tinta.actualBoundingBoxAscent;
+              const max = r.y + altoTexto - tinta.actualBoundingBoxDescent;
+              if (min <= max) base = Math.min(max, Math.max(min, base));
+            }
+            ctx.fillText(lineas[i].texto, xTextoFinal, base);
           } else {
             ctx.textBaseline = "middle";
             ctx.fillText(lineas[i].texto, xTextoFinal, y);
