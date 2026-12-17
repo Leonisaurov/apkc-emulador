@@ -29,9 +29,11 @@ for (const ancla of document.querySelectorAll("[data-apkc-control]")) {
 const marcoCanonico = document.getElementById("marco");
 montarLienzoReproductor(marcoCanonico, {id: "vista-previa", estado: "estado"});
 const menuCanonico = document.querySelector("[data-apkc-menu]");
-menuCanonico.replaceWith(montarMenuReproductor(menuCanonico, marcoCanonico, {
+const {boton: botonMenuCanonico} = montarMenuReproductor(menuCanonico, marcoCanonico, {
   control: "menuAndroid", lista: "menuAndroidItems",
-}, {disabled: true}).boton);
+}, {disabled: true});
+botonMenuCanonico.setAttribute("aria-label", "Menú de la app Android");
+menuCanonico.replaceWith(botonMenuCanonico);
 
 const $ = id => document.getElementById(id);
 const parametros = new URLSearchParams(location.search);
