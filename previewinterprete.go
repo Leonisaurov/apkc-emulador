@@ -6245,6 +6245,15 @@ func ejecutaOnCreateConEventosConRom(dxs []*dexFile, tabla *tablaRecursos, activ
 				drena(m.ahora())
 				continue
 			}
+			if orden.Tipo == ordenAtrasTipo {
+				if err := m.entregaAtras(len(pila) > 1); err != nil {
+					errEventos = err
+					break
+				}
+				estabiliza()
+				drena(m.ahora())
+				continue
+			}
 			pedido := orden.Dato
 			if orden.Tipo == ordenPulsarTipo && esOrdenDeDialogo(pedido) {
 				if err := m.pulsaBotonDeDialogo(pedido); err != nil {
@@ -6628,6 +6637,39 @@ func (m *maquinaDalvik) arrastraVistaD212(v *objetoDalvik, dx, dy, fx, fy float3
 	}
 	_, err = send(1, sx+dx, sy+dy, duration)
 	return err
+}
+
+// entregaAtras envía la llamada al método de la actividad de la app. El
+// respaldo usa la misma pila que finish(); nunca el historial del navegador.
+func (m *maquinaDalvik) entregaAtras(puedeCerrar bool) error {
+	if m.actividad == nil || !m.arrancada {
+		return fmt.Errorf("Atrás: no hay actividad Android visible")
+	}
+	if len(m.dialogos) != 0 {
+		return fmt.Errorf("Atrás: la cancelación Android de este diálogo aún no se emula; ciérralo con sus controles")
+	}
+	if m.menuAbierto {
+		m.menuAbierto = false
+		return nil
+	}
+	clase := m.actividad.clase
+	if met := m.buscaMetodo(clase, "onBackPressed", "()V"); met != nil {
+		base := m.pasosBase
+		m.pasosBase = m.pasos
+		defer func() { m.pasosBase = base }()
+		m.interaccion++
+		_, err := m.ejecutaCuerpo(clase, met, []any{m.actividad}, []string{clase})
+		if err != nil {
+			return fmt.Errorf("Atrás: onBackPressed de %s falló: %w", claseCorta(clase), err)
+		}
+		return nil
+	}
+	if !puedeCerrar {
+		return fmt.Errorf("Atrás: no hay una actividad anterior en esta app; el lanzador Android no se emula")
+	}
+	m.interaccion++
+	m.terminada = true
+	return nil
 }
 
 func (m *maquinaDalvik) entregaEvento(tabla *tablaRecursos, e eventoUsuario, res *resultadoEjecucion) error {

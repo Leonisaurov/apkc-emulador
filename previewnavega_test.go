@@ -1064,3 +1064,52 @@ func TestElPlegadoDelIncludeDescartaVisibilidadYParametros(t *testing.T) {
 		t.Errorf("el hermano empieza en y=%d: el gone descartado dejó al plegado ocupando 40 dp", hermano.Rect.Y)
 	}
 }
+
+func TestAtrasAndroidEntregaCallbackYSesion(t *testing.T) {
+	fuente := strings.Replace(fuenteSegundaNavega, "    public void onStart()", `    int atras;
+    public void onBackPressed() {
+        atras++;
+        if (atras == 2) {
+            finish();
+        } else {
+            TextView texto = (TextView) findViewById(R.id.texto);
+            texto.setText("Android recibió Atrás");
+        }
+    }
+    public void onStart()`, 1)
+	datos := apkDelNavegaConSegunda(t, manifiestoDelNavega(), fuente)
+	abrir := eventoUsuario{Tipo: ordenPulsarTipo, Dato: "id/abrir"}
+	atras := eventoUsuario{Tipo: ordenAtrasTipo}
+	modelo, err := modeloVistaDeAPKConOpciones(datos, opcionesPreview{guion: []eventoUsuario{abrir, atras}})
+	if err != nil || modelo.Ejecucion.Error != "" || modelo.Layout != "res/layout/segunda.xml" ||
+		modelo.Raiz.Hijos[0].TextoDinamico != "Android recibió Atrás" {
+		t.Fatalf("pasada única no ejecutó el callback: modelo=%+v error=%v", modelo, err)
+	}
+
+	s, err := nuevaSesionPreview(datos, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustLinea(t, s, "abrir", []string{"--pulsar", "id/abrir"})
+	primera := modeloNavegaDe(t, mustLinea(t, s, "atras1", []string{"--atras"}))
+	if primera.Layout != "res/layout/segunda.xml" || primera.Raiz.Hijos[0].TextoDinamico != "Android recibió Atrás" {
+		t.Fatalf("primer Atrás debe cambiar el texto sin salir: %+v", primera)
+	}
+	segunda := modeloNavegaDe(t, mustLinea(t, s, "atras2", []string{"--atras"}))
+	if segunda.Layout != "res/layout/main.xml" || segunda.Raiz.Hijos[0].TextoDinamico != "Pulsos: 1" {
+		t.Fatalf("el segundo Atrás no conservó la primera pantalla: %+v", segunda)
+	}
+	if err := s.aplicaEvento(atras); err == nil || !strings.Contains(err.Error(), "el lanzador Android no se emula") {
+		t.Fatalf("no debe fingir la pantalla de inicio de Android: %v", err)
+	}
+
+	s, err = nuevaSesionPreview(apkDelNavega(t), "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustLinea(t, s, "abrir", []string{"--pulsar", "id/abrir"})
+	sinCallback := modeloNavegaDe(t, mustLinea(t, s, "atras", []string{"--atras"}))
+	if sinCallback.Layout != "res/layout/main.xml" || sinCallback.Raiz.Hijos[0].TextoDinamico != "Pulsos: 1" {
+		t.Fatalf("sin callback, Atrás debe volver a la actividad conservada: %+v", sinCallback)
+	}
+}
