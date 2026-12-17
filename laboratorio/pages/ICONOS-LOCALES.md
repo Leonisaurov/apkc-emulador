@@ -1,0 +1,39 @@
+# Iconos locales de APK instaladas
+
+El emulador Android independiente puede pintar PNG de la biblioteca local si
+la aplicación de la lista usa `ApplicationInfo.loadIcon` y la aplica a un
+`ImageView`. La prueba no depende de ApkShare ni de archivos de terceros.
+
+Se elige la misma versión de cada paquete que publica la ROM de arranque; el
+APK activo prevalece. Se intentan hasta 8 APK, con un máximo agregado de 4 MiB.
+Solo se admite PNG con dimensiones de hasta 256 × 256, resuelto por el
+manifiesto y la tabla de recursos del mismo paquete. Si está ausente, es
+adaptativo/XML, vectorial, WebP/JPEG, excede las cotas, está dañado o su
+paquete/huella no coincide, se conserva el comportamiento genérico previo.
+
+El catálogo del arranque pasa solo paquete y huella. El APK original queda en
+la biblioteca OPFS; la copia de arranque no sale de la memoria efímera del
+worker. El volcado descarta el metadato del icono y conserva el estado del
+invitado. El navegador no contacta a servidores de imágenes ni ejecuta otros
+APK para leer su icono. No es una prueba de fidelidad de temas ni de Android
+nativo.
+
+## Prueba local completa
+
+Construir el sitio con `laboratorio/pages/build.sh` usando el clon desechable
+de APKC Web que pide el script. Después, copiar la fuente de prueba al
+directorio ensamblado `apkc/` (solo en el clon desechable):
+
+```sh
+cp laboratorio/pages/iconos-fixture_test.go "$WEB/apkc/iconos_pages_fixture_test.go"
+mkdir -p "$FIXTURES"
+(cd "$WEB/apkc" && ICON_FIXTURE_DIR="$FIXTURES" APKC_ANDROID_JAR="$SDK_JAR" \
+  go test -run '^TestEmitBrowserIconFixtures$' -v .)
+python3 laboratorio/pages/smoke-iconos.py "$SITE/apkc-emulador" "$FIXTURES"
+```
+
+El guion instala y abre APK sintéticos en Chromium bajo un origen de bucle
+local, sobre COOP/COEP y OPFS reales. Verifica colores de ambas filas aun con
+ids de recurso y de vista iguales, iconos faltantes/dañados sin píxeles
+prestados, recarga, limpieza del lote y ningún metadato de iconos en el volcado.
+No publicar los APK de prueba: se generan fuera del directorio desplegado.

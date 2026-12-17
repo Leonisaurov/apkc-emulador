@@ -32,14 +32,17 @@ import (
 	"archive/zip"
 	"bytes"
 	"compress/zlib"
+	"crypto/sha256"
 	"debug/elf"
 	"encoding/base64"
 	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"image"
+	"image/draw"
 	"image/jpeg"
 	"image/png"
 	"io"
@@ -918,7 +921,8 @@ type opcionesPreview struct {
 	guion           []eventoUsuario
 	caracteristicas []string
 	// rom es el fichero de la ROM que se quiere usar; vacío significa la ROM sembrada por defecto.
-	rom string
+	rom           string
+	iconosLocales string
 	// guardarRom, si no está vacío, vuelca el árbol resultante al terminar. Por defecto no se escribe.
 	guardarRom string
 	// permisos son los permisos que la sesión concede expresamente; denegación es el valor por defecto.
@@ -1008,9 +1012,10 @@ type romEntrada struct {
 // `actividad` se conserva con la fila para quien abra la app desde el PackageManager; el emulador
 // actual solo necesita el paquete y la etiqueta para poblar `getInstalledPackages`.
 type appRomJSON struct {
-	Paquete   string `json:"paquete"`
-	Etiqueta  string `json:"etiqueta"`
-	Actividad string `json:"actividad"`
+	Paquete     string `json:"paquete"`
+	Etiqueta    string `json:"etiqueta"`
+	Actividad   string `json:"actividad"`
+	IconoSHA256 string `json:"iconoSha256,omitempty"`
 }
 
 // romJSON es el formato versionable de rom.json.
@@ -1250,7 +1255,7 @@ func cargaRom(ruta string, permisos []string, guardar string) (*romDalvik, error
 		r.appsDefinidas = true
 		for _, a := range *j.Apps {
 			r.apps = append(r.apps, appInstaladaSembrada{
-				paquete: a.Paquete, etiqueta: a.Etiqueta, actividad: a.Actividad,
+				paquete: a.Paquete, etiqueta: a.Etiqueta, actividad: a.Actividad, iconoSHA256: a.IconoSHA256,
 			})
 		}
 	}
@@ -1761,6 +1766,7 @@ process is started and nothing is written, so it runs inside the tab.
 	set.Var(ordenDeIntercambio{eventos: &guion}, "intercambiar",
 		"clase/metodo(proto)=fichero.dex: sustituye o añade ese método en la sesión viva, sin "+
 			"recrear la actividad ni sus objetos; sin /metodo, toda la clase (repetible, en orden)")
+	iconosLocales := set.String("iconos-locales", "", "identificador efímero de iconos del laboratorio local (solo js/wasm)")
 	romFichero := set.String("rom", "", "fichero JSON de la ROM; sin él se usa la ROM sembrada en el binario")
 	guardarRom := set.String("guardar-rom", "", "fichero donde volcar la ROM al terminar (desactivado por defecto)")
 	permisos := []string{}
@@ -1777,7 +1783,7 @@ process is started and nothing is written, so it runs inside the tab.
 		err = e
 	} else {
 		o := opcionesPreview{layout: *layout, locale: *locale, perfilSistema: *perfilSistema, sinEjecutar: *sinEjecutar, guion: guion,
-			rom: *romFichero, guardarRom: *guardarRom, permisos: permisos, caracteristicas: caracteristicas}
+			rom: *romFichero, iconosLocales: *iconosLocales, guardarRom: *guardarRom, permisos: permisos, caracteristicas: caracteristicas}
 		salida, err = ejecutaPreviewValidado(o, set.Args())
 	}
 	if err != nil {
@@ -2130,6 +2136,9 @@ func modeloVistaDeAPKConOpciones(datos []byte, o opcionesPreview) (*modeloVista,
 	rom, err := cargaRom(o.rom, o.permisos, o.guardarRom)
 	if err != nil {
 		return nil, err
+	}
+	if o.iconosLocales != "" {
+		resuelveIconosLocalesROM(rom, o.iconosLocales, leeIconoLocalWorker)
 	}
 	permisosDelManifiesto(arbolManifiesto, ctxManifiesto, rom)
 	if o.guardarRom != "" {
@@ -3186,7 +3195,38 @@ func nodoDeFila(fila filaPintada, tabla *tablaRecursos, zr *zip.Reader) *nodoVis
 		n.srcRef = fila.RecursoID
 	}
 	cargaImagenes(n, zr, tabla)
+	aplicaIconosLocalesDeFila(n, fila.iconosLocales)
 	return n
+}
+
+// Place at the actual ImageView ID inside this row, even when a sibling in
+// another row has that same ID. Do not change view class, layout or resources.
+func aplicaIconosLocalesDeFila(n *nodoVista, iconos map[uint32]*image.NRGBA) {
+	if len(iconos) == 0 {
+		return
+	}
+	vistos := map[uint32]bool{}
+	var walk func(*nodoVista)
+	walk = func(v *nodoVista) {
+		if v == nil {
+			return
+		}
+		if v.Tipo == "ImageView" && v.IDRef != "" {
+			k, err := strconv.ParseUint(strings.TrimPrefix(strings.ToLower(v.IDRef), "0x"), 16, 32)
+			id := uint32(k)
+			if err == nil && iconos[id] != nil && !vistos[id] {
+				vistos[id] = true
+				r := iconos[id]
+				v.Recurso, v.srcRef = "", 0
+				v.Imagen = imageRasterD18(r)
+				v.imagenAncho, v.imagenAlto = r.Bounds().Dx(), r.Bounds().Dy()
+			}
+		}
+		for _, h := range v.Hijos {
+			walk(h)
+		}
+	}
+	walk(n)
 }
 
 // aplicaTextosDeFila copia a cada nodo el texto que el getView escribió en la vista de su id. Es el
@@ -3625,6 +3665,148 @@ func iconoDelManifiesto(arbol *elementoLeido, ctx *contextoVista, zr *zip.Reader
 		salida.Nombre = tipo + "/" + clave
 	}
 	return salida
+}
+
+// Only the standalone browser launcher supplies transient catalog bytes.
+// A nonce and checked SHA select the worker-only staging slot, not a path.
+func resuelveIconosLocalesROM(r *romDalvik, nonce string, leer func(string, string, int64) []byte) {
+	if !r.appsDefinidas || !hexLocalExacto(nonce, 32) {
+		return
+	}
+	const maxAppsIcono, limiteTotal = 8, 4 << 20
+	var intentos int
+	var total int64
+	veces := map[string]int{}
+	for _, a := range r.apps {
+		veces[a.paquete]++
+	}
+	for i := range r.apps {
+		a := &r.apps[i]
+		if intentos >= maxAppsIcono || total >= limiteTotal {
+			break
+		}
+		if veces[a.paquete] != 1 || !hexLocalExacto(a.iconoSHA256, 64) {
+			continue
+		}
+		intentos++
+		n := limiteTotal - total
+		b := leer(nonce, a.iconoSHA256, n)
+		if int64(len(b)) > n {
+			return
+		}
+		total += int64(len(b))
+		decoded, _ := hex.DecodeString(a.iconoSHA256)
+		var huella [32]byte
+		copy(huella[:], decoded)
+		a.icono = iconoLocalDePaquete(b, a.paquete, huella)
+	}
+}
+
+func hexLocalExacto(s string, n int) bool {
+	if len(s) != n {
+		return false
+	}
+	for _, c := range s {
+		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') {
+			return false
+		}
+	}
+	return true
+}
+
+// iconoLocalDePaquete extracts a bounded, package-owned raster from bytes already
+// obtained from the local installed-app registry. It never follows caller paths,
+// executes dex, or reads another application's resources.
+func iconoLocalDePaquete(datos []byte, paquete string, huella [32]byte) *image.NRGBA {
+	const capAPK = 16 << 20
+	if len(datos) == 0 || len(datos) > capAPK || paquete == "" || sha256.Sum256(datos) != huella {
+		return nil
+	}
+	zr, err := zip.NewReader(bytes.NewReader(datos), int64(len(datos)))
+	if err != nil || len(zr.File) > 8192 {
+		return nil
+	}
+	manifiesto := entradaIconoLocal(zr, "AndroidManifest.xml", 256<<10)
+	arsc := entradaIconoLocal(zr, "resources.arsc", 2<<20)
+	axml, err := leeAXML(manifiesto)
+	if err != nil {
+		return nil
+	}
+	tabla, err := leeTabla(arsc)
+	if err != nil || len(tabla.paquetes) != 1 || tabla.nombrePaquete != paquete {
+		return nil
+	}
+	ctx := &contextoVista{axml: axml, tabla: tabla}
+	arbol, err := ctx.arbol()
+	if err != nil || arbol == nil || arbol.nombre != "manifest" {
+		return nil
+	}
+	duenio, ok := arbol.atributo("", "package")
+	if !ok || duenio.tipo != tipoCadena || ctx.texto(duenio) != paquete {
+		return nil
+	}
+	app := arbol.hijo("application")
+	if app == nil {
+		return nil
+	}
+	ref, ok := app.atributo(uriDeRecursos, "icon")
+	if !ok || ref.tipo != tipoReferencia || ref.datos>>24 != tabla.idPaquete {
+		return nil
+	}
+	bl, e, ok := entradaDeIdPorDensidad(tabla, ref.datos, dpiPantalla)
+	if !ok || (bl.nombre != "drawable" && bl.nombre != "mipmap") || e.ausente || e.compleja ||
+		e.valor.tipo != tipoCadena || int(e.valor.datos) >= len(tabla.global.cadenas) {
+		return nil
+	}
+	ruta := tabla.global.cadenas[e.valor.datos]
+	if !strings.HasPrefix(ruta, "res/") || path.Clean(ruta) != ruta || strings.ContainsAny(ruta, "\\\x00") {
+		return nil
+	}
+	return decodificaIconoLocalPNG(entradaIconoLocal(zr, ruta, 512<<10))
+}
+
+func entradaIconoLocal(zr *zip.Reader, nombre string, limite int64) []byte {
+	var entrada *zip.File
+	for _, f := range zr.File {
+		if f.Name != nombre {
+			continue
+		}
+		if entrada != nil || f.UncompressedSize64 > uint64(limite) || !f.Mode().IsRegular() {
+			return nil
+		}
+		entrada = f
+	}
+	if entrada == nil {
+		return nil
+	}
+	rc, err := entrada.Open()
+	if err != nil {
+		return nil
+	}
+	defer rc.Close()
+	b, err := io.ReadAll(io.LimitReader(rc, limite+1))
+	if err != nil || int64(len(b)) > limite {
+		return nil
+	}
+	return b
+}
+
+func decodificaIconoLocalPNG(datos []byte) *image.NRGBA {
+	const maxLado = 256
+	if !bytes.HasPrefix(datos, firmaPNG) || len(datos) > 512<<10 {
+		return nil
+	}
+	cfg, err := png.DecodeConfig(bytes.NewReader(datos))
+	if err != nil || cfg.Width <= 0 || cfg.Height <= 0 || cfg.Width > maxLado || cfg.Height > maxLado {
+		return nil
+	}
+	img, err := png.Decode(bytes.NewReader(datos))
+	if err != nil || img.Bounds().Dx() != cfg.Width || img.Bounds().Dy() != cfg.Height {
+		return nil
+	}
+	raster := image.NewNRGBA(image.Rect(0, 0, cfg.Width, cfg.Height))
+	draw.Draw(raster, raster.Bounds(), img, img.Bounds().Min, draw.Src)
+	return raster
 }
 
 // raizSinLayout es el marco que se publica cuando la actividad no tiene layout XML: lleva la

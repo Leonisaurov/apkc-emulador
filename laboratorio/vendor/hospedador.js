@@ -34,6 +34,11 @@ let instanciasWasm = 0;
 // cerrar a propósito (falsación) conserva la cuenta para que la segunda instancia se vea como 2.
 let instanciasSesion = 0;
 let cerradaAProposito = null; // id de la sesión cerrada por la falsación, no por cambio de build
+// Source bytes are mapped only in this worker, never mounted into OPFS.
+let iconosLocales = null;
+Object.defineProperty(globalThis, "apkcIconoLocal", {
+  value: (nonce, sha) => iconosLocales?.nonce === nonce ? iconosLocales.datos.get(sha) : undefined,
+});
 let sesion = null;            // { id, go, corriendo, codigo }
 let ordenes = [];             // órdenes nuevas para el bucle Go, una por invocación
 const finOrdenes = new Map(); // id de orden → { resuelve }; lo llena `ejecutar`, lo vacía `fin-orden`
@@ -555,6 +560,30 @@ self.onmessage = async (evento) => {
       return void postMessage({ id: m.id, tipo: "raiz-recibida" });
     }
     await iniciar();
+    if (m.tipo === "iconos-locales-preparar") {
+      const r = await enCola(async () => {
+        if (!/^[0-9a-f]{32}$/.test(m.nonce) || !Array.isArray(m.iconos) ||
+            !m.iconos.length || m.iconos.length > 8) throw new Error("catálogo efímero inválido");
+        const datos = new Map();
+        let total = 0;
+        for (const i of m.iconos) {
+          if (!i || !/^[0-9a-f]{64}$/.test(i.sha256) || datos.has(i.sha256) ||
+              !(i.datos instanceof Uint8Array) || i.datos.length < 4 ||
+              (total += i.datos.length) > 4 * 1024 * 1024) throw new Error("iconos locales inválidos");
+          datos.set(i.sha256, i.datos);
+        }
+        iconosLocales = {nonce:m.nonce, datos};
+        return {ok:true};
+      });
+      return void postMessage({id:m.id, tipo:"iconos-listos", ...r});
+    }
+    if (m.tipo === "iconos-locales-limpiar") {
+      const r = await enCola(async () => {
+        if (iconosLocales?.nonce === m.nonce) iconosLocales = null;
+        return {ok:true};
+      });
+      return void postMessage({id:m.id, tipo:"iconos-limpiados", ...r});
+    }
     if (m.tipo === "montar") {
       const r = await enCola(() => sistema.montar(m.ruta, new Uint8Array(m.datos)));
       // un fallo de la cola NO son bytes: entregarlo como si lo fuera convierte un error del

@@ -287,10 +287,11 @@ type filaPintada struct {
 	LayoutID uint32
 	// RecursoID es el drawable que el getView puso con `setImageResource` en la vista devuelta o
 	// en alguna de sus hijas. Cero cuando la app no pidió ninguna imagen.
-	RecursoID uint32
-	Tipo      string
-	Texto     string
-	Textos    map[uint32]string
+	RecursoID     uint32
+	Tipo          string
+	Texto         string
+	Textos        map[uint32]string
+	iconosLocales map[uint32]*image.NRGBA
 }
 
 // listaPintada es una lista del modelo con sus filas ya ejecutadas, en el orden del adaptador.
@@ -1798,9 +1799,11 @@ const codigoPeticionHelper int32 = -1
 // campo `apps` del JSON cuando la ROM lo trae (las apps instaladas reales de la página); sin ese
 // campo se usa la lista sembrada de compatibilidad, que es contenido literal del oráculo del cell.
 type appInstaladaSembrada struct {
-	paquete   string
-	etiqueta  string
-	actividad string
+	paquete     string
+	etiqueta    string
+	actividad   string
+	iconoSHA256 string
+	icono       *image.NRGBA
 }
 
 // appsSembradas son las seis apps de la ROM sin `apps`, conservadas para las pruebas antiguas y para
@@ -1830,7 +1833,8 @@ func appsDelPackageManager(m *maquinaDalvik) []appInstaladaSembrada {
 func paqueteSembrado(app appInstaladaSembrada) *objetoDalvik {
 	ruta := "/data/app/" + app.paquete + "/base.apk"
 	info := &objetoDalvik{clase: "Landroid/content/pm/ApplicationInfo;", campos: map[string]any{
-		"app.etiqueta": app.etiqueta,
+		"app.etiqueta":   app.etiqueta,
+		"app.iconoLocal": app.icono,
 		"Landroid/content/pm/ApplicationInfo;.packageName":     cadenaObjeto(app.paquete),
 		"Landroid/content/pm/ApplicationInfo;.sourceDir":       cadenaObjeto(ruta),
 		"Landroid/content/pm/ApplicationInfo;.publicSourceDir": cadenaObjeto(ruta),
@@ -7756,6 +7760,21 @@ func filaPintadaDe(v any, m *maquinaDalvik) filaPintada {
 			return
 		}
 		seen[v] = true
+		// Retain package icons on the row instance, never the shared resource
+		// ID alone. Every inflated row ordinarily uses the same ImageView ID.
+		if len(f.iconosLocales) < 4 && v.id != 0 && v.id != 0xffffffff {
+			bitmap, _ := v.campos["vista.bitmapD18"].(*objetoDalvik)
+			if bitmap != nil && bitmap.campos["bitmap.iconoPaquete"] == true {
+				if r := bitmapRasterD18(bitmap); r != nil {
+					if f.iconosLocales == nil {
+						f.iconosLocales = map[uint32]*image.NRGBA{}
+					}
+					if f.iconosLocales[v.id] == nil {
+						f.iconosLocales[v.id] = r
+					}
+				}
+			}
+		}
 		if v.id != 0 && v.id != 0xffffffff && (v.textoEscrito || v.texto != "") {
 			f.Textos[v.id] = v.texto
 		}
@@ -18480,11 +18499,16 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 		}
 		return cadenaObjeto(etiquetaDeAplicacion(info)), true, nil
 	case "loadIcon":
-		// el icono es un Drawable opaco: ApkShare solo lo pasa a `setImageDrawable`, y el modelo
-		// no pinta la imagen desde el dex. No se inventa ningún recurso gráfico.
+		// Only the owning installed APK can furnish a raster. The remaining
+		// packages retain the old opaque placeholder.
 		if len(vals) == 1 && obj != nil && es("Landroid/content/pm/ApplicationInfo;") {
-			return &objetoDalvik{clase: "Landroid/graphics/drawable/Drawable;",
-				campos: map[string]any{}}, true, nil
+			campos := map[string]any{}
+			if raster, _ := obj.campos["app.iconoLocal"].(*image.NRGBA); raster != nil {
+				bitmap := newBitmapD18(raster, false)
+				bitmap.campos["bitmap.iconoPaquete"] = true
+				campos["drawable.iconoLocal"] = bitmap
+			}
+			return &objetoDalvik{clase: "Landroid/graphics/drawable/Drawable;", campos: campos}, true, nil
 		}
 	case "getPackageArchiveInfo":
 		// la ruta no es un fichero real, pero el constructor de `Apk` espera un `PackageInfo` no
@@ -18522,6 +18546,9 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			delete(m.recursos, obj)
 			delete(m.bitmaps, obj)
 			if d, _ := vals[0].(*objetoDalvik); d != nil {
+				if bitmap := d.campos["drawable.iconoLocal"]; bitmapRasterD18(bitmap) != nil {
+					obj.campos["vista.bitmapD18"] = bitmap
+				}
 				if id, ok := d.campos["drawable.resourceD17"].(uint32); ok && id != 0 {
 					if m.recursos == nil {
 						m.recursos = map[*objetoDalvik]uint32{}

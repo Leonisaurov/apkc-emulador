@@ -2,7 +2,7 @@ import { modeloDeSalida, pintarModelo, nodosAplanados, maxDesplazamiento,
   modeloConMinimos } from './vendor/vista-previa.js';
 import { oyenteEnPunto, editableEnPunto, textoEditableDe, controlDialogoEnPunto } from './interaccion.js';
 import { crearHost } from './host.js';
-import { identidadInstalada, listarInstaladas, guardarInstalada, abrirInstalada, conInventario } from './instaladas.mjs';
+import { identidadInstalada, listarInstaladas, guardarInstalada, abrirInstalada, conInventario, iconosDeInventario } from './instaladas.mjs';
 
 const $ = id => document.getElementById(id);
 const canvas = $('vista-previa'), marco = $('marco'), estado = $('estado'), registro = $('registro');
@@ -160,6 +160,7 @@ async function arrancar(file, yaInstalada = false) {
     if (bytes[0] !== 0x50 || bytes[1] !== 0x4b || bytes[2] !== 3 || bytes[3] !== 4) {
       host.cerrar(); throw Error('El archivo no contiene una cabecera ZIP válida');
     }
+    let nonceIconos = "";
     try {
       await host.abrir(); vigente(turno);
       await host.pedir({ tipo: 'cerrar-sesion' }); vigente(turno);
@@ -184,10 +185,26 @@ async function arrancar(file, yaInstalada = false) {
         try { fichas = await listarInstaladas(); }
         catch (e) { avisoBiblioteca = 'Biblioteca local no disponible: ' + e.message; }
         vigente(turno);
+        let iconos = [];
+        if (typeof crypto.randomUUID === 'function') {
+          const candidatos = await iconosDeInventario(fichas,
+            identidad && {...identidad, sha256:hash, bytes:bytes.length, datos:bytes});
+          vigente(turno);
+          if (candidatos.length) {
+            nonceIconos = crypto.randomUUID().replaceAll('-', '');
+            try {
+              await host.pedir({tipo:'iconos-locales-preparar', nonce:nonceIconos,
+                iconos:candidatos.map(({sha256, datos}) => ({sha256, datos}))});
+              iconos = candidatos;
+            } catch { /* An unavailable icon transport leaves the catalog usable. */ }
+            vigente(turno);
+          }
+        }
         await host.pedir({tipo:'montar', ruta:rutaInicio, datos:new TextEncoder().encode(
-          JSON.stringify(conInventario(romGuardada, fichas, identidad)))});
+          JSON.stringify(conInventario(romGuardada, fichas, identidad, iconos)))});
         vigente(turno);
         rom = ['--rom', rutaInicio];
+        if (iconos.length) rom.push('--iconos-locales', nonceIconos);
       }
       await ejecutar(['preview', ...permisos, ...rom, rutaAPK], turno);
       sesion++;
@@ -201,6 +218,10 @@ async function arrancar(file, yaInstalada = false) {
       if (turno === epoca && rom.length)
         await host.pedir({tipo:'limpiar', ruta:rutaInicio}).catch(e => log(e.message));
     } catch (e) { if (turno === epoca) host.cerrar(e.message); throw e; }
+    finally {
+      if (nonceIconos && host.activo() && turno === epoca)
+        await host.pedir({tipo:'iconos-locales-limpiar', nonce:nonceIconos}).catch(() => {});
+    }
   });
 }
 async function orden(...args) {

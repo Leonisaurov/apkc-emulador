@@ -29,6 +29,7 @@ func previewSesion() {
 	// La ROM del panel viaja en el ARGV de arranque, igual que en el `preview` de una pasada. Sin
 	// registrar la bandera, el FlagSet de la sesión rechazaría el arranque con un flag desconocido.
 	romFlag := set.String("rom", "", "fichero JSON de la ROM del arranque")
+	iconos := set.String("iconos-locales", "", "identificador efímero de iconos del laboratorio")
 	perfilSistemaFlag := set.String("perfil-sistema", "", "paquete ZIP de bibliotecas Android del sistema")
 	// Los permisos concedidos viajan en el ARGV de arranque, igual que en el `preview` de una
 	// pasada: el hospedador copia la línea clásica aquí y quita solo `--locale`. Sin registrar
@@ -53,7 +54,7 @@ func previewSesion() {
 		if err != nil {
 			motivo = err.Error()
 		} else if s, err = nuevaSesionPreviewDelEntornoConOpciones(datos,
-			opcionesPreview{rom: *romFlag, perfilSistema: *perfilSistemaFlag, permisos: permisos}); err != nil {
+			opcionesPreview{rom: *romFlag, iconosLocales: *iconos, perfilSistema: *perfilSistemaFlag, permisos: permisos}); err != nil {
 			motivo = err.Error()
 		}
 	}
@@ -110,4 +111,25 @@ func bucleSesionJS(s *sesionPreview) {
 			}
 		})
 	}
+}
+
+// Only a private standalone worker registers the callback. The guest Dalvik
+// VM has no direct access to this WebAssembly host interface.
+func leeIconoLocalWorker(nonce, sha string, limite int64) []byte {
+	if fn := js.Global().Get("apkcIconoLocal"); fn.Type() != js.TypeFunction {
+		return nil
+	}
+	v := js.Global().Call("apkcIconoLocal", nonce, sha)
+	if v.Type() != js.TypeObject || !v.InstanceOf(js.Global().Get("Uint8Array")) {
+		return nil
+	}
+	n := v.Length()
+	if n <= 0 || int64(n) > limite {
+		return nil
+	}
+	b := make([]byte, n)
+	if js.CopyBytesToGo(b, v) != n {
+		return nil
+	}
+	return b
 }

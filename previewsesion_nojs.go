@@ -14,3 +14,5 @@ func previewSesion() {
 	fmt.Fprintln(os.Stderr, "preview --sesion solo existe en el binario wasm")
 	os.Exit(2)
 }
+
+func leeIconoLocalWorker(_, _ string, _ int64) []byte { return nil }

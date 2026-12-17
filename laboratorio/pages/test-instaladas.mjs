@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { File } from 'node:buffer';
 import { webcrypto } from 'node:crypto';
-import { abrirInstalada, conInventario, guardarInstalada, identidadInstalada, listarInstaladas } from '../instaladas.mjs';
+import { abrirInstalada, conInventario, iconosDeInventario, guardarInstalada, identidadInstalada, listarInstaladas } from '../instaladas.mjs';
 
 const disco = new Map(), espera = Promise.resolve();
 let ultimo = espera, cerrarConError = false;
@@ -56,6 +56,24 @@ assert.deepEqual(conInventario({arbol:['preservado'],apps:[{paquete:'stale'}]},f
 assert.deepEqual(conInventario({},[],null),{apps:[]});
 await assert.rejects(abrirInstalada('../escape'), /no válido/);
 assert.throws(()=>identidadInstalada({paquete:'../escape',actividad:'.Main'},'x'), /no declara/);
+
+const seleccion = await iconosDeInventario(fichas,
+  {...alfa, sha256:huella1, bytes:5, datos:bytes(1)});
+assert.deepEqual(seleccion.map(x=>[x.paquete,x.sha256]),[[alfa.paquete,huella1],[beta.paquete,huella2]]);
+const iconoRom = conInventario({},fichas,alfa,seleccion);
+assert.equal(iconoRom.apps[0].iconoSha256,huella1);
+assert.equal(iconoRom.apps[1].iconoSha256,huella2);
+assert.equal(JSON.stringify(iconoRom).includes('"datos"'),false);
+await assert.rejects(abrirInstalada(huella1,{paquete:beta.paquete,bytes:5}), /cambió/);
+let lecturas = 0;
+const lote = Array.from({length:12},(_,i)=>({paquete:'prueba.p'+i,sha256:String(i).padStart(64,'0'),bytes:512*1024}));
+const maximo = await iconosDeInventario(lote,null, async (_, f)=>{
+  lecturas++;
+  return new Blob([new Uint8Array(f.bytes)]);
+});
+assert.equal(maximo.length,8);
+assert.equal(lecturas,8);
+console.log('PAGES_ICON_OWNER_ACTIVE_VERSION_AND_AGGREGATE_BOUND_OK');
 
 const blob=disco.get(huella2+'.apkpack');
 disco.set(huella2+'.apkpack',new Blob([blob.slice(0,-1),new Uint8Array([99])]));

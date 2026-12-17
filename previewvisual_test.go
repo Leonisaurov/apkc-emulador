@@ -2618,3 +2618,129 @@ func TestD215RecyclerViewBrowserModel(t *testing.T) {
 
 	t.Log("six original rows -> 3..8 -> six original rows, all visible identities and viewport clipping verified")
 }
+
+func TestIconoLocalDePaqueteRespetaDuenioYLimites(t *testing.T) {
+	const ruta = "res/mipmap/icon.png"
+	pngDe := func(ancho int, col color.NRGBA) []byte {
+		i := image.NewNRGBA(image.Rect(0, 0, ancho, 2))
+		i.SetNRGBA(0, 0, col)
+		var b bytes.Buffer
+		if err := png.Encode(&b, i); err != nil {
+			t.Fatal(err)
+		}
+		return b.Bytes()
+	}
+	apkDe := func(paquete, duenioTabla, rutaRec string, grafico []byte) []byte {
+		m := manifiestoDeListas()
+		m.raiz.attrs[0].texto = paquete
+		m.raiz.hijos[0].attrs = append(m.raiz.hijos[0].attrs, atributoEscribir{
+			ns: "android", nombre: "icon", id: 0x01010002, tipo: tipoReferencia, datos: 0x7f030000,
+		})
+		manifiesto, err := escribeAXML(m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tabla := tablaDeListas()
+		tabla.nombrePaquete = duenioTabla
+		tabla.nombresTipo = append(tabla.nombresTipo, "mipmap")
+		tabla.global = append(tabla.global, rutaRec)
+		tabla.claves = append(tabla.claves, "icon")
+		tabla.tipos = append(tabla.tipos, tipoEscribir{id: 3, specFlags: []uint32{0},
+			bloques: []bloqueEscribir{{entradas: []entradaEscribir{
+				{clave: 5, valor: valorEscribir{tipo: tipoCadena, datos: 2}},
+			}}},
+		})
+		arsc, err := escribeTablaRecursos(tabla)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return zipDeEntradas(t, map[string][]byte{
+			"AndroidManifest.xml": manifiesto, "resources.arsc": arsc, rutaRec: grafico,
+		})
+	}
+	const a, b = "org.fixture.a", "org.fixture.b"
+	rojo, azul := color.NRGBA{R: 190, A: 112}, color.NRGBA{B: 235, A: 255}
+	uno := apkDe(a, a, ruta, pngDe(2, rojo))
+	dos := apkDe(b, b, ruta, pngDe(2, azul))
+	for _, prueba := range []struct {
+		p     string
+		apk   []byte
+		pixel color.NRGBA
+	}{{a, uno, rojo}, {b, dos, azul}} {
+		i := iconoLocalDePaquete(prueba.apk, prueba.p, sha256.Sum256(prueba.apk))
+		if i == nil || i.Bounds() != image.Rect(0, 0, 2, 2) || i.NRGBAAt(0, 0) != prueba.pixel ||
+			i.NRGBAAt(1, 1) != (color.NRGBA{}) {
+			t.Fatalf("icono real de %s: %v", prueba.p, i)
+		}
+	}
+	h1, h2 := sha256.Sum256(uno), sha256.Sum256(dos)
+	shaA, shaB := hex.EncodeToString(h1[:]), hex.EncodeToString(h2[:])
+	rom := &romDalvik{appsDefinidas: true, apps: []appInstaladaSembrada{
+		{paquete: a, iconoSHA256: shaA}, {paquete: b, iconoSHA256: shaB},
+		{paquete: "org.fixture.noicon", iconoSHA256: shaA}, // cannot borrow a different owner's pixels
+		{paquete: "org.fixture.staged", iconoSHA256: "../../not-an-id"},
+	}}
+	cle := strings.Repeat("1", 32)
+	lecturas := 0
+	resuelveIconosLocalesROM(rom, cle, func(nonce, sha string, limite int64) []byte {
+		lecturas++
+		if nonce != cle || limite <= 0 {
+			t.Fatal("wrong staging key")
+		}
+		return map[string][]byte{shaA: uno, shaB: dos}[sha]
+	})
+	if lecturas != 3 || bytes.Contains(rom.volcado(), []byte(shaA)) {
+		t.Fatal("stale or persisted icon metadata")
+	}
+	m := maquinaDeStubs()
+	m.rom = rom
+	pm := objDe("Landroid/content/pm/PackageManager;")
+	receptor := objDe("Landroid/widget/ImageView;")
+	receptor.id = 0x7f010003
+	retorno := objDe("Landroid/widget/LinearLayout;")
+	retorno.vistas = map[uint32]*objetoDalvik{receptor.id: receptor}
+	filas := paquetesDelPackageManager(t, m)
+	for j, fila := range filas {
+		info, _ := fila.campos["Landroid/content/pm/PackageInfo;.applicationInfo"].(*objetoDalvik)
+		d, ok, err := m.intentaStub([]string{"Landroid/content/pm/ApplicationInfo;"},
+			"loadIcon", "(Landroid/content/pm/PackageManager;)Landroid/graphics/drawable/Drawable;", []any{pm}, info)
+		if !ok || err != nil {
+			t.Fatalf("loadIcon: %v", err)
+		}
+		_, ok, err = m.intentaStub([]string{"Landroid/widget/ImageView;"},
+			"setImageDrawable", "(Landroid/graphics/drawable/Drawable;)V", []any{d}, receptor)
+		if !ok || err != nil {
+			t.Fatalf("setImageDrawable: %v", err)
+		}
+		// Like the real ListView, the app and every row use the same numeric
+		// ImageView ID. Materialize the captured row, not the global map.
+		filaCopia := filaPintadaDe(retorno, m)
+		img := &nodoVista{Tipo: "ImageView", IDRef: "0x7f010003"}
+		cuadro := &nodoVista{Tipo: "LinearLayout", Hijos: []*nodoVista{img}}
+		aplicaIconosLocalesDeFila(cuadro, filaCopia.iconosLocales)
+		p := bitmapRasterD18(receptor.campos["vista.bitmapD18"])
+		if j < 2 {
+			color := []color.NRGBA{rojo, azul}[j]
+			if p == nil || p.NRGBAAt(0, 0) != color || img.Imagen == nil || img.Imagen.Pixeles[0] != imageRasterD18(p).Pixeles[0] {
+				t.Fatalf("fila %d sin píxel de su app", j)
+			}
+		} else if p != nil || img.Imagen != nil {
+			t.Fatalf("fila %d heredó píxeles", j)
+		}
+	}
+	if iconoLocalDePaquete(dos, a, sha256.Sum256(dos)) != nil ||
+		iconoLocalDePaquete(uno, a, sha256.Sum256(dos)) != nil {
+		t.Fatal("paquete o huella cruzada")
+	}
+	for _, negativa := range [][]byte{
+		apkDe(a, b, ruta, pngDe(2, rojo)),
+		apkDe(a, a, ruta, pngDe(257, rojo)),
+		apkDe(a, a, ruta, append(pngDe(2, rojo), make([]byte, 512<<10)...)),
+		apkDe(a, a, "res/mipmap/icon.xml", []byte("<adaptive-icon/>")),
+		apkDe(a, a, ruta, []byte("malformed raster")),
+	} {
+		if iconoLocalDePaquete(negativa, a, sha256.Sum256(negativa)) != nil {
+			t.Fatal("recurso no admitido interpretado como icono")
+		}
+	}
+}
