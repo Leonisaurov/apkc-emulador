@@ -58,6 +58,10 @@ export function crearControlPermisosSimulados(montaje, cambiar, {contenedor, cla
     paquete.textContent = vivo.paquete;
     const leyenda = document.createElement('legend');
     leyenda.textContent = 'Permisos declarados';
+    // Un cambio confirmado repinta la declaración, no la navegación del
+    // usuario. Solo recuperar el foco si seguía en esa fila y sesión.
+    const foco = lista.contains(document.activeElement) ? document.activeElement.dataset.permisoVirtual : null;
+    let restaurarFoco = null;
     lista.replaceChildren(leyenda);
     if (!vivo.declarados.length) {
       const vacio = document.createElement('p');
@@ -73,6 +77,8 @@ export function crearControlPermisosSimulados(montaje, cambiar, {contenedor, cla
         const cambiarUno = document.createElement('button');
         cambiarUno.type = 'button';
         cambiarUno.className = 'previa-control';
+        cambiarUno.dataset.permisoVirtual = permiso.nombre;
+        if (foco === permiso.nombre) restaurarFoco = cambiarUno;
         cambiarUno.textContent = permiso.explicito ? 'Revocar' : 'Conceder';
         cambiarUno.setAttribute('aria-label', cambiarUno.textContent + ' ' + permiso.nombre);
         const ficha = abierto;
@@ -98,6 +104,7 @@ export function crearControlPermisosSimulados(montaje, cambiar, {contenedor, cla
       legacy.textContent = 'En esta APK antigua, conceder escritura también concede lectura.';
       lista.append(legacy);
     }
+    if (dialogo.open) restaurarFoco?.focus({preventScroll:true});
   };
   const modal = montarDialogoPermisosAndroid(boton, dialogo, {
     preparar() {
@@ -121,7 +128,10 @@ export function crearControlPermisosSimulados(montaje, cambiar, {contenedor, cla
       }
       vivo = siguiente;
       boton.disabled = ocupado || !vivo;
-      lista.disabled = ocupado;
+      // No deshabilitar nativamente el fieldset: tiraría el foco antes
+      // del repintado. El manejador ya rechaza interacciones con ocupado.
+      lista.setAttribute('aria-busy', String(ocupado));
+      lista.setAttribute('aria-disabled', String(ocupado));
       if (abierto && !misma(abierto, vivo)) { abierto = null; modal.cerrar(); }
       else if (dialogo.open) pinta();
     },
