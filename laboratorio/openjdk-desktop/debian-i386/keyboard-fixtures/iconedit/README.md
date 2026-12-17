@@ -30,3 +30,14 @@ pasó `node --check`; no se volvió a arrancar una VM para ejecutarlo.
 
 Se cerraron VM y Chromium. No se probó guardar, importar o exportar un
 ICO; no se publica el JAR, el ZIP ni capturas.
+
+## Perfil 1024 × 768
+
+Añade `--wide` al mismo comando con el perfil X11 grande ya preparado.
+En una ejecución del JAR original y Chromium táctil, los mismos dos
+toques cambiaron las dos celdas y sus dos píxeles de vista previa. La
+celda vecina quedó gris. El piloto continuó con una prueba de Copy y
+Clear que no confirmó que se abriera el diálogo; no se verificaron
+el portapapeles ni un cierre normal en esta ejecución. Este guion
+de pintura se detiene antes de esas otras acciones y se revisó sin
+arrancar otra VM.
