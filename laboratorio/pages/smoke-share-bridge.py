@@ -132,8 +132,19 @@ def exercise(browser, origin, fixture, expected, studio, mobile):
         canvas = page.locator("#vista-previa")
         panel = page.get_by_role("region", name="Archivo ofrecido por Android", exact=True)
         def guest_click(label):
-            pos = page.wait_for_function("label=>guestDrawn[label]", arg=label.lower(),
-                                         timeout=60000).json_value()
+            if studio:
+                ident = {"Offer via chooser":"id/chooser","Offer without chooser":"id/direct",
+                         "Offer without read grant":"id/no_grant"}[label]
+                pos = page.wait_for_function("""id=>{
+                  const c=document.querySelector('#vista-previa');
+                  const r=c?.__rectsPintados?.find(r=>r.id===id);
+                  const e=c?.__espacio;
+                  return r && e?.ancho && e?.alto
+                    ? [(r.x+r.ancho/2)/e.ancho,(r.y+r.alto/2+(c.__bajada||0))/e.alto] : false;
+                }""",arg=ident,timeout=15000).json_value()
+            else:
+                pos = page.wait_for_function("label=>guestDrawn[label]", arg=label.lower(),
+                                             timeout=60000).json_value()
             box = canvas.bounding_box()
             assert box is not None, label
             x, y = box["x"] + box["width"] * pos[0], box["y"] + box["height"] * pos[1]
