@@ -203,14 +203,40 @@ const menuApp = crearMenuApp($('menuAndroid'), $('menuAndroidItems'), {
   cerrar: () => { if (!ocupado) void ordenConGuarda(m => m?.ejecucion?.menu?.abierto === true, '--atras'); },
   pulsar: id => { if (!ocupado) void ordenConGuarda(m => m?.ejecucion?.menu?.abierto === true && menuApp.tiene(id), '--menu-item', id); },
 });
+// Preserve the resting appearance during transient WASM work, not the
+// functionality: native disabled and the session ownership checks stay in force.
+function conservarAspectoDuranteTurno(id, disponible) {
+  $(id).toggleAttribute('data-turno-android', ocupado && disponible);
+}
+function disponibilidadBarraAndroid() {
+  const activa = !modoCompartido;
+  return {
+    back: activa && !!modelo && host.activo(),
+    restart: activa && !verificandoApkActiva && !!fichaApkActiva(true),
+    openLast: activa && (!!ultimaApertura || !!ultimaInstalada),
+    reload: activa && !!ultimo && !!modelo?.paquete && host.activo(),
+  };
+}
 function actualizarMenuApp() {
-  menuApp.actualizar(modelo?.ejecucion?.menu, !modoCompartido && !!modelo && host.activo() && !modelo.dialogoVista, ocupado);
+  const puedeAbrir = !modoCompartido && !!modelo && host.activo() && !modelo.dialogoVista;
+  conservarAspectoDuranteTurno('menuAndroid', puedeAbrir);
+  menuApp.actualizar(modelo?.ejecucion?.menu, puedeAbrir, ocupado);
 }
 const cambiosControlAndroid = new Set();
 function controles() {
+  const instaladasDisponibles = $('instaladas').options.length >= 2;
+  const instaladaSeleccionada = !!$('instaladas').value;
+  const disponible = disponibilidadBarraAndroid();
+  conservarAspectoDuranteTurno('abrir', true);
+  conservarAspectoDuranteTurno('instaladas', instaladasDisponibles);
+  conservarAspectoDuranteTurno('abrirInstalada', instaladaSeleccionada);
+  conservarAspectoDuranteTurno('atrasAndroid', disponible.back);
+  conservarAspectoDuranteTurno('reiniciar', disponible.restart);
+  conservarAspectoDuranteTurno('abrirUltima', disponible.openLast);
+  conservarAspectoDuranteTurno('recargarRecursos', disponible.reload);
   $('abrir').disabled = ocupado;
-  $('instaladas').disabled = ocupado || $('instaladas').options.length < 2;
-  $('abrirInstalada').disabled = ocupado || !$('instaladas').value;
+  $('instaladas').disabled = ocupado || !instaladasDisponibles;
+  $('abrirInstalada').disabled = ocupado || !instaladaSeleccionada;
   actualizarPermisosApp();
   metodoExacto.actualizar();
   permisoInicial.disabled = reusarPermisos.disabled = modoCompartido || ocupado || !!ultimo;
@@ -705,8 +731,8 @@ function abrirUltima() {
     return arrancar(() => abrirInstalada(hash), true);
   }
 }
-function fichaApkActiva() {
-  if (modoCompartido || ocupado || !host.activo() || !modelo?.paquete ||
+function fichaApkActiva(soloApariencia = false) {
+  if (modoCompartido || (!soloApariencia && ocupado) || !host.activo() || !modelo?.paquete ||
       !ultimo || ultimaApertura?.file !== ultimo || !/^[a-f0-9]{64}$/.test(apkActiva?.hash || '')) return null;
   return {sesion, generacion:host.generacion(), paquete:modelo.paquete, hash:apkActiva.hash,
     file:ultimo, yaInstalada:ultimaApertura.yaInstalada, idiomaEnUso:ultimaApertura.idioma};
@@ -879,15 +905,15 @@ const visorAndroid = montarAndroidPredeterminado({canvas, visor:{pintar:pintarMo
   raizControles:fullscreen.parentElement, controles:{
     state: {
       read: () => {
-        const libre = !modoCompartido && !ocupado;
+        const disponible = disponibilidadBarraAndroid();
         const reabrible = !!ultimaApertura || !!ultimaInstalada;
         return {enabled: {
-          back: libre && !!modelo && host.activo(),
-          restart: libre && !verificandoApkActiva && !!fichaApkActiva(),
-          openLast: libre && reabrible,
+          back: !ocupado && disponible.back,
+          restart: !ocupado && disponible.restart,
+          openLast: !ocupado && disponible.openLast,
           power: !modoCompartido && (ocupado || !!ultimo || reabrible),
           fullscreen: !modoCompartido,
-          reload: libre && !!ultimo && !!modelo?.paquete && host.activo(),
+          reload: !ocupado && disponible.reload,
           locale: !verificandoApkActiva && !!fichaIdiomaActivo(),
         }};
       },

@@ -1579,3 +1579,33 @@ func TestFidelidadCelFalsacion(t *testing.T) {
 		t.Error("alterar una tinta medida no fue detectado")
 	}
 }
+
+func TestPreviewFilaConPesoReservaBotonMaterial(t *testing.T) {
+	for _, tt := range []struct {
+		nombre      string
+		texto       string
+		ancho, piso int
+		fondo       string
+		esperado    int
+	}{
+		{"material", "Search", medidaWrap, 0, "", 88},
+		{"contenido amplio", "Buscar coincidencias", medidaWrap, 0, "", 176},
+		{"ancho explícito", "Search", 72, 0, "", 72},
+		{"mínimo explícito", "Go", medidaWrap, 100, "", 100},
+		{"fondo explícito", "Search", medidaWrap, 0, "#112233", 64},
+	} {
+		t.Run(tt.nombre, func(t *testing.T) {
+			campo := &nodoVista{Tipo: "EditText", declAncho: medidaMatch, declAlto: medidaWrap, Peso: 1}
+			boton := &nodoVista{Tipo: "Button", Texto: tt.texto, declAncho: tt.ancho, declAlto: medidaWrap, minAncho: tt.piso, Fondo: tt.fondo}
+			fila := &nodoVista{Tipo: "LinearLayout", orientacion: "horizontal",
+				declAncho: medidaMatch, declAlto: medidaWrap, pad: ladosVista{Izq: 8, Arr: 8, Der: 8, Aba: 8}, Hijos: []*nodoVista{campo, boton}}
+			fila.medir(espec{tam: 360, limita: true, exacto: true}, espec{tam: 640, limita: true})
+			fila.colocar(0, 0)
+			campoEsperado := rectVista{X: 8, Y: 8, Ancho: 344 - tt.esperado, Alto: 24}
+			botonEsperado := rectVista{X: 352 - tt.esperado, Y: 8, Ancho: tt.esperado, Alto: 48}
+			if campo.Rect != campoEsperado || boton.Rect != botonEsperado {
+				t.Fatalf("campo=%+v botón=%+v, queríamos %+v y %+v", campo.Rect, boton.Rect, campoEsperado, botonEsperado)
+			}
+		})
+	}
+}

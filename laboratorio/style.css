@@ -233,3 +233,6 @@ body.previa-expandida .previa-marco{border-color:transparent;padding:4px}
   pointer-events: auto;
 }
 .apkc-archivo-anfitrion p { margin: .3rem 0; }
+
+/* A guest frame can block clicks without flashing the host toolbar. */
+.previa-control[data-turno-android]:disabled { opacity: 1; }

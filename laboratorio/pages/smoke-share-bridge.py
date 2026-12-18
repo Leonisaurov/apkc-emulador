@@ -203,12 +203,36 @@ def exercise(browser, origin, fixture, expected, studio, mobile, large=False):
             assert len(downloads) == 1 and not blocked and not opened and not errors
             return {"host": "studio" if studio else "emulador", "touch": mobile,
                     "bytes": len(exact), "sha256": sha, "chunks":64, "no_preconsent_sha":True}
+        if not studio:
+            # The real callback must still block commands without dimming
+            # controls whose availability is unchanged by this guest turn.
+            expect(canvas).to_have_attribute("aria-busy", "false")
+            page.evaluate("""()=>{
+              const canvas=document.querySelector('#vista-previa');
+              const ids=['abrir','instaladas','abrirUltima','atrasAndroid','reiniciar'];
+              window.barraDuranteTurno=[];
+              const observer=new MutationObserver(()=>{
+                if(canvas.getAttribute('aria-busy')!=='true')return;
+                barraDuranteTurno.push(ids.map(id=>{
+                  const boton=document.getElementById(id);
+                  return [id,boton.disabled,getComputedStyle(boton).opacity];
+                }));
+                if(barraDuranteTurno.length===20)observer.disconnect();
+              });
+              observer.observe(document.querySelector('.previa-controles'),{
+                subtree:true,attributes:true,attributeFilter:['disabled','data-turno-android'],
+              });
+              observer.observe(canvas,{attributes:true,attributeFilter:['aria-busy']});
+            }""")
         marco_inicial = canvas.bounding_box()
         assert marco_inicial
         # Declining a genuine guest-originated chooser must not move bytes externally.
         guest_click("Offer via chooser")
         expect_offer(1)
         if not studio:
+            muestras_barra = page.evaluate("()=>barraDuranteTurno")
+            assert muestras_barra, "The callback must produce a locked toolbar frame"
+            assert all(x[1] and x[2] == "1" for row in muestras_barra for x in row), muestras_barra
             assert canvas.bounding_box() == marco_inicial, "Opening the host UI shifted the guest screen"
         click(panel.get_by_role("button", name="Cancelar", exact=True))
         expect(panel).to_be_hidden(timeout=10000)
