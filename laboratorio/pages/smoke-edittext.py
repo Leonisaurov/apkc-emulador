@@ -25,20 +25,41 @@ with ThreadingHTTPServer(('127.0.0.1', 0),
                                       has_touch=touch, is_mobile=touch)
             errors, requests = [], []
             ctx.add_init_script(r'''
-                window.drawn = new Map(); window.commands = []; window.blocks = [];
+                window.drawn = new Map(); window.commands = []; window.clips = new Map();
+                const paths = new WeakMap(), activeClips = new WeakMap();
                 const ctx = CanvasRenderingContext2D.prototype;
-                const fill = ctx.fillText, clear = ctx.clearRect, rect = ctx.fillRect, send = Worker.prototype.postMessage;
+                const fill = ctx.fillText, clear = ctx.clearRect, rect = ctx.rect, clip = ctx.clip;
+                const begin = ctx.beginPath, save = ctx.save, restore = ctx.restore, saved = new WeakMap();
+                const send = Worker.prototype.postMessage;
                 ctx.clearRect = function(...args) {
-                    if (this.canvas.id === 'vista-previa') { drawn.clear(); blocks.length = 0; }
+                    if (this.canvas.id === 'vista-previa') { drawn.clear(); clips.clear(); }
                     return clear.apply(this, args);
                 };
-                ctx.fillRect = function(x,y,w,h) {
-                    if(this.canvas.id==='vista-previa'){
+                ctx.save = function(...args) {
+                    if (this.canvas.id === 'vista-previa') {
+                        if (!saved.has(this)) saved.set(this, []);
+                        saved.get(this).push(activeClips.get(this));
+                    }
+                    return save.apply(this, args);
+                };
+                ctx.restore = function(...args) {
+                    if (this.canvas.id === 'vista-previa') activeClips.set(this, saved.get(this)?.pop());
+                    return restore.apply(this, args);
+                };
+                ctx.beginPath = function(...args) {
+                    if (this.canvas.id === 'vista-previa') paths.delete(this);
+                    return begin.apply(this, args);
+                };
+                ctx.rect = function(x,y,w,h) {
+                    if (this.canvas.id === 'vista-previa') {
                         const t=this.getTransform();
-                        blocks.push([(t.a*x+t.e)/this.canvas.width,(t.d*y+t.f)/this.canvas.height,
-                            t.a*w/this.canvas.width,t.d*h/this.canvas.height,this.fillStyle]);
+                        paths.set(this, [t.a*x+t.e, t.d*y+t.f, t.a*w, t.d*h, t.a, t.d]);
                     }
                     return rect.call(this,x,y,w,h);
+                };
+                ctx.clip = function(...args) {
+                    if (this.canvas.id === 'vista-previa' && paths.has(this)) activeClips.set(this, paths.get(this));
+                    return clip.apply(this, args);
                 };
                 ctx.fillText = function(text,x,y,...args) {
                     if (this.canvas.id === 'vista-previa') {
@@ -47,6 +68,7 @@ with ThreadingHTTPServer(('127.0.0.1', 0),
                         y+=(m.actualBoundingBoxDescent-m.actualBoundingBoxAscent)/2;
                         drawn.set(String(text),[(t.a*x+t.c*y+t.e)/this.canvas.width,
                                                (t.b*x+t.d*y+t.f)/this.canvas.height]);
+                        if (activeClips.get(this)) clips.set(String(text),activeClips.get(this));
                     }
                     return fill.call(this,text,x,y,...args);
                 };
@@ -67,8 +89,17 @@ with ThreadingHTTPServer(('127.0.0.1', 0),
                 expect(canvas).to_have_attribute('aria-busy', 'false', timeout=15000)
                 box = canvas.bounding_box()
                 x, y = box['x'] + box['width']*xy[0], box['y'] + box['height']*xy[1]
-                b = page.evaluate("""([x,y]) => [...blocks].reverse().find(([l,t,w,h])=>
-                    w>0.5 && h<0.15 && l<=x && x<l+w && t<=y && y<t+h)""", xy)
+                # Use the actual Android text clip drawn on the canvas, not the native input
+                # geometry or an obsolete solid background. This authored field uses a 1px
+                # inset around its measured box; sample a clear part for the visible backdrop.
+                b = page.evaluate("""label => {
+                    const r = clips.get(label), c = document.getElementById('vista-previa');
+                    if (!r) return null;
+                    const [x,y,w,h,px,py] = r, unpack=(u,v)=>[u/c.width,v/c.height];
+                    const rgb = Array.from(c.getContext('2d').getImageData(
+                        Math.floor(x+w-3*px), Math.floor(y+3*py), 1, 1).data).slice(0,3);
+                    return [...unpack(x-px,y-py), ...unpack(w+2*px,h+2*py), rgb];
+                }""", text)
                 if touch:
                     page.touchscreen.tap(x, y)
                 else:
@@ -82,13 +113,13 @@ with ThreadingHTTPServer(('127.0.0.1', 0),
             expect(field).to_be_focused()
             box = field.bounding_box()
             assert box['x'] <= x < box['x'] + box['width'] and box['y'] <= y < box['y'] + box['height'], box
-            assert pintado, 'no painted EditText rectangle'
+            assert pintado, 'no canvas clip for the painted EditText label'
             l,t,w,h,tono = pintado
             esperado = (lienzo['x']+l*lienzo['width'],lienzo['y']+t*lienzo['height'],w*lienzo['width'],h*lienzo['height'])
             assert all(abs(box[k]-e)<0.51 for k,e in zip(('x','y','width','height'),esperado)), (box,esperado)
             assert page.get_by_role('button').count() == botones
             estilo = field.evaluate('(e)=>{const s=getComputedStyle(e);return [s.backgroundColor,s.color,s.caretColor,s.borderTopWidth,s.animationName]}')
-            rgb = 'rgb(' + ', '.join(str(int(tono[i:i+2],16)) for i in (1,3,5)) + ')'
+            rgb = 'rgb(' + ', '.join(map(str, tono)) + ')'
             assert estilo[0]==rgb and estilo[1]==estilo[2] and estilo[3:]==['0px','none'], estilo
             page.keyboard.type('abc')
             page.keyboard.press('ArrowLeft')
