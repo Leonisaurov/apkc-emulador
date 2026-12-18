@@ -48,6 +48,8 @@ previewsesion_js.go
 previewsesion_locale_test.go
 previewsesion_nojs.go
 previewsesion_test.go
+previewshare_bridge.go
+previewshare_bridge_test.go
 previewstubs_test.go
 previewstubsframework_test.go
 previewstubspermisos_test.go

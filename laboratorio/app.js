@@ -1,3 +1,5 @@
+import { crearOfertaCompartida, materializarArchivoCompartido, retirarArchivoCompartido } from './archivo-compartido.mjs';
+import { montarPanelArchivoCompartido } from './panel-archivo-compartido.mjs';
 import { montarCampoEditable, posicionarCampoEditable } from './campo-editable.js';
 import { modeloDeSalida, pintarModelo, nodosAplanados, maxDesplazamiento,
   modeloConMinimos } from './vendor/vista-previa.js';
@@ -109,7 +111,44 @@ function comandosEntrada() {
 }
 function log(s) { registro.textContent = (registro.textContent + '\n' + String(s)).slice(-16000); }
 function status(s) { estado.textContent = s; log(s); }
-const host = crearHost(log, () => marcarApkActiva(null));
+let panelArchivo = null, ofertaArchivoActual = null;
+let epocaVisibilidadArchivo = 0, selloArchivoRetirado = null;
+const host = crearHost(log, () => { limpiarArchivo(); marcarApkActiva(null); });
+function revocarOfertaArchivo(oferta) {
+  if (!oferta || oferta.selloArchivo === selloArchivoRetirado) return Promise.resolve();
+  selloArchivoRetirado = oferta.selloArchivo;
+  return retirarArchivoCompartido(oferta,{pedir:host.pedir});
+}
+function limpiarArchivo(revocar = false) {
+  const oferta = ofertaArchivoActual;
+  ofertaArchivoActual = null;
+  panelArchivo?.limpiar();
+  if (revocar && oferta && host.activo())
+    void revocarOfertaArchivo(oferta).catch(()=>{});
+}
+if (!modoCompartido) {
+  const portalArchivo = document.createElement('div');
+  portalArchivo.className = 'apkc-archivo-anfitrion';
+  estado.before(portalArchivo);
+  panelArchivo = montarPanelArchivoCompartido(portalArchivo, {
+    materializar: (oferta, {signal}) => {
+      const epocaVisibilidad = epocaVisibilidadArchivo;
+      const vigenteArchivo = () => androidVisible() && epocaVisibilidad === epocaVisibilidadArchivo &&
+        ofertaArchivoActual?.selloArchivo === oferta.selloArchivo;
+      const exigirVigente = () => { if (!vigenteArchivo()) throw Error('La oferta ya no está disponible.'); };
+      return materializarArchivoCompartido(oferta, {signal, pedir: async orden => {
+        exigirVigente();
+        const respuesta = await host.pedir(orden);
+        exigirVigente();
+        return respuesta;
+      }}).then(archivo => { exigirVigente(); return archivo; });
+    },
+    retirar: oferta => {
+      if (ofertaArchivoActual?.selloArchivo === oferta.selloArchivo) ofertaArchivoActual = null;
+      return revocarOfertaArchivo(oferta);
+    },
+  });
+}
 function fichaMetodoExacto(anterior) {
   const paquete = modelo?.paquete;
   const instancia = Number(canvas.dataset.instanciasSesion);
@@ -133,6 +172,7 @@ async function cambiarMetodoExacto(ficha, firma, archivo) {
       const datos = await archivo.arrayBuffer();
       vigente(turno);
       if (!fichaMetodoExacto(ficha)) throw Error('La sesión de la app cambió.');
+      limpiarArchivo(true);
       const r = await host.pedir({tipo:'metodo-exacto-local', sesion:ficha.sesion,
         instancia:ficha.instancia, paquete:ficha.paquete, firma, datos});
       vigente(turno);
@@ -259,6 +299,7 @@ async function ejecutar(argv, turno, {menuOpcional=false}={}) {
   const esOrdenViva = argv[0] === 'preview' && argv.includes('--sesion');
   // El volcado se produce desde la misma máquina viva; no se repiten los clics.
   if (esOrdenViva && rutaRom && !argv.includes('--avanzar') && !argv.includes('--permiso-virtual')) argv = [...argv,'--guardar-rom',rutaRom];
+  const epocaVisibilidad = epocaVisibilidadArchivo, androidVisibleAlEnviar = androidVisible();
   const r = await host.pedir({ tipo: 'ejecutar', argv });
   vigente(turno);
   const m = modeloDeSalida(r.consola);
@@ -271,6 +312,20 @@ async function ejecutar(argv, turno, {menuOpcional=false}={}) {
     throw Error('APKC devolvió ' + r.codigo + ': ' + String(r.consola || r.error || '').slice(0, 1000));
   }
   if (!m) throw Error('La ejecución no devolvió un modelo de pantalla compatible');
+  if (esOrdenViva && panelArchivo) {
+    const visibleParaArchivo = androidVisibleAlEnviar && androidVisible() && epocaVisibilidad === epocaVisibilidadArchivo;
+    const oferta = m.ejecucion?.archivoCompartido?.id === r.ofertaArchivo?.id &&
+      crearOfertaCompartida(r.ofertaArchivo, {
+      sesion:String(sesion), selloArchivo:r.selloArchivo,
+    });
+    if (!visibleParaArchivo) {
+      limpiarArchivo(true);
+      if (oferta && host.activo()) void revocarOfertaArchivo(oferta).catch(()=>{});
+    } else if (oferta && oferta.selloArchivo !== selloArchivoRetirado) {
+      ofertaArchivoActual = oferta;
+      panelArchivo.ofrecer(oferta);
+    } else limpiarArchivo();
+  }
   if (r.instanciasSesion !== undefined) canvas.dataset.instanciasSesion = String(r.instanciasSesion);
   for (const k of ['avisos', 'errores', 'noSoportado']) {
     if (m.ejecucion?.[k]?.length) log(k + ': ' + JSON.stringify(m.ejecucion[k]).slice(0, 2000));
@@ -413,6 +468,7 @@ async function arrancar(file, yaInstalada = false, titular = null, bytesComproba
     permisoProximaApertura = null;
     pintarEleccionPermisos();
 
+    limpiarArchivo(true);
     // No conserva una pantalla que pertenezca a otro APK, tampoco si el nuevo es inválido.
     marcarApkActiva(null); modelo = null; desplazamiento = 0; ultimo = null; rutaRom = null; observadas.clear(); pendientesEntrada.clear(); cerrarCampo(); pintar();
     if (typeof file === 'function') {
@@ -768,6 +824,7 @@ $('apkRecursos').onchange = () => {
   void trabajo(async turno => {
     if (!misma()) return;
     try {
+      limpiarArchivo(true);
       await aplicarRecargaLocal(f,permiso,turno,misma);
       status('Recursos actualizados sin reiniciar. La APK de la biblioteca no se reemplazó.');
     } catch (e) {
@@ -850,7 +907,12 @@ function sincronizarVisibilidadAndroid() {
   if (visible === androidEstabaVisible) return;
   androidEstabaVisible = visible;
   if (visible) { ajustarMarco(); programarReloj(); }
-  else { if(campo && !ocupado) void orden(); detenerReloj(); }
+  else {
+    epocaVisibilidadArchivo++;
+    limpiarArchivo(true);
+    if(campo && !ocupado) void orden();
+    detenerReloj();
+  }
 }
 document.addEventListener('visibilitychange', sincronizarVisibilidadAndroid);
 const visibilidadPanel = panelTrabajo && new MutationObserver(sincronizarVisibilidadAndroid);

@@ -1,0 +1,199 @@
+package main
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"strconv"
+	"testing"
+)
+
+func ofertaArchivoDePrueba(t *testing.T, m *maquinaDalvik, nombre string, b []byte) (string, *objetoDalvik) {
+	t.Helper()
+	r := m.romActiva()
+	ruta := r.almacen + "/Android/data/" + m.apkPackage + "/files/" + nombre
+	r.arbol[ruta] = &romNodo{ruta: ruta, binario: true, bytes: b}
+	uri, err := m.uriExportacion(m.providerLocal("org.ejemplo.alias"), ruta)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ruta, &objetoDalvik{clase: "Landroid/content/Intent;", campos: map[string]any{
+		"intent.accion": "android.intent.action.SEND", "intent.mime": "text/plain",
+		"intent.flags": int32(1), "intent.stream.local": uri,
+	}}
+}
+func iniciarOferta(t *testing.T, m *maquinaDalvik, intent *objetoDalvik) *archivoCompartidoVista {
+	t.Helper()
+	if ok, err := m.startChooserExportacion(intent); !ok || err != nil || m.archivoCompartido == nil {
+		t.Fatalf("no se ofreció archivo: %v", err)
+	}
+	return &m.archivoCompartido.vista
+}
+
+func TestPuenteCompartirCapacidadInmutableYRevocacion(t *testing.T) {
+	m := maquinaExportacionPrueba(t, "androidx.core.content.FileProvider", 1)
+	b := bytes.Repeat([]byte("copia local\n"), maxBloqueCompartido/8)
+	ruta, intent := ofertaArchivoDePrueba(t, m, "Informe ñ.txt", b)
+	sha := sha256.Sum256(b)
+	o := iniciarOferta(t, m, intent)
+	if len(o.ID) != 32 || o.Nombre != "Informe ñ.txt" || o.Tipo != "text/plain" || o.Bytes != len(b) || o.SHA256 != hex.EncodeToString(sha[:]) {
+		t.Fatalf("metadatos no coinciden: %+v", o)
+	}
+	y, err := json.Marshal(o)
+	if err != nil || bytes.Contains(y, []byte(ruta)) || bytes.Contains(y, []byte("copia local")) {
+		t.Fatal("metadatos contienen ruta o bytes")
+	}
+	s := &sesionPreview{m: m}
+	otro := maquinaExportacionPrueba(t, "androidx.core.content.FileProvider", 1)
+	_, otroIntent := ofertaArchivoDePrueba(t, otro, "Otro.txt", []byte("otro"))
+	iniciarOferta(t, otro, otroIntent)
+	for _, args := range [][]string{{leerArchivoCompartido, o.ID, "-1"}, {leerArchivoCompartido, o.ID, "00"},
+		{leerArchivoCompartido, o.ID, strconv.Itoa(o.Bytes + 1)}, {leerArchivoCompartido, o.ID, ruta},
+		{retirarArchivoCompartido, "" + otro.archivoCompartido.vista.ID},
+	} {
+		if _, err := m.ordenArchivoCompartido(args); err == nil {
+			t.Fatalf("aceptó argumentos inválidos: %v", args[0])
+		}
+	}
+	if _, err := otro.ordenArchivoCompartido([]string{leerArchivoCompartido, o.ID, "0"}); err == nil {
+		t.Fatal("la sesión ajena leyó la capacidad")
+	}
+	// Mutate/delete live guest storage after the offer; host reads exact immutable
+	// bytes by ID, not a path that could now point to a different file.
+	b[0] = 'X'
+	delete(m.romActiva().arbol, ruta)
+	var salida []byte
+	for {
+		var jsonLinea string
+		if codigo := s.ejecutaOrden(7, []string{leerArchivoCompartido, o.ID, strconv.Itoa(len(salida))}, func(x string) { jsonLinea = x }); codigo != 0 {
+			t.Fatalf("lectura vía sesión falló: %s", jsonLinea)
+		}
+		var wire map[string]bloqueCompartidoVista
+		if err := json.Unmarshal([]byte(jsonLinea), &wire); err != nil {
+			t.Fatal(err)
+		}
+		c := wire["archivoCompartidoBloque"]
+		if c.ID != o.ID || c.Offset != len(salida) || len(c.Datos) > maxBloqueCompartido {
+			t.Fatal("fragmento inválido")
+		}
+		salida = append(salida, c.Datos...)
+		if c.Fin {
+			break
+		}
+		if len(c.Datos) == 0 {
+			t.Fatal("no avanza")
+		}
+	}
+	if sha256.Sum256(salida) != sha || m.pendiente != "" || len(m.peticionesRed) > 0 {
+		t.Fatal("bytes cambiaron o hubo salida")
+	}
+	if s.ejecutaOrden(8, []string{retirarArchivoCompartido, o.ID}, func(string) {}) != 0 || m.archivoCompartido != nil {
+		t.Fatal("no se retiró")
+	}
+	if s.ejecutaOrden(9, []string{leerArchivoCompartido, o.ID, "0"}, func(string) {}) != 2 {
+		t.Fatal("se reutilizó capacidad retirada")
+	}
+}
+
+func TestPuenteCompartirFronteras(t *testing.T) {
+	for _, tema := range []string{"sin grant", "clip", "explicito", "falsificado", "varios", "mime", "apk falso", "enlace", "padre enlace", "grande", "dispositivo"} {
+		t.Run(tema, func(t *testing.T) {
+			m := maquinaExportacionPrueba(t, "android.support.v4.content.FileProvider", 1)
+			ruta, i := ofertaArchivoDePrueba(t, m, "nota.txt", nil)
+			a := iniciarOferta(t, m, i)
+			if a.Bytes != 0 {
+				t.Fatal("archivo vacío no conservado")
+			}
+			v, _ := m.ordenArchivoCompartido([]string{leerArchivoCompartido, a.ID, "0"})
+			if c := v.(map[string]bloqueCompartidoVista)["archivoCompartidoBloque"]; !c.Fin || c.Datos == nil {
+				t.Fatal("el bloque final vacío debe convertirse en base64 vacío")
+			}
+			switch tema {
+			case "sin grant":
+				i.campos["intent.flags"] = int32(2)
+			case "clip":
+				i.campos["intent.share.conflicto"] = true
+			case "explicito":
+				i.campos["intent.share.explicito"] = true
+			case "falsificado":
+				i.campos["intent.stream.local"] = &objetoDalvik{clase: "Landroid/net/Uri;", campos: map[string]any{"uri.raw": "content://org.ejemplo.alias/nota.txt"}}
+			case "varios":
+				i.campos["intent.accion"] = "android.intent.action.SEND_MULTIPLE"
+			case "mime":
+				i.campos["intent.mime"] = "text/html; charset=UTF-8"
+			case "apk falso":
+				_, i = ofertaArchivoDePrueba(t, m, "otro.apk", []byte("texto"))
+			case "enlace":
+				m.romActiva().arbol[ruta].enlace = "/sdcard/otro"
+			case "padre enlace":
+				m.romActiva().arbol[ruta[:len(ruta)-len("/nota.txt")]] = &romNodo{enlace: "/sdcard/otro"}
+			case "grande":
+				m.romActiva().arbol[ruta].bytes = make([]byte, maxArchivoCompartido+1)
+			case "dispositivo":
+				_, i = ofertaArchivoDePrueba(t, m, "CON.txt", nil)
+			}
+			if ok, err := m.startChooserExportacion(i); !ok || err == nil || m.archivoCompartido != nil {
+				t.Fatalf("la solicitud inválida no revocó la anterior: %s", tema)
+			}
+		})
+	}
+}
+
+func TestPuenteCompartirRaicesPropiasFileProvider(t *testing.T) {
+	m := maquinaExportacionPrueba(t, "androidx.core.content.FileProvider", 1)
+	p := m.providerLocal("org.ejemplo.alias")
+	base := m.baseDatosPrivados()
+	for _, caso := range []struct {
+		ruta, nombreURI string
+		bien            bool
+	}{
+		{base + "/files/salida/a.txt", "privados/a.txt", true},
+		{base + "/cache/a.txt", "temporal/a.txt", true},
+		{base + "/files/salida_otra/a.txt", "", false},
+		{base + "/shared_prefs/a.xml", "", false},
+		{"/data/data/org.otro/files/salida/a.txt", "", false},
+	} {
+		u, e := m.uriExportacion(p, caso.ruta)
+		if !caso.bien {
+			if e == nil {
+				t.Fatalf("se autorizó %s", caso.ruta)
+			}
+			continue
+		}
+		if e != nil || u.campos["uri.raw"] != "content://org.ejemplo.alias/"+caso.nombreURI {
+			t.Fatalf("ruta propia no disponible: %s: %v", caso.ruta, e)
+		}
+		m.romActiva().arbol[caso.ruta] = &romNodo{contenido: "test"}
+		i := &objetoDalvik{clase: "Landroid/content/Intent;", campos: map[string]any{
+			"intent.accion": "android.intent.action.SEND", "intent.mime": "text/plain",
+			"intent.flags": int32(1), "intent.stream.local": u,
+		}}
+		if o := iniciarOferta(t, m, i); o.Bytes != 4 {
+			t.Fatal("no conserva bytes privados")
+		}
+	}
+}
+
+func TestPuenteCompartirFlujosExternosConfinados(t *testing.T) {
+	m := maquinaExportacionPrueba(t, "androidx.core.content.FileProvider", 1)
+	r := m.romActiva()
+	propio := r.almacen + "/Android/data/" + m.apkPackage + "/files"
+	r.arbol[propio] = &romNodo{directorio: true}
+	if !m.archivoExternoPropioDeStream(propio + "/nota.txt") {
+		t.Fatal("archivo externo de la propia app no disponible sin permiso global")
+	}
+	for _, no := range []string{propio, propio + "/../fuga.txt", propio + "/x/falta", r.almacen + "/Android/data/otro.pkg/files/x"} {
+		if m.archivoExternoPropioDeStream(no) {
+			t.Fatalf("permiso de flujo externo fuera del alcance: %s", no)
+		}
+	}
+	r.arbol[propio+"/nota.txt"] = &romNodo{enlace: propio + "/otro.txt"}
+	if m.archivoExternoPropioDeStream(propio + "/nota.txt") {
+		t.Fatal("flujo por enlace sigue permitido")
+	}
+	r.almacen = "relativo"
+	if m.archivoExternoPropioDeStream(r.almacen+"/Android/data/"+m.apkPackage+"/files/x") || archivoRomSinEnlaces(r, "relativo/ruta") {
+		t.Fatal("ruta no absoluta")
+	}
+}

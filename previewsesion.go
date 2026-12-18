@@ -374,6 +374,7 @@ func (s *sesionPreview) estabilizaSesion() {
 				m.reanuda()
 				continue
 			}
+			m.retiraArchivoCompartido()
 			s.pila = append(s.pila, m)
 			s.m = nueva
 			s.pantallas = append(s.pantallas, claseCorta(destino))
@@ -382,6 +383,7 @@ func (s *sesionPreview) estabilizaSesion() {
 		if m.terminada {
 			m.terminada = false
 			m.cierra()
+			m.retiraArchivoCompartido()
 			if len(s.pila) > 0 {
 				anterior := s.pila[len(s.pila)-1]
 				s.pila = s.pila[:len(s.pila)-1]
@@ -428,6 +430,7 @@ func (s *sesionPreview) aplicaEvento(ev eventoUsuario) error {
 		return nil
 	}
 	if ev.Tipo == ordenIntercambiarRecursosTipo || ev.Tipo == ordenRecargaLocalTipo {
+		s.m.retiraArchivoCompartido()
 		// Validar antes de mutar: un zip válido sin el layout de esta actividad también es un apk
 		// irrepresentable, y basta con mirar el zip para no verlo. Se construye el modelo contra
 		// una copia de la sesión con los bytes candidatos; solo si se resuelve y lee el AXML se
@@ -454,6 +457,7 @@ func (s *sesionPreview) aplicaEvento(ev eventoUsuario) error {
 		// Las vistas existentes conservan sus referencias. Los inflados posteriores
 		// leen el APK nuevo, sin cambiar las tablas usadas por el bytecode vivo.
 		for _, m := range append(append([]*maquinaDalvik(nil), s.pila...), s.m) {
+			m.retiraArchivoCompartido()
 			m.apk = zr
 			m.tablaInflado = tabla
 		}
@@ -565,6 +569,7 @@ func (s *sesionPreview) aplicaEvento(ev eventoUsuario) error {
 			return err
 		}
 		nueva.enArranque = false
+		m.retiraArchivoCompartido()
 		s.m = nueva
 		s.pantallas = append(s.pantallas, claseCorta(nueva.claseActividad()))
 	}
@@ -686,6 +691,11 @@ func (s *sesionPreview) actualizaRes() {
 	res.Diagnosticos = append(res.Diagnosticos[:0], m.diagnosticos...)
 	res.IntentosNativos = append(res.IntentosNativos[:0], s.intentosNativos...)
 	res.ExportacionPreparada = m.reciboExportacion
+	res.ArchivoCompartido = nil
+	if m.archivoCompartido != nil {
+		vista := m.archivoCompartido.vista
+		res.ArchivoCompartido = &vista
+	}
 	s.actualizaTerminales()
 	res.Reloj = m.ahora()
 	res.RelojPendiente = len(m.cola) > 0 && !m.cortada
@@ -990,6 +1000,24 @@ func (s *sesionPreview) ejecutaOrden(id any, argv []string, escribir func(string
 		publica(2)
 		return 2
 	}
+	if len(argv) > 0 && (argv[0] == leerArchivoCompartido || argv[0] == retirarArchivoCompartido) {
+		// These commands belong to the trusted host worker's live-session
+		// queue. The guest cannot invoke APKC's command processor.
+		resultado, err := s.m.ordenArchivoCompartido(argv)
+		if err != nil {
+			return falla(err.Error())
+		}
+		datos, err := json.Marshal(resultado)
+		if err != nil {
+			return falla(err.Error())
+		}
+		if argv[0] == retirarArchivoCompartido && s.res != nil {
+			s.res.ArchivoCompartido, s.res.ExportacionPreparada = nil, nil
+		}
+		escribir(string(datos))
+		publica(0)
+		return 0
+	}
 	// The standalone transport allows one operation only. Refusals return
 	// before the ordinary interpreter loop or the ROM save, preserving state.
 	if len(argv) > 0 && argv[0] == "--"+ordenRecargaLocalTipo {
@@ -1004,6 +1032,7 @@ func (s *sesionPreview) ejecutaOrden(id any, argv []string, escribir func(string
 		if err := s.aplicaEvento(eventoUsuario{Tipo: ordenRecargaLocalTipo, Dex: nueva}); err != nil {
 			return falla(err.Error())
 		}
+		s.actualizaRes()
 		modelo, err := s.modeloConLayoutD20(false)
 		if err != nil {
 			return falla(err.Error())

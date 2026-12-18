@@ -1,7 +1,6 @@
 package main
 
 import (
-	"encoding/hex"
 	"net/url"
 	"path"
 	"strings"
@@ -128,18 +127,32 @@ func fileProviderConocido(clase string) bool {
 
 // Model just the virtual roots needed for local preparation; the real XML
 // controls the public alias. Even external-path "." cannot leave the caller's
-// virtual external files or obtain bytes from the host.
+// own virtual files/cache roots or obtain bytes from the host.
 func (m *maquinaDalvik) uriExportacion(p *providerLocalDalvik, ruta string) (*objetoDalvik, error) {
 	invalida := func() (*objetoDalvik, error) {
 		return nil, nuevaExcepcion("Ljava/lang/IllegalArgumentException;", "FileProvider: no se encontró una raíz local permitida")
 	}
-	if p == nil || !fileProviderConocido(p.clase) || ruta == "" || path.Clean(ruta) != ruta || strings.ContainsAny(ruta, "\\\x00") {
+	if p == nil || !fileProviderConocido(p.clase) || !path.IsAbs(ruta) || len(ruta) > maxVirtualGuestPathBytes || path.Clean(ruta) != ruta || strings.ContainsAny(ruta, "\\\x00") {
 		return invalida()
 	}
 	rom := m.romActiva()
 	external := rom.almacen
-	files := external + "/Android/data/" + p.paquete + "/files"
-	if !strings.HasPrefix(ruta, files+"/") {
+	baseExterna := external + "/Android/data/" + p.paquete
+	basePrivada := m.baseDatosPrivados()
+	raices := map[string]string{
+		"external-files-path": baseExterna + "/files",
+		"external-cache-path": baseExterna + "/cache",
+		"files-path":          basePrivada + "/files",
+		"cache-path":          basePrivada + "/cache",
+	}
+	propia := false
+	for _, raiz := range raices {
+		if strings.HasPrefix(ruta, raiz+"/") {
+			propia = true
+			break
+		}
+	}
+	if !propia {
 		return invalida()
 	}
 	parser, err := m.providerLocalXml(p, pathsMetadata)
@@ -156,12 +169,11 @@ func (m *maquinaDalvik) uriExportacion(p *providerLocalDalvik, ruta string) (*ob
 		if n.ns != "" {
 			continue
 		}
-		base := files
-		switch n.nombre {
-		case "external-path":
+		base := raices[n.nombre]
+		if n.nombre == "external-path" {
 			base = external
-		case "external-files-path":
-		default:
+		}
+		if base == "" {
 			continue
 		}
 		tag := x.context.textoDeAtributo(n, "", "name")
@@ -237,6 +249,27 @@ func (m *maquinaDalvik) atiendeExportacion(ref *dexMethod, receptor any, vals []
 		o.campos = map[string]any{}
 	}
 	switch {
+	case nombre == "setAction" && proto == "(Ljava/lang/String;)"+intent && len(vals) == 1:
+		o.campos["intent.accion"] = cadena(0)
+		return o, true, nil
+	case nombre == "setPackage" && proto == "(Ljava/lang/String;)"+intent && len(vals) == 1:
+		o.campos["intent.share.explicito"] = vals[0] != nil
+		return o, true, nil
+	case (nombre == "setClipData" && proto == "(Landroid/content/ClipData;)V" ||
+		nombre == "setData" && proto == "(Landroid/net/Uri;)"+intent ||
+		nombre == "setDataAndType" && proto == "(Landroid/net/Uri;Ljava/lang/String;)"+intent) && len(vals) > 0:
+		// Multi-source and conflicting URI metadata are explicitly unsupported.
+		o.campos["intent.share.conflicto"] = true
+		if nombre == "setClipData" {
+			return nil, true, nil
+		}
+		return o, true, nil
+	case nombre == "setComponent" && proto == "(Landroid/content/ComponentName;)"+intent && len(vals) == 1:
+		o.campos["intent.share.explicito"] = vals[0] != nil
+		return o, true, nil
+	case nombre == "putParcelableArrayListExtra" && len(vals) == 2 && cadena(0) == "android.intent.extra.STREAM":
+		o.campos["intent.share.conflicto"] = true
+		return o, true, nil
 	case nombre == "setType" && proto == "(Ljava/lang/String;)"+intent && len(vals) == 1:
 		o.campos["intent.mime"] = cadena(0)
 		return o, true, nil
@@ -262,16 +295,34 @@ func (m *maquinaDalvik) atiendeExportacion(ref *dexMethod, receptor any, vals []
 	return nil, false, nil
 }
 
+// Interpret binary ACTION_SEND as a local offer. An explicit ACTION_SEND to
+// another Android component is not a browser share request.
 func (m *maquinaDalvik) startChooserExportacion(o *objetoDalvik) (bool, error) {
-	if o == nil || o.clase != "Landroid/content/Intent;" || o.campos["intent.accion"] != "android.intent.action.CHOOSER" {
+	if o == nil || o.clase != "Landroid/content/Intent;" {
 		return false, nil
 	}
-	m.reciboExportacion = nil
-	falla := func() (bool, error) {
-		return true, nuevaExcepcion("Landroid/content/ActivityNotFoundException;", "solo se prepara una exportación local de un APK verificado")
+	accion, _ := o.campos["intent.accion"].(string)
+	if accion != "android.intent.action.SEND" && accion != "android.intent.action.CHOOSER" &&
+		accion != "android.intent.action.SEND_MULTIPLE" {
+		return false, nil
 	}
-	i, _ := o.campos["intent.chooser.local"].(*objetoDalvik)
-	if i == nil || i.clase != "Landroid/content/Intent;" || i.intentClase != "" || i.campos["intent.accion"] != "android.intent.action.SEND" || i.campos["intent.mime"] != "application/vnd.android.package-archive" || i.campos["intent.flags"] != int32(1) {
+	if o.intentClase != "" && accion == "android.intent.action.SEND" {
+		return false, nil // the existing Android activity dispatcher owns it
+	}
+	m.retiraArchivoCompartido()
+	falla := func() (bool, error) {
+		return true, nuevaExcepcion("Landroid/content/ActivityNotFoundException;", "se requiere un archivo propio verificado y un Intent de compartir implícito")
+	}
+	if o.intentClase != "" || o.campos["intent.share.explicito"] == true || o.campos["intent.share.conflicto"] == true {
+		return falla()
+	}
+	i := o
+	if accion == "android.intent.action.CHOOSER" {
+		i, _ = o.campos["intent.chooser.local"].(*objetoDalvik)
+	}
+	if i == nil || i.clase != "Landroid/content/Intent;" || i.intentClase != "" ||
+		i.campos["intent.accion"] != "android.intent.action.SEND" || i.campos["intent.flags"] != int32(1) ||
+		i.campos["intent.share.explicito"] == true || i.campos["intent.share.conflicto"] == true {
 		return falla()
 	}
 	u, _ := i.campos["intent.stream.local"].(*objetoDalvik)
@@ -279,17 +330,15 @@ func (m *maquinaDalvik) startChooserExportacion(o *objetoDalvik) (bool, error) {
 		return falla()
 	}
 	p, _ := u.campos["uri.exportacionLocal"].(*uriExportacionDalvik)
-	if p == nil || m.providerLocal(p.autoridad) == nil {
+	mime, _ := i.campos["intent.mime"].(string)
+	if !m.preparaArchivoCompartido(p, mime) {
 		return falla()
 	}
-	paquete, huella, tam, ok := m.exportacionApkPreparada(p.ruta)
-	if !ok {
-		return falla()
+	if m.reciboExportacion != nil {
+		titulo, _ := o.campos["intent.chooser.titulo"].(string)
+		if len(titulo) <= 256 {
+			m.reciboExportacion.Titulo = titulo
+		}
 	}
-	titulo, _ := o.campos["intent.chooser.titulo"].(string)
-	if len(titulo) > 256 {
-		titulo = ""
-	}
-	m.reciboExportacion = &reciboExportacionVista{paquete, hex.EncodeToString(huella[:]), tam, titulo}
 	return true, nil
 }

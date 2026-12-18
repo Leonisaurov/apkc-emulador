@@ -34,6 +34,8 @@ func maquinaExportacionPrueba(t *testing.T, clase string, flags uint32) *maquina
 	config, err := escribeAXML(documentoAXML{raiz: &elementoEscribir{nombre: "paths", hijos: []*elementoEscribir{
 		{nombre: "external-path", attrs: []atributoEscribir{attr("", "name", "amplio"), attr("", "path", ".")}},
 		{nombre: "external-files-path", attrs: []atributoEscribir{attr("", "name", "exportados"), attr("", "path", ".")}},
+		{nombre: "files-path", attrs: []atributoEscribir{attr("", "name", "privados"), attr("", "path", "salida")}},
+		{nombre: "cache-path", attrs: []atributoEscribir{attr("", "name", "temporal"), attr("", "path", ".")}},
 	}}})
 	if err != nil {
 		t.Fatal(err)
@@ -100,7 +102,7 @@ func TestExportacionLocalProviderYChooser(t *testing.T) {
 			}
 			r := m.romActiva()
 			original := []byte("contenido de prueba")
-			r.apksLocales = map[string]fuenteApkInvitada{"/virtual": {paquete: "org.ejemplo.juego", sha: sha256.Sum256(original), bytes: original}}
+			r.apksLocales = map[string]fuenteApkInvitada{rutaApkInvitada("org.ejemplo.juego"): {paquete: "org.ejemplo.juego", sha: sha256.Sum256(original), bytes: original}}
 			if !m.guardaPreparacionApk(ruta, original) {
 				t.Fatal("no se preparó archivo de prueba")
 			}

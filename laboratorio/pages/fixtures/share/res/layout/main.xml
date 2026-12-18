@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:orientation="vertical" android:padding="12dp" android:background="#ffffff">
+  <Button android:id="@+id/chooser" android:layout_width="match_parent"
+      android:layout_height="56dp" android:text="Offer via chooser" android:onClick="offerChooser"/>
+  <Button android:id="@+id/direct" android:layout_width="match_parent"
+      android:layout_height="56dp" android:text="Offer without chooser" android:onClick="offerDirect"/>
+  <Button android:id="@+id/no_grant" android:layout_width="match_parent"
+      android:layout_height="56dp" android:text="Offer without read grant" android:onClick="offerWithoutGrant"/>
+</LinearLayout>

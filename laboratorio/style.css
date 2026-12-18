@@ -209,3 +209,27 @@ body.previa-expandida .previa-marco{border-color:transparent;padding:4px}
 #montaje-compartido .apkc-menu-compartido button{
   max-inline-size:100%;overflow-wrap:anywhere;white-space:normal;
 }
+
+/* Mantener fijo el marco táctil incluso al abrir/cerrar la oferta. */
+.apkc-archivo-anfitrion {
+  position: fixed;
+  z-index: 30;
+  inset-inline: 0;
+  inset-block-end: max(.5rem, env(safe-area-inset-bottom));
+  display: grid;
+  justify-items: center;
+  padding-inline: .5rem;
+  pointer-events: none;
+}
+.apkc-archivo-anfitrion [data-apkc-archivo-compartido]:not([hidden]) {
+  padding: .65rem 1rem;
+  border: 1px solid var(--borde2);
+  border-radius: .65rem;
+  background: var(--superficie2);
+  max-inline-size: min(36rem, 100%);
+  max-block-size: 44dvh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  pointer-events: auto;
+}
+.apkc-archivo-anfitrion p { margin: .3rem 0; }

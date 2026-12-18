@@ -359,6 +359,7 @@ type resultadoEjecucion struct {
 	Pulsaciones []string      `json:"pulsaciones,omitempty"`
 	// ExportacionPreparada is a local-only chooser receipt; no receiver was started.
 	ExportacionPreparada *reciboExportacionVista `json:"exportacionPreparada,omitempty"`
+	ArchivoCompartido    *archivoCompartidoVista `json:"archivoCompartido,omitempty"`
 	// Escrituras es el guion de `--escribir` entregado, en orden; Marcas y Pistas son el estado que
 	// dejó en las vistas que lo declaran o lo tocaron, para que el modelo y el render lo enseñen.
 	Escrituras []string       `json:"escrituras,omitempty"`
@@ -1673,6 +1674,7 @@ type maquinaDalvik struct {
 	intentosNativosVistos map[intentoCargaNativa]bool
 
 	reciboExportacion *reciboExportacionVista
+	archivoCompartido *archivoCompartidoInvitado
 
 	// nativeArrays mantiene la identidad Java↔JNI de los float[] ya pasados a una DSO; las
 	// llamadas sucesivas actualizan el mismo handle en vez de reservar copias por interacción.
@@ -19040,7 +19042,7 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 				}
 			}
 			privado := m.esRutaPrivadaPropia(ruta)
-			if !privado && !rom.accesoPermitido(ruta, "android.permission.READ_EXTERNAL_STORAGE") {
+			if !privado && !m.archivoExternoPropioDeStream(ruta) && !rom.accesoPermitido(ruta, "android.permission.READ_EXTERNAL_STORAGE") {
 				return nil, true, nuevaExcepcion("Ljava/io/FileNotFoundException;", "%s (Permission denied)", ruta)
 			}
 			canonica := rom.canonica(ruta)
@@ -19079,7 +19081,7 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 				return nil, true, nil
 			}
 			privado := m.esRutaPrivadaPropia(ruta)
-			if !privado && !rom.accesoPermitido(ruta, "android.permission.WRITE_EXTERNAL_STORAGE") {
+			if !privado && !m.archivoExternoPropioDeStream(ruta) && !rom.accesoPermitido(ruta, "android.permission.WRITE_EXTERNAL_STORAGE") {
 				return nil, true, nuevaExcepcion("Ljava/io/FileNotFoundException;", "%s (Permission denied)", ruta)
 			}
 			canonica := rom.canonica(ruta)
