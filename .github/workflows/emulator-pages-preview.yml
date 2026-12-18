@@ -37,7 +37,7 @@ jobs:
         run: node --experimental-default-type=module laboratorio/pages/test-android-diseno.mjs
       - name: Preserve the explicit ImageView scale through binary XML
         working-directory: web-pages-build/apkc
-        run: go test -mod=readonly -count=1 -run '^Test(ImagenConAjusteCentradoExplicito|BarraDeEstadoOpacaDeclarada|ColoresCortosDeAapt2EnEstilos)$' .
+        run: go test -mod=readonly -count=1 -run '^Test(ImagenConAjusteCentradoExplicito|BarraDeEstadoOpacaDeclarada|ColoresCortosDeAapt2EnEstilos|DialogoFueraSoloCancelaLaGeneracionSuperior|DialogoFueraRespetaTemaYConfiguracion)$' .
       - name: Preserve real adapter identity and confine APK export
         run: |
           set -euo pipefail
@@ -108,6 +108,7 @@ jobs:
           node laboratorio/pages/test-imagen-fit-center.cjs "$RUNNER_TEMP/apkc-emulador/android/vendor"
           node laboratorio/pages/test-barra-estado.cjs "$RUNNER_TEMP/apkc-emulador/android/vendor"
           node laboratorio/pages/test-lista-estilo.cjs "$RUNNER_TEMP/apkc-emulador/android/vendor"
+          node laboratorio/pages/test-campo-tema.cjs "$RUNNER_TEMP/apkc-emulador/android/vendor" "$RUNNER_TEMP/apkc-emulador/android/campo-editable.js"
           node laboratorio/pages/test-panel-archivo-compartido.cjs
       - name: Exercise the native Android share flow with a public synthetic APK
         run: |

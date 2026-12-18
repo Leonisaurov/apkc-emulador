@@ -394,6 +394,64 @@ func TestColoresCortosDeAapt2EnEstilos(t *testing.T) {
 	}
 }
 
+// The authored field styled through @style owns its background; the
+// other field uses the framework drawable and inherits independent tints.
+func TestEditTextPistaYDrawableDeTema(t *testing.T) {
+	tabla := tablaDeListasConTema()
+	estilos := &tabla.tipos[len(tabla.tipos)-1]
+	tema := &estilos.bloques[0].entradas[0]
+	tema.registros = append(tema.registros,
+		registroEscribir{nombre: 0x01010429, valor: valorEscribir{tipo: tipoColor, datos: 0xff718c20}},
+		registroEscribir{nombre: 0x01010435, valor: valorEscribir{tipo: tipoColor, datos: 0xff8746b9}})
+	estilos.specFlags = append(estilos.specFlags, 0)
+	tabla.claves = append(tabla.claves, "Campo")
+	estilos.bloques[0].entradas = append(estilos.bloques[0].entradas, entradaEscribir{
+		clave: len(tabla.claves) - 1, flags: 0x0001, compleja: true,
+		registros: []registroEscribir{
+			{nombre: idVistaBackground, valor: valorEscribir{tipo: tipoColorRGB4, datos: 0xff333333}},
+			{nombre: 0x0101009a, valor: valorEscribir{tipo: tipoColorARGB4, datos: 0x99eeeeee}},
+		},
+	})
+	doc := layoutDeLaLista()
+	creaCampo := func() *elementoEscribir {
+		return &elementoEscribir{nombre: "EditText", linea: 2, attrs: []atributoEscribir{
+			{ns: "android", nombre: "layout_width", id: idAttrLayoutWidth, tipo: tipoEnteroDec, datos: 0xffffffff},
+			{ns: "android", nombre: "layout_height", id: idAttrLayoutHeight, tipo: tipoEnteroDec, datos: 0xfffffffe},
+			{ns: "android", nombre: "hint", id: 0x01010150, tipo: tipoCadena, texto: "Pista de ejemplo"},
+		}}
+	}
+	propio := creaCampo()
+	propio.attrs = append(propio.attrs, atributoEscribir{nombre: "style", tipo: tipoReferencia, datos: 0x7f040001})
+	doc.raiz.hijos = []*elementoEscribir{propio, creaCampo()}
+	arsc, err := escribeTablaRecursos(tabla)
+	if err != nil {
+		t.Fatal(err)
+	}
+	main, err := escribeAXML(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifiesto, err := escribeAXML(manifiestoDeListasConTema())
+	if err != nil {
+		t.Fatal(err)
+	}
+	apk := zipDeEntradas(t, map[string][]byte{
+		"AndroidManifest.xml": manifiesto, "resources.arsc": arsc, "res/layout/main.xml": main,
+	})
+	m, err := modeloVistaDeAPK(apk, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, b := m.Raiz.Hijos[0], m.Raiz.Hijos[1]
+	if a.Pista != "Pista de ejemplo" || !a.FondoCampoPropio || a.Fondo != "#333333" ||
+		a.ColorPista != "#99eeeeee" || a.TinteCampo != "" || a.TinteCampoActivo != "" {
+		t.Fatalf("campo propio sin recursos exactos: %+v", a)
+	}
+	if b.FondoCampoPropio || b.TinteCampo != "#718c20" || b.TinteCampoActivo != "#8746b9" || b.Fondo != "" {
+		t.Fatalf("campo stock sin tintes del tema: %+v", b)
+	}
+}
+
 // La resolución del tema de la Fase E se comprueba con el mismo APK del adaptador: el manifiesto
 // elige un estilo del paquete y el modelo tiene que publicar su texto y su fondo en los campos que
 // ya existen (`color` y `fondo`), también en las filas que devuelve el adaptador. El nombre del

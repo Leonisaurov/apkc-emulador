@@ -262,8 +262,12 @@ type nodoVista struct {
 	// Pista es el `setHint` de un EditText: lo que se lee cuando está vacío. Marcado es el estado de
 	// un CheckBox, RadioButton o Switch; viaja como puntero porque «sin marcar» también es un dato y
 	// no puede confundirse con «esta vista no se marca».
-	Pista   string `json:"pista,omitempty"`
-	Marcado *bool  `json:"marcado,omitempty"`
+	Pista            string `json:"pista,omitempty"`
+	ColorPista       string `json:"colorPista,omitempty"`
+	FondoCampoPropio bool   `json:"fondoCampoPropio,omitempty"`
+	TinteCampo       string `json:"tinteCampo,omitempty"`
+	TinteCampoActivo string `json:"tinteCampoActivo,omitempty"`
+	Marcado          *bool  `json:"marcado,omitempty"`
 	// Oyente marca la vista que registró un OnClickListener: es la que responde a un clic en el
 	// render y la única a la que se le puede pedir `--pulsar`.
 	Oyente  bool        `json:"oyente,omitempty"`
@@ -287,6 +291,7 @@ type nodoVista struct {
 	EstiloTexto  string       `json:"estiloTexto,omitempty"`
 	Fondo        string       `json:"fondo,omitempty"`
 	Imagen       *imagenVista `json:"imagen,omitempty"`
+	IconoSistema bool         `json:"iconoSistema,omitempty"`
 	ImagenAjuste string       `json:"imagenAjuste,omitempty"`
 	ScaleX       *float32     `json:"scaleX,omitempty"`
 	ScaleY       *float32     `json:"scaleY,omitempty"`
@@ -354,11 +359,12 @@ type referenciaRelativa struct {
 // actividad se copian a los campos existentes `color` y `fondo`; lo que la vista declara gana.
 // La banda simulada del sistema viaja por separado, sin colorear nodos de la actividad.
 type coloresTema struct {
-	Texto       string // foreground: el color de las vistas que muestran texto
-	Fondo       string // background: el fondo de la pantalla
-	Boton       string // buttonBackground: el fondo de los botones
-	Barra       string // topbarbg: el fondo de la barra superior
-	BarraEstado string // fondo opaco de la barra de estado simulada, no de la actividad
+	Texto                               string // foreground: el color de las vistas que muestran texto
+	Fondo                               string // background: el fondo de la pantalla
+	Boton                               string // buttonBackground: el fondo de los botones
+	Barra                               string // topbarbg: el fondo de la barra superior
+	BarraEstado                         string // fondo opaco de la barra de estado simulada, no de la actividad
+	Pista, ControlNormal, ControlActivo string
 }
 
 // estaOculta: `gone` no se mide ni se coloca; `invisible` sí ocupa su sitio.
@@ -2838,6 +2844,7 @@ func anotaImagenes(n *nodoVista, ejecucion *resultadoEjecucion) {
 		if r.IDRef == "" || r.IDRef != n.IDRef || !r.ReemplazaImagen {
 			continue
 		}
+		n.IconoSistema = r.IconoSistema
 		if r.Imagen == nil {
 			if r.Recurso == "" {
 				n.Imagen = nil
@@ -3213,7 +3220,26 @@ func nodoDeFila(fila filaPintada, tabla *tablaRecursos, zr *zip.Reader) *nodoVis
 	}
 	cargaImagenes(n, zr, tabla)
 	aplicaIconosLocalesDeFila(n, fila.iconosLocales)
+	aplicaIconosSistemaDeFila(n, fila.iconosSistema)
 	return n
+}
+
+// A PackageManager default is not the package's own image, nor a view XML src.
+func aplicaIconosSistemaDeFila(n *nodoVista, iconos map[uint32]bool) {
+	if n == nil || len(iconos) == 0 {
+		return
+	}
+	if n.Tipo == "ImageView" || n.Tipo == "ImageButton" {
+		id, err := strconv.ParseUint(strings.TrimPrefix(n.IDRef, "0x"), 16, 32)
+		if err == nil && iconos[uint32(id)] {
+			n.IconoSistema = true
+			n.Imagen, n.Recurso, n.srcRef = nil, "", 0
+			n.imagenAncho, n.imagenAlto = 0, 0
+		}
+	}
+	for _, h := range n.Hijos {
+		aplicaIconosSistemaDeFila(h, iconos)
+	}
 }
 
 // Place at the actual ImageView ID inside this row, even when a sibling in
@@ -3716,7 +3742,7 @@ func resuelveIconosLocalesROM(r *romDalvik, nonce string, leer func(string, stri
 		var huella [32]byte
 		copy(huella[:], decoded)
 		if intentos <= maxAppsIcono {
-			a.icono = iconoLocalDePaquete(b, a.paquete, huella)
+			a.icono, a.iconoPorDefecto = leeIconoLocalDePaquete(b, a.paquete, huella)
 		}
 		r.registraFuenteApkInvitada(a.paquete, b, huella)
 	}
@@ -3732,14 +3758,14 @@ func (r *romDalvik) fijaIconoDelApkActivo(paquete string, datos []byte) {
 			continue
 		}
 		if len(datos) == 0 || len(datos) > 4<<20 {
-			ficha.icono, ficha.iconoSHA256 = nil, ""
+			ficha.icono, ficha.iconoSHA256, ficha.iconoPorDefecto = nil, "", false
 			return
 		}
 		huella := sha256.Sum256(datos)
 		if ficha.icono != nil && ficha.iconoSHA256 == hex.EncodeToString(huella[:]) {
 			return
 		}
-		ficha.icono = iconoLocalDePaquete(datos, paquete, huella)
+		ficha.icono, ficha.iconoPorDefecto = leeIconoLocalDePaquete(datos, paquete, huella)
 		ficha.iconoSHA256 = ""
 		return
 	}
@@ -3761,51 +3787,59 @@ func hexLocalExacto(s string, n int) bool {
 // obtained from the local installed-app registry. It never follows caller paths,
 // executes dex, or reads another application's resources.
 func iconoLocalDePaquete(datos []byte, paquete string, huella [32]byte) *image.NRGBA {
+	raster, _ := leeIconoLocalDePaquete(datos, paquete, huella)
+	return raster
+}
+
+// The second result is true only for a verified package with no declared application icon.
+func leeIconoLocalDePaquete(datos []byte, paquete string, huella [32]byte) (*image.NRGBA, bool) {
 	const capAPK = 16 << 20
 	if len(datos) == 0 || len(datos) > capAPK || paquete == "" || sha256.Sum256(datos) != huella {
-		return nil
+		return nil, false
 	}
 	zr, err := zip.NewReader(bytes.NewReader(datos), int64(len(datos)))
 	if err != nil || len(zr.File) > 8192 {
-		return nil
+		return nil, false
 	}
 	manifiesto := entradaIconoLocal(zr, "AndroidManifest.xml", 256<<10)
 	arsc := entradaIconoLocal(zr, "resources.arsc", 2<<20)
 	axml, err := leeAXML(manifiesto)
 	if err != nil {
-		return nil
+		return nil, false
 	}
-	tabla, err := leeTabla(arsc)
-	if err != nil || len(tabla.paquetes) != 1 || tabla.nombrePaquete != paquete {
-		return nil
-	}
-	ctx := &contextoVista{axml: axml, tabla: tabla}
+	ctx := &contextoVista{axml: axml}
 	arbol, err := ctx.arbol()
 	if err != nil || arbol == nil || arbol.nombre != "manifest" {
-		return nil
+		return nil, false
 	}
 	duenio, ok := arbol.atributo("", "package")
 	if !ok || duenio.tipo != tipoCadena || ctx.texto(duenio) != paquete {
-		return nil
+		return nil, false
 	}
 	app := arbol.hijo("application")
 	if app == nil {
-		return nil
+		return nil, false
 	}
 	ref, ok := app.atributo(uriDeRecursos, "icon")
-	if !ok || ref.tipo != tipoReferencia || ref.datos>>24 != tabla.idPaquete {
-		return nil
+	if !ok {
+		// A configured round variant is also an application declaration.
+		_, redondo := app.atributo(uriDeRecursos, "roundIcon")
+		return nil, !redondo
+	}
+	tabla, err := leeTabla(arsc)
+	if err != nil || len(tabla.paquetes) != 1 || tabla.nombrePaquete != paquete || ref.tipo != tipoReferencia || ref.datos>>24 != tabla.idPaquete {
+		return nil, false
 	}
 	bl, e, ok := entradaDeIdPorDensidad(tabla, ref.datos, dpiPantalla)
 	if !ok || (bl.nombre != "drawable" && bl.nombre != "mipmap") || e.ausente || e.compleja ||
 		e.valor.tipo != tipoCadena || int(e.valor.datos) >= len(tabla.global.cadenas) {
-		return nil
+		return nil, false
 	}
 	ruta := tabla.global.cadenas[e.valor.datos]
 	if !strings.HasPrefix(ruta, "res/") || path.Clean(ruta) != ruta || strings.ContainsAny(ruta, "\\\x00") {
-		return nil
+		return nil, false
 	}
-	return decodificaIconoLocalPNG(entradaIconoLocal(zr, ruta, 512<<10))
+	return decodificaIconoLocalPNG(entradaIconoLocal(zr, ruta, 512<<10)), false
 }
 
 func entradaIconoLocal(zr *zip.Reader, nombre string, limite int64) []byte {
@@ -4767,8 +4801,19 @@ func (c *contextoVista) nodoDe(e *elementoLeido) *nodoVista {
 			n.EstiloTexto = nombreDeEstiloTexto(bits)
 		}
 	}
+	if admiteTecleo(n.Tipo) {
+		if v, ok := valorDeVista(e, estilo, "textColorHint", 0x0101009a); ok {
+			n.ColorPista = c.colorDe(v)
+		}
+		if v, ok := valorDeVista(e, estilo, "backgroundTint", 0x0101046b); ok {
+			n.TinteCampo = c.colorDe(v)
+			n.TinteCampoActivo = n.TinteCampo
+		}
+	}
 	if fondo, ok := valorDeVista(e, estilo, "background", idVistaBackground); ok {
 		n.Fondo = c.colorDe(fondo)
+		// Incluso @null o un drawable no resuelto reemplazan el fondo de la clase.
+		n.FondoCampoPropio = admiteTecleo(n.Tipo)
 		if fondo.tipo == tipoReferencia {
 			n.fondoRef = fondo.datos
 		}
@@ -5113,6 +5158,24 @@ func (c *contextoVista) coloresDelTema(id uint32) coloresTema {
 			salida.Fondo = colorDeItem(v, 0)
 		}
 	}
+	// Los tintes del fondo predeterminado vienen del tema Android, no del color
+	// de texto de un widget ni del tema visual de Studio.
+	for _, buscado := range []struct {
+		id   uint32
+		dest *string
+	}{
+		{0x0101009a, &salida.Pista}, {0x01010429, &salida.ControlNormal},
+		{0x0101042a, &salida.ControlActivo},
+	} {
+		if v, ok := items[buscado.id]; ok {
+			*buscado.dest = colorDeItem(v, 0)
+		}
+	}
+	if salida.ControlActivo == "" {
+		if v, ok := items[0x01010435]; ok {
+			salida.ControlActivo = colorDeItem(v, 0)
+		}
+	}
 	if v, ok := items[idAtributoBarraEstado]; ok {
 		// El decor aproximado no compone el contenido edge-to-edge bajo la barra.
 		// Solo los colores opacos se pueden pintar sin inventar esa composición.
@@ -5129,7 +5192,7 @@ func (c *contextoVista) coloresDelTema(id uint32) coloresTema {
 // en el layout o en su `@style` propio, conserva lo que declara. Los cuatro colores salen del estilo
 // que eligió el manifiesto: aquí no se inventa ninguno.
 func aplicaColoresDelTema(n *nodoVista, c coloresTema, raiz bool) {
-	if n == nil || (c.Texto == "" && c.Fondo == "" && c.Boton == "" && c.Barra == "") {
+	if n == nil || (c.Texto == "" && c.Fondo == "" && c.Boton == "" && c.Barra == "" && c.Pista == "" && c.ControlNormal == "" && c.ControlActivo == "") {
 		return
 	}
 	if raiz {
@@ -5143,6 +5206,19 @@ func aplicaColoresDelTema(n *nodoVista, c coloresTema, raiz bool) {
 			if barra := n.Hijos[0]; barra.Fondo == "" && barra.Rect.Y == 0 &&
 				barra.Rect.Ancho*2 >= n.Rect.Ancho && len(barra.Hijos) > 0 {
 				barra.Fondo = c.Barra
+			}
+		}
+	}
+	if admiteTecleo(n.Tipo) {
+		if n.ColorPista == "" {
+			n.ColorPista = c.Pista
+		}
+		if !n.FondoCampoPropio && n.Fondo == "" {
+			if n.TinteCampo == "" {
+				n.TinteCampo = c.ControlNormal
+			}
+			if n.TinteCampoActivo == "" {
+				n.TinteCampoActivo = c.ControlActivo
 			}
 		}
 	}

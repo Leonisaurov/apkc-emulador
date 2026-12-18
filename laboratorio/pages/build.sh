@@ -41,6 +41,7 @@ GOROOT=$(go env GOROOT)
 cp "$GOROOT/lib/wasm/wasm_exec.js" "$OUT/android/"
 cp "$GOROOT/lib/wasm/wasm_exec.js" "$OUT/java/"
 cp "$LAB/vendor/LICENSE" "$OUT/licenses/android-browser-MIT.txt"
+cp "$LAB/vendor/NOTICE-AOSP-ICONO.txt" "$OUT/licenses/android-15-icono-Apache-2.0.txt"
 cp "$WEB/apkc/LICENSE" "$OUT/licenses/apkc-MIT.txt"
 cp "$WEB/LICENSE" "$OUT/licenses/apkc-web-MIT.txt"
 cp "$WEB/NOTICE.md" "$OUT/licenses/apkc-web-notices.txt"

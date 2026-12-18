@@ -41,12 +41,12 @@ export function montarCampoEditable(input, {
     const accion = e.key === 'Enter' ? confirmar : e.key === 'Escape' ? cancelar : null;
     if (accion) { e.preventDefault(); accion(); }
   });
-  // El navegador se encarga del caret, su parpadeo y la selección. El foco
-  // agrega solo una línea interior, nunca borde externo, animación o controles.
+  // El foco conserva la caja; el pintor indica si realmente hay un drawable
+  // predeterminado que deba pasar al estado activado.
   Object.assign(input.style,{
     position:'fixed', boxSizing:'border-box', appearance:'none',
     minWidth:'0', minHeight:'0', margin:'0', padding:'0', border:'0 solid transparent',
-    borderRadius:'0', outline:'none', boxShadow:'inset 0 -1px currentColor',
+    borderRadius:'0', outline:'none', boxShadow:'none',
   });
   return {
     abrir({valor, pista = '', etiqueta}) {
@@ -106,6 +106,17 @@ export function posicionarRectEditable(textoAndroid, canvas, pintado, r, {
     backgroundColor:fondo, color:texto, caretColor:texto,
     paddingLeft:Math.max(0,(Number(r.relleno?.izq)||0)*escala*sx-(dentro.x-rect.x))+'px',
     paddingRight:Math.max(0,(Number(r.relleno?.der)||0)*escala*sx)+'px',
+  });
+  const raya = visto.raya;
+  const lineaVisible = raya && tonoValido(raya.activo) &&
+    dentro.y + dentro.alto >= rect.y + rect.alto - raya.abajo*sy;
+  const margen = lineaVisible ? Math.max(0, raya.margen*sx) : 0;
+  const abajo = lineaVisible ? Math.max(0, raya.abajo*sy-(rect.y+rect.alto-dentro.y-dentro.alto)) : 0;
+  Object.assign(textoAndroid.style, {
+    backgroundImage:lineaVisible ? 'linear-gradient('+raya.activo+','+raya.activo+')' : 'none',
+    backgroundRepeat:'no-repeat',
+    backgroundPosition:lineaVisible ? 'center bottom '+abajo+'px' : '',
+    backgroundSize:lineaVisible ? Math.max(1,dentro.ancho-2*margen)+'px '+Math.max(1,2*raya.grosor*sy)+'px' : '',
   });
   textoAndroid.style.setProperty('--android-pista',tonoValido(visto.pista) ? visto.pista : texto);
   return true;

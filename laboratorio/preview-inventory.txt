@@ -17,6 +17,8 @@ previewargumentos_test.go
 previewcapturas_test.go
 previewcoloca_test.go
 previewcoroutines.go
+previewdialogofuera.go
+previewdialogofuera_test.go
 previewdialogos_cual_test.go
 previewdialogos_test.go
 previewdibujo.go

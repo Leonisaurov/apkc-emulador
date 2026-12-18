@@ -610,6 +610,7 @@ async function elegir(e) {
       if (campo && (campo.id !== z.id || !campo.dialogo)) await orden();
       abrirCampo(z,z.texto || '',true);
     } else if(z) await orden('--pulsar',z.id);
+    else if(modal.cancelar) await orden('--pulsar',modal.cancelar);
     else if(campo) await orden();
     return; // modal: nunca atraviesa la capa hacia vistas de la actividad
   }

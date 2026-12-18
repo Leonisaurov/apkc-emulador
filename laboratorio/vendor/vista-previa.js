@@ -800,6 +800,39 @@ function colorPistaSobre(fondo) {
   return luminancia < 0.5 ? "#ffffff" : TEMA_APARATO.texto;
 }
 
+// AOSP Material edit_text_material uses colorControlNormal on its transparent
+// stock background, colorControlActivated on focus, and a 4dp × 7dp inset.
+// A supplied background drawable (even null) replaces that stock decoration.
+function aparienciaCampo(rect, alto, escala, tema) {
+  const fondo = colorOpacoDe(rect.fondoCampo) || colorOpacoDe(tema.fondo) || TEMA_APARATO.fondo;
+  const rgb = c => [1,3,5].map(i => parseInt(c.slice(i,i+2),16));
+  const lum = hex => rgb(hex).map(x => x/255).map(x => x <= 0.04045 ? x/12.92 : ((x+0.055)/1.055)**2.4)
+    .reduce((sum,x,i)=>sum+x*[0.2126,0.7152,0.0722][i],0);
+  const l = lum(fondo), claro = colorPistaSobre(fondo) === "#ffffff";
+  const candidata = claro ? "#bdbdbd" : "#62646b", tinta = lum(candidata);
+  const contraste = (Math.max(l,tinta)+0.05)/(Math.min(l,tinta)+0.05);
+  // Los selectores Android de pista pueden especificar un alfa; combínalo con
+  // el fondo efectivo una vez para que texto de lienzo y placeholder coincidan.
+  const color = (v, normal) => {
+    const opaco = colorOpacoDe(v);
+    if (opaco) return opaco;
+    if (/^#[0-9a-f]{8}$/i.test(v || "")) {
+      const a = parseInt(v.slice(1,3),16)/255;
+      return "#" + rgb("#"+v.slice(3)).map((x,i)=>
+        Math.round(x*a+rgb(fondo)[i]*(1-a)).toString(16).padStart(2,"0")).join("");
+    }
+    return normal;
+  };
+  const pista = color(rect.colorPista, contraste >= 4.5 ? candidata : (l < 0.179 ? "#ffffff" : "#000000"));
+  const raya = rect.fondoCampoPropio ? null : {
+    normal: color(rect.tinteCampo, pista),
+    activo: color(rect.tinteCampoActivo, ACENTO_MARCA),
+    margen: Math.min(4*escala,Math.max(0,(rect.ancho-1)/2)),
+    abajo: Math.min(7*escala, Math.max(0,alto-2*escala)), grosor:escala,
+  };
+  return {fondo,pista,raya};
+}
+
 // Encaja la pantalla del modelo en una caja (el canvas en píxeles CSS) sin deformarla: una sola
 // escala para los dos ejes, guiada por el ANCHO para que la pantalla llene el lienzo de lado a
 // lado. La traslación resta el origen de `pantalla`. Antes se usaba `min(ancho/W, alto/H)` y se
@@ -1286,6 +1319,9 @@ function dialogoDeModelo(modelo, ejecucion) {
     : ((ejecucion && ejecucion.dialogo) || modelo.dialogo || null);
   if (!fuente || typeof fuente !== "object") return null;
   const capa = {};
+  if (typeof fuente.cancelarFuera === "string" && /^dialogo\/afuera-[1-9]\d{0,19}$/.test(fuente.cancelarFuera)) {
+    capa.cancelarFuera = fuente.cancelarFuera;
+  }
   const contenido = fuente.contenido;
   if (contenido?.raiz && Number.isInteger(contenido.ancho) && Number.isInteger(contenido.alto) &&
       contenido.ancho > 0 && contenido.ancho <= 480 && contenido.alto > 0 && contenido.alto <= 640) {
@@ -1719,6 +1755,14 @@ export function rectsEscalados(modelo, ancho, alto, tema, desplazamiento = 0, de
     // no valen cero, valen «este nodo no se puede situar». El piso anclado se aplica ANTES de
     // escalar para que la caja pintada y el hit-test caigan en el mismo sitio.
     const apariencia = aparienciaDe(nodo, temaRects);
+    let fondoCampo = TIPOS_CON_TECLADO.has(nodo.tipo) ? colorOpacoDe(nodo.fondo) : "";
+    if (TIPOS_CON_TECLADO.has(nodo.tipo)) {
+      let padre = hermanos.get(nodo)?.padre;
+      for (let i = 0; !fondoCampo && padre && i < 32; i++) {
+        fondoCampo = colorOpacoDe(padre.fondo);
+        padre = hermanos.get(padre)?.padre;
+      }
+    }
     const anclado = anclarPisoBoton(r, apariencia);
     const x = aNumeroOFinito(anclado.x), y = aNumeroOFinito(anclado.y);
     let ancho = aNumeroOFinito(anclado.ancho), alto = aNumeroOFinito(anclado.alto);
@@ -1747,6 +1791,11 @@ export function rectsEscalados(modelo, ancho, alto, tema, desplazamiento = 0, de
       // La pista (`android:hint`) es del layout, no de la ejecución: viaja aparte de `texto` para
       // que `textoDeNodo` siga sin confundirla con lo que la app escribió.
       pista: typeof nodo.pista === "string" ? nodo.pista : "",
+      fondoCampo,
+      fondoCampoPropio: nodo.fondoCampoPropio === true || !!apariencia.fondo,
+      colorPista: nodo.colorPista,
+      tinteCampo: nodo.tinteCampo,
+      tinteCampoActivo: nodo.tinteCampoActivo,
       // Estado de ejecución del widget (`marcaVista` en Go, `marcado` en el JSON). Solo los tipos
       // marcables lo publican; `null` dice «esta vista no se marca» y no dibuja ninguna forma.
       // Viaja aparte del texto: ni `textoDeNodo` ni `data-nodos` se rotulan con él.
@@ -1778,6 +1827,7 @@ export function rectsEscalados(modelo, ancho, alto, tema, desplazamiento = 0, de
       medidaTexto: nodo.medidaTexto && typeof nodo.medidaTexto === "object"
         ? nodo.medidaTexto : null,
       // `src` y, si el panel ya lo decodificó, el mapa de bits del PNG del proyecto
+      iconoSistema: nodo.iconoSistema === true,
       recurso: typeof nodo.recurso === "string" ? nodo.recurso : "",
       imagen,
       medidaHoja: nodo.medidaHoja || null,
@@ -2087,6 +2137,152 @@ function listaDeFilasReales(modelo) {
 // El glifo de robot que el drawable del tema pinta en `id/app_icon`. El JSON no trae los píxeles
 // del recurso, así que dentro del rect se compone una cuadrícula y un robot con la tinta de la
 // lista. No se usa para ningún otro id ni cuando el nodo ya trae imagen o recurso declarado.
+
+// Original artwork and configured Android 15 resource values: NOTICE-AOSP-ICONO.txt.
+const iconoPlataformaAosp35 = "AAAAAENelBNVapuwVmqa8VZrm/9Wa5v/XG+e/3OEq/9Wa5v/Vmub/1Zrm/9Wa5v/Vmub/2h6pf9oeqX/Vmub/1Zrm/9Wa5v/" +
+  "Vmub/1Zrm/90hKz/W2+e/1Zrm/9Wa5v/Vmub/1Zrm/9cb57/c4Sr/1Zrm/9Wa5v/Vmub/1Zrm/9Wa5v/aHql/2h6pf9Wa5v/" +
+  "Vmub/1Zrm/9Wa5v/Vmub/3SErP9bb57/Vmub/1Zrm/9WaprzVWqbvE1dkyEAAAAATU2ZCkxhlNtJX5P/SV+T/0lfk/9JX5P/" +
+  "T2SW/2h7pf9JX5P/SV+T/0lfk/9JX5P/SV+T/1xwnv9ccJ7/SV+T/0lfk/9JX5P/SV+T/0lfk/9pe6b/TmSW/0lfk/9JX5P/" +
+  "SV+T/0lfk/9PZJb/aHul/0lfk/9JX5P/SV+T/0lfk/9JX5P/XHCe/1xwnv9JX5P/SV+T/0lfk/9JX5P/SV+T/2l7pv9OZJb/" +
+  "SV+T/0lfk/9JX5P/SV+T/0thlOpJZJIcVWuZmUlfk/9HXZL/R12S/0ddkv9HXZL/TWKV/2Z5pP9HXZL/R12S/0ddkv9HXZL/" +
+  "R12S/1punf9abp3/R12S/0ddkv9HXZL/R12S/0ddkv9neaX/TGKV/0ddkv9HXZL/R12S/0ddkv9NYpX/Znmk/0ddkv9HXZL/" +
+  "R12S/0ddkv9HXZL/Wm6d/1punf9HXZL/R12S/0ddkv9HXZL/R12S/2d5pf9MYpX/R12S/0ddkv9HXZL/R12S/0lfk/9UaJqp" +
+  "Vmqa6Ulfk/9HXZL/R12S/0ddkv9HXZL/TWKV/2Z5pP9HXZL/R12S/0ddkv9HXZL/R12S/1punf9abp3/R12S/0ddkv9HXZL/" +
+  "R12S/0ddkv9neaX/TGKV/0ddkv9HXZL/R12S/0ddkv9NYpX/Znmk/0ddkv9HXZL/R12S/0ddkv9HXZL/Wm6d/1punf9HXZL/" +
+  "R12S/0ddkv9HXZL/R12S/2d5pf9MYpX/R12S/0ddkv9HXZL/R12S/0lfk/9WaprpVmub/0lfk/9HXZL/R12S/0ddkv9HXZL/" +
+  "TWKV/2Z5pP9HXZL/R12S/0ddkv9HXZL/R12S/1punf9abp3/R12S/0ddkv9HXZL/R12S/0ddkv9neaX/TGKV/0ddkv9HXZL/" +
+  "R12S/0ddkv9NYpX/Znmk/0ddkv9HXZL/R12S/0ddkv9HXZL/Wm6d/1punf9HXZL/R12S/0ddkv9HXZL/R12S/2d5pf9MYpX/" +
+  "R12S/0ddkv9HXZL/R12S/0lfk/9Wa5v/Vmub/0lfk/9HXZL/R12S/0ddkv9HXZL/TWKV/2Z5pP9HXZL/R12S/0ddkv9HXZL/" +
+  "R12S/1punf9abp3/R12S/0ddkv9HXZL/R12S/0ddkv9neaX/TGKV/0ddkv9HXZL/R12S/0ddkv9NYpX/Znmk/0ddkv9HXZL/" +
+  "R12S/0ddkv9HXZL/Wm6d/1punf9HXZL/R12S/0ddkv9HXZL/R12S/2d5pf9MYpX/R12S/0ddkv9HXZL/R12S/0lfk/9Wa5v/" +
+  "W3Ce/09klv9NYpX/TWKV/01ilf9NYpX/U2eY/2t9p/9NYpX/TWKV/01ilf9NYpX/TWKV/19zoP9fc6D/TWKV/01ilf9NYpX/" +
+  "TWKV/01ilf9sfaj/UmeY/01ilf9NYpX/TWKV/01ilf9TZ5j/a32n/01ilf9NYpX/TWKV/01ilf9NYpX/X3Og/19zoP9NYpX/" +
+  "TWKV/01ilf9NYpX/TWKV/2x9qP9SZ5j/TWKV/01ilf9NYpX/TWKV/09klv9bcJ7/c4Ss/2h6pf9meaT/Znmk/2Z5pP9meaT/" +
+  "a32n/4CQs/9meaT/Znmk/2Z5pP9meaT/Znmk/3aHrv92h67/Znmk/2Z5pP9meaT/Znmk/2Z5pP+BkLT/an2n/2Z5pP9meaT/" +
+  "Znmk/2Z5pP9rfaf/gJCz/2Z5pP9meaT/Znmk/2Z5pP9meaT/doeu/3aHrv9meaT/Znmk/2Z5pP9meaT/Znmk/4GQtP9qfaf/" +
+  "Znmk/2Z5pP9meaT/Znmk/2h6pf9zhKz/Vmub/0lfk/9HXZL/R12S/0ddkv9HXZL/TWKV/2Z5pP9HXZL/R12S/0ddkv9HXZL/" +
+  "R12S/1punf9abp3/R12S/0ddkv9HXZL/R12S/0ddkv9neaX/TGKV/0ddkv9HXZL/R12S/0ddkv9NYpX/Znmk/0ddkv9HXZL/" +
+  "R12S/0ddkv9HXZL/Wm6d/1punf9HXZL/R12S/0ddkv9HXZL/R12S/2d5pf9MYpX/R12S/0ddkv9HXZL/R12S/0lfk/9Wa5v/" +
+  "Vmub/0lfk/9HXZL/R12S/0ddkv9HXZL/TWKV/2Z5pP9HXZL/R12S/0ddkv9HXZL/R12S/1punf9abp3/R12S/0ddkv9HXZL/" +
+  "R12S/0ddkv9neaX/TGKV/0ddkv9HXZL/R12S/0ddkv9NYpX/Znmk/0ddkv9HXZL/R12S/0ddkv9HXZL/Wm6d/1punf9HXZL/" +
+  "R12S/0ddkv9HXZL/R12S/2d5pf9MYpX/R12S/0ddkv9HXZL/R12S/0lfk/9Wa5v/Vmub/0lfk/9HXZL/R12S/0ddkv9HXZL/" +
+  "TWKV/2Z5pP9HXZL/R12S/0ddkv9HXZL/R12S/1punf9abp3/R12S/0ddkv9HXZL/R12S/0ddkv9neaX/TGKV/0ddkv9HXZL/" +
+  "R12S/0ddkv9NYpX/Znmk/0ddkv9HXZL/R12S/0ddkv9HXZL/Wm6d/1punf9HXZL/R12S/0ddkv9HXZL/R12S/2d5pf9MYpX/" +
+  "R12S/0ddkv9HXZL/R12S/0lfk/9Wa5v/Vmub/0lfk/9HXZL/R12S/0ddkv9HXZL/TWKV/2Z5pP9HXZL/R12S/0ddkv9HXZL/" +
+  "R12S/1punf9abp3/R12S/0ddkv9HXZL/R12S/0ddkv9neaX/TGKV/0ddkv9HXZL/R12S/0ddkv9NYpX/Znmk/0ddkv9HXZL/" +
+  "R12S/0ddkv9HXZL/Wm6d/1punf9HXZL/R12S/0ddkv9HXZL/R12S/2d5pf9MYpX/R12S/0ddkv9HXZL/R12S/0lfk/9Wa5v/" +
+  "Vmub/0lfk/9HXZL/R12S/0ddkv9HXZL/TWKV/2Z5pP9HXZL/R12S/0ddkv9HXZL/R12S/1punf9abp3/R12S/0ddkv9HXZL/" +
+  "R12S/0ddkv9neaX/TGKV/0ddkv9HXZL/R12S/0ddkv9NYpX/Znmk/0ddkv9HXZL/R12S/0ddkv9HXZL/Wm6d/1punf9HXZL/" +
+  "R12S/0ddkv9HXZL/R12S/2d5pf9MYpX/R12S/0ddkv9HXZL/R12S/0lfk/9Wa5v/Z3ql/1xvnv9abp3/Wm6d/1punf9abp3/" +
+  "X3Kg/3aHrf9abp3/Wm6d/1punf9abp3/srzR/7nC1f9sfqj/Wm6d/1punf9abp3/Wm6d/1punf93h67/XnKg/1punf9abp3/" +
+  "Wm6d/1punf9fcqD/doet/1punf9abp3/Wm6d/1punf9abp3/boCo/77G2f+qtMz/Wm6d/1punf9abp3/Wm6d/3eHrv9ecqD/" +
+  "Wm6d/1punf9abp3/Wm6d/1xvnv9neqX/Z3ql/1xvnv9abp3/Wm6d/1punf9abp3/X3Kg/3aHrf9abp3/Wm6d/1ltnP96iq//" +
+  "///////////Izt7/YnWi/1punf9abp3/Wm6d/1punf93h67/XnKg/1punf9abp3/Wm6d/1punf9fcqD/doet/1punf9abp3/" +
+  "Wm6d/1punf9kdqL/z9Xj///////+/v//bX+o/1ltnP9abp3/Wm6d/3eHrv9ecqD/Wm6d/1punf9abp3/Wm6d/1xvnv9neqX/" +
+  "Vmub/0lfk/9HXZL/R12S/0ddkv9HXZL/TWKV/2Z5pP9HXZL/R12S/0Zckf9MYZT/zNLg///////8/P3/ucHV/0hdkv9HXZL/" +
+  "R12S/0ddkv9neaX/TGKV/1ltnf9neaX/Z3ml/1ltnf9NYpX/Znmk/0ddkv9HXZL/R12S/0tglP/Bydv//P3+///////Ax9n/" +
+  "SV+S/0Zckf9HXZL/R12S/2d5pf9MYpX/R12S/0ddkv9HXZL/R12S/0lfk/9Wa5v/Vmub/0lfk/9HXZL/R12S/0ddkv9HXZL/" +
+  "TWKV/2Z5pP9HXZL/R12S/0ZckP9FW4//V2qY/9bb5v///////////7jA1f9SZpj/YnSh/42au//S1+T/8/T4////////////" +
+  "///////////y9Pj/0Nbj/4uZuv9gc6D/U2iZ/8DH2v///////////9DV4v9TZ5b/RVuP/0ZckP9HXZL/R12S/2d5pf9MYpX/" +
+  "R12S/0ddkv9HXZL/R12S/0lfk/9Wa5v/Vmub/0lfk/9HXZL/R12S/0ddkv9HXZL/TWKV/2Z5pP9HXZL/RlyR/0ZckP9FWo7/" +
+  "RFmM/2Z4oP/U2eX///////r7/P/b4Or/7O70//3+/v////////////////////////////////////////////3+/v/r7fP/" +
+  "3ODq//v8/f//////ytDe/2J0nf9EWYz/RVuP/0ZckP9HXZL/R12S/2d5pf9MYpX/R12S/0ddkv9HXZL/R12S/0lfk/9Wa5v/" +
+  "Vmub/0lfk/9HXZL/R12S/0ddkv9HXZL/TWKV/2Z5pP9HXZL/R12S/0ZckP9FW4//RFmM/1Volf9sfKP/6uzy////////////" +
+  "///////////////////////////////////////////////////////////////////////////l6O//aHig/1Volf9EWYz/" +
+  "RVuP/0ZckP9HXZL/R12S/2d5pf9MYpX/R12S/0ddkv9HXZL/R12S/0lfk/9Wa5v/Vmub/0lfk/9HXZL/R12S/0ddkv9HXZL/" +
+  "TWKV/2Z5pP9HXZL/R12S/0Zckf9GW5D/RVqO/1Zplv+ttsz/+Pn7////////////////////////////////////////////" +
+  "///////////////////////////////////////////4+fv/rLbL/1Zplv9FWo7/RlyQ/0Zckf9HXZL/R12S/2d5pf9MYpX/" +
+  "R12S/0ddkv9HXZL/R12S/0lfk/9Wa5v/c4Ws/2l7pv9neaX/Z3ml/2d5pf9neaX/bH2n/4GQtP9neaX/Z3ml/2Z4pP9meKT/" +
+  "a3yl/8PK2///////////////////////////////////////////////////////////////////////////////////////" +
+  "/////////////////////8LJ2f9rfKX/Znik/2Z4pP9neaX/Z3ml/4GQtP9rfaf/Z3ml/2d5pf9neaX/Z3ml/2l7pv9zhaz/" +
+  "W2+e/05klv9MYpX/TGKV/0xilf9MYpX/UmaY/2p9pv9MYpX/TGKV/0thlP9LYZT/oKzG//v8/f//////////////////////" +
+  "//////////////////////////////////////////////////////////////////////////////////////v8/f+fq8X/" +
+  "S2GU/0thlP9MYpX/TGKV/2t9p/9RZpj/TGKV/0xilf9MYpX/TGKV/05klv9bb57/Vmub/0lfk/9HXZL/R12S/0ddkv9HXZL/" +
+  "TWKV/2Z5pP9HXZL/R12S/0Zckf92hq3//f3+///////////////////////9/f7//f3+////////////////////////////" +
+  "///////////////////////////9/f7//f3+///////////////////////9/f7/dYWs/0Zckf9HXZL/R12S/2d5pf9MYpX/" +
+  "R12S/0ddkv9HXZL/R12S/0lfk/9Wa5v/Vmub/0lfk/9HXZL/R12S/0ddkv9HXZL/TWKV/2Z5pP9HXZL/R12S/1Nomf/W2+f/" +
+  "//////////////////////Hz9/+IlLP/gY6u/+3v9P///////////////////////////////////////////+3v9P+Bjq7/" +
+  "iJSz//Hz9///////////////////////1trm/1Jnl/9HXZL/R12S/2d5pf9MYpX/R12S/0ddkv9HXZL/R12S/0lfk/9Wa5v/" +
+  "Vmub/0lfk/9HXZL/R12S/0ddkv9HXZL/TWKV/2Z5pP9HXZL/RlyR/3qKsP/6+vz//////////////////////9PY4/9FWYn/" +
+  "QlaH/8rQ3v///////////////////////////////////////////8rQ3v9CVof/RVmJ/9PY4///////////////////////" +
+  "+vr8/3iHq/9GW5D/R12S/2d5pf9MYpX/R12S/0ddkv9HXZL/R12S/0lfk/9Wa5v/Vmub/0lfk/9HXZL/R12S/0ddkv9HXZL/" +
+  "TWKV/2Z5pP9GXJH/RlyQ/8fN3f///////////////////////////+3v9P91hKj/bn6k/+jq8f//////////////////////" +
+  "/////////////////////+jq8f9ufqT/dYSo/+3v9P///////////////////////////8bM3P9DWYv/RluQ/2d5pf9MYpX/" +
+  "R12S/0ddkv9HXZL/R12S/0lfk/9Wa5v/W3Ce/09klv9NYpX/TWKV/01ilf9NYpX/U2eY/2t9p/9MYZT/Wm2b//v7/f//////" +
+  "////////////////////////////////////////////////////////////////////////////////////////////////" +
+  "//////////////////////////////////////v7/f9Xapb/Sl6P/2t8pv9SZ5j/TWKV/01ilf9NYpX/TWKV/09klv9bcJ7/" +
+  "c4Ss/2h6pf9meaT/Znmk/2Z5pP9meaT/a32n/4CQs/9leKL/mqbC////////////////////////////////////////////" +
+  "////////////////////////////////////////////////////////////////////////////////////////////////" +
+  "//////////+Xo77/YnWe/32Mr/9pfKb/Znmk/2Z5pP9meaT/Znmk/2h6pf9zhKz/Vmub/0lfk/9HXZL/R12S/0ddkv9HXZL/" +
+  "TWKV/2V4o/9GXJD/q7XM////////////////////////////////////////////////////////////////////////////" +
+  "//////////////////////////////////////////////////////////////////////////+qtMv/RFqN/2R2of9KYJL/" +
+  "RlyR/0ddkv9HXZL/R12S/0lfk/9Wa5v/Vmub/0lfk/9HXZL/R12S/0ddkv9HXZL/TWKV/2V4o/9GW5D/wsna////////////" +
+  "////////////////////////////////////////////////////////////////////////////////////////////////" +
+  "///////////////////////////////////////////ByNn/RFqN/2R2of9KYJL/RVuP/0Zckf9HXZL/R12S/0lfk/9Wa5v/" +
+  "Vmub/0lfk/9HXZL/R12S/0ddkv9HXZL/TWKV/2V4o/9FW4//qbLJ/83S3f/N0dz/zdHc/9HV3v/R1d//zdLd/83S3f/N0t3/" +
+  "zdLd/83S3f/U2OH/z9Pe/83S3f/O0t7/ztLe/87S3v/P1N//1dni/87T3v/O097/ztPf/87T3//O09//09fh/9PX4v/P1OD/" +
+  "z9Tg/8/U4f+ps8r/RFqN/2R2of9KYJL/RVuP/0Vbj/9GXJH/R12S/0lfk/9Wa5v/Vmub/0lfk/9HXZL/R12S/0ddkv9HXZL/" +
+  "TWKV/2V4o/9FW4//Q1iK/ztOe/84SnT/OEp0/0hYfv9IWH7/OUt3/zpMd/86THj/O015/ztNef9VZIn/P1J9/ztOe/88Tnv/" +
+  "PE98/zxPfP9CVID/WGiO/z1Qfv8+UX//PlF//z5RgP8+UoD/T2GL/1Bhi/8/U4L/QFSE/0FVhv9DV4r/RFqN/2R2of9KYJL/" +
+  "RVuP/0Vbj/9GW5D/RlyR/0lfk/9Wa5v/Vmub/0lfk/9HXZL/R12S/0ddkv9HXZL/TWKV/2V4o/9FW4//RFqN/0JXiP88Tnv/" +
+  "Okx3/0pagf9KW4L/O015/ztNev87TXr/O057/zxOe/9XZ4z/QVN//z1Pff89UH7/PVB+/z5Rf/9DVYL/WWqQ/z5SgP8+UoH/" +
+  "P1OC/z9Tgv9AU4P/UWOO/1Fkjv9AVYX/QVaH/0JWiP9DWIv/RFqN/2V3ov9KYJL/RVuP/0ZbkP9GW5D/RluQ/0hekv9Wa5v/" +
+  "Z3ql/1xvnv9abp3/Wm6d/1punf9abp3/X3Kg/3WGrP9ZbZv/V2uZ/1dqmP9VaJX/TmCJ/1tqjv9bao7/TF6G/01ehv9NXof/" +
+  "Tl+I/05gif9odpj/UmSN/09hi/9QYoz/UGKM/1Fjjf9VZpD/a3qd/1Jkj/9SZJD/UmWQ/1Nlkf9TZpH/ZHWc/2R1nf9VZ5T/" +
+  "VWiV/1Zplv9Wapf/V2uZ/3WEq/9ccJ3/WGya/1hsm/9YbJv/WGyb/1ptnP9meaT/Z3ql/1xvnv9abp3/Wm6d/1punf9abp3/" +
+  "X3Kg/3WGrP9ZbZz/WW2b/1hsm/9YbJr/V2qY/2Bwlv9ebZL/T2GK/09hi/9QYYv/UGKM/1Fjjf9rep3/VWeR/1Jkj/9SZJD/" +
+  "UmWQ/1Nmkf9YaZT/bn6i/1Rnk/9VZ5T/VWiV/1Zplv9WaZb/Z3ih/2d4of9Xapj/V2qY/1dqmP9Ya5n/WGya/3WEq/9ccJ7/" +
+  "WGyb/1hsm/9YbJv/WGyb/1tunP9meaP/Vmub/0lfk/9HXZL/R12S/0ddkv9HXZL/TWKV/2Z5pP9GXJH/RlyR/0Zckf9GXJH/" +
+  "RlyR/1hsmv9SZZD/P1OD/0BTg/9AVIT/QFWF/0BVhf9eb5j/RlqJ/0JWh/9CVoj/QleI/0NXiv9JXY3/YXOc/0NZi/9EWYz/" +
+  "RFqN/0Rajf9FWo7/WGuZ/1hrmf9FW4//RVuP/0Vbj/9FW4//RVuP/2V3o/9LYJP/RluQ/0ZbkP9GW5D/RluQ/0hekf9Vapn/" +
+  "Vmub/0lfk/9HXZL/R12S/0ddkv9HXZL/TWKV/2Z5pP9HXZL/R12S/0ddkv9HXZL/R12S/1punf9ZbZv/QlaH/0BUhP9AVYX/" +
+  "QVWG/0FVhv9fcJn/RluL/0JXiP9CV4n/Q1eK/0NYiv9JXY7/YnSd/0RZjP9EWo3/RVqO/0Vajv9FW4//WGuZ/1hsmv9FW4//" +
+  "RVuP/0Vbj/9GW5D/RluQ/2V3o/9LYJP/RluQ/0ZbkP9GXJD/RlyQ/0hekf9Vapn/Vmub/0lfk/9HXZL/R12S/0ddkv9HXZL/" +
+  "TWKV/2Z5pP9HXZL/R12S/0ddkv9HXZL/R12S/1punf9abp3/RlyQ/0JXiP9BVYb/QVWG/0FWh/9gcJr/R1uL/0JXif9DV4r/" +
+  "Q1iK/0NZi/9JXY7/YnSe/0RZjP9FWo7/RVqO/0Vbj/9FW4//WGya/1hsmv9FW4//RVuP/0Vbj/9GW5D/RluQ/2V3o/9LYJP/" +
+  "RluQ/0ZckP9GXJD/RlyQ/0hekf9Vapn/Vmub/0lfk/9HXZL/R12S/0ddkv9HXZL/TWKV/2Z5pP9HXZL/R12S/0ddkv9HXZL/" +
+  "R12S/1punf9abp3/R12S/0ZckP9CV4n/QlaH/0JWiP9gcZr/R1yM/0NXiv9DWIr/Q1iL/0NZi/9KXo//YnWe/0Vajv9FWo7/" +
+  "RVuP/0Vbj/9FW4//WGya/1hsmv9FW4//RluQ/0ZbkP9GW5D/RluQ/2V3o/9LYJP/RlyQ/0ZckP9GXJD/RlyQ/0hekf9Vapr/" +
+  "Vmub/0lfk/9HXZL/R12S/0ddkv9HXZL/TWKV/2Z5pP9HXZL/R12S/0ddkv9HXZL/R12S/1punf9abp3/R12S/0ddkv9GXJH/" +
+  "Q1iK/0JWiP9gcZv/R1yM/0NYiv9DWIv/Q1mL/0RZjP9KXpD/YnWe/0Vajv9FW4//RVuP/0Vbj/9FW4//WGya/1hsmv9FW4//" +
+  "RluQ/0ZbkP9GW5D/RluQ/2V3o/9LYJP/RlyQ/0ZckP9GXJD/RlyQ/0hekv9Vapr/c4Ws/2l7pv9neaX/Z3ml/2d5pf9neaX/" +
+  "bH2n/4GQtP9neaX/Z3ml/2d5pf9neaX/Z3ml/3eHrv93h67/Z3ml/2d5pf9neaX/Znik/2Jznf95iKr/ZXae/2Jznf9idJ7/" +
+  "Y3Sf/2N1n/9peaL/fYyv/2R2of9kdqH/ZXei/2V3ov9ld6L/dYSr/3WEq/9ld6P/ZXej/2V3o/9ld6P/ZXej/3+Osf9qfKX/" +
+  "Znij/2Z4o/9meKP/Znij/2h6pf9yhKv/W2+e/05klv9MYpX/TGKV/0xilf9MYpX/UmaY/2p9pv9MYpX/TGKV/0xilf9MYpX/" +
+  "TGKV/19yoP9fcqD/TGKV/0xilf9MYpX/TGKV/0thlP9neKH/TWGQ/0hdjv9JXo//SV6P/0lfkP9QY5T/Z3qi/0pgkv9KYJL/" +
+  "SmCS/0pgkv9KYJL/XXCd/11wnf9LYJP/S2CT/0tgk/9LYJP/S2CT/2p8pf9QZZb/S2GT/0thk/9LYZT/S2GU/01jlf9abp3/" +
+  "Vmub/0lfk/9HXZL/R12S/0ddkv9HXZL/TWKV/2Z5pP9HXZL/R12S/0ddkv9HXZL/R12S/1punf9abp3/R12S/0ddkv9HXZL/" +
+  "R12S/0ddkv9meKT/SV6Q/0RZjP9EWo3/RVqO/0Vajv9LYJL/ZHag/0Vbj/9FW4//RVuP/0Vbj/9FW4//WGya/1hsm/9GW5D/" +
+  "RluQ/0ZbkP9GXJD/RlyQ/2Z4o/9LYZP/RlyQ/0ZckP9GXJH/RlyR/0hekv9Vapr/Vmub/0lfk/9HXZL/R12S/0ddkv9HXZL/" +
+  "TWKV/2Z5pP9HXZL/R12S/0ddkv9HXZL/R12S/1punf9abp3/R12S/0ddkv9HXZL/R12S/0ddkv9neaX/S2GU/0Vajv9FWo7/" +
+  "RVqO/0Vbj/9LYJL/ZHag/0Vbj/9FW4//RVuP/0Vbj/9GW5D/WGyb/1hsm/9GW5D/RluQ/0ZbkP9GXJD/RlyQ/2Z4o/9LYZP/" +
+  "RlyQ/0Zckf9GXJH/RlyR/0hekv9Vapr/Vmub/0lfk/9HXZL/R12S/0ddkv9HXZL/TWKV/2Z5pP9HXZL/R12S/0ddkv9HXZL/" +
+  "R12S/1punf9abp3/R12S/0ddkv9HXZL/R12S/0ddkv9neaX/TGKV/0ddkv9FW4//RVuP/0Vbj/9LYJL/ZHeh/0Vbj/9FW4//" +
+  "RVuP/0ZbkP9GW5D/WGyb/1hsm/9GW5D/RluQ/0ZckP9GXJD/RlyQ/2Z4o/9LYZP/RlyR/0Zckf9GXJH/RlyR/0hekv9Vapr/" +
+  "Vmqcr0lfk/9HXZL/R12S/0ddkv9HXZL/TWKV/2Z5pP9HXZL/R12S/0ddkv9HXZL/R12S/1punf9abp3/R12S/0ddkv9HXZL/" +
+  "R12S/0ddkv9neaX/TGKV/0ddkv9HXZL/RluQ/0Vbj/9LYJL/ZHeh/0Vbj/9FW4//RluQ/0ZbkP9GW5D/WGyb/1hsm/9GXJD/" +
+  "RlyQ/0ZckP9GXJD/RlyQ/2Z4o/9LYZT/RlyR/0Zckf9GXJH/RlyR/0lfk/9VapvBTV2TIUthk+9JX5P/SV+T/0lfk/9JX5P/" +
+  "T2SW/2h7pf9JX5P/SV+T/0lfk/9JX5P/SV+T/1xwnv9ccJ7/SV+T/0lfk/9JX5P/SV+T/0lfk/9pe6b/TmSW/0lfk/9JX5P/" +
+  "SV+T/0hdkf9NYpP/Znmi/0hdkf9HXZD/SF2R/0hdkf9IXZH/Wm6c/1tvnP9IXpH/SF6R/0hekf9IXpL/SF6S/2h6pf9NY5X/" +
+  "SF6S/0hekv9IXpL/SV+T/0thk/1SZ5w+AAAAAExnmCVWapyvVmqa8VZrm/9Wa5v/XG+e/3OEq/9Wa5v/Vmub/1Zrm/9Wa5v/" +
+  "Vmub/2h6pf9oeqX/Vmub/1Zrm/9Wa5v/Vmub/1Zrm/90hKz/W2+e/1Zrm/9Wa5v/Vmub/1Zrm/9abZz/cYGo/1Rpmf9UaZn/" +
+  "VGmZ/1Rpmf9UaZn/Znij/2d5o/9Vapn/VWqZ/1Vqmf9Vapr/VWqa/3ODq/9abp3/VWqa/1Vqmv9WaprxVWmawFRpmz0AAAAA";
+const bitmapsAosp35 = new WeakMap();
+function bitmapIconoPlataformaAosp35(documento) {
+  if (!documento) return null;
+  if (bitmapsAosp35.has(documento)) return bitmapsAosp35.get(documento);
+  const bitmap = documento.createElement("canvas");
+  bitmap.width = bitmap.height = 48;
+  const ctx = bitmap.getContext("2d");
+  if (!ctx) return null;
+  const imagen = ctx.createImageData(48, 48);
+  const datos = atob(iconoPlataformaAosp35);
+  for (let i = 0; i < datos.length; i++) imagen.data[i] = datos.charCodeAt(i);
+  ctx.putImageData(imagen, 0, 0);
+  bitmapsAosp35.set(documento, bitmap);
+  return bitmap;
+}
+
 function pintarRobotDeLista(ctx, x, y, ancho, alto) {
   ctx.save();
   ctx.fillStyle = "#505f81";
@@ -2355,7 +2551,7 @@ function pintarDialogoConContenido(ctx, capa, marco, tema) {
     zonas.push({id:editable?.id || "dialogo/" + ref, x:x+izq, y:y+sup,
       ancho:der-izq, alto:inf-sup, editable:!!editable, texto:editable?.texto});
   }
-  return {botones:zonas.filter(z => !z.editable).length, zonas};
+  return {botones:zonas.filter(z => !z.editable).length, zonas, limites:{x,y,ancho,alto}, fondo:marco};
 }
 
 // Capa final de un AlertDialog que el intérprete dejó abierto. Se oscurece solo el marco de la
@@ -2463,7 +2659,7 @@ function pintarDialogo(ctx, capa, marcoRect, tema) {
   }
   ctx.restore();
   ctx.restore();
-  return {botones:botones.length,zonas};
+  return {botones:botones.length,zonas,limites:{x,y,ancho:anchoCaja,alto:altoCaja},fondo:marcoRect};
 }
 
 // Pinta el modelo en el canvas. `medir` existe para las pruebas: permite fijar la caja lógica sin
@@ -2689,10 +2885,8 @@ export function pintarModelo(canvas, modelo, medir) {
     // Publica la caja y el color exactos que verá el campo DOM al recibir foco.
     // Es metadato del rect pintado, no una mutación del modelo ni del layout.
     if (TIPOS_CON_TECLADO.has(r.tipo)) {
-      const fondo = r.fondo && !r.fondoCabecera ? colorParaPintar(r.fondo, tema.fondo) : colorCampoDe(tema);
-      r.campoEditable = {alto: altoFondo, fondo,
-        texto: colorParaPintar(r.colorTexto !== TEMA_APARATO.texto ? r.colorTexto : tema.texto, tema.texto),
-        pista: colorPistaSobre(fondo), px: medida?.px, fuente: FUENTE_APP};
+      r.campoEditable = {alto: altoFondo, ...aparienciaCampo(r, altoFondo, escalaTexto, tema),
+        texto: colorParaPintar(r.colorTexto, tema.texto), px: medida?.px, fuente: FUENTE_APP};
     }
     // Un TextView sin `android:background` no pinta nada: deja ver el fondo blanco del tema.
     // El Button sin fondo declarado sí pinta el gris de Widget.Material.Button medido en ART.
@@ -2711,21 +2905,11 @@ export function pintarModelo(canvas, modelo, medir) {
     } else if (r.boton && !r.fondoCabecera) {
       pintarFondoBoton(ctx, r.creceAlto && altoFondo > r.alto ? { ...r, alto: altoFondo } : r,
         marcoRect.escala);
-    } else if (TIPOS_CON_TECLADO.has(r.tipo)) {
-      // Un EditText sin fondo declarado deja ver el blanco del tema, nunca el gris del botón, y
-      // lleva un subrayado inferior de 1dp escalada: es lo que lo distingue de un TextView en ART.
-      ctx.fillStyle = colorCampoDe(tema);
-      ctx.fillRect(r.x, r.y, r.ancho, altoFondo);
-      // HIPÓTESIS (sin medición propia): el color del subrayado es el del texto del tema. No se ha
-      // medido en el aparato el tono exacto del EditText de Theme.DeviceDefault.Light, así que se
-      // reutiliza `colorTexto`/`texto` del tema en vez de inventar un literal nuevo.
-      const grosorSubrayado = Math.max(1, marcoRect.escala);
-      ctx.strokeStyle = colorParaPintar(r.colorTexto, tema.texto);
-      ctx.lineWidth = grosorSubrayado;
-      ctx.beginPath();
-      ctx.moveTo(r.x, r.y + altoFondo - grosorSubrayado / 2);
-      ctx.lineTo(r.x + r.ancho, r.y + altoFondo - grosorSubrayado / 2);
-      ctx.stroke();
+    } else if (r.campoEditable?.raya) {
+      const { normal, margen, abajo, grosor } = r.campoEditable.raya;
+      ctx.fillStyle = normal;
+      ctx.fillRect(r.x + margen, r.y + altoFondo - abajo - grosor,
+        Math.max(1,r.ancho - 2*margen), grosor);
     }
     // ART no pone ningún borde alrededor de las vistas que tienen oyente: antes se dibujaba aquí
     // un píxel de acento que en el aparato no existe. La lista de vistas que responden sigue en el
@@ -2746,10 +2930,11 @@ export function pintarModelo(canvas, modelo, medir) {
     // rechazaba y dejaba la fila vacía. El panel también puede entregar un ImageBitmap leído del
     // OPFS del proyecto; las dos formas se pintan aquí, sin URL ni ruta fija.
     const enLinea = esImagenEnLinea(r.imagen);
-    const bitmap = enLinea ? imagenDePixeles(r.imagen) : null;
+    const bitmap = enLinea ? imagenDePixeles(r.imagen)
+      : r.iconoSistema && !r.imagen && !r.recurso ? bitmapIconoPlataformaAosp35(ctx.canvas?.ownerDocument) : null;
     // El icono del adaptador no viaja en el JSON: sin drawable declarado se compone el robot del
     // tema (limitación documentada en `pintarRobotDeLista`). Ningún otro ImageView se inventa.
-    if (enListaPintada(r) && ID_APP_ICON.test(r.id) && !r.imagen && !r.recurso) {
+    if (!r.iconoSistema && enListaPintada(r) && ID_APP_ICON.test(r.id) && !r.imagen && !r.recurso) {
       pintarRobotDeLista(ctx, r.x, r.y, r.ancho, r.alto);
     }
     let xTextoFinal = xTexto;
@@ -2829,7 +3014,7 @@ export function pintarModelo(canvas, modelo, medir) {
       // Lo que el nodo declaró gana siempre; la pista, en cambio, se lee por contraste con el
       // campo que la contiene y no por la tinta del tema de la app.
       const enLista = enListaPintada(r);
-      ctx.fillStyle = esPista ? colorPistaSobre(colorCampoDe(tema))
+      ctx.fillStyle = esPista ? (r.campoEditable?.pista || colorPistaSobre(tema.fondo))
         : enLista && !r.colorTextoDeclarado && r.colorTexto === TEMA_APARATO.texto
           ? listaPintada.tinta
           : colorParaPintar(r.colorTexto && ((enLista && r.colorTextoDeclarado) || r.colorTexto !== TEMA_APARATO.texto)

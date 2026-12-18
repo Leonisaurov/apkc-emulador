@@ -50,3 +50,15 @@ assert.deepEqual(objetivoDialogoAndroid(dibujo,{x:80,y:100}), {zona:null});
 assert.deepEqual(objetivoDialogoAndroid(dibujo,{x:15,y:20}), {zona:null});
 assert.equal(objetivoDialogoAndroid({...dibujo,modelo:{}},{x:30,y:100}), null);
 console.log("Los botones del diálogo usan la geometría pintada; fuera no hay clic a la Activity");
+
+const cancelar = "dialogo/afuera-7";
+const flotante = {...dibujo,modelo:{dialogoVista:{cancelarFuera:cancelar}},dialogo:{
+  zonas:[zona], limites:{x:5,y:80,ancho:92,alto:55},fondo:{x:0,y:0,ancho:100,alto:200}
+}};
+assert.deepEqual(objetivoDialogoAndroid(flotante,{x:30,y:100}), {zona});
+assert.deepEqual(objetivoDialogoAndroid(flotante,{x:85,y:100}), {zona:null});
+assert.deepEqual(objetivoDialogoAndroid(flotante,{x:85,y:50}), {zona:null,cancelar});
+assert.deepEqual(objetivoDialogoAndroid(flotante,{x:100,y:50}), {zona:null});
+assert.deepEqual(objetivoDialogoAndroid(flotante,{x:NaN,y:50}), {zona:null});
+assert.deepEqual(objetivoDialogoAndroid({...flotante,modelo:{dialogoVista:{}}},{x:85,y:50}), {zona:null});
+console.log("Solo el fondo dentro del dispositivo pide cancelar la generación pintada");

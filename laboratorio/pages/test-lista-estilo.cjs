@@ -82,10 +82,10 @@ const server = http.createServer((req, res) => {
           }
           return { outside:pix(155,8), list:pix(155,34), below:pix(155,110), foreground };
         }
-        function measureDialog(legacy) {
+        function measureDialog(legacy, stock = false, declared = false) {
           const rect=(x,y,ancho,alto)=>({x,y,ancho,alto});
           const action={tipo:"ImageView",idRef:"0x7f02000b",
-            imagen:{ancho:1,alto:1,pixeles:["#ff7700ff"]},visible:true,oyente:true,rect:rect(87,10,24,24)};
+            iconoSistema:stock, imagen:!stock || declared ? {ancho:1,alto:1,pixeles:["#ff7700ff"]} : undefined,visible:true,oyente:true,rect:rect(87,10,24,24)};
           const contenido={ancho:120,alto:44,raiz:{tipo:"LinearLayout",fondo:"#223344",
             visible:true,rect:rect(0,0,120,44),hijos:[
               {tipo:"TextView",texto:"Nombre",color:"#eeeeee",visible:true,rect:rect(4,4,75,35)},action
@@ -98,11 +98,14 @@ const server = http.createServer((req, res) => {
           const z=out.dialogo?.zonas?.[0];
           const sample=(x,y)=>[...ctx.getImageData(x,y,1,1).data].slice(0,3);
           return {id:z?.id,ancho:z?.ancho,alto:z?.alto,
-            modal:sample(22,39), art:z&&sample(Math.floor(z.x+z.ancho/2),Math.floor(z.y+z.alto/2))};
+            modal:sample(22,39), art:z&&sample(Math.floor(z.x+z.ancho/2),Math.floor(z.y+z.alto/2)),
+            ...(stock && z ? { tienePaleta: [...Array(15)].some((_, i) => {
+              const p = sample(z.x+4, z.y+4+i); return p[0]===71 && p[1]===93 && p[2]===146;
+            }) } : {})};
         }
         const icono = { ancho: 8, alto: 8, pixeles: Array(64).fill("#24ab42ff") };
         return [measure("#f6e8c0", "#30323a"), measure(undefined, "#30323a"), measure(undefined,undefined),
-          measureSparse(0), measureSparse(1), measureSparse(1, icono), ...[0,1,2].map(measureInherited), measureDialog(false), measureDialog(true)];
+          measureSparse(0), measureSparse(1), measureSparse(1, icono), ...[0,1,2].map(measureInherited), measureDialog(false), measureDialog(true), measureDialog(false,true), measureDialog(false,true,true)];
       });
       assert.deepEqual(result[0].row,[246,232,192],"explicit list background pixel");
       assert.deepEqual(result[0].separator,[234,220,180],"separator against declared background");
@@ -127,6 +130,8 @@ const server = http.createServer((req, res) => {
       assert.deepEqual(result[9],{id:"dialogo/vista-7f02000b",ancho:24,alto:24,
         modal:[34,51,68],art:[255,119,0]},"native custom panel owns colors, artwork and hit box");
       assert.equal(result[10].id,"dialogo/positivo","AlertDialog keeps its built-in button path");
+      assert.equal(result[11].tienePaleta,true,"dialog paints the pinned AOSP default without a list heuristic");
+      assert.deepEqual(result[12].art,[255,119,0],"declared/native drawable takes precedence even over an inconsistent stock marker");
       await context.close();
     }
     console.log("CHROMIUM_LIST_DECLARED_STYLE_PIXELS_OK desktop+touch");

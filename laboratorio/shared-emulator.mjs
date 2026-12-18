@@ -101,6 +101,14 @@ export function objetivoDialogoAndroid(dibujo, {x,y} = {}) {
   const zonas = dibujo.dialogo?.zonas;
   const zona = Number.isFinite(x) && Number.isFinite(y) && Array.isArray(zonas)
     ? zonas.find(z => x >= z.x && x < z.x + z.ancho && y >= z.y && y < z.y + z.alto) : null;
+  // A background tap may cancel only the dialog painted in this frame.
+  const contiene = r => r && x >= r.x && x < r.x + r.ancho && y >= r.y && y < r.y + r.alto;
+  const {fondo,limites} = dibujo.dialogo || {};
+  const cancelar = dibujo.modelo.dialogoVista.cancelarFuera;
+  if (!zona && limites && contiene(fondo) && !contiene(limites) &&
+      typeof cancelar === 'string' && /^dialogo\/afuera-[1-9]\d{0,19}$/.test(cancelar)) {
+    return {zona:null,cancelar};
+  }
   return {zona:zona ?? null};
 }
 

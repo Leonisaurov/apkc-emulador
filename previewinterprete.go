@@ -212,6 +212,7 @@ type recursoVista struct {
 	Recurso         string `json:"recurso"`
 	Nombre          string `json:"nombre,omitempty"`
 	ReemplazaImagen bool   `json:"reemplazaImagen,omitempty"`
+	IconoSistema    bool   `json:"iconoSistema,omitempty"`
 	// Imagen son los píxeles de una Bitmap que la app entregó a ImageView.setImageBitmap.
 	// El muestreo se limita al mismo presupuesto que los drawables del APK.
 	Imagen *imagenVista `json:"imagen,omitempty"`
@@ -242,11 +243,12 @@ type contenidoDialogoVista struct {
 }
 
 type dialogoVista struct {
-	Contenido *contenidoDialogoVista `json:"contenido,omitempty"`
-	Campos    []campoDialogoVista    `json:"campos,omitempty"`
-	Titulo    string                 `json:"titulo,omitempty"`
-	Mensaje   string                 `json:"mensaje,omitempty"`
-	Botones   []botonDialogo         `json:"botones,omitempty"`
+	CancelarFuera string                 `json:"cancelarFuera,omitempty"`
+	Contenido     *contenidoDialogoVista `json:"contenido,omitempty"`
+	Campos        []campoDialogoVista    `json:"campos,omitempty"`
+	Titulo        string                 `json:"titulo,omitempty"`
+	Mensaje       string                 `json:"mensaje,omitempty"`
+	Botones       []botonDialogo         `json:"botones,omitempty"`
 }
 
 // botonDialogo es un botón de un diálogo: su papel (`positivo`, `negativo` o `neutro`, que es el
@@ -300,6 +302,7 @@ type filaPintada struct {
 	Texto         string
 	Textos        map[uint32]string
 	iconosLocales map[uint32]*image.NRGBA
+	iconosSistema map[uint32]bool
 }
 
 // listaPintada es una lista del modelo con sus filas ya ejecutadas, en el orden del adaptador.
@@ -1586,7 +1589,8 @@ type maquinaDalvik struct {
 	bundleInicial *objetoDalvik
 	// dialogos es la pila de `AlertDialog` propios abiertos en esta pantalla, del más antiguo al
 	// que está delante; pulsar un botón cierra el de arriba, como el framework
-	dialogos []*objetoDalvik
+	dialogos      []*objetoDalvik
+	serialDialogo uint64
 	// menu es el menú de opciones que `onCreateOptionsMenu` construyó para esta pantalla; nil hasta
 	// que el guion pide abrirlo. `menuAbierto` es si quedó desplegado y `menuSeleccionado`, el id del
 	// último ítem que se pulsó (ya cerrado).
@@ -1817,11 +1821,12 @@ const codigoPeticionHelper int32 = -1
 // campo `apps` del JSON cuando la ROM lo trae (las apps instaladas reales de la página); sin ese
 // campo se usa la lista sembrada de compatibilidad, que es contenido literal del oráculo del cell.
 type appInstaladaSembrada struct {
-	paquete     string
-	etiqueta    string
-	actividad   string
-	iconoSHA256 string
-	icono       *image.NRGBA
+	paquete         string
+	etiqueta        string
+	actividad       string
+	iconoSHA256     string
+	icono           *image.NRGBA
+	iconoPorDefecto bool
 }
 
 // appsSembradas son las seis apps de la ROM sin `apps`, conservadas para las pruebas antiguas y para
@@ -1882,8 +1887,9 @@ func appsDelPackageManager(m *maquinaDalvik) []appInstaladaSembrada {
 func paqueteSembrado(app appInstaladaSembrada) *objetoDalvik {
 	ruta := "/data/app/" + app.paquete + "/base.apk"
 	info := &objetoDalvik{clase: "Landroid/content/pm/ApplicationInfo;", campos: map[string]any{
-		"app.etiqueta":   app.etiqueta,
-		"app.iconoLocal": app.icono,
+		"app.etiqueta":        app.etiqueta,
+		"app.iconoLocal":      app.icono,
+		"app.iconoPorDefecto": app.iconoPorDefecto,
 		"Landroid/content/pm/ApplicationInfo;.packageName":     cadenaObjeto(app.paquete),
 		"Landroid/content/pm/ApplicationInfo;.sourceDir":       cadenaObjeto(ruta),
 		"Landroid/content/pm/ApplicationInfo;.publicSourceDir": cadenaObjeto(ruta),
@@ -3377,10 +3383,16 @@ func (m *maquinaDalvik) recursosDeVista() []recursoVista {
 	}
 	pares := make([]par, 0, len(m.recursos)+len(m.bitmaps))
 	for v, d := range m.recursos {
+		if v.campos["dialogo.vistaPropia"] == true {
+			continue
+		}
 		pares = append(pares, par{vista: v, drawable: d, imagen: m.vectorImageForStatesD217(d, drawableStateD17(v)),
 			clave: fmt.Sprintf("recurso/%08x", d)})
 	}
 	for v, bitmap := range m.bitmaps {
+		if v.campos["dialogo.vistaPropia"] == true {
+			continue
+		}
 		imagen := imagenDesdeBitmapNativo(bitmap)
 		if imagen == nil {
 			continue
@@ -3390,6 +3402,9 @@ func (m *maquinaDalvik) recursosDeVista() []recursoVista {
 		pares = append(pares, par{vista: v, imagen: imagen, clave: clave})
 	}
 	for v := range m.imagenActualizada {
+		if v.campos["dialogo.vistaPropia"] == true {
+			continue
+		}
 		if bmp := bitmapRasterD18(v.campos["vista.bitmapD18"]); bmp != nil {
 			pares = append(pares, par{vista: v, imagen: imageRasterD18(bmp), clave: "bitmap/managed"})
 			continue
@@ -3410,7 +3425,7 @@ func (m *maquinaDalvik) recursosDeVista() []recursoVista {
 	})
 	salida := make([]recursoVista, 0, len(pares))
 	for _, p := range pares {
-		entrada := recursoVista{Imagen: p.imagen, ReemplazaImagen: true}
+		entrada := recursoVista{Imagen: p.imagen, ReemplazaImagen: true, IconoSistema: p.vista.campos["vista.iconoSistema"] == true}
 		if p.drawable != 0 {
 			entrada.Recurso = fmt.Sprintf("%#08x", p.drawable)
 		}
@@ -7752,6 +7767,7 @@ func creaDialogo(b *objetoDalvik) *objetoDalvik {
 	for k, v := range b.campos {
 		d.campos[k] = v
 	}
+	d.campos["dialogo.fuera"] = dialogoCancelable(d)
 	return d
 }
 
@@ -7902,6 +7918,12 @@ func filaPintadaDe(v any, m *maquinaDalvik) filaPintada {
 				}
 			}
 		}
+		if len(f.iconosSistema) < 4 && v.id != 0 && v.id != 0xffffffff && v.campos["vista.iconoSistema"] == true {
+			if f.iconosSistema == nil {
+				f.iconosSistema = map[uint32]bool{}
+			}
+			f.iconosSistema[v.id] = true
+		}
 		if v.id != 0 && v.id != 0xffffffff && (v.textoEscrito || v.texto != "") {
 			f.Textos[v.id] = v.texto
 		}
@@ -7981,6 +8003,11 @@ func (m *maquinaDalvik) apilaDialogo(d *objetoDalvik) {
 	if m.dialogoAbierto(d) {
 		return
 	}
+	if d.campos == nil {
+		d.campos = map[string]any{}
+	}
+	m.serialDialogo++
+	d.campos["dialogo.serial"] = m.serialDialogo
 	m.dialogos = append(m.dialogos, d)
 }
 
@@ -8172,8 +8199,34 @@ func (m *maquinaDalvik) contenidoDeDialogo(d *objetoDalvik) *contenidoDialogoVis
 			n.Texto = vista.texto
 			n.Pista = vista.pista
 			n.Oyente = vista.oyente != nil && enabledD17(vista)
-			if bitmap := bitmapRasterD18(vista.campos["vista.bitmapD18"]); bitmap != nil {
-				n.Imagen = imageRasterD18(bitmap)
+			// Dynamic images, including nil, override android:src only on the
+			// exact dialog view instance, even when the activity reuses its id.
+			if m.imagenActualizada[vista] {
+				n.Imagen, n.Recurso, n.srcRef = nil, "", 0
+				n.imagenAncho, n.imagenAlto = 0, 0
+				switch {
+				case vista.campos["vista.iconoSistema"] == true:
+					n.IconoSistema = true
+				case bitmapRasterD18(vista.campos["vista.bitmapD18"]) != nil:
+					bmp := bitmapRasterD18(vista.campos["vista.bitmapD18"])
+					n.Imagen = imageRasterD18(bmp)
+					n.imagenAncho, n.imagenAlto = bmp.Bounds().Dx(), bmp.Bounds().Dy()
+				case m.bitmaps[vista] != nil:
+					n.Imagen = imagenDesdeBitmapNativo(m.bitmaps[vista])
+					if n.Imagen != nil {
+						n.imagenAncho, n.imagenAlto = n.Imagen.Ancho, n.Imagen.Alto
+					}
+				case m.recursos[vista] != 0:
+					n.srcRef = m.recursos[vista]
+					n.Recurso = fmt.Sprintf("%#08x", n.srcRef)
+					n.Imagen = m.vectorImageForStatesD217(n.srcRef, drawableStateD17(vista))
+					if n.Imagen == nil {
+						cargaImagenes(n, m.apk, tabla)
+					}
+					if n.Imagen != nil {
+						n.imagenAncho, n.imagenAlto = n.Imagen.Ancho, n.Imagen.Alto
+					}
+				}
 			}
 		}
 		for _, hijo := range n.Hijos {
@@ -8203,6 +8256,7 @@ func (m *maquinaDalvik) dialogosDeVista() []dialogoVista {
 	for _, d := range m.dialogos {
 		v := dialogoDeObjeto(d)
 		v.Contenido = m.contenidoDeDialogo(d)
+		v.CancelarFuera = m.accionFueraDialogo(d)
 		salida = append(salida, v)
 	}
 	return salida
@@ -8214,6 +8268,33 @@ func (m *maquinaDalvik) dialogosDeVista() []dialogoVista {
 // de su papel.
 func (m *maquinaDalvik) pulsaBotonDeDialogo(pedido string) error {
 	tipo := strings.TrimPrefix(strings.TrimSpace(pedido), "dialogo/")
+	if strings.HasPrefix(tipo, "afuera-") {
+		if len(m.dialogos) == 0 {
+			return fmt.Errorf("no hay ningún diálogo abierto")
+		}
+		d := m.dialogos[len(m.dialogos)-1]
+		if pedido != m.accionFueraDialogo(d) {
+			return fmt.Errorf("el diálogo actual no admite esta cancelación")
+		}
+		base := m.pasosBase
+		m.pasosBase = m.pasos
+		defer func() { m.pasosBase = base }()
+		m.interaccion++
+		m.cierraDialogo(d)
+		defer m.notificaDismissD213(d)
+		if oy, _ := d.campos["dialogo.oyenteCancelacion"].(*objetoDalvik); oy != nil {
+			cl := oy.clase
+			if oy.claseConcreta != "" {
+				cl = oy.claseConcreta
+			}
+			if met := m.buscaMetodo(cl, "onCancel", "(Landroid/content/DialogInterface;)V"); met != nil {
+				if _, err := m.ejecutaCuerpo(cl, met, []any{oy, d}, []string{cl, "Landroid/content/DialogInterface;"}); err != nil {
+					m.avisa("dialog onCancel: %v", err)
+				}
+			}
+		}
+		return nil
+	}
 	if strings.HasPrefix(tipo, "vista-") {
 		v := m.controlDialogo(tipo)
 		if v == nil || v.oyente == nil {
@@ -18750,13 +18831,15 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 		return cadenaObjeto(etiquetaDeAplicacion(info)), true, nil
 	case "loadIcon":
 		// Only the owning installed APK can furnish a raster. The remaining
-		// packages retain the old opaque placeholder.
+		// packages do not masquerade as a verified default icon.
 		if len(vals) == 1 && obj != nil && es("Landroid/content/pm/ApplicationInfo;") {
 			campos := map[string]any{}
 			if raster, _ := obj.campos["app.iconoLocal"].(*image.NRGBA); raster != nil {
 				bitmap := newBitmapD18(raster, false)
 				bitmap.campos["bitmap.iconoPaquete"] = true
 				campos["drawable.iconoLocal"] = bitmap
+			} else if obj.campos["app.iconoPorDefecto"] == true && m.nivelAPIDelSistema() == sdkDelModelo {
+				campos["drawable.iconoSistema"] = true
 			}
 			return &objetoDalvik{clase: "Landroid/graphics/drawable/Drawable;", campos: campos}, true, nil
 		}
@@ -18793,9 +18876,13 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			}
 			m.imagenActualizada[obj] = true
 			delete(obj.campos, "vista.bitmapD18")
+			delete(obj.campos, "vista.iconoSistema")
 			delete(m.recursos, obj)
 			delete(m.bitmaps, obj)
 			if d, _ := vals[0].(*objetoDalvik); d != nil {
+				if d.campos["drawable.iconoSistema"] == true {
+					obj.campos["vista.iconoSistema"] = true
+				}
 				if bitmap := d.campos["drawable.iconoLocal"]; bitmapRasterD18(bitmap) != nil {
 					obj.campos["vista.bitmapD18"] = bitmap
 				}
@@ -18930,6 +19017,16 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			return obj, true, nil
 		}
 	case "<init>":
+		if obj != nil && es("Landroid/app/Dialog;") && (proto == "(Landroid/content/Context;)V" || proto == "(Landroid/content/Context;I)V") {
+			if len(vals) >= 1 {
+				obj.campos["dialogo.contexto"] = vals[0]
+			}
+			if len(vals) == 2 {
+				tema, _ := aInt32(vals[1])
+				obj.campos["dialogo.tema"] = uint32(tema)
+			}
+			return nil, true, nil
+		}
 		if obj != nil && es("Landroid/view/ViewGroup$LayoutParams;", "Landroid/view/ViewGroup$MarginLayoutParams;", "Landroid/widget/LinearLayout$LayoutParams;", "Landroid/widget/FrameLayout$LayoutParams;", "Landroid/widget/RelativeLayout$LayoutParams;", "Landroid/widget/TableRow$LayoutParams;", "Landroid/widget/TableLayout$LayoutParams;") && (proto == "(II)V" || proto == "(IIF)V") && len(vals) >= 2 {
 			w, e := aInt32(vals[0])
 			if e != nil {
@@ -21719,6 +21816,7 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			}
 			m.imagenActualizada[obj] = true
 			delete(obj.campos, "vista.bitmapD18")
+			delete(obj.campos, "vista.iconoSistema")
 			delete(m.bitmaps, obj)
 			if n == 0 {
 				delete(m.recursos, obj)
@@ -21736,6 +21834,7 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			}
 			m.imagenActualizada[obj] = true
 			delete(obj.campos, "vista.bitmapD18")
+			delete(obj.campos, "vista.iconoSistema")
 			delete(m.recursos, obj)
 			bitmap, _ := vals[0].(*objetoDalvik)
 			if bitmapRasterD18(bitmap) != nil {
@@ -22548,28 +22647,42 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			return m.rechaza(candidatos, nombre, proto,
 				"la reflexión no está en el subconjunto", "")
 		}
-	case "setView", "setCancelable":
-		// los dos devuelven el propio builder en el framework: sin esto, la cadena
-		// `builder.setView(...).setCancelable(...).create().show()` recibía el cero y la app se
-		// paraba. La vista del `setView` se guarda y `setCancelable` solo se acepta: ni una ni otra
-		// cambian el título, el mensaje o los botones que publica el modelo.
+	case "setView", "setCancelable", "setCanceledOnTouchOutside", "setOnCancelListener":
 		if len(vals) == 1 && obj != nil && es("Landroid/app/AlertDialog$Builder;") {
-			if nombre == "setView" {
+			switch nombre {
+			case "setView":
 				obj.campos["dialogo.vista"] = vals[0]
+			case "setCancelable":
+				n, _ := aInt32(vals[0])
+				obj.campos["dialogo.cancelable"] = n != 0
+			case "setOnCancelListener":
+				obj.campos["dialogo.oyenteCancelacion"] = vals[0]
+			default:
+				break
 			}
-			return obj, true, nil
+			if nombre != "setCanceledOnTouchOutside" {
+				return obj, true, nil
+			}
 		}
-		// `Dialog.setCancelable(boolean)` es void y se llama sobre el diálogo ya creado, no sobre
-		// el builder: se acepta sin devolver el receptor.
-		if nombre == "setCancelable" && len(vals) == 1 && obj != nil && es("Landroid/app/Dialog;") {
-			return nil, true, nil
-		}
-	case "setOnCancelListener":
-		// el oyente de cancelación se guarda en el diálogo: el modelo no tiene cancelación
-		// externa, pero la app necesita que la llamada exista y devuelva void.
-		if len(vals) == 1 && obj != nil && es("Landroid/app/Dialog;") {
-			obj.campos["dialogo.oyenteCancelacion"] = vals[0]
-			return nil, true, nil
+		if len(vals) == 1 && obj != nil && es("Landroid/app/Dialog;", "Landroid/app/AlertDialog;", "Landroid/app/ProgressDialog;") {
+			switch nombre {
+			case "setCancelable":
+				n, _ := aInt32(vals[0])
+				obj.campos["dialogo.cancelable"] = n != 0
+			case "setCanceledOnTouchOutside":
+				n, _ := aInt32(vals[0])
+				obj.campos["dialogo.fuera"] = n != 0
+				if n != 0 {
+					obj.campos["dialogo.cancelable"] = true
+				}
+			case "setOnCancelListener":
+				obj.campos["dialogo.oyenteCancelacion"] = vals[0]
+			default:
+				break
+			}
+			if nombre != "setView" {
+				return nil, true, nil
+			}
 		}
 	case "setItems":
 		if obj != nil && es("Landroid/app/AlertDialog$Builder;") && len(vals) == 2 && (proto == "(ILandroid/content/DialogInterface$OnClickListener;)Landroid/app/AlertDialog$Builder;" || proto == "([Ljava/lang/CharSequence;Landroid/content/DialogInterface$OnClickListener;)Landroid/app/AlertDialog$Builder;") {
