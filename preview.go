@@ -86,6 +86,9 @@ const (
 	// TYPE_INT_COLOR_RGB8: lo que aapt2 escribe para un `#rrggbb` de res/values/colors.xml
 	// (medido con aapt2 dump resources sobre `<color name="probe">#336699</color>`)
 	tipoColorRGB8 byte = 0x1d
+	// AAPT2 expande #argb y #rgb a ARGB de 32 bits antes de escribir Res_value.
+	tipoColorARGB4 byte = 0x1e
+	tipoColorRGB4  byte = 0x1f
 	// TYPE_ATTRIBUTE: la forma en que aapt2 compila `?attr/x` dentro de un estilo. El dato es el id
 	// del atributo, igual que en TYPE_REFERENCE, pero hasta ahora se trataba como tipo desconocido.
 	tipoAtributo byte = 0x02
@@ -5045,7 +5048,7 @@ func (c *contextoVista) coloresDelTema(id uint32) coloresTema {
 			return ""
 		}
 		switch v.tipo {
-		case tipoColor, tipoColorRGB8, tipoEnteroHex, tipoEnteroDec:
+		case tipoColor, tipoColorRGB8, tipoColorARGB4, tipoColorRGB4, tipoEnteroHex, tipoEnteroDec:
 			return c.colorDe(v)
 		case tipoCadena:
 			if col, ok := colorDeCadena(c.resuelve(v, c.tabla.global.cadenas, 0)); ok {
@@ -5160,7 +5163,7 @@ func (c *contextoVista) colorDe(v valor) string { return c.colorDeCon(v, false, 
 
 func (c *contextoVista) colorDeCon(v valor, enTabla bool, profundidad int) string {
 	switch v.tipo {
-	case tipoColor, tipoColorRGB8, tipoEnteroHex, tipoEnteroDec:
+	case tipoColor, tipoColorRGB8, tipoColorARGB4, tipoColorRGB4, tipoEnteroHex, tipoEnteroDec:
 		return formatoColor(v.datos)
 	case tipoCadena:
 		texto := ""

@@ -65,9 +65,44 @@ const server = http.createServer((req, res) => {
           return { filas: rendered.lista?.filas ?? 0, phantom,
             synthesized: rendered.sintesis.filas, pixelIcon: sample(14,32) };
         }
+        // El contenido tiene su propio fondo oscuro; el decor y el ListView no
+        // deben taparlo con un blanco ni con el gris de otra aplicación.
+        function measureInherited(count) {
+          const rows = Array.from({length:count}, (_,i) => row(22+i*32, "#eeeeee"));
+          const model = { pantalla: root, ejecucion: {}, raiz: { tipo: "LinearLayout",
+            fondo: "#223344", rect: root, hijos: [{ tipo: "ListView",
+              rect:{x:0,y:22,ancho:160,alto:98}, hijos:rows }] } };
+          pintarModelo(canvas, model, {ancho:160,alto:120});
+          const ctx = canvas.getContext("2d");
+          const pix = (x,y) => [...ctx.getImageData(x,y,1,1).data].slice(0,3);
+          let foreground = 0;
+          const data = ctx.getImageData(39,25,105,28).data;
+          for (let i=0; i<data.length; i+=4) {
+            if (data[i]===238 && data[i+1]===238 && data[i+2]===238) foreground++;
+          }
+          return { outside:pix(155,8), list:pix(155,34), below:pix(155,110), foreground };
+        }
+        function measureDialog(legacy) {
+          const rect=(x,y,ancho,alto)=>({x,y,ancho,alto});
+          const action={tipo:"ImageView",idRef:"0x7f02000b",
+            imagen:{ancho:1,alto:1,pixeles:["#ff7700ff"]},visible:true,oyente:true,rect:rect(87,10,24,24)};
+          const contenido={ancho:120,alto:44,raiz:{tipo:"LinearLayout",fondo:"#223344",
+            visible:true,rect:rect(0,0,120,44),hijos:[
+              {tipo:"TextView",texto:"Nombre",color:"#eeeeee",visible:true,rect:rect(4,4,75,35)},action
+            ]}};
+          const dialogo=legacy?{titulo:"Normal",botones:[{tipo:"positivo",texto:"OK"}]}:
+            {contenido,botones:[{tipo:"vista-7f02000b",texto:"Acción"}]};
+          const model={pantalla:root,raiz:{tipo:"LinearLayout",fondo:"#ffffff",rect:root},dialogo};
+          const out=pintarModelo(canvas,model,{ancho:160,alto:120});
+          const ctx=canvas.getContext("2d");
+          const z=out.dialogo?.zonas?.[0];
+          const sample=(x,y)=>[...ctx.getImageData(x,y,1,1).data].slice(0,3);
+          return {id:z?.id,ancho:z?.ancho,alto:z?.alto,
+            modal:sample(22,39), art:z&&sample(Math.floor(z.x+z.ancho/2),Math.floor(z.y+z.alto/2))};
+        }
         const icono = { ancho: 8, alto: 8, pixeles: Array(64).fill("#24ab42ff") };
         return [measure("#f6e8c0", "#30323a"), measure(undefined, "#30323a"), measure(undefined,undefined),
-          measureSparse(0), measureSparse(1), measureSparse(1, icono)];
+          measureSparse(0), measureSparse(1), measureSparse(1, icono), ...[0,1,2].map(measureInherited), measureDialog(false), measureDialog(true)];
       });
       assert.deepEqual(result[0].row,[246,232,192],"explicit list background pixel");
       assert.deepEqual(result[0].separator,[234,220,180],"separator against declared background");
@@ -83,6 +118,15 @@ const server = http.createServer((req, res) => {
       assert.equal(result[4].synthesized, 0, "singleton cannot fabricate rows");
       assert.notDeepEqual(result[4].pixelIcon, [51,51,51], "default icon instead of a blank item");
       assert.deepEqual(result[5].pixelIcon, [36,171,66], "the declared drawable takes precedence");
+      for (const [count, colors] of result.slice(6,9).entries()) {
+        assert.deepEqual(colors.outside, [34,51,68], "activity content color");
+        assert.deepEqual(colors.list, [34,51,68], "transparent list inherits actual content color");
+        assert.deepEqual(colors.below, [34,51,68], "list never extends its fallback over the content");
+        assert.ok(count ? colors.foreground > 25 : colors.foreground === 0, "declared text stays distinct and empty has no rows");
+      }
+      assert.deepEqual(result[9],{id:"dialogo/vista-7f02000b",ancho:24,alto:24,
+        modal:[34,51,68],art:[255,119,0]},"native custom panel owns colors, artwork and hit box");
+      assert.equal(result[10].id,"dialogo/positivo","AlertDialog keeps its built-in button path");
       await context.close();
     }
     console.log("CHROMIUM_LIST_DECLARED_STYLE_PIXELS_OK desktop+touch");

@@ -235,11 +235,18 @@ type campoDialogoVista struct {
 	Pista string `json:"pista,omitempty"`
 }
 
+type contenidoDialogoVista struct {
+	Ancho int        `json:"ancho"`
+	Alto  int        `json:"alto"`
+	Raiz  *nodoVista `json:"raiz"`
+}
+
 type dialogoVista struct {
-	Campos  []campoDialogoVista `json:"campos,omitempty"`
-	Titulo  string              `json:"titulo,omitempty"`
-	Mensaje string              `json:"mensaje,omitempty"`
-	Botones []botonDialogo      `json:"botones,omitempty"`
+	Contenido *contenidoDialogoVista `json:"contenido,omitempty"`
+	Campos    []campoDialogoVista    `json:"campos,omitempty"`
+	Titulo    string                 `json:"titulo,omitempty"`
+	Mensaje   string                 `json:"mensaje,omitempty"`
+	Botones   []botonDialogo         `json:"botones,omitempty"`
 }
 
 // botonDialogo es un botón de un diálogo: su papel (`positivo`, `negativo` o `neutro`, que es el
@@ -5174,6 +5181,11 @@ func (m *maquinaDalvik) captura(origen string, obj *objetoDalvik, texto string) 
 	if obj != nil {
 		obj.texto = texto
 		obj.textoEscrito = true
+		// Los IDs de recursos se repiten entre inflados: el texto del
+		// diálogo no es una escritura sobre la misma vista de la actividad.
+		if propia, _ := obj.campos["dialogo.vistaPropia"].(bool); propia {
+			c.Origen = "dialogo." + origen
+		}
 		if obj.id != 0 {
 			c.IDRef = fmt.Sprintf("%#08x", obj.id)
 			if m.tabla != nil {
@@ -8021,7 +8033,7 @@ func (m *maquinaDalvik) inflaDialogo(d *objetoDalvik, id uint32) {
 			if strings.Contains(tipo, ".") {
 				clase = "L" + strings.ReplaceAll(tipo, ".", "/") + ";"
 			}
-			v := &objetoDalvik{clase: clase, id: a.datos, campos: map[string]any{}, texto: ctx.textoDeAtributo(e, uriDeRecursos, "text"), pista: ctx.textoDeAtributo(e, uriDeRecursos, "hint")}
+			v := &objetoDalvik{clase: clase, id: a.datos, campos: map[string]any{"dialogo.vistaPropia": true}, texto: ctx.textoDeAtributo(e, uriDeRecursos, "text"), pista: ctx.textoDeAtributo(e, uriDeRecursos, "hint")}
 			if tipo == "ImageView" || tipo == "ImageButton" {
 				etiqueta := ctx.textoDeAtributo(e, uriDeRecursos, "contentDescription")
 				if etiqueta == "" {
@@ -8049,6 +8061,7 @@ func (m *maquinaDalvik) inflaDialogo(d *objetoDalvik, id uint32) {
 	}
 	recorre(raiz)
 	d.campos["dialogo.ids"] = orden
+	d.campos["dialogo.layoutID"] = id
 }
 func (m *maquinaDalvik) controlDialogo(clave string) *objetoDalvik {
 	if len(m.dialogos) == 0 {
@@ -8116,6 +8129,69 @@ func dialogoDeObjeto(d *objetoDalvik) dialogoVista {
 	return v
 }
 
+// contenidoDeDialogo mide el XML custom en su propia ventana, sin prestarle
+// los colores de la raíz de la actividad ni convertir un ImageView en un botón textual.
+func (m *maquinaDalvik) contenidoDeDialogo(d *objetoDalvik) *contenidoDialogoVista {
+	id, ok := d.campos["dialogo.layoutID"].(uint32)
+	if !ok || id == 0 || m.apk == nil || m.tabla == nil {
+		return nil
+	}
+	tabla := m.tabla
+	if m.tablaInflado != nil {
+		tabla = m.tablaInflado
+	}
+	ruta, err := rutaDeLayoutPorId(tabla, id)
+	if err != nil {
+		return nil
+	}
+	datos, err := entradaDeZip(m.apk, ruta)
+	if err != nil {
+		return nil
+	}
+	axml, err := leeAXML(datos)
+	if err != nil {
+		return nil
+	}
+	ctx := &contextoVista{axml: axml, tabla: tabla}
+	arbol, err := ctx.arbol()
+	if err != nil {
+		return nil
+	}
+	raiz := ctx.nodoDe(arbol)
+	if raiz == nil || contarNodos(raiz) > 160 {
+		return nil
+	}
+	cargaImagenes(raiz, m.apk, tabla)
+	anotaVisibilidadConIndice(raiz, d.vistas)
+	var preparar func(*nodoVista)
+	preparar = func(n *nodoVista) {
+		id, _ := strconv.ParseUint(strings.TrimPrefix(n.IDRef, "0x"), 16, 32)
+		if vista := d.vistas[uint32(id)]; vista != nil {
+			n.Texto = vista.texto
+			n.Pista = vista.pista
+			n.Oyente = vista.oyente != nil && enabledD17(vista)
+			if bitmap := bitmapRasterD18(vista.campos["vista.bitmapD18"]); bitmap != nil {
+				n.Imagen = imageRasterD18(bitmap)
+			}
+		}
+		for _, hijo := range n.Hijos {
+			preparar(hijo)
+		}
+	}
+	preparar(raiz)
+	// Las ventanas flotantes acotan el ancho del contenido y miden su alto
+	// al contenido (hasta el límite disponible); no ocupan todo el teléfono.
+	ancho, tope := 300, 448
+	raiz.declAlto = medidaWrap
+	raiz.medir(espec{tam: ancho, limita: true, exacto: true}, espec{tam: tope, limita: true})
+	alto := min(raiz.medAlto, tope)
+	if alto <= 0 {
+		return nil
+	}
+	raiz.colocar(0, 0)
+	return &contenidoDialogoVista{Ancho: ancho, Alto: alto, Raiz: raiz}
+}
+
 // dialogosDeVista publica la pila de diálogos de la pantalla actual, en orden.
 func (m *maquinaDalvik) dialogosDeVista() []dialogoVista {
 	if len(m.dialogos) == 0 {
@@ -8123,7 +8199,9 @@ func (m *maquinaDalvik) dialogosDeVista() []dialogoVista {
 	}
 	salida := make([]dialogoVista, 0, len(m.dialogos))
 	for _, d := range m.dialogos {
-		salida = append(salida, dialogoDeObjeto(d))
+		v := dialogoDeObjeto(d)
+		v.Contenido = m.contenidoDeDialogo(d)
+		salida = append(salida, v)
 	}
 	return salida
 }
@@ -23578,7 +23656,7 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			if ok && v.tipo == tipoReferencia {
 				v, ok = valorDeRecursosSinteticos(obj, v.datos)
 			}
-			if ok && (v.tipo == tipoColor || v.tipo == tipoColorRGB8 ||
+			if ok && (v.tipo == tipoColor || v.tipo == tipoColorRGB8 || v.tipo == tipoColorARGB4 || v.tipo == tipoColorRGB4 ||
 				v.tipo == tipoEnteroHex || v.tipo == tipoEnteroDec) {
 				return int32(v.datos), true, nil
 			}

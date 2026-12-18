@@ -1,0 +1,26 @@
+<!doctype html><body><canvas width="360" height="640"></canvas><pre id="resultado">sin prueba</pre>
+<script type="module">
+import {pintarModelo} from "../vendor/vista-previa.js";
+import {objetivoDialogoAndroid} from "../shared-emulator.mjs";
+const rect=(x,y,ancho,alto)=>({x,y,ancho,alto});
+const raiz={tipo:"LinearLayout",fondo:"#333333",visible:true,rect:rect(0,0,280,85),hijos:[
+ {tipo:"TextView",texto:"Nombre auténtico",color:"#eeeeee",visible:true,rect:rect(12,12,120,27)},
+ {tipo:"TextView",texto:"org.fixture.style",color:"#aaaaaa",visible:true,rect:rect(12,39,160,27)},
+ {tipo:"ImageView",idRef:"0x7f02000b",imagen:{ancho:1,alto:1,pixeles:["#ff7700ff"]},
+  visible:true,oyente:true,rect:rect(228,21,40,40)},
+]};
+const pantalla=rect(0,0,360,640);
+const canvas=document.querySelector("canvas");
+const modelo={pantalla,raiz:{tipo:"LinearLayout",rect:pantalla,fondo:"#ffffff",visible:true},decorSistema:false,
+ dialogo:{contenido:{raiz,ancho:280,alto:85},botones:[{tipo:"vista-7f02000b",texto:"Share"}]}};
+const dibujo=pintarModelo(canvas,modelo,{ancho:360,alto:640});
+const pixel=[...canvas.getContext("2d").getImageData(42,280,1,1).data];
+const iconPixel=[...canvas.getContext("2d").getImageData(288,321,1,1).data];
+const z=dibujo?.dialogo?.zonas?.[0];
+const act=z && objetivoDialogoAndroid(dibujo,{x:z.x+z.ancho/2,y:z.y+z.alto/2});
+const sin=objetivoDialogoAndroid(dibujo,{x:8,y:8});
+const expected = String(pixel)==="51,51,51,255" && String(iconPixel)==="255,119,0,255" && z?.ancho===40 &&
+ act?.zona?.id==="dialogo/vista-7f02000b" && sin?.zona===null;
+const normal=pintarModelo(canvas,{...modelo,dialogo:{titulo:"Alert",botones:[{tipo:"positivo",texto:"OK"}]}},{ancho:360,alto:640});
+document.querySelector("#resultado").textContent=JSON.stringify({expected:expected&&normal.dialogo.zonas[0].id==="dialogo/positivo",pixel,iconPixel,z});
+</script>

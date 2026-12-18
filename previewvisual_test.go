@@ -339,6 +339,61 @@ func TestElColorRGB8DeAapt2SeLeeComoColor(t *testing.T) {
 	}
 }
 
+// Se usan los tipos y palabras ARGB de Res_value exactos que emite AAPT2 para
+// #345, #fed y #8abc. El color blanco del decor no oculta el fondo del layout.
+func TestColoresCortosDeAapt2EnEstilos(t *testing.T) {
+	tabla := tablaDeListasConTema()
+	estilos := &tabla.tipos[len(tabla.tipos)-1]
+	tema := &estilos.bloques[0].entradas[0]
+	tema.registros[0].valor = valorEscribir{tipo: 0x1f, datos: 0xffffeedd}
+	estilos.specFlags = append(estilos.specFlags, 0)
+	tabla.claves = append(tabla.claves, "Superficie")
+	estilos.bloques[0].entradas = append(estilos.bloques[0].entradas, entradaEscribir{
+		clave: len(tabla.claves) - 1, flags: 0x0001, compleja: true,
+		registros: []registroEscribir{
+			{nombre: idVistaBackground, valor: valorEscribir{tipo: 0x1f, datos: 0xff334455}},
+		},
+	})
+	doc := layoutDeLaLista()
+	doc.raiz.attrs = append(doc.raiz.attrs, atributoEscribir{
+		nombre: "style", tipo: tipoReferencia, datos: 0x7f040001,
+	})
+	pie := doc.raiz.hijos[1]
+	pie.attrs = append(pie.attrs, atributoEscribir{
+		ns: "android", nombre: "background", id: idVistaBackground, tipo: 0x1e, datos: 0x88aabbcc,
+	})
+	arsc, err := escribeTablaRecursos(tabla)
+	if err != nil {
+		t.Fatal(err)
+	}
+	main, err := escribeAXML(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifest, err := escribeAXML(manifiestoDeListasConTema())
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := modeloVistaDeAPK(zipDeEntradas(t, map[string][]byte{
+		"AndroidManifest.xml": manifest,
+		"resources.arsc":      arsc,
+		"res/layout/main.xml": main,
+	}), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.Raiz == nil || len(m.Raiz.Hijos) != 2 {
+		t.Fatal("modelo sin raíz o sin sus dos hijos")
+	}
+	if m.Raiz.Fondo != "#334455" {
+		t.Errorf("fondo del estilo RGB4 = %q, se esperaba #334455", m.Raiz.Fondo)
+	}
+	n := m.Raiz.Hijos[1]
+	if n.Fondo != "#88aabbcc" || n.Color != "#ffeedd" {
+		t.Errorf("fondo ARGB4 / texto RGB4 del tema = %q / %q", n.Fondo, n.Color)
+	}
+}
+
 // La resolución del tema de la Fase E se comprueba con el mismo APK del adaptador: el manifiesto
 // elige un estilo del paquete y el modelo tiene que publicar su texto y su fondo en los campos que
 // ya existen (`color` y `fondo`), también en las filas que devuelve el adaptador. El nombre del

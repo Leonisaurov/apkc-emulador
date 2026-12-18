@@ -173,6 +173,63 @@ func TestElPreviewMuestraUnDialogoPropio(t *testing.T) {
 	}
 }
 
+func TestDialogoCustomPublicaArbolYConservaCallback(t *testing.T) {
+	const fuente = `package com.hola.contador;
+import android.app.Activity;
+import android.app.Dialog;
+import android.os.Bundle;
+import android.view.View;
+import android.widget.TextView;
+
+public class MainActivity extends Activity {
+    public void onCreate(Bundle estado) {
+        super.onCreate(estado);
+        setContentView(R.layout.main);
+        final TextView fondo = (TextView)findViewById(R.id.total);
+        findViewById(R.id.pulsar).setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                final Dialog d = new Dialog(MainActivity.this);
+                d.requestWindowFeature(1);
+                d.setContentView(R.layout.main);
+                TextView detalle = (TextView) d.findViewById(R.id.total);
+                detalle.setText("Texto exclusivo del diálogo");
+                d.findViewById(R.id.pulsar).setOnClickListener(new View.OnClickListener() {
+                    public void onClick(View boton) {
+                        fondo.setText("Acción ejecutada");
+                        d.dismiss();
+                    }
+                });
+                d.show();
+            }
+        });
+    }
+}
+`
+	apk := apkDelContador(t, fuenteJava{nombre: "R.java", contenido: rContador(t)},
+		fuenteJava{nombre: "MainActivity.java", contenido: fuente})
+	abrir := ordenEjecucion{Tipo: ordenPulsarTipo, Valor: "id/pulsar"}
+	modelo, err := modeloVistaDeAPKConOrdenes(apk, "", true, []ordenEjecucion{abrir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if modelo.Dialogo == nil || modelo.Dialogo.Contenido == nil ||
+		len(modelo.Dialogo.Contenido.Raiz.Hijos) != 2 || len(modelo.Dialogo.Botones) != 1 {
+		t.Fatalf("el modelo no conserva el árbol y la acción del diálogo: %+v, ejecución %+v", modelo.Dialogo, modelo.Ejecucion)
+	}
+	contenido := modelo.Dialogo.Contenido
+	texto, boton := contenido.Raiz.Hijos[0], contenido.Raiz.Hijos[1]
+	if texto.Texto != "Texto exclusivo del diálogo" || modelo.Raiz.Hijos[0].TextoDinamico == texto.Texto ||
+		!boton.Oyente || boton.Rect.Alto <= 0 || boton.Rect.Ancho <= 0 ||
+		contenido.Alto <= 0 || contenido.Alto >= modelo.Pantalla.Alto {
+		t.Fatalf("el texto se filtró a la actividad o no se midió la ventana custom: %+v %+v", texto, boton)
+	}
+	accion := ordenEjecucion{Tipo: ordenPulsarTipo, Valor: "dialogo/" + modelo.Dialogo.Botones[0].Tipo}
+	cerrado, err := modeloVistaDeAPKConOrdenes(apk, "", true, []ordenEjecucion{abrir, accion})
+	if err != nil || cerrado.Dialogo != nil || textoDelModelo(t, cerrado) != "Acción ejecutada" {
+		t.Fatalf("la geometría conserva la acción real del diálogo: %v %+v", err, cerrado)
+	}
+}
+
 func TestDialogoXMLExponeContenidoYAccionesVisibles(t *testing.T) {
 	m := maquinaDeStubs()
 	d := objDe("Landroid/app/Dialog;")

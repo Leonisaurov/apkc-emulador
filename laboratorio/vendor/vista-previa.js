@@ -1286,6 +1286,11 @@ function dialogoDeModelo(modelo, ejecucion) {
     : ((ejecucion && ejecucion.dialogo) || modelo.dialogo || null);
   if (!fuente || typeof fuente !== "object") return null;
   const capa = {};
+  const contenido = fuente.contenido;
+  if (contenido?.raiz && Number.isInteger(contenido.ancho) && Number.isInteger(contenido.alto) &&
+      contenido.ancho > 0 && contenido.ancho <= 480 && contenido.alto > 0 && contenido.alto <= 640) {
+    capa.contenido = contenido;
+  }
   for (const clave of ["titulo", "mensaje"]) {
     if (typeof fuente[clave] === "string" && fuente[clave] !== "") capa[clave] = fuente[clave];
   }
@@ -2318,12 +2323,49 @@ export function mensajeVistaPrevia(texto) {
   avisar(null, mensaje);
 }
 
+// Un Dialog con layout XML debe pintar las vistas declaradas, no el resumen
+// textual de un AlertDialog. Se reutilizan dibujo, recursos y rects del visor.
+function pintarDialogoConContenido(ctx, capa, marco, tema) {
+  const c = capa.contenido;
+  const lienzo = ctx.canvas?.ownerDocument?.createElement("canvas");
+  if (!c || !lienzo) return null;
+  const ancho = Math.max(1, Math.min(marco.ancho * .94, c.ancho * marco.escala));
+  const alto = Math.max(1, Math.min(marco.alto * .94, c.alto * (marco.escalaY || marco.escala)));
+  const pantalla = {x:0,y:0,ancho:c.ancho,alto:c.alto};
+  const dibujo = pintarModelo(lienzo, {raiz:c.raiz, pantalla, decorSistema:false,
+    tema:{ fondo:colorOpacoDe(tema?.fondo) || TEMA_APARATO.fondo, texto:colorOpacoDe(tema?.texto) || TEMA_APARATO.texto }},
+    {ancho, alto});
+  if (!dibujo?.valida) return null;
+  const x = marco.x + (marco.ancho - ancho) / 2, y = marco.y + (marco.alto - alto) / 2;
+  ctx.save();
+  ctx.fillStyle = "rgba(0, 0, 0, 0.32)";
+  ctx.fillRect(marco.x, marco.y, marco.ancho, marco.alto);
+  ctx.drawImage(lienzo, x, y, ancho, alto);
+  ctx.restore();
+  const zonas = [];
+  for (const r of dibujo.rects) {
+    if (!/^0x[0-9a-f]{1,8}$/i.test(r.idRef)) continue;
+    const ref = "vista-" + r.idRef.slice(2).toLowerCase().padStart(8,"0");
+    const editable = (capa.campos || []).find(c => c.id === "dialogo-campo-" + ref);
+    const boton = (capa.botones || []).find(b => b.tipo === ref);
+    if (!editable && (!boton || !r.oyente)) continue;
+    const izq = Math.max(0, r.x), sup = Math.max(0, r.y);
+    const der = Math.min(ancho, r.x + r.ancho), inf = Math.min(alto, r.y + r.alto);
+    if (der <= izq || inf <= sup) continue;
+    zonas.push({id:editable?.id || "dialogo/" + ref, x:x+izq, y:y+sup,
+      ancho:der-izq, alto:inf-sup, editable:!!editable, texto:editable?.texto});
+  }
+  return {botones:zonas.filter(z => !z.editable).length, zonas};
+}
+
 // Capa final de un AlertDialog que el intérprete dejó abierto. Se oscurece solo el marco de la
 // pantalla y el cuadro va centrado, con el fondo y la tinta derivados del tema (los del aparato
 // cuando el modelo no declara colores). Los rótulos son SIEMPRE los del modelo: `titulo`,
 // `mensaje` y el `texto` de cada botón. Sin botones, el cuadro lleva solo el texto declarado.
 // Devuelve cuántos botones se pintaron, para el resumen; no toca el modelo ni sus rects.
 function pintarDialogo(ctx, capa, marcoRect, tema) {
+  const personalizado = capa.contenido && pintarDialogoConContenido(ctx, capa, marcoRect, tema);
+  if (personalizado) return personalizado;
   const escala = marcoRect.escala > 0 ? marcoRect.escala : 1;
   const escalaY = Number.isFinite(marcoRect.escalaY) && marcoRect.escalaY > 0
     ? marcoRect.escalaY : escala;
