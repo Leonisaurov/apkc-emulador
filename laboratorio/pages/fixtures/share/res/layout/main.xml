@@ -8,4 +8,6 @@
       android:layout_height="56dp" android:text="Offer without chooser" android:onClick="offerDirect"/>
   <Button android:id="@+id/no_grant" android:layout_width="match_parent"
       android:layout_height="56dp" android:text="Offer without read grant" android:onClick="offerWithoutGrant"/>
+  <Button android:id="@+id/size_limit" android:layout_width="match_parent"
+      android:layout_height="56dp" android:text="Offer 16 MiB" android:onClick="offerLarge"/>
 </LinearLayout>

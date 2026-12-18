@@ -8,11 +8,15 @@ import (
 	"path"
 	"strconv"
 	"strings"
+	"time"
 	"unicode"
 )
 
 const (
-	maxArchivoCompartido     = 4 << 20
+	maxArchivoCompartido     = 16 << 20
+	maxBytesOfertasVentana   = 2 * maxArchivoCompartido
+	maxIntentosOfertaVentana = 32
+	ventanaOfertas           = 5 * time.Second
 	maxBloqueCompartido      = 256 << 10
 	leerArchivoCompartido    = "--leer-archivo-compartido"
 	retirarArchivoCompartido = "--retirar-archivo-compartido"
@@ -25,17 +29,45 @@ type archivoCompartidoVista struct {
 	Nombre string `json:"nombre"`
 	Tipo   string `json:"tipo"`
 	Bytes  int    `json:"bytes"`
-	SHA256 string `json:"sha256"`
+	SHA256 string `json:"sha256,omitempty"`
 }
 type archivoCompartidoInvitado struct {
 	vista     archivoCompartidoVista
 	contenido []byte
+	texto     string
+	huella    string
 }
 type bloqueCompartidoVista struct {
 	ID     string `json:"id"`
 	Offset int    `json:"offset"`
 	Datos  []byte `json:"datos"`
 	Fin    bool   `json:"fin"`
+	SHA256 string `json:"sha256,omitempty"`
+}
+
+// The WASM worker owns one ROM (including its activity stack). Reserving
+// offers and first-read hashing here bounds work even when the guest replaces
+// its offer repeatedly in one interpreted callback.
+type presupuestoArchivosCompartidos struct {
+	inicio          time.Time
+	bytes, intentos int
+}
+
+func (p *presupuestoArchivosCompartidos) reserva(now time.Time, n int, intento bool) bool {
+	if n < 0 || n > maxArchivoCompartido {
+		return false
+	}
+	if p.inicio.IsZero() || now.Sub(p.inicio) >= ventanaOfertas {
+		*p = presupuestoArchivosCompartidos{inicio: now}
+	}
+	if n > maxBytesOfertasVentana-p.bytes || intento && p.intentos >= maxIntentosOfertaVentana {
+		return false
+	}
+	p.bytes += n
+	if intento {
+		p.intentos++
+	}
+	return true
 }
 
 func (m *maquinaDalvik) retiraArchivoCompartido() {
@@ -144,7 +176,8 @@ func (m *maquinaDalvik) preparaArchivoCompartido(uri *uriExportacionDalvik, mime
 	}
 
 	var contenido []byte
-	paquete := ""
+	var contenidoTexto string
+	paquete, shaAPK := "", ""
 	if mime == mimeApkCompartido || strings.HasSuffix(strings.ToLower(nombre), ".apk") {
 		if mime != mimeApkCompartido || !strings.HasSuffix(strings.ToLower(nombre), ".apk") {
 			return false
@@ -159,7 +192,7 @@ func (m *maquinaDalvik) preparaArchivoCompartido(uri *uriExportacionDalvik, mime
 			return false
 		}
 		contenido = f.bytes
-		paquete = p
+		paquete, shaAPK = p, hex.EncodeToString(sha[:])
 	} else {
 		n := r.arbol[canon]
 		if n == nil || n.directorio || n.enlace != "" {
@@ -168,24 +201,22 @@ func (m *maquinaDalvik) preparaArchivoCompartido(uri *uriExportacionDalvik, mime
 		if n.binario {
 			contenido = n.bytes
 		} else {
-			if len(n.contenido) > maxArchivoCompartido {
-				return false
-			}
-			contenido = []byte(n.contenido)
+			contenidoTexto = n.contenido
 		}
 	}
-	if len(contenido) > maxArchivoCompartido {
+	tamano := len(contenido) + len(contenidoTexto)
+	if tamano > maxArchivoCompartido {
 		return false
 	}
 	var cap [16]byte
 	if _, err := rand.Read(cap[:]); err != nil {
 		return false
 	}
-	copia := make([]byte, len(contenido))
-	copy(copia, contenido)
-	huella := sha256.Sum256(copia)
-	v := archivoCompartidoVista{ID: hex.EncodeToString(cap[:]), Nombre: nombre, Tipo: mime, Bytes: len(copia), SHA256: hex.EncodeToString(huella[:])}
-	m.archivoCompartido = &archivoCompartidoInvitado{vista: v, contenido: copia}
+	// VFS publishes read-only binary backing: writers replace whole slices
+	// instead of modifying old bytes. Hold this specific backing, not a path
+	// or a node that might get rewritten. Go strings are already immutable.
+	v := archivoCompartidoVista{ID: hex.EncodeToString(cap[:]), Nombre: nombre, Tipo: mime, Bytes: tamano, SHA256: shaAPK}
+	m.archivoCompartido = &archivoCompartidoInvitado{vista: v, contenido: contenido, texto: contenidoTexto}
 	if paquete != "" {
 		m.reciboExportacion = &reciboExportacionVista{Paquete: paquete, SHA256: v.SHA256, Bytes: v.Bytes}
 	}
@@ -213,11 +244,41 @@ func (m *maquinaDalvik) ordenArchivoCompartido(argv []string) (any, error) {
 			return nil, falla
 		}
 		i, err := strconv.Atoi(argv[2])
-		if err != nil || i < 0 || i > len(a.contenido) || strconv.Itoa(i) != argv[2] {
+		if err != nil || i < 0 || i > a.vista.Bytes || strconv.Itoa(i) != argv[2] {
 			return nil, falla
 		}
-		j := min(i+maxBloqueCompartido, len(a.contenido))
-		return map[string]bloqueCompartidoVista{"archivoCompartidoBloque": {ID: a.vista.ID, Offset: i, Datos: a.contenido[i:j], Fin: j == len(a.contenido)}}, nil
+		if a.vista.SHA256 == "" && a.huella == "" {
+			// The first explicit read stages the digest for the frozen revision.
+			// Later model snapshots do not expose or alter it.
+			if i != 0 || !m.romActiva().presupuestoArchivosCompartidos.reserva(time.Now(), a.vista.Bytes, false) {
+				return nil, falla
+			}
+			h := sha256.New()
+			if a.contenido != nil {
+				_, _ = h.Write(a.contenido)
+			} else {
+				var scratch [16 << 10]byte
+				for j := 0; j < len(a.texto); {
+					n := copy(scratch[:], a.texto[j:])
+					_, _ = h.Write(scratch[:n])
+					j += n
+				}
+			}
+			a.huella = hex.EncodeToString(h.Sum(nil))
+		}
+		huella := ""
+		if i == 0 {
+			huella = a.huella
+		}
+		j := min(i+maxBloqueCompartido, a.vista.Bytes)
+		var datos []byte
+		if a.contenido != nil {
+			datos = a.contenido[i:j]
+		} else {
+			datos = make([]byte, j-i)
+			copy(datos, a.texto[i:j])
+		}
+		return map[string]bloqueCompartidoVista{"archivoCompartidoBloque": {ID: a.vista.ID, Offset: i, Datos: datos, Fin: j == a.vista.Bytes, SHA256: huella}}, nil
 	}
 	return nil, falla
 }

@@ -4,6 +4,7 @@ import (
 	"net/url"
 	"path"
 	"strings"
+	"time"
 )
 
 const pathsMetadata = "android.support.FILE_PROVIDER_PATHS"
@@ -312,6 +313,13 @@ func (m *maquinaDalvik) startChooserExportacion(o *objetoDalvik) (bool, error) {
 	m.retiraArchivoCompartido()
 	falla := func() (bool, error) {
 		return true, nuevaExcepcion("Landroid/content/ActivityNotFoundException;", "se requiere un archivo propio verificado y un Intent de compartir implícito")
+	}
+	// Charge once per recognized implicit share attempt, before either
+	// provider manifest or FileProvider paths XML is read. This bounds work
+	// for invalid SENDs as well; a chooser's nested Intent is not recharged.
+	// General PackageManager/FileProvider queries are outside this SEND quota.
+	if !m.romActiva().presupuestoArchivosCompartidos.reserva(time.Now(), 0, true) {
+		return falla()
 	}
 	if o.intentClase != "" || o.campos["intent.share.explicito"] == true || o.campos["intent.share.conflicto"] == true {
 		return falla()

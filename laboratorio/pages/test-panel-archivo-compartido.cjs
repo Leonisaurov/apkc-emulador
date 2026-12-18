@@ -1,5 +1,6 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const {createHash} = require('node:crypto');
 const http = require('node:http');
 const path = require('node:path');
 const {chromium} = require('playwright');
@@ -42,7 +43,7 @@ const html = `<!doctype html><meta charset="utf-8"><button id="guest">Lienzo de 
 const server = http.createServer((req,res)=>{
   const file = new URL(req.url,'http://localhost').pathname;
   if(file === '/') return res.writeHead(200,{'Content-Type':'text/html; charset=utf-8'}).end(html);
-  if(file === '/'+moduleName) return res.writeHead(200,{'Content-Type':'text/javascript'}).end(fs.readFileSync(path.join(assets,moduleName)));
+  if(['/'+moduleName,'/archivo-compartido.mjs'].includes(file)) return res.writeHead(200,{'Content-Type':'text/javascript'}).end(fs.readFileSync(path.join(assets,file.slice(1))));
   return res.writeHead(404).end();
 });
 (async()=>{
@@ -113,7 +114,7 @@ const server = http.createServer((req,res)=>{
       await pulsa(boton('Cancelar'));
       assert(!(await p.evaluate(()=>window.panel.ofrecer(oferta(3,'text/plain','../otra.txt')))));
       assert(!(await p.evaluate(()=>window.panel.ofrecer(oferta(3,'text/plain','otro\u202etxt.exe')))));
-      assert(!(await p.evaluate(()=>window.panel.ofrecer(oferta(3,'text/plain','otra.txt',4*1024*1024+1)))));
+      assert(!(await p.evaluate(()=>window.panel.ofrecer(oferta(3,'text/plain','otra.txt',16*1024*1024+1)))));
 
       // Cancelling or switching sessions while the local worker prepares a file
       // must drop a late positive reply and keep the next offer unmaterialized.
@@ -190,6 +191,67 @@ const server = http.createServer((req,res)=>{
       assert.equal(await p.evaluate(()=>acciones.revocaciones),1);
       assert.equal(external,0);
       assert.deepEqual(errors,[]);
+      // Bounded 16 MiB transport through a real transferable Worker, trusted
+      // download clicks, and a Node SHA oracle independent of the browser.
+      const grande = 16*1024*1024, bloque = 256*1024;
+      const original = createHash('sha256');
+      for (let i=0;i<grande/bloque;i++) original.update(Buffer.alloc(bloque,i));
+      const huella = original.digest('hex');
+      const cdp = await ctx.newCDPSession(p);
+      const usage = async () => (await cdp.send('Runtime.getHeapUsage')).backingStorageSize;
+      await cdp.send('HeapProfiler.collectGarbage');
+      const base = await usage();
+      await p.evaluate(async ({grande,bloque,huella})=>{
+        const {materializarArchivoCompartido}=await import('/archivo-compartido.mjs');
+        const {montarPanelArchivoCompartido}=await import('/panel-archivo-compartido.mjs');
+        const fuente=`onmessage=({data:m})=>{
+          const datos=new Uint8Array(${bloque}).fill(m.offset/${bloque}).buffer;
+          postMessage({tipo:'share-bloque',idArchivo:m.idArchivo,selloArchivo:m.selloArchivo,
+            offset:m.offset,fin:m.offset+datos.byteLength===${grande},datos,
+            ...(!m.offset?{sha256:'${huella}'}:{})},[datos]);
+        }`;
+        const url=URL.createObjectURL(new Blob([fuente],{type:'text/javascript'}));
+        const worker=new Worker(url);
+        URL.revokeObjectURL(url);
+        window.pedidosGrandes=0;
+        window.disponerGrande=()=>worker.terminate();
+        window.panelGrande=montarPanelArchivoCompartido(document.querySelector("main"),{
+          materializar:(o,{signal})=>materializarArchivoCompartido(o,{signal,pedir:m=>{
+            if (m.offset!==window.pedidosGrandes++*bloque) throw Error('out of sequence');
+            return new Promise(resolve=>{
+              worker.addEventListener('message',e=>resolve(e.data),{once:true});
+              worker.postMessage(m);
+            });
+          }}),
+        });
+        window.panelGrande.ofrecer({...window.oferta(10,'text/html','archivo-grande.html',grande),
+          sesion:'sesion-prueba',selloArchivo:crypto.randomUUID(),sha256:undefined});
+      },{grande,bloque,huella});
+      await panel.waitFor({state:'visible'});
+      assert.equal(await p.evaluate(()=>window.pedidosGrandes),0);
+      assert.match(await panel.innerText(),/Verifícalo antes de abrirlo o instalarlo/);
+      let peak = base;
+      const start = Date.now();
+      await pulsa(boton('Descargar'));
+      const guardar = boton('Guardar archivo');
+      for (let i=0;i<100;i++) {
+        peak = Math.max(peak,await usage());
+        if (await guardar.isVisible()) break;
+        await new Promise(r=>setTimeout(r,10));
+      }
+      await guardar.waitFor();
+      assert.equal(await p.evaluate(()=>window.pedidosGrandes),grande/bloque);
+      assert.equal(downloads,1);
+      const descarga = await Promise.all([p.waitForEvent('download'),pulsa(guardar)]).then(a=>a[0]);
+      assert.equal(descarga.suggestedFilename(),'archivo-grande.html');
+      const datos = fs.readFileSync(await descarga.path());
+      assert.equal(datos.length,grande);
+      assert.equal(createHash('sha256').update(datos).digest('hex'),huella);
+      assert.equal(await p.evaluate(()=>window.acciones.compartir.length),touch?0:1);
+      assert.equal(external,0);
+      console.log('APKC_SHARE_CHROMIUM_MAX',{touch,chunks:grande/bloque,bytes:grande,
+        ms:Date.now()-start,mainIsolateBackingStorageDelta:peak-base});
+      await p.evaluate(()=>{window.panelGrande.desmontar();window.disponerGrande();});
       await ctx.close();
       console.log('APKC_PANEL_ARCHIVO_COMPARTIDO_OK',touch?'táctil':'escritorio');
     }

@@ -1082,6 +1082,9 @@ type romDalvik struct {
 	apps         []appInstaladaSembrada
 	apksLocales  map[string]fuenteApkInvitada
 	apkPreparada apkPreparadaInvitada
+
+	presupuestoArchivosCompartidos presupuestoArchivosCompartidos
+
 	// appsDefinidas distingue «la ROM trae apps» de «el campo no está». Un array vacío es una
 	// respuesta legítima (la página no tiene apps instaladas) y no debe caer en las seis sembradas.
 	appsDefinidas bool
@@ -1352,7 +1355,7 @@ func (r *romDalvik) poneBinario(ruta string, contenido []byte) {
 	r.pone(ruta, false, "")
 	if n := r.arbol[r.canonica(ruta)]; n != nil {
 		n.binario = true
-		n.bytes = append(n.bytes[:0], contenido...)
+		n.bytes = append([]byte(nil), contenido...)
 		n.contenido = ""
 	}
 }

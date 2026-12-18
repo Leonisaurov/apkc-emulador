@@ -37,7 +37,7 @@ class IsolatedHandler(SimpleHTTPRequestHandler):
         super().do_GET()
 
 
-def exercise(browser, origin, fixture, expected, studio, mobile):
+def exercise(browser, origin, fixture, expected, studio, mobile, large=False):
     context = browser.new_context(
         viewport={"width": 440 if mobile else 1100, "height": 920},
         has_touch=mobile, is_mobile=mobile, accept_downloads=True,
@@ -56,6 +56,7 @@ def exercise(browser, origin, fixture, expected, studio, mobile):
         window.guestDrawn = {};
         window.guestOfferMessages = [];
         window.guestBridgeRequests=[]; window.guestBridgeReplies=[]; window.guestClicks=[];
+        window.blockFingerprints=[];
         const c = CanvasRenderingContext2D.prototype;
         const fill = c.fillText;
         c.fillText = function (text, x, y, ...args) {
@@ -94,6 +95,7 @@ def exercise(browser, origin, fixture, expected, studio, mobile):
             this.bridgeFixtureObserver=true;
             this.addEventListener("message",({data})=>{
               if(typeof data?.tipo==="string" && data.tipo.startsWith("share-")) guestBridgeReplies.push(data.tipo);
+              if(data?.tipo==="share-bloque" && data?.sha256) blockFingerprints.push(data.sha256);
               for(const line of (typeof data?.consola==="string"?data.consola:"").split("\n"))try{
                 const m=JSON.parse(line);
                 if(m.ejecucion?.archivoCompartido)guestOfferMessages.push(m.ejecucion.archivoCompartido);
@@ -134,7 +136,7 @@ def exercise(browser, origin, fixture, expected, studio, mobile):
         def guest_click(label):
             if studio:
                 ident = {"Offer via chooser":"id/chooser","Offer without chooser":"id/direct",
-                         "Offer without read grant":"id/no_grant"}[label]
+                         "Offer without read grant":"id/no_grant","Offer 16 MiB":"id/size_limit"}[label]
                 pos = page.wait_for_function("""id=>{
                   const c=document.querySelector('#vista-previa');
                   const r=c?.__rectsPintados?.find(r=>r.id===id);
@@ -153,15 +155,24 @@ def exercise(browser, origin, fixture, expected, studio, mobile):
         def click(button):
             button.tap() if mobile else button.click()
 
+        def expect_host_warning():
+            expect(panel).to_contain_text("Archivo de una app no confiable. Verifícalo antes de abrirlo o instalarlo.")
+            assert panel.evaluate("""n=>{
+              const r=n.getBoundingClientRect();
+              return r.left>=-1 && r.right<=document.documentElement.clientWidth+1
+                && n.scrollWidth<=n.clientWidth+1 && !n.closest('canvas');
+            }"""), "The browser-owned warning must fit without horizontal overflow"
+
         def expect_offer(sequence):
             expect(panel).to_be_visible(timeout=20000)
+            expect_host_warning()
             expect(panel).to_contain_text("bridge-fixture.txt")
             expect(panel.get_by_role("button", name=re.compile(r"^Compartir"))).to_have_count(0)
             offers = page.evaluate("()=>guestOfferMessages")
             assert len({m["id"] for m in offers}) >= sequence, offers
             state = offers[-1]
             assert state["bytes"] == len(expected)
-            assert state["sha256"] == hashlib.sha256(expected).hexdigest()
+            assert not state.get("sha256"), "Pre-consent hashing of unverified guest bytes"
             assert state["tipo"] == "text/plain"
             assert state["nombre"] == "bridge-fixture.txt"
             assert not any(k in state for k in ("ruta", "contenido", "blob", "data", "base64"))
@@ -170,6 +181,28 @@ def exercise(browser, origin, fixture, expected, studio, mobile):
             assert not page.evaluate("()=>guestBridgeReplies.includes('share-bloque')"), "Payload leaked before consent"
 
         expect(panel).to_be_hidden()
+        if large:
+            exact = b"".join(bytes([i + 1]) + bytes(256 * 1024 - 1) for i in range(64))
+            sha = hashlib.sha256(exact).hexdigest()
+            guest_click("Offer 16 MiB")
+            expect(panel).to_be_visible(timeout=30000)
+            expect_host_warning()
+            expect(panel).to_contain_text("bridge-fixture-large.bin")
+            assert page.evaluate("()=>guestBridgeRequests.length===0 && blockFingerprints.length===0")
+            offer = page.evaluate("()=>guestOfferMessages.at(-1)")
+            assert offer["bytes"] == len(exact) and not offer.get("sha256"), offer
+            click(panel.get_by_role("button", name="Descargar", exact=True))
+            save = panel.get_by_role("button", name="Guardar archivo", exact=True)
+            expect(save).to_be_visible(timeout=30000)
+            assert not downloads and not opened and not blocked
+            assert page.evaluate("()=>guestBridgeRequests.filter(x=>x==='share-leer').length") == 64
+            assert page.evaluate("()=>blockFingerprints") == [sha]
+            with page.expect_download(timeout=15000) as event:
+                click(save)
+            assert event.value.path().read_bytes() == exact
+            assert len(downloads) == 1 and not blocked and not opened and not errors
+            return {"host": "studio" if studio else "emulador", "touch": mobile,
+                    "bytes": len(exact), "sha256": sha, "chunks":64, "no_preconsent_sha":True}
         marco_inicial = canvas.bounding_box()
         assert marco_inicial
         # Declining a genuine guest-originated chooser must not move bytes externally.
@@ -185,10 +218,18 @@ def exercise(browser, origin, fixture, expected, studio, mobile):
             assert canvas.bounding_box() == marco_inicial, "Closing the host UI shifted the guest screen"
 
         # Untrusted guest metadata is not a grant. No panel/offer follows this click.
+        before_no_grant = page.evaluate("()=>guestClicks.length")
+        before_denied_offer = page.evaluate("()=>guestOfferMessages.length")
         guest_click("Offer without read grant")
-        page.wait_for_function("()=>guestClicks.includes('id/no_grant') || guestClicks.includes('0x7f010002')")
+        page.wait_for_function("""n=>guestClicks.slice(n).some(
+            id=>id==='id/no_grant' || id==='0x7f010002')""", arg=before_no_grant)
         page.wait_for_function("()=>guestBridgeReplies.includes('share-retirado')")
+        if not studio:
+            # A prior revocation receipt cannot prove that the Android tap
+            # finished. The canvas intentionally ignores input while busy.
+            expect(canvas).to_have_attribute("aria-busy", "false", timeout=20000)
         expect(panel).to_be_hidden()
+        assert page.evaluate("()=>guestOfferMessages.length") == before_denied_offer
         assert downloads == []
 
         # Exercise APKC Emulador's host visibility handler, holding the Android
@@ -228,6 +269,7 @@ def exercise(browser, origin, fixture, expected, studio, mobile):
         assert downloads == [], "Preparing bytes should not initiate a download"
         assert page.evaluate("()=>guestBridgeRequests.filter(x=>x==='share-leer').length === 1")
         assert page.evaluate("()=>guestBridgeReplies.filter(x=>x==='share-bloque').length === 1")
+        assert page.evaluate("()=>blockFingerprints") == [hashlib.sha256(expected).hexdigest()]
         with page.expect_download(timeout=15000) as event:
             click(save)
         download = event.value
@@ -247,6 +289,7 @@ def main():
     p.add_argument("fixture", type=Path, help="APK generated by crea-fixture-share.sh")
     p.add_argument("expected", type=Path, help="Independent byte witness from fixture build")
     p.add_argument("--chromium", type=Path)
+    p.add_argument("--max-size", action="store_true", help="Write and download the genuine 16 MiB guest file")
     args = p.parse_args()
     site, fixture = args.site.resolve(strict=True), args.fixture.resolve(strict=True)
     assert site.name in ("apkc-emulador", "apkc-studio"), site
@@ -266,7 +309,7 @@ def main():
                 for touch in (False, True):
                     print("APKC_SHARE_BRIDGE_E2E", json.dumps(exercise(
                         browser, f"http://127.0.0.1:{server.server_port}", fixture, expected,
-                        site.name == "apkc-studio", touch,
+                        site.name == "apkc-studio", touch, args.max_size,
                     )), flush=True)
             finally:
                 browser.close()

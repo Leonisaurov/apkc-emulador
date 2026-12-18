@@ -19,16 +19,24 @@ public final class Entry extends Activity {
         setContentView(R.layout.main);
     }
 
-    private void offer(boolean chooser, boolean grant) {
-        File file = new File(getExternalFilesDir(null), "bridge-fixture.txt");
+    private void offer(boolean chooser, boolean grant, boolean large) {
+        File file = new File(getExternalFilesDir(null), large ? "bridge-fixture-large.bin" : "bridge-fixture.txt");
         try {
             FileOutputStream output = new FileOutputStream(file);
             // ASCII "APKC bridge\n", without depending on Android's default charset.
-            output.write(new byte[]{65, 80, 75, 67, 32, 98, 114, 105, 100, 103, 101, 10});
+            if (large) {
+                final byte[] chunk = new byte[256 * 1024];
+                for (int i = 0; i < 64; i++) {
+                    chunk[0] = (byte) (i + 1);
+                    output.write(chunk);
+                }
+            } else {
+                output.write(new byte[]{65, 80, 75, 67, 32, 98, 114, 105, 100, 103, 101, 10});
+            }
             output.close();
             Uri uri = FileProvider.getUriForFile(this, AUTHORITY, file);
             Intent send = new Intent(Intent.ACTION_SEND);
-            send.setType("text/plain");
+            send.setType(large ? "application/octet-stream" : "text/plain");
             send.putExtra(Intent.EXTRA_STREAM, uri);
             if (grant) send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
             startActivity(chooser ? Intent.createChooser(send, "Synthetic file") : send);
@@ -37,7 +45,8 @@ public final class Entry extends Activity {
         }
     }
 
-    public void offerChooser(View ignored) { offer(true, true); }
-    public void offerDirect(View ignored) { offer(false, true); }
-    public void offerWithoutGrant(View ignored) { offer(false, false); }
+    public void offerChooser(View ignored) { offer(true, true, false); }
+    public void offerDirect(View ignored) { offer(false, true, false); }
+    public void offerLarge(View ignored) { offer(false, true, true); }
+    public void offerWithoutGrant(View ignored) { offer(false, false, false); }
 }

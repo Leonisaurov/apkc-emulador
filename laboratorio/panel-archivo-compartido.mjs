@@ -1,6 +1,6 @@
 // El panel vive fuera del lienzo. Recibe ofertas de un adaptador anfitrión de
 // confianza; nunca convierte una ruta, URL o URI del invitado a un archivo web.
-const MAXIMO = 4 * 1024 * 1024;
+import {MAX_ARCHIVO_COMPARTIDO as MAXIMO} from "./archivo-compartido.mjs";
 // Tope local defensivo; el anfitrión/Go puede retirar antes su concesión.
 const VIGENCIA_MS = 30_000;
 const ID = /^[a-f0-9]{32}$/;
@@ -10,7 +10,8 @@ const TAMANO = new Intl.NumberFormat('es');
 
 function metadatos(oferta) {
   if (!oferta || typeof oferta.id !== 'string' || !ID.test(oferta.id) ||
-      typeof oferta.sha256 !== 'string' || !SHA.test(oferta.sha256) ||
+      (oferta.sha256 !== undefined && oferta.sha256 !== '' &&
+       (typeof oferta.sha256 !== 'string' || !SHA.test(oferta.sha256))) ||
       !Number.isSafeInteger(oferta.bytes) || oferta.bytes < 0 || oferta.bytes > MAXIMO ||
       typeof oferta.nombre !== 'string' || oferta.nombre.length === 0 || oferta.nombre.length > 240 ||
       typeof oferta.tipo !== 'string' || !TIPO.test(oferta.tipo)) return null;
@@ -51,12 +52,13 @@ export function montarPanelArchivoCompartido(raiz, {materializar, retirar} = {})
   const nombreNodo = crear('bdi');
   cabecera.append(' ', nombreNodo);
   const detalle = crear('p');
+  const aviso = crear('p','Archivo de una app no confiable. Verifícalo antes de abrirlo o instalarlo.');
   const estado = crear('p');
   estado.setAttribute('role','status');
   estado.setAttribute('aria-atomic','true');
   const acciones = crear('div');
   acciones.className = 'previa-controles';
-  panel.append(cabecera,detalle,acciones,estado);
+  panel.append(cabecera,detalle,aviso,acciones,estado);
   raiz.append(panel);
 
   function boton(nombre, etiqueta, fn) {
@@ -172,7 +174,8 @@ export function montarPanelArchivoCompartido(raiz, {materializar, retirar} = {})
       const b = await materializar(a.oferta,{signal:a.control.signal});
       if (!viva(a)) return;
       if (!(b instanceof w.Blob) || b.size !== a.meta.bytes) throw new TypeError('Archivo incompleto');
-      a.archivo = new w.File([b],a.meta.nombre,{type:a.meta.tipo,lastModified:0});
+      a.archivo = b instanceof w.File && b.name === a.meta.nombre && b.type === a.meta.tipo
+        ? b : new w.File([b],a.meta.nombre,{type:a.meta.tipo,lastModified:0});
       a.mensaje = accion === 'compartir' && !comparte(a.archivo)
         ? 'El navegador no puede compartir este tipo. Puedes guardarlo si quieres.'
         : 'Listo. Confirma la acción para guardar o abrir el selector del navegador.';

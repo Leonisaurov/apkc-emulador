@@ -102,3 +102,61 @@ terminarLectura();
 assert.equal((await lecturaEnCurso).tipo,"error");
 assert.equal((await retiro()).tipo,"share-retirado");
 assert.equal(ofrecer(),null);
+
+// Límite grande, ritmo y cancelación mientras el Worker está esperando a Go.
+for (const bytes of [4*1024*1024, MAX_ARCHIVO_COMPARTIDO]) {
+  const block = new Uint8Array(BLOQUE).fill(127);
+  const { createHash } = await import("node:crypto");
+  const oracle = createHash("sha256");
+  for (let o=0;o<bytes;o+=BLOQUE) oracle.update(block);
+  const sha256 = oracle.digest("hex");
+  const fichaGrande = {...reemplazo,bytes,sha256};
+  let pedidos = 0;
+  let pico = 0;
+  const t = performance.now();
+  globalThis.gc?.();
+  const inicio = process.memoryUsage().arrayBuffers;
+  const resultado = await materializarArchivoCompartido(fichaGrande,{
+    async pedir(m) {
+      assert.equal(m.offset,pedidos++*BLOQUE);
+      pico = Math.max(pico,process.memoryUsage().arrayBuffers-inicio);
+      return {tipo:"share-bloque",idArchivo:m.idArchivo,selloArchivo:m.selloArchivo,offset:m.offset,
+        fin:m.offset+BLOQUE===bytes,datos:block.slice().buffer};
+    },
+  });
+  pico = Math.max(pico, process.memoryUsage().arrayBuffers-inicio);
+  assert.equal(pedidos,bytes/BLOQUE);
+  assert.equal(resultado.size,bytes);
+  assert.equal((new Uint8Array(await resultado.slice(-1).arrayBuffer()))[0],127);
+  console.log("APKC_SHARE_BOUNDED_ASSEMBLY",{bytes,bloques:pedidos,
+    picoArrayBuffersBytes:pico,ms:Math.round(performance.now()-t)});
+  let desbloquear;
+  const lenta = new Promise(ok=>{desbloquear=ok});
+  const ctl = new AbortController();
+  const cancelada = materializarArchivoCompartido(fichaGrande,{pedir:()=>lenta,signal:ctl.signal});
+  await Promise.resolve(); // El RPC existe, pero no responde hasta después del rechazo local.
+  ctl.abort();
+  await assert.rejects(cancelada,{name:"AbortError"});
+  desbloquear({tipo:"error"});
+}
+
+// Oferta nueva sin huella: no se permite su lectura sin un compromiso válido
+// en el primer bloque. Ni el host ni el Worker aceptan cambiarlo posteriormente.
+for (const modo of ["correcta","ausente","cambiante"]) {
+  viva={id:"guest-42"};
+  const metadatos={...ficha,sha256:undefined};
+  const diferido = crearPuenteArchivosInvitado({sesionActiva:()=>viva,ejecutarInterno:async (_,args)=>{
+    const offset=Number(args[2]), datos=cuerpo.slice(offset,offset+BLOQUE);
+    const result = {id:ficha.id,offset,datos:Buffer.from(datos).toString("base64"),
+      fin:offset+datos.length===cuerpo.length};
+    if (offset===0 && modo!=="ausente") result.sha256=ficha.sha256;
+    if (offset!==0 && modo==="cambiante") result.sha256="0".repeat(64);
+    return {codigo:0,consola:JSON.stringify({archivoCompartidoBloque:result})};
+  }});
+  const r=diferido.registrar({codigo:0,consola:JSON.stringify({raiz:{},pantalla:{},
+    ejecucion:{archivoCompartido:metadatos}})},viva);
+  assert.equal(r.ofertaArchivo.sha256,"");
+  const promesa=materializarArchivoCompartido(r.ofertaArchivo,{pedir:diferido.operar});
+  if (modo==="correcta") assert.equal((await promesa).size,cuerpo.length);
+  else await assert.rejects(promesa,/cambió o llegó incompleto/);
+}

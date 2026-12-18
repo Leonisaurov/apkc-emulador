@@ -31,3 +31,10 @@ elección explícita Guardar archivo produzca exactamente los bytes esperados.
 Simula la ausencia de Web Share para validar su respaldo sin abrir ningún
 selector nativo real. El servidor y la transferencia se limitan a localhost;
 la prueba falla si se intenta pedir un URL externo.
+
+La opción `--max-size` ejerce el límite de 16 MiB: el APK invitado escribe
+el binario en su propio almacenamiento virtual, lo ofrece con FileProvider y
+el anfitrión lo coteja y descarga en 64 bloques tras las dos confirmaciones.
+La prueba exige que la oferta inicial no tenga hash ni provoque lecturas; Go
+calcula la huella del archivo virtual al confirmar, y el navegador verifica por
+separado que coincida. No se guarda una copia intermedia del lado anfitrión.

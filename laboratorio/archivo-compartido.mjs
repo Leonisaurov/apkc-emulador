@@ -1,12 +1,14 @@
 // Transporte privado entre el Worker de Android y el anfitrión. Una oferta no
 // lee bytes; el anfitrión solo llama al materializador desde la acción explícita
 // del usuario. Este módulo no abre enlaces, descarga, comparte ni usa OPFS.
-export const MAX_ARCHIVO_COMPARTIDO = 4 * 1024 * 1024;
+export const MAX_ARCHIVO_COMPARTIDO = 16 * 1024 * 1024;
 export const BLOQUE_ARCHIVO_COMPARTIDO = 256 * 1024;
 const ID = /^[a-f0-9]{32}$/;
 const SELLO = /^[a-f0-9-]{36}$/;
 const MIME = /^[a-z0-9][a-z0-9.+_-]{0,63}\/[a-z0-9][a-z0-9.+_-]{0,63}$/;
 const SHA = /^[a-f0-9]{64}$/;
+const huellaValida = s => typeof s === "string" && SHA.test(s);
+const huellaAusente = s => s === undefined || s === "";
 const TIPO_LEER = "share-leer", TIPO_RETIRAR = "share-retirar";
 
 function nombreSeguro(nombre) {
@@ -17,14 +19,14 @@ function nombreSeguro(nombre) {
 function fichaValida(f) {
   return f && typeof f.id === "string" && ID.test(f.id) && !!nombreSeguro(f.nombre) &&
     typeof f.tipo === "string" && MIME.test(f.tipo) &&
-    typeof f.sha256 === "string" && SHA.test(f.sha256) &&
+    (huellaAusente(f.sha256) || huellaValida(f.sha256)) &&
     Number.isSafeInteger(f.bytes) && f.bytes >= 0 && f.bytes <= MAX_ARCHIVO_COMPARTIDO;
 }
 
 export function crearOfertaCompartida(ficha, { sesion, selloArchivo } = {}) {
   if (!fichaValida(ficha) || typeof sesion !== "string" || !sesion.length ||
       sesion.length > 96 || typeof selloArchivo !== "string" || !SELLO.test(selloArchivo)) return null;
-  const { id, nombre, tipo, bytes, sha256 } = ficha;
+  const { id, nombre, tipo, bytes, sha256 = "" } = ficha;
   return Object.freeze({ id, nombre:nombreSeguro(nombre), tipo, bytes, sha256, sesion, selloArchivo });
 }
 
@@ -36,28 +38,49 @@ function abortado(signal) {
   if (signal?.aborted) throw new DOMException("Lectura cancelada.", "AbortError");
 }
 
+function lecturaAbortable(iniciar, signal) {
+  if (!signal) return iniciar();
+  return new Promise((resolve, reject) => {
+    const cancelar = () => reject(new DOMException("Lectura cancelada.", "AbortError"));
+    if (signal.aborted) { cancelar(); return; }
+    signal.addEventListener("abort", cancelar, {once:true});
+    Promise.resolve().then(() => {
+      abortado(signal);
+      return iniciar();
+    }).then(resolve,reject).finally(() => signal.removeEventListener("abort", cancelar));
+  });
+}
+
 export async function materializarArchivoCompartido(ficha, { pedir, signal } = {}) {
   const oferta = crearOfertaCompartida(ficha, ficha);
   if (!oferta || typeof pedir !== "function" || !globalThis.crypto?.subtle)
     throw new Error("Oferta de archivo inválida.");
   abortado(signal);
+  // Una sola reserva de tamaño validado, sin cola de bloques ni copia OPFS.
+  // WebCrypto verifica el contenido antes de crear el snapshot inmutable (File).
   const datos = new Uint8Array(oferta.bytes);
-  let offset = 0;
+  let offset = 0, huella = oferta.sha256;
   do {
     const cantidad = Math.min(BLOQUE_ARCHIVO_COMPARTIDO, oferta.bytes - offset);
-    const r = await pedir(pedirPara(oferta, TIPO_LEER, { offset }));
+    const r = await lecturaAbortable(() => pedir(pedirPara(oferta, TIPO_LEER, { offset })), signal);
     abortado(signal);
     const fin = offset + cantidad === oferta.bytes;
     if (r?.tipo !== "share-bloque" || r.idArchivo !== oferta.id || r.offset !== offset ||
         r.selloArchivo !== oferta.selloArchivo || r.fin !== fin ||
         !(r.datos instanceof ArrayBuffer) || r.datos.byteLength !== cantidad)
       throw new Error("El archivo ofrecido cambió o llegó incompleto.");
+    if (offset === 0 && huellaAusente(huella)) {
+      if (!huellaValida(r.sha256)) throw new Error("El archivo recibido no tiene huella verificable.");
+      huella = r.sha256;
+    }
+    if (!huellaAusente(r.sha256) && r.sha256 !== huella)
+      throw new Error("La huella del archivo ofrecido cambió.");
     datos.set(new Uint8Array(r.datos), offset);
     offset += cantidad;
   } while (offset < oferta.bytes);
-  const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", datos));
+  const hash = new Uint8Array(await lecturaAbortable(() => crypto.subtle.digest("SHA-256", datos), signal));
   abortado(signal);
-  if (Array.from(hash, b => b.toString(16).padStart(2, "0")).join("") !== oferta.sha256)
+  if (Array.from(hash, b => b.toString(16).padStart(2, "0")).join("") !== huella)
     throw new Error("La copia no coincide con el archivo ofrecido.");
   return new File([datos], oferta.nombre, { type: oferta.tipo, lastModified: 0 });
 }
@@ -106,11 +129,11 @@ export function crearPuenteArchivosInvitado({
     if (!concesion || concesion.viva !== viva || concesion.oferta.id !== ficha.id) {
       retirar();
       const oferta = crearOfertaCompartida(ficha, { sesion: viva.id, selloArchivo: nuevoSello() });
-      concesion = oferta ? { viva, oferta, offset:0, ocupado:false, completo:false } : null;
+      concesion = oferta ? { viva, oferta, huella:oferta.sha256, offset:0, ocupado:false, completo:false } : null;
     } else {
       const { oferta } = concesion;
       if (oferta.nombre !== nombreSeguro(ficha.nombre) ||
-          ["tipo", "sha256", "bytes"].some(k => oferta[k] !== ficha[k])) {
+          oferta.sha256 !== (ficha.sha256 ?? "") || ["tipo", "bytes"].some(k => oferta[k] !== ficha[k])) {
         retirar();
         return r;
       }
@@ -150,6 +173,11 @@ export function crearPuenteArchivosInvitado({
       if (!b || b.id !== c.oferta.id || b.offset !== m.offset || b.fin !== fin ||
           typeof b.datos !== "string" || b.datos.length !== 4 * Math.ceil(esperado / 3))
         throw new Error("bloque inválido");
+      if (m.offset === 0 && huellaAusente(c.huella)) {
+        if (!huellaValida(b.sha256)) throw new Error("falta huella");
+        c.huella = b.sha256;
+      }
+      if (!huellaAusente(b.sha256) && b.sha256 !== c.huella) throw new Error("huella cambió");
       const texto = atob(b.datos);
       if (texto.length !== esperado || btoa(texto) !== b.datos) throw new Error("base64 inválida");
       const datos = new Uint8Array(esperado);
@@ -157,7 +185,7 @@ export function crearPuenteArchivosInvitado({
       c.offset += esperado;
       c.completo = fin;
       return { tipo:"share-bloque", idArchivo:c.oferta.id, selloArchivo:c.oferta.selloArchivo,
-        offset:m.offset, fin, datos:datos.buffer };
+        offset:m.offset, fin, datos:datos.buffer, ...(m.offset === 0 ? {sha256:c.huella} : {}) };
     } catch {
       if (concesion === c) retirar();
       return fallo();
