@@ -166,20 +166,46 @@ func TestEmitStandaloneEditTextFixture(t *testing.T) {
 	}
 	const source = `package com.hola.contador;
 import android.app.*;
+import android.content.DialogInterface;
 import android.os.*;
 import android.view.*;
 import android.widget.*;
 
 public class MainActivity extends Activity {
     TextView field;
+    boolean searched;
+    int openings;
+    int cancellations;
+    int dismissals;
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         setContentView(R.layout.main);
         field = (TextView) findViewById(R.id.total);
         findViewById(R.id.pulsar).setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
-                TextView result = (TextView) v;
-                result.setText("RECEIVED " + field.getText());
+                final TextView result = (TextView) v;
+                if (!searched) {
+                    searched = true;
+                    result.setText("RECEIVED " + field.getText());
+                    return;
+                }
+                openings++;
+                final Dialog d = new Dialog(MainActivity.this);
+                d.requestWindowFeature(1);
+                d.setContentView(R.layout.main);
+                TextView detail = (TextView)d.findViewById(R.id.pulsar);
+                detail.setText("GUEST DETAILS " + openings);
+                d.setCanceledOnTouchOutside(true);
+                d.setOnCancelListener(new DialogInterface.OnCancelListener() {
+                    public void onCancel(DialogInterface dialog) { cancellations++; }
+                });
+                d.setOnDismissListener(new DialogInterface.OnDismissListener() {
+                    public void onDismiss(DialogInterface dialog) {
+                        dismissals++;
+                        result.setText("OPEN " + openings + " CANCEL " + cancellations + " DISMISS " + dismissals);
+                    }
+                });
+                d.show();
             }
         });
     }

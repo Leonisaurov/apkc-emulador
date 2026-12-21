@@ -30,6 +30,26 @@ cat >"$scratch/src/android/content/Context.java" <<'JAVA'
 package android.content;
 public class Context {}
 JAVA
+cat >"$scratch/src/android/content/DialogInterface.java" <<'JAVA'
+package android.content;
+public interface DialogInterface {
+  interface OnCancelListener { void onCancel(DialogInterface dialog); }
+  interface OnDismissListener { void onDismiss(DialogInterface dialog); }
+}
+JAVA
+cat >"$scratch/src/android/app/Dialog.java" <<'JAVA'
+package android.app;
+public class Dialog implements android.content.DialogInterface {
+  public Dialog(android.content.Context context) {}
+  public boolean requestWindowFeature(int feature) { return false; }
+  public void setContentView(int id) {}
+  public <T extends android.view.View> T findViewById(int id) { return null; }
+  public void setCanceledOnTouchOutside(boolean enabled) {}
+  public void setOnCancelListener(OnCancelListener listener) {}
+  public void setOnDismissListener(OnDismissListener listener) {}
+  public void show() {}
+}
+JAVA
 cat >"$scratch/src/android/graphics/Canvas.java" <<'JAVA'
 package android.graphics;
 public class Canvas {

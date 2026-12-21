@@ -25,14 +25,14 @@ with ThreadingHTTPServer(('127.0.0.1', 0),
                                       has_touch=touch, is_mobile=touch)
             errors, requests = [], []
             ctx.add_init_script(r'''
-                window.drawn = new Map(); window.commands = []; window.clips = new Map();
+                window.drawn = new Map(); window.dialogDrawn = new Set(); window.commands = []; window.clips = new Map();
                 const paths = new WeakMap(), activeClips = new WeakMap();
                 const ctx = CanvasRenderingContext2D.prototype;
                 const fill = ctx.fillText, clear = ctx.clearRect, rect = ctx.rect, clip = ctx.clip;
                 const begin = ctx.beginPath, save = ctx.save, restore = ctx.restore, saved = new WeakMap();
                 const send = Worker.prototype.postMessage;
                 ctx.clearRect = function(...args) {
-                    if (this.canvas.id === 'vista-previa') { drawn.clear(); clips.clear(); }
+                    if (this.canvas.id === 'vista-previa') { drawn.clear(); dialogDrawn.clear(); clips.clear(); }
                     return clear.apply(this, args);
                 };
                 ctx.save = function(...args) {
@@ -69,7 +69,7 @@ with ThreadingHTTPServer(('127.0.0.1', 0),
                         drawn.set(String(text),[(t.a*x+t.c*y+t.e)/this.canvas.width,
                                                (t.b*x+t.d*y+t.f)/this.canvas.height]);
                         if (activeClips.get(this)) clips.set(String(text),activeClips.get(this));
-                    }
+                    } else if (!this.canvas.isConnected) dialogDrawn.add(String(text));
                     return fill.call(this,text,x,y,...args);
                 };
                 Worker.prototype.postMessage = function(m,...args) {
@@ -130,6 +130,21 @@ with ThreadingHTTPServer(('127.0.0.1', 0),
             expect(field).to_be_focused()
             assert not page.evaluate("commands.some(o => o.includes('--escribir'))")
             field.dispatch_event('compositionend')
+            page.evaluate("""()=>{
+              const canvas=document.getElementById('vista-previa');
+              const ids=['abrir','instaladas','abrirUltima','atrasAndroid','reiniciar'];
+              const barra=()=>ids.map(id=>{
+                const b=document.getElementById(id), s=getComputedStyle(b);
+                const r=b.getBoundingClientRect();
+                return {id,lock:b.disabled,opacity:s.opacity,color:s.color,
+                  background:s.backgroundColor,rect:[r.x,r.y,r.width,r.height]};
+              });
+              window.snapshots=[]; window.toolbarInicial=barra();
+              new MutationObserver(()=>{
+                if(canvas.getAttribute('aria-busy')==='true')
+                  snapshots.push(barra());
+              }).observe(canvas,{attributes:true,attributeFilter:['aria-busy']});
+            }""")
             press_painted('SEARCH')
             page.wait_for_function("drawn.has('RECEIVED ABZC') || drawn.has('RECEIVED abZc')")
             order = page.evaluate("commands.find(o => o.includes('--escribir') && o.includes('--pulsar'))")
@@ -144,6 +159,42 @@ with ThreadingHTTPServer(('127.0.0.1', 0),
             expect(field).to_be_hidden()
             page.wait_for_function("drawn.has('final')")
             assert canvas.get_attribute('data-sesion') == original_session
+
+            def label_visible(text):
+                return page.wait_for_function("label => drawn.has(label)", arg=text)
+            def turn_count():
+                return page.evaluate("()=>snapshots.length")
+
+            expect(canvas).to_have_attribute('aria-busy','false')
+            n_turns = turn_count()
+            x, y, _, canvas_box = press_painted('RECEIVED ABZC' if page.evaluate("drawn.has('RECEIVED ABZC')") else 'RECEIVED abZc')
+            # A custom Dialog paints onto a detached layer composited onto the activity canvas.
+            page.wait_for_function("dialogDrawn.has('GUEST DETAILS 1')")
+            expect(canvas).to_have_attribute('aria-busy','false')
+            assert turn_count() > n_turns
+            assert canvas.bounding_box() == canvas_box
+            n_turns = turn_count()
+            before = page.evaluate("commands.length")
+            # Tap the underlying Search control's coordinates, outside the custom
+            # Dialog. A leaked click would reopen its Dialog or send another action.
+            page.touchscreen.tap(x,y) if touch else page.mouse.click(x,y)
+            label_visible('OPEN 1 CANCEL 1 DISMISS 1')
+            expect(canvas).to_have_attribute('aria-busy','false')
+            assert turn_count() > n_turns
+            assert canvas.bounding_box() == canvas_box
+            assert canvas.get_attribute('data-sesion') == original_session
+            turns = page.evaluate("""from => commands.slice(from)
+              .filter(a=>a.includes('--pulsar'))
+              .map(a=>a[a.indexOf('--pulsar')+1])""", before)
+            assert len(turns)==1 and turns[0].startswith('dialogo/afuera-'), turns
+            assert not page.evaluate("dialogDrawn.has('GUEST DETAILS 1') || dialogDrawn.has('GUEST DETAILS 2')")
+            assert page.evaluate("""()=>{
+              return snapshots.length>=3 && snapshots.every(turn=>turn.every((c,i)=>{
+                const old=toolbarInicial[i];
+                return c.lock && c.opacity===old.opacity && c.color===old.color
+                  && c.background===old.background && c.rect.every((v,k)=>v===old.rect[k]);
+              }));
+            }"""), page.evaluate("({toolbarInicial,snapshots})")
             assert not errors and all(r.startswith(origin) for r in requests), (errors, requests)
-            print(f'Android inline EditText: caret, composition guard and Search passed (touch={touch})')
+            print(f'Android inline EditText: caret, IME, Search, guest Dialog dismiss, and stable toolbar passed (touch={touch})')
             ctx.close()
