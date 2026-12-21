@@ -107,6 +107,8 @@ with ThreadingHTTPServer(('127.0.0.1', 0),
                 return x, y, b, box
 
             expect(field).to_be_hidden()
+            limitations = page.locator('#abrir-limitaciones')
+            expect(limitations).to_be_hidden()
             botones = page.get_by_role('button').count()
             x, y, pintado, lienzo = press_painted('Edit here')
             original_session = canvas.get_attribute('data-sesion')
@@ -195,6 +197,26 @@ with ThreadingHTTPServer(('127.0.0.1', 0),
                   && c.background===old.background && c.rect.every((v,k)=>v===old.rect[k]);
               }));
             }"""), page.evaluate("({toolbarInicial,snapshots})")
+            expect(limitations).to_be_hidden()
+            press_painted('OPEN 1 CANCEL 1 DISMISS 1')
+            label_visible('MODELED SERVICE')
+            expect(limitations).to_have_text('Limitaciones (1)')
+            limitations.tap() if touch else limitations.click()
+            details = page.get_by_role('region', name='Limitaciones de esta sesión')
+            expect(details).to_be_visible()
+            expect(details.get_by_role('listitem')).to_have_text(
+                'La app usó funciones de Android que el emulador simula parcialmente.')
+            assert 'PowerManager' not in details.inner_text()
+            assert details.evaluate('e=>e.getBoundingClientRect().right<=innerWidth')
+            page.keyboard.press('Escape')
+            expect(details).to_be_hidden()
+            power = page.locator('#cerrar')
+            power.tap() if touch else power.click()
+            expect(limitations).to_be_hidden()
+            page.locator('#apk').set_input_files(str(args.apk.resolve()))
+            label_visible('Edit here')
+            expect(limitations).to_be_hidden()
             assert not errors and all(r.startswith(origin) for r in requests), (errors, requests)
+            print(f'Android limitations: structured warning visible, no empty panel or raw text (touch={touch})')
             print(f'Android inline EditText: caret, IME, Search, guest Dialog dismiss, and stable toolbar passed (touch={touch})')
             ctx.close()

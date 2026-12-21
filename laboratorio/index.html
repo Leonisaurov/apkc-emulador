@@ -33,6 +33,11 @@
 <main><div id="marco" class="previa-marco previa-marco-vista"><input id="texto" type="text" aria-label="Editar texto del APK" autocomplete="off" spellcheck="false" hidden></div><section id="superficie-compartida" hidden>
 <p>Emulador compartido (prueba). Elige una APK de la biblioteca. Para importar archivos o usar controles avanzados, vuelve al <a href="./">emulador habitual</a>.</p>
 <div id="montaje-compartido"></div></section></main>
-<footer id="estado" role="status" aria-live="polite">Sin APK. Abre o arrastra un archivo.</footer>
+<footer><span id="estado" role="status" aria-live="polite">Sin APK. Abre o arrastra un archivo.</span>
+<button id="abrir-limitaciones" type="button" popovertarget="limitaciones" hidden>Limitaciones</button>
+<section id="limitaciones" popover aria-labelledby="titulo-limitaciones">
+  <h2 id="titulo-limitaciones">Limitaciones de esta sesión</h2>
+  <ul id="resumen-limitaciones"></ul>
+</section></footer>
 <details id="registro-panel" hidden><summary>Registro</summary><pre id="registro"></pre></details>
 <script type="module" src="app.js"></script></body></html>

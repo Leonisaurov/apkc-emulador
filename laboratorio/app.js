@@ -111,6 +111,35 @@ function comandosEntrada() {
 }
 function log(s) { registro.textContent = (registro.textContent + '\n' + String(s)).slice(-16000); }
 function status(s) { estado.textContent = s; log(s); }
+const abrirLimitaciones = $('abrir-limitaciones'), limitaciones = $('limitaciones');
+const resumenLimitaciones = $('resumen-limitaciones');
+let claveLimitaciones = '';
+function presentarLimitaciones(m) {
+  const e = m?.ejecucion;
+  const en = (v, prueba) => Array.isArray(v) && v.some(prueba);
+  // Publicamos categorías fijas, nunca mensajes, nombres, rutas o datos del invitado.
+  const motivos = [];
+  if (en(e?.diagnosticos, d => d?.categoria === 'api-aproximada'))
+    motivos.push('La app usó funciones de Android que el emulador simula parcialmente.');
+  if (en(e?.diagnosticos, d => d?.categoria === 'api-rechazada'))
+    motivos.push('El emulador no ejecutó alguna función de Android solicitada por la app.');
+  if (en(e?.intentosNativos, n => ['ausente','rechazada','fallida'].includes(n?.estado)))
+    motivos.push('La app no pudo cargar alguna de las bibliotecas nativas que pidió.');
+  if (en(e?.cortes, c => ['limite_pasos','limite_tareas','limite_pantallas'].includes(c?.tipo)))
+    motivos.push('Un límite del emulador interrumpió parte de la ejecución.');
+  if (typeof e?.error === 'string' && e.error.length)
+    motivos.push('El motor informó de un error al ejecutar la app.');
+  const clave = motivos.join('|');
+  if (clave === claveLimitaciones) return;
+  claveLimitaciones = clave;
+  if (!motivos.length && limitaciones.matches(':popover-open')) limitaciones.hidePopover();
+  abrirLimitaciones.hidden = !motivos.length;
+  if (motivos.length) abrirLimitaciones.textContent = 'Limitaciones (' + motivos.length + ')';
+  resumenLimitaciones.replaceChildren(...motivos.map(motivo => {
+    const item = document.createElement('li'); item.textContent = motivo; return item;
+  }));
+}
+
 let panelArchivo = null, ofertaArchivoActual = null;
 let epocaVisibilidadArchivo = 0, selloArchivoRetirado = null;
 const host = crearHost(log, () => { limpiarArchivo(); marcarApkActiva(null); });
@@ -286,6 +315,7 @@ async function refrescarInstaladas() {
   controles();
 }
 function negro() {
+  presentarLimitaciones(null);
   const d = Math.min(2, devicePixelRatio || 1);
   canvas.width = Math.max(1, Math.round(canvas.clientWidth * d));
   canvas.height = Math.max(1, Math.round(canvas.clientHeight * d));
@@ -411,6 +441,7 @@ function presentar(m, silencioso = false) {
   if (modelo && cambiaActividad) { desplazamiento = 0; visorAndroid.puntero.cancelar(); cerrarCampo(); }
   // El lienzo del laboratorio representa el área cliente, no un SystemUI simulado.
   modelo = { ...m, decorSistema: false };
+  presentarLimitaciones(m);
   actualizarPermisosApp(); actualizarMenuApp();
   desplazamiento = Math.min(desplazamiento, maxDesplazamiento(modelo));
   pintar();

@@ -189,6 +189,11 @@ public class MainActivity extends Activity {
                     result.setText("RECEIVED " + field.getText());
                     return;
                 }
+                if (dismissals > 0) {
+                    MainActivity.this.getSystemService("power");
+                    result.setText("MODELED SERVICE");
+                    return;
+                }
                 openings++;
                 final Dialog d = new Dialog(MainActivity.this);
                 d.requestWindowFeature(1);

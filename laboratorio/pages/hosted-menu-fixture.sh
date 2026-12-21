@@ -28,7 +28,7 @@ public class Bundle {}
 JAVA
 cat >"$scratch/src/android/content/Context.java" <<'JAVA'
 package android.content;
-public class Context {}
+public class Context { public Object getSystemService(String name) { return null; } }
 JAVA
 cat >"$scratch/src/android/content/DialogInterface.java" <<'JAVA'
 package android.content;
