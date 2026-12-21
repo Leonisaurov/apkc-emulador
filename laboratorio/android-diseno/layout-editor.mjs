@@ -36,6 +36,24 @@ import { analizarXml, atributoLocal, tipoDeContenedor } from "./vista-xml.mjs";
 // que escribe tiene un consumidor en el pintor (`vista-xml.js` → `vista-previa.js`) o en el emulador
 // (`preview.go`). `inactiva` conserva la lectura y la escritura para XML ya existente, pero retira
 // el campo de la ficha cuando nadie consume lo que escribe (O7 del plan).
+// A4.4: solo lados físicos. En Android los atajos de eje/global o Start/End
+// pueden ocultar un lado; no normalizamos XML ni modificamos sus otros atributos.
+const LADOS = [
+  ["Left", "izquierdo", "Horizontal"],
+  ["Top", "superior", "Vertical"],
+  ["Right", "derecho", "Horizontal"],
+  ["Bottom", "inferior", "Vertical"],
+];
+const ESPACIADOS_POR_LADO = ["padding", "layout_margin"].flatMap((base) =>
+  LADOS.map(([sufijo, lado, eje]) => ({
+    nombre: "android:" + base + sufijo,
+    etiqueta: (base === "padding" ? "Relleno " : "Margen ") + lado,
+    tipo: "medida", ayuda: "8dp, 12dp…", soloHijo: base === "layout_margin",
+    bloqueos: [base, base + eje, ...(eje === "Horizontal" ? [base + "Start", base + "End"] : [])]
+      .map((atributo) => "android:" + atributo),
+  })));
+const BLOQUEOS_POR_LADO = new Map(ESPACIADOS_POR_LADO.map(({nombre, bloqueos}) => [nombre, bloqueos]));
+
 const PROPIEDADES = [
   { nombre: "android:id", etiqueta: "id", tipo: "id", ayuda: "nombre del recurso: nuevo → @+id/nuevo" },
   { nombre: "android:text", etiqueta: "Texto", tipo: "texto", ayuda: "texto literal o @string/nombre", soloTexto: true },
@@ -53,6 +71,7 @@ const PROPIEDADES = [
   { nombre: "android:layout_gravity", etiqueta: "Gravedad en el padre", tipo: "gravedad", ayuda: "center, bottom|right…", soloHijo: true },
   { nombre: "android:padding", etiqueta: "Padding", tipo: "medida", ayuda: "8dp, 12dp…" },
   { nombre: "android:layout_margin", etiqueta: "Margen", tipo: "medida", ayuda: "8dp, 12dp…", soloHijo: true },
+  ...ESPACIADOS_POR_LADO.map(({bloqueos, ...def}) => def),
   { nombre: "android:layout_weight", etiqueta: "Peso", tipo: "numero", ayuda: "0, 1, 2…", soloHijo: true },
   { nombre: "android:orientation", etiqueta: "Orientación", tipo: "orientacion", ayuda: "vertical u horizontal", soloLineal: true },
   // `enabled` solo lo consulta el emulador en el MANIFIESTO (preview.go:2316): en una vista del
@@ -672,6 +691,21 @@ function normalizarPropiedad(def, valor) {
   }
 }
 
+function bloqueoLado(raiz, ruta, nodo, def) {
+  const bloqueos = BLOQUEOS_POR_LADO.get(def.nombre);
+  if (!bloqueos) return null;
+  if (def.soloHijo && (!Array.isArray(ruta) || !ruta.length)) return "la raíz no tiene margen";
+  const atributos = nodo.atributos || {};
+  // El editor estático no resuelve estilos de layout. No promete que el lado
+  // gane cuando un estilo podría aportar uno de los atajos bloqueantes.
+  if (atributos.style) return "el elemento tiene un estilo no resuelto";
+  for (const nombre of bloqueos) {
+    const clave = nombreAndroidEnRuta(raiz, ruta, nombre);
+    if (clave && Object.prototype.hasOwnProperty.call(atributos, clave)) return nombre + " puede prevalecer sobre este lado";
+  }
+  return null;
+}
+
 // Lee las propiedades de un nodo (la raíz es la ruta `[]`). Los valores salen tal como los decodifica
 // el parser: `&amp;` llega como `&` y el panel lo pinta con `value`, nunca con `innerHTML`.
 export function leerPropiedades(xml, ruta) {
@@ -694,7 +728,8 @@ export function leerPropiedades(xml, ruta) {
     id: valores["android:id"],
     raiz,
     valores,
-    propiedades: propiedadesDisponibles({ tipo: nodo.nombre, raiz }),
+    propiedades: propiedadesDisponibles({ tipo: nodo.nombre, raiz })
+      .filter((def) => !bloqueoLado(leido.raiz, ruta, nodo, def)),
   };
 }
 
@@ -708,6 +743,8 @@ export function escribirPropiedad(xml, ruta, nombre, valor) {
   if (!leido.ok) return leido;
   const nodo = nodoEnRuta(leido.raiz, ruta);
   if (!nodo) return { ok: false, error: "el nodo no está en el layout" };
+  const bloqueo = bloqueoLado(leido.raiz, ruta, nodo, def);
+  if (bloqueo) return { ok: false, propiedad: def.nombre, error: "No se puede editar: " + bloqueo };
   const clave = nombreAndroidEnRuta(leido.raiz, ruta, def.nombre);
   if (!clave) return { ok: false, error: "el prefijo android pertenece a otro espacio de nombres" };
   const actual = nodo.atributos && Object.prototype.hasOwnProperty.call(nodo.atributos, clave)

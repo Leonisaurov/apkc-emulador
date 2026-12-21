@@ -24,3 +24,13 @@ Importa `index.mjs` como módulo y pasa el pintor Android del **mismo** commit
 
 El layout estático es una aproximación Android; no ejecuta el APK ni presenta
 como escribible una propiedad runtime sin un origen XML inequívoco.
+
+### Espaciado por lado
+
+La ficha ofrece los cuatro lados físicos de `padding` y, solo en hijos, de
+`layout_margin`. Una escritura cambia exclusivamente el atributo solicitado;
+una entrada vacía lo quita. Si el nodo declara un atajo global, del eje
+correspondiente, Start/End en el eje horizontal o un estilo que la vista previa
+no resuelve, la ficha oculta el lado afectado y el mutador rechaza el cambio sin
+tocar el XML. No convierte el layout a LTR ni descompone los atajos existentes.
+Los atributos de espaciado del espacio `tools:` no se aplican al modelo.

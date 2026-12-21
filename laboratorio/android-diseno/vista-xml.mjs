@@ -237,13 +237,37 @@ function declaracion(nodo, nombre) {
   return n === null ? MEDIDA_WRAP : n;
 }
 
+// Geometría de espaciado: no confundir tools:/app: con atributos Android.
+const ESPACIO_ANDROID = "http://schemas.android.com/apk/res/android";
+const atributosEspaciado = new WeakMap();
+function espaciado(nodo, nombre) {
+  const propios = atributosEspaciado.get(nodo);
+  return propios ? propios.get(nombre) ?? "" : local(nodo.atributos, nombre);
+}
+function resolverEspaciado(atributos, heredados) {
+  const prefijos = new Map(heredados);
+  const propios = new Map();
+  for (const [k, v] of Object.entries(atributos)) {
+    if (k.startsWith("xmlns:")) prefijos.set(k.slice(6), v);
+  }
+  for (const [k, v] of Object.entries(atributos)) {
+    const separador = k.indexOf(":");
+    if (separador < 0) continue;
+    const prefijo = k.slice(0, separador), nombre = k.slice(separador + 1);
+    if (prefijos.get(prefijo) === ESPACIO_ANDROID || prefijo === "android" && !prefijos.has(prefijo)) {
+      propios.set(nombre, v);
+    }
+  }
+  return { prefijos, propios };
+}
+
 export function paddingDe(nodo) {
   const dimenes = nodo && nodo.dimenes;
-  const general = longitud(local(nodo.atributos, "padding"), dimenes);
-  const horizontal = longitud(local(nodo.atributos, "paddingHorizontal"), dimenes);
-  const vertical = longitud(local(nodo.atributos, "paddingVertical"), dimenes);
+  const general = longitud(espaciado(nodo, "padding"), dimenes);
+  const horizontal = longitud(espaciado(nodo, "paddingHorizontal"), dimenes);
+  const vertical = longitud(espaciado(nodo, "paddingVertical"), dimenes);
   const lados = (nombre, respaldo) => {
-    const valor = local(nodo.atributos, nombre);
+    const valor = espaciado(nodo, nombre);
     return valor ? longitud(valor, dimenes) : respaldo;
   };
   return {
@@ -256,9 +280,9 @@ export function paddingDe(nodo) {
 
 function margenDe(nodo) {
   const dimenes = nodo && nodo.dimenes;
-  const general = longitud(local(nodo.atributos, "layout_margin"), dimenes);
+  const general = longitud(espaciado(nodo, "layout_margin"), dimenes);
   const lados = (nombre, respaldo) => {
-    const valor = local(nodo.atributos, nombre);
+    const valor = espaciado(nodo, nombre);
     return valor ? longitud(valor, dimenes) : respaldo;
   };
   return {
@@ -327,7 +351,8 @@ function resolverTexto(valor, strings, resolucion) {
   return decodificar(valor);
 }
 
-function crearNodo(elemento, resolucion, strings, colores, dimenes, medirHoja) {
+function crearNodo(elemento, resolucion, strings, colores, dimenes, medirHoja, heredados) {
+  const { prefijos, propios } = resolverEspaciado(elemento.atributos, heredados);
   const tipo = elemento.nombre.replace(/^.*\./, "");
   const id = (() => {
     const crudo = local(elemento.atributos, "id");
@@ -362,7 +387,6 @@ function crearNodo(elemento, resolucion, strings, colores, dimenes, medirHoja) {
     estiloTexto: String(local(elemento.atributos, "textStyle") || "").trim(),
     // El panel puede pasar `dimenes` junto a `strings` y `colores` para resolver `@dimen/…`.
     dimenes: dimenes || {},
-    padding: paddingDe(Object.assign(elemento, { dimenes: dimenes || {} })),
     // `android:src` tal cual (`@drawable/foto`, `@android:drawable/ic_delete`): el panel lee el PNG
     // del proyecto para pintarlo; el modelo de `apkc preview` no trae esta clave.
     recurso: String(local(elemento.atributos, "src") || "").trim(),
@@ -370,12 +394,14 @@ function crearNodo(elemento, resolucion, strings, colores, dimenes, medirHoja) {
     hijos: [],
     rect: { x: 0, y: 0, ancho: 0, alto: 0 },
   };
+  atributosEspaciado.set(nodo, propios);
+  nodo.padding = paddingDe(nodo);
   // Igual que el modelo compilado, solo transmite el valor explícito reconocido.
   if (elemento.atributos["android:scaleType"] === "fitCenter") nodo.imagenAjuste = "fitCenter";
   resolucion.elementos++;
   for (const hijo of elemento.hijos) {
     if (hijo.nombre === "#texto") continue;
-    nodo.hijos.push(crearNodo(hijo, resolucion, strings, colores, dimenes, medirHoja));
+    nodo.hijos.push(crearNodo(hijo, resolucion, strings, colores, dimenes, medirHoja, prefijos));
   }
   if (!nodo.hijos.length && typeof medirHoja === "function") {
     const medida = medirHoja(nodo);
