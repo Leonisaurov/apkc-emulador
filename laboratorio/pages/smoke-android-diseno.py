@@ -46,7 +46,15 @@ with ThreadingHTTPServer(("127.0.0.1", 0), partial(
               motor.pintarLayout(canvas,cambio.xml);
               const cambiado = leer(20,10), interior = leer(5,10);
               if (motor.pintarLayout(canvas,'<FrameLayout').ok) throw new Error('XML incompleto aceptado');
-              return {ruta,previo,cambiado,interior,estable:leer(20,10)};
+              const estable = leer(20,10);
+              const margen = d.escribirPropiedad(cambio.xml,ruta,'android:layout_marginTop','15dp');
+              if (!margen.ok) throw new Error(margen.error);
+              motor.pintarLayout(canvas,margen.xml);
+              const arriba = leer(5,10), debajo = leer(5,20);
+              const quitar = d.escribirPropiedad(margen.xml,ruta,'android:layout_marginTop','');
+              if (!quitar.ok || quitar.xml !== cambio.xml) throw new Error('Quitar margen cambió otros atributos');
+              motor.pintarLayout(canvas,quitar.xml);
+              return {ruta,previo,cambiado,interior,estable,arriba,debajo,restaurado:leer(5,10)};
             }""")
             assert output == {
                 "ruta": [0],
@@ -54,6 +62,9 @@ with ThreadingHTTPServer(("127.0.0.1", 0), partial(
                 "cambiado": [16, 32, 48, 255],
                 "interior": [204, 34, 68, 255],
                 "estable": [16, 32, 48, 255],
+                "arriba": [16, 32, 48, 255],
+                "debajo": [204, 34, 68, 255],
+                "restaurado": [204, 34, 68, 255],
             }, (touch, output)
             ctx.close()
         b.close()

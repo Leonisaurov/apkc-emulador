@@ -73,10 +73,11 @@ assert.equal(separados[1].y, iniciales[1].y);
 assert.equal(diseno.escribirPropiedad(margen.xml, [0], "android:layout_marginTop", "").xml, relleno.xml);
 assert.equal(diseno.escribirPropiedad(margen.xml, [0], "android:layout_marginTop", "auto").ok, false);
 for (const [propiedad, atajo, ruta] of [
-  ["paddingLeft","padding",[]], ["paddingLeft","paddingStart",[]],
+  ["paddingLeft","padding",[]], ["paddingLeft","paddingStart",[]], ["paddingLeft","paddingEnd",[]],
   ["paddingRight","paddingHorizontal",[]], ["paddingBottom","paddingVertical",[]],
   ["layout_marginTop","layout_margin",[0]], ["layout_marginTop","layout_marginVertical",[0]],
-  ["layout_marginRight","layout_marginStart",[0]], ["layout_marginRight","layout_marginHorizontal",[0]],
+  ["layout_marginRight","layout_marginStart",[0]], ["layout_marginRight","layout_marginEnd",[0]],
+  ["layout_marginRight","layout_marginHorizontal",[0]],
 ]) {
   const conAtajo = ladosXml.replace(ruta.length ? "<ImageView " : "<FrameLayout ",
     (ruta.length ? "<ImageView " : "<FrameLayout ") + 'a:' + atajo + '="0dp" ');
@@ -89,4 +90,12 @@ assert(!fichaLado(conEstilo, [0]).includes("android:layout_marginTop"));
 assert.equal(diseno.escribirPropiedad(conEstilo, [0], "android:layout_marginTop", "5dp").ok, false);
 const ejeAjeno = ladosXml.replace("<FrameLayout ", '<FrameLayout a:paddingHorizontal="3dp" ');
 assert(fichaLado(ejeAjeno, []).includes("android:paddingTop"));
+// Un prefijo alternativo real gana incluso si tools: declara antes el mismo
+// nombre local. El editor quita solamente su atributo, incluida su propia línea.
+const conPrefijos = ladosXml.replace('<ImageView ', '<ImageView\n  tools:layout_marginTop="99dp"\n  a:layout_marginTop="17dp"\n  ');
+assert.equal(rectangulos(conPrefijos)[0].y, iniciales[0].y + 17);
+assert.equal(diseno.leerPropiedades(conPrefijos, [0]).valores["android:layout_marginTop"], "17dp");
+const sinMargen = diseno.escribirPropiedad(conPrefijos, [0], "android:layout_marginTop", "");
+assert.equal(sinMargen.xml, conPrefijos.replace('\n  a:layout_marginTop="17dp"', ""));
+assert.equal(rectangulos(sinMargen.xml)[0].y, iniciales[0].y);
 console.log("APKC_ANDROID_DISENO_LADOS_EXPLICITOS_PRESERVAN_XML_Y_RECTANGULOS_OK");
