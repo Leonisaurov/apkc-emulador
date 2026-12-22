@@ -829,8 +829,13 @@ export class TerminalModel {
       if(image.x>right||image.x+w<=left||image.y>bottom||image.y+h<=top){moved.push(image);continue;}
       if(image.x<left||image.x+w-1>right||image.y<top||image.y+h-1>bottom)continue;
       const x=image.x+dx,y=image.y+dy;
-      if(x>=left&&x+w-1<=right&&y>=top&&y+h-1<=bottom)
-        moved.push({...image,x,y});
+      const destination={...image,x,y};
+      // Geometry can grow when a placement moves away from a page edge.
+      // Check both footprints so a previously clipped image cannot overflow
+      // a neighbouring pane after scrolling.
+      if(x>=left&&x+w-1<=right&&y>=top&&y+h-1<=bottom&&
+          x+this.imageCols(destination)-1<=right&&y+this.imageRows(destination)-1<=bottom)
+        moved.push(destination);
     }
     b.images=moved;
   }
@@ -869,7 +874,9 @@ export class TerminalModel {
         if(i.y>bottom||i.y+this.imageRows(i)<=top)moved.push(i);
         else if(i.y>=top&&i.y+this.imageRows(i)-1<=bottom){
           const y=i.y+(down?n:-n);
-          if(y>=top&&y+this.imageRows(i)-1<=bottom)moved.push({...i,y});
+          const destination={...i,y};
+          if(y>=top&&y+this.imageRows(i)-1<=bottom&&
+              y+this.imageRows(destination)-1<=bottom)moved.push(destination);
         }
       }
       b.images=moved;
@@ -926,7 +933,9 @@ export class TerminalModel {
       if(i.y>b.bottom||i.y+rows<=b.top)moved.push(i);
       else if(i.y>=b.top&&i.y+rows-1<=b.bottom){
         const x=i.x+shift;
-        if(x>=0&&x+this.imageCols(i)<=this.cols)moved.push({...i,x});
+        const destination={...i,x};
+        if(x>=0&&x+this.imageCols(i)<=this.cols&&
+            i.y+this.imageRows(destination)-1<=b.bottom)moved.push(destination);
       }
     }
     b.images=moved;

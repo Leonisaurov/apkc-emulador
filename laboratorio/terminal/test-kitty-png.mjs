@@ -78,3 +78,13 @@ if(process.argv.length===5){
   assert.deepEqual(verify(transfer(generated),w,h),Buffer.from(safeTerminalPng(generated).bytes));
   console.log("APKC_KITTY_MULTIPART_ENCODER_PNG_ADMISSION_OK",w,h,generated.length);
 }
+
+{
+  const a=createKittyAssembler();
+  const field={displayWidth:{unit:"cells",value:3},displayHeight:{unit:"cells",value:2},preserveAspectRatio:false};
+  const props2=props+",c=3,r=2",plain=safeTerminalPng(one);
+  assert.deepEqual(decodeKittyImage(packet(props2,one)),{...plain,...field});
+  assert.equal(a.push(packet(props2+",m=1",one.subarray(0,9))),null);
+  assert.deepEqual(a.push(packet("m=0",one.subarray(9))),{...plain,...field});
+}
+console.log("APKC_KITTY_CELL_PLACEMENT_PNG_OK");

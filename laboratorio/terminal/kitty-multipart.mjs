@@ -1,4 +1,4 @@
-import {decodeKittyImage,MAX_KITTY_APC_CHARS} from "./kitty-image.mjs";
+import {decodeKittyImage,MAX_KITTY_APC_CHARS,kittyPlacement} from "./kitty-image.mjs";
 import {safeTerminalPng} from "./iterm-image.mjs";
 
 // kitty §Remote client: each direct chunk has up to 4096 encoded bytes;
@@ -13,22 +13,24 @@ function split(body){
   if(sep<1||sep>MAX_CONTROL_CHARS||body.length-sep-1>MAX_DATA_CHARS)return null;
   const flags=new Map();
   for(const pair of body.slice(0,sep).split(",")){
-    if(!/^[afmqtCsv]=[A-Za-z0-9]{1,3}$/.test(pair)||flags.has(pair[0]))return null;
+    if(!/^[afmqtCsvcr]=[A-Za-z0-9]{1,3}$/.test(pair)||flags.has(pair[0]))return null;
     flags.set(pair[0],pair.slice(2));
   }
   return {flags,data:body.slice(sep+1)};
 }
 
 function geometry(flags){
+  const placement=kittyPlacement(flags);
+  if(!placement)return null;
   const f=flags.get("f")??"32",s=flags.get("s"),v=flags.get("v");
   if(flags.get("a")!=="T"||(flags.get("t")??"d")!=="d"||(flags.get("C")??"1")!=="1")return null;
   if(f==="100")return s===undefined&&v===undefined
-      ?{png:true,total:MAX_KITTY_IMAGE_BYTES,count:0,received:0,parts:[]}:null;
+      ?{placement,png:true,total:MAX_KITTY_IMAGE_BYTES,count:0,received:0,parts:[]}:null;
   if((f!=="24"&&f!=="32")||!/^[1-9][0-9]{0,2}$/.test(s??"")
       ||!/^[1-9][0-9]{0,2}$/.test(v??""))return null;
   const width=Number(s),height=Number(v),channels=Number(f)/8;
   if(width>MAX_AXIS||height>MAX_AXIS||width*height*4>MAX_KITTY_IMAGE_BYTES)return null;
-  return {width,height,channels,total:width*height*channels,count:0,received:0,parts:[]};
+  return {placement,width,height,channels,total:width*height*channels,count:0,received:0,parts:[]};
 }
 
 function bytes(data,final){
@@ -51,7 +53,7 @@ function expand(state){
       if(++component===channels){index+=4-channels;component=0;}
     }
   }
-  return {width,height,rgba};
+  return {width,height,rgba,...state.placement};
 }
 
 /** Each instance owns at most one in-flight image. Nothing is rendered before m=0. */
@@ -88,7 +90,8 @@ export function createKittyAssembler(){
         const data=new Uint8Array(completed.received);
         let offset=0;
         for(const part of completed.parts)for(let i=0;i<part.length;i++)data[offset++]=part.charCodeAt(i);
-        return safeTerminalPng(data);
+        const decoded=safeTerminalPng(data);
+        return decoded?{...decoded,...completed.placement}:null;
       }
       return completed.received===completed.total?expand(completed):null;
     }

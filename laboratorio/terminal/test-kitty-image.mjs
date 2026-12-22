@@ -19,7 +19,8 @@ for(const body of [
   packet("a=T,s=1,v=1,f=100",[1,2,3,4]),packet("a=T,s=1,v=1,f=8",[1]),
   packet("a=T,s=1,v=1,t=f",[1,2,3,4]),packet("a=T,s=1,v=1,t=t",[1,2,3,4]),
   packet("a=T,s=1,v=1,t=s",[1,2,3,4]),packet("a=T,s=1,v=1,o=z",[1,2,3,4]),
-  packet("a=T,s=1,v=1,m=1",[1,2,3,4]),packet("a=T,s=1,v=1,c=1",[1,2,3,4]),
+  packet("a=T,s=1,v=1,m=1",[1,2,3,4]),packet("a=T,s=1,v=1,c=0",[1,2,3,4]),
+  packet("a=T,s=1,v=1,r=513",[1,2,3,4]),
   packet("a=T,s=1,v=1,q=1",[1,2,3,4]),packet("a=T,s=1,v=1,C=0",[1,2,3,4]),
   packet("a=t,s=1,v=1",[1,2,3,4]),packet("a=q,s=1,v=1",[1,2,3,4]),
   packet("a=p,s=1,v=1",[1,2,3,4]),packet("a=d,s=1,v=1",[1,2,3,4]),
@@ -32,3 +33,8 @@ for(const body of [
 ])assert.equal(decodeKittyImage(body),null);
 assert.equal(MAX_KITTY_APC_CHARS,4225);
 console.log("APKC_KITTY_DIRECT_RAW_IMAGE_EXACT_AND_REFUSALS_OK");
+
+const sized=decodeKittyImage(packet("a=T,f=24,s=2,v=1,c=3,r=2,C=1",[255,0,0,0,0,255]));
+assert.deepEqual(sized,{width:2,height:1,rgba:new Uint8ClampedArray([255,0,0,255,0,0,255,255]),displayWidth:{unit:"cells",value:3},displayHeight:{unit:"cells",value:2},preserveAspectRatio:false});
+assert.deepEqual(decodeKittyImage(packet("a=T,f=24,s=2,v=1,r=2",[255,0,0,0,0,255])).displayHeight,{unit:"cells",value:2});
+console.log("APKC_KITTY_CELL_PLACEMENT_RAW_OK");

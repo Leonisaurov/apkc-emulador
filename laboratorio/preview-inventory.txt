@@ -46,6 +46,7 @@ previewproyeccionpantalla.go
 previewproyeccionpantalla_test.go
 previewrecargalocal.go
 previewrecargalocal_test.go
+previewrellenorelativo_test.go
 previewreloj_test.go
 previewromapps_test.go
 previewservicios.go

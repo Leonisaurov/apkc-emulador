@@ -28,11 +28,27 @@ conserva el modo compatible provisional y se marca
 que no pasa la opción sigue siendo una vista exploratoria de la declaración
 del layout, no un resultado ejecutado.
 
-**No es mirroring de Android completo:** medidas, márgenes y espaciado
-relativo (`paddingStart/End`) aún tienen la aproximación LTR anterior. El
-fixture declara padding físico y tamaños fijos. Los cambios del huésped se proyectan por ID, o por árbol programático;
-no se afirma resolución de todos los getters de View. No se extrapola a EditText,
-botones, selección de texto, locale/first-strong, ni fuentes Android.
+## Padding relativo declarado
+
+Para nodos con dirección LTR/RTL explícita o heredada conocida y al menos
+un `paddingStart/End` resoluble, se conserva la declaración hasta medir el
+árbol. La prioridad física se toma del constructor de
+[View](https://android.googlesource.com/platform/frameworks/base/+/refs/heads/android13-gsi/core/java/android/view/View.java):
+`padding` general, luego eje, luego lado físico. `resolvePadding`
+aplica inicio/fin sobre el lado correspondiente en una app compatible.
+En modo compatible legacy un relativo sólo rellena el lateral físico LTR
+si éste no se declaró. El cero es un valor declarado, no ausencia.
+Los ids de estilo de los cuatro atributos relativos/eje se verificaron
+contra `android.R.attr` del SDK 34.
+
+**No es mirroring de Android completo:** el orden de contenedores,
+`layout_marginStart/End`, la dirección `locale` y los nodos que no tienen
+dirección de layout conocida conservan su aproximación anterior.
+No se modifica la precedencia de nodos sin padding relativo, ni se
+afirma resolución del padding de drawables o de `setPaddingRelative`
+programático. Los cambios declarados del huésped se proyectan por ID,
+o por árbol programático; no todos los getters de View están cubiertos.
+No se extrapola a EditText, selección de texto o fuentes Android.
 
 ## Prueba reproducible
 
@@ -46,6 +62,7 @@ APKC_DIRECCION_MODELO_LEGACY=/tmp/direccion-legacy.json \
 go test -run '^TestDireccionTexto' -count=1 .
 node laboratorio/prueba-direccion-texto.mjs
 node laboratorio/prueba-manifiesto-rtl.mjs
+node laboratorio/prueba-relleno-relativo.mjs
 CHROMIUM=/ruta/chromium node laboratorio/pages/test-direccion-texto.cjs \
   laboratorio /tmp/direccion.json /tmp/direccion-legacy.json
 ```
@@ -53,3 +70,16 @@ CHROMIUM=/ruta/chromium node laboratorio/pages/test-direccion-texto.cjs \
 El último comando, desde la raíz del emulador, compara el XML real con
 el modelo AXML real y un manifiesto compatible/no compatible en Chromium de
 escritorio y táctil. La validación no invoca un dispositivo Android.
+
+
+El fixture `previewrellenorelativo_test.go` compara dos APK sintéticos
+del mismo XML, compatibles y legacy, con nueve cajas; también comprueba
+los ids reales de estilo. Tras materializar el mismo inventario:
+
+```sh
+APKC_RELLENO_MODELO=/tmp/relleno.json \
+APKC_RELLENO_MODELO_LEGACY=/tmp/relleno-legacy.json \
+go test -run '^TestRellenoRelativo' -count=1 .
+CHROMIUM=/ruta/chromium node laboratorio/pages/test-relleno-relativo.cjs \
+  laboratorio /tmp/relleno.json /tmp/relleno-legacy.json
+```

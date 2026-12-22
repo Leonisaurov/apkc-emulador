@@ -122,3 +122,38 @@ console.log("APKC_TERMINAL_ERASE_CONSUMES_WIDE_GLYPH_GRAPHICS_ON_BOTH_EDGES_OK")
   assert.deepEqual(m.previousOutput(),[]);
   console.log("APKC_TERMINAL_HORIZONTAL_MARGIN_IMAGES_ISOLATION_OK");
 }
+
+// Kitty cell placement uses virtual cell metrics and participates in the
+// same footprint checks as every other image, even if the raster is tiny.
+{
+  const m=new TerminalModel(12,6),feed=s=>m.write(enc.encode(s));
+  const sized=apc("a=T,f=24,s=2,v=1,c=3,r=2,C=1;AQIDBAUG");
+  feed("\x1b[3;4H"+sized);
+  assert.deepEqual(m.imageGeometry(m.screen.images[0]),{width:24,height:36});
+  assert.deepEqual([m.screen.x,m.screen.y],[3,2],"no automatic cursor movement");
+  feed("\x1b[?69h\x1b[3;8s\x1b[2;5r\x1b[S");
+  assert.deepEqual(m.screen.images.map(i=>[i.x,i.y]),[[3,1]]);
+  feed(apc("a=d,d=p,x=6,y=3;"));
+  assert.equal(m.screen.images.length,0,"deletion reaches far corner of expanded footprint");
+  // A 2x2 placement intersects the right pane boundary: drop, not split.
+  feed("\x1b[3;8H"+sized+"\x1b[S");
+  assert.equal(m.screen.images.length,0);
+  feed("\x1b[?1049h\x1b[6;12H"+apc("a=T,f=24,s=2,v=1,c=512,r=512;AQIDBAUG"));
+  assert.deepEqual(m.imageGeometry(m.screen.images[0]),{width:8,height:18});
+  feed("\x1b[?1049l");
+  assert.equal(m.screen.images.length,0);
+  // One-axis sizing retains source aspect ratio, not cell aspect ratio.
+  feed("\x1b[2;3H"+apc("a=T,f=24,s=2,v=1,r=2;AQIDBAUG"));
+  assert.deepEqual(m.imageGeometry(m.screen.images[0]),{width:72,height:36});
+}
+console.log("APKC_KITTY_CELL_FOOTPRINT_SCROLL_DELETE_ISOLATION_OK");
+{
+  const m=new TerminalModel(12,6),feed=s=>m.write(enc.encode(s));
+  // Moving left enlarges an aspect-preserved placement formerly clipped by
+  // the right page edge. It must not spill below the vertical scroll region.
+  feed("\x1b[4;11H"+apc("a=T,f=24,s=2,v=1,c=10;AQIDBAUG"));
+  assert.deepEqual(m.imageGeometry(m.screen.images[0]),{width:16,height:8});
+  feed("\x1b[2;4r\x1b[8 @");
+  assert.equal(m.screen.images.length,0);
+}
+console.log("APKC_TERMINAL_IMAGE_SCROLL_GROWTH_CANNOT_ENTER_NEIGHBOUR_OK");

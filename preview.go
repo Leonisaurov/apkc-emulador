@@ -121,10 +121,10 @@ const (
 	idVistaMinAlto         = 0x01010140
 	idVistaPadding         = 0x010100d5
 	// los lados del relleno, para leerlos también de un estilo propio por su id
-	idVistaPaddingH = 0x0101012c
-	idVistaPaddingV = 0x0101012d
-	idVistaPaddingS = 0x0101010e
-	idVistaPaddingE = 0x0101010f
+	idVistaPaddingH = 0x0101053d
+	idVistaPaddingV = 0x0101053e
+	idVistaPaddingS = 0x010103b3
+	idVistaPaddingE = 0x010103b4
 	idVistaPaddingL = 0x010100d6
 	idVistaPaddingR = 0x010100d8
 	idVistaPaddingT = 0x010100d7
@@ -319,16 +319,17 @@ type nodoVista struct {
 
 	orientacion string // "vertical", "horizontal" o "" (se apilan en el origen)
 
-	declAncho     int        // medidaMatch, medidaWrap o el dp declarado
-	declAlto      int        // lo mismo para el alto
-	minAncho      int        // android:minWidth en dp, o 0 cuando no se declara
-	minAlto       int        // android:minHeight en dp, o 0 cuando no se declara
-	gravityBits   int32      // android:gravity de la view, ya como bits
-	layoutGravity int32      // android:layout_gravity, o -1 cuando no se declara
-	pesoSuma      float64    // android:weightSum del contenedor, o 0 cuando no se declara
-	pad           ladosVista // el relleno efectivo, en dp
-	margen        ladosVista // el margen efectivo, en dp
-	medAncho      int        // el tamaño medido, que es el que ocupa en la colocación
+	declAncho     int                   // medidaMatch, medidaWrap o el dp declarado
+	declAlto      int                   // lo mismo para el alto
+	minAncho      int                   // android:minWidth en dp, o 0 cuando no se declara
+	minAlto       int                   // android:minHeight en dp, o 0 cuando no se declara
+	gravityBits   int32                 // android:gravity de la view, ya como bits
+	layoutGravity int32                 // android:layout_gravity, o -1 cuando no se declara
+	pesoSuma      float64               // android:weightSum del contenedor, o 0 cuando no se declara
+	pad           ladosVista            // el relleno efectivo, en dp
+	padRelativo   *rellenoRelativoVista // declaraciones físicas/relativas antes de medir
+	margen        ladosVista            // el margen efectivo, en dp
+	medAncho      int                   // el tamaño medido, que es el que ocupa en la colocación
 	medAlto       int
 	visibilidad   int    // vistaVisible, vistaInvisible o vistaGone
 	tamTextoDp    int    // android:textSize ya en dp, o 0 cuando no se declara
@@ -2562,10 +2563,12 @@ func modeloVistaDeAPKConOpciones(datos []byte, o opcionesPreview) (*modeloVista,
 	// setImageBitmap se ejecuta después de inflar el XML y sustituye su android:src, como en el
 	// framework. Se aplica al final para que una imagen nativa no quede tapada por la declarada.
 	anotaImagenes(raiz, modelo.Ejecucion)
+	resuelveRellenosRelativos(raiz, modelo.SoporteRTL, "")
 	coloca(raiz, 0, 0, pantalla.Ancho, pantalla.Alto)
 	despachaCambiosDeTamano(raiz, modelo.Ejecucion)
 	anotaTextoDinamico(raiz, modelo.Ejecucion)
 	anotaVisibilidad(raiz, modelo.Ejecucion)
+	resuelveRellenosRelativos(raiz, modelo.SoporteRTL, "")
 	anotaOyentes(raiz, modelo.Ejecucion)
 	anotaEstados(raiz, modelo.Ejecucion)
 	// las vistas propias ejecutan su onDraw con un Canvas del modelo: el rectángulo ya está y el
@@ -2574,6 +2577,7 @@ func modeloVistaDeAPKConOpciones(datos []byte, o opcionesPreview) (*modeloVista,
 	// las listas se expanden después de los clics: el adaptador ya está armado y es su getView el
 	// que decide qué filas y qué textos se ven
 	expandeListas(raiz, modelo.Ejecucion, tabla, zr)
+	resuelveRellenosRelativos(raiz, modelo.SoporteRTL, "")
 	// el tema se aplica después de expandir las listas para que sus filas hereden el color del texto
 	aplicaColoresDelTema(raiz, coloresTema, true)
 	barraCelEjemplo(raiz, modelo.Paquete+"."+strings.TrimPrefix(modelo.Actividad, "."), etiquetaApp)
@@ -5037,6 +5041,7 @@ func (c *contextoVista) nodoDe(e *elementoLeido) *nodoVista {
 		n.pad = pad
 		copia := pad
 		n.Padding = &copia
+		n.padRelativo = c.rellenoRelativoDe(e, estilo, pad)
 	}
 	if margen, ok := c.ladosDe(e, nil, "layout_margin"); ok {
 		n.margen = margen
@@ -5156,6 +5161,91 @@ func (c *contextoVista) ladosDe(e *elementoLeido, estilo map[uint32]valor, prefi
 		return ladosVista{}, false
 	}
 	return l, true
+}
+
+// Relleno antes de resolver dirección. Android View conserva los dos
+// valores relativos aunque ya haya leído padding físico. En el modo
+// compatible sólo son respaldo de un lado físico no declarado.
+type rellenoRelativoVista struct {
+	fisico, legado             ladosVista
+	izqDeclarado, derDeclarado bool
+	inicio, fin                *int
+}
+
+func (c *contextoVista) rellenoRelativoDe(e *elementoLeido, estilo map[uint32]valor, legado ladosVista) *rellenoRelativoVista {
+	leer := func(nombre string, id uint32) *int {
+		if v, ok := valorDeVista(e, estilo, nombre, id); ok {
+			if dp, ok := c.dpDe(v); ok && dp >= 0 {
+				return &dp
+			}
+		}
+		return nil
+	}
+	r := &rellenoRelativoVista{legado: legado, inicio: leer("paddingStart", idVistaPaddingS), fin: leer("paddingEnd", idVistaPaddingE)}
+	if r.inicio == nil && r.fin == nil {
+		return nil
+	}
+	izq, der := leer("paddingLeft", idVistaPaddingL), leer("paddingRight", idVistaPaddingR)
+	arr, aba := leer("paddingTop", idVistaPaddingT), leer("paddingBottom", idVistaPaddingB)
+	h, v := leer("paddingHorizontal", idVistaPaddingH), leer("paddingVertical", idVistaPaddingV)
+	todo := leer("padding", idVistaPadding)
+	r.izqDeclarado = izq != nil || h != nil || todo != nil
+	r.derDeclarado = der != nil || h != nil || todo != nil
+	primero := func(valores ...*int) int {
+		for _, p := range valores {
+			if p != nil {
+				return *p
+			}
+		}
+		return 0
+	}
+	// View constructor: padding general > eje > lado físico.
+	r.fisico = ladosVista{Izq: primero(todo, h, izq), Der: primero(todo, h, der), Arr: primero(todo, v, arr), Aba: primero(todo, v, aba)}
+	return r
+}
+
+// Sólo se altera el contrato anterior para un nodo relativo con dirección
+// LTR/RTL declarada o heredada conocida. No se resuelve locale ni el orden
+// de los contenedores. El modelo publica el padding físico efectivo una vez,
+// y la misma caja alimenta medida, colocación, hit-test y pintura.
+func resuelveRellenosRelativos(n *nodoVista, soporte *bool, padre string) {
+	if n == nil {
+		return
+	}
+	d := n.LayoutDirection
+	if d == "" || d == "inherit" {
+		d = padre
+	}
+	if r := n.padRelativo; r != nil {
+		pad := r.legado
+		if d == "ltr" || d == "rtl" {
+			pad = r.fisico
+			if soporte != nil && *soporte {
+				inicio, fin := r.inicio, r.fin
+				if d == "rtl" {
+					inicio, fin = fin, inicio
+				}
+				if inicio != nil {
+					pad.Izq = *inicio
+				}
+				if fin != nil {
+					pad.Der = *fin
+				}
+			} else {
+				if !r.izqDeclarado && r.inicio != nil {
+					pad.Izq = *r.inicio
+				}
+				if !r.derDeclarado && r.fin != nil {
+					pad.Der = *r.fin
+				}
+			}
+		}
+		n.pad = pad
+		n.Padding = &n.pad
+	}
+	for _, h := range n.Hijos {
+		resuelveRellenosRelativos(h, soporte, d)
+	}
 }
 
 // valorDeVista busca una propiedad visual en el elemento y, si no la declara, en el estilo propio:

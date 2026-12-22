@@ -340,7 +340,26 @@ function ladosDeEspaciado(nodo, prefijo) {
   return resultado;
 }
 
-export function paddingDe(nodo) { return ladosDeEspaciado(nodo, "padding"); }
+const direccionesEspaciado = new WeakMap();
+export function paddingDe(nodo) {
+  const dir=direccionesEspaciado.get(nodo);
+  const dp=sufijo=>aDp(espaciado(nodo,"padding"+sufijo),nodo?.dimenes);
+  const inicio=dp("Start"),fin=dp("End");
+  if(!dir||!["ltr","rtl"].includes(dir.d)||(inicio===null&&fin===null))
+    return ladosDeEspaciado(nodo,"padding");
+  const general=dp(""),h=dp("Horizontal"),v=dp("Vertical"),izq=dp("Left"),der=dp("Right");
+  const pad={izq:general??h??izq??0,der:general??h??der??0,
+    arriba:general??v??dp("Top")??0,abajo:general??v??dp("Bottom")??0};
+  if(dir.soporte!==false){
+    const a=dir.d==="rtl"?fin:inicio,b=dir.d==="rtl"?inicio:fin;
+    if(a!==null)pad.izq=a;
+    if(b!==null)pad.der=b;
+  }else{
+    if(general===null&&h===null&&izq===null&&inicio!==null)pad.izq=inicio;
+    if(general===null&&h===null&&der===null&&fin!==null)pad.der=fin;
+  }
+  return pad;
+}
 function margenDe(nodo) { return ladosDeEspaciado(nodo, "layout_margin"); }
 
 function esBoton(tipo) {
@@ -401,7 +420,7 @@ function resolverTexto(valor, strings, resolucion) {
   return decodificar(valor);
 }
 
-function crearNodo(elemento, resolucion, strings, colores, dimenes, medirHoja, heredados) {
+function crearNodo(elemento, resolucion, strings, colores, dimenes, medirHoja, heredados, dirPadre="") {
   const { prefijos, propios } = resolverEspaciado(elemento.atributos, heredados);
   const tipo = elemento.nombre.replace(/^.*\./, "");
   const id = (() => {
@@ -453,6 +472,8 @@ function crearNodo(elemento, resolucion, strings, colores, dimenes, medirHoja, h
     rect: { x: 0, y: 0, ancho: 0, alto: 0 },
   };
   atributosEspaciado.set(nodo, propios);
+  const dir=(!nodo.layoutDirection||nodo.layoutDirection==="inherit")?dirPadre:nodo.layoutDirection;
+  direccionesEspaciado.set(nodo,{d:dir,soporte:resolucion.soporteRTL});
   // Android INVISIBLE conserva la caja; GONE ni se mide ni participa en
   // peso, márgenes o gravedad. Conservamos el nodo para editar su XML.
   const visibilidad = String(espaciado(nodo, "visibility")).trim();
@@ -466,7 +487,7 @@ function crearNodo(elemento, resolucion, strings, colores, dimenes, medirHoja, h
   resolucion.elementos++;
   for (const hijo of elemento.hijos) {
     if (hijo.nombre === "#texto") continue;
-    nodo.hijos.push(crearNodo(hijo, resolucion, strings, colores, dimenes, medirHoja, prefijos));
+    nodo.hijos.push(crearNodo(hijo, resolucion, strings, colores, dimenes, medirHoja, prefijos, dir));
   }
   if (!nodo.hijos.length && typeof medirHoja === "function") {
     const medida = medirHoja(nodo);
@@ -902,12 +923,13 @@ export function modeloDeLayout(xml, opciones = {}) {
     alto: Number(opciones.pantalla && opciones.pantalla.alto) > 0
       ? Number(opciones.pantalla.alto) : PANTALLA_POR_DEFECTO.alto,
   };
-  const resolucion = { elementos: 0, sinStrings: 0 };
+  const conManifiesto=Object.hasOwn(opciones,"manifiesto");
+  const soporteRTL=conManifiesto?soporteRTLDeManifiesto(opciones.manifiesto):opciones.soporteRTL;
+  const resolucion = { elementos: 0, sinStrings: 0,
+    soporteRTL:conManifiesto&&soporteRTL===undefined?false:soporteRTL };
   const raiz = crearNodo(elemento, resolucion, opciones.strings || {}, opciones.colores || {},
     opciones.dimenes || {}, opciones.medirHoja);
   coloca(raiz, 0, 0, pantalla.ancho, pantalla.alto);
-  const conManifiesto=Object.hasOwn(opciones,"manifiesto");
-  const soporteRTL=conManifiesto?soporteRTLDeManifiesto(opciones.manifiesto):opciones.soporteRTL;
   const modelo = {
     layout: typeof opciones.layout === "string" ? opciones.layout : "",
     pantalla,

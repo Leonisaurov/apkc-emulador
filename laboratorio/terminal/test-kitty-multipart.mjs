@@ -63,3 +63,13 @@ for(const bad of [
   assert.equal(a.push(packet("m=0",color.slice(3))),null);
 }
 console.log("APKC_KITTY_MULTIPART_EXACT_PIXELS_BYTE_COUNT_AND_RESET_OK");
+
+{
+  const a=createKittyAssembler();
+  assert.equal(a.push(packet("a=T,f=24,s=2,v=1,c=3,r=2,m=1",color.slice(0,3))),null);
+  assert.deepEqual(a.push(packet("m=0",color.slice(3))),{...expected,displayWidth:{unit:"cells",value:3},displayHeight:{unit:"cells",value:2},preserveAspectRatio:false});
+  assert.equal(a.push(packet("a=T,f=24,s=2,v=1,c=3,m=1",color.slice(0,3))),null);
+  assert.equal(a.push(packet("m=0,c=2",color.slice(3))),null);
+  assert.equal(a.push(packet("m=0",color.slice(3))),null);
+}
+console.log("APKC_KITTY_CELL_PLACEMENT_MULTIPART_FIRST_ONLY_OK");

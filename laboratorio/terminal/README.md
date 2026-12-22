@@ -944,3 +944,33 @@ Chromium escritorio/táctil, teclas reales con foco, IME confirmado y
 cancelado, pantalla alternativa, salida de foco y las acciones de copiar
 y pegar sobre contenido sintético de la prueba (sin leer ni escribir
 el portapapeles real en este fixture).
+
+### Tamaño de colocación Kitty en celdas
+
+El [protocolo gráfico Kitty](https://sw.kovidgoyal.net/kitty/graphics-protocol/#controlling-displayed-image-layout)
+permite indicar columnas (`c`) y filas (`r`) ocupadas por una imagen.
+La colocación directa anónima `a=T,t=d` admite ahora estos parámetros
+(1–512 celdas por lado) tanto en el envío único RGB/RGBA/PNG como
+en la primera trama de un envío multipartito. Si se indica un lado,
+la proporción del raster determina el otro; si se indican ambos,
+la caja usa los dos tamaños solicitados. El lienzo interno conserva
+sus píxeles originales; continúa acotado por las dimensiones de la
+pantalla y los límites del raster y del tamaño CSS. Esto no implementa
+desplazamientos de origen, recorte parcial de pixeles, IDs, reposicionamiento
+por identificador ni movimiento automático del cursor.
+
+El borrado por celda Kitty usa el área colocada, no el tamaño del raster.
+El desplazamiento de un panel mueve únicamente imágenes completamente
+contenidas; comprueba también la geometría de destino para que una
+imagen ajustada anteriormente a un borde no crezca dentro de otro panel.
+Si cruza el límite se descarta, en lugar de recortar parcialmente.
+La prueba en Chromium usa las secuencias de márgenes y desplazamiento
+que genera `tput` de ncurses para xterm-256color, comprueba las dimensiones
+medidas de las celdas, los dos píxeles originales, el desplazamiento,
+borrado por esquina y aislamiento del panel, en escritorio y táctil.
+No hay cambios en el transporte directo, el acceso al anfitrión, ni
+los límites de bytes, cantidad de imágenes o píxeles.
+
+```sh
+node laboratorio/terminal/test-kitty-placement-browser.mjs
+```
