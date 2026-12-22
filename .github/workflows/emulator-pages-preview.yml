@@ -45,6 +45,8 @@ jobs:
           node laboratorio/prueba-gestos-android.mjs
           node laboratorio/prueba-registro-invitado.mjs
           node laboratorio/prueba-campo-guardado.mjs
+          node laboratorio/pages/test-dialogo-guardado.mjs
+          node laboratorio/pages/test-permiso-virtual-guardado.mjs
           node laboratorio/prueba-archivo-compartido.mjs
           cd web-pages-build/apkc
           go test -mod=readonly -count=1 -run '^Test(PuenteCompartir.*|DialogoXMLExponeContenidoYAccionesVisibles|DialogoCustomPublicaArbolYConservaCallback|IconoLocalDePaqueteRespetaDuenioYLimites|ExportacionLocalProviderYChooser|LaListaVaciaNoReviveCapturasNiPierdeElDialogoActivo)$' .
@@ -120,6 +122,23 @@ jobs:
           node laboratorio/pages/test-lista-estilo.cjs "$RUNNER_TEMP/apkc-emulador/android/vendor"
           node laboratorio/pages/test-campo-tema.cjs "$RUNNER_TEMP/apkc-emulador/android/vendor" "$RUNNER_TEMP/apkc-emulador/android/campo-editable.js"
           node laboratorio/pages/test-panel-archivo-compartido.cjs
+          # Authored guest APKs, not copied into the Pages output. This job already
+          # requires the Android 35 platform installed on the runner for the share test.
+          platform="$ANDROID_HOME/platforms/android-35/android.jar"
+          test -s "$platform"
+          d="$RUNNER_TEMP/emulator-fixtures"
+          dialog_src="web-pages-build/apkc/pages_saved_dialog_fixture_test.go"
+          scroll_src="web-pages-build/apkc/pages_saved_scroll_fixture_test.go"
+          test ! -e "$dialog_src" && test ! -e "$scroll_src"
+          trap 'rm -f -- "$dialog_src" "$scroll_src"' EXIT
+          cp laboratorio/pages/saved-dialog-fixture.go.txt "$dialog_src"
+          cp laboratorio/pages/saved-scroll-fixture.go.txt "$scroll_src"
+          (cd web-pages-build/apkc; APKC_ANDROID_JAR="$platform" DIALOG_FIXTURE="$d/dialog.apk" SCROLL_FIXTURE="$d/list.apk" \
+             go test -mod=readonly -count=1 -run '^TestEmitSaved(Dialog|Scroll)Fixture$' .)
+          test -s "$d/dialog.apk" && test -s "$d/list.apk"
+          node laboratorio/pages/smoke-dialog-edit-shared.cjs "$RUNNER_TEMP/apkc-emulador" "$d/dialog.apk" "$d/edittext.apk"
+          APKC_PRUEBA_TACTIL=1 node laboratorio/pages/smoke-dialog-edit-shared.cjs "$RUNNER_TEMP/apkc-emulador" "$d/dialog.apk" "$d/edittext.apk"
+          node laboratorio/pages/verify-shared-scroll.cjs "$RUNNER_TEMP/apkc-emulador" "$d/list.apk"
       - name: Exercise the native Android share flow with a public synthetic APK
         run: |
           set -euo pipefail

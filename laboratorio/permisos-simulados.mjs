@@ -21,6 +21,21 @@ export function permisoVirtualEditable(paquete, modelo, nombre) {
     modelo.declarados.some(p => p?.nombre === nombre && p.editable === true);
 }
 
+// Traducir una única decisión sobre almacenamiento INVITADO a la orden
+// que acepta preview. El hospedador debe comprobar además su concesión y
+// revisión. No se acepta argv ni se toca Permissions API, USB u OPFS.
+export function ordenPermisoVirtualGuardado(modelo,{paquete,nombre,conceder,esperado}={}) {
+  const permisos=modelo?.ejecucion?.permisosSimulados;
+  if(!paquete||modelo?.paquete!==paquete||
+     typeof conceder!=="boolean"||typeof esperado!=="boolean"||conceder===esperado||
+     !permisoVirtualEditable(paquete,permisos,nombre))return null;
+  const filas=permisos.declarados.filter(p=>p?.nombre===nombre);
+  if(filas.length!==1||filas[0].explicito!==esperado)return null;
+  // El paquete procede del modelo vivo; tampoco puede alterar el delimitador.
+  if(typeof paquete!=="string"||! /^[A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)+$/.test(paquete))return null;
+  return ["--permiso-virtual",paquete+":"+nombre+"="+(conceder?"1":"0")];
+}
+
 const clavePermisosGuardados = sha => /^[a-f0-9]{64}$/.test(sha || '')
   ? 'apkc-emulador:permisos-virtuales-v1:' + sha : null;
 

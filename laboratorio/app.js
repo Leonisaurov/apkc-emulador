@@ -1,6 +1,6 @@
 import { crearOfertaCompartida, materializarArchivoCompartido, retirarArchivoCompartido } from './archivo-compartido.mjs';
 import { montarPanelArchivoCompartido } from './panel-archivo-compartido.mjs';
-import { montarCampoEditable, posicionarCampoEditable } from './campo-editable.js';
+import { montarCampoEditable, posicionarCampoEditable, campoModeloGuardado, textoGuardadoValido } from './campo-editable.js';
 import { modeloDeSalida, pintarModelo, nodosAplanados, maxDesplazamiento,
   modeloConMinimos, autorizaFilaGuardada } from './vendor/vista-previa.js';
 import { oyenteEnPunto, editableEnPunto, textoEditableDe } from './interaccion.js';
@@ -8,7 +8,7 @@ import { crearHost } from './host.js';
 import { crearControlLocaleApp } from './locale-app.js';
 import { crearControlMarco } from './pantalla-marco.js';
 import { crearControlPermisosSimulados, argumentosPermisosAlAbrir, permisoVirtualEditable, guardarPermisosVirtuales, olvidarPermisosVirtuales, restaurarPermisosVirtuales } from './permisos-simulados.mjs';
-import { montarAndroidPredeterminado, actualizarRecursosEnSesion, objetivoDialogoAndroid, montarRegistroInvitadoAndroid, destinoFilaAndroid, dialogoModeloAndroid } from './shared-emulator.mjs';
+import { montarAndroidPredeterminado, actualizarRecursosEnSesion, objetivoDialogoAndroid, montarRegistroInvitadoAndroid, destinoFilaAndroid, dialogoModeloAndroid, dialogoAutorizaAccion } from './shared-emulator.mjs';
 import { identidadInstalada, listarInstaladas, guardarInstalada, abrirInstalada, conInventario, iconosDeInventario } from './instaladas.mjs';
 
 import { crearMenuApp, menuAutorizaItem } from './menu-app.js';
@@ -983,6 +983,8 @@ async function prepararSuperficieCompartida() {
     const panel = montarSuperficieAndroid($('montaje-compartido'), {
       clave:'laboratorio-compartido',
       pantallaCompleta:true,
+      edicionTexto:true,
+      dialogos:true,
       adaptarMenu:crearMenuApp,
       adaptarPermisos:crearControlPermisosSimulados,
       elegirRecursos:()=>elegirApkDeRecursos($('montaje-compartido')),
@@ -1015,11 +1017,12 @@ async function prepararSuperficieCompartida() {
         orden({sesion:control,accion,datos,signal}) {
           const ficha = titularCompartido;
           if (!ficha || ficha.control !== control) throw Error('Control Android ajeno.');
-          const vista = datos?.vista;
+          const vista = datos?.vista, origen = modelo;
           return trabajo(async turno => {
             signal.throwIfAborted();
             exige(ficha);
             if (accion === 'modelo') return modelo;
+            if (!modelo || origen!==modelo) throw Error('El modelo Android cambió.');
             if (accion === 'permiso-virtual') {
               const permiso={sesion:ficha.identidad.sesion,paquete:modelo?.paquete};
               return aplicarPermisoVirtual(permiso,datos?.nombre,datos?.conceder,turno,
@@ -1032,15 +1035,26 @@ async function prepararSuperficieCompartida() {
             }
             let args;
             if (accion === 'atras') args=['--atras'];
-            else if (accion === 'menu' && !modelo.dialogoVista && !modelo.ejecucion?.menu?.abierto)
+            else if (accion === 'dialogo') {
+              if (datos?.paquete!==modelo.paquete || datos?.actividad!==modelo.actividad ||
+                  !dialogoAutorizaAccion(modelo,vista)) throw Error('El diálogo Android cambió.');
+              args=['--pulsar',vista];
+            }
+            else if (accion === 'escribir') {
+              const c=!dialogoModeloAndroid(modelo)&&campoModeloGuardado(modelo,vista);
+              if(!c||c.actividad!==datos?.actividad||c.tipo!==datos?.tipo||c.recurso!==datos?.recurso||
+                 c.valor!==datos?.esperado||!textoGuardadoValido(datos?.texto))throw Error('El campo Android cambió.');
+              args=['--escribir',c.vista+'/'+datos.texto];
+            }
+            else if (accion === 'menu' && !dialogoModeloAndroid(modelo) && !modelo.ejecucion?.menu?.abierto)
               args=['--menu'];
-            else if (accion === 'menu-item' && !modelo.dialogoVista && menuAutorizaItem(modelo.ejecucion?.menu,vista))
+            else if (accion === 'menu-item' && !dialogoModeloAndroid(modelo) && menuAutorizaItem(modelo.ejecucion?.menu,vista))
               args=['--menu-item',vista];
             else if (accion === 'pulsar-fila' && !dialogoModeloAndroid(modelo) && !modelo.ejecucion?.menu?.abierto &&
               datos.modelo===modelo && datos.actividad===modelo.actividad && datos.paquete===modelo.paquete &&
               destinoFilaAndroid(vista) && autorizaFilaGuardada(modelo,vista)) args=['--pulsar',vista];
             else if (accion === 'pulsar' && !destinoFilaAndroid(vista) && !dialogoModeloAndroid(modelo) && !modelo.ejecucion?.menu?.abierto &&
-              typeof vista === 'string' && vista.length>0 && vista.length<=160 &&
+              typeof vista === 'string' && vista.length>0 && vista.length<=160 && !vista.startsWith('dialogo/') &&
               nodosAplanados(modelo).some(v=>v.nodo?.idRef===vista)) args=['--pulsar',vista];
             else throw Error('Acción no disponible en la superficie compartida.');
             const nuevo = await ejecutar(['preview','--sesion',String(ficha.identidad.sesion),...args],turno,
