@@ -2,7 +2,7 @@ name: APKC Emulator Pages preview
 
 on:
   push:
-    branches: [github-pages-preview]
+    branches: [github-pages-preview, work/dots/A62-locale-ci, work/dots/A62-config-ci, work/dots/A62-config-compact-ci, work/dots/A62-variantes-ci]
   pull_request:
     branches: [github-pages-preview]
 
@@ -43,6 +43,7 @@ jobs:
           set -euo pipefail
           node laboratorio/prueba-texto-filas-android.mjs
           node laboratorio/prueba-gestos-android.mjs
+          node laboratorio/prueba-marco-guardado.mjs
           node laboratorio/prueba-registro-invitado.mjs
           node laboratorio/prueba-campo-guardado.mjs
           node laboratorio/pages/test-dialogo-guardado.mjs
@@ -125,6 +126,9 @@ jobs:
           # Authored guest APKs, not copied into the Pages output. This job already
           # requires the Android 35 platform installed on the runner for the share test.
           platform="$ANDROID_HOME/platforms/android-35/android.jar"
+          if [[ ! -s "$platform" ]]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35"
+          fi
           test -s "$platform"
           d="$RUNNER_TEMP/emulator-fixtures"
           dialog_src="web-pages-build/apkc/pages_saved_dialog_fixture_test.go"
@@ -140,9 +144,32 @@ jobs:
           test -s "$d/dialog.apk" && test -s "$d/list.apk" && test -s "$d/locale.apk"
           node laboratorio/pages/smoke-dialog-edit-shared.cjs "$RUNNER_TEMP/apkc-emulador" "$d/dialog.apk" "$d/edittext.apk"
           APKC_PRUEBA_TACTIL=1 node laboratorio/pages/smoke-dialog-edit-shared.cjs "$RUNNER_TEMP/apkc-emulador" "$d/dialog.apk" "$d/edittext.apk"
-          node laboratorio/pages/verify-shared-scroll.cjs "$RUNNER_TEMP/apkc-emulador" "$d/list.apk"
+          APKC_VERIFICAR_MARCO=1 node laboratorio/pages/verify-shared-scroll.cjs "$RUNNER_TEMP/apkc-emulador" "$d/list.apk"
           node laboratorio/pages/verify-saved-locale.cjs "$RUNNER_TEMP/apkc-emulador" "$d/locale.apk"
           APKC_PRUEBA_TACTIL=1 node laboratorio/pages/verify-saved-locale.cjs "$RUNNER_TEMP/apkc-emulador" "$d/locale.apk"
+          # Run the same authored Configuration/DisplayMetrics fixture in native and WASM.
+          testpat='^(TestPantallaPreviewPerfilInmutable|TestPantallaPreviewRechazaMedidasYVariantes|TestComposeColumnNoApilaEnElOrigen|TestElPreviewConservaElEstadoAlRecrear|TestLaSesionAplicaSoloLaOrdenNueva|TestRecursosSinteticosDelContextDesbloqueaTermux|TestTypedValueApplyDimensionUsesDisplayMetrics)$'
+          runner="$RUNNER_TEMP/apkc-wasm-liftoff"
+          printf '%s\n' '#!/bin/sh' "exec node --stack-size=8192 --liftoff-only --no-wasm-tier-up \"$(go env GOROOT)/lib/wasm/wasm_exec_node.js\" \"\$@\"" > "$runner"
+          chmod +x "$runner"
+          (cd web-pages-build/apkc; APKC_ANDROID_JAR="$platform" go test -mod=readonly -count=1 -run "$testpat" -v .)
+          (cd web-pages-build/apkc; APKC_ANDROID_JAR="$platform" GOOS=js GOARCH=wasm go test -mod=readonly -count=1 -exec="$runner" -run "$testpat" -v .)
+      - name: Verify actual guest screen resource selection with AAPT2 and D8
+        run: |
+          set -euo pipefail
+          sdk="$ANDROID_HOME/platforms/android-35/android.jar"
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          if [[ ! -s "$sdk" || ! -x "$tools/aapt2" || ! -x "$tools/d8" ]]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0"
+          fi
+          variantes="$RUNNER_TEMP/variantes-pantalla.apk"
+          ejecucion="$RUNNER_TEMP/ejecucion-pantalla.apk"
+          bash laboratorio/pages/crea-fixture-variantes-pantalla.sh "$tools/aapt2" "$sdk" "$variantes"
+          bash laboratorio/pages/crea-fixture-pantalla-ejecucion.sh "$tools/aapt2" "$sdk" "$tools/d8" "$ejecucion"
+          (cd web-pages-build/apkc; APKC_ANDROID_JAR="$sdk" APKC_PANTALLA_EJECUCION_APK="$ejecucion" APKC_VARIANTES_PANTALLA_APK="$variantes" go test -mod=readonly -count=1 -v -run '^Test(VariantesPantalla|PantallaPreview|PantallaVariantes)' .)
+          for medida in 400x700 700x400 600x960 960x600; do
+            node --liftoff-only --no-wasm-tier-up --wasm-num-compilation-tasks=2 laboratorio/pages/prueba-pantalla-variantes-wasm.cjs "$RUNNER_TEMP/apkc-emulador/android/apkc.wasm" "$ejecucion" "$(go env GOROOT)" "$medida"
+          done
       - name: Exercise the native Android share flow with a public synthetic APK
         run: |
           set -euo pipefail
@@ -171,7 +198,7 @@ jobs:
         with:
           path: ${{ runner.temp }}/apkc-emulador
   deploy:
-    if: github.event_name == 'push' && contains(github.event.head_commit.message, '[deploy-pages]')
+    if: github.event_name == 'push' && github.ref == 'refs/heads/github-pages-preview' && contains(github.event.head_commit.message, '[deploy-pages]')
     needs: build
     runs-on: ubuntu-24.04
     permissions:
