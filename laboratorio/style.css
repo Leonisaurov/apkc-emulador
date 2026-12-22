@@ -256,3 +256,9 @@ body.previa-expandida .previa-marco{border-color:transparent;padding:4px}
 .apkc-selector-marco-compacto{max-width:100%}
 .apkc-selector-marco-compacto summary{cursor:pointer;padding:.2rem .45rem;color:var(--texto);touch-action:manipulation}
 .apkc-selector-marco-compacto:not([open])>.apkc-controles-marco{display:none!important}
+
+/* The fixed saved surface groups its visual and guest-language controls in
+   one explicit advanced panel, not another permanent toolbar row. */
+.apkc-selector-marco-compacto:not([open])>.apkc-locale-guardado{display:none!important}
+.apkc-selector-marco-compacto .apkc-locale-guardado{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:.3rem;max-width:100%}
+.apkc-selector-marco-compacto .apkc-locale-guardado small{font-size:.78rem;overflow-wrap:anywhere}

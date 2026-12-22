@@ -54,7 +54,7 @@ export function espacioMarcoGuardado(superficie,canvas,{fijo=false}={}){
 // does not own session, transport, painting, fullscreen or EditText. Repaint
 // and pointer cancellation are delegated through alCambiar when size changes.
 export function montarMarcoGuardado({canvas,barra,clave,disponible,pantallaModelo,
-  ampliar=()=>false,alCambiar=()=>{},almacenamiento,observar,signal,compacto=false}={}){
+  ampliar=()=>false,alCambiar=()=>{},almacenamiento,observar,signal,compacto=false,controlesExtra=null,etiquetaExtra=""}={}){
   if(!canvas?.ownerDocument||!canvas.parentElement||barra?.ownerDocument!==canvas.ownerDocument||
      typeof clave!=="string"||!/^[a-zA-Z0-9_-]{1,64}$/.test(clave)||
      ![disponible,pantallaModelo,ampliar,alCambiar].every(fn=>typeof fn==="function")||!signal)
@@ -66,7 +66,13 @@ export function montarMarcoGuardado({canvas,barra,clave,disponible,pantallaModel
   const marco=doc.createElement("div"),controles=doc.createElement("div");
   const detalles=compacto?doc.createElement("details"):null;
   const resumen=detalles?doc.createElement("summary"):null;
-  if(detalles){detalles.className="apkc-selector-marco-compacto";detalles.append(resumen,controles);}
+  const extra=detalles&&controlesExtra?.ownerDocument===doc?controlesExtra:null;
+  const origenExtra=extra?.parentElement,siguienteExtra=extra?.nextSibling;
+  if(detalles){
+    detalles.className="apkc-selector-marco-compacto";
+    detalles.append(resumen,controles);
+    if(extra)detalles.append(extra);
+  }
   marco.className="apkc-marco-visual";
   controles.className="apkc-controles-marco";
   Object.assign(marco.style,{display:"none",placeItems:"center",background:"#000",maxWidth:"100%",
@@ -84,7 +90,7 @@ export function montarMarcoGuardado({canvas,barra,clave,disponible,pantallaModel
     clave:"apkc:marco-guardado:"+clave,id:"tamano-marco-"+clave,rotacion:true,
   });
   function actualizarResumen(){
-    if(resumen){const m=selector.medida();resumen.textContent="Marco visual · "+m.ancho+" × "+m.alto;}
+    if(resumen){const m=selector.medida();resumen.textContent="Marco visual · "+m.ancho+" × "+m.alto+(extra&&etiquetaExtra?" · "+etiquetaExtra:"");}
   }
   actualizarResumen();
   function refrescar(){
@@ -114,7 +120,9 @@ export function montarMarcoGuardado({canvas,barra,clave,disponible,pantallaModel
     if(destruido)return;
     destruido=true;observer?.disconnect();eventos.abort();signal.removeEventListener("abort",dispose);selector.desmontar();
     for(const k of propiedades)canvas.style[k]=prev[k];
-    marco.before(canvas);marco.remove();(detalles||controles).remove();
+    marco.before(canvas);marco.remove();
+    if(origenExtra)origenExtra.insertBefore(extra,siguienteExtra?.parentElement===origenExtra?siguienteExtra:null);
+    (detalles||controles).remove();
   }
   signal.addEventListener("abort",dispose,{once:true});
   // The caller refreshes after setting canvas visibility and current model;

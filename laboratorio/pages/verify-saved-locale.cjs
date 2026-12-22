@@ -71,17 +71,25 @@ const {chromium}=require("playwright");
      await press(panel.getByRole("button",{name:"Cerrar Android",exact:true}));
      await panel.getByText("Android cerrado",{exact:true}).waitFor();
    }
-   const locale=panel.getByRole("combobox",{name:"Idioma de la app",exact:true});
+   const locale=panel.locator('select[aria-label="Idioma de la app"]');
+   const ajustes=panel.locator(".apkc-selector-marco-compacto summary");
+   async function elegirLocale(valor){
+     if(!await locale.isVisible())await press(ajustes);
+     await locale.waitFor({state:"visible"});
+     assert(await panel.getByRole("combobox",{name:"Idioma de la app",exact:true}).isVisible());
+     await locale.selectOption(valor);
+     await locale.waitFor({state:"hidden"});
+   }
    await abrir(fixture);await wait("Hello!");
-   assert.equal(await locale.inputValue(),"");
+   assert.equal(await locale.inputValue(),"");assert.equal(await locale.isVisible(),false);
    const host=await page.evaluate(()=>[document.documentElement.lang,navigator.language]);
-   await locale.selectOption("es");assert(await page.evaluate(()=>pintado.has("Hello!")));
+   await elegirLocale("es");assert(await page.evaluate(()=>pintado.has("Hello!")));
    await press(panel.getByRole("button",{name:"Reiniciar Android",exact:true}));await wait("Hola!");
    await tocar("PULSAR");await wait("Pulsos: 1");assert(await page.evaluate(()=>pintado.has("Hola!")));
-   await locale.selectOption("es-MX");assert(await page.evaluate(()=>pintado.has("Hola!")));
+   await elegirLocale("es-MX");assert(await page.evaluate(()=>pintado.has("Hola!")));
    await press(panel.getByRole("button",{name:"Reiniciar Android",exact:true}));await wait("Hola MX!");
    await tocar("PULSAR");await wait("Pulsos: 1");assert(await page.evaluate(()=>pintado.has("Hola MX!")));
-   await locale.selectOption("");await press(panel.getByRole("button",{name:"Reiniciar Android",exact:true}));await wait("Hello!");
+   await elegirLocale("");await press(panel.getByRole("button",{name:"Reiniciar Android",exact:true}));await wait("Hello!");
    assert.deepEqual(await page.evaluate(()=>[document.documentElement.lang,navigator.language]),host);
    await cerrar();assert.deepEqual(errores,[]);assert.deepEqual(externas,[]);
    console.log("Saved locale: base/es/es-MX and callbacks on same bytes, touch="+movil);

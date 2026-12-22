@@ -346,6 +346,7 @@ export function montarSuperficieAndroid(root, {clave, transporte, obtenerReferen
   let resizePendiente=false;
   marcoGuardado=montarMarcoGuardado({
     canvas,barra:botones,clave,observar:root,signal:listeners.signal,compacto:marcoFijo,
+    controlesExtra:marcoFijo?idiomaCaja:null,etiquetaExtra:"Idioma",
     pantallaModelo:()=>controller.estado().modelo?.pantalla,
     disponible:()=>espacioMarcoGuardado(dom,canvas,{fijo:marcoFijo||ampliada()}),
     ampliar:ampliada,
@@ -359,6 +360,13 @@ export function montarSuperficieAndroid(root, {clave, transporte, obtenerReferen
       });
     },
   });
+  // In the fixed phone host, language is an explicit advanced choice. Once
+  // selected the visual settings collapse again, reclaiming the guest area;
+  // the actual locale still changes only on Open/Restart.
+  if(marcoFijo&&idiomaCaja)idiomaCaja.addEventListener("change",()=>{
+    const detalles=idiomaCaja.closest(".apkc-selector-marco-compacto");
+    if(detalles)detalles.open=false;
+  },{signal:listeners.signal});
   doc.defaultView?.addEventListener("scroll",moverCampo,{capture:true,signal:listeners.signal});
   doc.defaultView?.visualViewport?.addEventListener("resize",moverCampo,{signal:listeners.signal});
   doc.defaultView?.visualViewport?.addEventListener("scroll",moverCampo,{signal:listeners.signal});
