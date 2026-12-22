@@ -237,11 +237,11 @@ body.previa-expandida .previa-marco{border-color:transparent;padding:4px}
 /* A guest frame can block clicks without flashing the host toolbar. */
 .previa-control[data-turno-android]:disabled { opacity: 1; }
 
-#abrir-limitaciones { margin-inline-start:.4em; padding:2px 6px; color:var(--texto-fuerte);
+.apkc-abrir-limitaciones { margin-inline-start:.4em; padding:2px 6px; color:var(--texto-fuerte);
   background:var(--superficie3); border:1px solid var(--borde2); border-radius:4px; font:inherit; cursor:pointer }
-#limitaciones { position:fixed; inset:auto max(8px,4vw) 36px auto; margin:0; padding:10px 14px;
+.apkc-limitaciones { position:fixed; inset:auto max(8px,4vw) max(36px,env(safe-area-inset-bottom)) auto; margin:0; padding:10px 14px;
   max-width:min(88vw,380px); max-height:min(55dvh,24rem); overflow:auto; text-align:start;
   color:var(--texto-fuerte); background:var(--superficie2); border:1px solid var(--borde2); border-radius:5px }
-#limitaciones h2 { margin:0 0 6px; font-size:1em }
-#resumen-limitaciones { margin:0; padding-inline-start:1.3em }
-#resumen-limitaciones li + li { margin-top:4px }
+.apkc-limitaciones h2 { margin:0 0 6px; font-size:1em }
+.apkc-limitaciones ul { margin:0; padding-inline-start:1.3em }
+.apkc-limitaciones ul li + li { margin-top:4px }

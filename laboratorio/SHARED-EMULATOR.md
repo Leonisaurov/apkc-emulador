@@ -50,3 +50,15 @@ de la barra o del pintor.
 
 Estas pruebas cubren las operaciones que ejercen. No demuestran paridad
 universal de Java, de permisos de Android o de todas las APK.
+
+
+### Limitaciones observadas en Android
+
+`montarLimitacionesAndroid(raiz)` añade un botón discreto y un panel asociado solo
+si el modelo aporta una categoría reconocida o indica un error. Se llama con
+`actualizar(modelo)`, `actualizar(null)` al ocultar o limpiar sesión, y
+`dispose()` al desmontar. No copia mensajes, rutas ni nombres del invitado.
+La ausencia del botón no demuestra compatibilidad total.
+`montarSuperficieAndroid` lo monta automáticamente; el laboratorio habitual
+usa el mismo controlador. La interfaz usa `.apkc-abrir-limitaciones` y
+`.apkc-limitaciones` para estilos opcionales del host.

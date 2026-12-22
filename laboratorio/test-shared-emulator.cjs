@@ -5,7 +5,7 @@ const server = http.createServer((req, res) => {
     res.setHeader('Content-Type', 'text/html');
     return res.end('<meta name="viewport" content="width=device-width"><div id="studio"><canvas></canvas></div><div id="standalone"><canvas></canvas></div>');
   }
-  if (req.url !== '/shared-emulator.mjs') return res.writeHead(404).end();
+  if (!['/shared-emulator.mjs','/android-superficie.mjs','/android-session.mjs'].includes(req.url)) return res.writeHead(404).end();
   res.setHeader('Content-Type', 'text/javascript');
   res.end(fs.readFileSync(__dirname + req.url));
 });
@@ -70,6 +70,56 @@ const server = http.createServer((req, res) => {
       await press(button(standalone, 'Abrir última APK'));
       await press(button(standalone, 'Atrás Android'));
       assert.deepEqual(await page.evaluate(() => calls.slice(-2)), [['standalone', 'openLast'], ['standalone', 'back']]);
+      await page.evaluate(async () => {
+        const {montarSuperficieAndroid}=await import('/android-superficie.mjs');
+        const {resumenLimitacionesAndroid}=await import('/shared-emulator.mjs');
+        const sensible='SECRET/GUEST-DATA';
+        const modelo={
+          ejecucion:{
+            diagnosticos:[{categoria:'api-aproximada',detalle:sensible},
+              {categoria:'api-aproximada'},{categoria:'api-rechazada'},null],
+            intentosNativos:[{estado:'fallida',ruta:sensible},{estado:'ausente'}],
+            cortes:[{tipo:'limite_pasos',dato:sensible}],
+            error:sensible,
+          },
+        };
+        if(resumenLimitacionesAndroid(modelo).length!==5 ||
+          resumenLimitacionesAndroid({ejecucion:{diagnosticos:[{categoria:sensible}],error:{mensaje:sensible}}}).length)
+          throw Error('Unexpected diagnostics classification');
+        window.surfaces={};
+        for (const nombre of ['studio','standalone']) {
+          const root=document.getElementById(nombre);
+          window.surfaces[nombre]=montarSuperficieAndroid(root,{
+            clave:nombre,obtenerReferencia:()=>nombre,pintar:()=>null,vistaEnPunto:()=>null,
+            transporte:{
+              abrir:()=>nombre==='studio'?modelo:{},
+              orden:()=>({}),cerrar:()=>{},
+            },
+          });
+        }
+      });
+      const avisos = studio.locator('.apkc-abrir-limitaciones');
+      assert(!(await avisos.isVisible()));
+      await press(button(studio, 'Abrir APK'));
+      await press(button(standalone, 'Abrir APK'));
+      await press(button(studio, 'Limitaciones (5)'));
+      const resumen=studio.getByRole('region',{name:'Limitaciones de esta sesión'});
+      assert.equal(await resumen.locator('li').count(),5);
+      assert(!(await standalone.locator('.apkc-abrir-limitaciones').isVisible()));
+      assert(!(await page.locator('body').textContent()).includes('SECRET/GUEST-DATA'));
+      await page.evaluate(()=>surfaces.studio.visible(false));
+      assert(!(await resumen.isVisible()));
+      assert(!(await avisos.isVisible()));
+      await page.evaluate(()=>surfaces.studio.visible(true));
+      await press(button(studio, 'Limitaciones (5)'));
+      assert(await resumen.isVisible());
+      await press(button(studio, 'Cerrar Android'));
+      assert(!(await resumen.isVisible()));
+      assert(!(await avisos.isVisible()));
+      await page.evaluate(()=>surfaces.studio.dispose());
+      assert.equal(await avisos.count(),0);
+      await page.evaluate(()=>surfaces.standalone.dispose());
+      console.log('SHARED_ANDROID_LIMITATIONS_CATEGORIES_CLEANUP_OK',mobile?'touch':'desktop');
       await page.close();
       console.log('SHARED_EMULATOR_NO_FRAME_LIFECYCLE_OK', mobile ? 'touch' : 'desktop');
     }
