@@ -1,0 +1,28 @@
+package main
+
+import (
+ "os"
+ "testing"
+)
+
+func TestEmitSavedLocaleFixture(t *testing.T) {
+ tabla := tablaConSaludoLocalizado(t)
+ tabla.global=append(tabla.global,"Hola MX!")
+ tabla.tipos[2].bloques=append(tabla.tipos[2].bloques,bloqueEscribir{
+  config:"es-rMX",entradas:[]entradaEscribir{{clave:3,valor:valorEscribir{tipo:0x03,datos:3}}},
+ })
+ // Keep the visual probe distinct from the counter callback result.
+ layout:=layoutConSaludoLocalizado(t)
+ n:=*layout.raiz.hijos[0]
+ n.attrs=append([]atributoEscribir(nil),n.attrs...)
+ for i:=range n.attrs {
+  if n.attrs[i].nombre=="id" {n.attrs=append(n.attrs[:i],n.attrs[i+1:]...);break}
+ }
+ layout.raiz.hijos=append([]*elementoEscribir{&n},layout.raiz.hijos...)
+ m,e:=escribeAXML(manifiestoDelContador());if e!=nil{t.Fatal(e)}
+ l,e:=escribeAXML(layout);if e!=nil{t.Fatal(e)}
+ a,e:=escribeTablaRecursos(tabla);if e!=nil{t.Fatal(e)}
+ dex:=dexDeFuentes(t,fuentesDelContador(t)...)
+ apk:=zipDeEntradas(t,map[string][]byte{"AndroidManifest.xml":m,"resources.arsc":a,"res/layout/main.xml":l,"classes.dex":dex})
+ if e:=os.WriteFile(os.Getenv("LOCALE_FIXTURE"),apk,0600);e!=nil{t.Fatal(e)}
+}

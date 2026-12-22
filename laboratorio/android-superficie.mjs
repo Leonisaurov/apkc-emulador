@@ -1,3 +1,4 @@
+import {crearControlLocaleApp} from "./locale-app.js";
 import {montarMarcoGuardado,espacioMarcoGuardado} from "./marco-guardado.mjs";
 import {montarDesplazamientoGuardado} from "./desplazamiento-guardado.mjs";
 import {crearSesionAndroid} from "./android-session.mjs";
@@ -6,7 +7,7 @@ import {mountEmulatorControls,montarLimitacionesAndroid,montarRegistroInvitadoAn
 
 // Surface only. The owner supplies the APK reference, rendering policy and
 // transport; no cross-frame bridge, network, worker creation or OPFS here.
-export function montarSuperficieAndroid(root, {clave, transporte, obtenerReferencia, pintar, vistaEnPunto, referenciaReinicio, adaptarMenu, elegirRecursos, adaptarPermisos, pantallaCompleta=false, edicionTexto=false,dialogos=false,marcoFijo=false} = {}) {
+export function montarSuperficieAndroid(root, {clave, transporte, obtenerReferencia, pintar, vistaEnPunto, referenciaReinicio, adaptarMenu, elegirRecursos, adaptarPermisos, pantallaCompleta=false, edicionTexto=false,dialogos=false,marcoFijo=false,locale=false} = {}) {
   if (!root?.ownerDocument || ![obtenerReferencia,pintar,vistaEnPunto].every(fn=>typeof fn==="function"))
     throw new TypeError("Faltan los adaptadores de la superficie Android.");
   const controller=crearSesionAndroid({clave,transporte});
@@ -46,6 +47,12 @@ export function montarSuperficieAndroid(root, {clave, transporte, obtenerReferen
     recargar.textContent="Actualizar recursos sin reiniciar";
     botones.insertBefore(recargar,cerrar);
   }
+  // La selección es propia de esta superficie, no del idioma del host ni
+  // de otra APK. Una recreación explícita consume el valor elegido.
+  const idiomaCaja=locale===true?doc.createElement("div"):null;
+  if(idiomaCaja){idiomaCaja.className="apkc-locale-guardado";botones.append(idiomaCaja);}
+  const idioma=idiomaCaja?crearControlLocaleApp(idiomaCaja,{}, {id:"idioma-app-"+clave}):null;
+  const referenciaConIdioma=ref=>idioma?Object.freeze({...ref,locale:idioma.valor()}):ref;
   dom.append(botones);
   if(listaMenu)dom.append(listaMenu);
   const entrada=edicionTexto===true?doc.createElement("input"):null;
@@ -187,6 +194,7 @@ export function montarSuperficieAndroid(root, {clave, transporte, obtenerReferen
     modeloDibujado=s.modelo;ultimaMedida=rect.width+":"+rect.height+":"+scroll.leer();
   }
   function actualizar(s=controller.estado()) {
+    idioma?.actualizar(pending||s.ocupada,s.fase==="lista"?s.modelo?.configuracion?.locale:null);
     abrir.disabled=pending||s.fase==="lista";
     cerrar.disabled=pending||s.fase!=="lista";
     if(reiniciar)
@@ -241,7 +249,7 @@ export function montarSuperficieAndroid(root, {clave, transporte, obtenerReferen
     pending=true;error="";actualizar();
     try {
       const copia=reiniciar?referenciaReinicio(ref):null;
-      const modelo=await controller.abrir(ref);
+      const modelo=await controller.abrir(referenciaConIdioma(ref));
       if(!disposing)referenciaActiva=copia;
       return modelo;
     } catch(e) {error="No se pudo abrir Android.";throw e;}
@@ -251,13 +259,13 @@ export function montarSuperficieAndroid(root, {clave, transporte, obtenerReferen
     const ref=await obtenerReferencia();
     if(disposing)return;
     const copia=reiniciar?referenciaReinicio(ref):null;
-    await controller.abrir(ref);
+    await controller.abrir(referenciaConIdioma(ref));
     if(!disposing)referenciaActiva=copia;
   },"No se pudo abrir Android."),{signal:listeners.signal});
   reiniciar?.addEventListener("click",event=>{
     if(!event.isTrusted||reiniciar.disabled)return;
     const ref=referenciaActiva;
-    cerrarCampo();void operar(()=>controller.abrir(ref),"No se pudo reiniciar la misma APK.");
+    cerrarCampo();void operar(()=>controller.abrir(referenciaConIdioma(ref)),"No se pudo reiniciar la misma APK.");
   },{signal:listeners.signal});
   cerrar.addEventListener("click",()=>void operar(async()=>{
     referenciaActiva=null;cerrarCampo();
@@ -266,7 +274,7 @@ export function montarSuperficieAndroid(root, {clave, transporte, obtenerReferen
   // Un toque al lienzo no debe disparar blur antes de saber qué vista se
   // pulsó. Así una sola operación guarda el texto y después entrega el clic.
   const conservarFocoAntesDeOrden=event=>{
-    if(campo&&event.isPrimary&&event.button===0&&!event.target?.closest?.(".apkc-controles-marco,.apkc-selector-marco-compacto"))event.preventDefault();
+    if(campo&&event.isPrimary&&event.button===0&&!event.target?.closest?.(".apkc-controles-marco,.apkc-selector-marco-compacto,.apkc-locale-guardado"))event.preventDefault();
   };
   botones.addEventListener("pointerdown",conservarFocoAntesDeOrden,{signal:listeners.signal});
   function pulsarCanvas(event){

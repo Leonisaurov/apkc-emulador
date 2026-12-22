@@ -5,7 +5,7 @@ import { modeloDeSalida, pintarModelo, nodosAplanados, maxDesplazamiento,
   modeloConMinimos, autorizaFilaGuardada } from './vendor/vista-previa.js';
 import { oyenteEnPunto, editableEnPunto, textoEditableDe } from './interaccion.js';
 import { crearHost } from './host.js';
-import { crearControlLocaleApp } from './locale-app.js';
+import { crearControlLocaleApp, argumentosLocaleApp, localeAppValido } from './locale-app.js';
 import { crearControlMarco } from './pantalla-marco.js';
 import { crearControlPermisosSimulados, argumentosPermisosAlAbrir, permisoVirtualEditable, guardarPermisosVirtuales, olvidarPermisosVirtuales, restaurarPermisosVirtuales } from './permisos-simulados.mjs';
 import { montarAndroidPredeterminado, actualizarRecursosEnSesion, objetivoDialogoAndroid, montarRegistroInvitadoAndroid, destinoFilaAndroid, dialogoModeloAndroid, dialogoAutorizaAccion } from './shared-emulator.mjs';
@@ -487,7 +487,7 @@ window.addEventListener('scroll',()=>{if(campo)colocarCampo();},true);
 window.visualViewport?.addEventListener('resize',()=>{if(campo)colocarCampo();});
 window.visualViewport?.addEventListener('scroll',()=>{if(campo)colocarCampo();});
 async function arrancar(file, yaInstalada = false, titular = null, bytesComprobados = null) {
-  const idiomaArranque = localeApp.argumentos();
+  const idiomaArranque = titular?argumentosLocaleApp(titular.locale):localeApp.argumentos();
   return trabajo(async turno => {
     // Capturar una elección explícita antes de cualquier await y consumirla incluso si la APK falla.
     const modoPermisosAlAbrir = modoCompartido ? null
@@ -982,6 +982,7 @@ async function prepararSuperficieCompartida() {
     const {montarSuperficieAndroid} = await import('./android-superficie.mjs');
     const panel = montarSuperficieAndroid($('montaje-compartido'), {
       clave:'laboratorio-compartido',
+      locale:true,
       marcoFijo:true,
       pantallaCompleta:true,
       edicionTexto:true,
@@ -1000,7 +1001,9 @@ async function prepararSuperficieCompartida() {
           const hash = referencia?.hash;
           if (titularCompartido || ocupado || ultimo || host.activo() || !/^[0-9a-f]{64}$/.test(hash ?? ''))
             throw Error('Selecciona una APK instalada o cierra la sesión anterior.');
-          const ficha = {control,hash,identidad:null,apertura:null};
+          const locale=referencia?.locale;
+          if(!localeAppValido(locale))throw Error('Idioma Android no admitido.');
+          const ficha = {control,hash,locale,identidad:null,apertura:null};
           titularCompartido = ficha;
           ficha.apertura = (async()=>{
             try {
@@ -1011,6 +1014,7 @@ async function prepararSuperficieCompartida() {
                 ficha.identidad = {generacion:host.generacion(),sesion,archivo:ultimo.name};
             }
             exige(ficha);
+            if(modelo?.configuracion?.locale!==(locale||"default"))throw Error('El invitado no confirmó el idioma.');
             return modelo;
           })();
           return ficha.apertura;
