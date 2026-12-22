@@ -443,3 +443,75 @@ export function catalogoIconosAndroid(nonce, iconos) {
   }
   return {nonce, datos};
 }
+
+
+// Only fixed diagnostic categories cross into host UI. Guest text is never rendered.
+export function resumenLimitacionesAndroid(modelo) {
+  const e = modelo?.ejecucion;
+  const en = (valores, prueba) => Array.isArray(valores) && valores.some(prueba);
+  const motivos = [];
+  if (en(e?.diagnosticos, d => d?.categoria === 'api-aproximada'))
+    motivos.push('La app usó funciones de Android que el emulador simula parcialmente.');
+  if (en(e?.diagnosticos, d => d?.categoria === 'api-rechazada'))
+    motivos.push('El emulador no ejecutó alguna función de Android solicitada por la app.');
+  if (en(e?.intentosNativos, n => ['ausente','rechazada','fallida'].includes(n?.estado)))
+    motivos.push('La app no pudo cargar alguna de las bibliotecas nativas que pidió.');
+  if (en(e?.cortes, c => ['limite_pasos','limite_tareas','limite_pantallas'].includes(c?.tipo)))
+    motivos.push('Un límite del emulador interrumpió parte de la ejecución.');
+  if (typeof e?.error === 'string' && e.error.length)
+    motivos.push('El motor informó de un error al ejecutar la app.');
+  return motivos;
+}
+
+let secuenciaLimitaciones = 0;
+export function montarLimitacionesAndroid(raiz, { id } = {}) {
+  const doc = raiz?.ownerDocument;
+  if (!doc) throw new TypeError('Falta la raíz de las limitaciones Android.');
+  if (id === undefined) {
+    do { id = 'limitaciones-android-' + (++secuenciaLimitaciones); }
+    while ([id,'abrir-'+id,'titulo-'+id].some(valor=>doc.getElementById(valor)));
+  }
+  if (typeof id !== 'string' || !/^[a-z][a-z0-9-]*$/.test(id) ||
+      [id,'abrir-'+id,'titulo-'+id].some(valor=>doc.getElementById(valor)))
+    throw new TypeError('Las limitaciones Android necesitan un ID propio.');
+  const boton = doc.createElement('button'), panel = doc.createElement('section');
+  const titulo = doc.createElement('h2'), lista = doc.createElement('ul');
+  boton.id = 'abrir-' + id;
+  boton.type = 'button';
+  boton.hidden = true;
+  boton.textContent = 'Limitaciones';
+  boton.className = 'apkc-abrir-limitaciones';
+  boton.setAttribute('popovertarget', id);
+  panel.id = id;
+  panel.className = 'apkc-limitaciones';
+  panel.setAttribute('popover', '');
+  titulo.id = 'titulo-' + id;
+  titulo.textContent = 'Limitaciones de esta sesión';
+  panel.setAttribute('aria-labelledby', titulo.id);
+  panel.append(titulo, lista);
+  raiz.append(boton, panel);
+  let clave = '', cerrado = false;
+
+  return Object.freeze({
+    actualizar(modelo) {
+      if (cerrado) return;
+      const motivos = resumenLimitacionesAndroid(modelo), nueva = motivos.join('|');
+      if (nueva === clave) return;
+      clave = nueva;
+      if (!motivos.length && panel.matches(':popover-open')) panel.hidePopover();
+      boton.hidden = !motivos.length;
+      boton.textContent = motivos.length ? 'Limitaciones (' + motivos.length + ')' : 'Limitaciones';
+      lista.replaceChildren(...motivos.map(texto => {
+        const fila = doc.createElement('li');
+        fila.textContent = texto;
+        return fila;
+      }));
+    },
+    dispose() {
+      if (cerrado) return;
+      cerrado = true;
+      if (panel.matches(':popover-open')) panel.hidePopover();
+      panel.remove(); boton.remove();
+    },
+  });
+}

@@ -1,5 +1,5 @@
 import {crearSesionAndroid} from "./android-session.mjs";
-import {mountEmulatorControls} from "./shared-emulator.mjs";
+import {mountEmulatorControls,montarLimitacionesAndroid} from "./shared-emulator.mjs";
 
 // Surface only. The owner supplies the APK reference, rendering policy and
 // transport; no cross-frame bridge, network, worker creation or OPFS here.
@@ -45,6 +45,7 @@ export function montarSuperficieAndroid(root, {clave, transporte, obtenerReferen
   dom.append(botones);
   if(listaMenu)dom.append(listaMenu);
   dom.append(canvas,estado);
+  const limitaciones=montarLimitacionesAndroid(dom);
   root.append(dom);
   const listeners=new AbortController();
   let dibujo=null, modeloDibujado=null, pending=false, ultimaMedida="", error="";
@@ -130,6 +131,7 @@ export function montarSuperficieAndroid(root, {clave, transporte, obtenerReferen
       s.visible&&s.fase==="lista"&&!!s.modelo&&!s.modelo.dialogoVista,pending||s.ocupada);
     const modeloPermisos=s.visible&&s.fase==="lista"?s.modelo:null;
     permisos?.actualizar(s.sesion,modeloPermisos?.paquete,modeloPermisos?.ejecucion?.permisosSimulados,pending||s.ocupada);
+    limitaciones.actualizar(modeloPermisos);
     estado.textContent=error||(s.fase==="lista"?"Android en ejecución":s.fase==="abriendo"?"Abriendo Android…":"Android cerrado");
     if(pantalla&&(!s.visible||s.fase!=="lista")&&ampliada())
       void reducirPantalla().catch(()=>{});
@@ -204,7 +206,7 @@ export function montarSuperficieAndroid(root, {clave, transporte, obtenerReferen
     visible:controller.visible,
     dispose(){
       if(disposing)return disposing;
-      listeners.abort();observe?.disconnect();unsub();toolbar.dispose();permisos?.dispose();
+      listeners.abort();observe?.disconnect();unsub();toolbar.dispose();permisos?.dispose();limitaciones.dispose();
       if(pantalla&&ampliada())void reducirPantalla().catch(()=>{});
       dom.remove();
       disposing=controller.destruir();
