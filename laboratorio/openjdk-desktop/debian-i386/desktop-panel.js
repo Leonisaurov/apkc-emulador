@@ -114,7 +114,7 @@ export function desktopPanel(vm, canvas, session, onMarker, onFrame, {tall=false
   let closed = false, line = "", overflow = false, pending = "", timer, enter = false;
   let frame = 0, drawn = 0, decoding = 0, pointer = null;
   let suspended=false, epoch=0, captureEpoch=0, forceFresh=false, resumeAfterClick=false;
-  let lineEpoch=0, skippedFrame=null, pageEpoch=0, capturePageEpoch=0, missedFrame=false;
+  let lineEpoch=0, linePageEpoch=0, skippedFrame=null, pageEpoch=0, capturePageEpoch=0, missedFrame=false;
   const inputBlocked=()=>closed||suspended||(forceFresh&&refresh.isCorrelated());
   let refreshTimers = [], dragTimer, dragProbe = false, dragSampleAt = 0, dragSupported = false, ctrlSupported = false, specialSupported = false, editingSupported = false, lineEdgeSupported = false, navigationSupported = false, pathTextSupported = false, caseTextSupported = false;
   let warmupTimer, warmupID=0, warmupStage=0, warmupDecode=false;
@@ -244,6 +244,13 @@ export function desktopPanel(vm, canvas, session, onMarker, onFrame, {tall=false
     sendText(text);
     settle();
   }
+  function partialFrame() {
+    // The UART may stop anywhere, including before the first separating
+    // space. Only potential image lines count, not ordinary guest markers.
+    return !!line && ["SWING_FRAME_PNG ","SWING_FRAME_PNG_V2 ",
+      "SWING_FRAME_REFRESH_PNG ","SWING_FRAME_CLICK "].some(prefix=>
+        prefix.startsWith(line)||line.startsWith(prefix));
+  }
   function skipStaleFrame() {
     if (skippedFrame!==null || overflow) return;
     if (line.startsWith("SWING_FRAME_PNG ") || line.startsWith("SWING_FRAME_PNG_V2 ") ||
@@ -274,10 +281,10 @@ export function desktopPanel(vm, canvas, session, onMarker, onFrame, {tall=false
         }
         return;
       }
-      if (!line) lineEpoch=epoch;
+      if (!line) {lineEpoch=epoch;linePageEpoch=pageEpoch;}
       if (line.length < 188050) {
         line += String.fromCharCode(n);
-        if (n===32 && (suspended || lineEpoch!==epoch)) skipStaleFrame();
+        if (n===32 && (suspended || lineEpoch!==epoch || linePageEpoch!==pageEpoch)) skipStaleFrame();
       } else overflow=true;
       return;
     }
@@ -372,7 +379,7 @@ export function desktopPanel(vm, canvas, session, onMarker, onFrame, {tall=false
       return;
     }
     if (!screenReady || !session.acceptsFrame() || data.length > 188000 || !/^[A-Za-z0-9+/=]+$/.test(data)) return;
-    if (suspended || lineEpoch!==epoch || (forceFresh && refresh.isCorrelated() && !tagged)) {
+    if (suspended || lineEpoch!==epoch || linePageEpoch!==pageEpoch || (forceFresh && refresh.isCorrelated() && !tagged)) {
       // Even a hidden/stale click receipt may unlock the one pending
       // fresh capture; never decode its image or draw it into the canvas.
       clickSettled(receipt);
@@ -507,8 +514,16 @@ export function desktopPanel(vm, canvas, session, onMarker, onFrame, {tall=false
     abandonPointer();
   }
   function onVisibility() {
+    // Both transitions delimit a receive/presentation epoch. A PNG whose
+    // serial header or body crosses either boundary cannot be shown as if
+    // it were fresh. Drain a recognizable payload without buffering it;
+    // an incomplete prefix will be recognized at the next separating space.
+    pageEpoch++;
+    if(partialFrame()){
+      missedFrame=true;
+      skipStaleFrame();
+    }
     if (document?.hidden) {
-      pageEpoch++;
       if(decoding!==0)missedFrame=true;
       clearLiveFrame();
       refreshTimers.forEach(clearTimeout);
