@@ -1,0 +1,19 @@
+package main
+import("testing";"os";"strings")
+func TestEmitSavedScrollFixture(t *testing.T) {
+ m,e:=escribeAXML(manifiestoDeListas()); if e!=nil{t.Fatal(e)}
+ l,e:=escribeAXML(layoutDeLaLista()); if e!=nil{t.Fatal(e)}
+ fila:=layoutDeLaFila()
+ for i:=range fila.raiz.attrs {
+  a:=&fila.raiz.attrs[i]
+  if a.nombre=="layout_height" {a.tipo=tipoDimension;a.datos=0x00004001}
+ }
+ f,e:=escribeAXML(fila);if e!=nil{t.Fatal(e)}
+ a,e:=escribeTablaRecursos(tablaDeListas());if e!=nil{t.Fatal(e)}
+ r,e:=rDeTabla(tablaDeListas());if e!=nil{t.Fatal(e)}
+ src:=strings.Replace(fuenteAdaptador,"return 3;","return 24;",1)
+ if src==fuenteAdaptador{t.Fatal("fixture base changed")}
+ dex:=dexDeFuentes(t,fuenteJava{nombre:"R.java",contenido:r},fuenteJava{nombre:"MainActivity.java",contenido:fuenteMainListas},fuenteJava{nombre:"Adaptador.java",contenido:src})
+ apk:=zipDeEntradas(t,map[string][]byte{"AndroidManifest.xml":m,"resources.arsc":a,"res/layout/main.xml":l,"res/layout/fila.xml":f,"classes.dex":dex})
+ if e:=os.WriteFile(os.Getenv("SCROLL_FIXTURE"),apk,0600);e!=nil{t.Fatal(e)}
+}

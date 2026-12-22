@@ -2,13 +2,13 @@ import { crearOfertaCompartida, materializarArchivoCompartido, retirarArchivoCom
 import { montarPanelArchivoCompartido } from './panel-archivo-compartido.mjs';
 import { montarCampoEditable, posicionarCampoEditable } from './campo-editable.js';
 import { modeloDeSalida, pintarModelo, nodosAplanados, maxDesplazamiento,
-  modeloConMinimos } from './vendor/vista-previa.js';
+  modeloConMinimos, autorizaFilaGuardada } from './vendor/vista-previa.js';
 import { oyenteEnPunto, editableEnPunto, textoEditableDe } from './interaccion.js';
 import { crearHost } from './host.js';
 import { crearControlLocaleApp } from './locale-app.js';
 import { crearControlMarco } from './pantalla-marco.js';
 import { crearControlPermisosSimulados, argumentosPermisosAlAbrir, permisoVirtualEditable, guardarPermisosVirtuales, olvidarPermisosVirtuales, restaurarPermisosVirtuales } from './permisos-simulados.mjs';
-import { montarAndroidPredeterminado, actualizarRecursosEnSesion, objetivoDialogoAndroid, montarRegistroInvitadoAndroid } from './shared-emulator.mjs';
+import { montarAndroidPredeterminado, actualizarRecursosEnSesion, objetivoDialogoAndroid, montarRegistroInvitadoAndroid, destinoFilaAndroid, dialogoModeloAndroid } from './shared-emulator.mjs';
 import { identidadInstalada, listarInstaladas, guardarInstalada, abrirInstalada, conInventario, iconosDeInventario } from './instaladas.mjs';
 
 import { crearMenuApp, menuAutorizaItem } from './menu-app.js';
@@ -990,7 +990,7 @@ async function prepararSuperficieCompartida() {
       // An installed digest identifies immutable bytes. Never reopen a newly
       // selected APK or an alias to whatever was built after this session.
       referenciaReinicio:ref=>/^[0-9a-f]{64}$/.test(ref?.hash ?? '')?Object.freeze({hash:ref.hash}):null,
-      pintar:(c,m,tam)=>pintarModelo(c,modeloConMinimos({...m,decorSistema:false}),{...tam,desplazamiento:0}),
+      pintar:(c,m,tam)=>pintarModelo(c,modeloConMinimos({...m,decorSistema:false}),tam),
       vistaEnPunto:capaSinPulsos,
       transporte:{
         abrir({sesion:control,referencia,signal}) {
@@ -1036,7 +1036,10 @@ async function prepararSuperficieCompartida() {
               args=['--menu'];
             else if (accion === 'menu-item' && !modelo.dialogoVista && menuAutorizaItem(modelo.ejecucion?.menu,vista))
               args=['--menu-item',vista];
-            else if (accion === 'pulsar' && !modelo.dialogoVista && !modelo.ejecucion?.menu?.abierto &&
+            else if (accion === 'pulsar-fila' && !dialogoModeloAndroid(modelo) && !modelo.ejecucion?.menu?.abierto &&
+              datos.modelo===modelo && datos.actividad===modelo.actividad && datos.paquete===modelo.paquete &&
+              destinoFilaAndroid(vista) && autorizaFilaGuardada(modelo,vista)) args=['--pulsar',vista];
+            else if (accion === 'pulsar' && !destinoFilaAndroid(vista) && !dialogoModeloAndroid(modelo) && !modelo.ejecucion?.menu?.abierto &&
               typeof vista === 'string' && vista.length>0 && vista.length<=160 &&
               nodosAplanados(modelo).some(v=>v.nodo?.idRef===vista)) args=['--pulsar',vista];
             else throw Error('Acción no disponible en la superficie compartida.');

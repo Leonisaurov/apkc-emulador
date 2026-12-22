@@ -1578,17 +1578,51 @@ function hermanosDelModelo(modelo) {
   return indices;
 }
 
+function referenciaFilaAdaptador(nodo, hermanos, adaptadoresPulsables) {
+  if(!nodo || nodo.oyente === true || !adaptadoresPulsables?.size)return "";
+  const info=hermanos.get(nodo);
+  if(!info?.padre)return "";
+  for(const padre of [info.padre.id,info.padre.idRef]){
+    if(adaptadoresPulsables.has(padre))return padre+":"+info.indice;
+  }
+  return "";
+}
+function adaptadoresDelModelo(modelo) {
+  const refs=new Set(), oyentesItem=modelo?.ejecucion?.oyentesItem;
+  for(const o of Array.isArray(oyentesItem)?oyentesItem:[]){
+    for(const ref of [o?.id,o?.idRef]){
+      if(typeof ref==="string"&&/^(?:id\/[\w.$-]+|0x[0-9a-f]+)$/i.test(ref))refs.add(ref);
+    }
+  }
+  return refs;
+}
+// A row layout may reuse the same TextView resource id for every entry.
+// Keep the resource identity for editing/rendering; only its click target
+// becomes the registered adapter's position. No guessed row labels.
+export function autorizaFilaAdaptador(modelo,vista){
+  if(typeof vista!=="string"||!/:\d+$/.test(vista))return false;
+  const refs=adaptadoresDelModelo(modelo);
+  if(!refs.size)return false;
+  const hermanos=hermanosDelModelo(modelo);
+  return nodosAplanados(modelo).some(({nodo})=>
+    referenciaFilaAdaptador(nodo,hermanos,refs)===vista&&!bajoInvisible(nodo,hermanos)&&
+    nodo.visible!==false&&nodo.visibilidad!=="gone"&&nodo.visibilidad!=="invisible");
+}
+// Legacy file-manager rows with explicit code listeners remain supported:
+// require the canonical model's painted target, not merely a valid-looking ID.
+export function autorizaFilaGuardada(modelo,vista){
+  if(autorizaFilaAdaptador(modelo,vista))return true;
+  if(typeof vista!=="string"||!/:\d+$/.test(vista))return false;
+  return rectsEscalados(modelo,modelo?.pantalla?.ancho,modelo?.pantalla?.alto)
+    .some(r=>r.oyente&&(r.idRefPulsacion||r.idRef)===vista);
+}
 function idRefSintetico(nodo, hermanos, adaptadoresPulsables) {
   if (!nodo || nodo.id || nodo.idRef) return "";
-  const info = hermanos.get(nodo);
-  if (!info || !info.padre) return "";
-  const padre = String(info.padre.id || info.padre.idRef || "");
-  // Solo una lista con registro real puede publicar destinos de fila genéricos.
-  // El respaldo del Gestor conserva su guarda de oyentes de código más abajo.
-  if (adaptadoresPulsables?.has(padre)) return padre + ":" + info.indice;
-  const padreRef = String(info.padre.idRef || "");
-  if (adaptadoresPulsables?.has(padreRef)) return padreRef + ":" + info.indice;
-  return padre === "id/list" ? padre + ":" + info.indice : "";
+  const info=hermanos.get(nodo);
+  if(!info?.padre)return "";
+  // Preserve the established fallback for the old synthetic file list.
+  return referenciaFilaAdaptador(nodo,hermanos,adaptadoresPulsables)||
+    (String(info.padre.id || info.padre.idRef || "")==="id/list"?"id/list:"+info.indice:"");
 }
 
 // Un hijo no se pinta nunca si ALGÚN ancestro está oculto, aunque él declare `visible:true`.
@@ -1683,13 +1717,7 @@ export function rectsEscalados(modelo, ancho, alto, tema, desplazamiento = 0, de
   // ejecución haya publicado AL MENOS un listener sobre una vista con id sintético (el caso del
   // Gestor, documentado en `ID_OYENTE_CODIGO`). Sin esa señal, `id/list:N` sigue sin responder.
   const idRefsOyentes = new Set();
-  const adaptadoresPulsables = new Set();
-  const oyentesItem = modelo?.ejecucion?.oyentesItem;
-  for (const o of Array.isArray(oyentesItem) ? oyentesItem : []) {
-    for (const ref of [o?.id, o?.idRef]) {
-      if (typeof ref === "string" && /^(?:id\/[\w.$-]+|0x[0-9a-f]+)$/i.test(ref)) adaptadoresPulsables.add(ref);
-    }
-  }
+  const adaptadoresPulsables = adaptadoresDelModelo(modelo);
   let conOyenteDeCodigo = false;
   const oyentes = modelo && modelo.ejecucion && modelo.ejecucion.oyentes;
   for (const o of Array.isArray(oyentes) ? oyentes : []) {
@@ -1771,6 +1799,7 @@ export function rectsEscalados(modelo, ancho, alto, tema, desplazamiento = 0, de
     // con otro tipo lanzaba al llamar a `drawImage`, abortando el pintado completo del modelo.
     const imagen = imagenParaPintar(nodo.imagen);
     const sintetico = idRefSintetico(nodo, hermanos, adaptadoresPulsables);
+    const filaPulsable=referenciaFilaAdaptador(nodo,hermanos,adaptadoresPulsables);
     const escalado = {
       // La palanca horizontal mueve el panel del menú y sus ítems (todos llevan `id/menu_`,
       // incluido el contenedor `id/menu_list`) en la cuenta escalada; el fondo y la tinta leen
@@ -1785,7 +1814,8 @@ export function rectsEscalados(modelo, ancho, alto, tema, desplazamiento = 0, de
       // primero para pedir `--pulsar`, la segunda para saber si esa vista responde. Una fila sin
       // idRef real recibe la referencia sintética del adaptador, nunca una etiqueta escrita a mano.
       idRef: String(nodo.idRef || "") || sintetico,
-      oyente: nodo.oyente === true ||
+      idRefPulsacion: filaPulsable || undefined,
+      oyente: !!filaPulsable || nodo.oyente === true ||
         (!!sintetico && (adaptadoresPulsables.has(sintetico.split(":")[0]) || idRefsOyentes.has(sintetico) || conOyenteDeCodigo)),
       texto: textoDeNodo(nodo),
       // La pista (`android:hint`) es del layout, no de la ejecución: viaja aparte de `texto` para
@@ -3145,7 +3175,7 @@ export function pintarModelo(canvas, modelo, medir) {
   // el espacio con el que se pintó queda en el canvas: el manejador del clic mide con él y no con
   // el clientWidth del momento, que puede haber cambiado entre pintar y pulsar
   canvas.__espacio = { ancho, alto, desplazamiento: corre, desplazamientoX: correX };
-  return { ancho, alto, nodos: rects.length, escala: marcoRect.escala, valida: true, modelo, resumen,
+  return { ancho, alto, nodos: rects.length, escala: marcoRect.escala, escalaY: escalaYMarco, maxDesplazamiento: maxDesplazamiento(modelo), valida: true, modelo, resumen,
     desplazamiento: corre, cabecera, decor, rects, operaciones: operacionesPintadas, texto: metricasTexto, densidad: dpr,
     dialogo: capaDialogo ? { titulo: capaDialogo.titulo || "", ...botonesDialogo } : null,
     lista: listaPintada ? { filas: listaPintada.filas.length, fondo: listaPintada.fondoDeclarado || LISTA_FONDO,

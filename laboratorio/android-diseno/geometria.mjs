@@ -515,18 +515,19 @@ export function crearGeometriaAndroid(render, pantalla = { ancho: 360, alto: 640
   // La vista que ATIENDE un clic en ese punto: la más profunda que además registró el listener. Un
   // toque sobre el hijo de un contenedor con `OnClickListener` sube hasta el contenedor, como el
   // reparto de eventos del framework; si ninguna de las que contienen el punto escucha, no hay clic.
-  function oyenteEnPunto(modelo, ancho, alto, x, y, desplazamiento = 0, desplazamientoX = 0) {
+  function oyenteEnPunto(modelo, ancho, alto, x, y, desplazamiento = 0, desplazamientoX = 0, rectsPintados = null) {
     if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
     let elegido = null;
-    for (const r of rectsEscalados(modelo, ancho, alto, null, desplazamiento, desplazamientoX)) {
+    for (const r of (rectsPintados || rectsEscalados(modelo, ancho, alto, null, desplazamiento, desplazamientoX))) {
       if (!r.oyente || !r.idRef) continue;
       if (x < r.x || y < r.y || x > r.x + r.ancho || y > r.y + r.alto) continue;
+      if(r.clip && (x<r.clip.x||y<r.clip.y||x>=r.clip.x+r.clip.ancho||y>=r.clip.y+r.clip.alto))continue;
       const ganaAlMenu = esItemDeMenu(r.id) && elegido && esFilaSintetica(elegido.idRef);
       const filaNoRoba = esFilaSintetica(r.idRef) && elegido && esItemDeMenu(elegido.id);
       if (filaNoRoba) continue;
       if (!elegido || ganaAlMenu || r.profundidad >= elegido.profundidad) elegido = r;
     }
-    return elegido;
+    return elegido?.idRefPulsacion ? {...elegido,idRef:elegido.idRefPulsacion} : elegido;
   }
 
   // ¿Esta vista admite texto del usuario? Es la misma lista que el intérprete rechaza con `--escribir`

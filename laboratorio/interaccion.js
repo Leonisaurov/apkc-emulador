@@ -20,7 +20,7 @@ export function oyenteEnPunto(modelo, ancho, alto, x, y, desplazamiento = 0, des
     if (filaNoRoba) continue;
     if (!elegido || ganaAlMenu || r.profundidad >= elegido.profundidad) elegido = r;
   }
-  return elegido;
+  return elegido?.idRefPulsacion ? {...elegido,idRef:elegido.idRefPulsacion} : elegido;
 }
 
 // ¿Esta vista admite texto del usuario? Es la misma lista que el intérprete rechaza con `--escribir`

@@ -1,6 +1,7 @@
+import {montarDesplazamientoGuardado} from "./desplazamiento-guardado.mjs";
 import {crearSesionAndroid} from "./android-session.mjs";
 import {montarCampoEditable,posicionarRectEditable,campoGuardadoEnPunto,campoModeloGuardado,textoGuardadoValido} from "./campo-editable.js";
-import {mountEmulatorControls,montarLimitacionesAndroid,montarRegistroInvitadoAndroid,objetivoDialogoAndroid,dialogoModeloAndroid,dialogoAutorizaAccion} from "./shared-emulator.mjs";
+import {mountEmulatorControls,montarLimitacionesAndroid,montarRegistroInvitadoAndroid,objetivoDialogoAndroid,dialogoModeloAndroid,dialogoAutorizaAccion,destinoFilaAndroid} from "./shared-emulator.mjs";
 
 // Surface only. The owner supplies the APK reference, rendering policy and
 // transport; no cross-frame bridge, network, worker creation or OPFS here.
@@ -169,14 +170,17 @@ export function montarSuperficieAndroid(root, {clave, transporte, obtenerReferen
     },{signal:listeners.signal});
   }
   function pintarAhora(s=controller.estado()) {
+    scroll.sincronizar(s,{bloqueado:pending||!!disposing});
     canvas.hidden=!s.visible||s.fase!=="lista"||!s.modelo;
     if(canvas.hidden) {dibujo=null;modeloDibujado=null;ultimaMedida="";return;}
     const rect=canvas.getBoundingClientRect();
     if(!rect.width||!rect.height) {dibujo=null;modeloDibujado=null;ultimaMedida="";return;}
-    const medida=rect.width+":"+rect.height;
+    const medida=rect.width+":"+rect.height+":"+scroll.leer();
     if(modeloDibujado===s.modelo&&ultimaMedida===medida)return;
-    dibujo=pintar(canvas,s.modelo,{ancho:rect.width,alto:rect.height});
-    modeloDibujado=s.modelo;ultimaMedida=medida;
+    const pintarConScroll=()=>pintar(canvas,s.modelo,{ancho:rect.width,alto:rect.height,desplazamiento:scroll.leer()});
+    dibujo=pintarConScroll();
+    if(scroll.medir(dibujo))dibujo=pintarConScroll();
+    modeloDibujado=s.modelo;ultimaMedida=rect.width+":"+rect.height+":"+scroll.leer();
   }
   function actualizar(s=controller.estado()) {
     abrir.disabled=pending||s.fase==="lista";
@@ -193,7 +197,7 @@ export function montarSuperficieAndroid(root, {clave, transporte, obtenerReferen
     if(pantalla&&(!s.visible||s.fase!=="lista")&&ampliada())
       void reducirPantalla().catch(()=>{});
     pintarAhora(s);
-    if(campo&&(!s.visible||s.sesion!==campo.sesion||(!guardando&&!vigenteCampo(campo,s))||!posicionCampo()))cerrarCampo();
+    if(campo&&(!s.visible||s.sesion!==campo.sesion||(!guardando&&(!vigenteCampo(campo,s)||!posicionCampo()))))cerrarCampo();
   }
   const unsub=controller.suscribir(actualizar);
   const toolbar=mountEmulatorControls(botones,{
@@ -260,9 +264,8 @@ export function montarSuperficieAndroid(root, {clave, transporte, obtenerReferen
   const conservarFocoAntesDeOrden=event=>{
     if(campo&&event.isPrimary&&event.button===0)event.preventDefault();
   };
-  canvas.addEventListener("pointerdown",conservarFocoAntesDeOrden,{signal:listeners.signal});
   botones.addEventListener("pointerdown",conservarFocoAntesDeOrden,{signal:listeners.signal});
-  canvas.addEventListener("click",event=>{
+  function pulsarCanvas(event){
     const s=controller.estado();
     if(!event.isTrusted||event.button!==0||pending||s.ocupada||!s.visible||canvas.hidden||!dibujo||modeloDibujado!==s.modelo)return;
     const punto=()=>{
@@ -271,6 +274,7 @@ export function montarSuperficieAndroid(root, {clave, transporte, obtenerReferen
       return {x:(event.clientX-bounds.left)*dibujo.ancho/bounds.width,y:(event.clientY-bounds.top)*dibujo.alto/bounds.height};
     };
     const p=punto();if(!p)return;
+    if(menu?.visible()){pedirMenu("atras");return;}
     // La capa modal consume el toque incluso cuando no hay zona accionable.
     // No se usa el hit-test de Activity ni se abre un campo que esté debajo.
     if(dialogoModeloAndroid(s.modelo)||dibujo.modelo?.dialogoVista){
@@ -298,10 +302,27 @@ export function montarSuperficieAndroid(root, {clave, transporte, obtenerReferen
       if(editable){
         const ahora=campoGuardadoEnPunto(dibujo,actual.modelo,q.x,q.y);
         if(editable.campo&&ahora?.campo?.vista===editable.campo.vista)abrirCampo(event,q.x,q.y);
-      }else if(vista&&vistaEnPunto(dibujo,q.x,q.y)===vista)
-        await controller.ordenar(s.sesion,"pulsar",{vista});
+      }else if(vista&&vistaEnPunto(dibujo,q.x,q.y)===vista){
+        if(destinoFilaAndroid(vista))await controller.ordenar(s.sesion,"pulsar-fila",{
+          vista,actividad:actual.modelo.actividad,paquete:actual.modelo.paquete,modelo:actual.modelo});
+        else await controller.ordenar(s.sesion,"pulsar",{vista});
+      }
     },"Android no respondió al toque o al texto.");
-  },{signal:listeners.signal});
+  }
+  const scroll=montarDesplazamientoGuardado(canvas,{
+    dibujo:()=>dibujo,estado:controller.estado,pulsar:pulsarCanvas,
+    antes:conservarFocoAntesDeOrden,menuVisible:()=>menu?.visible(),
+    cambiar:()=>{
+      pintarAhora();
+      if(campo&&!posicionCampo()){
+        // The field left the viewport. Keep its draft through operar's
+        // synchronous busy repaint, then commit via the existing lease guard.
+        guardando=campo;
+        void operar(()=>guardarCampo(),"No se pudo guardar el texto Android.");
+      }
+    },
+    signal:listeners.signal,
+  });
   const moverCampo=()=>{if(campo&&!posicionCampo())cerrarCampo();};
   doc.defaultView?.addEventListener("scroll",moverCampo,{capture:true,signal:listeners.signal});
   doc.defaultView?.visualViewport?.addEventListener("resize",moverCampo,{signal:listeners.signal});

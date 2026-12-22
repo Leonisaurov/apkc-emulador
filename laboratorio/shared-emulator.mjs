@@ -94,6 +94,12 @@ export function mountEmulatorControls(root, adapters, { existing = null, reportS
   });
 }
 
+// The native interpreter treats a final decimal suffix as an indexed row.
+// Use a separate guarded command, never the unversioned generic click.
+export function destinoFilaAndroid(vista){
+  return typeof vista==="string"&&/:\d+$/.test(vista);
+}
+
 // El estado crudo del intérprete no contiene necesariamente dialogoVista (que
 // es una capa preparada por el pintor). La última entrada es la única activa.
 export function dialogoModeloAndroid(modelo) {

@@ -1,0 +1,31 @@
+<!DOCTYPE html><meta charset="utf-8">
+<style>body{margin:0} canvas{display:block;width:360px;height:320px}</style>
+<canvas></canvas>
+<script type="module">
+import {montarDesplazamientoGuardado} from "../desplazamiento-guardado.mjs";
+import {pintarModelo} from "../vendor/vista-previa.js";
+import {oyenteEnPunto} from "../interaccion.js";
+const canvas=document.querySelector("canvas");
+const fila=i=>({tipo:"Button",texto:"Fila "+i,idRef:"fila-"+i,id:"id/fila"+i,oyente:true,
+  rect:{x:10,y:i*100,ancho:340,alto:90}});
+const modelo={paquete:"ejemplo.test",actividad:"Main",layout:"res/layout/main.xml",decorSistema:false,
+  pantalla:{ancho:360,alto:640},raiz:{tipo:"LinearLayout",fondo:"#ffffff",rect:{x:0,y:0,ancho:360,alto:1200},
+  hijos:Array.from({length:12},(_,i)=>fila(i))}};
+let s={sesion:"fixture-1",visible:true,ocupada:false,fase:"lista",modelo},dibujo;
+const taps=[];
+const abort=new AbortController();
+const scroll=montarDesplazamientoGuardado(canvas,{dibujo:()=>dibujo,estado:()=>s,
+  pulsar:e=>{const r=canvas.getBoundingClientRect();let v=oyenteEnPunto(dibujo.modelo,dibujo.ancho,dibujo.alto,
+     (e.clientX-r.left)*dibujo.ancho/r.width,(e.clientY-r.top)*dibujo.alto/r.height,0,0,dibujo.rects);taps.push(v?.idRef??null);},
+  cambiar:()=>pintar(),signal:abort.signal});
+function pintar(){
+  dibujo=pintarModelo(canvas,s.modelo,{ancho:360,alto:320,desplazamiento:scroll.leer()});
+  if(scroll.medir(dibujo))dibujo=pintarModelo(canvas,s.modelo,{ancho:360,alto:320,desplazamiento:scroll.leer()});
+}
+function actualizar(cambios){
+  s={...s,...cambios};scroll.sincronizar(s);pintar();
+}
+actualizar({});
+window.fixture={taps,leer:scroll.leer,maximo:scroll.maximo,modal:activo=>actualizar({modelo:activo?{...modelo,dialogoVista:{titulo:"Modal"}}:modelo}),
+ refresh:()=>actualizar({modelo:{...modelo}}),reiniciar:()=>actualizar({sesion:"fixture-2"}),dispose:()=>abort.abort()};
+</script>
