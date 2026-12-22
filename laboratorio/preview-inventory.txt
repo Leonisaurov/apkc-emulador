@@ -30,6 +30,7 @@ previewentrada_test.go
 previewestado.go
 previewestado_hotswap_test.go
 previewestado_test.go
+previewestilomodelo_test.go
 previewfilartl_test.go
 previewfirma_test.go
 previewhotswap.go

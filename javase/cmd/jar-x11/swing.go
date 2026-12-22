@@ -46,7 +46,7 @@ func printable(s string) bool {
 }
 
 func swingLabel(text string, width int) string {
-	n := max(0, (width-12)/6) // X server fixed 6x13 ASCII font
+	n := min(160, max(0, (width-12)/6)) // X server fixed 6x13 ASCII font
 	if len(text) <= n {
 		return text
 	}
@@ -98,7 +98,7 @@ func (w *wire) atom(name string) (uint32, error) {
 	return le.Uint32(r[8:]), nil
 }
 
-func (w *wire) keyboard(s setup) ([256]bool, error) {
+func (w *wire) keyboard(s setup, checkbox bool) ([256]bool, error) {
 	var keys [256]bool
 	count := int(s.maxKey) - int(s.minKey) + 1
 	if s.minKey < 8 || count < 1 || count > 248 {
@@ -119,8 +119,10 @@ func (w *wire) keyboard(s setup) ([256]bool, error) {
 	}
 	for i := range count {
 		switch le.Uint32(body[i*per*4:]) {
-		case 0x20, 0xff0d, 0xff8d: // Space, Return, KP_Enter
+		case 0x20: // Space
 			keys[int(s.minKey)+i] = true
+		case 0xff0d, 0xff8d: // Return, KP_Enter
+			keys[int(s.minKey)+i] = !checkbox
 		}
 	}
 	return keys, nil
@@ -239,7 +241,7 @@ func (w *wire) paint(x xControl, v javase.SwingView) error {
 	if err := w.colors(x, 0x101624, buttonColor); err != nil {
 		return err
 	}
-	label := swingLabel(v.Button, x.button.w)
+	label := swingLabel(v.DisplayLabel(), x.button.w)
 	return w.send(76, byte(len(label)), 16+padded(len(label)), func(p []byte) { // ImageText8
 		le.PutUint32(p[4:], x.pixmap)
 		le.PutUint32(p[8:], x.gc)
@@ -270,7 +272,7 @@ func serveSwing(display int, cookie []byte, session *javase.SwingSession, v java
 		return errors.New("unsupported X11 Swing request or resource ID range")
 	}
 	w := wire{c: c}
-	keys, err := w.keyboard(s)
+	keys, err := w.keyboard(s, v.Checkbox)
 	if err != nil {
 		return err
 	}

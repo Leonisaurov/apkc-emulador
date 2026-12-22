@@ -113,3 +113,22 @@ func TestLocalTransportRejectsAuthAndInvalidWindow(t *testing.T) {
 		t.Fatal("unbounded coordinate accepted")
 	}
 }
+
+func TestCheckboxX11PresentationAndEnter(t *testing.T) {
+	x, f, err := New(nil, javase.SwingView{Title: "Choice", Button: "On", Checkbox: true, Selected: true, Interactive: true})
+	if err != nil || f.Text.Label != "[x] On" || f.Wire != 13 {
+		t.Fatalf("incorrect checkbox frame: %+v %v", f, err)
+	}
+	if _, err = x.Input("focus", 0, 0); err != nil {
+		t.Fatal(err)
+	}
+	for _, kind := range []string{"enter-dn", "enter-up"} {
+		if frame, err := x.Input(kind, 0, 0); err != nil || frame != nil {
+			t.Fatalf("Enter unexpectedly activated checkbox: %v %v", frame, err)
+		}
+	}
+	_, f, err = New(nil, javase.SwingView{Title: "Choice", Button: "Off", Checkbox: true, Interactive: true})
+	if err != nil || f.Text.Label != "[ ] Off" {
+		t.Fatalf("incorrect unselected frame: %+v %v", f, err)
+	}
+}

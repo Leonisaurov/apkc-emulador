@@ -20,6 +20,8 @@ canvas { margin-top: 1rem; border: 1px solid #526070; width: min(100%, 20rem); h
   overflow-wrap: anywhere;
 }
 #java-swing-button { max-width: 100%; overflow-wrap: anywhere; }
+#java-checkbox-group:not([hidden]) { display:flex; align-items:center; gap:.5rem; min-height:44px; overflow-wrap:anywhere; }
+#java-checkbox { inline-size:1.25rem; block-size:1.25rem; flex:none; }
 
 #java-x11:not([hidden]) {
   display: block;

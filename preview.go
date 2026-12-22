@@ -129,6 +129,16 @@ const (
 	idVistaPaddingR = 0x010100d8
 	idVistaPaddingT = 0x010100d7
 	idVistaPaddingB = 0x010100d9
+	// IDs Android reales de MarginLayoutParams (distintos de padding).
+	idVistaMargin  = 0x010100f6
+	idVistaMarginL = 0x010100f7
+	idVistaMarginT = 0x010100f8
+	idVistaMarginR = 0x010100f9
+	idVistaMarginB = 0x010100fa
+	idVistaMarginS = 0x010103b5
+	idVistaMarginE = 0x010103b6
+	idVistaMarginH = 0x0101053b
+	idVistaMarginV = 0x0101053c
 	// dpTextoReferencia es el textSize al que corresponde dpPorCaracter: el ancho por carácter y el
 	// alto de la línea se escalan en proporción al textSize declarado.
 	dpTextoReferencia = 16
@@ -5045,11 +5055,11 @@ func (c *contextoVista) nodoDe(e *elementoLeido) *nodoVista {
 		n.Padding = &copia
 		n.padRelativo = c.rellenoRelativoDe(e, estilo, pad)
 	}
-	if margen, ok := c.ladosDe(e, nil, "layout_margin"); ok {
+	if margen, ok := c.ladosDe(e, estilo, "layout_margin"); ok {
 		n.margen = margen
 		copia := margen
 		n.Margen = &copia
-		n.margenRelativo = c.margenRelativoDe(e, margen)
+		n.margenRelativo = c.margenRelativoDe(e, estilo, margen)
 	}
 	if orientacion, ok := e.atributo(uriDeRecursos, "orientation"); ok {
 		// el enlace escribe el enum como entero: 0 es horizontal y 1 vertical, que son las dos
@@ -5131,6 +5141,55 @@ func expandeIncludes(n *nodoVista, zr *zip.Reader, tabla *tablaRecursos, vistos 
 	return raiz
 }
 
+func idDeLadoVista(prefijo, sufijo string) uint32 {
+	if prefijo == "layout_margin" {
+		switch sufijo {
+		case "":
+			return idVistaMargin
+		case "Horizontal":
+			return idVistaMarginH
+		case "Vertical":
+			return idVistaMarginV
+		case "Start":
+			return idVistaMarginS
+		case "End":
+			return idVistaMarginE
+		case "Left":
+			return idVistaMarginL
+		case "Right":
+			return idVistaMarginR
+		case "Top":
+			return idVistaMarginT
+		case "Bottom":
+			return idVistaMarginB
+		}
+		return 0
+	}
+	if prefijo == "padding" {
+		switch sufijo {
+		case "":
+			return idVistaPadding
+		case "Horizontal":
+			return idVistaPaddingH
+		case "Vertical":
+			return idVistaPaddingV
+		case "Start":
+			return idVistaPaddingS
+		case "End":
+			return idVistaPaddingE
+		case "Left":
+			return idVistaPaddingL
+		case "Right":
+			return idVistaPaddingR
+		case "Top":
+			return idVistaPaddingT
+		case "Bottom":
+			return idVistaPaddingB
+		}
+	}
+	return 0
+}
+
 // ladosDe lee un relleno o un margen completo: la forma corta (padding, layout_margin) y las de un
 // lado, que se aplican encima. La dirección se toma como izquierda-a-derecha, que es la del modelo:
 // `start` es el lado izquierdo y `end` el derecho. Un `estilo` no nulo aporta los defectos del
@@ -5138,11 +5197,8 @@ func expandeIncludes(n *nodoVista, zr *zip.Reader, tabla *tablaRecursos, vistos 
 func (c *contextoVista) ladosDe(e *elementoLeido, estilo map[uint32]valor, prefijo string) (ladosVista, bool) {
 	l := ladosVista{}
 	declarado := false
-	pon := func(nombre string, idEstilo uint32, aplica func(int)) {
-		v, ok := e.atributo(uriDeRecursos, nombre)
-		if !ok && estilo != nil && idEstilo != 0 {
-			v, ok = estilo[idEstilo]
-		}
+	pon := func(sufijo string, aplica func(int)) {
+		v, ok := valorDeVista(e, estilo, prefijo+sufijo, idDeLadoVista(prefijo, sufijo))
 		if !ok {
 			return
 		}
@@ -5151,15 +5207,15 @@ func (c *contextoVista) ladosDe(e *elementoLeido, estilo map[uint32]valor, prefi
 			declarado = true
 		}
 	}
-	pon(prefijo, idVistaPadding, func(dp int) { l = ladosVista{Izq: dp, Arr: dp, Der: dp, Aba: dp} })
-	pon(prefijo+"Horizontal", idVistaPaddingH, func(dp int) { l.Izq, l.Der = dp, dp })
-	pon(prefijo+"Vertical", idVistaPaddingV, func(dp int) { l.Arr, l.Aba = dp, dp })
-	pon(prefijo+"Start", idVistaPaddingS, func(dp int) { l.Izq = dp })
-	pon(prefijo+"End", idVistaPaddingE, func(dp int) { l.Der = dp })
-	pon(prefijo+"Left", idVistaPaddingL, func(dp int) { l.Izq = dp })
-	pon(prefijo+"Right", idVistaPaddingR, func(dp int) { l.Der = dp })
-	pon(prefijo+"Top", idVistaPaddingT, func(dp int) { l.Arr = dp })
-	pon(prefijo+"Bottom", idVistaPaddingB, func(dp int) { l.Aba = dp })
+	pon("", func(dp int) { l = ladosVista{Izq: dp, Arr: dp, Der: dp, Aba: dp} })
+	pon("Horizontal", func(dp int) { l.Izq, l.Der = dp, dp })
+	pon("Vertical", func(dp int) { l.Arr, l.Aba = dp, dp })
+	pon("Start", func(dp int) { l.Izq = dp })
+	pon("End", func(dp int) { l.Der = dp })
+	pon("Left", func(dp int) { l.Izq = dp })
+	pon("Right", func(dp int) { l.Der = dp })
+	pon("Top", func(dp int) { l.Arr = dp })
+	pon("Bottom", func(dp int) { l.Aba = dp })
 	if !declarado {
 		return ladosVista{}, false
 	}
@@ -5217,9 +5273,9 @@ type margenRelativoVista struct {
 	general                    bool
 }
 
-func (c *contextoVista) margenRelativoDe(e *elementoLeido, legado ladosVista) *margenRelativoVista {
+func (c *contextoVista) margenRelativoDe(e *elementoLeido, estilo map[uint32]valor, legado ladosVista) *margenRelativoVista {
 	leer := func(sufijo string) *int {
-		if v, ok := e.atributo(uriDeRecursos, "layout_margin"+sufijo); ok {
+		if v, ok := valorDeVista(e, estilo, "layout_margin"+sufijo, idDeLadoVista("layout_margin", sufijo)); ok {
 			if dp, ok := c.dpDe(v); ok {
 				return &dp
 			}

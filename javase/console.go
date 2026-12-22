@@ -50,6 +50,7 @@ const (
 	imageReference // Operand category, never stored as a value.
 	swingWindow
 	swingButton
+	swingCheckbox
 	swingAction
 	swingListener
 	swingStartup // Execution origin, not an object.
@@ -64,7 +65,7 @@ type builder struct {
 func accepts(kind, have int) bool {
 	return have != invalid && (kind == invalid || kind == have ||
 		kind == imageReference && (have == imageValue || have == graphicsValue || have == colorValue ||
-			have == swingWindow || have == swingButton || have == swingAction || have == swingListener || have == swingRunnable))
+			have == swingWindow || have == swingButton || have == swingCheckbox || have == swingAction || have == swingListener || have == swingRunnable))
 }
 
 type value struct {
@@ -330,10 +331,17 @@ func executeJava(m *mainCode, budget int, frame *Frame, ui *swingState, first va
 				}
 				stack.push(callback)
 			case 0xc0:
-				if ui == nil || name(word(pc+1)) != jButton {
+				if ui == nil {
 					return "", errors.New("cast outside Swing profile")
 				}
-				stack.push(stack.pop(swingButton))
+				switch name(word(pc + 1)) {
+				case jButton:
+					stack.push(stack.pop(swingButton))
+				case jCheckbox:
+					stack.push(stack.pop(swingCheckbox))
+				default:
+					return "", errors.New("cast outside Swing profile")
+				}
 			case 0x59:
 				v := stack.pop(invalid)
 				stack.push(v)
@@ -367,7 +375,7 @@ func executeJava(m *mainCode, budget int, frame *Frame, ui *swingState, first va
 				switch name(word(pc + 1)) {
 				case "java/lang/StringBuilder":
 					stack.push(value{kind: stringBuilder, builder: &builder{}})
-				case jFrame, jButton:
+				case jFrame, jButton, jCheckbox:
 					if ui == nil || first.kind == swingAction || first.kind == arguments && ui.startup != nil {
 						return "", errors.New("Swing allocation outside window setup")
 					}
@@ -393,11 +401,11 @@ func executeJava(m *mainCode, budget int, frame *Frame, ui *swingState, first va
 				}
 			case 0xb7:
 				ref := member(word(pc+1), 10)
-				if ref == (symbol{jFrame, "<init>", "(Ljava/lang/String;)V"}) || ref == (symbol{jButton, "<init>", "(Ljava/lang/String;)V"}) {
+				if ref == (symbol{jFrame, "<init>", "(Ljava/lang/String;)V"}) || ref == (symbol{jButton, "<init>", "(Ljava/lang/String;)V"}) || ref == (symbol{jCheckbox, "<init>", "(Ljava/lang/String;)V"}) || ref == (symbol{jCheckbox, "<init>", "(Ljava/lang/String;Z)V"}) {
 					if ui == nil || first.kind == swingAction || first.kind == arguments && ui.startup != nil {
 						return "", errors.New("Swing constructor outside preview")
 					}
-					if err := ui.initialize(ref.owner, &stack); err != nil {
+					if err := ui.initialize(ref.owner, ref.descriptor == "(Ljava/lang/String;Z)V", &stack); err != nil {
 						return "", err
 					}
 					break

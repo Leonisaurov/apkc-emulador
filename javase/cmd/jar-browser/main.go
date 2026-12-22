@@ -12,7 +12,7 @@ import (
 )
 
 func view(v javase.SwingView) map[string]any {
-	return map[string]any{"title": v.Title, "button": v.Button, "interactive": v.Interactive, "width": int(v.Width), "height": int(v.Height)}
+	return map[string]any{"title": v.Title, "button": v.Button, "interactive": v.Interactive, "checkbox": v.Checkbox, "selected": v.Selected, "width": int(v.Width), "height": int(v.Height)}
 }
 
 func x11view(v browserx11.Frame) map[string]any {
@@ -48,7 +48,7 @@ func main() {
 						return map[string]any{"error": e.Error()}
 					}
 					localX11 = x
-					return map[string]any{"x11": x11view(v), "interactive": initial.Interactive}
+					return map[string]any{"x11": x11view(v), "interactive": initial.Interactive, "checkbox": initial.Checkbox, "selected": initial.Selected}
 				}
 				if initial.Interactive {
 					session = s
@@ -82,7 +82,8 @@ func main() {
 			if v == nil {
 				return map[string]any{"x11idle": true}
 			}
-			return map[string]any{"x11": x11view(*v), "interactive": true}
+			snapshot := localX11.View()
+			return map[string]any{"x11": x11view(*v), "interactive": snapshot.Interactive, "checkbox": snapshot.Checkbox, "selected": snapshot.Selected}
 		}
 		if session == nil {
 			return map[string]any{"error": "No hay una ventana Swing activa."}

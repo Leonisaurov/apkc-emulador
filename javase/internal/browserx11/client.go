@@ -140,8 +140,8 @@ func (c *client) paint(v javase.SwingView) error {
 	if err := c.color(0x101624, buttonColor); err != nil {
 		return err
 	}
-	label := v.Button
-	maxText := (c.button.w - 12) / 6
+	label := v.DisplayLabel()
+	maxText := min(160, (c.button.w-12)/6)
 	if len(label) > maxText {
 		label = label[:maxText-3] + "..."
 	}
@@ -229,6 +229,8 @@ func New(vm *javase.SwingSession, v javase.SwingView) (*Session, Frame, error) {
 
 // Input passes host gestures through genuine X11 input response records, then
 // invokes the Java callback only if the X client accepts a matching gesture.
+func (s *Session) View() javase.SwingView { return s.v }
+
 func (s *Session) Input(kind string, x, y int) (*Frame, error) {
 	var typ, detail byte
 	switch kind {
@@ -248,6 +250,9 @@ func (s *Session) Input(kind string, x, y int) (*Frame, error) {
 			typ = 5
 		}
 	case "enter-dn", "enter-up", "space-dn", "space-up":
+		if s.v.Checkbox && (kind == "enter-dn" || kind == "enter-up") {
+			return nil, nil
+		}
 		if !s.server.hasFocus {
 			return nil, nil
 		}

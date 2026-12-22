@@ -34,3 +34,83 @@ correspondiente, Start/End en el eje horizontal o un estilo que la vista previa
 no resuelve, la ficha oculta el lado afectado y el mutador rechaza el cambio sin
 tocar el XML. No convierte el layout a LTR ni descompone los atajos existentes.
 Los atributos de espaciado del espacio `tools:` no se aplican al modelo.
+
+### Bolsas de estilos propios (API pura y geometría opt-in)
+
+El motor exporta `crearCatalogoEstilos(fuentes, {paquete})` y
+`atributosAndroidConEstilo(atributos, catalogo, namespacesHeredados)`.
+Las fuentes son un snapshot coherente `[{ruta:"res/values/styles.xml",xml}]`
+de los XML de `res/values/` (no sólo "styles.xml": cualquier values base).
+El host deberá suministrar el nombre de paquete real y los namespaces
+heredados del nodo de layout. El motor no abre archivos ni selecciona
+configuraciones. No hace falta duplicar el parser en el anfitrión.
+
+```js
+const catalogo = crearCatalogoEstilos(valuesSnapshot, {paquete: "org.ejemplo"});
+const bolsa = catalogo.resolver("@style/Base.Child");
+// bolsa.estado: resuelto | parcial | no-resuelto | invalido
+// Cada item conserva {paquete, nombre, valor, estilo, ruta}.
+const datos = atributosAndroidConEstilo(atributosXml, catalogo, nsHeredados);
+// datos.propios: Map de atributos Android escritos directamente.
+// datos.efectivos: Map con bolsa Android y sobreescritura XML exacta.
+// datos.bolsa: diagnóstico de la referencia style, si existe.
+```
+
+La resolución de padres sigue
+[AAPT2 ResourceParser::ParseStyle](https://android.googlesource.com/platform/frameworks/base/+/refs/heads/main/tools/aapt2/ResourceParser.cpp):
+padre explícito gana a inferencia por punto; `parent=""` impide inferir;
+los hijos reemplazan los items del mismo paquete/nombre. Los prefijos
+de paquetes en los items admiten aliases declarados de recursos, por
+ejemplo `xmlns:a="http://schemas.android.com/apk/res/android"`, y
+`res-auto` pertenece al paquete real. Un nombre propio sin paquete no
+se convierte en atributo Android. XML Android explícito gana incluso
+cuando vale cero o `@null`; un prefijo falso o no vinculado no gana.
+
+La bolsa conserva **valores escalares fuente**, con entidades XML
+decodificadas, no valores tipados como `resources.arsc`. Por tanto
+`resuelto` sólo significa linaje local de la bolsa completo: las
+referencias `@dimen/...`, `@color/...`, `?attr/...`, strings con
+escapes Android, etc. se conservan sin resolver. No se decide tema,
+`defStyleAttr`, tema de framework, variantes `values-*`, producto
+ni feature flags. Las fuentes no disponibles o ajenas y los items
+complejos se reportan; en una bolsa parcial sólo se publican las
+declaraciones locales conocidas, no un estilo ficticio. Un item
+complejo oculta el homónimo heredado y no se transmite como escalar.
+Duplicados, ciclos, profundidad excesiva o estilo inválido no se
+resuelven; el XML directo sigue disponible. Los límites del snapshot
+son 256 archivos, 2 Mi caracteres, 10 000 items y 32 padres.
+
+**Estado de integración:** el consumidor puro puede entregar
+`modeloDeLayout(xml,{manifiesto,catalogoEstilos:catalogo})` (también
+`pintarLayout`). Se aplican sólo las familias geométricas ya modeladas:
+padding, margen, mínimos, gravedad, visibilidad y dirección explícita.
+`nodo.atributos` sigue siendo el XML escrito; `nodo.estiloGeometria`
+indica estado de la bolsa, declaraciones raw que entraron en el
+modelo y diagnósticos. Una declaración raw no garantiza que su valor
+haya sido resuelto (por ejemplo un `?attr` de un padding). Los enums
+desconocidos no se publican como direcciones resueltas. Sin catálogo,
+el comportamiento previo sigue intacto. Todavía no se aplican desde
+style otras familias como textColor, textSize, layout_width/height,
+layout_weight, layout_gravity, drawables o temas, ni se modifica el
+inspector, OPFS o la página pública. El host debe transportar el
+snapshot exacto de values (incluidos borrador/conflicto) y el paquete.
+No se devuelve al editor un atributo que parezca escrito de forma
+directa si procede de un estilo. Extracto del oráculo
+AAPT2: cuatro estilos compilados con el padre inferido, padre
+explícito y desactivación de inferencia, aliases y paquete local;
+el AXML contiene style y la declaración explícita de paddingEnd.
+`APKC_AAPT2=... APKC_ANDROID_JAR=... node laboratorio/prueba-estilo-oraculo.mjs`
+compila el fixture propio y contrasta las bolsas e IDs.
+
+Para comprobar el mismo XML compilado por AAPT2 y leído por Go,
+`APKC_AAPT2=... APKC_ANDROID_JAR=... sh laboratorio/pruebas-estilos/compilar-fixture.sh <salida>`
+genera tres APK inertes: modern, legacy y parent de framework con
+referencias `?attr`. Materializar preview*.go y ejecutar con
+`APKC_ESTILO_APK`, `APKC_ESTILO_APK_LEGACY`, `APKC_ESTILO_TEMA_APK`
+apuntando a esas APK y `APKC_ESTILO_MODELO`,
+`APKC_ESTILO_MODELO_LEGACY`, `APKC_ESTILO_TEMA_MODELO` apuntando a
+salidas JSON: `go test -run '^TestEstilo(Geometria|Margen)' -v .`.
+El navegador contrasta geometría/render con los JSON:
+`CHROMIUM=... node laboratorio/pages/test-estilo-modelo.cjs laboratorio moderno.json legacy.json tema.json`.
+El tema externo no se inventa, sólo se usa la declaración local
+resoluble. No es una comparación contra un Android físico.

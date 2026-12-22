@@ -1,0 +1,21 @@
+<resources xmlns:a="http://schemas.android.com/apk/res/android" xmlns:app="http://schemas.android.com/apk/res-auto">
+    <attr name="paddingStart" format="dimension"/>
+    <style name="Base">
+        <item name="a:paddingStart">20dp</item>
+        <item name="android:paddingEnd">6dp</item>
+        <item name="android:layoutDirection">rtl</item>
+        <item name="android:layout_marginLeft">4dp</item>
+        <item name="paddingStart">99dp</item>
+    </style>
+    <style name="Base.Child">
+        <item name="android:paddingStart">0dp</item>
+        <item name="app:paddingStart">88dp</item>
+    </style>
+    <style name="Alternate" parent="@style/Base.Child">
+        <item name="android:paddingEnd">11dp</item>
+        <item name="android:layout_marginEnd">9dp</item>
+    </style>
+    <style name="Alternate.Reset" parent="">
+        <item name="android:paddingLeft">5dp</item>
+    </style>
+</resources>

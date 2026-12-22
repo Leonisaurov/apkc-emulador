@@ -157,3 +157,58 @@ node laboratorio/fixtures/prueba-java-x11-chrome.cjs \
 La sonda comprueba solicitudes X11, cambios de píxeles por clic y tecla,
 foco, arrastre fuera, reinicio y un callback fallido; no abre WebSocket ni
 hace peticiones fuera de los archivos locales de arranque.
+
+### Una casilla de verificación Swing
+
+Además de la ventana de un botón, la vista Java 8 admite alternativamente
+un `JFrame` con un único `JCheckBox(String)` o
+`JCheckBox(String,boolean)`. Tiene `getText`, `setText`,
+`isSelected`, `setSelected` y un `ActionListener` opcional de la
+misma clase, con las restricciones anteriores sobre referencias a
+método estático, EDT y presupuesto. No se admite combinar un botón y
+una casilla, ni el modelo completo de Swing, grupos, otros listeners,
+widgets o layouts compuestos.
+
+El clic o Espacio cambia primero la selección y después ejecuta el
+listener, igual que el modelo Swing. `setSelected` no invoca por sí
+mismo un ActionListener. Si el callback falla, ni la selección ni el
+texto de su borrador se publican. Sin listener, la casilla se puede
+seleccionar igualmente. No se cambia el comportamiento de JButton.
+La vista HTML usa un input checkbox con etiqueta y estado confirmado
+por el invitado; la vista X11 privada muestra `[ ]` o `[x]` delante
+del texto mediante el mismo protocolo de pintura y expone semántica de
+casilla a tecnologías de asistencia. Enter no activa una casilla.
+Esto no implementa el toolkit completo de Swing ni X.Org dentro de
+Wasm. No agrega acceso de Java a archivos del anfitrión, red o JNI.
+
+Prueba reproducible con JDK 17 (compila bytecode Java 8), Go y Chromium:
+
+```sh
+lab=$(mktemp -d)
+javac --release 8 -d "$lab" laboratorio/fixtures/JavaPreviewCheckbox*.java
+java -Djava.awt.headless=true -cp "$lab" JavaPreviewCheckboxReference
+for name in JavaPreviewCheckbox JavaPreviewCheckboxPlain JavaPreviewCheckboxRollback; do
+  jar cfe "$lab/$name.jar" "$name" -C "$lab" "$name.class"
+done
+sh laboratorio/preparar-java.sh "$lab/dist"
+node laboratorio/fixtures/prueba-java-checkbox-chrome.cjs "$lab/dist" "$CHROME" \
+  "$lab/JavaPreviewCheckbox.jar" "$lab/JavaPreviewCheckboxPlain.jar" "$lab/JavaPreviewCheckboxRollback.jar"
+```
+
+El oráculo OpenJDK usa un control Swing real sin abrir ninguna ventana:
+imprime `true:Activado`, `false:Desactivado`, `true:Activado`.
+La comprobación de navegador usa el JAR local original en el nuevo
+Wasm y compara ese estado, la casilla sin listener, la activación por
+Espacio y el rechazo sin publicar cambios parciales. Se ejecuta en
+escritorio y viewport táctil, tanto en HTML como en X11 privado.
+
+Para validar de forma determinista que la activación HTML no publica un
+estado prematuro mientras espera al Worker, sin compilar Go, usa:
+
+```sh
+node laboratorio/fixtures/prueba-java-checkbox-transaccion.cjs laboratorio "$CHROME"
+```
+
+Ese test usa un Worker simulado deliberadamente lento y comprueba que una
+segunda pulsación no se encola, que la casilla conserva su selección y
+foco y que sólo la respuesta confirmada cambia el valor.

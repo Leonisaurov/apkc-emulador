@@ -301,11 +301,168 @@ export function soporteRTLDeManifiesto(xml) {
   }catch(_){return undefined;}
 }
 
+// Catálogo puro de bolsas style de values/ sin configuración. Android usa
+// nombres de recursos (paquete:atributo) en los items, no nombres XML de
+// atributos. AAPT2 también resuelve aliases de paquete por el xmlns.
+// No se infiere ningún tema ni se consulta el almacenamiento.
+const STYLE_NAME=/^[A-Za-z_][A-Za-z0-9_.]*$/;
+const PACKAGE_NAME=/^[A-Za-z_][A-Za-z0-9_.]*$/;
+const ATTR_NAME=/^[A-Za-z_][A-Za-z0-9_.]*$/;
+const URI_PACKAGE="http://schemas.android.com/apk/res/";
+function espaciosEstilo(atributos,heredados=new Map()){
+  const ns=new Map(heredados);
+  for(const [k,v] of Object.entries(atributos)){
+    if(k.startsWith("xmlns:"))ns.set(k.slice(6),v);
+  }
+  return ns;
+}
+function paqueteEstilo(prefijo,ns,paquete){
+  if(!prefijo)return paquete;
+  const uri=ns.get(prefijo);
+  if(uri===URI_PACKAGE+"android")return "android";
+  if(uri==="http://schemas.android.com/apk/res-auto")return paquete;
+  if(uri?.startsWith(URI_PACKAGE)&&PACKAGE_NAME.test(uri.slice(URI_PACKAGE.length)))return uri.slice(URI_PACKAGE.length);
+  // Un prefijo declarado ajeno (tools, XML, etc.) no es Android.
+  if(uri!==undefined)return null;
+  return PACKAGE_NAME.test(prefijo)?prefijo:null;
+}
+function referenciaEstilo(valor,ns,paquete,esPadre=false){
+  const v=String(valor??"").trim();
+  let m=/^@(?:(\w[\w.]*):)?style\/([A-Za-z_][\w.]*)$/.exec(v);
+  if(!m&&esPadre)m=/^(?:(\w[\w.]*):)?([A-Za-z_][\w.]*)$/.exec(v);
+  if(!m)return null;
+  const pkg=paqueteEstilo(m[1],ns,paquete);
+  return pkg===null?null:{paquete:pkg,nombre:m[2]};
+}
+function claveEstilo(ref){return ref.paquete+":"+ref.nombre}
+function nombreItemEstilo(v,ns,paquete){
+  const m=/^(?:(\w[\w.]*):)?([A-Za-z_][\w.]*)$/.exec(String(v??"").trim());
+  if(!m||!ATTR_NAME.test(m[2]))return null;
+  const pkg=paqueteEstilo(m[1],ns,paquete);
+  return pkg===null?null:{paquete:pkg,nombre:m[2]};
+}
+
+/**
+ * Construir a partir de un snapshot de res/values/*.xml (sin qualifiers).
+ * Cada fuente es {ruta,xml}; el host selecciona archivos y paquete real.
+ * Devuelve errores estructurales y resolver(ref) con items separados por
+ * paquete; incompleto/ajeno no se presenta como tema resuelto.
+ */
+export function crearCatalogoEstilos(fuentes, {paquete=""}={}){
+  if(typeof paquete!=="string"||(paquete&&!PACKAGE_NAME.test(paquete)))throw TypeError("paquete de estilos inválido");
+  if(!Array.isArray(fuentes))throw TypeError("se requiere un snapshot de fuentes");
+  const bolsas=new Map(),duplicados=new Set(),diagnosticos=[],vistos=new Set(),limite=2*1024*1024;
+  let bytes=0,entradas=0;
+  const diag=(ruta,estilo,motivo)=>diagnosticos.push({ruta,estilo,motivo});
+  if(fuentes.length>256)throw RangeError("demasiados archivos values");
+  for(const f of fuentes){
+    const ruta=String(f?.ruta??"");
+    if(!/^res\/values\/[A-Za-z0-9_.-]+\.xml$/.test(ruta)){diag(ruta,"","fuera de values base");continue;}
+    if(vistos.has(ruta))throw TypeError("ruta values duplicada: "+ruta);
+    vistos.add(ruta);
+    if(typeof f.xml!=="string"){diag(ruta,"","XML no disponible");continue;}
+    bytes+=f.xml.length;if(bytes>limite)throw RangeError("snapshot values excesivo");
+    let raiz;
+    try{raiz=analizarXml(f.xml,{estricto:true});}
+    catch(e){diag(ruta,"",e.message);continue;}
+    if(raiz.nombre!=="resources"||raiz.atributos.xmlns){diag(ruta,"","raíz resources sin namespace requerida");continue;}
+    const ns=espaciosEstilo(raiz.atributos);
+    for(const nodo of raiz.hijos){
+      if(nodo.nombre!=="style"||nodo.atributos.xmlns)continue;
+      const nombre=String(nodo.atributos.name??"").trim();
+      if(!STYLE_NAME.test(nombre)){diag(ruta,nombre,"nombre style inválido");continue;}
+      const clave=claveEstilo({paquete,nombre});
+      if(bolsas.has(clave)||duplicados.has(clave)){
+        bolsas.delete(clave);duplicados.add(clave);diag(ruta,nombre,"style duplicado");continue;
+      }
+      const nsStyle=espaciosEstilo(nodo.atributos,ns);
+      let padre=null,invalido=false;
+      // No se decide una variante de producto ni un feature flag sin el
+      // mismo contexto de selección del compilador.
+      if(Object.hasOwn(nodo.atributos,"product")||
+         resolverEspaciado(nodo.atributos,nsStyle,true).propios.has("featureFlag")){
+        diag(ruta,nombre,"style condicionado sin resolver");invalido=true;
+      }
+      if(Object.hasOwn(nodo.atributos,"parent")){
+        if(nodo.atributos.parent.trim()){
+          padre=referenciaEstilo(nodo.atributos.parent,nsStyle,paquete,true);
+          if(!padre){diag(ruta,nombre,"parent no soportado");invalido=true;}
+        }
+      }else if(nombre.includes(".")){
+        padre={paquete,nombre:nombre.slice(0,nombre.lastIndexOf("."))};
+      }
+      const items=new Map();
+      for(const item of nodo.hijos){
+        if(item.nombre==="#texto")continue;
+        if(item.nombre!=="item"||item.atributos.xmlns){diag(ruta,nombre,"elemento style no soportado");invalido=true;continue;}
+        if(++entradas>10000)throw RangeError("demasiados items style");
+        const nsItem=espaciosEstilo(item.atributos,nsStyle);
+        if(Object.hasOwn(item.atributos,"product")||
+           resolverEspaciado(item.atributos,nsItem,true).propios.has("featureFlag")){
+          diag(ruta,nombre,"item condicionado sin resolver");invalido=true;continue;
+        }
+        const ref=nombreItemEstilo(item.atributos.name,nsItem,paquete);
+        if(!ref){diag(ruta,nombre,"nombre de item no soportado");invalido=true;continue;}
+        const k=claveEstilo(ref);
+        if(items.has(k)){diag(ruta,nombre,"item duplicado: "+k);invalido=true;continue;}
+        // Sólo valores escalares: un item complejo no se confunde con el
+        // del padre, ni se ejecuta, ni se resuelve ?attr sin tema.
+        const escalar=item.hijos.every(h=>h.nombre==="#texto");
+        let valor;
+        try{valor=escalar?decodificar(item.hijos.map(h=>h.texto).join(" ")):undefined;}
+        catch(_){diag(ruta,nombre,"valor XML inválido");invalido=true;continue;}
+        items.set(k,Object.freeze({...ref,valor,estilo:nombre,ruta,
+          ...(escalar?{}:{noResuelto:"item complejo"})}));
+      }
+      bolsas.set(clave,{padre,items,invalido});
+    }
+  }
+  function resolver(ref,ns=new Map()){
+    const inicial=referenciaEstilo(ref,ns,paquete);
+    const errores=[],pila=new Set();
+    function visita(r,depth) {
+      const k=claveEstilo(r);
+      if(depth>=32||pila.has(k)){errores.push({referencia:k,motivo:"linaje circular o demasiado profundo"});return null;}
+      if(duplicados.has(k)){errores.push({referencia:k,motivo:"style duplicado"});return null;}
+      const bolsa=bolsas.get(k);
+      if(!bolsa){errores.push({referencia:k,motivo:"style no presente en snapshot"});return new Map();}
+      if(bolsa.invalido){errores.push({referencia:k,motivo:"style inválido"});return null;}
+      pila.add(k);
+      const padre=bolsa.padre?visita(bolsa.padre,depth+1):new Map();
+      pila.delete(k);
+      if(padre===null)return null;
+      for(const [k,item] of bolsa.items)padre.set(k,item);
+      return padre;
+    }
+    const items=inicial?visita(inicial,0):null;
+    if(!inicial)errores.push({referencia:String(ref??""),motivo:"referencia style no soportada"});
+    const lista=items?[...items.values()]:[];
+    for(const item of lista)if(item.noResuelto)errores.push({referencia:item.paquete+":"+item.nombre,motivo:item.noResuelto});
+    return {estado:items===null||!inicial?"invalido":!bolsas.has(claveEstilo(inicial))?"no-resuelto":errores.length?"parcial":"resuelto",
+      items:lista,diagnosticos:errores};
+  }
+  return Object.freeze({paquete,diagnosticos:Object.freeze(diagnosticos.map(Object.freeze)),resolver});
+}
+
+/** Atributos efectivos Android: bolsa primero, atributo de layout
+ * auténtico después. Nunca muta el XML ni copia items de otro paquete. */
+export function atributosAndroidConEstilo(atributos,catalogo,heredados=new Map()){
+  const {prefijos,propios}=resolverEspaciado(atributos,heredados,true);
+  const ref=atributos.style;
+  const bolsa=ref&&catalogo?.resolver?catalogo.resolver(ref,prefijos):null;
+  const efectivos=new Map();
+  for(const item of bolsa?.items||[]){
+    if(item.paquete==="android"&&item.valor!==undefined)efectivos.set(item.nombre,item.valor);
+  }
+  for(const [k,v] of propios)efectivos.set(k,v);
+  return {prefijos,propios,efectivos,bolsa};
+}
+
 function espaciado(nodo, nombre) {
   const propios = atributosEspaciado.get(nodo);
   return propios ? propios.get(nombre) ?? "" : local(nodo.atributos, nombre);
 }
-function resolverEspaciado(atributos, heredados) {
+function resolverEspaciado(atributos, heredados, exigirNamespace=false) {
   const prefijos = new Map(heredados);
   const propios = new Map();
   for (const [k, v] of Object.entries(atributos)) {
@@ -315,7 +472,7 @@ function resolverEspaciado(atributos, heredados) {
     const separador = k.indexOf(":");
     if (separador < 0) continue;
     const prefijo = k.slice(0, separador), nombre = k.slice(separador + 1);
-    if (prefijos.get(prefijo) === ESPACIO_ANDROID || prefijo === "android" && !prefijos.has(prefijo)) {
+    if (prefijos.get(prefijo) === ESPACIO_ANDROID || !exigirNamespace && prefijo === "android" && !prefijos.has(prefijo)) {
       propios.set(nombre, v);
     }
   }
@@ -438,8 +595,40 @@ function resolverTexto(valor, strings, resolucion) {
   return decodificar(valor);
 }
 
+// La primera integración aplica sólo las familias geométricas que
+// comparten ya el modelo Go: padding, margen, mínimos, gravedad,
+// visibilidad y dirección. El catálogo puede contener otras entradas,
+// pero no se presentan como soportadas por el renderer.
+const atributosGeomEstilo = new Set([
+  ...["","Horizontal","Vertical","Start","End","Left","Right","Top","Bottom"].flatMap(s=>["padding"+s,"layout_margin"+s]),
+  "minWidth","minHeight","gravity","visibility","layoutDirection","textDirection","textAlignment"
+]);
+const enumsGeomEstilo = {
+  layoutDirection:new Set(["ltr","rtl","inherit","locale"]),
+  textDirection:new Set(["inherit","firstStrong","anyRtl","ltr","rtl","locale","firstStrongLtr","firstStrongRtl"]),
+  textAlignment:new Set(["inherit","gravity","textStart","textEnd","center","viewStart","viewEnd"]),
+  visibility:new Set(["visible","invisible","gone"]),
+};
+function leerGeometriaEstilo(elemento,resolucion,heredados,propios){
+  if(!resolucion.catalogoEstilos||!elemento.atributos.style)return null;
+  const datos=atributosAndroidConEstilo(elemento.atributos,resolucion.catalogoEstilos,heredados);
+  if(!datos.bolsa)return null;
+  const declaraciones=[];
+  for(const item of datos.bolsa.items){
+    const {nombre,valor}=item;
+    if(item.paquete!=="android"||!atributosGeomEstilo.has(nombre)||propios.has(nombre))continue;
+    // No deducimos valores de tema ni de un enum no conocido. Los otros
+    // valores raw entran en el medidor existente (p. ej. @dimen).
+    if(valor===undefined||enumsGeomEstilo[nombre]&&!enumsGeomEstilo[nombre].has(valor))continue;
+    propios.set(nombre,valor);
+    declaraciones.push(item);
+  }
+  return {estado:datos.bolsa.estado,declaraciones,diagnosticos:datos.bolsa.diagnosticos};
+}
+
 function crearNodo(elemento, resolucion, strings, colores, dimenes, medirHoja, heredados, dirPadre="") {
   const { prefijos, propios } = resolverEspaciado(elemento.atributos, heredados);
+  const geometriaEstilo=leerGeometriaEstilo(elemento,resolucion,heredados,propios);
   const tipo = elemento.nombre.replace(/^.*\./, "");
   const id = (() => {
     const crudo = local(elemento.atributos, "id");
@@ -486,6 +675,7 @@ function crearNodo(elemento, resolucion, strings, colores, dimenes, medirHoja, h
     textDirection: propios.get("textDirection"),
     textAlignment: propios.get("textAlignment"),
     atributos: elemento.atributos,
+    ...(geometriaEstilo?{estiloGeometria:geometriaEstilo,...(propios.has("gravity")?{gravity:propios.get("gravity")}:{})}:{}),
     hijos: [],
     rect: { x: 0, y: 0, ancho: 0, alto: 0 },
   };
@@ -748,7 +938,7 @@ function colocarLineal(nodo, vertical) {
     }
     total = interiorAncho;
   }
-  const gravedad = local(nodo.atributos, "gravity");
+  const gravedad = nodo.estiloGeometria?espaciado(nodo,"gravity"):local(nodo.atributos,"gravity");
   const g = gravedadDe(gravedad);
   const dir = direccionesEspaciado.get(nodo);
   const rtl = !vertical && dir?.d === "rtl" && dir.soporte !== false;
@@ -960,7 +1150,7 @@ export function modeloDeLayout(xml, opciones = {}) {
   };
   const conManifiesto=Object.hasOwn(opciones,"manifiesto");
   const soporteRTL=conManifiesto?soporteRTLDeManifiesto(opciones.manifiesto):opciones.soporteRTL;
-  const resolucion = { elementos: 0, sinStrings: 0,
+  const resolucion = { elementos: 0, sinStrings: 0, catalogoEstilos:opciones.catalogoEstilos,
     soporteRTL:conManifiesto&&soporteRTL===undefined?false:soporteRTL };
   const raiz = crearNodo(elemento, resolucion, opciones.strings || {}, opciones.colores || {},
     opciones.dimenes || {}, opciones.medirHoja);

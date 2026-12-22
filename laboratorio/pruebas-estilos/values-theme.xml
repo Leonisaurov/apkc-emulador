@@ -1,0 +1,8 @@
+<resources>
+    <attr name="direction" format="integer"/>
+    <style name="UnresolvedParent" parent="@android:style/Widget.TextView">
+        <item name="android:paddingLeft">9dp</item>
+        <item name="android:paddingEnd">?android:attr/listPreferredItemHeight</item>
+        <item name="android:layoutDirection">?attr/direction</item>
+    </style>
+</resources>

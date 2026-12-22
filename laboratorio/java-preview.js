@@ -7,6 +7,9 @@ const canvas = document.querySelector("#java-frame");
 const swing = document.querySelector("#java-swing");
 const swingTitle = document.querySelector("#java-swing-title");
 const swingButton = document.querySelector("#java-swing-button");
+const checkboxGroup = document.querySelector("#java-checkbox-group");
+const checkboxInput = document.querySelector("#java-checkbox");
+const checkboxLabel = document.querySelector("#java-checkbox-label");
 const x11 = document.querySelector("#java-x11");
 const x11Option = document.querySelector("#java-use-x11");
 const swingClose = document.querySelector("#java-swing-close");
@@ -22,10 +25,10 @@ function draw(frame) {
   canvas.getContext("2d").putImageData(new ImageData(rgba, width, height), 0, 0);
   canvas.hidden = false;
 }
-function drawX11(frame, interactive) {
+function drawX11(frame, interactive, checkbox=false, selected=false) {
   const {title,width,height,rects,text,wire} = frame;
   const intRange = (v, min, max) => Number.isInteger(v) && v >= min && v <= max;
-  if (typeof title !== "string" || title.length > 160 || typeof interactive !== "boolean" ||
+  if (typeof title !== "string" || title.length > 160 || typeof interactive !== "boolean" || typeof checkbox !== "boolean" || typeof selected !== "boolean" || (!checkbox && selected) ||
       !intRange(width,64,1024) || !intRange(height,40,1024) || !intRange(wire,1,32768) ||
       !Array.isArray(rects) || rects.length < 1 || rects.length > 16 ||
       !Array.isArray(text) || text.length !== 6) throw new Error("Pantalla X11 inválida.");
@@ -56,7 +59,10 @@ function drawX11(frame, interactive) {
     ctx.fillText(label,x,y,w);
   }
   x11.dataset.wire = String(wire);
-  x11.setAttribute("aria-label",label || "Pantalla X11");
+  x11.setAttribute("role",checkbox?"checkbox":"button");
+  if(checkbox)x11.setAttribute("aria-checked",String(selected));
+  else x11.removeAttribute("aria-checked");
+  x11.setAttribute("aria-label",checkbox ? (label.slice(4)||"Casilla X11") : (label || "Pantalla X11"));
   x11.setAttribute("aria-disabled",String(!interactive));
   x11.hidden = false;
   swingTitle.textContent = title;
@@ -72,7 +78,14 @@ function stop(session, message, output) {
   swingTitle.textContent = swingButton.textContent = "";
   swingButton.disabled = true;
   swingButton.hidden = false;
+  checkboxGroup.hidden=true;
+  checkboxGroup.removeAttribute("aria-busy");
+  checkboxInput.disabled=true;
+  checkboxInput.checked=false;
+  checkboxLabel.textContent="";
   x11.hidden = true;
+  x11.setAttribute("role","button");
+  x11.removeAttribute("aria-checked");
   x11.width = x11.height = 1;
   x11.removeAttribute("data-wire");
   x11.setAttribute("aria-label","Pantalla X11");
@@ -94,6 +107,16 @@ swingClose.addEventListener("click", () => {
 swingButton.addEventListener("click", () => {
   if (!active?.swing || swingButton.disabled) return;
   swingButton.disabled = true;
+  wait(active);
+  active.worker.postMessage("click");
+});
+checkboxInput.addEventListener("click", event => {
+  // Native input's default toggle is cancelled: only a successfully
+  // completed guest callback may publish selected state to the browser.
+  event.preventDefault();
+  if (!event.isTrusted || !active?.swing || active.x11 || active.checkboxPending || checkboxInput.disabled) return;
+  active.checkboxPending=true;
+  checkboxGroup.setAttribute("aria-busy","true");
   wait(active);
   active.worker.postMessage("click");
 });
@@ -154,11 +177,12 @@ form.addEventListener("submit", event => {
   worker.onmessage = ({data}) => {
     if (active !== session) return;
     if (data.x11) {
-      try { drawX11(data.x11, data.interactive); }
+      try { drawX11(data.x11, data.interactive, data.checkbox, data.selected); }
       catch { stop(session,"No se pudo dibujar la pantalla X11."); return; }
       clearTimeout(session.timer);
       session.swing = session.x11 = true;
       swingButton.hidden = true;
+      checkboxGroup.hidden = true;
       swing.hidden = false;
       swing.style.width = "";
       swing.style.minHeight = "";
@@ -168,9 +192,9 @@ form.addEventListener("submit", event => {
     }
     if (data.x11idle) return;
     if (data.swing) {
-      const {title, button, interactive, width, height} = data.swing;
+      const {title, button, interactive, width, height, checkbox=false, selected=false} = data.swing;
       if (typeof title !== "string" || typeof button !== "string" || title.length > 160 || button.length > 160 ||
-          typeof interactive !== "boolean" || !Number.isInteger(width) || !Number.isInteger(height) ||
+          typeof interactive !== "boolean" || typeof checkbox !== "boolean" || typeof selected !== "boolean" || (!checkbox && selected) || !Number.isInteger(width) || !Number.isInteger(height) ||
           width < 0 || height < 0 || width > 1024 || height > 1024) {
         stop(session, "Ventana Java inválida.");
         return;
@@ -178,9 +202,16 @@ form.addEventListener("submit", event => {
       clearTimeout(session.timer);
       session.swing = true;
       swingTitle.textContent = title;
-      swingButton.textContent = button;
+      swingButton.hidden = checkbox;
+      swingButton.textContent = checkbox?"":button;
+      checkboxGroup.hidden=!checkbox;
+      checkboxGroup.removeAttribute("aria-busy");
+      session.checkboxPending=false;
+      checkboxLabel.textContent=checkbox?button:"";
+      checkboxInput.checked=checkbox&&selected;
+      checkboxInput.disabled=!checkbox||!interactive;
       swing.hidden = false;
-      swingButton.disabled = !interactive;
+      swingButton.disabled = checkbox||!interactive;
       swing.style.width = width ? width+"px" : "";
       swing.style.minHeight = height ? height+"px" : "";
       run.disabled = false;

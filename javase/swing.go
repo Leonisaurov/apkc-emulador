@@ -8,6 +8,7 @@ import (
 const (
 	jFrame             = "javax/swing/JFrame"
 	jButton            = "javax/swing/JButton"
+	jCheckbox          = "javax/swing/JCheckBox"
 	actionDescriptor   = "(Ljava/awt/event/ActionEvent;)V"
 	runnableDescriptor = "()V"
 	swingUtilities     = "javax/swing/SwingUtilities"
@@ -22,12 +23,25 @@ type SwingView struct {
 	Title       string `json:"title"`
 	Button      string `json:"button"`
 	Interactive bool   `json:"interactive"`
+	Checkbox    bool   `json:"checkbox"`
+	Selected    bool   `json:"selected"`
 	Width       int32  `json:"width"`
 	Height      int32  `json:"height"`
 }
 
-// SwingSession runs one bounded, local-only window and one button. The host
-// renders the snapshot; only guest bytecode chooses what a click does.
+// DisplayLabel is the fixed-font X11 presentation, separate from Java getText.
+func (v SwingView) DisplayLabel() string {
+	if !v.Checkbox {
+		return v.Button
+	}
+	if v.Selected {
+		return "[x] " + v.Button
+	}
+	return "[ ] " + v.Button
+}
+
+// SwingSession runs one bounded, local-only window and one control. The host
+// renders the committed snapshot; the model and guest bytecode apply actions.
 type SwingSession struct{ state swingState }
 
 type swingState struct {
@@ -62,7 +76,7 @@ func StartSwing(r io.ReaderAt, size int64) (*SwingSession, SwingView, error) {
 		}
 	}
 	if !s.state.visible || !s.state.attached {
-		return nil, SwingView{}, errors.New("expected a visible Swing JFrame with one JButton")
+		return nil, SwingView{}, errors.New("expected a visible Swing JFrame with one JButton or JCheckBox")
 	}
 	return s, s.state.SwingView, nil
 }
@@ -71,11 +85,16 @@ func StartSwing(r io.ReaderAt, size int64) (*SwingSession, SwingView, error) {
 // publish any partial view, and the host can discard the session on error.
 func (s *SwingSession) Click() (SwingView, error) {
 	draft := s.state
-	if draft.listener == nil {
-		return SwingView{}, errors.New("no Swing button listener")
+	if !draft.Interactive {
+		return SwingView{}, errors.New("no interactive Swing control")
 	}
-	if _, err := executeJava(draft.listener, maxSteps, nil, &draft, value{kind: swingAction}); err != nil {
-		return SwingView{}, err
+	if draft.Checkbox {
+		draft.Selected = !draft.Selected
+	}
+	if draft.listener != nil {
+		if _, err := executeJava(draft.listener, maxSteps, nil, &draft, value{kind: swingAction}); err != nil {
+			return SwingView{}, err
+		}
 	}
 	s.state = draft
 	return draft.SwingView, nil
@@ -134,16 +153,28 @@ func (s *swingState) allocate(owner string) (int, error) {
 			s.windowAllocated = true
 			return swingWindow, nil
 		}
-	case jButton:
+	case jButton, jCheckbox:
 		if !s.buttonAllocated {
 			s.buttonAllocated = true
-			return swingButton, nil
+			s.Checkbox = owner == jCheckbox
+			return s.controlKind(), nil
 		}
 	}
-	return invalid, errors.New("only one JFrame and one JButton supported")
+	return invalid, errors.New("only one JFrame and one JButton or JCheckBox supported")
 }
 
-func (s *swingState) initialize(owner string, stack *operandStack) error {
+func (s *swingState) controlKind() int {
+	if s.Checkbox {
+		return swingCheckbox
+	}
+	return swingButton
+}
+
+func (s *swingState) initialize(owner string, selected bool, stack *operandStack) error {
+	initial := int32(0)
+	if selected {
+		initial = stack.pop(integer).num
+	}
 	label := stack.pop(stringValue).text
 	if owner == jFrame {
 		stack.pop(swingWindow)
@@ -152,11 +183,17 @@ func (s *swingState) initialize(owner string, stack *operandStack) error {
 		}
 		s.Title, s.windowReady = label, true
 	} else {
-		stack.pop(swingButton)
-		if stack.bad || s.buttonReady || len(label) > maxSwingText {
-			return errors.New("invalid JButton text or initialization")
+		if owner == jCheckbox {
+			stack.pop(swingCheckbox)
+		} else {
+			stack.pop(swingButton)
+		}
+		if stack.bad || s.buttonReady || len(label) > maxSwingText || initial < 0 || initial > 1 {
+			return errors.New("invalid Swing control text or initialization")
 		}
 		s.Button, s.buttonReady = label, true
+		s.Selected = initial == 1
+		s.Interactive = s.Checkbox
 	}
 	return nil
 }
@@ -183,6 +220,9 @@ func (s *swingState) callStatic(ref symbol, stack *operandStack, origin int) err
 
 func (s *swingState) call(ref symbol, stack *operandStack, clicking bool) (bool, error) {
 	fail := errors.New("invalid call for the Swing preview window or action")
+	if (ref.owner == jButton && s.Checkbox) || (ref.owner == jCheckbox && !s.Checkbox) {
+		return true, fail
+	}
 	switch ref {
 	case (symbol{jFrame, "setDefaultCloseOperation", "(I)V"}):
 		mode := stack.pop(integer).num
@@ -191,7 +231,7 @@ func (s *swingState) call(ref symbol, stack *operandStack, clicking bool) (bool,
 			return true, fail
 		}
 	case (symbol{jFrame, "add", "(Ljava/awt/Component;)Ljava/awt/Component;"}):
-		button := stack.pop(swingButton)
+		button := stack.pop(s.controlKind())
 		stack.pop(swingWindow)
 		if clicking || stack.bad || !s.windowReady || !s.buttonReady || s.attached {
 			return true, fail
@@ -218,32 +258,49 @@ func (s *swingState) call(ref symbol, stack *operandStack, clicking bool) (bool,
 			return true, fail
 		}
 		s.visible = true
-	case (symbol{jButton, "addActionListener", "(Ljava/awt/event/ActionListener;)V"}):
+	case (symbol{jButton, "addActionListener", "(Ljava/awt/event/ActionListener;)V"}), (symbol{jCheckbox, "addActionListener", "(Ljava/awt/event/ActionListener;)V"}):
 		listener := stack.pop(swingListener).callback
-		stack.pop(swingButton)
+		stack.pop(s.controlKind())
 		if clicking || stack.bad || !s.buttonReady || s.listener != nil || listener == nil {
 			return true, fail
 		}
 		s.listener, s.Interactive = listener, true
-	case (symbol{jButton, "getText", "()Ljava/lang/String;"}):
-		stack.pop(swingButton)
+	case (symbol{jButton, "getText", "()Ljava/lang/String;"}), (symbol{jCheckbox, "getText", "()Ljava/lang/String;"}):
+		stack.pop(s.controlKind())
 		if stack.bad || !s.buttonReady {
 			return true, fail
 		}
 		stack.push(value{kind: stringValue, text: s.Button})
-	case (symbol{jButton, "setText", "(Ljava/lang/String;)V"}):
+	case (symbol{jButton, "setText", "(Ljava/lang/String;)V"}), (symbol{jCheckbox, "setText", "(Ljava/lang/String;)V"}):
 		label := stack.pop(stringValue).text
-		stack.pop(swingButton)
+		stack.pop(s.controlKind())
 		if stack.bad || !s.buttonReady || len(label) > maxSwingText {
 			return true, fail
 		}
 		s.Button = label
+	case (symbol{jCheckbox, "isSelected", "()Z"}):
+		stack.pop(swingCheckbox)
+		if stack.bad || !s.buttonReady {
+			return true, fail
+		}
+		n := int32(0)
+		if s.Selected {
+			n = 1
+		}
+		stack.push(value{kind: integer, num: n})
+	case (symbol{jCheckbox, "setSelected", "(Z)V"}):
+		on := stack.pop(integer).num
+		stack.pop(swingCheckbox)
+		if stack.bad || !s.buttonReady || on < 0 || on > 1 {
+			return true, fail
+		}
+		s.Selected = on == 1
 	case (symbol{"java/awt/event/ActionEvent", "getSource", "()Ljava/lang/Object;"}):
 		stack.pop(swingAction)
 		if stack.bad || !clicking || !s.attached {
 			return true, fail
 		}
-		stack.push(value{kind: swingButton})
+		stack.push(value{kind: s.controlKind()})
 	default:
 		return false, nil
 	}
