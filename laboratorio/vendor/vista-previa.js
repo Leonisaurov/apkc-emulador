@@ -491,6 +491,19 @@ export function alineacionHorizontalTexto(nodo) {
   return opciones.length === 1 ? opciones[0] : null;
 }
 
+// La gravedad vertical explícita de TextView coloca el bloque de líneas dentro
+// del espacio que dejan los paddings. Si el bloque supera ese espacio, no debe
+// desplazarse hacia arriba: Android TextView.getVerticalOffset devuelve cero.
+// No se cambia el comportamiento de botones, campos editables ni de nodos sin
+// gravedad vertical publicada; sus métricas/posiciones conservan su contrato.
+export function alineacionVerticalTexto(nodo) {
+  if (!/^(TextView|MaterialTextView|AppCompatTextView)$/.test(String(nodo?.tipo || ""))) return null;
+  const g = String(atributoDeTexto(nodo, "gravity") || "").trim().split(/[\s|]+/);
+  const opciones = [g.includes("center") || g.includes("center_vertical") ? "center" : null,
+    g.includes("top") ? "top" : null, g.includes("bottom") ? "bottom" : null].filter(Boolean);
+  return opciones.length === 1 ? opciones[0] : null;
+}
+
 // Un TextView `wrap_content` no lleva un ancho impuesto: ART lo ensancha hasta que el texto cabe
 // entero. El `rect.ancho` que publica `apkc preview` es solo una estimación en dp (88 dp en el
 // contador), calculada con una fuente y un tamaño ajenos al sp que el layout declara. Tomarla como
@@ -1813,6 +1826,7 @@ export function rectsEscalados(modelo, ancho, alto, tema, desplazamiento = 0, de
     const sintetico = idRefSintetico(nodo, hermanos, adaptadoresPulsables);
     const filaPulsable=referenciaFilaAdaptador(nodo,hermanos,adaptadoresPulsables);
     const alineacionHorizontal = alineacionHorizontalTexto(nodo);
+    const alineacionVertical = alineacionVerticalTexto(nodo);
     const escalado = {
       // La palanca horizontal mueve el panel del menú y sus ítems (todos llevan `id/menu_`,
       // incluido el contenedor `id/menu_list`) en la cuenta escalada; el fondo y la tinta leen
@@ -1864,6 +1878,7 @@ export function rectsEscalados(modelo, ancho, alto, tema, desplazamiento = 0, de
       creceAncho: creceEnAncho(nodo),
       opcionesTexto: opcionesDeTexto(nodo),
       ...(alineacionHorizontal ? { alineacionHorizontal } : {}),
+      ...(alineacionVertical ? { alineacionVertical } : {}),
       // El reparto de líneas viaja con el rect para que el pintor no vuelva a medir y el
       // hit-test, que consume estos mismos rects, caiga dentro de la caja realmente pintada.
       lineas: Array.isArray(nodo.lineas) ? nodo.lineas : null,
@@ -3105,7 +3120,18 @@ export function pintarModelo(canvas, modelo, medir) {
         const lineas = medida.lineas && medida.lineas.length ? medida.lineas
           : [{ texto: visible, ancho: medida.ancho }];
         const interlineado = medida.interlineado || Math.max(1, medida.px);
-        const primera = centro - (lineas.length - 1) * interlineado / 2;
+        let primera = centro - (lineas.length - 1) * interlineado / 2;
+        if (!itemMenu && r.alineacionVertical && !r.imagen && !r.recurso && !r.iconoSistema && !marca) {
+          const arriba = r.y + r.relleno.arr * escalaTexto;
+          const abajo = r.y + cajaCentro - r.relleno.aba * escalaTexto;
+          const altoLinea = medida.sube !== null && medida.baja !== null
+            ? Math.max(1, medida.sube + medida.baja) : interlineado;
+          const bloque = altoLinea + (lineas.length - 1) * interlineado;
+          const libre = Math.max(0, abajo - arriba - bloque);
+          const desplazamiento = r.alineacionVertical === "bottom" ? libre
+            : r.alineacionVertical === "center" ? libre / 2 : 0;
+          primera = arriba + desplazamiento + altoLinea / 2;
+        }
         for (let i = 0; i < lineas.length; i++) {
           const y = primera + i * interlineado;
           if (medida.medido && medida.sube !== null && medida.baja !== null) {
