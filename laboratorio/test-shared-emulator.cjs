@@ -1,11 +1,21 @@
 const http = require('node:http'), fs = require('node:fs'), assert = require('node:assert/strict');
 const {chromium} = require('playwright');
+// Serve only the production module graph, not arbitrary files in the checkout.
+// New canonical imports must be reflected here rather than silently mocked.
+const archivosModulo = new Set(['/shared-emulator.mjs','/android-superficie.mjs','/android-session.mjs',
+  '/campo-editable.js','/perfil-invitado.mjs','/locale-app.js','/marco-guardado.mjs',
+  '/desplazamiento-guardado.mjs','/pantalla-marco.js']);
+const cargados = new Set(), faltantes = [];
 const server = http.createServer((req, res) => {
   if (req.url === '/') {
     res.setHeader('Content-Type', 'text/html');
     return res.end('<meta name="viewport" content="width=device-width"><div id="studio"><canvas></canvas></div><div id="standalone"><canvas></canvas></div>');
   }
-  if (!['/shared-emulator.mjs','/android-superficie.mjs','/android-session.mjs','/campo-editable.js'].includes(req.url)) return res.writeHead(404).end();
+  if (!archivosModulo.has(req.url)) {
+    if (/\.m?js$/.test(req.url)) faltantes.push(req.url);
+    return res.writeHead(404).end();
+  }
+  cargados.add(req.url);
   res.setHeader('Content-Type', 'text/javascript');
   res.end(fs.readFileSync(__dirname + req.url));
 });
@@ -15,6 +25,7 @@ const server = http.createServer((req, res) => {
   try {
     browser = await chromium.launch({executablePath: process.env.CHROME || undefined});
     for (const mobile of [false, true]) {
+      cargados.clear(); faltantes.length=0;
       const page = await browser.newPage({isMobile: mobile, hasTouch: mobile});
       await page.goto('http://127.0.0.1:' + server.address().port);
       await page.evaluate(async () => {
@@ -70,6 +81,10 @@ const server = http.createServer((req, res) => {
       await press(button(standalone, 'Abrir última APK'));
       await press(button(standalone, 'Atrás Android'));
       assert.deepEqual(await page.evaluate(() => calls.slice(-2)), [['standalone', 'openLast'], ['standalone', 'back']]);
+      assert.equal(await page.evaluate(() => {
+        const host=testHosts.standalone; host.mounted.dispose(); return host.listeners.size;
+      }),0);
+      assert.equal(await standalone.getByRole('toolbar').count(),0);
       await page.evaluate(async () => {
         const {montarSuperficieAndroid}=await import('/android-superficie.mjs');
         const {resumenLimitacionesAndroid}=await import('/shared-emulator.mjs');
@@ -88,14 +103,22 @@ const server = http.createServer((req, res) => {
         if(resumenLimitacionesAndroid(modelo).length!==5 ||
           resumenLimitacionesAndroid({ejecucion:{diagnosticos:[{categoria:sensible}],error:{mensaje:sensible}}}).length)
           throw Error('Unexpected diagnostics classification');
-        window.surfaces={};
+        window.surfaces={}; window.sesionesTransporte=[];
         for (const nombre of ['studio','standalone']) {
           const root=document.getElementById(nombre);
           window.surfaces[nombre]=montarSuperficieAndroid(root,{
             clave:nombre,obtenerReferencia:()=>nombre,pintar:()=>null,vistaEnPunto:()=>null,
             transporte:{
-              abrir:()=>nombre==='studio'?modelo:{},
-              orden:()=>({}),cerrar:()=>{},
+              abrir:({sesion,referencia,signal})=>{
+                if(sesion!==nombre+'-1'||referencia!==nombre||signal.aborted)throw Error('Contrato de apertura incorrecto');
+                sesionesTransporte.push(['abrir',sesion]);
+                return nombre==='studio'?modelo:{};
+              },
+              orden:()=>({}),
+              cerrar:({sesion})=>{
+                if(sesion!==nombre+'-1')throw Error('Cierre cruzado');
+                sesionesTransporte.push(['cerrar',sesion]);
+              },
             },
           });
         }
@@ -137,6 +160,11 @@ const server = http.createServer((req, res) => {
       assert.equal(await guest.count(),0);
       assert.equal(await avisos.count(),0);
       await page.evaluate(()=>surfaces.standalone.dispose());
+      assert.deepEqual(await page.evaluate(()=>sesionesTransporte),[
+        ['abrir','studio-1'],['abrir','standalone-1'],['cerrar','studio-1'],['cerrar','standalone-1']
+      ]);
+      assert.deepEqual(faltantes,[],'ningún import canónico debe fallar');
+      assert.deepEqual([...cargados].sort(),[...archivosModulo].sort(),'se usó el grafo real, no un stub');
       console.log('SHARED_ANDROID_LIMITATIONS_CATEGORIES_CLEANUP_OK',mobile?'touch':'desktop');
       await page.close();
       console.log('SHARED_EMULATOR_NO_FRAME_LIFECYCLE_OK', mobile ? 'touch' : 'desktop');
