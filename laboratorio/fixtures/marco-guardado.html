@@ -1,0 +1,42 @@
+<!DOCTYPE html><meta name="viewport" content="width=device-width,initial-scale=1">
+<style>body{margin:0} #disponible{width:100vw;height:80vh;overflow:hidden}
+canvas{display:block}.apkc-controles-marco button{min-height:44px}
+[hidden]{display:none!important}</style>
+<div id="barra"></div><div id="disponible"><canvas></canvas></div>
+<script type="module">
+import {montarMarcoGuardado} from "../marco-guardado.mjs";
+import {montarDesplazamientoGuardado} from "../desplazamiento-guardado.mjs";
+import {pintarModelo} from "../vendor/vista-previa.js";
+import {oyenteEnPunto} from "../interaccion.js";
+const canvas=document.querySelector("canvas"),slot=document.querySelector("#disponible"),barra=document.querySelector("#barra");
+const pantalla=Object.freeze({ancho:360,alto:640});
+const modelo={paquete:"ejemplo.test",actividad:"Main",layout:"res/layout/main.xml",decorSistema:false,pantalla,
+  raiz:{tipo:"LinearLayout",fondo:"#fff",rect:{x:0,y:0,ancho:360,alto:1280},hijos:Array.from({length:20},(_,i)=>({
+    tipo:"Button",idRef:"fila-"+i,id:"id/fila"+i,oyente:true,texto:"Fila "+i,rect:{x:0,y:i*64,ancho:360,alto:64}}))}};
+const estado={sesion:"uno",fase:"lista",visible:true,ocupada:false,modelo},abort=new AbortController();
+let d,ampliar=false,pulsos=[],pinturas=0;
+const scroll=montarDesplazamientoGuardado(canvas,{dibujo:()=>d,estado:()=>estado,
+  pulsar:e=>{const r=canvas.getBoundingClientRect(),x=(e.clientX-r.left)*d.ancho/r.width,y=(e.clientY-r.top)*d.alto/r.height;
+    pulsos.push(oyenteEnPunto(d.modelo,d.ancho,d.alto,x,y,0,0,d.rects)?.idRef);},
+  cambiar:pintar,signal:abort.signal});
+scroll.sincronizar(estado);
+function pintar(){
+  const b=canvas.getBoundingClientRect();if(!b.width||!b.height)return;
+  d=pintarModelo(canvas,modelo,{ancho:b.width,alto:b.height,desplazamiento:scroll.leer()});
+  scroll.medir(d);pinturas++;
+}
+const memoria=new Map();
+const marco=montarMarcoGuardado({canvas,barra,clave:"fixture",disponible:()=>({ancho:slot.clientWidth,alto:slot.clientHeight}),
+  pantallaModelo:()=>pantalla,ampliar:()=>ampliar,observar:slot,signal:abort.signal,
+  almacenamiento:{getItem:k=>memoria.get(k),setItem:(k,v)=>memoria.set(k,v)},
+  alCambiar:()=>{scroll.cancelar();pintar();}});
+marco.refrescar();
+window.fixture={
+  estado:()=>({offset:scroll.leer(),pulsos:[...pulsos],pinturas,
+    marco:[...["width","height"].map(k=>canvas.parentElement.getBoundingClientRect()[k])],
+    canvas:[...["width","height"].map(k=>canvas.getBoundingClientRect()[k])],
+    pantalla,medida:marco.medida()}),
+  ampliar:valor=>{ampliar=valor;marco.refrescar();},
+  cerrar:()=>abort.abort(),
+};
+</script>

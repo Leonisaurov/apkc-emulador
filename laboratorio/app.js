@@ -982,6 +982,7 @@ async function prepararSuperficieCompartida() {
     const {montarSuperficieAndroid} = await import('./android-superficie.mjs');
     const panel = montarSuperficieAndroid($('montaje-compartido'), {
       clave:'laboratorio-compartido',
+      marcoFijo:true,
       pantallaCompleta:true,
       edicionTexto:true,
       dialogos:true,

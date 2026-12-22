@@ -1,3 +1,4 @@
+import {montarMarcoGuardado,espacioMarcoGuardado} from "./marco-guardado.mjs";
 import {montarDesplazamientoGuardado} from "./desplazamiento-guardado.mjs";
 import {crearSesionAndroid} from "./android-session.mjs";
 import {montarCampoEditable,posicionarRectEditable,campoGuardadoEnPunto,campoModeloGuardado,textoGuardadoValido} from "./campo-editable.js";
@@ -5,12 +6,13 @@ import {mountEmulatorControls,montarLimitacionesAndroid,montarRegistroInvitadoAn
 
 // Surface only. The owner supplies the APK reference, rendering policy and
 // transport; no cross-frame bridge, network, worker creation or OPFS here.
-export function montarSuperficieAndroid(root, {clave, transporte, obtenerReferencia, pintar, vistaEnPunto, referenciaReinicio, adaptarMenu, elegirRecursos, adaptarPermisos, pantallaCompleta=false, edicionTexto=false,dialogos=false} = {}) {
+export function montarSuperficieAndroid(root, {clave, transporte, obtenerReferencia, pintar, vistaEnPunto, referenciaReinicio, adaptarMenu, elegirRecursos, adaptarPermisos, pantallaCompleta=false, edicionTexto=false,dialogos=false,marcoFijo=false} = {}) {
   if (!root?.ownerDocument || ![obtenerReferencia,pintar,vistaEnPunto].every(fn=>typeof fn==="function"))
     throw new TypeError("Faltan los adaptadores de la superficie Android.");
   const controller=crearSesionAndroid({clave,transporte});
   const doc=root.ownerDocument, dom=doc.createElement("section");
   const botones=doc.createElement("div"), canvas=doc.createElement("canvas");
+  dom.className="apkc-superficie-guardada";botones.className="apkc-barra-guardada";
   const estado=doc.createElement("p");
   estado.setAttribute("role","status");
   canvas.setAttribute("aria-label","Pantalla Android compartida");
@@ -59,7 +61,7 @@ export function montarSuperficieAndroid(root, {clave, transporte, obtenerReferen
   root.append(dom);
   const listeners=new AbortController();
   let dibujo=null, modeloDibujado=null, pending=false, ultimaMedida="", error="";
-  let disposing=null, referenciaActiva=null, campo=null, guardando=null;
+  let disposing=null, referenciaActiva=null, campo=null, guardando=null,marcoGuardado=null;
   function cerrarCampo() {campo=null;guardando=null;editorTexto?.cerrar();}
   function posicionCampo(){
     if(!campo||!dibujo?.valida)return false;
@@ -140,6 +142,7 @@ export function montarSuperficieAndroid(root, {clave, transporte, obtenerReferen
     const activa=ampliada();
     pantalla.textContent=activa?"Salir de pantalla completa":"Pantalla completa";
     pantalla.setAttribute("aria-pressed",String(activa));
+    marcoGuardado?.refrescar();
   }
   async function reducirPantalla() {
     dom.classList.remove(claseExpandida);
@@ -172,6 +175,7 @@ export function montarSuperficieAndroid(root, {clave, transporte, obtenerReferen
   function pintarAhora(s=controller.estado()) {
     scroll.sincronizar(s,{bloqueado:pending||!!disposing});
     canvas.hidden=!s.visible||s.fase!=="lista"||!s.modelo;
+    marcoGuardado?.refrescar();
     if(canvas.hidden) {dibujo=null;modeloDibujado=null;ultimaMedida="";return;}
     const rect=canvas.getBoundingClientRect();
     if(!rect.width||!rect.height) {dibujo=null;modeloDibujado=null;ultimaMedida="";return;}
@@ -262,7 +266,7 @@ export function montarSuperficieAndroid(root, {clave, transporte, obtenerReferen
   // Un toque al lienzo no debe disparar blur antes de saber qué vista se
   // pulsó. Así una sola operación guarda el texto y después entrega el clic.
   const conservarFocoAntesDeOrden=event=>{
-    if(campo&&event.isPrimary&&event.button===0)event.preventDefault();
+    if(campo&&event.isPrimary&&event.button===0&&!event.target?.closest?.(".apkc-controles-marco,.apkc-selector-marco-compacto"))event.preventDefault();
   };
   botones.addEventListener("pointerdown",conservarFocoAntesDeOrden,{signal:listeners.signal});
   function pulsarCanvas(event){
@@ -323,7 +327,30 @@ export function montarSuperficieAndroid(root, {clave, transporte, obtenerReferen
     },
     signal:listeners.signal,
   });
-  const moverCampo=()=>{if(campo&&!posicionCampo())cerrarCampo();};
+  const moverCampo=()=>{
+    if(campo&&!guardando&&!posicionCampo()){
+      if(!pending&&vigenteCampo(campo)){
+        guardando=campo;
+        void operar(()=>guardarCampo(),"No se pudo guardar el texto Android.");
+      }else cerrarCampo();
+    }
+  };
+  let resizePendiente=false;
+  marcoGuardado=montarMarcoGuardado({
+    canvas,barra:botones,clave,observar:root,signal:listeners.signal,compacto:marcoFijo,
+    pantallaModelo:()=>controller.estado().modelo?.pantalla,
+    disponible:()=>espacioMarcoGuardado(dom,canvas,{fijo:marcoFijo||ampliada()}),
+    ampliar:ampliada,
+    alCambiar(){
+      scroll.cancelar(); // no entregar un toque con coordenadas del marco anterior
+      if(resizePendiente)return;
+      resizePendiente=true;
+      queueMicrotask(()=>{
+        resizePendiente=false;
+        if(!disposing&&!listeners.signal.aborted){pintarAhora();moverCampo();}
+      });
+    },
+  });
   doc.defaultView?.addEventListener("scroll",moverCampo,{capture:true,signal:listeners.signal});
   doc.defaultView?.visualViewport?.addEventListener("resize",moverCampo,{signal:listeners.signal});
   doc.defaultView?.visualViewport?.addEventListener("scroll",moverCampo,{signal:listeners.signal});

@@ -99,6 +99,32 @@ const server = http.createServer((req,res) => {
         await page.mouse.move(x,b.y+b.height*.5);await page.mouse.wheel(0,b.height*.3);
         await page.waitForFunction(prev=>document.querySelector("#montaje-compartido canvas").__espacio?.desplazamiento>prev,after);
       }
+      if(process.env.APKC_VERIFICAR_MARCO){
+        const antes=await offset(),workers=await page.evaluate(()=>workersAndroid);
+        const marco=panel.locator(".apkc-marco-visual");
+        await tocar(panel.locator(".apkc-selector-marco-compacto summary"));
+        await tocar(panel.getByRole("button",{name:"Girar marco",exact:true}));
+        await page.waitForFunction(()=>{const m=document.querySelector("#montaje-compartido .apkc-marco-visual").getBoundingClientRect();return m.width>m.height;});
+        assert.equal(await offset(),antes);
+        await tocar(panel.locator(".apkc-selector-marco-compacto summary"));
+        const controles=panel.locator(".apkc-controles-marco");
+        await controles.getByLabel("Tamaño del marco",{exact:true}).selectOption("personalizado");
+        await controles.getByLabel("Ancho",{exact:true}).fill("600");
+        await controles.getByLabel("Alto",{exact:true}).fill("960");
+        await tocar(controles.getByRole("button",{name:"Aplicar",exact:true}));
+        await page.waitForFunction(()=>{const m=document.querySelector("#montaje-compartido .apkc-marco-visual").getBoundingClientRect();return Math.abs(m.width/m.height-600/960)<.004;});
+        for(const width of [320,360,600]){
+          await page.setViewportSize({width,height:900});
+          await page.waitForFunction(w=>{const c=document.querySelector("#montaje-compartido canvas"),m=c.parentElement.getBoundingClientRect(),b=c.getBoundingClientRect();return m.width<=w&&Math.abs(m.width/m.height-600/960)<.004&&b.width<=m.width+.15&&b.height<=m.height+.15;},width);
+          const m=await marco.boundingBox(),c=await canvas.boundingBox();
+          assert(c&&m&&c.width>0&&c.height>0);
+          assert(Math.abs(c.width/c.height-360/640)<.004,{c,m});
+          assert.equal(await offset(),antes);
+        }
+        assert.equal(await page.evaluate(()=>workersAndroid),workers,"frame must not restart guest");
+        assert.deepEqual(await page.evaluate(()=>pulsos),[]);
+        await canvas.scrollIntoViewIfNeeded();
+      }
       const antes=await offset(),visible=await row();
       assert(visible&&Number(visible[0])>Number(inicio[0]),JSON.stringify({inicio,visible,antes}));
       const dims=await canvas.boundingBox(),px=dims.x+dims.width*visible[1][0],py=dims.y+dims.height*visible[1][1];

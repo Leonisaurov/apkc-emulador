@@ -26,7 +26,7 @@ export GOOS=js GOARCH=wasm CGO_ENABLED=0
 (cd "$LAB/../javase" && go build -buildvcs=false -trimpath -o "$OUT/java/java-preview.wasm" ./cmd/jar-browser)
 cp "$LAB/pages/"{index.html,home.css,workspace.js} "$OUT/"
 cp "$LAB/pages/workspace-sw.js" "$OUT/isolate-sw.js"
-cp "$LAB/"{style.css,app.js,host.js,interaccion.js,campo-editable.js,archivo-compartido.mjs,panel-archivo-compartido.mjs,instaladas.mjs,locale-app.js,shared-emulator.mjs,android-reproductor.mjs,android-session.mjs,android-superficie.mjs,desplazamiento-guardado.mjs,permisos-simulados.mjs,pantalla-marco.js,menu-app.js,metodo-exacto.js,metodos-dex.mjs} "$OUT/android/"
+cp "$LAB/"{style.css,app.js,host.js,interaccion.js,campo-editable.js,archivo-compartido.mjs,panel-archivo-compartido.mjs,instaladas.mjs,locale-app.js,shared-emulator.mjs,android-reproductor.mjs,android-session.mjs,android-superficie.mjs,desplazamiento-guardado.mjs,marco-guardado.mjs,permisos-simulados.mjs,pantalla-marco.js,menu-app.js,metodo-exacto.js,metodos-dex.mjs} "$OUT/android/"
 cp "$LAB/pages/"{isolate.js,isolate-sw.js,panel-link.js} "$OUT/android/"
 # Public consumer entry point, not an authoring UI in the running emulator.
 mkdir "$OUT/android/android-diseno"

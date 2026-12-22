@@ -52,13 +52,25 @@ const server = http.createServer((req,res) => {
       await page.addInitScript(()=>{
         window.workersAndroid=0;
         window.dibujado=new Map();
+        window.consolasAndroid=[];
         const WorkerReal=Worker;
         window.Worker=class extends WorkerReal {
-          constructor(url,...args){ super(url,...args); if(String(url).endsWith('/vendor/hospedador.js'))window.workersAndroid++; }
+          constructor(url,...args){
+            super(url,...args);
+            if(String(url).endsWith('/vendor/hospedador.js')){
+              window.workersAndroid++;
+              this.addEventListener('message',({data})=>{
+                if(typeof data?.consola==='string')consolasAndroid.push(data.consola);
+              });
+            }
+          }
         };
         const real=CanvasRenderingContext2D.prototype.fillText;
         CanvasRenderingContext2D.prototype.fillText=function(text,x,y,...rest){
           if(this.canvas.getAttribute('aria-label')==='Pantalla Android compartida'){
+            const m=this.measureText(String(text));
+            if(this.textAlign==="left"||this.textAlign==="start")x+=m.width/2;
+            y+=(m.actualBoundingBoxDescent-m.actualBoundingBoxAscent)/2;
             const p=new DOMPoint(x,y).matrixTransform(this.getTransform());
             window.dibujado.set(String(text),[p.x/this.canvas.width,p.y/this.canvas.height]);
           }
@@ -95,10 +107,35 @@ const server = http.createServer((req,res) => {
       assert.equal(await open.isDisabled(),true);
       assert.match(await status.textContent(),new RegExp(hashB.slice(0,8)));
       const dims=await canvas.boundingBox();
-      const p=await page.evaluate(()=>[...window.dibujado].find(([s])=>s.toUpperCase()==='ABRIR')?.[1]);
-      assert(dims&&p,p);
-      const [x,y]=[dims.x+p[0]*dims.width,dims.y+p[1]*dims.height];
+      assert(dims&&dims.width>=120&&dims.height>=210,JSON.stringify(dims));
+      assert(Math.abs(dims.width/dims.height-360/640)<.004);
+      assert.equal(await panel.locator(".apkc-selector-marco-compacto").evaluate(e=>e.open),false);
+      // Repaint the current real guest model into an unmounted oracle, using
+      // exactly the visible canvas geometry. Tap the centre of the clipped
+      // Android button (not its text baseline or an assumed coordinate).
+      const objetivo=await page.evaluate(async()=>{
+        const render=await import("./vendor/vista-previa.js");
+        const {oyenteEnPunto}=await import("./interaccion.js");
+        const m=consolasAndroid.map(render.modeloDeSalida).filter(Boolean).at(-1);
+        if(!m)throw Error("No hay modelo Android real");
+        const c=document.querySelector("#montaje-compartido canvas");
+        const {ancho,alto,desplazamiento}=c.__espacio;
+        const d=render.pintarModelo(document.createElement("canvas"),
+          render.modeloConMinimos({...m,decorSistema:false}),{ancho,alto,desplazamiento});
+        const r=d.rects.find(r=>r.oyente&&r.texto?.toUpperCase()==="ABRIR");
+        if(!r)throw Error("ABRIR no tiene rectángulo accionable");
+        const x0=Math.max(0,r.x,r.clip?.x??0),x1=Math.min(ancho,r.x+r.ancho,r.clip?r.clip.x+r.clip.ancho:ancho);
+        const y0=Math.max(0,r.y,r.clip?.y??0),y1=Math.min(alto,r.y+r.alto,r.clip?r.clip.y+r.clip.alto:alto);
+        if(!(x1>x0&&y1>y0))throw Error("ABRIR está fuera del marco");
+        const x=(x0+x1)/2,y=(y0+y1)/2;
+        if(oyenteEnPunto(d.modelo,ancho,alto,x,y,desplazamiento,0,d.rects)?.idRef!==r.idRef)
+          throw Error("Centro del botón no resuelve el oyente real");
+        return {x:x/ancho,y:y/alto,ancho:x1-x0,alto:y1-y0};
+      });
+      const [x,y]=[dims.x+objetivo.x*dims.width,dims.y+objetivo.y*dims.height];
       if(mobile) await page.touchscreen.tap(x,y); else await page.mouse.click(x,y);
+      console.log("Marco y rect ABRIR reales",JSON.stringify({touch:mobile,marco:[dims.width,dims.height],
+        boton:[objetivo.ancho,objetivo.alto]}));
       await dibujo('Pantalla 2');
       const before=await page.evaluate(()=>[location.href,history.length]);
       await tocar(back);
