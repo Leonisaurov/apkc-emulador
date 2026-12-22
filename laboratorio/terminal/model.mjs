@@ -84,7 +84,7 @@ const MAX_IMAGES=4, MAX_IMAGE_PIXELS=262144;
 // Rebuild from UCD 15.0 (for example Python unicodedata 15.0.0):
 // union and coalesce code points where east_asian_width is W/F and
 // category[0] is neither C nor M. Ambiguous width stays single-cell.
-// No emoji cluster shaping is implied.
+// The limited already-wide emoji cluster path below does not change this table.
 const doubleCellRanges=[
   0x1100,0x115f,0x231a,0x231b,0x2329,0x232a,0x23e9,0x23ec,0x23f0,0x23f0,0x23f3,0x23f3,
   0x25fd,0x25fe,0x2614,0x2615,0x2648,0x2653,0x267f,0x267f,0x2693,0x2693,0x26a1,0x26a1,
@@ -157,7 +157,14 @@ function renditionStatus(attr){
 
 const styleFields=new Map([[1,"bold"],[2,"faint"],[3,"italic"],[4,"underline"],[5,"blink"],[6,"blink"],[7,"inverse"],[8,"conceal"],[9,"strike"],[30,"fg"],[31,"bg"]]);
 // A cell can absorb marks but can never accumulate an unbounded string.
-const MAX_COMBINING_MARKS=4;
+const MAX_COMBINING_MARKS=4,MAX_CLUSTER_CODEPOINTS=16;
+// UAX #29 GB11 / UTS #51: the bounded subset below only joins components
+// whose existing East Asian Width is already two cells. Narrow-to-wide
+// presentation, regional-indicator pairs and keycaps remain outside it.
+const wideEmojiTail=/^\p{Extended_Pictographic}\ufe0f?[\u{1f3fb}-\u{1f3ff}]?$/u;
+const wideModifierBase=/^\p{Emoji_Modifier_Base}\ufe0f?$/u;
+const extendedPictographic=/^\p{Extended_Pictographic}$/u;
+const emojiModifier=code=>code>=0x1f3fb&&code<=0x1f3ff;
 const combiningMark=/^[\p{Mn}\p{Me}]$/u;
 const emojiVariation=code=>code===0x20e3||(code>=0xfe00&&code<=0xfe0f)||(code>=0xe0100&&code<=0xe01ef);
 // DEC VT52 special graphics positions used by the vt52 ACS entry.
@@ -777,10 +784,50 @@ export class TerminalModel {
       fillCells(row,cell,b.x,b.x+count,this.eraseCell());
     else row[b.x]=cell;
     if(wide)row[b.x+1]={...cell,ch:"",continuation:true};
-    this.lastCell={screen:b,x:b.x,y:b.y,cell,marks:0};
+    // Only REP of an already-composed string needs to count retained marks.
+    const marks=ch.length===1||ch.length===2&&ch.codePointAt(0)>0xffff?0:
+      [...ch].filter(c=>combiningMark.test(c)&&!emojiVariation(c.codePointAt(0))).length;
+    this.lastCell={screen:b,x:b.x,y:b.y,cell,marks,join:false};
     if(continuation)this.recordWrap(b,continuation.y,continuation.left,continuation.right);
     if(b.x+count<=right)b.x+=count;
     else{b.x=right;b.wrap=this.autoWrap;}
+  }
+  emojiCombine(ch,code){
+    const a=this.lastCell,b=this.screen;
+    if(code!==0x200d&&code!==0xfe0f&&!emojiModifier(code)&&!a?.join)return false;
+    const valid=a&&a.screen===b&&b.grid[a.y]?.[a.x]===a.cell&&a.cell.widePair&&
+      b.grid[a.y]?.[a.x+1]?.widePair===a.cell.widePair&&b.grid[a.y][a.x+1].continuation;
+    const tail=valid?a.cell.ch.split("\u200d").at(-1):"";
+    const eligible=valid&&wideEmojiTail.test(tail)&&doubleCell(tail);
+    const append=part=>{
+      if([...a.cell.ch].length+[...part].length>MAX_CLUSTER_CODEPOINTS)return false;
+      const cell={...a.cell,ch:a.cell.ch+part};
+      b.grid[a.y][a.x]=cell;
+      a.cell=cell;
+      this.lastGraphic=cell.ch;
+      return true;
+    };
+    if(code===0x200d){
+      // Do not put an invisible format character in a physical cell.
+      // A joiner stays pending only until the next printable scalar;
+      // controls, screen switches and ordinary cursor moves clear it.
+      if(!eligible||a.join)this.lastCell=null;
+      else a.join=true;
+      return true;
+    }
+    if(a?.join){
+      a.join=false;
+      if(eligible&&extendedPictographic.test(ch)&&doubleCell(ch)&&append("\u200d"+ch))return true;
+      // The pending joiner was not a supported complete pair.
+      // Do not append it to an unrelated glyph; fall through normally.
+      return false;
+    }
+    if(eligible&&code===0xfe0f&&extendedPictographic.test(tail)){
+      append(ch);
+      return true;
+    }
+    if(valid&&emojiModifier(code)&&wideModifierBase.test(tail)&&doubleCell(tail)&&append(ch))return true;
+    return false;
   }
   combine(ch,code){
     // These marks change emoji presentation or width. They never get
@@ -792,7 +839,7 @@ export class TerminalModel {
       this.lastGraphic=null;
       return;
     }
-    if(last.marks===MAX_COMBINING_MARKS)return;
+    if(last.marks>=MAX_COMBINING_MARKS||[...last.cell.ch].length>=MAX_CLUSTER_CODEPOINTS)return;
     const next={...last.cell,ch:last.cell.ch+ch};
     b.grid[last.y][last.x]=next;
     last.cell=next;last.marks++;
@@ -1627,6 +1674,7 @@ export class TerminalModel {
       if(n===127||n>=128&&n<160)return;
       // Use the same bounded Unicode model for ordinary output; only
       // the VT52 graphics bank differs from the ANSI G0/G1 designations.
+      if(this.emojiCombine(ch,n))return;
       if(combiningMark.test(ch)){this.combine(ch,n);return;}
       const graphic=this.vt52Graphics?vt52Graphics.get(ch)??ch:ch;
       this.put(graphic);this.lastGraphic=graphic;return;
@@ -1713,6 +1761,7 @@ export class TerminalModel {
       return;
     }
     if(n>=32&&(n<127||n>=160)){
+      if(this.emojiCombine(ch,n))return;
       if(combiningMark.test(ch)){this.combine(ch,n);return;}
       const b=this.screen;
       const graphic=this.mapGraphic(ch,b.singleShift??b.gl);

@@ -2041,3 +2041,42 @@ console.log("APKC_TERMINAL_VT420_HORIZONTAL_INDEX_OK");
   w("\x1bc");assert.equal(m.keyboardFlags,0);assert.equal(m.screen.keyboardStack.length,0);
   console.log("APKC_TERMINAL_KITTY_DISAMBIGUATE_KEYS_STACK_LEGACY_BOUNDED_OK");
 }
+
+{
+  // UTS #51 / UAX #29: supported already-wide sequence components remain
+  // one two-cell glyph even across split UTF-8 writes and a delayed wrap.
+  const m=new TerminalModel(20,4),feed=s=>send(s,m);
+  const text="A👍🏽👩‍💻👨‍👩‍👧‍👦B";
+  const bytes=new TextEncoder().encode(text);
+  for(const byte of bytes)m.write(Uint8Array.of(byte));
+  assert.deepEqual(m.screen.grid[0].slice(0,8).map(c=>c.ch),["A","👍🏽","","👩‍💻","","👨‍👩‍👧‍👦","","B"]);
+  assert.equal(m.screen.x,8);
+  assert.equal(m.screen.grid[0][1].widePair,m.screen.grid[0][2].widePair);
+  assert.equal(m.screen.grid[0][3].widePair,m.screen.grid[0][4].widePair);
+  feed("\x1b[2;1H\x1b[31m👩🏿‍💻\x1b[2bZ");
+  assert.deepEqual(m.screen.grid[1].slice(0,7).map(c=>c.ch),["👩🏿‍💻","","👩🏿‍💻","","👩🏿‍💻","","Z"]);
+  assert.deepEqual(m.screen.grid[1].slice(0,6).map(c=>c.fg),[1,1,1,1,1,1]);
+  feed("\x1b[2;2H\x1b[P");
+  assert.deepEqual(m.screen.grid[1].slice(0,6).map(c=>c.ch),[" ","👩🏿‍💻","","👩🏿‍💻","","Z"]);
+  m.reset();feed("A".repeat(18)+"👩");assert(m.screen.wrap);
+  feed("‍💻");
+  assert.equal(m.screen.y,0);assert(m.screen.wrap);assert.equal(m.screen.grid[0][18].ch,"👩‍💻");
+  feed("Z");assert.equal(m.screen.y,1);assert.equal(m.screen.grid[1][0].ch,"Z");
+  // Resize and cursor motion must not attach to stale screen cells.
+  m.reset();feed("👩‍");m.resize(15,4);feed("💻");assert.equal(m.screen.x,4);
+  assert.deepEqual(m.screen.grid[0].slice(0,4).map(c=>c.ch),["👩","","💻",""]);
+  m.reset();feed("👩‍\x1b[2;1H💻");assert.equal(m.screen.grid[0][0].ch,"👩");assert.equal(m.screen.grid[1][0].ch,"💻");
+  m.reset();feed("👩‍\x1b[?1049h💻\x1b[?1049l💻");assert.deepEqual(m.screen.grid[0].slice(0,4).map(c=>c.ch),["👩","","💻",""]);
+  // Unknown/narrow bases and keycaps preserve the previous stable cell widths;
+  // a detached ZWJ does not add a phantom blank cell.
+  m.reset();feed("a‍b👩‍♥1\ufe0f\u20e3");
+  assert.deepEqual(m.screen.grid[0].slice(0,6).map(c=>c.ch),["a","b","👩","","♥","1"]);
+  assert.equal(m.screen.x,6);
+  m.reset();feed("👩‍‍‍💻");assert.deepEqual(m.screen.grid[0].slice(0,4).map(c=>c.ch),["👩","","💻",""]);
+  m.reset();feed("👍\ufe0f🏽Z");assert.equal(m.screen.grid[0][0].ch,"👍\ufe0f🏽");assert.equal(m.screen.grid[0][2].ch,"Z");
+  m.reset();feed("👩"+"‍👩".repeat(200));
+  assert(m.screen.grid.flat().every(c=>[...c.ch].length<=16),"bounded cluster length");
+  const cells=m.screen.grid.flat().filter(c=>c.ch.includes("👩"));
+  assert(cells.length>1&&cells.some(c=>[...c.ch].length>=15));
+  console.log("APKC_TERMINAL_UAX29_WIDE_EMOJI_CLUSTER_BOUNDED_SPLIT_WRAP_EDIT_AND_RESIZE_OK");
+}

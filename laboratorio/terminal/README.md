@@ -86,7 +86,8 @@ misma vista a una JVM en el invitado preparado con PTY.
 - Los escalares asignados W/F de [Unicode 15.0](https://www.unicode.org/reports/tr11/)
   ocupan dos celdas; el ancho ambiguo se mantiene en una. Hasta cuatro marcas
   no espaciadoras o envolventes contiguas se adjuntan sin avanzar. No se
-  combinan secuencias emoji, selectores de variación ni grafemas complejos.
+  combinan todos los grafemas complejos; la ruta acotada de emoji de dos celdas
+  se describe al final.
   En el selector Java, un toque en la rejilla abre el teclado móvil. La
   composición IME no se envía hasta confirmarse; si cambia el foco, el
   texto confirmado llega antes del aviso de salida de foco (modo 1004).
@@ -973,4 +974,41 @@ los límites de bytes, cantidad de imágenes o píxeles.
 
 ```sh
 node laboratorio/terminal/test-kitty-placement-browser.mjs
+```
+
+### Agrupación de emoji que ya ocupan dos celdas
+
+La [regla GB11 de Unicode UAX #29](https://www.unicode.org/reports/tr29/#Grapheme_Cluster_Boundaries)
+y las [secuencias emoji de UTS #51](https://www.unicode.org/reports/tr51/)
+indican uniones mediante ZWJ y modificadores de piel. Este subconjunto
+sólo combina pictogramas que la tabla de ancho existente ya clasifica
+como dos celdas: por ejemplo `👍🏽`, `👩‍💻` y `👨‍👩‍👧‍👦`.
+Se admite VS16 después de un pictograma ya ancho y un modificador
+con una base compatible. El ancho no cambia durante la composición:
+se conserva el par de celdas, el estilo, posición del cursor, salto
+pendiente y texto adyacente. El máximo total de la celda es 16 escalares;
+los combinantes ordinarios conservan también su límite de cuatro.
+
+Un ZWJ incompleto no ocupa una celda ni se publica solo: se descarta
+si la continuación no está admitida o si una orden, un cambio de
+pantalla o un cambio de tamaño cancela la unión. Los modificadores
+sin una base ancha compatible conservan su tratamiento como escalares
+independientes. No se ensanchan bases estrechas ni se promete
+segmentación completa de indicadores regionales, teclas emoji,
+selectores de variación arbitrarios o secuencias de otras escrituras.
+El navegador presenta el glifo compuesto dentro del mismo ancho
+de dos celdas; el diseño gráfico concreto depende de su fuente.
+No se accede al portapapeles ni al sistema anfitrión.
+
+La prueba Node comprueba UTF-8 fragmentado byte por byte, límite de
+longitud, REP, edición de ambas mitades, cursor, texto adyacente,
+salto pendiente, cambio de pantalla y tamaño. El test de Chromium
+usa posicionamiento y borrado de `tput -T xterm-256color` de ncurses
+y texto UTF-8 de un fixture propio de salida local; verifica dos
+celdas CSS por clúster, informes de cursor y edición en escritorio
+y vista táctil. No se afirma que la implementación de ncurses
+misma agrupe esos emoji.
+
+```sh
+node laboratorio/terminal/test-emoji-clusters-browser.mjs
 ```
