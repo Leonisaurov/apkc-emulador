@@ -18,7 +18,7 @@
 //     y `android:hint` como `pista` del campo vacío, sin contarla en la medida;
 //   - `android:background` y `android:textColor` (`#RGB`, `#ARGB`, `#RRGGBB`, `#AARRGGBB` o
 //     `@color/nombre` con el mapa de colores que también lee el panel), que el canvas usa al pintar;
-//     `android:textColorHint` entra en el mismo canal `colorTexto` cuando solo se ve la pista;
+//     `android:textColorHint` se publica como `colorPista`, independiente del texto normal;
 //   - `layout_width`/`layout_height` con `match_parent`, `wrap_content`, `Ndp` y `@dimen/…` (si el
 //     panel pasa el mapa `dimenes`; `preview.go:3626-3638` sigue la referencia en la tabla);
 //   - medidas con especificaciones (`preview.go:3743-3809`): `weight`, `weightSum`, el contenido de
@@ -356,7 +356,12 @@ function crearNodo(elemento, resolucion, strings, colores, dimenes, medirHoja, h
   // el texto. La medida NO la cuenta: `contenidoHoja` de `preview.go:3864` mide `Texto`, no `Pista`.
   const pista = resolverTexto(local(elemento.atributos, "hint"), strings, resolucion);
   const colorTextoDeclarado = colorDeCanvas(local(elemento.atributos, "textColor"), colores);
-  const colorPistaDeclarado = colorDeCanvas(local(elemento.atributos, "textColorHint"), colores);
+  // colorDeCanvas devuelve RGBA para atributos visuales CSS, pero el
+  // contrato colorPista del renderer (nodoVista de Go) recibe Android ARGB.
+  // Conservar el alfa original permite combinarlo con el fondo efectivo.
+  const colorPistaCanvas = colorDeCanvas(propios.get("textColorHint"), colores);
+  const colorPistaDeclarado = /^#[0-9a-f]{8}$/i.test(colorPistaCanvas)
+    ? "#" + colorPistaCanvas.slice(7) + colorPistaCanvas.slice(1, 7) : colorPistaCanvas;
   const nodo = {
     tipo,
     contenedor: tipoDeContenedor(elemento.nombre),
@@ -364,12 +369,10 @@ function crearNodo(elemento, resolucion, strings, colores, dimenes, medirHoja, h
     texto,
     pista,
     fondo: colorDeCanvas(local(elemento.atributos, "background"), colores),
-    // El color de la pista entra en el MISMO canal `colorTexto` que ya lee el pintor: no hay un
-    // segundo campo `colorPista` que pueda divergir. Si el nodo declara texto propio, manda el color
-    // del texto (la pista no se ve); si solo se ve la pista, manda `textColorHint`. Frontera
-    // declarada: `vista-previa.js` elige hoy la tinta de la pista por contraste con el campo, así
-    // que el color declarado viaja en el modelo pero el pintor todavía no lo aplica al glifo.
-    colorTexto: colorTextoDeclarado || (!texto && pista ? colorPistaDeclarado : ""),
+    // Igual que el modelo compilado: la pista nunca sustituye la tinta que
+    // usará el campo cuando el usuario empiece a escribir.
+    colorTexto: colorTextoDeclarado,
+    colorPista: colorPistaDeclarado,
     // El pintor comparte la apariencia por defecto con el emulador: lo declarado gana y lo que
     // falta cae al tema del aparato (texto de 14sp, botón gris, relleno del botón).
     tamTexto: String(local(elemento.atributos, "textSize") || "").trim(),

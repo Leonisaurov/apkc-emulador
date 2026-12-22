@@ -848,9 +848,10 @@ function aparienciaCampo(rect, alto, escala, tema) {
     }
     return normal;
   };
-  const pista = color(rect.colorPista, contraste >= 4.5 ? candidata : (l < 0.179 ? "#ffffff" : "#000000"));
+  const pistaNormal = contraste >= 4.5 ? candidata : (l < 0.179 ? "#ffffff" : "#000000");
+  const pista = color(rect.colorPista, pistaNormal);
   const raya = rect.fondoCampoPropio ? null : {
-    normal: color(rect.tinteCampo, pista),
+    normal: color(rect.tinteCampo, pistaNormal),
     activo: color(rect.tinteCampoActivo, ACENTO_MARCA),
     margen: Math.min(4*escala,Math.max(0,(rect.ancho-1)/2)),
     abajo: Math.min(7*escala, Math.max(0,alto-2*escala)), grosor:escala,

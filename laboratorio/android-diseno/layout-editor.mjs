@@ -181,7 +181,7 @@ const TIPOS = {
 // Los tipos que llevan texto visible (para ofrecer `android:text` y `textColor` en la ficha).
 const CON_TEXTO = /^(TextView|EditText|AutoCompleteTextView|CheckedTextView|TextInputEditText|Button|ImageButton|MaterialButton|AppCompatButton|CheckBox|RadioButton|Switch)$/;
 // Los campos de entrada con pista. `preview.go:2694` publica `android:hint` como `pista` y el pintor
-// ya lee `nodo.pista`; `textColorHint` entra en el mismo canal de color del modelo (vista-xml.js).
+// ya lee `nodo.pista`; `textColorHint` se publica por separado como colorPista (vista-xml.mjs).
 const CON_PISTA = /^(EditText|TextInputEditText|AutoCompleteTextView)$/;
 // Las vistas que admiten una imagen: `android:src`. La descripción accesible NO se ofrece: nadie
 // la consume en el pintor ni en el emulador (O7).
