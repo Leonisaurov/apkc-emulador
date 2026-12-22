@@ -142,12 +142,26 @@ export function posicionarRectEditable(textoAndroid, canvas, pintado, r, {
   const tonoValido = c => typeof c === 'string' && /^#[0-9a-f]{6}$/i.test(c);
   const fondo = [visto.fondo,r.fondo].find(tonoValido) || '#ffffff';
   const texto = [visto.texto,r.colorTexto].find(tonoValido) || '#30323a';
+  // El lienzo centra la tinta en el interior del padding vertical, no
+  // en la caja exterior. Conservar ese interior evita que el texto salte
+  // al recibir foco, también cuando parte del padding queda recortada.
+  let arriba = Math.max(0,(Number(r.relleno?.arr)||0)*escala*sy-(dentro.y-rect.y));
+  let abajoRelleno = Math.max(0,(Number(r.relleno?.aba)||0)*escala*sy-(rect.y+rect.alto-dentro.y-dentro.alto));
+  // En rects degenerados, el padding CSS no debe ensanchar el overlay
+  // más allá de la caja que realmente se pintó.
+  const maxRelleno = Math.max(0,dentro.alto-1);
+  if (arriba + abajoRelleno > maxRelleno) {
+    const factor = maxRelleno / (arriba + abajoRelleno);
+    arriba *= factor;
+    abajoRelleno *= factor;
+  }
   Object.assign(textoAndroid.style, {
     left:dentro.x+'px', top:dentro.y+'px', width:dentro.ancho+'px', height:dentro.alto+'px',
     fontSize:font+'px', fontFamily:visto.fuente || 'system-ui, sans-serif', fontWeight:r.peso || '400',
     backgroundColor:fondo, color:texto, caretColor:texto,
     paddingLeft:Math.max(0,(Number(r.relleno?.izq)||0)*escala*sx-(dentro.x-rect.x))+'px',
     paddingRight:Math.max(0,(Number(r.relleno?.der)||0)*escala*sx)+'px',
+    paddingTop:arriba+'px', paddingBottom:abajoRelleno+'px',
   });
   const raya = visto.raya;
   const lineaVisible = raya && tonoValido(raya.activo) &&
