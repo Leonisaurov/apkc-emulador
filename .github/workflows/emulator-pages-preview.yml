@@ -44,6 +44,7 @@ jobs:
           node laboratorio/prueba-texto-filas-android.mjs
           node laboratorio/prueba-gestos-android.mjs
           node laboratorio/prueba-registro-invitado.mjs
+          node laboratorio/prueba-campo-guardado.mjs
           node laboratorio/prueba-archivo-compartido.mjs
           cd web-pages-build/apkc
           go test -mod=readonly -count=1 -run '^Test(PuenteCompartir.*|DialogoXMLExponeContenidoYAccionesVisibles|DialogoCustomPublicaArbolYConservaCallback|IconoLocalDePaqueteRespetaDuenioYLimites|ExportacionLocalProviderYChooser|LaListaVaciaNoReviveCapturasNiPierdeElDialogoActivo)$' .

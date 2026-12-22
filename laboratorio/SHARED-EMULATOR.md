@@ -77,3 +77,23 @@ La ausencia del botón no demuestra compatibilidad total.
 `montarSuperficieAndroid` lo monta automáticamente; el laboratorio habitual
 usa el mismo controlador. La interfaz usa `.apkc-abrir-limitaciones` y
 `.apkc-limitaciones` para estilos opcionales del host.
+
+## Campos de texto en superficies guardadas (A6.1)
+
+`montarSuperficieAndroid({edicionTexto:true})` monta el mismo input nativo de
+`campo-editable.js` sobre los rectángulos ya pintados. El campo se identifica
+por actividad, ID de ejecución único visible, tipo editable y recurso; se
+rechazan IDs ambiguos aunque uno esté oculto. El valor anterior se obtiene
+del propio nodo y sus capturas (incluido texto vacío). Enter guarda el valor
+sin perder el foco, Escape descarta el borrador y el IME no manda composición
+provisional. Al pulsar una vista se confirma primero el texto y se vuelve a
+comprobar el destino en el modelo repintado antes del clic.
+
+El anfitrión debe ofrecer la orden tipada `escribir` con la concesión de
+sesión, revisión del modelo, campo y valor anterior verificados. La entrada
+se limita a 4096 unidades UTF-16 y 16 KiB UTF-8, sin NUL. No admite comandos
+genéricos, rutas del anfitrión, ni escritura sobre controles no editables.
+Esta fase cubre Activity EditText; no afirma edición ni dismiss dentro de
+diálogos modales, desplazamiento nuevo, campos largos ni toda la interacción
+Android. El anfitrión ofrece el estilo de placeholder mediante
+`.apkc-campo-editable-compartido::placeholder`.

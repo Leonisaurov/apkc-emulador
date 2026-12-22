@@ -163,3 +163,62 @@ export function posicionarRectEditable(textoAndroid, canvas, pintado, r, {
   textoAndroid.style.setProperty('--android-pista',tonoValido(visto.pista) ? visto.pista : texto);
   return true;
 }
+
+// Contrato de campos para superficies guardadas. La identidad sale del
+// modelo vivo crudo, no de una ruta/orden del anfitrión. No admite diálogos
+// todavía ni IDs ambiguos (incluidos duplicados ocultos).
+const TIPOS_GUARDADOS=new Set(["EditText","AutoCompleteTextView","MultiAutoCompleteTextView","TextInputEditText"]);
+export function textoGuardadoValido(valor) {
+  return typeof valor==="string"&&valor.length<=4096&&!valor.includes("\0")&&
+    new TextEncoder().encode(valor).length<=16384;
+}
+export function campoModeloGuardado(modelo,vista) {
+  if(!modelo?.actividad||modelo.dialogoVista||modelo.ejecucion?.menu?.abierto||
+     typeof vista!=="string"||!/^[a-zA-Z0-9_][a-zA-Z0-9_:/.-]{0,127}$/.test(vista))return null;
+  // --escribir acepta id/nombre, hexadecimal, decimal y referencias de
+  // vistas dinámicas. Nunca interpretar varias barras como parte de un ID.
+  if(vista.includes("/")&&!/^id\/[a-zA-Z0-9_.-]+$/.test(vista))return null;
+  const pendientes=[[modelo.raiz,true]],vistos=new Set();
+  let encontrado=null,total=0;
+  while(pendientes.length) {
+    const [n,padreVisible]=pendientes.pop();
+    if(!n||typeof n!=="object"||vistos.has(n))continue;
+    vistos.add(n);if(++total>10000)return null;
+    const visible=padreVisible&&n.visible!==false&&n.visibilidad!=="gone"&&n.visibilidad!=="invisible";
+    if(n.idRef===vista) {
+      if(encontrado)return null;
+      encontrado={n,visible};
+    }
+    const hijos=Array.isArray(n.hijos)?n.hijos:[];
+    if(total+pendientes.length+hijos.length>10000)return null;
+    for(const h of hijos)pendientes.push([h,visible]);
+  }
+  if(!encontrado?.visible||!TIPOS_GUARDADOS.has(encontrado.n.tipo))return null;
+  const n=encontrado.n;
+  let valor=typeof n.textoDinamico==="string"?n.textoDinamico:typeof n.texto==="string"?n.texto:"";
+  const capturas=modelo.ejecucion?.capturas;
+  if(Array.isArray(capturas))for(const c of capturas.slice(-10000)) {
+    if(c?.idRef===vista&&["TextView.setText","TextView.append","usuario.escribir"].includes(c.origen)&&typeof c.texto==="string")
+      valor=c.texto;
+  }
+  if(!textoGuardadoValido(valor))return null;
+  return {vista,actividad:modelo.actividad,tipo:n.tipo,recurso:typeof n.id==="string"?n.id:"",
+    valor,pista:typeof n.pista==="string"?n.pista.slice(0,512):""};
+}
+export function campoGuardadoEnPunto(dibujo,modelo,x,y) {
+  if(!dibujo?.valida||!Number.isFinite(x)||!Number.isFinite(y)||modelo?.dialogoVista||modelo?.ejecucion?.menu?.abierto)return null;
+  const arriba=dibujo.decor?.arriba||0,abajo=dibujo.decor?.abajo||0;
+  if(y<arriba||y>=dibujo.alto-abajo)return null;
+  y-=arriba;
+  let elegido=null;
+  for(const r of dibujo.rects||[]) {
+    if(!TIPOS_GUARDADOS.has(r.tipo)||!r.idRef||x<r.x||y<r.y||x>=r.x+r.ancho||y>=r.y+r.alto)continue;
+    if(r.clip&&(x<r.clip.x||y<r.clip.y||x>=r.clip.x+r.clip.ancho||y>=r.clip.y+r.clip.alto))continue;
+    if(!elegido||r.profundidad>=elegido.profundidad)elegido=r;
+  }
+  if(!elegido)return null;
+  // Una única búsqueda de modelo; si el campo superior es ambiguo no
+  // se elige silenciosamente otro campo que esté pintado detrás.
+  const campo=campoModeloGuardado(modelo,elegido.idRef);
+  return {campo:campo&&campo.tipo===elegido.tipo&&campo.recurso===(elegido.id||"")?campo:null,rect:elegido};
+}

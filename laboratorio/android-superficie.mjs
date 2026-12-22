@@ -1,9 +1,10 @@
 import {crearSesionAndroid} from "./android-session.mjs";
+import {montarCampoEditable,posicionarRectEditable,campoGuardadoEnPunto,campoModeloGuardado,textoGuardadoValido} from "./campo-editable.js";
 import {mountEmulatorControls,montarLimitacionesAndroid,montarRegistroInvitadoAndroid} from "./shared-emulator.mjs";
 
 // Surface only. The owner supplies the APK reference, rendering policy and
 // transport; no cross-frame bridge, network, worker creation or OPFS here.
-export function montarSuperficieAndroid(root, {clave, transporte, obtenerReferencia, pintar, vistaEnPunto, referenciaReinicio, adaptarMenu, elegirRecursos, adaptarPermisos, pantallaCompleta=false} = {}) {
+export function montarSuperficieAndroid(root, {clave, transporte, obtenerReferencia, pintar, vistaEnPunto, referenciaReinicio, adaptarMenu, elegirRecursos, adaptarPermisos, pantallaCompleta=false, edicionTexto=false} = {}) {
   if (!root?.ownerDocument || ![obtenerReferencia,pintar,vistaEnPunto].every(fn=>typeof fn==="function"))
     throw new TypeError("Faltan los adaptadores de la superficie Android.");
   const controller=crearSesionAndroid({clave,transporte});
@@ -44,13 +45,65 @@ export function montarSuperficieAndroid(root, {clave, transporte, obtenerReferen
   }
   dom.append(botones);
   if(listaMenu)dom.append(listaMenu);
-  dom.append(canvas,estado);
+  const entrada=edicionTexto===true?doc.createElement("input"):null;
+  dom.append(canvas);
+  if(entrada){
+    entrada.className="apkc-campo-editable-compartido";
+    entrada.maxLength=4096;entrada.style.zIndex="40";
+    dom.append(entrada);
+  }
+  dom.append(estado);
   const limitaciones=montarLimitacionesAndroid(dom);
   const registroInvitado=montarRegistroInvitadoAndroid(dom);
   root.append(dom);
   const listeners=new AbortController();
   let dibujo=null, modeloDibujado=null, pending=false, ultimaMedida="", error="";
-  let disposing=null, referenciaActiva=null;
+  let disposing=null, referenciaActiva=null, campo=null, guardando=null;
+  function cerrarCampo() {campo=null;guardando=null;editorTexto?.cerrar();}
+  function posicionCampo(){
+    if(!campo||!dibujo?.valida)return false;
+    const r=(dibujo.rects||[]).find(z=>z.idRef===campo.vista&&z.tipo===campo.tipo&&(z.id||"")===campo.recurso);
+    return !!r&&posicionarRectEditable(entrada,canvas,dibujo,r,{bajada:dibujo.decor?.arriba||0});
+  }
+  function vigenteCampo(c,s=controller.estado()){
+    return !!c&&s.visible&&s.fase==="lista"&&s.sesion===c.sesion&&s.modelo===c.modelo;
+  }
+  function abrirCampo(e,x,y){
+    const s=controller.estado(),encontrado=campoGuardadoEnPunto(dibujo,s.modelo,x,y);
+    if(!encontrado?.campo)return false;
+    if(campo?.vista===encontrado.campo.vista&&vigenteCampo(campo,s)){entrada.focus({preventScroll:true});return true;}
+    cerrarCampo();
+    campo={...encontrado.campo,borrador:encontrado.campo.valor,modelo:s.modelo,sesion:s.sesion};
+    if(!posicionCampo()){cerrarCampo();return false;}
+    editorTexto.abrir({valor:campo.valor,pista:campo.pista,etiqueta:campo.pista||"Editar texto Android",origenX:e.clientX});
+    return true;
+  }
+  async function guardarCampo(mantener=false){
+    const c=campo;if(!c)return;
+    if(!vigenteCampo(c)||!textoGuardadoValido(c.borrador)){cerrarCampo();throw Error("El campo Android cambió.");}
+    const valor=c.borrador;
+    if(valor===c.valor){if(!mantener)cerrarCampo();return;}
+    if(!mantener)cerrarCampo();else{guardando=c;entrada.readOnly=true;}
+    try{
+      const nuevo=await controller.ordenar(c.sesion,"escribir",{vista:c.vista,actividad:c.actividad,
+        tipo:c.tipo,recurso:c.recurso,esperado:c.valor,texto:valor});
+      if(mantener&&campo===c){
+        const actual=campoModeloGuardado(nuevo,c.vista);
+        if(!actual||actual.actividad!==c.actividad||actual.tipo!==c.tipo||actual.recurso!==c.recurso){cerrarCampo();return;}
+        Object.assign(c,actual,{modelo:nuevo,borrador:actual.valor});
+        // No cambiar selección nativa si el invitado conservó lo tecleado.
+        if(entrada.value!==actual.valor)entrada.value=actual.valor;
+      }
+    }catch(e){cerrarCampo();throw e;}
+    finally{guardando=null;entrada.readOnly=false;if(campo&&!posicionCampo())cerrarCampo();}
+  }
+  const editorTexto=entrada?montarCampoEditable(entrada,{
+    activo:()=>!!campo,
+    cambiar:valor=>{if(campo&&!guardando)campo.borrador=valor;},
+    confirmar:()=>void operar(()=>guardarCampo(true),"No se pudo guardar el texto Android."),
+    cancelar:()=>cerrarCampo(),
+    perderFoco:()=>void operar(()=>guardarCampo(),"No se pudo guardar el texto Android."),
+  }):null;
   const menu=botonMenu?adaptarMenu(botonMenu,listaMenu,{
     abrir:()=>pedirMenu("menu"),
     cerrar:()=>pedirMenu("atras"),
@@ -68,12 +121,14 @@ export function montarSuperficieAndroid(root, {clave, transporte, obtenerReferen
     const s=controller.estado();
     if(pending||s.ocupada||!s.visible||s.fase!=="lista"||!s.modelo||s.modelo.dialogoVista)return;
     void operar(async()=>{
+      await guardarCampo();
+      if(controller.estado().sesion!==s.sesion)return;
       await controller.ordenar(s.sesion,accion,vista?{vista}:undefined);
       if(accion==="menu"&&!menu.visible())error="La app no publicó un menú de opciones.";
     },"Android no respondió al menú.");
   }
   if(menu)dom.addEventListener("keydown",event=>{
-    if(event.key!=="Escape"||!menu.visible())return;
+    if(event.defaultPrevented||event.key!=="Escape"||!menu.visible())return;
     event.preventDefault();event.stopPropagation();
     pedirMenu("atras");
   },{signal:listeners.signal});
@@ -109,7 +164,7 @@ export function montarSuperficieAndroid(root, {clave, transporte, obtenerReferen
     sincronizarPantalla();
     doc.addEventListener("fullscreenchange",sincronizarPantalla,{signal:listeners.signal});
     doc.addEventListener("keydown",event=>{
-      if(event.key==="Escape"&&dom.classList.contains(claseExpandida))
+      if(!event.defaultPrevented&&event.key==="Escape"&&dom.classList.contains(claseExpandida))
         void reducirPantalla().catch(()=>{});
     },{signal:listeners.signal});
   }
@@ -138,6 +193,7 @@ export function montarSuperficieAndroid(root, {clave, transporte, obtenerReferen
     if(pantalla&&(!s.visible||s.fase!=="lista")&&ampliada())
       void reducirPantalla().catch(()=>{});
     pintarAhora(s);
+    if(campo&&(!s.visible||s.sesion!==campo.sesion||(!guardando&&!vigenteCampo(campo,s))||!posicionCampo()))cerrarCampo();
   }
   const unsub=controller.suscribir(actualizar);
   const toolbar=mountEmulatorControls(botones,{
@@ -148,7 +204,7 @@ export function montarSuperficieAndroid(root, {clave, transporte, obtenerReferen
       },
       subscribe:fn=>controller.suscribir(fn),
     },
-    actions:{back:()=>controller.ordenar(controller.estado().sesion,"atras"),
+    actions:{back:()=>operar(async()=>{await guardarCampo();await controller.ordenar(controller.estado().sesion,"atras");},"Android no respondió.") ,
       fullscreen:pantalla?alternarPantalla:null, reload:recargar?pedirRecursos:null},
   },{existing:{back:atras,fullscreen:pantalla,reload:recargar},reportStatus:texto=>{error=texto;actualizar();}});
   async function operar(fn,fallo) {
@@ -193,25 +249,50 @@ export function montarSuperficieAndroid(root, {clave, transporte, obtenerReferen
   reiniciar?.addEventListener("click",event=>{
     if(!event.isTrusted||reiniciar.disabled)return;
     const ref=referenciaActiva;
-    void operar(()=>controller.abrir(ref),"No se pudo reiniciar la misma APK.");
+    cerrarCampo();void operar(()=>controller.abrir(ref),"No se pudo reiniciar la misma APK.");
   },{signal:listeners.signal});
   cerrar.addEventListener("click",()=>void operar(async()=>{
-    referenciaActiva=null;
+    referenciaActiva=null;cerrarCampo();
     await controller.cerrar();
   },"No se confirmó el cierre."),{signal:listeners.signal});
+  // Un toque al lienzo no debe disparar blur antes de saber qué vista se
+  // pulsó. Así una sola operación guarda el texto y después entrega el clic.
+  const conservarFocoAntesDeOrden=event=>{
+    if(campo&&event.isPrimary&&event.button===0)event.preventDefault();
+  };
+  canvas.addEventListener("pointerdown",conservarFocoAntesDeOrden,{signal:listeners.signal});
+  botones.addEventListener("pointerdown",conservarFocoAntesDeOrden,{signal:listeners.signal});
   canvas.addEventListener("click",event=>{
     const s=controller.estado();
-    if(!event.isTrusted||s.ocupada||!s.visible||canvas.hidden||!dibujo||modeloDibujado!==s.modelo)return;
-    const bounds=canvas.getBoundingClientRect();
-    if(!bounds.width||!bounds.height)return;
-    const x=(event.clientX-bounds.left)*dibujo.ancho/bounds.width;
-    const y=(event.clientY-bounds.top)*dibujo.alto/bounds.height;
-    const vista=vistaEnPunto(dibujo,x,y);
-    if(typeof vista==="string"&&vista)
-      void operar(()=>controller.ordenar(s.sesion,"pulsar",{vista}),"Android no respondió al toque.");
+    if(!event.isTrusted||event.button!==0||pending||s.ocupada||!s.visible||canvas.hidden||!dibujo||modeloDibujado!==s.modelo)return;
+    const punto=()=>{
+      const bounds=canvas.getBoundingClientRect();
+      if(!bounds.width||!bounds.height||!dibujo)return null;
+      return {x:(event.clientX-bounds.left)*dibujo.ancho/bounds.width,y:(event.clientY-bounds.top)*dibujo.alto/bounds.height};
+    };
+    const p=punto();if(!p)return;
+    const editable=entrada&&campoGuardadoEnPunto(dibujo,s.modelo,p.x,p.y);
+    if(editable&&!campo){abrirCampo(event,p.x,p.y);return;}
+    if(editable?.campo&&campo?.vista===editable.campo.vista){entrada.focus({preventScroll:true});return;}
+    const vista=editable?null:vistaEnPunto(dibujo,p.x,p.y);
+    if(!campo&&!vista)return;
+    void operar(async()=>{
+      await guardarCampo(); // si falla o caduca, NO se envía el clic
+      const actual=controller.estado(),q=punto();
+      if(!q||actual.sesion!==s.sesion||modeloDibujado!==actual.modelo)return;
+      if(editable){
+        const ahora=campoGuardadoEnPunto(dibujo,actual.modelo,q.x,q.y);
+        if(editable.campo&&ahora?.campo?.vista===editable.campo.vista)abrirCampo(event,q.x,q.y);
+      }else if(vista&&vistaEnPunto(dibujo,q.x,q.y)===vista)
+        await controller.ordenar(s.sesion,"pulsar",{vista});
+    },"Android no respondió al toque o al texto.");
   },{signal:listeners.signal});
+  const moverCampo=()=>{if(campo&&!posicionCampo())cerrarCampo();};
+  doc.defaultView?.addEventListener("scroll",moverCampo,{capture:true,signal:listeners.signal});
+  doc.defaultView?.visualViewport?.addEventListener("resize",moverCampo,{signal:listeners.signal});
+  doc.defaultView?.visualViewport?.addEventListener("scroll",moverCampo,{signal:listeners.signal});
   const Resize=doc.defaultView.ResizeObserver;
-  const observe=Resize?new Resize(()=>{if(!disposing)pintarAhora();}):null;
+  const observe=Resize?new Resize(()=>{if(!disposing){pintarAhora();moverCampo();}}):null;
   observe?.observe(canvas);
   actualizar();
   return Object.freeze({
@@ -220,7 +301,7 @@ export function montarSuperficieAndroid(root, {clave, transporte, obtenerReferen
     visible:controller.visible,
     dispose(){
       if(disposing)return disposing;
-      listeners.abort();observe?.disconnect();unsub();toolbar.dispose();permisos?.dispose();limitaciones.dispose();registroInvitado.dispose();
+      cerrarCampo();listeners.abort();observe?.disconnect();unsub();toolbar.dispose();permisos?.dispose();limitaciones.dispose();registroInvitado.dispose();
       if(pantalla&&ampliada())void reducirPantalla().catch(()=>{});
       dom.remove();
       disposing=controller.destruir();

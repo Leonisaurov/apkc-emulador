@@ -5,7 +5,7 @@ const server = http.createServer((req, res) => {
     res.setHeader('Content-Type', 'text/html');
     return res.end('<meta name="viewport" content="width=device-width"><div id="studio"><canvas></canvas></div><div id="standalone"><canvas></canvas></div>');
   }
-  if (!['/shared-emulator.mjs','/android-superficie.mjs','/android-session.mjs'].includes(req.url)) return res.writeHead(404).end();
+  if (!['/shared-emulator.mjs','/android-superficie.mjs','/android-session.mjs','/campo-editable.js'].includes(req.url)) return res.writeHead(404).end();
   res.setHeader('Content-Type', 'text/javascript');
   res.end(fs.readFileSync(__dirname + req.url));
 });
