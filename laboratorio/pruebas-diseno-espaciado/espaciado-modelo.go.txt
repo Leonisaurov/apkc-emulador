@@ -1,0 +1,51 @@
+package main
+
+// Fixture sin código ejecutable: el mismo XML se transforma a AXML compilado
+// y lo lee el modelo real del emulador. No es un JSON esperado escrito a mano.
+import (
+ "encoding/xml"
+ "encoding/json"
+ "os"
+ "testing"
+ "strings"
+ "io"
+)
+func TestEmitDisenoEspaciado(t *testing.T){
+ entrada,e:=os.Open(os.Getenv("ESPACIADO_XML"));if e!=nil{t.Fatal(e)};defer entrada.Close()
+ d:=xml.NewDecoder(entrada)
+ // Constantes android.R.attr del SDK 34 (javap -constants).
+ ids:=map[string]uint32{"gravity":16842927,"layout_gravity":16842931,
+ "layout_height":16842997,"layout_width":16842996,"orientation":16842948,"text":16843087,
+ "layout_margin":16842998,"layout_marginBottom":16843002,"layout_marginEnd":16843702,
+ "layout_marginHorizontal":16844091,"layout_marginLeft":16842999,"layout_marginRight":16843001,
+ "layout_marginStart":16843701,"layout_marginTop":16843000,"layout_marginVertical":16844092,
+ "padding":16842965,"paddingBottom":16842969,"paddingEnd":16843700,"paddingHorizontal":16844093,
+ "paddingLeft":16842966,"paddingRight":16842968,"paddingStart":16843699,"paddingTop":16842967,"paddingVertical":16844094}
+ var raiz *elementoEscribir
+ var pila []*elementoEscribir
+ for {
+  tok,e:=d.Token();if e==io.EOF{break};if e!=nil{t.Fatal(e)}
+  switch n:=tok.(type){
+   case xml.StartElement:
+    nodo:=&elementoEscribir{nombre:n.Name.Local,linea:1}
+    for _,a:=range n.Attr{
+     if a.Name.Space!=uriAndroid{continue}
+     id,ok:=ids[a.Name.Local];if !ok{t.Fatalf("atributo inesperado %s",a.Name.Local)}
+     at:=atributoEscribir{ns:"android",nombre:a.Name.Local,id:id,tipo:tipoCadena,texto:a.Value}
+     if a.Name.Local=="layout_width"||a.Name.Local=="layout_height"{
+      switch a.Value{case "match_parent":at.tipo=tipoEnteroDec;at.datos=0xffffffff;case "wrap_content":at.tipo=tipoEnteroDec;at.datos=0xfffffffe}
+     }
+     if a.Name.Local=="orientation"{at.tipo=tipoEnteroDec;if a.Value=="vertical"{at.datos=1}else if a.Value!="horizontal"{t.Fatal("orientacion inesperada")}}
+     if strings.HasSuffix(a.Name.Local,"gravity"){if bits,ok:=bitsDeGravityDeTexto(a.Value);ok{at.tipo=tipoEnteroHex;at.datos=uint32(bits)}}
+     nodo.attrs=append(nodo.attrs,at)
+    }
+    if len(pila)==0{raiz=nodo}else{p:=pila[len(pila)-1];p.hijos=append(p.hijos,nodo)}
+    pila=append(pila,nodo)
+   case xml.EndElement:pila=pila[:len(pila)-1]
+  }
+ }
+ apk:=apkConLayout(t,documentoAXML{ns:[]declaracionNS{{prefijo:"android",uri:uriAndroid,linea:1}},utf8:true,raiz:raiz})
+ modelo,e:=modeloVistaDeAPK(apk,"");if e!=nil{t.Fatal(e)}
+ b,e:=json.Marshal(modelo);if e!=nil{t.Fatal(e)}
+ if e=os.WriteFile(os.Getenv("ESPACIADO_MODELO"),b,0600);e!=nil{t.Fatal(e)}
+}

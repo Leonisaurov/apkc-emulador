@@ -261,37 +261,27 @@ function resolverEspaciado(atributos, heredados) {
   return { prefijos, propios };
 }
 
-export function paddingDe(nodo) {
+// La misma precedencia que contextoVista.ladosDe en el modelo compilado:
+// general, eje, relativo (LTR) y físico. Un 0 explícito también sustituye
+// al valor previo; no se suma un eje al relleno general.
+function ladosDeEspaciado(nodo, prefijo) {
   const dimenes = nodo && nodo.dimenes;
-  const general = longitud(espaciado(nodo, "padding"), dimenes);
-  const horizontal = longitud(espaciado(nodo, "paddingHorizontal"), dimenes);
-  const vertical = longitud(espaciado(nodo, "paddingVertical"), dimenes);
-  const lados = (nombre, respaldo) => {
-    const valor = espaciado(nodo, nombre);
-    return valor ? longitud(valor, dimenes) : respaldo;
-  };
-  return {
-    izq: lados("paddingLeft", lados("paddingStart", general + horizontal)),
-    der: lados("paddingRight", lados("paddingEnd", general + horizontal)),
-    arriba: lados("paddingTop", general + vertical),
-    abajo: lados("paddingBottom", general + vertical),
-  };
+  const resultado = { izq: 0, der: 0, arriba: 0, abajo: 0 };
+  function aplicar(sufijo, lados) {
+    const valor = aDp(espaciado(nodo, prefijo + sufijo), dimenes);
+    if (valor !== null) for (const lado of lados) resultado[lado] = valor;
+  }
+  aplicar("", ["izq", "der", "arriba", "abajo"]);
+  aplicar("Horizontal", ["izq", "der"]);
+  aplicar("Vertical", ["arriba", "abajo"]);
+  aplicar("Start", ["izq"]); aplicar("End", ["der"]);
+  aplicar("Left", ["izq"]); aplicar("Right", ["der"]);
+  aplicar("Top", ["arriba"]); aplicar("Bottom", ["abajo"]);
+  return resultado;
 }
 
-function margenDe(nodo) {
-  const dimenes = nodo && nodo.dimenes;
-  const general = longitud(espaciado(nodo, "layout_margin"), dimenes);
-  const lados = (nombre, respaldo) => {
-    const valor = espaciado(nodo, nombre);
-    return valor ? longitud(valor, dimenes) : respaldo;
-  };
-  return {
-    izq: lados("layout_marginLeft", lados("layout_marginStart", general)),
-    der: lados("layout_marginRight", lados("layout_marginEnd", general)),
-    arriba: lados("layout_marginTop", general),
-    abajo: lados("layout_marginBottom", general),
-  };
-}
+export function paddingDe(nodo) { return ladosDeEspaciado(nodo, "padding"); }
+function margenDe(nodo) { return ladosDeEspaciado(nodo, "layout_margin"); }
 
 function esBoton(tipo) {
   return /^(Button|ImageButton|MaterialButton|AppCompatButton)$/.test(tipo);
@@ -650,7 +640,7 @@ function colocarLineal(nodo, vertical) {
         x = nodo.rect.x + pad.izq + interiorAncho - h.med.ancho + m.izq - m.der;
       }
       colocar(h, x, cursor + m.arriba);
-      cursor += h.med.alto + m.abajo;
+      cursor += m.arriba + h.med.alto + m.abajo;
     } else {
       let y = nodo.rect.y + pad.arriba + m.arriba;
       const gv = gravedadHijo(h, gravedad).vertical;
@@ -660,7 +650,7 @@ function colocarLineal(nodo, vertical) {
         y = nodo.rect.y + pad.arriba + interiorAlto - h.med.alto + m.arriba - m.abajo;
       }
       colocar(h, cursor + m.izq, y);
-      cursor += h.med.ancho + m.der;
+      cursor += m.izq + h.med.ancho + m.der;
     }
   }
 }
