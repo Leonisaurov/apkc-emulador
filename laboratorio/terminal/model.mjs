@@ -146,6 +146,9 @@ const styleFields=new Map([[1,"bold"],[2,"faint"],[3,"italic"],[4,"underline"],[
 const MAX_COMBINING_MARKS=4;
 const combiningMark=/^[\p{Mn}\p{Me}]$/u;
 const emojiVariation=code=>code===0x20e3||(code>=0xfe00&&code<=0xfe0f)||(code>=0xe0100&&code<=0xe01ef);
+// DEC VT52 special graphics positions used by the vt52 ACS entry.
+const vt52Graphics=new Map([["h","→"],["k","↓"],["a","█"],["f","°"],["g","±"],
+  ["l","⎺"],["n","⎻"],["p","─"],["r","⎼"],["s","⎽"]]);
 const specialGraphics=Array.from("◆▒␉␌␍␊°±␤␋┘┐┌└┼⎺⎻─⎼⎽├┤┴┬│≤≥π≠£·");
 const clamp=(n,min,max)=>Math.min(max,Math.max(min,n));
 const dim=(n,max)=>Number.isFinite(n)?clamp(Math.trunc(n),1,max):1;
@@ -166,7 +169,7 @@ export class TerminalModel {
     this.main=this.newScreen();
     this.clearAlternate();
     this.historyVersion=0;this.clearScrollback();
-    this.attr=normal;this.attributeExtent=1;this.leftRightMarginMode=false;
+    this.attr=normal;this.attributeExtent=1;this.leftRightMarginMode=false;this.vt52Mode=false;this.vt52Graphics=false;this.ansiBeforeVt52=null;
     this.styleStack=[];this.styleOverflow=0;this.savedDecModes=new Map();
     this.cursorVisible=true;this.cursorVeryVisible=false;this.cursorStyle=2;this.linuxCursorHidden=false;this.applicationCursor=false;this.applicationKeypad=false;this.bracketedPaste=false;this.focusReporting=false;this.synchronizedOutput=false;this.alternateScroll=false;this.autoWrap=true;this.insertMode=false;this.newLineMode=false;this.backarrowSendsBs=false;this.reverseScreen=false;
     this.bell=false;this.mouseModeVersion=0;this.resetMouseModes();
@@ -230,6 +233,57 @@ export class TerminalModel {
     const b=this.screen,limit=this.horizontalLimit(delta<0);
     this.cursor(delta<0?Math.max(b.x+delta,limit):Math.min(b.x+delta,limit),b.y);
   }
+  enterVt52(){
+    if(this.vt52Mode)return;
+    const b=this.screen;
+    this.ansiBeforeVt52={attr:this.attr,autoWrap:this.autoWrap,insertMode:this.insertMode,
+      newLineMode:this.newLineMode,applicationCursor:this.applicationCursor,applicationKeypad:this.applicationKeypad,
+      cursorVisible:this.cursorVisible,linuxCursorHidden:this.linuxCursorHidden,
+      origin:b.origin,top:b.top,bottom:b.bottom,left:b.left,right:b.right};
+    this.vt52Mode=true;this.vt52Graphics=false;
+    this.attr=normal;this.autoWrap=false;this.insertMode=false;this.newLineMode=false;
+    this.applicationCursor=false;this.applicationKeypad=false;this.cursorVisible=true;this.linuxCursorHidden=false;
+    // No ANSI mouse/focus, bracketed paste or synchronization is negotiated
+    // in VT52; do not retain those wire actions across the explicit switch.
+    this.resetMouseModes();this.focusReporting=false;this.bracketedPaste=false;
+    this.synchronizedOutput=false;this.alternateScroll=false;
+    b.origin=false;b.top=0;b.bottom=this.rows-1;b.left=0;b.right=this.cols-1;b.wrap=false;
+  }
+  leaveVt52(){
+    if(!this.vt52Mode)return;
+    const b=this.screen,s=this.ansiBeforeVt52;
+    this.vt52Mode=false;this.vt52Graphics=false;this.ansiBeforeVt52=null;
+    if(s){
+      const {origin,top,bottom,left,right,...modes}=s;
+      Object.assign(this,modes);
+      b.top=top;b.bottom=bottom;b.left=left;b.right=right;b.origin=origin;
+      this.cursor(b.x,b.y);
+    }
+  }
+  vt52Control(ch,replies){
+    const b=this.screen;
+    this.resetParser();
+    switch(ch){
+      case "A":this.cursor(b.x,b.y-1);break;
+      case "B":this.cursor(b.x,b.y+1);break;
+      case "C":this.cursor(b.x+1,b.y);break;
+      case "D":this.cursor(b.x-1,b.y);break;
+      case "H":this.cursor(0,0);break;
+      case "I":this.reverseIndex();break;
+      case "J":this.erase(0,true);break;
+      case "K":this.erase(0,false);break;
+      case "Y":this.state="vt52Row";break;
+      case "F":this.vt52Graphics=true;break;
+      case "G":this.vt52Graphics=false;break;
+      case "=":this.applicationKeypad=true;break;
+      case ">":this.applicationKeypad=false;break;
+      case "<":this.leaveVt52();break;
+      case "Z":
+        // VT52 without a copier. Do not identify the physical browser.
+        if(replies&&replies.length<MAX_TERMINAL_REPLY_BURST)replies.push("\x1b/K");
+        break;
+    }
+  }
   resetTabs(){
     this.tabs=new Uint8Array(MAX_COLUMNS);
     for(let x=8;x<this.tabs.length;x+=8)this.tabs[x]=1;
@@ -239,7 +293,7 @@ export class TerminalModel {
     let x=b.x;
     while(x!==edge&&count>0){
       x+=step;
-      if(this.tabs[x])count--;
+      if(this.vt52Mode?x>0&&x%8===0:this.tabs[x])count--;
     }
     this.cursor(x,b.y);
   }
@@ -424,7 +478,7 @@ export class TerminalModel {
     this.clearScrollback();
     this.main=this.newScreen();
     this.clearAlternate();
-    this.attr=normal;this.attributeExtent=1;this.leftRightMarginMode=false;
+    this.attr=normal;this.attributeExtent=1;this.leftRightMarginMode=false;this.vt52Mode=false;this.vt52Graphics=false;this.ansiBeforeVt52=null;
     this.styleStack=[];this.styleOverflow=0;this.savedDecModes=new Map();
     this.cursorVisible=true;this.cursorVeryVisible=false;this.cursorStyle=2;this.linuxCursorHidden=false;this.applicationCursor=false;this.applicationKeypad=false;this.bracketedPaste=false;this.focusReporting=false;this.synchronizedOutput=false;this.resetMouseModes();this.alternateScroll=false;this.autoWrap=true;this.insertMode=false;this.newLineMode=false;this.backarrowSendsBs=false;this.reverseScreen=false;
     this.resetTabs();
@@ -461,6 +515,10 @@ export class TerminalModel {
     this.lastCell=null;
     const heightChanged=rows!==this.rows,widthChanged=cols!==this.cols;
     this.cols=cols;this.rows=rows;
+    if(this.ansiBeforeVt52){
+      if(widthChanged){this.ansiBeforeVt52.left=0;this.ansiBeforeVt52.right=cols-1;}
+      if(heightChanged){this.ansiBeforeVt52.top=0;this.ansiBeforeVt52.bottom=rows-1;}
+    }
     for(const b of [this.main,this.alt,this.parkedAlternate]){
       if(!b)continue;
       b.grid=b.grid.slice(0,rows).map(row=>{
@@ -1092,6 +1150,7 @@ export class TerminalModel {
       }
       if(dec)switch(code){
         case 1:mode=this.applicationCursor;break;
+        case 2:mode=!this.vt52Mode;break;
         case 5:mode=this.reverseScreen;break;
         case 6:mode=this.screen.origin;break;
         case 7:mode=this.autoWrap;break;
@@ -1164,6 +1223,7 @@ export class TerminalModel {
       for(const code of p){
         if(final==="r"&&!this.savedDecModes.has(code))continue;
         const enabled=final==="r"?this.savedDecModes.get(code):final==="h";
+        if(code===2&&!enabled){this.enterVt52();break;}
         if(code===1)this.applicationCursor=enabled;
         else if(code===5)this.reverseScreen=enabled;
         else if(code===6){
@@ -1312,7 +1372,7 @@ export class TerminalModel {
   }
   c0(n){
     if(n===7){this.bell=true;return;}
-    if(n===14||n===15)this.screen.gl=n===14?1:0;
+    if(n===14||n===15){if(!this.vt52Mode)this.screen.gl=n===14?1:0;}
     else if(n===13)this.cursor(this.carriageColumn(),this.screen.y);
     else if(n===10||n===11||n===12){
       if(this.newLineMode)this.cursor(this.carriageColumn(),this.screen.y);
@@ -1329,6 +1389,30 @@ export class TerminalModel {
       if(this.graphicFamily==="osc")this.itermMultipart.reset();
       if(this.graphicFamily==="apc")this.kittyMultipart.reset();
       this.resetParser();return;
+    }
+    if(this.vt52Mode){
+      if(n===27){
+        this.resetParser();this.state="vt52Esc";return;
+      }
+      // VT52 direct addresses are two single 7-bit graphic bytes, offset
+      // by 32. DEL (127) is a legal coordinate byte only in this state.
+      if(this.state==="vt52Row"||this.state==="vt52Col"){
+        if(n>=32&&n<=127){
+          if(this.state==="vt52Row"){this.sequence=String(n-32);this.state="vt52Col";}
+          else{const row=Number(this.sequence);this.resetParser();this.cursor(n-32,row);}
+        }else if(n<32){
+          this.lastCell=null;this.c0(n);
+        }else this.resetParser();
+        return;
+      }
+      if(n<32){this.lastCell=null;this.lastGraphic=null;this.c0(n);return;}
+      if(this.state==="vt52Esc"){this.vt52Control(ch,replies);return;}
+      if(n===127||n>=128&&n<160)return;
+      // Use the same bounded Unicode model for ordinary output; only
+      // the VT52 graphics bank differs from the ANSI G0/G1 designations.
+      if(combiningMark.test(ch)){this.combine(ch,n);return;}
+      const graphic=this.vt52Graphics?vt52Graphics.get(ch)??ch:ch;
+      this.put(graphic);this.lastGraphic=graphic;return;
     }
     // Linux console (ncurses linux initc/oc) uses OSC P + seven hex
     // digits or OSC R, with no BEL/ST. Drain these fixed-length controls
@@ -1398,7 +1482,7 @@ export class TerminalModel {
       else if(ch==="="||ch===">")this.applicationKeypad=ch==="=";
       else if(ch==="n"||ch==="o")this.screen.gl=ch==="n"?2:3;
       else if(this.singleShiftControl(n+64)||this.indexControl(n+64))return;
-      else if(ch==="c"){this.clearScrollback();this.resetGraphicTransfers();this.resetTabs();this.main=this.newScreen();this.clearAlternate();this.attr=normal;this.attributeExtent=1;this.leftRightMarginMode=false;this.styleStack=[];this.styleOverflow=0;this.savedDecModes=new Map();this.cursorVisible=true;this.cursorVeryVisible=false;this.cursorStyle=2;this.linuxCursorHidden=false;this.applicationCursor=false;this.applicationKeypad=false;this.bracketedPaste=false;this.focusReporting=false;this.synchronizedOutput=false;this.resetMouseModes();this.alternateScroll=false;this.autoWrap=true;this.insertMode=false;this.newLineMode=false;this.backarrowSendsBs=false;this.reverseScreen=false;}
+      else if(ch==="c"){this.clearScrollback();this.resetGraphicTransfers();this.resetTabs();this.main=this.newScreen();this.clearAlternate();this.attr=normal;this.attributeExtent=1;this.leftRightMarginMode=false;this.vt52Mode=false;this.vt52Graphics=false;this.ansiBeforeVt52=null;this.styleStack=[];this.styleOverflow=0;this.savedDecModes=new Map();this.cursorVisible=true;this.cursorVeryVisible=false;this.cursorStyle=2;this.linuxCursorHidden=false;this.applicationCursor=false;this.applicationKeypad=false;this.bracketedPaste=false;this.focusReporting=false;this.synchronizedOutput=false;this.resetMouseModes();this.alternateScroll=false;this.autoWrap=true;this.insertMode=false;this.newLineMode=false;this.backarrowSendsBs=false;this.reverseScreen=false;}
       return;
     }
     if(this.state==="csi"||this.state==="csiDiscard"){

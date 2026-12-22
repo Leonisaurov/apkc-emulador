@@ -67,7 +67,7 @@ export function encodeTerminalPaste(text,bracketed=false){
   return wire;
 }
 
-export function encodeKey(event,applicationCursor=false,applicationKeypad=false,newLineMode=false,backarrowSendsBs=false){
+export function encodeKey(event,applicationCursor=false,applicationKeypad=false,newLineMode=false,backarrowSendsBs=false,vt52Mode=false){
   if(event.isComposing||event.keyCode===229||event.metaKey)return null;
   const key=event.key;
   // Some layouts report AltGraph as Ctrl+Alt as well. Only use the
@@ -75,6 +75,27 @@ export function encodeKey(event,applicationCursor=false,applicationKeypad=false,
   if(event.getModifierState?.("AltGraph"))
     return typeof key==="string"&&[...key].length===1?encodeTerminalText(key):null;
   if(event.altKey)return null;
+  if(vt52Mode){
+    // VT52 has unmodified cursor keys and three PF keys. Do not emit
+    // ANSI CSI/SS3 for navigation or invented modified-key forms.
+    if(usesApplicationKeypad(event,applicationKeypad)&&/^Numpad(?:[0-9]|Decimal|Enter)$/.test(event.code))
+      return enc.encode("\x1b?"+APPLICATION_KEYPAD[event.code]);
+    if(!event.ctrlKey&&!event.shiftKey){
+      if(["ArrowUp","ArrowDown","ArrowLeft","ArrowRight"].includes(key))return enc.encode("\x1b"+APPLICATION_CURSOR[key]);
+      if(/^F[1-3]$/.test(key))return enc.encode("\x1b"+"PQR"[Number(key.slice(1))-1]);
+    }
+    if(event.ctrlKey){
+      const c=/^[A-Za-z]$/.test(key)?key.toUpperCase().charCodeAt(0):0;
+      const code=c>=65&&c<=90?c-64:CTRL_PUNCTUATION.get(key);
+      return code===undefined?null:Uint8Array.of(code);
+    }
+    if(key==="Backspace")return Uint8Array.of(8);
+    if(key==="Delete")return Uint8Array.of(127);
+    if(key==="Enter")return Uint8Array.of(13);
+    if(key==="Escape")return Uint8Array.of(27); // Shift+Escape still releases frontend focus.
+    if(key==="Tab")return event.shiftKey?null:Uint8Array.of(9);
+    return typeof key==="string"&&[...key].length===1?encodeTerminalText(key):null;
+  }
   const functionIndex=FUNCTION_KEYS.indexOf(key);
   if(functionIndex>=0){
     // xterm terminfo names Shift+F1–F12 as kf13–kf24. A keyboard
@@ -465,7 +486,7 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
     if(!key)return;
     event.preventDefault();
     flushComposition();
-    const bytes=encodeKey({key},model.applicationCursor,false,model.newLineMode,model.backarrowSendsBs);
+    const bytes=encodeKey({key},model.applicationCursor,false,model.newLineMode,model.backarrowSendsBs,model.vt52Mode);
     if(bytes&&onInput(bytes)!==false&&key==="Enter")editorSubmitted=true;
   }
   function editorCompositionStart(){resetEditor();composing=true;}
@@ -537,7 +558,7 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
     // Keep Ctrl+V as a terminal key; Ctrl+Shift+V may invoke the browser's
     // explicit paste command, whose trusted event supplies plain text.
     if(clipboardChord(event,"v"))return;
-    const bytes=encodeKey(event,model.applicationCursor,model.applicationKeypad,model.newLineMode,model.backarrowSendsBs);
+    const bytes=encodeKey(event,model.applicationCursor,model.applicationKeypad,model.newLineMode,model.backarrowSendsBs,model.vt52Mode);
     if(!bytes)return;
     // Tab continues the terminal's own interaction; Escape provides a focus exit via Shift+Escape.
     if(event.key==="Escape"&&event.shiftKey){doc.activeElement.blur();return;}
@@ -647,7 +668,7 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
     if(!cell)return;
     if(!model.sgrMouseButtons){
       if(!model.alternateScroll||!model.alternateMode||model.mouseTracking||event.altKey)return;
-      const bytes=encodeKey({key:event.deltaY<0?"ArrowUp":"ArrowDown"},model.applicationCursor);
+      const bytes=encodeKey({key:event.deltaY<0?"ArrowUp":"ArrowDown"},model.applicationCursor,false,false,false,model.vt52Mode);
       if(onInput(bytes)!==false)event.preventDefault();
       return;
     }
@@ -772,7 +793,7 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
         if(composing)return; // Don't submit an IME candidate as a separate PTY Enter.
         flushComposition();
       }
-      const bytes=encodeKey({key,ctrlKey},model.applicationCursor,false,model.newLineMode,model.backarrowSendsBs);
+      const bytes=encodeKey({key,ctrlKey},model.applicationCursor,false,model.newLineMode,model.backarrowSendsBs,model.vt52Mode);
       if(bytes&&onInput(bytes)!==false&&editorEnter)editorSubmitted=true;
     },
     output(bytes){

@@ -763,3 +763,41 @@ Pruebas: `node laboratorio/terminal/test-terminal.mjs`,
 `node laboratorio/terminal/test-horizontal-margins-browser.mjs`.
 La última verifica la vista de paneles contiguos en Chromium de escritorio
 y táctil con clic/toque real, sin JVM ni servicios externos.
+
+### Compatibilidad explícita VT52
+
+El [manual de usuario DEC VT100, controles VT52](https://vt100.net/docs/vt100-ug/chapter3.html)
+describe el cambio de modo DECANM (`CSI ? 2 l`) y el regreso a ANSI
+(`ESC <`), los movimientos `ESC A/B/C/D/H/I`, borrados `ESC J/K`,
+direccionamiento directo `ESC Y` seguido de dos bytes de posición
+(fila y columna, cada uno con desplazamiento 32), gráficos `ESC F/G`
+y teclado numérico `ESC =/>`. En modo VT52, esas órdenes no pasan por
+el intérprete ANSI; los bytes del posicionamiento se acumulan sólo
+hasta completar dos coordenadas y aceptan fragmentación, cancelación
+CAN/SUB y reinicio por ESC. Se mantiene la geometría virtual acotada.
+
+Este es un perfil de compatibilidad con el subconjunto que usa la entrada
+nativa `vt52` de ncurses: texto, cursor, borrado, desplazamiento,
+tabulaciones de ocho columnas, gráficos ACS descritos por dicha entrada,
+teclas de cursor, PF1–PF3, retroceso y teclado numérico de aplicación.
+El salto automático de línea está desactivado durante el modo VT52.
+La consulta `ESC Z` devuelve la identificación local `ESC / K` de
+un VT52 sin copiadora; no identifica el dispositivo real. No se cambia
+`TERM` por defecto ni se declara compatibilidad con todo el hardware
+original, modo Hold Screen, copiadora, juego gráfico completo o teclas
+modificadas inexistentes en esa entrada.
+
+El cambio explícito no borra el texto existente. Se usa la página completa
+y se recuperan los márgenes, SGR y modos de edición/teclado ANSI guardados
+al regresar. No se mantienen informes negociados de ratón/foco,
+desplazamiento alternativo, pegado delimitado ni salida sincronizada a
+través del cambio de protocolo: no deben producir secuencias ANSI en
+una aplicación VT52 ni reaparecer sin negociación. Las consultas y
+respuestas permanecen limitadas por los mismos presupuestos.
+
+`node laboratorio/terminal/test-terminal.mjs` contrasta contra los bytes
+reales de `tput -T vt52`; `node laboratorio/terminal/test-vt52-browser.mjs`
+prueba la pantalla renderizada y las teclas físicas con el foco en el
+teclado integrado de Chromium de escritorio y táctil (flecha, PF1, retroceso, teclado numérico,
+Enter), y vuelta a ANSI sin perder el texto. No ejecuta JAR ni descarga
+binarios.

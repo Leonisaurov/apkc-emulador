@@ -1759,3 +1759,58 @@ console.log("APKC_TERMINAL_VT420_HORIZONTAL_INDEX_OK");
   b("\x1b[2 A");assert.equal(row(0,bounded).slice(1,3),"  ","next burst can move the region again");
   console.log("APKC_TERMINAL_DECLRMM_DECSLRM_SPLIT_PANES_SCROLL_EDIT_ORIGIN_OK");
 }
+
+// Native VT52 terminfo and explicit DECANM compatibility mode.
+{
+  const m=new TerminalModel(16,6),w=value=>send(value,m);
+  const cap=(name,...arg)=>execFileSync("tput",["-T","vt52",name,...arg.map(String)]).toString();
+  const cup=(y,x)=>cap("cup",y,x);
+  const enc=(key,code,extra={})=>Buffer.from(encodeKey({key,code,...extra},m.applicationCursor,m.applicationKeypad,m.newLineMode,m.backarrowSendsBs,m.vt52Mode)??[]).toString();
+  assert.equal(cup(2,3),"\x1bY"+String.fromCharCode(34,35));
+  assert.deepEqual(w("\x1b[?2$p"),["\x1b[?2;1$y"]);
+  w("\x1b[31mORIGINAL\x1b[?69h\x1b[3;10s\x1b[2;5r\x1b[?6h\x1b[?1h\x1b[?1000;1006;1004;2004h\x1b[?2l");
+  assert(m.vt52Mode&&!m.autoWrap&&!m.mouseTracking&&!m.focusReporting&&!m.bracketedPaste);
+  assert.equal(row(0,m).slice(0,8),"ORIGINAL","mode switch never clears existing cells");
+  assert.deepEqual([m.screen.left,m.screen.right,m.screen.top,m.screen.bottom,m.screen.origin],[0,15,0,5,false]);
+  // Use a real native address, fragmented at every boundary.
+  for(const byte of e.encode(cup(2,3)))assert.deepEqual(m.write(Uint8Array.of(byte)),[]);
+  w("TEXT");assert.equal(row(2,m),"   TEXT         ");
+  w(cap("cub1")+cap("cub1")+cap("cuu1")+"A"+cap("cud1")+cap("cuf1")+"B");
+  assert.equal(row(1,m)[5],"A");assert.equal(row(2,m)[7],"B");
+  w(cup(2,5)+cap("el"));assert.equal(row(2,m),"   TE           ");
+  w(cup(0,0)+cap("ri"));assert.equal(row(1,m).slice(0,8),"ORIGINAL");
+  w(cap("clear"));assert(m.screen.grid.every(r=>r.every(c=>c.ch===" ")));
+  // No automatic wrap in VT52 (native terminfo does not advertise am).
+  w(cup(0,15)+"XY");assert.equal(row(0,m)[15],"Y");assert.equal(row(1,m).trim(),"");
+  w(cup(1,0)+cap("smacs")+"hkaffglnprs"+cap("rmacs")+"p");
+  assert.equal(row(1,m).trimEnd(),"→↓█°°±⎺⎻─⎼⎽p");
+  const acs=cap("acsc");assert.equal(acs,"+h.k0affggolpnqprrss");
+  assert.deepEqual(w(cap("u9")),[ "\x1b/K" ]);
+  assert.match("\x1b/K",new RegExp(cap("u8")));
+  assert.deepEqual(w(cap("u9").repeat(20)),Array(8).fill("\x1b/K"));
+  // In VT52 an ANSI CSI/DCS cannot activate mouse, hyperlinks or reports.
+  w(cup(3,0)+"\x1b[?1000h\u009b6n");
+  assert.equal(m.mouseTracking,0);assert.equal(m.vt52Mode,true);
+  assert.deepEqual(w("\x1bP+q436F\x1b\\"),[]);
+  w(cup(4,4).slice(0,-1)+"\x18"+cup(4,1)+"C");
+  assert.equal(row(4,m)[1],"C");
+  w("\x1bY\x7f\x7f");assert.deepEqual([m.screen.x,m.screen.y],[15,5]);
+  // Native input key strings in VT52, including application keypad.
+  for(const [key,name] of [["ArrowUp","kcuu1"],["ArrowDown","kcud1"],["ArrowLeft","kcub1"],["ArrowRight","kcuf1"],
+    ["Backspace","kbs"],["F1","kf1"],["F2","kf2"],["F3","kf3"]])assert.equal(enc(key),cap(name),key);
+  assert.equal(enc("F4"),"");assert.equal(enc("ArrowUp",undefined,{shiftKey:true}),"");
+  w(cap("smkx"));
+  for(const [key,code,name] of [["End","Numpad1","ka1"],["ArrowDown","Numpad2","kb2"],["PageDown","Numpad3","ka3"],
+    ["Insert","Numpad0","kc1"],["Delete","NumpadDecimal","kc3"],["PageUp","Numpad9","kf0"],["ArrowLeft","Numpad4","kf5"]])
+    assert.equal(enc(key,code),cap(name),code);
+  assert.equal(enc("Enter","NumpadEnter"),"\x1b?M");w(cap("rmkx"));assert.equal(enc("1","Numpad1"),"1");
+  const old=JSON.stringify(m.screen.grid);
+  w("\x1b<");assert(!m.vt52Mode&&m.autoWrap&&m.applicationCursor);
+  assert.deepEqual([m.screen.left,m.screen.right,m.screen.top,m.screen.bottom,m.screen.origin],[2,9,1,4,true]);
+  assert.equal(JSON.stringify(m.screen.grid),old);assert.equal(m.attr.fg,1);
+  assert.equal(enc("ArrowUp"),"\x1bOA");assert.deepEqual(w("\x1b[?2$p"),["\x1b[?2;1$y"]);
+  w("\x1b[?2l");m.resize(8,3);w("\x1b<");
+  assert.deepEqual([m.screen.left,m.screen.right,m.screen.top,m.screen.bottom],[0,7,0,2]);
+  w("\x1b[?2l");m.reset();assert(!m.vt52Mode);
+  console.log("APKC_TERMINAL_VT52_NATIVE_TERMINFO_ADDRESS_GRAPHICS_INPUT_OK");
+}
