@@ -24,6 +24,7 @@ for script in \
     "$lab"/terminal/test-{terminal,graphics-model,sixel,iterm-image,iterm-multipart,kitty-image,kitty-multipart,kitty-png}.mjs; do
     node "$script"
 done
+node "$lab/terminal/terminfo/test-terminfo.mjs"
 for script in "$desktop"/test-{mixed-x11-wide-profile,mixed-x11-capture-lifecycle,terminal-argv-profile,desktop-terminfo-cli}.py \
     "$desktop"/javafx-fixture/test-{prepare,profile,build-cli}.py "$desktop"/test-mixed-x11-c1-{gate,profile}.py \
     "$desktop"/swt-fixture/gtk3-dialog/test-{prepare-local,build-cli}.py; do
@@ -43,6 +44,7 @@ if ((browser)); then
     node "$desktop/javafx-fixture/test-chooser.cjs"
     node "$lab/terminal/test-terminal-browser.mjs"
     node "$lab/terminal/test-area-attributes-browser.mjs"
+    node "$lab/terminal/test-xtgettcap-browser.mjs"
     printf '%s\n' 'APKC_DESKTOP_CHROMIUM_COMPONENT_CHECKS_OK (no guest boot)'
 fi
 if [[ -n "$dist" ]]; then

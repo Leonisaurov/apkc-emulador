@@ -1654,3 +1654,35 @@ console.log("APKC_TERMINAL_VT420_HORIZONTAL_INDEX_OK");
   assert.equal(area.rectangleWork,0);
   console.log("APKC_TERMINAL_DEC_ATTRIBUTE_AREAS_STREAM_RECTANGLE_REVERSE_OK");
 }
+
+// XTerm XTGETTCAP: static capabilities, no access to host terminfo/environment.
+{
+  const v=new TerminalModel(12,4), w=value=>send(value,v);
+  const hx=value=>Buffer.from(value,"ascii").toString("hex").toUpperCase();
+  const query=(...names)=>"\x1bP+q"+names.map(hx).join(";")+"\x1b\\";
+  const yes=(name,value)=>"\x1bP1+r"+hx(name)+"="+hx(value)+"\x1b\\";
+  const no=name=>"\x1bP0+r"+hx(name)+"\x1b\\";
+  w("KEEP\x1b[31m");const saved=JSON.stringify(v.screen),attr=v.attr;
+  const wire=query("Co","colors","pa","pairs","ku","kcuu1","k;","Ms");
+  assert.deepEqual(w(wire),[yes("Co","256"),yes("colors","256"),yes("pa","65536"),yes("pairs","65536"),
+    yes("ku","\x1bOA"),yes("kcuu1","\x1bOA"),yes("k;","\x1b[21~"),no("Ms")]);
+  assert.deepEqual(w(query("RGB","TN","clipboard","HOME","__proto__","constructor")),["RGB","TN","clipboard","HOME","__proto__","constructor"].map(no));
+  assert.equal(JSON.stringify(v.screen),saved);assert.equal(v.attr,attr);
+  for(const split of Array.from({length:query("kB").length-1},(_,i)=>i+1)){
+    const packet=query("kB");
+    assert.deepEqual(w(packet.slice(0,split)),[]);
+    assert.deepEqual(w(packet.slice(split)),[yes("kB","\x1b[Z")]);
+  }
+  // UTF-8 C1 DCS/ST and lowercase hex identify the same virtual capability.
+  assert.deepEqual(w("\u0090+q6b68\u009c"),[yes("kh","\x1bOH")]);
+  for(const payload of ["","4","434F;GG","434F;","434F;;6B75","434F;00","434F;"+hx("A".repeat(33)),Array(9).fill(hx("Co")).join(";")])
+    assert.deepEqual(w("\x1bP+q"+payload+"\x1b\\"),[],"invalid batch: "+payload);
+  for(const payload of ["\x1bP+p434F=31\x1b\\","\x1bP+q434F\x18","\x1bP+q434F\x1bX\x1b\\"])
+    assert.deepEqual(w(payload),[],"malformed or mutation");
+  assert.deepEqual(w("\x1b[6n".repeat(7)+query("Co","kB")),Array(7).fill("\x1b[1;5R").concat(yes("Co","256")));
+  assert.deepEqual(w(query("Co").repeat(12)),Array(8).fill(yes("Co","256")));
+  assert.deepEqual(w(query("Co")),[yes("Co","256")],"reply budget refresh");
+  assert.equal(JSON.stringify(v.screen),saved);assert.equal(v.attr,attr);
+  assert.equal(v.screen.images.length,0);
+  console.log("APKC_TERMINAL_XTGETTCAP_STATIC_VIRTUAL_BOUNDED_QUERY_OK");
+}

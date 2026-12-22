@@ -697,3 +697,33 @@ no se aplica parcialmente. No se anuncian capacidades DEC adicionales.
 `node laboratorio/terminal/test-area-attributes-browser.mjs` (Playwright,
 Chromium, `CHROME` opcional) prueba los estilos realmente renderizados
 y su reversión mediante clic y toque, sin JVM ni servicios externos.
+
+### Consulta acotada de terminfo (XTGETTCAP)
+
+La [referencia primaria de xterm](https://invisible-island.net/xterm/ctlseqs/ctlseqs.html#h2-Device-Control-functions)
+define XTGETTCAP como `DCS + q` seguido por nombres codificados en
+hexadecimal y separados por punto y coma; termina con ST. El modelo
+responde por nombre con `DCS 1 + r nombre=valor ST` para una capacidad
+virtual conocida o `DCS 0 + r nombre ST` para una desconocida. Sólo
+anuncia un subconjunto fijo de nuestra descripción
+[apkc-256color.ti](terminfo/apkc-256color.ti): colores/pares y teclas en modo
+de aplicación (cursores, inicio/fin, páginas, inserción/borrado, retroceso,
+retroceso de tabulación, Enter del teclado numérico, F1–F12).
+Acepta los nombres terminfo y sus aliases termcap, con valores codificados
+en hexadecimal; no declara identidad de xterm, RGB por terminfo,
+portapapeles, enlaces, ratón ni capacidades no incluidas. No se implementa
+XTSETTCAP ni se consultan el entorno, las herramientas o los datos del
+anfitrión. La prueba nativa compila exclusivamente nuestra propia entrada
+y contrasta los valores con ella, no con la configuración del sistema.
+
+Se rechazan listas malformadas íntegramente: hasta ocho nombres ASCII
+imprimibles de 32 bytes, hexadecimal estricto, con soporte de fragmentación
+y cancelación CAN/SUB. Las respuestas consumen el presupuesto habitual de
+consultas y sólo atraviesan el canal de entrada del proceso invitado;
+no se interpretan como salida ni alteran la pantalla.
+
+Pruebas:
+- `node laboratorio/terminal/test-terminal.mjs`
+- `node laboratorio/terminal/terminfo/test-terminfo.mjs`
+- `node laboratorio/terminal/test-xtgettcap-browser.mjs` (Chromium, escritorio
+  y táctil, fixture local, captura del canal de entrada).

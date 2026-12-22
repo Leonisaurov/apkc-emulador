@@ -33,6 +33,38 @@ export function virtualPaletteColor(index,reverse=false){
 const oscRgb=hex=>hex.slice(1).match(/../g).map(c=>c+c).join("/");
 export const MAX_TERMINAL_REPLY_BURST=8;
 export const MAX_DSR_BURST=MAX_TERMINAL_REPLY_BURST; // existing status-report test/API alias
+// XTGETTCAP returns a bounded static subset of apkc-256color.ti. These
+// are virtual capabilities, not the system terminfo, browser or guest env.
+const capEntries=[
+  [["Co","colors"],"256"],[["pa","pairs"],"65536"],
+  [["ku","kcuu1"],"\x1bOA"],[["kd","kcud1"],"\x1bOB"],
+  [["kr","kcuf1"],"\x1bOC"],[["kl","kcub1"],"\x1bOD"],
+  [["kh","khome"],"\x1bOH"],[["@7","kend"],"\x1bOF"],
+  [["kP","kpp"],"\x1b[5~"],[["kN","knp"],"\x1b[6~"],
+  [["kI","kich1"],"\x1b[2~"],[["kD","kdch1"],"\x1b[3~"],
+  [["kb","kbs"],"\x7f"],[["kB","kcbt"],"\x1b[Z"],[["@8","kent"],"\x1bOM"],
+  [["kf1","k1"],"\x1bOP"],[["kf2","k2"],"\x1bOQ"],
+  [["kf3","k3"],"\x1bOR"],[["kf4","k4"],"\x1bOS"],
+  [["kf5","k5"],"\x1b[15~"],[["kf6","k6"],"\x1b[17~"],
+  [["kf7","k7"],"\x1b[18~"],[["kf8","k8"],"\x1b[19~"],
+  [["kf9","k9"],"\x1b[20~"],[["kf10","k;"],"\x1b[21~"],
+  [["kf11","F1"],"\x1b[23~"],[["kf12","F2"],"\x1b[24~"],
+];
+const virtualCaps=new Map(capEntries.flatMap(([names,value])=>names.map(name=>[name,value])));
+const MAX_CAP_NAME_BYTES=32, MAX_CAP_NAMES=8;
+const hexAscii=value=>Array.from(value,c=>hexByte(c.charCodeAt(0))).join("").toUpperCase();
+function terminalCapReplies(payload,replies){
+  if(!replies)return;
+  const names=payload.split(";");
+  // Do not answer a partial malformed batch, even if an early name exists.
+  if(names.length>MAX_CAP_NAMES||names.some(n=>n.length>2*MAX_CAP_NAME_BYTES||!/^(?:[\da-fA-F]{2})+$/.test(n)))return;
+  const decoded=names.map(n=>String.fromCharCode(...n.match(/../g).map(c=>Number.parseInt(c,16))));
+  if(decoded.some(n=>/[^\x20-\x7e]/.test(n)))return;
+  for(let i=0;i<names.length&&replies.length<MAX_TERMINAL_REPLY_BURST;i++){
+    const name=hexAscii(decoded[i]),value=virtualCaps.get(decoded[i]);
+    replies.push(value===undefined?`\x1bP0+r${name}\x1b\\`:`\x1bP1+r${name}=${hexAscii(value)}\x1b\\`);
+  }
+}
 const BASIC_DEVICE_ATTRIBUTES="\x1b[?1;0c"; // VT100 class, no optional hardware/extensions.
 const MAX_IMAGES=4, MAX_IMAGE_PIXELS=262144;
 // Unicode 15.0 East Asian Width W/F for assigned, non-mark scalars.
@@ -219,6 +251,11 @@ export class TerminalModel {
         return;
       }
     }else if(mode==="dcs"){
+      if(this.graphicHead==="+"){
+        this.graphicMode=ch==="q"?"capQuery":null;
+        return;
+      }
+      if(ch==="+"&&this.graphicHead===""){this.graphicHead="+";return;}
       if(this.graphicHead==="$"){
         this.graphicMode=ch==="q"?"status":null;
         return;
@@ -233,7 +270,7 @@ export class TerminalModel {
       else this.graphicHead+=ch;
       return;
     }
-    const cap=mode==="defaultColor"?1:mode==="paletteQuery"?MAX_TERMINAL_REPLY_BURST*6-1:mode==="status"?12:mode==="tabRestore"?MAX_TERMINAL_INPUT-7:mode==="sixel"?SIXEL_MAX_BYTES:mode==="osc"?MAX_ITERM_OSC_CHARS:MAX_KITTY_APC_CHARS;
+    const cap=mode==="defaultColor"?1:mode==="paletteQuery"?MAX_TERMINAL_REPLY_BURST*6-1:mode==="status"?12:mode==="capQuery"?MAX_CAP_NAMES*(2*MAX_CAP_NAME_BYTES+1)-1:mode==="tabRestore"?MAX_TERMINAL_INPUT-7:mode==="sixel"?SIXEL_MAX_BYTES:mode==="osc"?MAX_ITERM_OSC_CHARS:MAX_KITTY_APC_CHARS;
     if(this.graphicPayload.length>=cap){this.graphicMode=null;this.graphicPayload="";return;}
     this.graphicPayload+=ch;
   }
@@ -275,6 +312,7 @@ export class TerminalModel {
     }
     // DECRQSS uses a separate bounded string, never an image decode slot.
     // Format each reply from virtual state only; don't echo request bytes.
+    if(mode==="capQuery"){terminalCapReplies(this.graphicPayload,replies);return;}
     if(mode==="status"){
       if(!replies||replies.length>=MAX_TERMINAL_REPLY_BURST)return;
       const b=this.screen;

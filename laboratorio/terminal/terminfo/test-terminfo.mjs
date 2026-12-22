@@ -34,6 +34,19 @@ try{
   assert.equal(cap("setaf","196"),"\x1b[38;5;196m");
   assert.equal(cap("setab","25"),"\x1b[48;5;25m");
   assert.equal(cap("cup","2","3"),"\x1b[3;4H");
+  // Read the *fixture's* compiled terminfo in this test only. The model
+  // contains no process execution or dynamic environment lookups.
+  const caps=[["colors","Co"],["pairs","pa"],["kcuu1","ku"],["kcud1","kd"],["kcuf1","kr"],["kcub1","kl"],
+    ["khome","kh"],["kend","@7"],["kpp","kP"],["knp","kN"],["kich1","kI"],["kdch1","kD"],["kbs","kb"],["kcbt","kB"],["kent","@8"]];
+  for(let i=1;i<=12;i++)caps.push(["kf"+i,i<10?"k"+i:i===10?"k;":"F"+(i-10)]);
+  const virtual=new TerminalModel(),hx=s=>Buffer.from(s,"ascii").toString("hex").toUpperCase();
+  for(const [name,alias] of caps){
+    const actual=value("tput",[name]);
+    const expected=(name==="colors"||name==="pairs")?actual.toString().trimEnd():actual.toString();
+    const response=virtual.write(Buffer.from("\x1bP+q"+hx(name)+";"+hx(alias)+"\x1b\\"));
+    assert.deepEqual(response,[name,alias].map(key=>"\x1bP1+r"+hx(key)+"="+hx(expected)+"\x1b\\"),name);
+  }
+  console.log("APKC_TERMINAL_XTGETTCAP_MATCHES_PINNED_TERMINFO_OK");
   const model=new TerminalModel(16,8);
   const write=(...parts)=>model.write(Buffer.from(parts.join("")));
   write(cap("clear"),"original",cap("smcup"),cap("cup","2","3"),cap("setaf","196"),cap("setab","25"),"A",cap("op"),"B");
