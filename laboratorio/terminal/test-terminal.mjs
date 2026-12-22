@@ -1980,3 +1980,64 @@ console.log("APKC_TERMINAL_VT420_HORIZONTAL_INDEX_OK");
   w("\x1b[?45h\x1bc");assert.deepEqual(w("\x1b[?45$p"),["\x1b[?45;2$y"]);
   console.log("APKC_TERMINAL_XTERM_REVERSE_WRAP_SOFT_LINKS_NATIVE_CUB_OK");
 }
+
+// Kitty progressive keyboard protocol flag 1: separate stacks, no
+// unsupported flags advertised, precise CSI-u and legacy terminfo keys.
+{
+  const m=new TerminalModel(16,4),w=v=>send(v,m),q="\x1b[?u";
+  const reply=n=>"\x1b[?"+n+"u";
+  const key=(key,extra={})=>{
+    const bytes=encodeKey({key,...extra},m.applicationCursor,m.applicationKeypad,m.newLineMode,m.backarrowSendsBs,m.vt52Mode,m.keyboardFlags);
+    return bytes===null?null:Buffer.from(bytes).toString();
+  };
+  assert.deepEqual(w(q),[reply(0)]);
+  assert.deepEqual([key("Escape"),key("i",{ctrlKey:true}),key("m",{ctrlKey:true}),key("Tab"),key("Enter")],["\x1b","\t","\r","\t","\r"]);
+  assert.deepEqual(w("\x1b[>"),[]);assert.deepEqual(w("1u"+q),[reply(1)]);
+  assert.deepEqual([key("Escape"),key("i",{ctrlKey:true}),key("m",{ctrlKey:true}),key("[",{ctrlKey:true})],
+    ["\x1b[27u","\x1b[105;5u","\x1b[109;5u","\x1b[91;5u"]);
+  assert.deepEqual([key("Tab"),key("Enter"),key("Backspace"),key("A",{shiftKey:true})],["\t","\r","\x7f","A"]);
+  assert.deepEqual([key("Tab",{shiftKey:true}),key("Enter",{shiftKey:true}),key("Backspace",{ctrlKey:true}),key(" ",{ctrlKey:true})],
+    ["\x1b[9;2u","\x1b[13;2u","\x1b[127;5u","\x1b[32;5u"]);
+  assert.equal(key("A",{ctrlKey:true,shiftKey:true}),"\x1b[97;6u");
+  assert.equal(key("a",{altKey:true}),"\x1b[97;3u");
+  assert.equal(key("é",{ctrlKey:true,altKey:true}),"\x1b[233;7u");
+  assert.equal(key("@",{ctrlKey:true,altKey:true,getModifierState:k=>k==="AltGraph"}),"@");
+  assert.equal(key("a",{metaKey:true}),null);assert.equal(key("a",{isComposing:true}),null);
+  assert.equal(key("ArrowLeft",{altKey:true}),null,"leave browser navigation shortcuts alone");
+  assert.equal(key("\u001b",{ctrlKey:true}),null,"a browser key label cannot inject a control string");
+  const native=cap=>execFileSync("tput",["-T","xterm-256color",cap]).toString();
+  w(native("smkx"));
+  for(const [k,c] of [["ArrowUp","kcuu1"],["F1","kf1"],["Backspace","kbs"]])assert.equal(key(k),native(c));
+  assert.equal(key("Enter",{code:"NumpadEnter"}),native("kent"));
+  assert.equal(key("F1",{shiftKey:true}),native("kf13"));
+  w(native("rmkx"));
+  // Supported bits only; unsupported features do not alter the protocol
+  // beyond the supported intersection. Mode sets are independent of stack.
+  assert.deepEqual(w("\x1b[>31u"+q),[reply(1)]);
+  assert.equal(m.screen.keyboardStack.length,2);
+  assert.deepEqual(w("\x1b[=2u"+q+"\x1b[=1;2u"+q+"\x1b[=31;3u"+q),[reply(0),reply(1),reply(0)]);
+  assert.deepEqual(w("\x1b[<u"+q+"\x1b[<1u"+q),[reply(1),reply(0)]);
+  for(const bad of ["\x1b[>1;2u","\x1b[=1;0u","\x1b[=;1u","\x1b[<1;2u","\x1b[?1u","\x1b[>10000u"])
+    assert.deepEqual(w(bad),[]);
+  assert.equal(m.keyboardFlags,0);assert.equal(m.screen.keyboardStack.length,0);
+  // Every response shares the normal terminal reply budget.
+  assert.deepEqual(w(q.repeat(16)),Array(8).fill(reply(0)));
+  // Main/alternate screen flags and stacks are distinct, including parked alt.
+  w("\x1b[>1u\x1b[?47h");assert.deepEqual(w(q),[reply(0)]);
+  w("\x1b[>1u\x1b[?47l");assert.deepEqual(w(q),[reply(1)]);assert.equal(m.screen.keyboardStack.length,1);
+  w("\x1b[?47h");assert.deepEqual(w(q),[reply(1)]);assert.equal(m.screen.keyboardStack.length,1);
+  w("\x1b[?47l\x1b[?1049h");assert.deepEqual(w(q),[reply(0)]);
+  w("\x1b[?1049l");assert.deepEqual(w(q),[reply(1)]);
+  // VT52 cannot negotiate this ANSI extension and does not use its input.
+  w("\x1b[?2l");assert.equal(m.keyboardFlags,0);assert.equal(key("Escape"),"\x1b");
+  w("\x1b<");assert.equal(m.keyboardFlags,1);
+  // Stack overflow discards oldest entry; memory remains bounded and
+  // oversized pops restore default rather than looping on untrusted counts.
+  w("\x1bc"+Array.from({length:33},(_,i)=>"\x1b[>"+(i%2)+"u").join(""));
+  assert.equal(m.screen.keyboardStack.length,16);assert.equal(m.keyboardFlags,0);
+  assert.deepEqual(w("\x1b[<u"+q),[reply(1)]);
+  assert.deepEqual(w("\x1b[<9999u"+q),[reply(0)]);assert.equal(m.screen.keyboardStack.length,0);
+  w("\x1b[>1u\x1b[!p");assert.equal(m.keyboardFlags,1,"DECSTR does not reset negotiated extended keyboard stack");
+  w("\x1bc");assert.equal(m.keyboardFlags,0);assert.equal(m.screen.keyboardStack.length,0);
+  console.log("APKC_TERMINAL_KITTY_DISAMBIGUATE_KEYS_STACK_LEGACY_BOUNDED_OK");
+}

@@ -903,3 +903,44 @@ desplazamiento, las páginas y los límites. La prueba
 `node laboratorio/terminal/test-reverse-wrap-browser.mjs` verifica el
 cursor realmente dibujado y la posición reportada, con clic y toque en
 Chromium, además de la edición de una línea larga y un panel dividido.
+
+### Negociación progresiva de teclado Kitty (desambiguación)
+
+La [especificación primaria del protocolo de teclado Kitty](https://sw.kovidgoyal.net/kitty/keyboard-protocol/)
+define la consulta `CSI ? u`, el apilado `CSI > flags u`, el
+desapilado `CSI < count u` y el ajuste de bits
+`CSI = flags;mode u` (modos 1 reemplazar, 2 añadir, 3 quitar).
+La terminal implementa únicamente el bit 1, desambiguar secuencias de
+teclado, y comunica por consulta únicamente los bits realmente activos.
+Los otros bits se descartan, sin anunciar eventos de pulsación/liberación,
+teclas alternas, codificar todas las teclas ni texto asociado. Cada pantalla
+mantiene su propia pila, acotada a 16 entradas: un nuevo apilado lleno
+descarta la entrada más antigua y un desapilado que excede las entradas
+restablece el protocolo clásico. Una pantalla alternativa nueva empieza
+en modo clásico; RIS y reset también vuelven al modo clásico. DECSTR no
+borra esta negociación. En VT52 no se aplica el protocolo ANSI.
+
+Con el bit 1, Escape se envía como `CSI 27 u`; Ctrl+I/Ctrl+M ya no
+se confunden con Tab/Enter (se codifican como `CSI 105;5 u` y
+`CSI 109;5 u`). Se codifican el texto modificado por Ctrl/Alt y las
+variaciones modificadas de Tab, Enter, Retroceso y Escape. Las teclas
+sin modificar y las teclas de cursor/función/keypad conservan su
+compatibilidad de terminfo. El frontend usa el carácter que comunica
+el navegador, normalizando las letras ASCII a minúscula en teclas
+modificadas; no deduce distribuciones de teclado ni accede al mapa de
+teclado del sistema. AltGraph y las composiciones IME confirmadas
+siguen enviando texto; Meta y Alt+navegación/función mantienen su
+comportamiento local. Ctrl+Mayús+C/V siguen siendo copiar/pegar,
+y Mayús+Escape sigue permitiendo salir del foco. Sólo el panel que
+tiene el foco envía teclas al proceso; no hay captura global de teclas
+ni acceso a datos del equipo anfitrión mediante este protocolo.
+
+Pruebas: `node laboratorio/terminal/test-terminal.mjs` contrasta con la
+entrada de ncurses `xterm-256color` y valida consulta, modificadores,
+pila, límites, reset y páginas. `node laboratorio/terminal/terminfo/test-terminfo.mjs`
+mantiene las pruebas reales de teclado ncurses sin negociación.
+`node laboratorio/terminal/test-kitty-keyboard-browser.mjs` comprueba
+Chromium escritorio/táctil, teclas reales con foco, IME confirmado y
+cancelado, pantalla alternativa, salida de foco y las acciones de copiar
+y pegar sobre contenido sintético de la prueba (sin leer ni escribir
+el portapapeles real en este fixture).

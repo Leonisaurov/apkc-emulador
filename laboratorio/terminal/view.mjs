@@ -67,13 +67,39 @@ export function encodeTerminalPaste(text,bracketed=false){
   return wire;
 }
 
-export function encodeKey(event,applicationCursor=false,applicationKeypad=false,newLineMode=false,backarrowSendsBs=false,vt52Mode=false){
+// Kitty flag 1 distinguishes control aliases and Escape. No host/global
+// hooks: the caller already owns the trusted focused terminal input.
+// Browser layout labels are authoritative; only ASCII letters are
+// normalized when Caps/Shift changes the case. Alternate layout fields
+// (flag 4), event types, and full text reports are not claimed.
+const KITTY_DISAMBIGUATED_KEYS=new Map([["Escape",27],["Enter",13],["Tab",9],["Backspace",127]]);
+function kittyDisambiguatedKey(event){
+  const key=event.key,modified=!!(event.shiftKey||event.ctrlKey||event.altKey);
+  const special=KITTY_DISAMBIGUATED_KEYS.get(key);
+  let code=null;
+  if(special!==undefined&&(modified||key==="Escape"))code=special;
+  else if((event.ctrlKey||event.altKey)&&typeof key==="string"&&[...key].length===1&&encodeTerminalText(key))
+    code=/^[A-Z]$/.test(key)?key.toLowerCase().codePointAt(0):key.codePointAt(0);
+  if(code===null)return null;
+  const modifier=1+(event.shiftKey?1:0)+(event.altKey?2:0)+(event.ctrlKey?4:0);
+  return enc.encode(`\x1b[${code}${modifier===1?"":";"+modifier}u`);
+}
+
+export function encodeKey(event,applicationCursor=false,applicationKeypad=false,newLineMode=false,backarrowSendsBs=false,vt52Mode=false,keyboardFlags=0){
   if(event.isComposing||event.keyCode===229||event.metaKey)return null;
   const key=event.key;
   // Some layouts report AltGraph as Ctrl+Alt as well. Only use the
   // explicitly reported modifier, never infer it from that chord.
   if(event.getModifierState?.("AltGraph"))
     return typeof key==="string"&&[...key].length===1?encodeTerminalText(key):null;
+  if(!vt52Mode&&(keyboardFlags&1)){
+    // A physical application keypad retains its negotiated legacy codes.
+    // Alt+navigation/function keys stay outside the terminal, as before.
+    if(!usesApplicationKeypad(event,applicationKeypad)){
+      const kitty=kittyDisambiguatedKey(event);
+      if(kitty)return kitty;
+    }
+  }
   if(event.altKey)return null;
   if(vt52Mode){
     // VT52 has unmodified cursor keys and three PF keys. Do not emit
@@ -488,7 +514,7 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
     if(!key)return;
     event.preventDefault();
     flushComposition();
-    const bytes=encodeKey({key},model.applicationCursor,false,model.newLineMode,model.backarrowSendsBs,model.vt52Mode);
+    const bytes=encodeKey({key},model.applicationCursor,false,model.newLineMode,model.backarrowSendsBs,model.vt52Mode,model.keyboardFlags);
     if(bytes&&onInput(bytes)!==false&&key==="Enter")editorSubmitted=true;
   }
   function editorCompositionStart(){resetEditor();composing=true;}
@@ -560,7 +586,7 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
     // Keep Ctrl+V as a terminal key; Ctrl+Shift+V may invoke the browser's
     // explicit paste command, whose trusted event supplies plain text.
     if(clipboardChord(event,"v"))return;
-    const bytes=encodeKey(event,model.applicationCursor,model.applicationKeypad,model.newLineMode,model.backarrowSendsBs,model.vt52Mode);
+    const bytes=encodeKey(event,model.applicationCursor,model.applicationKeypad,model.newLineMode,model.backarrowSendsBs,model.vt52Mode,model.keyboardFlags);
     if(!bytes)return;
     // Tab continues the terminal's own interaction; Escape provides a focus exit via Shift+Escape.
     if(event.key==="Escape"&&event.shiftKey){doc.activeElement.blur();return;}
@@ -670,7 +696,7 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
     if(!cell)return;
     if(!model.sgrMouseButtons){
       if(!model.alternateScroll||!model.alternateMode||model.mouseTracking||event.altKey)return;
-      const bytes=encodeKey({key:event.deltaY<0?"ArrowUp":"ArrowDown"},model.applicationCursor,false,false,false,model.vt52Mode);
+      const bytes=encodeKey({key:event.deltaY<0?"ArrowUp":"ArrowDown"},model.applicationCursor,false,false,false,model.vt52Mode,model.keyboardFlags);
       if(onInput(bytes)!==false)event.preventDefault();
       return;
     }
@@ -795,7 +821,7 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
         if(composing)return; // Don't submit an IME candidate as a separate PTY Enter.
         flushComposition();
       }
-      const bytes=encodeKey({key,ctrlKey},model.applicationCursor,false,model.newLineMode,model.backarrowSendsBs,model.vt52Mode);
+      const bytes=encodeKey({key,ctrlKey},model.applicationCursor,false,model.newLineMode,model.backarrowSendsBs,model.vt52Mode,model.keyboardFlags);
       if(bytes&&onInput(bytes)!==false&&editorEnter)editorSubmitted=true;
     },
     output(bytes){

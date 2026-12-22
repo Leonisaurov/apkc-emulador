@@ -134,6 +134,7 @@ function fillCells(row,cell,x0,x1,neighbor=cell){
 const blank=Object.freeze({ch:" ",fg:-1,bg:-1,ul:-1,bold:false,faint:false,inverse:false,italic:false,underline:false,strike:false,overline:false,blink:false,conceal:false});
 const normal=Object.freeze({fg:-1,bg:-1,ul:-1,bold:false,faint:false,inverse:false,italic:false,underline:false,strike:false,overline:false,blink:false,conceal:false});
 const MAX_STYLE_STACK=10, MAX_SCROLLBACK=160;
+const KEYBOARD_STACK_LIMIT=16,KEYBOARD_SUPPORTED_FLAGS=1;
 const UNDERLINE_STYLES=Object.freeze([false,true,"double","wavy","dotted","dashed"]);
 function renditionStatus(attr){
   const params=["0"];
@@ -220,8 +221,39 @@ export class TerminalModel {
     // BCE keeps the active background, without adding decoration to erased cells.
     return this.attr===normal?blank:{ch:" ",...this.attr,italic:false,underline:false,ul:-1,strike:false,overline:false,blink:false};
   }
-  newScreen(){return {grid:Array.from({length:this.rows},()=>this.newRow()),x:0,y:0,wrap:false,saved:null,top:0,bottom:this.rows-1,left:0,right:this.cols-1,origin:false,g0:false,g1:false,g2:false,g3:false,gl:0,singleShift:null,protectedText:false,images:[]};}
+  newScreen(){return {grid:Array.from({length:this.rows},()=>this.newRow()),x:0,y:0,wrap:false,saved:null,top:0,bottom:this.rows-1,left:0,right:this.cols-1,origin:false,g0:false,g1:false,g2:false,g3:false,gl:0,singleShift:null,protectedText:false,keyboardFlags:0,keyboardStack:[],images:[]};}
   get screen(){return this.alt??this.main;}
+  // Kitty progressive keyboard enhancement: only flag 1 (disambiguate
+  // escape codes) is implemented. Each screen owns an independent stack.
+  get keyboardFlags(){return this.vt52Mode?0:this.screen.keyboardFlags;}
+  keyboardControl(seq,replies){
+    const b=this.screen;
+    if(seq==="?"){
+      if(replies&&replies.length<MAX_TERMINAL_REPLY_BURST)replies.push(`\x1b[?${this.keyboardFlags}u`);
+      return true;
+    }
+    if(/^>[0-9]{0,4}$/.test(seq)){
+      const flags=Number(seq.slice(1))&KEYBOARD_SUPPORTED_FLAGS;
+      if(b.keyboardStack.length===KEYBOARD_STACK_LIMIT)b.keyboardStack.shift();
+      b.keyboardStack.push(b.keyboardFlags);b.keyboardFlags=flags;
+      return true;
+    }
+    if(/^<[0-9]{0,4}$/.test(seq)){
+      const count=Number(seq.slice(1))||1;
+      if(count>b.keyboardStack.length){b.keyboardStack.length=0;b.keyboardFlags=0;}
+      else{
+        const at=b.keyboardStack.length-count;
+        b.keyboardFlags=b.keyboardStack[at];b.keyboardStack.length=at;
+      }
+      return true;
+    }
+    if(/^=[0-9]{1,4}(?:;[123])?$/.test(seq)){
+      const [requested,mode=1]=seq.slice(1).split(";").map(Number),flags=requested&KEYBOARD_SUPPORTED_FLAGS;
+      b.keyboardFlags=mode===1?flags:mode===2?b.keyboardFlags|flags:b.keyboardFlags&~flags;
+      return true;
+    }
+    return false;
+  }
   clearWrapLinks(){
     // Row identity is private metadata, not a new screen/cell property.
     // Weak keys and numeric targets cannot keep removed rows alive.
@@ -1257,6 +1289,7 @@ export class TerminalModel {
       this.editColumns(Number(seq.slice(0,-1))||1,final==="}");
       return;
     }
+    if(final==="u"&&this.keyboardControl(seq,replies))return;
     if(final==="c"&&(seq===""||seq==="0")){this.reportDeviceAttributes(replies);return;}
     if(final==="p"&&seq==="!"){this.softReset();return;}
     if((final==="{"||final==="p")&&seq.endsWith("#")){
