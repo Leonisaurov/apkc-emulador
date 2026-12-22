@@ -15,6 +15,7 @@ func TestEmitDisenoEspaciado(t *testing.T){
  d:=xml.NewDecoder(entrada)
  // Constantes android.R.attr del SDK 34 (javap -constants).
  ids:=map[string]uint32{"gravity":16842927,"layout_gravity":16842931,
+ "layout_alignParentRight":idAttrAAlignParentRight,"layout_alignParentBottom":idAttrAAlignParentBottom,"layout_centerInParent":idAttrACenterInParent,
  "layout_height":16842997,"layout_width":16842996,"orientation":16842948,"text":16843087,
  "layout_margin":16842998,"layout_marginBottom":16843002,"layout_marginEnd":16843702,
  "layout_marginHorizontal":16844091,"layout_marginLeft":16842999,"layout_marginRight":16843001,
@@ -35,6 +36,7 @@ func TestEmitDisenoEspaciado(t *testing.T){
      if a.Name.Local=="layout_width"||a.Name.Local=="layout_height"{
       switch a.Value{case "match_parent":at.tipo=tipoEnteroDec;at.datos=0xffffffff;case "wrap_content":at.tipo=tipoEnteroDec;at.datos=0xfffffffe}
      }
+     if a.Name.Local=="layout_alignParentRight"||a.Name.Local=="layout_alignParentBottom"||a.Name.Local=="layout_centerInParent"{at.tipo=tipoBooleano;if a.Value=="true"{at.datos=1}else if a.Value!="false"{t.Fatal("booleano inesperado")}}
      if a.Name.Local=="orientation"{at.tipo=tipoEnteroDec;if a.Value=="vertical"{at.datos=1}else if a.Value!="horizontal"{t.Fatal("orientacion inesperada")}}
      if strings.HasSuffix(a.Name.Local,"gravity"){if bits,ok:=bitsDeGravityDeTexto(a.Value);ok{at.tipo=tipoEnteroHex;at.datos=uint32(bits)}}
      nodo.attrs=append(nodo.attrs,at)

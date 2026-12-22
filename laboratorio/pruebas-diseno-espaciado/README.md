@@ -25,3 +25,16 @@ físicos frente a relativos en LTR, valores cero explícitos, avance del cursor
 del layout lineal en ambos ejes, gravity de FrameLayout y texto wrap_content.
 Los atributos del namespace tools se ignoran. El arnés no certifica RTL,
 tipografía del framework Android ni todas las reglas RelativeLayout.
+
+
+## Regla relativa al borde inferior
+
+Repetir la generación con `ESPACIADO_XML=.../relativa-inferior.xml` y un
+archivo JSON distinto de salida. Añadir `relativa-inferior.xml` como segundo
+argumento después del JSON a ambos scripts Node (y al perfil táctil).
+El mismo AXML auténtico permite comparar `layout_alignParentBottom` con
+padding y margen inferior, padre anidado, combinación con centerInParent
+y alignParentRight, bandera false y atributo tools de diseño no ejecutable.
+Se verifica que false y tools no cambian el rectángulo inicial, y un alias
+del namespace Android sí activa la regla. Ocho cajas. No generaliza esta
+corrección a otras relaciones sibling o RTL.

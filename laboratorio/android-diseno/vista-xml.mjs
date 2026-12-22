@@ -23,7 +23,7 @@
 //     panel pasa el mapa `dimenes`; `preview.go:3626-3638` sigue la referencia en la tabla);
 //   - medidas con especificaciones (`preview.go:3743-3809`): `weight`, `weightSum`, el contenido de
 //     los hijos con peso y la segunda pasada de `match_parent`; `gravity` y `layout_gravity` con
-//     márgenes asimétricos; `textSize`, `padding`, `layout_margin` y las seis reglas relativas.
+//     márgenes asimétricos; `textSize`, `padding`, `layout_margin` y las siete reglas relativas.
 //
 // El parser es propio y mínimo (no hay DOMParser en node): etiquetas, atributos, comentarios y
 // cabecera. Un XML a medias no inventa un árbol: devuelve `{ok:false, error, linea}` y el panel
@@ -669,16 +669,17 @@ function referenciaDe(hijo, atributo) {
 }
 
 function banderaDe(hijo, atributo) {
-  return /^(true|1)$/i.test(String(local(hijo.atributos, atributo) || "").trim());
+  return /^(true|1)$/i.test(String(espaciado(hijo, atributo) || "").trim());
 }
 
 function tieneReglas(hijo) {
   return !!(referenciaDe(hijo, "layout_toRightOf") || referenciaDe(hijo, "layout_toLeftOf") ||
     referenciaDe(hijo, "layout_below") || referenciaDe(hijo, "layout_above") ||
-    banderaDe(hijo, "layout_alignParentRight") || banderaDe(hijo, "layout_centerInParent"));
+    banderaDe(hijo, "layout_alignParentRight") || banderaDe(hijo, "layout_alignParentBottom") ||
+    banderaDe(hijo, "layout_centerInParent"));
 }
 
-// Las seis reglas que resuelve `preview.go:2616-2644` y `:4056-4221`, en dos pasadas para que las
+// Las siete reglas que resuelve `preview.go:2616-2644` y `:4056-4221`, en dos pasadas para que las
 // referencias adelantadas se resuelvan. Un ancla ausente conserva el rectángulo inicial en vez de
 // inventar una posición; el resto de `layout_*` relativos siguen sin aplicarse.
 function resolverRelativas(nodo) {
@@ -730,6 +731,8 @@ function resolverRelativas(nodo) {
       } else if (arriba) {
         if (!arriba.resueltoRel) pendiente = true;
         else y = arriba.rect.y - h.med.alto - m.abajo;
+      } else if (banderaDe(h, "layout_alignParentBottom")) {
+        y = nodo.rect.y + nodo.med.alto - paddingDe(nodo).abajo - m.abajo - h.med.alto;
       } else if (banderaDe(h, "layout_centerInParent")) {
         y = nodo.rect.y + Math.trunc((nodo.med.alto - h.med.alto) / 2);
       }

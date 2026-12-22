@@ -5,7 +5,7 @@ const {resolve,extname,sep}=require("node:path");
 const {chromium}=require("playwright");
 (async()=>{
  const base=resolve(__dirname,".."),ref=JSON.parse(await readFile(process.argv[2],"utf8"));
- const xml=await readFile(resolve(__dirname,"espaciado.xml"),"utf8");
+ const xml=await readFile(resolve(__dirname,process.argv[3]||"espaciado.xml"),"utf8");
  const mimes={".mjs":"text/javascript",".js":"text/javascript"};
  const s=createServer(async(req,res)=>{
   const ruta=new URL(req.url,"http://127.0.0.1").pathname;
