@@ -18,8 +18,15 @@ de shaping o bidi de Android. `left/right/center` siguen siendo físicos.
 El manifiesto APK publica `soporteRTL`; cuando es falso, las declaraciones de
 dirección/alineación se conservan como datos, sin cambiar la pintura respecto
 del modo compatible. Véase [View.resolveTextAlignment](https://android.googlesource.com/platform/frameworks/base/+/3552312/core/java/android/view/View.java).
-El editor puede indicar esa opción a `modeloDeLayout`; sin manifiesto disponible
-es una vista de la declaración del layout, no un resultado ejecutado.
+El editor puede pasar el XML de `AndroidManifest.xml` como opción
+`manifiesto` a `modeloDeLayout`. El helper exportado
+`soporteRTLDeManifiesto` interpreta sólo atributos del namespace Android,
+`supportsRtl` y target/min SDK numéricos. Sin opt-in el modo es compatible;
+sin manifiesto legible/ante un conflicto o referencia no resuelta, se
+conserva el modo compatible provisional y se marca
+`soporteRTLDesconocido` para que el host avise. El editor independiente
+que no pasa la opción sigue siendo una vista exploratoria de la declaración
+del layout, no un resultado ejecutado.
 
 **No es mirroring de Android completo:** medidas, márgenes y espaciado
 relativo (`paddingStart/End`) aún tienen la aproximación LTR anterior. El
@@ -38,6 +45,7 @@ APKC_DIRECCION_MODELO=/tmp/direccion.json \
 APKC_DIRECCION_MODELO_LEGACY=/tmp/direccion-legacy.json \
 go test -run '^TestDireccionTexto' -count=1 .
 node laboratorio/prueba-direccion-texto.mjs
+node laboratorio/prueba-manifiesto-rtl.mjs
 CHROMIUM=/ruta/chromium node laboratorio/pages/test-direccion-texto.cjs \
   laboratorio /tmp/direccion.json /tmp/direccion-legacy.json
 ```

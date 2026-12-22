@@ -76,8 +76,20 @@ function finDeEtiqueta(fuente, desde) {
   return -1;
 }
 
-function leerAtributos(texto) {
-  const atributos = {};
+function leerAtributos(texto, estricto = false) {
+  const atributos = estricto ? Object.create(null) : {};
+  if(estricto){
+    const patron=/\s+([A-Za-z_][\w.:-]*)\s*=\s*("([^"<]*)"|'([^'<]*)')/y;
+    let pos=0;
+    while(texto.slice(pos).trim()){
+      patron.lastIndex=pos;
+      const m=patron.exec(texto);
+      if(!m||Object.hasOwn(atributos,m[1]))throw Error("atributo XML inválido o duplicado");
+      atributos[m[1]]=decodificar(m[3]??m[4]);
+      pos=patron.lastIndex;
+    }
+    return atributos;
+  }
   if (!texto) return atributos;
   const patron = /([A-Za-z_][\w.:-]*)\s*(?:=\s*("([^"]*)"|'([^']*)'))?/g;
   let m;
@@ -90,7 +102,7 @@ function leerAtributos(texto) {
 }
 
 // Un árbol de elementos. `#texto` no entra: el layout no aporta texto suelto, solo atributos.
-export function analizarXml(texto) {
+export function analizarXml(texto, {estricto=false} = {}) {
   const fuente = String(texto == null ? "" : texto);
   const documento = { nombre: "#documento", atributos: {}, hijos: [] };
   const pila = [documento];
@@ -119,6 +131,7 @@ export function analizarXml(texto) {
       continue;
     }
     if (fuente.startsWith("<!", i)) {
+      if(estricto)fallo(i,"declaración XML no admitida");
       const fin = finDeEtiqueta(fuente, i + 2);
       if (fin === -1) fallo(i, "declaración sin cerrar");
       i = fin + 1;
@@ -145,7 +158,7 @@ export function analizarXml(texto) {
       // `fin`, el final de todo el elemento; el editor de layout reescribe el XML con ellos. El
       // modelo no los copia.
       const nodo = {
-        nombre: m[1], atributos: leerAtributos(m[2]), hijos: [], desde: i, hasta: fin + 1,
+        nombre: m[1], atributos: leerAtributos(m[2],estricto), hijos: [], desde: i, hasta: fin + 1,
         fin: fin + 1,
       };
       pila[pila.length - 1].hijos.push(nodo);
@@ -154,6 +167,8 @@ export function analizarXml(texto) {
     i = fin + 1;
   }
   if (pila.length !== 1) fallo(fuente.length, "quedan etiquetas sin cerrar: " + pila[pila.length - 1].nombre);
+  if(estricto&&(documento.hijos.length!==1||documento.hijos[0].nombre==="#texto"))
+    fallo(fuente.length,"se necesita un único elemento XML");
   const elemento = documento.hijos.find((h) => h.nombre !== "#texto");
   if (!elemento) {
     const error = new Error("el fichero no tiene ni una etiqueta (línea 1)");
@@ -240,6 +255,51 @@ function declaracion(nodo, nombre) {
 // Geometría de espaciado: no confundir tools:/app: con atributos Android.
 const ESPACIO_ANDROID = "http://schemas.android.com/apk/res/android";
 const atributosEspaciado = new WeakMap();
+
+// Soporte del manifiesto, no una inferencia por idioma. undefined significa
+// falta/conflicto/XML inválido/valor no resoluble; false es un manifiesto
+// legible que no habilita RTL (default de Android o target anterior a 17).
+// El host sólo aporta XML. No se lee ningún archivo o recurso externamente.
+export function soporteRTLDeManifiesto(xml) {
+  if(typeof xml!=="string"||new TextEncoder().encode(xml).byteLength>64*1024)return undefined;
+  try{
+    const raiz=analizarXml(xml,{estricto:true});
+    if(raiz.nombre!=="manifest"||raiz.atributos.xmlns)return undefined;
+    const aplicaciones=raiz.hijos.filter(h=>h.nombre==="application");
+    const sdks=raiz.hijos.filter(h=>h.nombre==="uses-sdk");
+    if(aplicaciones.length!==1||sdks.length>1)return undefined;
+    const espacios=(n,padre=new Map())=>{
+      const ns=new Map(padre);
+      for(const [k,v] of Object.entries(n.atributos))
+        if(k.startsWith("xmlns:"))ns.set(k.slice(6),v);
+      return ns;
+    };
+    const attr=(n,ns,nombre)=>{
+      const valores=Object.entries(n.atributos).filter(([k])=>{
+        const i=k.indexOf(":");
+        if(i<=0||k.slice(i+1)!==nombre)return false;
+        const prefijo=k.slice(0,i);
+        if(prefijo!=="xmlns"&&!ns.has(prefijo))throw Error("prefijo XML desconocido");
+        return ns.get(prefijo)===ESPACIO_ANDROID;
+      });
+      if(valores.length>1)throw Error("atributo Android duplicado");
+      return valores[0]?.[1];
+    };
+    const base=espacios(raiz),app=aplicaciones[0];
+    if(app.atributos.xmlns||sdks[0]?.atributos.xmlns)return undefined;
+    const soporta=attr(app,espacios(app,base),"supportsRtl");
+    if(soporta===undefined||soporta==="false")return false;
+    if(soporta!=="true")return undefined;
+    let target="1";
+    if(sdks.length){
+      const sdk=sdks[0],ns=espacios(sdk,base);
+      target=attr(sdk,ns,"targetSdkVersion")??attr(sdk,ns,"minSdkVersion")??"1";
+    }
+    if(!/^\d+$/.test(target)||!Number.isSafeInteger(Number(target))||Number(target)<1)return undefined;
+    return Number(target)>=17;
+  }catch(_){return undefined;}
+}
+
 function espaciado(nodo, nombre) {
   const propios = atributosEspaciado.get(nodo);
   return propios ? propios.get(nombre) ?? "" : local(nodo.atributos, nombre);
@@ -846,11 +906,14 @@ export function modeloDeLayout(xml, opciones = {}) {
   const raiz = crearNodo(elemento, resolucion, opciones.strings || {}, opciones.colores || {},
     opciones.dimenes || {}, opciones.medirHoja);
   coloca(raiz, 0, 0, pantalla.ancho, pantalla.alto);
+  const conManifiesto=Object.hasOwn(opciones,"manifiesto");
+  const soporteRTL=conManifiesto?soporteRTLDeManifiesto(opciones.manifiesto):opciones.soporteRTL;
   const modelo = {
     layout: typeof opciones.layout === "string" ? opciones.layout : "",
     pantalla,
     aproximado: true,
-    ...(typeof opciones.soporteRTL === "boolean" ? {soporteRTL: opciones.soporteRTL} : {}),
+    ...(typeof soporteRTL==="boolean"?{soporteRTL}:
+      conManifiesto?{soporteRTL:false,soporteRTLDesconocido:true}:{}),
     origen: "editor",
     nodos: resolucion.elementos,
     sinStrings: resolucion.sinStrings,
