@@ -383,6 +383,11 @@ function crearNodo(elemento, resolucion, strings, colores, dimenes, medirHoja, h
     // `android:src` tal cual (`@drawable/foto`, `@android:drawable/ic_delete`): el panel lee el PNG
     // del proyecto para pintarlo; el modelo de `apkc preview` no trae esta clave.
     recurso: String(local(elemento.atributos, "src") || "").trim(),
+    // Mismo contrato que nodoVista: enum Android declarado. La herencia
+    // se resuelve en el árbol compartido, nunca por el idioma del editor.
+    layoutDirection: propios.get("layoutDirection"),
+    textDirection: propios.get("textDirection"),
+    textAlignment: propios.get("textAlignment"),
     atributos: elemento.atributos,
     hijos: [],
     rect: { x: 0, y: 0, ancho: 0, alto: 0 },
@@ -845,6 +850,7 @@ export function modeloDeLayout(xml, opciones = {}) {
     layout: typeof opciones.layout === "string" ? opciones.layout : "",
     pantalla,
     aproximado: true,
+    ...(typeof opciones.soporteRTL === "boolean" ? {soporteRTL: opciones.soporteRTL} : {}),
     origen: "editor",
     nodos: resolucion.elementos,
     sinStrings: resolucion.sinStrings,

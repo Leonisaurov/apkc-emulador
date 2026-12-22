@@ -15829,6 +15829,22 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 				}
 				return nil, true, nil
 			}
+		case "setTextDirection", "setTextAlignment":
+			if proto == "(I)V" && len(vals) == 1 {
+				d, e := aInt32(vals[0])
+				if e != nil {
+					return nil, true, e
+				}
+				indice := 1
+				if nombre == "setTextAlignment" {
+					indice = 2
+				}
+				attr := atributosDireccionVista[indice]
+				if d >= 0 && int(d) < len(attr.nombres) {
+					obj.campos[attr.campo] = d
+				}
+				return nil, true, nil
+			}
 		case "getLayoutDirection":
 			if proto == "()I" && len(vals) == 0 {
 				return layoutDirectionD18(obj), true, nil
@@ -26025,8 +26041,12 @@ func (m *maquinaDalvik) inflateD17(layout uint32, ctx any, parent *objetoDalvik,
 		v.campos["vista.attributeSet"] = attrs
 		v.campos["layoutInflater.context"] = ctx
 		v.campos["vista.infladaD17"] = true
-		if a, ok := e.atributo(uriDeRecursos, "layoutDirection"); ok {
-			v.campos["vista.layoutDirectionD18"] = int32(a.datos)
+		for _, d := range atributosDireccionVista {
+			if a, ok := e.atributo(uriDeRecursos, d.nombre); ok {
+				if bits, ok := c.enumDireccionVista(a, d.nombres); ok {
+					v.campos[d.campo] = bits
+				}
+			}
 		}
 		if a, ok := e.atributo(uriDeRecursos, "text"); ok {
 			v.texto = c.texto(a)

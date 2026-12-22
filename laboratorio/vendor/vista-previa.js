@@ -479,16 +479,49 @@ function atributoDeTexto(nodo, nombre) {
   return prefijado !== undefined ? prefijado : atributos[nombre];
 }
 
-// El modelo compilado deja gravity como texto y el diseñador guarda el
-// atributo android:gravity. Sólo alineamos gravedad HORIZONTAL explícita de
-// etiquetas de texto simples; no inventamos la dirección de start/end, ni
-// cambiamos botones, menús o el campo nativo al enfocar.
-export function alineacionHorizontalTexto(nodo) {
-  if (!/^(TextView|MaterialTextView|AppCompatTextView)$/.test(String(nodo?.tipo || ""))) return null;
+// La dirección de párrafo y la dirección del layout son dos contratos
+// distintos de Android. AOSP TextView.getLayoutAlignment() convierte
+// viewStart/viewEnd usando layoutDirection; Gravity.START/END y
+// textStart/textEnd usan la dirección del párrafo. No suponemos ésta
+// por el idioma, ni equiparamos LTR/RTL del rectángulo con LTR/RTL del texto.
+function declaracionHeredada(nodo, nombre, padre) {
+  const vistos=new Set();
+  for(let n=nodo;n&&!vistos.has(n)&&vistos.size<128;n=padre?.(n)){
+    vistos.add(n);
+    const valor=String(atributoDeTexto(n,nombre)??"").trim();
+    if(valor&&valor!=="inherit")return valor;
+  }
+  return "";
+}
+
+function esTextoSimple(nodo) {
+  return /^(TextView|MaterialTextView|AppCompatTextView)$/.test(String(nodo?.tipo || ""));
+}
+
+export function direccionExplicitaTexto(nodo,padre,soporteRTL) {
+  if(!esTextoSimple(nodo)||soporteRTL===false)return null;
+  const d=declaracionHeredada(nodo,"textDirection",padre);
+  return d==="ltr"||d==="rtl"?d:null;
+}
+
+export function alineacionHorizontalTexto(nodo,padre,soporteRTL) {
+  if (!esTextoSimple(nodo)) return null;
+  const alineacion=soporteRTL===false?"gravity":declaracionHeredada(nodo,"textAlignment",padre);
+  const texto=direccionExplicitaTexto(nodo,padre,soporteRTL);
+  const lado=(inicio,d)=>d==="rtl"?(inicio?"right":"left"):d==="ltr"?(inicio?"left":"right"):null;
+  if(alineacion==="center")return "center";
+  if(alineacion==="viewStart"||alineacion==="viewEnd")
+    return lado(alineacion==="viewStart",declaracionHeredada(nodo,"layoutDirection",padre));
+  if(alineacion==="textStart"||alineacion==="textEnd")
+    return lado(alineacion==="textStart",texto);
+  if(alineacion&&alineacion!=="gravity")return null;
   const g = String(atributoDeTexto(nodo, "gravity") || "").trim().split(/[\s|]+/);
   const opciones = [g.includes("center") || g.includes("center_horizontal") ? "center" : null,
-    g.includes("left") ? "left" : null, g.includes("right") ? "right" : null].filter(Boolean);
-  return opciones.length === 1 ? opciones[0] : null;
+    g.includes("left") ? "left" : null, g.includes("right") ? "right" : null,
+    g.includes("start") ? "start" : null, g.includes("end") ? "end" : null].filter(Boolean);
+  if(opciones.length!==1)return null;
+  const opcion=opciones[0];
+  return opcion==="start"||opcion==="end"?lado(opcion==="start",texto):opcion;
 }
 
 // La gravedad vertical explícita de TextView coloca el bloque de líneas dentro
@@ -1826,7 +1859,9 @@ export function rectsEscalados(modelo, ancho, alto, tema, desplazamiento = 0, de
     const imagen = imagenParaPintar(nodo.imagen);
     const sintetico = idRefSintetico(nodo, hermanos, adaptadoresPulsables);
     const filaPulsable=referenciaFilaAdaptador(nodo,hermanos,adaptadoresPulsables);
-    const alineacionHorizontal = alineacionHorizontalTexto(nodo);
+    const padreDeTexto = n => hermanos.get(n)?.padre;
+    const alineacionHorizontal = alineacionHorizontalTexto(nodo,padreDeTexto,modelo.soporteRTL);
+    const direccionTexto = direccionExplicitaTexto(nodo,padreDeTexto,modelo.soporteRTL);
     const alineacionVertical = alineacionVerticalTexto(nodo);
     const escalado = {
       // La palanca horizontal mueve el panel del menú y sus ítems (todos llevan `id/menu_`,
@@ -1879,6 +1914,7 @@ export function rectsEscalados(modelo, ancho, alto, tema, desplazamiento = 0, de
       creceAncho: creceEnAncho(nodo),
       opcionesTexto: opcionesDeTexto(nodo),
       ...(alineacionHorizontal ? { alineacionHorizontal } : {}),
+      ...(direccionTexto ? { direccionTexto } : {}),
       ...(alineacionVertical ? { alineacionVertical } : {}),
       // El reparto de líneas viaja con el rect para que el pintor no vuelva a medir y el
       // hit-test, que consume estos mismos rects, caiga dentro de la caja realmente pintada.
@@ -3092,6 +3128,8 @@ export function pintarModelo(canvas, modelo, medir) {
         else if (alineacion === "right") xTextoFinal = derecha;
       }
       ctx.textAlign = alineacion;
+      if (r.direccionTexto && !itemMenu && !r.imagen && !r.recurso && !r.iconoSistema && !marca)
+        ctx.direction = r.direccionTexto;
       // Con la métrica real se centra la tinta, no la línea: `fillText` con línea base alfabética
       // deja el ascenso arriba y el descenso abajo del punto que aquí se calcula. Sin métrica se
       // conserva la línea base "middle" de antes, para no dejar el texto sin pintar.

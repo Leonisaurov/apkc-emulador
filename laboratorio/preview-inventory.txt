@@ -25,6 +25,7 @@ previewdialogos_cual_test.go
 previewdialogos_test.go
 previewdibujo.go
 previewdibujo_test.go
+previewdirecciontexto_test.go
 previewentrada_test.go
 previewestado.go
 previewestado_hotswap_test.go

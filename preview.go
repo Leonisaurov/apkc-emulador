@@ -106,17 +106,20 @@ const (
 // Ids de los atributos del framework que esta fase entiende. Se necesitan para leerlos también de un
 // `style="@style/x"`, donde el registro del estilo nombra el atributo por id y no por nombre.
 const (
-	idVistaGravity    = 0x010100af
-	idVistaTextSize   = 0x01010095
-	idVistaTextStyle  = 0x01010097
-	idVistaTextColor  = 0x01010098
-	idVistaBackground = 0x010100d4
-	idVistaVisibility = 0x010100dc
-	idVistaSrc        = 0x01010119
-	idVistaScaleType  = 0x0101011d
-	idVistaMinAncho   = 0x0101013f
-	idVistaMinAlto    = 0x01010140
-	idVistaPadding    = 0x010100d5
+	idVistaGravity         = 0x010100af
+	idVistaTextDirection   = 0x010103b0
+	idVistaTextAlignment   = 0x010103b1
+	idVistaLayoutDirection = 0x010103b2
+	idVistaTextSize        = 0x01010095
+	idVistaTextStyle       = 0x01010097
+	idVistaTextColor       = 0x01010098
+	idVistaBackground      = 0x010100d4
+	idVistaVisibility      = 0x010100dc
+	idVistaSrc             = 0x01010119
+	idVistaScaleType       = 0x0101011d
+	idVistaMinAncho        = 0x0101013f
+	idVistaMinAlto         = 0x01010140
+	idVistaPadding         = 0x010100d5
 	// los lados del relleno, para leerlos también de un estilo propio por su id
 	idVistaPaddingH = 0x0101012c
 	idVistaPaddingV = 0x0101012d
@@ -271,15 +274,20 @@ type nodoVista struct {
 	Marcado          *bool  `json:"marcado,omitempty"`
 	// Oyente marca la vista que registró un OnClickListener: es la que responde a un clic en el
 	// render y la única a la que se le puede pedir `--pulsar`.
-	Oyente  bool        `json:"oyente,omitempty"`
-	Tactil  bool        `json:"tactil,omitempty"`
-	Estilo  string      `json:"estilo,omitempty"`
-	Ancho   string      `json:"ancho,omitempty"`
-	Alto    string      `json:"alto,omitempty"`
-	Gravity string      `json:"gravity,omitempty"`
-	Peso    float64     `json:"peso,omitempty"`
-	Padding *ladosVista `json:"padding,omitempty"`
-	Margen  *ladosVista `json:"margen,omitempty"`
+	Oyente  bool   `json:"oyente,omitempty"`
+	Tactil  bool   `json:"tactil,omitempty"`
+	Estilo  string `json:"estilo,omitempty"`
+	Ancho   string `json:"ancho,omitempty"`
+	Alto    string `json:"alto,omitempty"`
+	Gravity string `json:"gravity,omitempty"`
+	// Declaraciones de dirección (no resueltas): el consumidor hereda sobre
+	// el árbol publicado. Locale/firstStrong siguen siendo políticas, no RTL/LTR.
+	LayoutDirection string      `json:"layoutDirection,omitempty"`
+	TextDirection   string      `json:"textDirection,omitempty"`
+	TextAlignment   string      `json:"textAlignment,omitempty"`
+	Peso            float64     `json:"peso,omitempty"`
+	Padding         *ladosVista `json:"padding,omitempty"`
+	Margen          *ladosVista `json:"margen,omitempty"`
 	// Visibilidad es `invisible` o `gone` cuando el layout lo declara; vacío es visible. Un `gone` se
 	// queda en el árbol (para que su id siga resolviéndose) con el rectángulo a cero.
 	Visibilidad string `json:"visibilidad,omitempty"`
@@ -384,6 +392,7 @@ type modeloVista struct {
 	Pantalla          rectVista                `json:"pantalla"`
 	Configuracion     *configuracionPreview    `json:"configuracion,omitempty"`
 	Aproximado        bool                     `json:"aproximado"`
+	SoporteRTL        *bool                    `json:"soporteRTL,omitempty"`
 	Nodos             int                      `json:"nodos"`
 	Ejecucion         *resultadoEjecucion      `json:"ejecucion,omitempty"`
 	// DexCargados contiene las entradas DEX que el lector abrió y parseó correctamente, en el orden
@@ -2356,6 +2365,24 @@ func modeloVistaDeAPKConOpciones(datos []byte, o opcionesPreview) (*modeloVista,
 			targetSDK = int32(n)
 		}
 	}
+	// AOSP View resuelve los atributos RTL sólo si la app permite RTL.
+	// Sin targetSdk explícito se usa minSdk (o 1).
+	targetRTL := targetSDK
+	if targetRTL == 0 {
+		targetRTL = 1
+		if sdk := arbolManifiesto.hijo("uses-sdk"); sdk != nil {
+			if n, err := strconv.ParseInt(ctxManifiesto.textoDeAtributo(sdk, uriDeRecursos, "minSdkVersion"), 10, 32); err == nil {
+				targetRTL = int32(n)
+			}
+		}
+	}
+	soporteRTL := false
+	if app := arbolManifiesto.hijo("application"); app != nil {
+		if v, ok := app.atributo(uriDeRecursos, "supportsRtl"); ok {
+			soporteRTL = targetRTL >= 17 && boolDeRegla(v, ctxManifiesto)
+		}
+	}
+	modelo.SoporteRTL = &soporteRTL
 	applicationFlags := int32(4) // ApplicationInfo.FLAG_HAS_CODE
 	if application := arbolManifiesto.hijo("application"); application != nil &&
 		strings.EqualFold(ctxManifiesto.textoDeAtributo(application, uriDeRecursos, "debuggable"), "true") {
@@ -2878,6 +2905,7 @@ func anotaVisibilidadConIndice(n *nodoVista, porID map[uint32]*objetoDalvik) {
 		if id, err := strconv.ParseUint(strings.TrimPrefix(strings.ToLower(n.IDRef), "0x"), 16, 32); err == nil {
 			if vista := porID[uint32(id)]; vista != nil {
 				aplicaColoresVistaD17(n, vista)
+				aplicaDireccionVistaD18(n, vista)
 				if bits, ok := bitsDeVisibilidad(vista.campos["vista.visibilidad"]); ok {
 					n.visibilidad = bits
 					n.Visibilidad = nombreDeVisibilidad(bits)
@@ -4485,6 +4513,7 @@ func publicaContenidoProgramatico(modelo *modeloVista, m *maquinaDalvik, v *obje
 		tipo = strings.TrimPrefix(strings.TrimPrefix(tipo, "android.widget."), "android.view.")
 		n := &nodoVista{Tipo: tipo, IDRef: ruta, Visible: visibilidadMedidaDeVista(v, m), Oyente: v.oyente != nil || m.tactilD217(v), Tactil: m.tactilD217(v), Texto: v.texto, Pista: v.pista, declAncho: medidaWrap, declAlto: medidaWrap, layoutGravity: -1}
 		aplicaColoresVistaD17(n, v)
+		aplicaDireccionVistaD18(n, v)
 		if bits, ok := bitsDeVisibilidad(v.campos["vista.visibilidad"]); ok {
 			n.visibilidad = bits
 		}
@@ -4915,6 +4944,13 @@ func (c *contextoVista) nodoDe(e *elementoLeido) *nodoVista {
 	if min, ok := valorDeVista(e, estilo, "minHeight", idVistaMinAlto); ok {
 		if dp, ok := c.dpDe(min); ok && dp > 0 {
 			n.minAlto = dp
+		}
+	}
+	for _, d := range atributosDireccionVista {
+		if v, ok := valorDeVista(e, estilo, d.nombre, d.id); ok {
+			if bits, ok := c.enumDireccionVista(v, d.nombres); ok {
+				d.asignar(n, d.nombres[bits])
+			}
 		}
 	}
 	if gravity, ok := valorDeVista(e, estilo, "gravity", idVistaGravity); ok {
@@ -6997,6 +7033,55 @@ func esConfiguracionBase(config []byte) bool {
 	return true
 }
 
+// Los valores son los de android.view.View/R.attr del SDK. Conservamos el
+// enum declarado, incluso inherit/locale, en vez de inferir la dirección
+// del párrafo a partir del layout o del idioma.
+type atributoDireccionVista struct {
+	nombre  string
+	id      uint32
+	campo   string
+	nombres []string
+	asignar func(*nodoVista, string)
+}
+
+var atributosDireccionVista = []atributoDireccionVista{
+	{"layoutDirection", idVistaLayoutDirection, "vista.layoutDirectionD18",
+		[]string{"ltr", "rtl", "inherit", "locale"}, func(n *nodoVista, v string) { n.LayoutDirection = v }},
+	{"textDirection", idVistaTextDirection, "vista.textDirectionD18",
+		[]string{"inherit", "firstStrong", "anyRtl", "ltr", "rtl", "locale", "firstStrongLtr", "firstStrongRtl"}, func(n *nodoVista, v string) { n.TextDirection = v }},
+	{"textAlignment", idVistaTextAlignment, "vista.textAlignmentD18",
+		[]string{"inherit", "gravity", "textStart", "textEnd", "center", "viewStart", "viewEnd"}, func(n *nodoVista, v string) { n.TextAlignment = v }},
+}
+
+func (c *contextoVista) enumDireccionVista(v valor, nombres []string) (int32, bool) {
+	if bits, ok := enteroDeValor(v); ok {
+		return bits, bits >= 0 && int(bits) < len(nombres)
+	}
+	crudo := c.texto(v)
+	for i, nombre := range nombres {
+		if crudo == nombre {
+			return int32(i), true
+		}
+	}
+	return 0, false
+}
+
+// Solo una propiedad realmente declarada por el huésped reemplaza lo que
+// se leyó de XML/estilo. El árbol conserva inherit y las políticas abiertas.
+func aplicaDireccionVistaD18(n *nodoVista, v *objetoDalvik) {
+	if n == nil || v == nil {
+		return
+	}
+	for _, d := range atributosDireccionVista {
+		if bits, err := aInt32(v.campos[d.campo]); err == nil && bits >= 0 && int(bits) < len(d.nombres) {
+			d.asignar(n, d.nombres[bits])
+		}
+	}
+	if bits, err := aInt32(v.campos["vista.setGravity"]); err == nil {
+		n.Gravity = nombreDeGravity(bits)
+	}
+}
+
 // Apply the color currently resolved by the actual View state, not a static screenshot.
 func aplicaColoresVistaD17(n *nodoVista, v *objetoDalvik) {
 	if c, ok := currentColorD17(v, "vista.textColorsD17"); ok {
@@ -7099,6 +7184,7 @@ func nodoTablaD20(m *maquinaDalvik, v *objetoDalvik, ruta string, vistos map[*ob
 	}
 	n.ajustaImagenD20 = v.campos["vista.adjustD20"] == true
 	aplicaColoresVistaD17(n, v)
+	aplicaDireccionVistaD18(n, v)
 	for i, h := range v.hijosCodigo {
 		if c := nodoTablaD20(m, h, ruta+"."+strconv.Itoa(i), vistos); c != nil {
 			n.Hijos = append(n.Hijos, c)
