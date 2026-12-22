@@ -37,6 +37,7 @@ if ((browser)); then
     node "$desktop/test-desktop-navigation-browser.cjs"
     node "$desktop/test-desktop-pointer-layout-browser.cjs"
     node "$desktop/test-desktop-wheel-browser.cjs"
+    node "$desktop/test-desktop-editing-browser.cjs"
     node "$desktop/test-desktop-case-browser.cjs"
     node "$desktop/test-mixed-view-browser.cjs" --wide --live
     node "$desktop/test-mixed-view-browser.cjs" --gamepad --sticky-actions --enter-focus

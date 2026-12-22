@@ -750,6 +750,21 @@ function colocarLineal(nodo, vertical) {
   }
   const gravedad = local(nodo.atributos, "gravity");
   const g = gravedadDe(gravedad);
+  const dir = direccionesEspaciado.get(nodo);
+  const rtl = !vertical && dir?.d === "rtl" && dir.soporte !== false;
+  if (rtl) {
+    const partes=String(espaciado(nodo,"gravity")||"").split(/[\s|]+/);
+    const bits={left:3,right:5,start:3,end:5,center:1,center_horizontal:1,fill:7,fill_horizontal:7};
+    let mayor=partes.reduce((b,x)=>b|(Object.hasOwn(bits,x)?bits[x]:0),0);
+    // Misma máscara y precedencia de Gravity.getAbsoluteGravity, incluso
+    // cuando XML combina banderas que tiran en direcciones opuestas.
+    if (!mayor) mayor=5;
+    else if (partes.includes("start")||partes.includes("end")) {
+      if ((mayor&3)===3) mayor=(mayor&~3)|5;
+      else if ((mayor&5)===5) mayor=(mayor&~5)|3;
+    }
+    g.horizontal=mayor===5?"derecha":mayor===1?"centro":"izquierda";
+  }
   let cursor = vertical ? nodo.rect.y + pad.arriba : nodo.rect.x + pad.izq;
   if (vertical) {
     if (g.vertical === "abajo") cursor += principal - total;
@@ -758,7 +773,9 @@ function colocarLineal(nodo, vertical) {
     if (g.horizontal === "derecha") cursor += principal - total;
     else if (g.horizontal === "centro") cursor += Math.trunc((principal - total) / 2);
   }
-  for (const h of nodo.hijos) {
+  // Recorremos índices sin mutar el árbol (identidad/orden XML).
+  for (let i=0;i<nodo.hijos.length;i++) {
+    const h=nodo.hijos[rtl?nodo.hijos.length-1-i:i];
     if (estaGone(h)) continue;
     const m = h.margenAjustado || margenDe(h);
     if (vertical) {

@@ -36,8 +36,9 @@ import { analizarXml, atributoLocal, tipoDeContenedor } from "./vista-xml.mjs";
 // que escribe tiene un consumidor en el pintor (`vista-xml.js` → `vista-previa.js`) o en el emulador
 // (`preview.go`). `inactiva` conserva la lectura y la escritura para XML ya existente, pero retira
 // el campo de la ficha cuando nadie consume lo que escribe (O7 del plan).
-// A4.4: solo lados físicos. En Android los atajos de eje/global o Start/End
-// pueden ocultar un lado; no normalizamos XML ni modificamos sus otros atributos.
+// Los atajos globales/de eje y las declaraciones relativas pueden ocultar
+// un lado físico. Los relativos sólo se ofrecen con dirección explícita
+// o heredada resoluble; no normalizamos los otros atributos del XML.
 const LADOS = [
   ["Left", "izquierdo", "Horizontal"],
   ["Top", "superior", "Vertical"],
@@ -52,7 +53,16 @@ const ESPACIADOS_POR_LADO = ["padding", "layout_margin"].flatMap((base) =>
     bloqueos: [base, base + eje, ...(eje === "Horizontal" ? [base + "Start", base + "End"] : [])]
       .map((atributo) => "android:" + atributo),
   })));
-const BLOQUEOS_POR_LADO = new Map(ESPACIADOS_POR_LADO.map(({nombre, bloqueos}) => [nombre, bloqueos]));
+const ESPACIADOS_RELATIVOS = ["padding", "layout_margin"].flatMap((base) =>
+  [["Start", "inicio"], ["End", "fin"]].map(([sufijo, lado]) => ({
+    nombre: "android:" + base + sufijo,
+    etiqueta: (base === "padding" ? "Relleno " : "Margen ") + lado,
+    tipo: base === "padding" ? "rellenoRelativo" : "margenRelativo",
+    ayuda: "0dp, 12dp o @dimen/nombre; inicio/fin según dirección declarada. Quita el atajo general/horizontal antes de editar este lado.",
+    soloHijo: base === "layout_margin", direccionRelativa: true,
+    bloqueos: [base, base + "Horizontal"].map(atributo => "android:" + atributo),
+  })));
+const BLOQUEOS_POR_LADO = new Map([...ESPACIADOS_POR_LADO, ...ESPACIADOS_RELATIVOS].map(({nombre, bloqueos}) => [nombre, bloqueos]));
 
 const PROPIEDADES = [
   { nombre: "android:id", etiqueta: "id", tipo: "id", ayuda: "nombre del recurso: nuevo → @+id/nuevo" },
@@ -72,6 +82,10 @@ const PROPIEDADES = [
   { nombre: "android:padding", etiqueta: "Padding", tipo: "medida", ayuda: "8dp, 12dp…" },
   { nombre: "android:layout_margin", etiqueta: "Margen", tipo: "medida", ayuda: "8dp, 12dp…", soloHijo: true },
   ...ESPACIADOS_POR_LADO.map(({bloqueos, ...def}) => def),
+  { nombre: "android:layoutDirection", etiqueta: "Dirección del layout", tipo: "direccion", ayuda: "ltr, rtl o inherit; el manifiesto determina la compatibilidad" },
+  ...ESPACIADOS_RELATIVOS.map(({bloqueos, ...def}) => def),
+  { nombre: "android:textDirection", etiqueta: "Dirección del párrafo", tipo: "direccion", ayuda: "ltr, rtl o inherit; sólo TextView y contenedores que la heredan", soloTextoDireccional: true },
+  { nombre: "android:textAlignment", etiqueta: "Alineación del texto", tipo: "alineacionTexto", ayuda: "gravity, center, viewStart, viewEnd, textStart, textEnd o inherit", soloTextoDireccional: true },
   { nombre: "android:layout_weight", etiqueta: "Peso", tipo: "numero", ayuda: "0, 1, 2…", soloHijo: true },
   { nombre: "android:orientation", etiqueta: "Orientación", tipo: "orientacion", ayuda: "vertical u horizontal", soloLineal: true },
   // `enabled` solo lo consulta el emulador en el MANIFIESTO (preview.go:2316): en una vista del
@@ -269,6 +283,7 @@ export function propiedadesDisponibles(opciones) {
     if (p.soloImagen && !CON_IMAGEN.test(tipo)) return false;
     if (p.soloHijo && raiz) return false;
     if (p.soloLineal && !/LinearLayout$/.test(tipo)) return false;
+    if (p.soloTextoDireccional && !/^(TextView|MaterialTextView|AppCompatTextView|LinearLayout|FrameLayout|RelativeLayout)$/.test(tipo)) return false;
     return true;
   }).map((p) => ({ ...p }));
 }
@@ -683,12 +698,41 @@ function normalizarPropiedad(def, valor) {
     case "imagen": return normalizarImagen(valor);
     case "dimension": return normalizarDimension(valor);
     case "medida": return normalizarMedida(valor);
+    case "rellenoRelativo":
+    case "margenRelativo": {
+      const v = String(valor ?? "").trim();
+      if (!v || /^@dimen\/[A-Za-z_][A-Za-z0-9_]*$/.test(v)) return v;
+      if (def.tipo === "margenRelativo" && /^-\d+(?:\.\d+)?\s*(dp|dip|sp|px)$/.test(v)) return v.replace(/\s+/g, "");
+      return normalizarMedida(v);
+    }
+    case "direccion": {
+      const v = String(valor ?? "").trim();
+      return ["", "ltr", "rtl", "inherit"].includes(v) ? v : null;
+    }
+    case "alineacionTexto": {
+      const v = String(valor ?? "").trim();
+      return ["", "gravity", "center", "viewStart", "viewEnd", "textStart", "textEnd", "inherit"].includes(v) ? v : null;
+    }
     case "gravedad": return normalizarGravedad(valor);
     case "numero": return normalizarNumero(valor);
     case "orientacion": return normalizarOrientacion(valor);
     case "booleano": return normalizarBooleano(valor);
     default: return null;
   }
+}
+
+function direccionDeclaradaEnRuta(raiz, ruta) {
+  let direccion = "";
+  const camino = Array.isArray(ruta) ? ruta : [];
+  // Lee cada alcance de namespaces; una dirección explicitamente desconocida
+  // interrumpe la herencia. No extrapolar locale ni tools:layoutDirection.
+  for (let i = 0; i <= camino.length; ++i) {
+    const parcial = camino.slice(0, i), n = nodoEnRuta(raiz, parcial);
+    const clave = nombreAndroidEnRuta(raiz, parcial, "android:layoutDirection");
+    const valor = clave ? String(n?.atributos?.[clave] ?? "").trim() : "";
+    if (valor && valor !== "inherit") direccion = valor;
+  }
+  return direccion === "ltr" || direccion === "rtl";
 }
 
 function bloqueoLado(raiz, ruta, nodo, def) {
@@ -699,6 +743,7 @@ function bloqueoLado(raiz, ruta, nodo, def) {
   // El editor estático no resuelve estilos de layout. No promete que el lado
   // gane cuando un estilo podría aportar uno de los atajos bloqueantes.
   if (atributos.style) return "el elemento tiene un estilo no resuelto";
+  if (def.direccionRelativa && !direccionDeclaradaEnRuta(raiz, ruta)) return "declara una dirección de layout ltr o rtl para editar inicio/fin";
   for (const nombre of bloqueos) {
     const clave = nombreAndroidEnRuta(raiz, ruta, nombre);
     if (clave && Object.prototype.hasOwnProperty.call(atributos, clave)) return nombre + " puede prevalecer sobre este lado";
@@ -743,6 +788,8 @@ export function escribirPropiedad(xml, ruta, nombre, valor) {
   if (!leido.ok) return leido;
   const nodo = nodoEnRuta(leido.raiz, ruta);
   if (!nodo) return { ok: false, error: "el nodo no está en el layout" };
+  if (def.soloTextoDireccional && !propiedadesDisponibles({tipo:nodo.nombre, raiz:!Array.isArray(ruta)||!ruta.length}).some(p=>p.nombre===def.nombre))
+    return {ok:false, propiedad:def.nombre, error:"La dirección/alineación textual no está disponible en esta vista."};
   const bloqueo = bloqueoLado(leido.raiz, ruta, nodo, def);
   if (bloqueo) return { ok: false, propiedad: def.nombre, error: "No se puede editar: " + bloqueo };
   const clave = nombreAndroidEnRuta(leido.raiz, ruta, def.nombre);

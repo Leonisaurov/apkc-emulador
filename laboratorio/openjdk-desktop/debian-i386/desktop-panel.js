@@ -116,7 +116,7 @@ export function desktopPanel(vm, canvas, session, onMarker, onFrame, {tall=false
   let suspended=false, epoch=0, captureEpoch=0, forceFresh=false, resumeAfterClick=false;
   let lineEpoch=0, linePageEpoch=0, skippedFrame=null, pageEpoch=0, capturePageEpoch=0, missedFrame=false;
   const inputBlocked=()=>closed||suspended||(forceFresh&&refresh.isCorrelated());
-  let refreshTimers = [], dragTimer, dragProbe = false, dragSampleAt = 0, dragSupported = false, ctrlSupported = false, specialSupported = false, editingSupported = false, lineEdgeSupported = false, navigationSupported = false, pathTextSupported = false, caseTextSupported = false;
+  let refreshTimers = [], dragTimer, dragProbe = false, dragSampleAt = 0, dragSupported = false, ctrlSupported = false, specialSupported = false, editingSupported = false, lineEdgeSupported = false, pageKeysSupported = false, navigationSupported = false, pathTextSupported = false, caseTextSupported = false;
   let warmupTimer, warmupID=0, warmupStage=0, warmupDecode=false;
   function cancelWarmup() {
     clearTimeout(warmupTimer);
@@ -383,6 +383,7 @@ export function desktopPanel(vm, canvas, session, onMarker, onFrame, {tall=false
       if (complete === "APKC_LOCAL_JAR_SPECIAL_KEYS_V1" && session.acceptsFrame()) specialSupported = true;
       if (complete === "APKC_LOCAL_JAR_EDIT_KEYS_V1" && session.acceptsFrame()) editingSupported = true;
       if (complete === "APKC_LOCAL_JAR_LINE_EDGE_KEYS_V1" && session.acceptsFrame()) lineEdgeSupported = true;
+      if (complete === "APKC_LOCAL_JAR_PAGE_KEYS_V1" && session.acceptsFrame()) pageKeysSupported = true;
       if (complete === "APKC_LOCAL_JAR_EXPLICIT_KEY_FOCUS_V1" && session.acceptsFrame()) focusSupported = true;
       if (complete === "APKC_LOCAL_JAR_NAVIGATION_KEYS_V1" && session.acceptsFrame()) navigationSupported = true;
       if (complete === "APKC_LOCAL_JAR_PATH_TEXT_V1" && session.acceptsFrame()) pathTextSupported = true;
@@ -632,20 +633,34 @@ export function desktopPanel(vm, canvas, session, onMarker, onFrame, {tall=false
     settle();
     return true;
   }
-  const editingKeys={Backspace:"backspace",Delete:"delete",Home:"home",End:"end"};
+  const editingKeys={Backspace:"backspace",Delete:"delete",Home:"home",End:"end",PageUp:"pageup",PageDown:"pagedown"};
+  function supportsEditingKey(key) {
+    if(closed)return false;
+    if(key==="home"||key==="end")return lineEdgeSupported;
+    if(key==="pageup"||key==="pagedown")return pageKeysSupported;
+    return (key==="backspace"||key==="delete")&&editingSupported;
+  }
+  function acceptsEditingKey(key) {
+    return !inputBlocked() && screenReady && hasPresented && !canvas.hidden && !document?.hidden &&
+      !pointer && !enter && session.acceptsFrame() && supportsEditingKey(key);
+  }
+  function editingKey(key) {
+    if(!acceptsEditingKey(key))return false;
+    clearTimeout(timer);
+    flush(); // committed text must precede the requested guest edit
+    send("D " + key);
+    settle();
+    return true;
+  }
   function keydown(ev) {
     if (inputBlocked() || !screenReady || canvas.hidden || document?.hidden || pointer?.held || ev.isComposing || ev.altKey || ev.ctrlKey || ev.metaKey) return;
     if (Object.hasOwn(editingKeys, ev.key)) {
-      const needsLineEdges = ev.key === "Home" || ev.key === "End";
+      const key=editingKeys[ev.key];
       // Never intercept editing in older guests, in an outer form, or
       // while awaiting an earlier keyboard commit.
-      if (!(needsLineEdges ? lineEdgeSupported : editingSupported) || ev.shiftKey || pointer || enter || !session.acceptsFrame()) return;
+      if (!ev.isTrusted || ev.shiftKey || !acceptsEditingKey(key)) return;
       ev.preventDefault();
-      if (ev.repeat) return;
-      clearTimeout(timer);
-      flush(); // typed text must be applied before the edit
-      send("D " + editingKeys[ev.key]);
-      settle();
+      if (!ev.repeat) editingKey(key);
       return;
     }
     if (Object.hasOwn(navigationKeys, ev.key)) {
@@ -700,7 +715,7 @@ export function desktopPanel(vm, canvas, session, onMarker, onFrame, {tall=false
     warmup, settle, typeText, pressEnter, ctrlLetter, supportsCtrl:()=>ctrlSupported&&!closed,
     setInitialKeyFocus(value){focusOptIn=value===true&&focusSupported&&!closed;},
     supportsInitialKeyFocus:()=>focusSupported&&!closed,
-    specialKey, navigationKey, supportsNavigation:()=>navigationSupported&&!closed, supportsCaseText:()=>caseTextSupported&&!closed, supportsPathText:()=>pathTextSupported&&!closed, supportsSpecial:()=>specialSupported&&!closed,
+    editingKey, supportsEditingKey, specialKey, navigationKey, supportsNavigation:()=>navigationSupported&&!closed, supportsCaseText:()=>caseTextSupported&&!closed, supportsPathText:()=>pathTextSupported&&!closed, supportsSpecial:()=>specialSupported&&!closed,
     close() {
       loseFocus();
       refresh.close();

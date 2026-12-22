@@ -662,3 +662,35 @@ comparar el índice y las capturas. Verificar el mismo proceso al volver
 de la consola, y que los gestos sobre la página fuera de la ventana no
 mueven el contenido invitado. No usar un JAR externo ni el X11 del
 anfitrión para dar por válida esta prueba.
+
+### Teclas de edición y página en la interfaz de ventana
+
+En un bridge que anuncie `APKC_LOCAL_JAR_PAGE_KEYS_V1`, PageUp/PageDown
+del teclado físico con el Canvas enfocado se convierten en
+`D pageup` y `D pagedown`, con sus códigos AWT exactos (una pulsación
+por evento, sin repetir automáticamente). No se capturan combinaciones
+con Ctrl/Alt/Meta/Mayús, composición, Tab y Escape, ni eventos sintéticos.
+El texto físico pendiente se entrega antes de la tecla, como en
+Backspace/Delete/Home/End, y no se envía si hay un arrastre o un Enter
+pendiente. No se toma el portapapeles del anfitrión.
+
+Para el teclado táctil o el acceso explícito, la sección plegable
+**Edición y páginas** de la ventana expone únicamente las teclas anunciadas
+por el invitado: Retroceso y Suprimir (`EDIT_KEYS_V1`), Inicio y Fin
+(`LINE_EDGE_KEYS_V1`), Re Pág y Av Pág (`PAGE_KEYS_V1`).
+Está cerrada inicialmente; cada botón tiene al menos 44 px de alto y ancho.
+La consola no muestra estos controles y un disco antiguo no recibe comandos
+de página. Cerrar la sesión restablece la sección.
+
+`SwingGuestTextHarness` verifica los códigos AWT y rechazos exactos
+sin enviar teclas al anfitrión. `test-desktop-editing-browser.cjs`
+usa la interfaz de producción con transporte UART/PNG de prueba en
+Chromium de escritorio y táctil a 320 px. Comprueba los tres niveles
+de negociación, pulsaciones reales, orden con texto, ausencia de repetición,
+modificadores y eventos sintéticos, navegación existente, tamaño táctil,
+cambio a consola y vuelta a la ventana. No arranca v86. Para comprobar
+los efectos reales sobre Swing/X11, reconstruir el bridge y el disco
+invitado con la receta en `JAVA-DESKTOP-READY.md`; luego usar, por ejemplo,
+`local-fixtures/SwingWheelProbe.java` y enfocar su lista. Pulsar Av Pág,
+Re Pág y comprobar que el índice visible varía correctamente, tanto
+por teclado físico como por los botones táctiles. No usar un JAR externo.

@@ -330,6 +330,7 @@ type nodoVista struct {
 	padRelativo    *rellenoRelativoVista // declaraciones físicas/relativas antes de medir
 	margen         ladosVista            // el margen efectivo, en dp
 	margenRelativo *margenRelativoVista  // LayoutParams relativos antes de medir
+	rtlResuelto    bool                  // sólo RTL explícito/heredado y manifiesto compatible
 	medAncho       int                   // el tamaño medido, que es el que ocupa en la colocación
 	medAlto        int
 	visibilidad    int    // vistaVisible, vistaInvisible o vistaGone
@@ -5296,6 +5297,7 @@ func resuelveRellenosRelativos(n *nodoVista, soporte *bool, padre string) {
 	if d == "" || d == "inherit" {
 		d = padre
 	}
+	n.rtlResuelto = d == "rtl" && soporte != nil && *soporte
 	if r := n.padRelativo; r != nil {
 		pad := r.legado
 		if d == "ltr" || d == "rtl" {
@@ -7125,14 +7127,31 @@ func (n *nodoVista) colocarHorizontal() {
 		total = interiorAncho
 	}
 	cursor := n.Rect.X + n.pad.Izq
-	switch horizontalDeGravity(n.gravityBits) {
+	// LinearLayout tiene Gravity.START como valor por defecto y resuelve
+	// START/END contra la dirección de la fila. LEFT/RIGHT son físicos.
+	gravedad := horizontalDeGravity(n.gravityBits)
+	if n.rtlResuelto {
+		if gravedad == 0 {
+			gravedad = gravityDerecha
+		} else {
+			gravedad = horizontalDeGravity(absoluteGravityD18(n.gravityBits, 1))
+		}
+	}
+	switch gravedad {
 	case gravityDerecha:
 		cursor += interiorAncho - total
 	case gravityCentroHorizontal:
 		cursor += (interiorAncho - total) / 2
 	}
 	menor := verticalDeGravity(n.gravityBits)
-	for _, h := range n.Hijos {
+	// La posición se calcula de izquierda a derecha, recorriendo los índices
+	// en reversa en RTL. No se cambia el orden de nodos, eventos o identificadores.
+	for i := range n.Hijos {
+		j := i
+		if n.rtlResuelto {
+			j = len(n.Hijos) - 1 - i
+		}
+		h := n.Hijos[j]
 		if h.estaGone() {
 			h.Rect = rectVista{}
 			continue

@@ -103,3 +103,20 @@ posicionamiento físico existentes. No se invierte el orden de los hijos,
 no se adivina la dirección de `locale`, no se cambia el comportamiento
 anterior sin relativo y no se afirma paridad de márgenes escritos
 programáticamente ni de todos los parámetros de todos los ViewGroups.
+
+## LinearLayout horizontal declarado RTL
+
+El recorrido de colocación horizontal sigue
+[LinearLayout.layoutHorizontal](https://android.googlesource.com/platform/frameworks/base/+/master/core/java/android/widget/LinearLayout.java):
+en RTL el índice de los hijos desciende mientras la posición física
+aumenta. La gravedad de la fila resuelve START/END según su dirección;
+el valor por defecto es START (también si falta el eje horizontal).
+LEFT/RIGHT y CENTER siguen siendo absolutos. Se conserva el orden del
+árbol XML/DEX, la medida de pesos en ese orden, los márgenes físicos
+ya resueltos y la identidad de los nodos; GONE no ocupa hueco e
+INVISIBLE sí. La pila vertical no se invierte.
+
+El cambio sólo se activa cuando el manifiesto permite RTL y la dirección
+de la fila es RTL explícita/heredada conocida. No se adivina locale ni
+se generaliza a RelativeLayout, FrameLayout, divisores/baselines,
+dirección de texto, alineación vertical ni todos los casos de medida.

@@ -45,7 +45,9 @@ public class SwingGuestTextHarness {
         check(SwingGuestSerialDisplay.editingCode("D delete")==KeyEvent.VK_DELETE);
         check(SwingGuestSerialDisplay.editingCode("D home")==KeyEvent.VK_HOME);
         check(SwingGuestSerialDisplay.editingCode("D end")==KeyEvent.VK_END);
-        for (String bad : new String[]{"D", "D enter", "D Backspace", "D  delete", "D delete ", "D delete x"}) {
+        check(SwingGuestSerialDisplay.editingCode("D pageup")==KeyEvent.VK_PAGE_UP);
+        check(SwingGuestSerialDisplay.editingCode("D pagedown")==KeyEvent.VK_PAGE_DOWN);
+        for (String bad : new String[]{"D", "D enter", "D Backspace", "D  delete", "D delete ", "D delete x", "D page", "D pageup 2", "D PageDown", "D pagedown "}) {
             try {
                 SwingGuestSerialDisplay.editingCode(bad);
                 throw new AssertionError("accepted an unrecognized editing command");

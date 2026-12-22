@@ -302,6 +302,8 @@ public final class SwingGuestSerialDisplay {
             case "D delete" -> KeyEvent.VK_DELETE;
             case "D home" -> KeyEvent.VK_HOME;
             case "D end" -> KeyEvent.VK_END;
+            case "D pageup" -> KeyEvent.VK_PAGE_UP;
+            case "D pagedown" -> KeyEvent.VK_PAGE_DOWN;
             default -> throw new IllegalArgumentException("invalid editing key");
         };
     }
@@ -356,6 +358,7 @@ public final class SwingGuestSerialDisplay {
                     System.out.println("APKC_LOCAL_JAR_SPECIAL_KEYS_V1");
                     System.out.println("APKC_LOCAL_JAR_EDIT_KEYS_V1");
                     System.out.println("APKC_LOCAL_JAR_LINE_EDGE_KEYS_V1");
+                    System.out.println("APKC_LOCAL_JAR_PAGE_KEYS_V1");
                     System.out.println("APKC_LOCAL_JAR_NAVIGATION_KEYS_V1");
                     if (pinnedTitle == null) System.out.println("APKC_LOCAL_JAR_EXPLICIT_KEY_FOCUS_V1");
                     System.out.println("APKC_LOCAL_JAR_PATH_TEXT_V1");

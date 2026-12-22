@@ -23,6 +23,9 @@ select, button, input { min-height: 44px; max-width: 100%; font: inherit; }
 .guest-key-row { display: flex; gap: .5rem; }
 #guest-navigation { flex-wrap: wrap; }
 #guest-navigation button { min-width: 44px; }
+#guest-editing summary { min-height: 44px; padding-block: .65rem; cursor: pointer; }
+#guest-editing .guest-key-row { flex-wrap: wrap; }
+#guest-editing button { min-width: 44px; }
 #guest-text { min-width: 0; width: 100%; }
 #guest-key-hint { max-width: 58ch; }
 

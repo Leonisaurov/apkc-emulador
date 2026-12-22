@@ -96,6 +96,18 @@ function showGuestNavigation(show) {
   guestNavigation.hidden = !show;
   for (const [,button] of guestArrowButtons) button.disabled = !show;
 }
+const guestEditing = document.getElementById("guest-editing");
+const guestEditingButtons = ["backspace","delete","home","end","pageup","pagedown"].map(key=>[key,document.getElementById("guest-"+key)]);
+function showGuestEditing(panel) {
+  let show=false;
+  for(const [key,button] of guestEditingButtons){
+    const supported=panel?.supportsEditingKey(key)===true;
+    button.hidden=button.disabled=!supported;
+    show ||= supported;
+  }
+  guestEditing.hidden=!show;
+  if(!show)guestEditing.open=false;
+}
 const guestKeyFocus = document.getElementById("guest-key-focus");
 const guestKeyFocusLabel = document.getElementById("guest-key-focus-label");
 function showGuestKeyFocus(show) {
@@ -225,6 +237,8 @@ for (const [key,button] of guestSpecialButtons)
   button.addEventListener("click", () => active?.panel?.specialKey(key));
 for (const [key,button] of guestArrowButtons)
   button.addEventListener("click", () => active?.panel?.navigationKey(key));
+for(const [key,button] of guestEditingButtons)
+  button.addEventListener("click",event=>{if(event.isTrusted)active?.panel?.editingKey(key);});
 let active = null, stopping = false;
 const captureWarning = document.getElementById("guest-capture-warning");
 const gamepadToggle = document.getElementById("gamepad-enable");
@@ -402,6 +416,7 @@ async function end(run, reason, keepTerminal = false) {
   guestCtrl.hidden = guestCtrl.disabled = true;
   showGuestSpecial(false);
   showGuestNavigation(false);
+  showGuestEditing(null);
   showGuestKeyFocus(false);
   showPathText(false);
   mixedToggle.hidden = true;
@@ -819,6 +834,7 @@ async function openDesktop(builtin) {
       guestCtrl.hidden = guestCtrl.disabled = !run.panel.supportsCtrl();
       showGuestSpecial(run.panel.supportsSpecial());
       showGuestNavigation(run.panel.supportsNavigation());
+      showGuestEditing(run.panel);
       showGuestKeyFocus(mixed && run.panel.supportsInitialKeyFocus());
       showPathText(run.panel.supportsPathText(), run.panel.supportsCaseText());
       if (mixed) {
