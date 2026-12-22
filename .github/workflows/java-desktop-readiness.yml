@@ -2,7 +2,7 @@ name: Java desktop readiness
 
 on:
   push:
-    branches: [java-se-preview]
+    branches: [java-se-preview, work/dots/JAVA-deccara-ci, work/dots/JAVA-xtgettcap-ci]
     paths:
       - '.github/workflows/java-desktop-readiness.yml'
       - 'laboratorio/**'
@@ -22,7 +22,7 @@ concurrency:
 
 jobs:
   checks:
-    if: github.ref == 'refs/heads/java-se-preview'
+    if: github.ref == 'refs/heads/java-se-preview' || github.ref == 'refs/heads/work/dots/JAVA-deccara-ci' || github.ref == 'refs/heads/work/dots/JAVA-xtgettcap-ci'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
