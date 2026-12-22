@@ -2,7 +2,7 @@ name: APKC Emulator Pages preview
 
 on:
   push:
-    branches: [github-pages-preview]
+    branches: [github-pages-preview, work/dots/A62-locale-ci]
   pull_request:
     branches: [github-pages-preview]
 
@@ -43,6 +43,7 @@ jobs:
           set -euo pipefail
           node laboratorio/prueba-texto-filas-android.mjs
           node laboratorio/prueba-gestos-android.mjs
+          node laboratorio/prueba-marco-guardado.mjs
           node laboratorio/prueba-registro-invitado.mjs
           node laboratorio/prueba-campo-guardado.mjs
           node laboratorio/pages/test-dialogo-guardado.mjs
@@ -125,6 +126,9 @@ jobs:
           # Authored guest APKs, not copied into the Pages output. This job already
           # requires the Android 35 platform installed on the runner for the share test.
           platform="$ANDROID_HOME/platforms/android-35/android.jar"
+          if [[ ! -s "$platform" ]]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35"
+          fi
           test -s "$platform"
           d="$RUNNER_TEMP/emulator-fixtures"
           dialog_src="web-pages-build/apkc/pages_saved_dialog_fixture_test.go"
@@ -140,7 +144,7 @@ jobs:
           test -s "$d/dialog.apk" && test -s "$d/list.apk" && test -s "$d/locale.apk"
           node laboratorio/pages/smoke-dialog-edit-shared.cjs "$RUNNER_TEMP/apkc-emulador" "$d/dialog.apk" "$d/edittext.apk"
           APKC_PRUEBA_TACTIL=1 node laboratorio/pages/smoke-dialog-edit-shared.cjs "$RUNNER_TEMP/apkc-emulador" "$d/dialog.apk" "$d/edittext.apk"
-          node laboratorio/pages/verify-shared-scroll.cjs "$RUNNER_TEMP/apkc-emulador" "$d/list.apk"
+          APKC_VERIFICAR_MARCO=1 node laboratorio/pages/verify-shared-scroll.cjs "$RUNNER_TEMP/apkc-emulador" "$d/list.apk"
           node laboratorio/pages/verify-saved-locale.cjs "$RUNNER_TEMP/apkc-emulador" "$d/locale.apk"
           APKC_PRUEBA_TACTIL=1 node laboratorio/pages/verify-saved-locale.cjs "$RUNNER_TEMP/apkc-emulador" "$d/locale.apk"
       - name: Exercise the native Android share flow with a public synthetic APK
@@ -171,7 +175,7 @@ jobs:
         with:
           path: ${{ runner.temp }}/apkc-emulador
   deploy:
-    if: github.event_name == 'push' && contains(github.event.head_commit.message, '[deploy-pages]')
+    if: github.event_name == 'push' && github.ref == 'refs/heads/github-pages-preview' && contains(github.event.head_commit.message, '[deploy-pages]')
     needs: build
     runs-on: ubuntu-24.04
     permissions:
