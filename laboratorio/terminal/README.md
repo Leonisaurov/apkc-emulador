@@ -594,7 +594,7 @@ antes de pedirlo. No prueba el transporte v86.
   `OSC 10;?` y `OSC 11;?` devuelven los colores RGB del panel virtual,
   también en vídeo inverso. Sirven para que una TUI pueda elegir contraste.
   No leen el tema, el portapapeles ni otros datos del anfitrión.
-  No se admiten cambios de color por OSC.
+  No se admiten cambios de los colores predeterminados 10/11 por OSC.
 
 - La designación `ESC ( A` del [juego británico de DEC](https://vt100.net/visual/v220-ug.pdf#page=172)
   convierte `#` en `£` y conserva el resto de ASCII. Sustituye el juego
@@ -607,9 +607,10 @@ antes de pedirlo. No prueba el transporte v86.
 
 - Las consultas [OSC 4 de xterm](https://invisible-island.net/xterm/ctlseqs/ctlseqs.html#h2-Operating-System-Commands)
   devuelven los colores 0–255 tal como los dibuja la terminal virtual, incluso
-  en vídeo inverso. Aceptan hasta ocho pares índice/consulta y conservan el
-  terminador BEL o ST. No permiten modificar la paleta ni leer el tema del
-  navegador; comparten el límite de respuestas de las demás consultas.
+  en vídeo inverso. Aceptan hasta ocho pares índice/especificación y las
+  respuestas conservan el terminador BEL o ST. Las mutaciones se aplican
+  exclusivamente a una paleta virtual por sesión (véase la sección siguiente);
+  no leen ni modifican el tema del navegador.
 
 - El [control de tabulación CTC de ECMA-48, §8.3.17](https://ecma-international.org/wp-content/uploads/ECMA-48_5th_edition_june_1991.pdf#page=50)
   permite fijar, quitar o borrar las paradas horizontales (CSI W, parámetros
@@ -801,3 +802,39 @@ prueba la pantalla renderizada y las teclas físicas con el foco en el
 teclado integrado de Chromium de escritorio y táctil (flecha, PF1, retroceso, teclado numérico,
 Enter), y vuelta a ANSI sin perder el texto. No ejecuta JAR ni descarga
 binarios.
+
+### Paleta indexada de sesión (OSC 4/104)
+
+Según la [especificación de xterm](https://invisible-island.net/xterm/ctlseqs/ctlseqs.html#h2-Operating-System-Commands),
+`OSC 4 ; índice ; especificación ST` consulta (`?`) o cambia un color
+indexado y `OSC 104 ; índice ST` recupera su valor inicial; sin índice,
+restablece toda la paleta. El control de curses `init_color` puede utilizar
+esta capacidad sin volver a imprimir el texto. La variante de ncurses
+`tput -T xterm-256color initc 42 1000 500 0` emite
+`OSC 4;42;rgb:FF/7F/00 ST`; `tput -T xterm-256color oc` envía
+`OSC 104 BEL`.
+
+Se admiten componentes X11 `rgb:r/g/b` de 1–4 dígitos hexadecimales,
+convertidos a canales virtuales de 8 bits, y `#RRGGBB`. No se resuelven
+nombres X11, URL, valores CSS u otros formatos. Las consultas devuelven
+los valores cuantizados que realmente se dibujan. Se validan listas completas
+de hasta ocho operaciones; no se aplica ni responde una lista malformada
+o una mutación que exceda el límite de 32 cambios por fragmento. OSC 104
+admite hasta ocho índices válidos o reset total. El presupuesto de respuestas
+continúa siendo el compartido por las otras consultas.
+
+Los colores de texto, fondo y subrayado con índices se actualizan también
+en celdas ya escritas, sin cambiar sus índices, caracteres ni colores RGB
+directos. Los índices efectivos en vídeo inverso se resuelven con la misma
+regla de consulta, pintura, cambio y reset. El mapa de 256 colores es privado
+de la sesión virtual y compartido por sus pantallas principal y alternativa.
+DECSTR conserva la paleta; RIS y reset del modelo recuperan los valores
+iniciales. No se recolorean imágenes ráster. No se modifican los colores
+predeterminados OSC 10/11 ni los controles específicos de Linux OSC P/R,
+no se consulta el tema del sistema y no se altera CSS fuera del panel.
+
+`node laboratorio/terminal/test-terminal.mjs` coteja contra los bytes de
+terminfo y las reglas de fragmentación, reset, aislamiento y límites.
+`node laboratorio/terminal/test-osc-palette-browser.mjs` comprueba el
+repintado de celdas antiguas, consultas, reset selectivo/total, otra sesión
+y el documento anfitrión intactos, con clic y toque en Chromium.

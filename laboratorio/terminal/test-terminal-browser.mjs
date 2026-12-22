@@ -1908,7 +1908,7 @@ assert curses.getmouse()[1:]==(4,3,0,curses.REPORT_MOUSE_POSITION)
   const indexedReceipt=await indexed.evaluate(()=>{
     const e=new TextEncoder(),t=apkcTerminalFixture,r=document.querySelector("#receipt");
     r.textContent="silent";
-    t.output(e.encode("\x1bc\x1b[31mBASE\x1b[38;5;196mCUBE\x1b]4;1;#000000\x07"));
+    t.output(e.encode("\x1bc\x1b[31mBASE\x1b[38;5;196mCUBE\x1b]4;1;#00000Z\x07"));
     const negative=r.textContent;
     t.output(e.encode("\x1b]4;1;?;196;?\x1b\\"));
     const replies=r.textContent;

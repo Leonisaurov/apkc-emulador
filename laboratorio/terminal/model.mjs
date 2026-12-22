@@ -16,7 +16,7 @@ function directColor(rgb){
   return r===null||g===null||b===null?null:DIRECT_COLOR+((r<<16)|(g<<8)|b);
 }
 const MAX_COLUMNS=240, MAX_ROWS=80, MAX_CSI_CHARS=48, MAX_SGR_CHARS=96, MAX_PARAMS=16;
-// Fixed virtual pane colors; no host theme, clipboard or CSS reads.
+// Default virtual pane colors; no host theme, clipboard or CSS reads.
 export const DEFAULT_TERMINAL_FG="#e4e9f0",DEFAULT_TERMINAL_BG="#10151d";
 const PALETTE16=["#161b22","#e05b62","#7ccb7e","#d8b46a","#6a9be0","#c580da","#56c5c9","#cbd5df",
   "#69778a","#ff8086","#a4e5a6","#f8d991","#9abaff","#e9aafa","#87efec","#ffffff"];
@@ -27,9 +27,22 @@ const PALETTE=[...PALETTE16,...Array.from({length:216},(_,i)=>
   fixedRgb(LEVELS[Math.floor(i/36)],LEVELS[Math.floor(i/6)%6],LEVELS[i%6])
 ),...Array.from({length:24},(_,i)=>fixedRgb(...Array(3).fill(8+i*10)))];
 const INVERSE_NEUTRALS=new Map([[0,7],[7,0],[8,15],[15,8]]);
-export function virtualPaletteColor(index,reverse=false){
-  return PALETTE[(reverse?INVERSE_NEUTRALS.get(index):undefined)??index];
+const paletteSlot=(index,reverse)=>(reverse?INVERSE_NEUTRALS.get(index):undefined)??index;
+export function virtualPaletteColor(index,reverse=false,overrides=null){
+  const slot=paletteSlot(index,reverse);
+  return overrides?.get(slot)??PALETTE[slot];
 }
+// XTerm RGB color specs with a bounded 1–4 digit hex component. Render
+// channels as 8-bit and report the same quantized values. No named color
+// lookup, CSS parser, URLs, or host palette access.
+function paletteSpec(value){
+  if(/^#[0-9a-fA-F]{6}$/.test(value))return value.toLowerCase();
+  const match=/^rgb:([0-9a-fA-F]{1,4})\/([0-9a-fA-F]{1,4})\/([0-9a-fA-F]{1,4})$/.exec(value);
+  if(!match)return null;
+  return fixedRgb(...match.slice(1).map(c=>Math.round(Number.parseInt(c,16)*255/(16**c.length-1))));
+}
+const MAX_PALETTE_PAIRS=8,MAX_PALETTE_CHANGES=32;
+const paletteIndex=value=>/^\d{1,3}$/.test(value)&&Number(value)<256?Number(value):null;
 const oscRgb=hex=>hex.slice(1).match(/../g).map(c=>c+c).join("/");
 export const MAX_TERMINAL_REPLY_BURST=8;
 export const MAX_DSR_BURST=MAX_TERMINAL_REPLY_BURST; // existing status-report test/API alias
@@ -169,6 +182,7 @@ export class TerminalModel {
     this.main=this.newScreen();
     this.clearAlternate();
     this.historyVersion=0;this.clearScrollback();
+    this.paletteOverrides=new Map();this.paletteVersion=0;
     this.attr=normal;this.attributeExtent=1;this.leftRightMarginMode=false;this.vt52Mode=false;this.vt52Graphics=false;this.ansiBeforeVt52=null;
     this.styleStack=[];this.styleOverflow=0;this.savedDecModes=new Map();
     this.cursorVisible=true;this.cursorVeryVisible=false;this.cursorStyle=2;this.linuxCursorHidden=false;this.applicationCursor=false;this.applicationKeypad=false;this.bracketedPaste=false;this.focusReporting=false;this.synchronizedOutput=false;this.alternateScroll=false;this.autoWrap=true;this.insertMode=false;this.newLineMode=false;this.backarrowSendsBs=false;this.reverseScreen=false;
@@ -305,6 +319,52 @@ export class TerminalModel {
     this.itermMultipart.reset();
     this.kittyMultipart.reset();
   }
+  paletteColor(index,reverse=this.reverseScreen){
+    return virtualPaletteColor(index,reverse,this.paletteOverrides);
+  }
+  resetPalette(){
+    if(!this.paletteOverrides.size)return;
+    this.paletteOverrides.clear();this.paletteVersion++;
+  }
+  setPaletteSlot(index,value){
+    // Use the same slot transformation as paint/query in reverse video.
+    // Only this model owns the map, which never exceeds 256 entries.
+    const slot=paletteSlot(index,this.reverseScreen),old=this.paletteOverrides.get(slot)??PALETTE[slot];
+    if(value===old)return;
+    if(value===PALETTE[slot])this.paletteOverrides.delete(slot);
+    else this.paletteOverrides.set(slot,value);
+    this.paletteVersion++;
+  }
+  paletteOsc(payload,replies,terminator){
+    const fields=payload.split(";");
+    if(fields.length<2||fields.length%2||fields.length>2*MAX_PALETTE_PAIRS)return;
+    const ops=[];
+    for(let i=0;i<fields.length;i+=2){
+      const index=paletteIndex(fields[i]),value=fields[i+1]==="?"?"?":paletteSpec(fields[i+1]);
+      if(index===null||value===null)return; // malformed lists are atomic
+      ops.push({index,value});
+    }
+    const changes=ops.filter(op=>op.value!=="?").length;
+    if(changes>this.remainingPaletteChanges)return;
+    this.remainingPaletteChanges-=changes;
+    for(const {index,value} of ops){
+      if(value==="?"&&replies&&replies.length<MAX_TERMINAL_REPLY_BURST)
+        replies.push(`\x1b]4;${index};rgb:${oscRgb(this.paletteColor(index))}${terminator}`);
+      else if(value!=="?")this.setPaletteSlot(index,value);
+    }
+  }
+  paletteResetOsc(payload){
+    if(payload===""){
+      if(this.remainingPaletteChanges<1)return;
+      this.remainingPaletteChanges--;this.resetPalette();return;
+    }
+    const indices=payload.split(";").map(paletteIndex);
+    if(indices.length>MAX_PALETTE_PAIRS||indices.some(i=>i===null)||indices.length>this.remainingPaletteChanges)return;
+    this.remainingPaletteChanges-=indices.length;
+    for(const index of indices){
+      if(this.paletteOverrides.delete(paletteSlot(index,this.reverseScreen)))this.paletteVersion++;
+    }
+  }
   startString(mode){
     this.state="string";
     this.osc=mode==="osc";
@@ -318,9 +378,10 @@ export class TerminalModel {
     const mode=this.graphicMode;
     if(mode==="osc"&&!this.graphicHead.endsWith(";")){
       this.graphicHead+=ch;
-      if(!["1337;","10;","11;","4;"].some(prefix=>prefix.startsWith(this.graphicHead)))this.graphicMode=null;
+      if(!["1337;","10;","11;","4;","104;"].some(prefix=>prefix.startsWith(this.graphicHead)))this.graphicMode=null;
       else if(this.graphicHead==="10;"||this.graphicHead==="11;")this.graphicMode="defaultColor";
-      else if(this.graphicHead==="4;")this.graphicMode="paletteQuery";
+      else if(this.graphicHead==="4;")this.graphicMode="palette";
+      else if(this.graphicHead==="104;")this.graphicMode="paletteReset";
       return;
     }
     if(mode==="apc"){
@@ -349,7 +410,7 @@ export class TerminalModel {
       else this.graphicHead+=ch;
       return;
     }
-    const cap=mode==="defaultColor"?1:mode==="paletteQuery"?MAX_TERMINAL_REPLY_BURST*6-1:mode==="status"?12:mode==="capQuery"?MAX_CAP_NAMES*(2*MAX_CAP_NAME_BYTES+1)-1:mode==="tabRestore"?MAX_TERMINAL_INPUT-7:mode==="sixel"?SIXEL_MAX_BYTES:mode==="osc"?MAX_ITERM_OSC_CHARS:MAX_KITTY_APC_CHARS;
+    const cap=mode==="defaultColor"?1:mode==="palette"?MAX_PALETTE_PAIRS*23-1:mode==="paletteReset"?MAX_PALETTE_PAIRS*4-1:mode==="status"?12:mode==="capQuery"?MAX_CAP_NAMES*(2*MAX_CAP_NAME_BYTES+1)-1:mode==="tabRestore"?MAX_TERMINAL_INPUT-7:mode==="sixel"?SIXEL_MAX_BYTES:mode==="osc"?MAX_ITERM_OSC_CHARS:MAX_KITTY_APC_CHARS;
     if(this.graphicPayload.length>=cap){this.graphicMode=null;this.graphicPayload="";return;}
     this.graphicPayload+=ch;
   }
@@ -377,17 +438,9 @@ export class TerminalModel {
       replies.push(`\x1b]${this.graphicHead}rgb:${rgb}${terminator}`);
       return;
     }
-    if(mode==="paletteQuery"){
-      // Read only the exact query form, with no partial reply to a malformed
-      // or mutating list. Never sample CSS or apply colors supplied by the guest.
-      if(!replies||!/^\d{1,3};\?(?:;\d{1,3};\?){0,7}$/.test(this.graphicPayload))return;
-      const indices=this.graphicPayload.split(";").filter((_,i)=>i%2===0).map(Number);
-      if(indices.some(index=>index>=256))return;
-      for(const index of indices){
-        if(replies.length>=MAX_TERMINAL_REPLY_BURST)break;
-        replies.push(`\x1b]4;${index};rgb:${oscRgb(virtualPaletteColor(index,this.reverseScreen))}${terminator}`);
-      }
-      return;
+    if(mode==="palette"){this.paletteOsc(this.graphicPayload,replies,terminator);return;}
+    if(mode==="paletteReset"||(mode==="osc"&&this.graphicHead==="104")){
+      this.paletteResetOsc(this.graphicPayload);return;
     }
     // DECRQSS uses a separate bounded string, never an image decode slot.
     // Format each reply from virtual state only; don't echo request bytes.
@@ -475,6 +528,7 @@ export class TerminalModel {
   }
   reset(){
     this.bell=false;
+    this.resetPalette();
     this.clearScrollback();
     this.main=this.newScreen();
     this.clearAlternate();
@@ -543,6 +597,7 @@ export class TerminalModel {
     this.bell=false;
     this.remainingGraphics=8;
     this.remainingKittyDeletes=8;
+    this.remainingPaletteChanges=MAX_PALETTE_CHANGES;
     this.rectangleWork=4*MAX_COLUMNS*MAX_ROWS;
     this.selectiveEraseWork=4*MAX_COLUMNS*MAX_ROWS;
     this.explicitScrollWork=8*MAX_COLUMNS*MAX_ROWS;
@@ -1416,7 +1471,7 @@ export class TerminalModel {
     }
     // Linux console (ncurses linux initc/oc) uses OSC P + seven hex
     // digits or OSC R, with no BEL/ST. Drain these fixed-length controls
-    // so they cannot swallow later TUI output. Guest palettes remain read-only.
+    // so they cannot swallow later TUI output. The Linux-specific commands remain inert.
     if(this.state==="string"&&this.graphicMode==="osc"&&!this.graphicHead){
       if(ch==="R"){this.resetParser();return;}
       if(ch==="P"){this.state="linuxPalette";return;}
@@ -1482,7 +1537,7 @@ export class TerminalModel {
       else if(ch==="="||ch===">")this.applicationKeypad=ch==="=";
       else if(ch==="n"||ch==="o")this.screen.gl=ch==="n"?2:3;
       else if(this.singleShiftControl(n+64)||this.indexControl(n+64))return;
-      else if(ch==="c"){this.clearScrollback();this.resetGraphicTransfers();this.resetTabs();this.main=this.newScreen();this.clearAlternate();this.attr=normal;this.attributeExtent=1;this.leftRightMarginMode=false;this.vt52Mode=false;this.vt52Graphics=false;this.ansiBeforeVt52=null;this.styleStack=[];this.styleOverflow=0;this.savedDecModes=new Map();this.cursorVisible=true;this.cursorVeryVisible=false;this.cursorStyle=2;this.linuxCursorHidden=false;this.applicationCursor=false;this.applicationKeypad=false;this.bracketedPaste=false;this.focusReporting=false;this.synchronizedOutput=false;this.resetMouseModes();this.alternateScroll=false;this.autoWrap=true;this.insertMode=false;this.newLineMode=false;this.backarrowSendsBs=false;this.reverseScreen=false;}
+      else if(ch==="c"){this.resetPalette();this.clearScrollback();this.resetGraphicTransfers();this.resetTabs();this.main=this.newScreen();this.clearAlternate();this.attr=normal;this.attributeExtent=1;this.leftRightMarginMode=false;this.vt52Mode=false;this.vt52Graphics=false;this.ansiBeforeVt52=null;this.styleStack=[];this.styleOverflow=0;this.savedDecModes=new Map();this.cursorVisible=true;this.cursorVeryVisible=false;this.cursorStyle=2;this.linuxCursorHidden=false;this.applicationCursor=false;this.applicationKeypad=false;this.bracketedPaste=false;this.focusReporting=false;this.synchronizedOutput=false;this.resetMouseModes();this.alternateScroll=false;this.autoWrap=true;this.insertMode=false;this.newLineMode=false;this.backarrowSendsBs=false;this.reverseScreen=false;}
       return;
     }
     if(this.state==="csi"||this.state==="csiDiscard"){

@@ -72,7 +72,7 @@ send(initColor.slice(0,-2),linuxPalette);
 assert.equal(row(0,linuxPalette),"            ");
 send(initColor.slice(-2)+"READY"+resetColor+"NEXT",linuxPalette);
 assert.equal(row(0,linuxPalette),"READYNEXT   ","fixed Linux controls must not eat later text");
-assert.deepEqual(send("\x1b]4;2;?\x07",linuxPalette),oldColor,"guest palette writes stay disabled");
+assert.deepEqual(send("\x1b]4;2;?\x07",linuxPalette),oldColor,"Linux-specific palette writes stay inert");
 send("\r\n\x1b]P23?OK\x1b]P123\x18Y\x1b]P12\x1b[31mZ",linuxPalette);
 assert.equal(row(1,linuxPalette),"OKYZ        ","bad digits, CAN and ESC resume normal parsing");
 assert.equal(linuxPalette.screen.grid[1][3].fg,1);
@@ -1401,7 +1401,7 @@ console.log("APKC_TERMINAL_ECMA_HORIZONTAL_SCROLL_REGIONS_BCE_AND_BUDGET_OK");
     report(231,"ffff/ffff/ffff"),report(255,"eeee/eeee/eeee")]);
   assert.deepEqual(send("\x1b[?5h\x1b]4;0;?;15;?\x1b",indexed),[]);
   assert.deepEqual(send("\\",indexed),[report(0,"cbcb/d5d5/dfdf","\x1b\\"),report(15,"6969/7777/8a8a","\x1b\\")]);
-  for(const malformed of ["1;?;256;?","1;?;0;#008000","1;?;","1;??","1;\x18?","0000;?",
+  for(const malformed of ["1;?;256;?","1;?;0;#00800Z","1;?;","1;??","1;\x18?","0000;?",
       Array(9).fill("255;?").join(";")])assert.deepEqual(send("\x1b]4;"+malformed+"\x07",indexed),[]);
   assert.deepEqual(send("\x1b[5n".repeat(7)+"\x1b]4;1;?;2;?\x07",indexed),
     [...Array(7).fill("\x1b[0n"),report(1,"e0e0/5b5b/6262")]);
@@ -1813,4 +1813,55 @@ console.log("APKC_TERMINAL_VT420_HORIZONTAL_INDEX_OK");
   assert.deepEqual([m.screen.left,m.screen.right,m.screen.top,m.screen.bottom],[0,7,0,2]);
   w("\x1b[?2l");m.reset();assert(!m.vt52Mode);
   console.log("APKC_TERMINAL_VT52_NATIVE_TERMINFO_ADDRESS_GRAPHICS_INPUT_OK");
+}
+
+// OSC 4/104 mutable virtual session palette. Native xterm terminfo emits
+// exactly these controls for curses init_color/orig_colors.
+{
+  const a=new TerminalModel(16,4),other=new TerminalModel(16,4),w=value=>send(value,a);
+  const cap=(...args)=>execFileSync("tput",["-T","xterm-256color",...args]).toString();
+  const q=(i,end="\x07")=>"\x1b]4;"+i+";?"+end;
+  const set=(i,value,end="\x1b\\")=>"\x1b]4;"+i+";"+value+end;
+  const reset=(...indices)=>"\x1b]104"+(indices.length?";"+indices.join(";"):"")+"\x07";
+  const initial=a.paletteColor(42),original=other.paletteColor(42);
+  w("\x1b[38;5;42mOLD");const grid=JSON.stringify(a.screen.grid),version=a.paletteVersion;
+  const init=cap("initc","42","1000","500","0"),oc=cap("oc");
+  assert.equal(init,"\x1b]4;42;rgb:FF/7F/00\x1b\\");assert.equal(oc,"\x1b]104\x07");
+  for(const byte of e.encode(init))assert.deepEqual(a.write(Uint8Array.of(byte)),[]);
+  assert.equal(a.paletteColor(42),"#ff7f00");assert.equal(a.paletteVersion,version+1);
+  assert.equal(other.paletteColor(42),original);
+  assert.equal(JSON.stringify(a.screen.grid),grid,"indexed cells keep their indices/content");
+  assert.deepEqual(w(q(42)),["\x1b]4;42;rgb:ffff/7f7f/0000\x07"]);
+  assert.deepEqual(w("\x1b]4;1;rgb:f/0/8;1;?;196;#1234ab;196;?\x07"),
+    ["\x1b]4;1;rgb:ffff/0000/8888\x07","\x1b]4;196;rgb:1212/3434/abab\x07"]);
+  w(set(9,"rgb:1234/abcd/ffff"));assert.equal(a.paletteColor(9),"#12abff");
+  w(set(42,"#ff7f00"));assert.equal(a.paletteOverrides.size,4);
+  const snapshot=new Map(a.paletteOverrides),before=a.paletteVersion;
+  for(const value of ["1;?;42;rgb:qq/1/2","1;#123456;256;?","1;#12345","1;red","1;https://example.invalid","1;rgb:10000/2/3","1;?;","1;;42;?","0000;?","42;#001122;2;#12345Z",Array(9).fill("42;?").join(";")])
+    assert.deepEqual(w("\x1b]4;"+value+"\x07"),[]);
+  for(const value of ["104x","104;42;256","104;;42","104;42;bad", "104;"+Array(9).fill("42").join(";")])
+    assert.deepEqual(w("\x1b]"+value+"\x1b\\"),[]);
+  w("\x1b]4;42;#000000\x18\x1b]104;42\x1a\x1b]4;42;rgb:0/0/0\x1bX\x1b\\");
+  assert.deepEqual(a.paletteOverrides,snapshot);assert.equal(a.paletteVersion,before);
+  // Screen switches share the palette; soft reset preserves it.
+  w("\x1b[?1049h");assert.equal(a.paletteColor(42),"#ff7f00");
+  w("\x1b[!p\x1b[?1049l");assert.equal(a.paletteColor(42),"#ff7f00");
+  w(reset(42,196));assert.equal(a.paletteColor(42),initial);assert.equal(a.paletteColor(196),"#ff0000");assert.equal(a.paletteColor(1),"#ff0088");
+  w("\x1b[?5h"+set(0,"#00ff00"));assert.equal(a.paletteColor(0),"#00ff00");
+  assert.deepEqual(w(q(0)),["\x1b]4;0;rgb:0000/ffff/0000\x07"]);
+  w("\x1b[?5l");assert.equal(a.paletteColor(7),"#00ff00");
+  w(reset(7));assert.equal(a.paletteColor(7),"#cbd5df");
+  // Default colors remain read-only; no changes to host or direct-color state.
+  w("\x1b]10;rgb:0/0/0\x07\x1b]11;#ff0000\x07");
+  assert.deepEqual(w("\x1b]10;?\x07\x1b]11;?\x07"),["\x1b]10;rgb:e4e4/e9e9/f0f0\x07","\x1b]11;rgb:1010/1515/1d1d\x07"]);
+  w(oc);assert.equal(a.paletteOverrides.size,0);
+  // Bound palette work separately from replies. A batch that would exceed
+  // 32 mutations does not partially alter or publish query state.
+  assert.deepEqual(w(Array.from({length:31},(_,i)=>set(i,"#010203")).join("")+"\x1b]4;1;#ffffff;2;#fffefe;1;?\x07"),[]);
+  assert.equal(a.paletteColor(1),"#010203");assert.equal(a.paletteColor(2),"#010203");assert.equal(a.remainingPaletteChanges,1);
+  w(set(1,"#ffffff"));assert.equal(a.paletteColor(1),"#ffffff");
+  w(set(99,"#123456")+"\x1bc");assert.equal(a.paletteOverrides.size,0);assert.equal(a.paletteColor(99),other.paletteColor(99));
+  w(set(1,"#002244"));a.reset();assert.equal(a.paletteColor(1),other.paletteColor(1));
+  assert.equal(other.paletteOverrides.size,0);
+  console.log("APKC_TERMINAL_OSC4_104_SESSION_PALETTE_NATIVE_NCURSES_BOUNDED_OK");
 }

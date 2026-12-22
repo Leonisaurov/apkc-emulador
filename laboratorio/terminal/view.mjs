@@ -23,11 +23,11 @@ function usesApplicationKeypad(event,enabled){
     Object.hasOwn(APPLICATION_KEYPAD,event.code);
 }
 const SYNC_OUTPUT_LIMIT_MS=200;
-function displayColor(color,fallback,reverse=false){
+function displayColor(color,fallback,reverse=false,palette=virtualPaletteColor){
   if(color<0)return fallback;
   if(color>=DIRECT_COLOR&&color<2*DIRECT_COLOR)
     return `rgb(${(color>>>16)&255},${(color>>>8)&255},${color&255})`;
-  return virtualPaletteColor(color,reverse)??fallback;
+  return palette(color,reverse)??fallback;
 }
 // Inputs come only from displayColor (fixed palette/defaults or bounded RGB).
 function faintForeground(fg,bg){
@@ -157,6 +157,7 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
   const win=doc.defaultView;
   const bounded=(c,r)=>[boundedSize(c,16,240),boundedSize(r,8,80)];
   const model=new TerminalModel(...bounded(cols,rows));
+  const palette=(index,rev)=>model.paletteColor(index,rev);
   const screen=doc.createElement("div");
   screen.className="apkc-terminal";
   screen.tabIndex=0;
@@ -269,7 +270,7 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
   history.addEventListener("toggle",toggleHistory);
   clearHistory.addEventListener("click",clearPreviousOutput);
   const replyBudget=terminalReplyBudget(()=>win.performance.now());
-  let painted=[], paintedReverse=null, renderedImages=null, renderedGeometry="", renderedNodes=new Map(), bitmapsInFlight=0;
+  let painted=[], paintedReverse=null, paintedPalette=null, renderedImages=null, renderedGeometry="", renderedNodes=new Map(), bitmapsInFlight=0;
   const requestedBitmap=new WeakSet();
   function pumpBitmaps(){
     if(destroyed||suspended||renderHeld()||typeof win.createImageBitmap!=="function")return;
@@ -343,22 +344,22 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
 
   function style(a,cursorStyle,reverse){
     const defaultFg=reverse?DEFAULT_BG:DEFAULT_FG, defaultBg=reverse?DEFAULT_FG:DEFAULT_BG;
-    let fg=displayColor(a.fg,defaultFg,reverse),bg=displayColor(a.bg,defaultBg,reverse);
+    let fg=displayColor(a.fg,defaultFg,reverse,palette),bg=displayColor(a.bg,defaultBg,reverse,palette);
     if(a.inverse)[fg,bg]=[bg,fg];
     if(a.faint)fg=faintForeground(fg,bg);
     const cellFg=fg,cellBg=bg;
     if(cursorStyle===1||cursorStyle===2)[fg,bg]=[defaultBg,defaultFg];
-    const underlineColor=!a.conceal&&a.underline&&a.ul>=0?displayColor(a.ul,fg,reverse):"";
+    const underlineColor=!a.conceal&&a.underline&&a.ul>=0?displayColor(a.ul,fg,reverse,palette):"";
     return {fg,bg,cellFg,cellBg,underlineColor,bold:a.bold,italic:a.italic,underline:!a.conceal&&a.underline,strike:!a.conceal&&a.strike,overline:!a.conceal&&a.overline,blink:!a.conceal&&a.blink,cursorStyle};
   }
   function paint(){
     frame=null;
     if(destroyed||suspended||renderHeld())return;
     const data=model.screen, reverse=model.reverseScreen;
-    const needsRepaint=paintedReverse!==reverse;
+    const needsRepaint=paintedReverse!==reverse||paintedPalette!==model.paletteVersion;
     if(needsRepaint){
       screen.style.backgroundColor=reverse?DEFAULT_FG:DEFAULT_BG;
-      paintedReverse=reverse;
+      paintedReverse=reverse;paintedPalette=model.paletteVersion;
     }
     for(let y=0;y<model.rows;y++){
       const cells=data.grid[y];
