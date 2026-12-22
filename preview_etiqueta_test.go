@@ -1,6 +1,11 @@
 package main
 
-import "testing"
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+	"unicode/utf16"
+)
 
 func TestTextoDeEtiquetaDistinguePoolsDeAXMLYRecursos(t *testing.T) {
 	arsc, err := escribeTablaRecursos(tablaEscribir{
@@ -40,5 +45,76 @@ func TestTextoDeEtiquetaDistinguePoolsDeAXMLYRecursos(t *testing.T) {
 	// Las etiquetas que sí son referencias siguen el enlace entre recursos y usan el pool de arsc.
 	if got := ctx.textoDeEtiqueta(valor{tipo: tipoReferencia, datos: 0x7f010000}); got != "Etiqueta de tabla" {
 		t.Fatalf("referencia del manifest = %q; se esperaba el pool de resources.arsc", got)
+	}
+}
+
+func TestModeloPublicaEtiquetaDeLaAplicacion(t *testing.T) {
+	for _, caso := range []struct {
+		nombre   string
+		atributo *atributoEscribir
+		tabla    bool
+		espera   string
+	}{
+		{"literal", &atributoEscribir{tipo: tipoCadena, texto: "Contador <b>Ω</b>"}, false, "Contador <b>Ω</b>"},
+		{"referencia", &atributoEscribir{tipo: tipoReferencia, datos: 0x7f030000}, true, "Hola desde un recurso"},
+		{"sin-tabla", &atributoEscribir{tipo: tipoReferencia, datos: 0x7f030000}, false, ""},
+		{"referencia-a-layout", &atributoEscribir{tipo: tipoReferencia, datos: 0x7f020000}, true, ""},
+		{"referencia-a-id", &atributoEscribir{tipo: tipoReferencia, datos: 0x7f010000}, true, ""},
+		{"sin-app-label", nil, false, ""},
+		{"límite-unicode", &atributoEscribir{tipo: tipoCadena, texto: "  \u202e" + strings.Repeat("😀", 111)}, false, strings.Repeat("😀", 110)},
+	} {
+		t.Run(caso.nombre, func(t *testing.T) {
+			manifiesto := manifiestoDelContador()
+			manifiesto.utf8 = true
+			app := manifiesto.raiz.hijos[0]
+			app.attrs = nil
+			if caso.atributo != nil {
+				a := *caso.atributo
+				a.ns, a.nombre, a.id = "android", "label", 0x01010001
+				app.attrs = []atributoEscribir{a}
+			}
+			app.hijos[0].attrs = append(app.hijos[0].attrs, atributoEscribir{
+				ns: "android", nombre: "label", id: 0x01010001, tipo: tipoCadena, texto: "No es la etiqueta de la aplicación",
+			})
+			man, err := escribeAXML(manifiesto)
+			if err != nil {
+				t.Fatal(err)
+			}
+			entradas := map[string][]byte{"AndroidManifest.xml": man}
+			if caso.tabla {
+				tabla, err := escribeTablaRecursos(tablaDelContador())
+				if err != nil {
+					t.Fatal(err)
+				}
+				entradas["resources.arsc"] = tabla
+				layout, err := escribeAXML(layoutDelContador())
+				if err != nil {
+					t.Fatal(err)
+				}
+				entradas["res/layout/main.xml"] = layout
+			}
+			modelo, err := modeloVistaDeAPKCon(zipDeEntradas(t, entradas), "", false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			datos, err := json.Marshal(modelo)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var salida map[string]json.RawMessage
+			if err := json.Unmarshal(datos, &salida); err != nil {
+				t.Fatal(err)
+			}
+			if modelo.Nombre != caso.espera || len(utf16.Encode([]rune(modelo.Nombre))) > 220 ||
+				(caso.espera == "") != (salida["nombre"] == nil) {
+				t.Fatalf("etiqueta visible = %q, se esperaba %q", modelo.Nombre, caso.espera)
+			}
+			if caso.espera != "" {
+				var nombre string
+				if err := json.Unmarshal(salida["nombre"], &nombre); err != nil || nombre != caso.espera {
+					t.Fatalf("JSON nombre=%q: %v", nombre, err)
+				}
+			}
+		})
 	}
 }

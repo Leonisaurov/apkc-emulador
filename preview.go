@@ -54,6 +54,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/ajinasokan/apkc/nativearm64"
 )
@@ -375,6 +376,7 @@ func (n *nodoVista) estaGone() bool { return n.visibilidad == vistaGone }
 type modeloVista struct {
 	ContratoVersion   int                      `json:"contractVersion"`
 	Paquete           string                   `json:"paquete"`
+	Nombre            string                   `json:"nombre,omitempty"`            // android:label de <application>, no de la actividad
 	PermisosSimulados *estadoPermisosSimulados `json:"permisosSimulados,omitempty"` // declaración estática del APK montado
 	Version           string                   `json:"version,omitempty"`
 	Actividad         string                   `json:"actividad,omitempty"`
@@ -2249,6 +2251,7 @@ func modeloVistaDeAPKConOpciones(datos []byte, o opcionesPreview) (*modeloVista,
 		modelo.Actividad = nombreActividad
 	}
 	etiquetaApp := etiquetaDeLaApp(arbolManifiesto, ctxManifiesto)
+	modelo.Nombre = acotaEtiquetaAplicacion(etiquetaApp)
 	// El invitado web no tiene paquetes de Android anfitrión. Incluye el APK
 	// medido antes de onCreate aunque el usuario aún no lo haya guardado.
 	if runtime.GOOS == "js" || rom.appsDefinidas {
@@ -3651,7 +3654,14 @@ func puntosDeLanzadora(actividad *elementoLeido, ctx *contextoVista) int {
 func (c *contextoVista) textoDeEtiqueta(v valor) string {
 	pool := c.axml.tabla.cadenas
 	for profundidad := 0; profundidad < profundidadMaxima; profundidad++ {
-		if v.tipo == tipoReferencia && c.tabla != nil {
+		if v.tipo == tipoReferencia {
+			if c.tabla == nil {
+				return ""
+			}
+			tipo, _, valida := c.tabla.nombreDeId(v.datos)
+			if !valida || tipo != "string" {
+				return ""
+			}
 			enlace, ok := c.tabla.valorDeId(v.datos)
 			if !ok {
 				return ""
@@ -3661,6 +3671,9 @@ func (c *contextoVista) textoDeEtiqueta(v valor) string {
 			// del pool del AndroidManifest.xml. Ambos pools usan índices que empiezan en cero.
 			pool = c.tabla.global.cadenas
 			continue
+		}
+		if v.tipo != tipoCadena {
+			return ""
 		}
 		return c.resuelve(v, pool, profundidad)
 	}
@@ -3678,6 +3691,29 @@ func etiquetaDeLaApp(arbol *elementoLeido, ctx *contextoVista) string {
 		return ""
 	}
 	return ctx.textoDeEtiqueta(v)
+}
+
+// Evita publicar controles o una etiqueta que exceda el límite de la ficha web.
+// La cuenta en unidades UTF-16 evita cortar un par sustituto en JavaScript.
+func acotaEtiquetaAplicacion(etiqueta string) string {
+	const max = 220
+	var texto strings.Builder
+	unidades := 0
+	for _, r := range strings.TrimSpace(etiqueta) {
+		if unicode.IsControl(r) || r >= 0x202a && r <= 0x202e || r >= 0x2066 && r <= 0x2069 {
+			continue
+		}
+		ancho := 1
+		if r > 0xffff {
+			ancho = 2
+		}
+		if unidades+ancho > max {
+			break
+		}
+		texto.WriteRune(r)
+		unidades += ancho
+	}
+	return strings.TrimSpace(texto.String())
 }
 
 // iconoDelManifiesto resuelve `android:icon` de `<application>` contra el resources.arsc del APK.
