@@ -524,12 +524,91 @@ type pantallaDpVista struct {
 	Alto  int `json:"alto"`
 }
 
+// La medida por defecto sigue siendo la que declara el modelo histórico. Un
+// perfil experimental cambia sólo medidas mdpi de un APK sin recursos cualificados
+// por tamaño/orientación; no anuncia una configuración completa de Android.
+func pantallaPreviewBase() rectVista { return rectVista{Ancho: dpPantallaAncho, Alto: dpPantallaAlto} }
+
+func pantallaPreviewValida(p rectVista) rectVista {
+	if p.Ancho <= 0 || p.Alto <= 0 {
+		return pantallaPreviewBase()
+	}
+	return p
+}
+
+func parsePantallaPreview(valor string) (rectVista, error) {
+	if valor == "" {
+		return pantallaPreviewBase(), nil
+	}
+	a, b, ok := strings.Cut(valor, "x")
+	w, e1 := strconv.Atoi(a)
+	h, e2 := strconv.Atoi(b)
+	if !ok || e1 != nil || e2 != nil || strconv.Itoa(w) != a || strconv.Itoa(h) != b ||
+		w < 200 || w > 1600 || h < 200 || h > 2000 {
+		return rectVista{}, fmt.Errorf("--pantalla-dp necesita ancho x alto enteros (200..1600 x 200..2000), sin espacios")
+	}
+	return rectVista{Ancho: w, Alto: h}, nil
+}
+
+func pantallaPreviewDePrograma(p *programaDalvik) rectVista {
+	if p != nil && p.pantallaPreview.Ancho > 0 && p.pantallaPreview.Alto > 0 {
+		return p.pantallaPreview
+	}
+	return pantallaPreviewBase()
+}
+
+// No seleccionar arbitrariamente un layout-land, sw600dp, w/h o screenSize.
+// Esos calificadores necesitan un resolutor de configuración Android general.
+func validaPantallaPreviewRecursos(tabla *tablaRecursos, pantalla rectVista) error {
+	if pantalla == pantallaPreviewBase() || tabla == nil {
+		return nil
+	}
+	for _, bl := range tabla.bloques {
+		c := bl.config
+		if len(c) >= 13 && c[12] != 0 || len(c) >= 24 && (c[20] != 0 || c[21] != 0 || c[22] != 0 || c[23] != 0) ||
+			len(c) >= 29 && c[28]&0x3f != 0 || len(c) >= 32 && (c[30] != 0 || c[31] != 0) ||
+			len(c) >= 36 && (c[32] != 0 || c[33] != 0 || c[34] != 0 || c[35] != 0) ||
+			len(c) >= 49 && c[48]&3 != 0 {
+			return fmt.Errorf("--pantalla-dp experimental: el APK declara variantes de recursos de pantalla aún no resueltas")
+		}
+	}
+	return nil
+}
+
+// Algunos APK guardan rutas sin ofuscar incluso sin tabla. No interpretar
+// silenciosamente una variante textual de pantalla que el modelo no resuelve.
+func validaPantallaPreviewZip(zr *zip.Reader, pantalla rectVista) error {
+	if pantalla == pantallaPreviewBase() {
+		return nil
+	}
+	for _, f := range zr.File {
+		partes := strings.Split(f.Name, "/")
+		if len(partes) < 3 || partes[0] != "res" {
+			continue
+		}
+		for _, q := range strings.Split(partes[1], "-")[1:] {
+			switch q {
+			case "port", "land", "small", "normal", "large", "xlarge", "long", "notlong", "round", "notround":
+				return fmt.Errorf("--pantalla-dp experimental: variante de pantalla en recursos")
+			}
+			if strings.HasSuffix(q, "dp") && (strings.HasPrefix(q, "sw") || strings.HasPrefix(q, "w") || strings.HasPrefix(q, "h")) {
+				return fmt.Errorf("--pantalla-dp experimental: variante de medida en recursos")
+			}
+		}
+	}
+	return nil
+}
+
 func configuracionPreviewBase(pantalla rectVista, locale string) *configuracionPreview {
 	if locale == "" {
 		locale = "default"
 	}
+	perfil := "base-mdpi-360x640"
+	if pantalla.Ancho != dpPantallaAncho || pantalla.Alto != dpPantallaAlto {
+		perfil = fmt.Sprintf("medida-mdpi-%dx%d", pantalla.Ancho, pantalla.Alto)
+	}
 	return &configuracionPreview{
-		Perfil:      "base-mdpi-360x640",
+		Perfil:      perfil,
 		PantallaDp:  pantallaDpVista{Ancho: pantalla.Ancho, Alto: pantalla.Alto},
 		DensidadDpi: dpiPantalla,
 		NivelAPI:    nil,
@@ -933,6 +1012,7 @@ type contextoVista struct {
 // opcionesPreview es lo que el parseo de `preview` produce. Separarlo del comando permite que la
 // sesión viva parse una orden sin que un error llame a os.Exit y se lleve la máquina por delante.
 type opcionesPreview struct {
+	pantallaDp      string // experimental: medidas mdpi al arrancar, sin cambio en vivo
 	layout          string
 	locale          string
 	perfilSistema   string
@@ -1633,6 +1713,7 @@ func (l listaDeCaracteristicas) Set(valor string) error {
 
 // registrarBanderasPreview registra las banderas comunes del comando y de cada orden de la sesión.
 func registrarBanderasPreview(set *flag.FlagSet, o *opcionesPreview) {
+	set.StringVar(&o.pantallaDp, "pantalla-dp", "", "medida mdpi experimental al arrancar, ancho x alto (APK sin variantes de pantalla)")
 	set.StringVar(&o.layout, "layout", "", "nombre del recurso layout que se lee (por defecto main)")
 	set.StringVar(&o.locale, "locale", "", "idioma cuyos valores se leen (p. ej. es o es-MX; por defecto los valores base)")
 	set.StringVar(&o.perfilSistema, "perfil-sistema", "", "paquete ZIP de bibliotecas Android del sistema (API/ABI), separado de la ROM de la app")
@@ -1726,12 +1807,15 @@ func preview() {
 	set := flag.NewFlagSet("preview", flag.ContinueOnError)
 	set.SetOutput(os.Stderr)
 	set.Usage = func() {
-		fmt.Fprint(os.Stderr, `usage: apkc preview [--layout nombre] [--locale idioma] [--perfil-sistema perfil.zip] [--sin-ejecutar] [--pulsar id]… [--recrear]… [--menu]… [--atras]… [--menu-item menu/N]… [--escribir id/texto]… [--marcar id]… [--desmarcar id]… [--avanzar ms]… [--intercambiar clase/metodo(proto)=fichero.dex]… [--rom fichero.json] [--guardar-rom fichero.json] [--permiso android.permission.…]… [--caracteristica android.hardware.…]… app.apk
+		fmt.Fprint(os.Stderr, `usage: apkc preview [--layout nombre] [--locale idioma] [--pantalla-dp anchoXalto] [--perfil-sistema perfil.zip] [--sin-ejecutar] [--pulsar id]… [--recrear]… [--menu]… [--atras]… [--menu-item menu/N]… [--escribir id/texto]… [--marcar id]… [--desmarcar id]… [--avanzar ms]… [--intercambiar clase/metodo(proto)=fichero.dex]… [--rom fichero.json] [--guardar-rom fichero.json] [--permiso android.permission.…]… [--caracteristica android.hardware.…]… app.apk
 
 Read one apk and print, as one line of JSON on stdout, the model of its first screen: type, id,
 text, children and an approximate rectangle for every node. --locale idioma reads the values from
 that language's values-xx block (with its region, as in es-MX), falling back to the default values
-when a string is missing; ids, layout paths and drawables are unaffected. The layout is chosen by
+when a string is missing; ids, layout paths and drawables are unaffected. --pantalla-dp anchoXalto
+is experimental: changes startup logical dimensions at mdpi, only for APKs without screen-qualified
+resources or native libraries. Live changes and resource swaps at non-default size are rejected.
+The layout is chosen by
 name (main by default) unless the app's onCreate calls setContentView with a resource id, which the
 Dalvik interpreter of Phase 2 reads from classes.dex and follows. The interpreter runs onCreate and stops
 there: it does NOT touch anything on its own. An android:onClick="metodo" declared in the layout is
@@ -1771,6 +1855,7 @@ Repeating the same list reproduces the same screen. No
 process is started and nothing is written, so it runs inside the tab.
 `)
 	}
+	pantallaDp := set.String("pantalla-dp", "", "medida mdpi experimental al arrancar, ancho x alto (APK sin variantes de pantalla)")
 	layout := set.String("layout", "", "nombre del recurso layout que se lee (por defecto main)")
 	locale := set.String("locale", "", "idioma cuyos valores se leen (p. ej. es o es-MX; por defecto los valores base)")
 	perfilSistema := set.String("perfil-sistema", "", "paquete ZIP de bibliotecas Android del sistema (API/ABI), separado de la ROM de la app")
@@ -1819,7 +1904,7 @@ process is started and nothing is written, so it runs inside the tab.
 	if e := set.Parse(os.Args[2:]); e != nil {
 		err = e
 	} else {
-		o := opcionesPreview{layout: *layout, locale: *locale, perfilSistema: *perfilSistema, sinEjecutar: *sinEjecutar, guion: guion,
+		o := opcionesPreview{pantallaDp: *pantallaDp, layout: *layout, locale: *locale, perfilSistema: *perfilSistema, sinEjecutar: *sinEjecutar, guion: guion,
 			rom: *romFichero, iconosLocales: *iconosLocales, guardarRom: *guardarRom, permisos: permisos, caracteristicas: caracteristicas}
 		salida, err = ejecutaPreviewValidado(o, set.Args())
 	}
@@ -2139,9 +2224,19 @@ func leeArchivoPerfilSistema(ruta string) ([]byte, error) {
 // modeloVistaDeAPKConOpciones es el cuerpo con la ROM y las banderas de la sesión. Las envoltorios
 // de las fases anteriores siguen llamando a modeloVistaDeAPKConEventos y por eso no cambian de forma.
 func modeloVistaDeAPKConOpciones(datos []byte, o opcionesPreview) (*modeloVista, error) {
+	pantalla, err := parsePantallaPreview(o.pantallaDp)
+	if err != nil {
+		return nil, err
+	}
+	if pantalla != pantallaPreviewBase() && o.perfilSistema != "" {
+		return nil, fmt.Errorf("--pantalla-dp experimental no admite perfil de sistema nativo")
+	}
 	zr, err := zip.NewReader(bytes.NewReader(datos), int64(len(datos)))
 	if err != nil {
 		return nil, fmt.Errorf("el apk no es un zip: %w", err)
+	}
+	if err := validaPantallaPreviewZip(zr, pantalla); err != nil {
+		return nil, err
 	}
 	var perfilSistema *nativearm64.AndroidGuestSystemProfile
 	if o.perfilSistema != "" {
@@ -2159,6 +2254,9 @@ func modeloVistaDeAPKConOpciones(datos []byte, o opcionesPreview) (*modeloVista,
 	// el intérprete no lee argumentos ni abre ficheros del host.
 	registraServiciosDeLaAPKEnPreview(zr)
 	nativos := inventarioNativoDeLaAPK(zr)
+	if pantalla != pantallaPreviewBase() && len(nativos) > 0 {
+		return nil, fmt.Errorf("--pantalla-dp experimental no admite APK con bibliotecas nativas")
+	}
 	manifiestoBytes, err := entradaDeZip(zr, "AndroidManifest.xml")
 	if err != nil {
 		return nil, fmt.Errorf("el AndroidManifest.xml: %w", err)
@@ -2180,6 +2278,9 @@ func modeloVistaDeAPKConOpciones(datos []byte, o opcionesPreview) (*modeloVista,
 		}
 	}
 
+	if err := validaPantallaPreviewRecursos(tabla, pantalla); err != nil {
+		return nil, err
+	}
 	ctxManifiesto := &contextoVista{axml: axmlManifiesto, tabla: tabla}
 	arbolManifiesto, err := ctxManifiesto.arbol()
 	if err != nil {
@@ -2206,8 +2307,8 @@ func modeloVistaDeAPKConOpciones(datos []byte, o opcionesPreview) (*modeloVista,
 	}
 	modelo := &modeloVista{
 		Aproximado:    true,
-		Pantalla:      rectVista{Ancho: dpPantallaAncho, Alto: dpPantallaAlto},
-		Configuracion: configuracionPreviewBase(rectVista{Ancho: dpPantallaAncho, Alto: dpPantallaAlto}, o.locale),
+		Pantalla:      pantalla,
+		Configuracion: configuracionPreviewBase(pantalla, o.locale),
 		Nativos:       nativos,
 	}
 	if len(o.caracteristicas) > 0 {
@@ -2317,6 +2418,7 @@ func modeloVistaDeAPKConOpciones(datos []byte, o opcionesPreview) (*modeloVista,
 						m.manifest = ctxManifiesto
 					}
 					prog.androidSystemProfile = perfilSistema
+					prog.pantallaPreview = pantalla
 					prog.serviciosDeclarados = servicios
 					prog.caracteristicasSistema = make(map[string]bool, len(o.caracteristicas))
 					for _, caracteristica := range o.caracteristicas {
@@ -2375,7 +2477,7 @@ func modeloVistaDeAPKConOpciones(datos []byte, o opcionesPreview) (*modeloVista,
 		publicaAvisoNativos(modelo)
 		raiz := raizSinLayout(etiquetaApp)
 		barraCelEjemplo(raiz, modelo.Paquete+"."+strings.TrimPrefix(modelo.Actividad, "."), etiquetaApp)
-		coloca(raiz, 0, 0, dpPantallaAncho, dpPantallaAlto)
+		coloca(raiz, 0, 0, pantalla.Ancho, pantalla.Alto)
 		modelo.Layout = ""
 		modelo.Raiz = raiz
 		modelo.Nodos = contarNodos(raiz)
@@ -2414,7 +2516,7 @@ func modeloVistaDeAPKConOpciones(datos []byte, o opcionesPreview) (*modeloVista,
 	// setImageBitmap se ejecuta después de inflar el XML y sustituye su android:src, como en el
 	// framework. Se aplica al final para que una imagen nativa no quede tapada por la declarada.
 	anotaImagenes(raiz, modelo.Ejecucion)
-	coloca(raiz, 0, 0, dpPantallaAncho, dpPantallaAlto)
+	coloca(raiz, 0, 0, pantalla.Ancho, pantalla.Alto)
 	despachaCambiosDeTamano(raiz, modelo.Ejecucion)
 	anotaTextoDinamico(raiz, modelo.Ejecucion)
 	anotaVisibilidad(raiz, modelo.Ejecucion)
@@ -2429,11 +2531,11 @@ func modeloVistaDeAPKConOpciones(datos []byte, o opcionesPreview) (*modeloVista,
 	// el tema se aplica después de expandir las listas para que sus filas hereden el color del texto
 	aplicaColoresDelTema(raiz, coloresTema, true)
 	barraCelEjemplo(raiz, modelo.Paquete+"."+strings.TrimPrefix(modelo.Actividad, "."), etiquetaApp)
-	coloca(raiz, 0, 0, dpPantallaAncho, dpPantallaAlto)
+	coloca(raiz, 0, 0, pantalla.Ancho, pantalla.Alto)
 	despachaCambiosDeTamano(raiz, modelo.Ejecucion)
 	// el rectángulo se calcula con el texto que se va a ver: si la app lo cambió, la medida del
 	// layout declarado ya no es la de la pantalla que el modelo describe
-	coloca(raiz, 0, 0, dpPantallaAncho, dpPantallaAlto)
+	coloca(raiz, 0, 0, pantalla.Ancho, pantalla.Alto)
 	despachaCambiosDeTamano(raiz, modelo.Ejecucion)
 	if modelo.Ejecucion != nil {
 		medidasTablaD20(raiz, modelo.Ejecucion.maquina)
@@ -4279,7 +4381,8 @@ func publicaCompose(m *modeloVista, actividad string, comp *composicionActiva) {
 		raiz.Hijos = append(raiz.Hijos, &nodoVista{Tipo: "Text", Texto: texto, Visible: true,
 			declAncho: medidaWrap, declAlto: medidaWrap, layoutGravity: -1})
 	}
-	coloca(raiz, 0, 0, dpPantallaAncho, dpPantallaAlto)
+	pantalla := pantallaPreviewValida(m.Pantalla)
+	coloca(raiz, 0, 0, pantalla.Ancho, pantalla.Alto)
 	for _, clic := range comp.clics {
 		if !clic.asociaTexto || clic.indiceTexto < 0 || clic.indiceTexto >= len(raiz.Hijos) {
 			continue
@@ -4393,7 +4496,8 @@ func publicaContenidoProgramatico(modelo *modeloVista, m *maquinaDalvik, v *obje
 	raiz := arbol(v, "vista-codigo-0")
 	raiz.declAncho = medidaMatch
 	raiz.declAlto = medidaMatch
-	coloca(raiz, 0, 0, dpPantallaAncho, dpPantallaAlto)
+	pantalla := pantallaPreviewValida(modelo.Pantalla)
+	coloca(raiz, 0, 0, pantalla.Ancho, pantalla.Alto)
 	// Explicit Android layout coordinates belong to the parent, not to the synthetic layout.
 	// Keep approximate layout only for views the application has not laid out.
 	var project func(*nodoVista, int, int, int, int, *rectVista)

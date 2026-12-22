@@ -411,6 +411,9 @@ func (s *sesionPreview) aplicaEvento(ev eventoUsuario) error {
 		return nil
 	}
 	if ev.Tipo == ordenIntercambiarRecursosTipo || ev.Tipo == ordenRecargaLocalTipo {
+		if pantallaPreviewDePrograma(s.m.prog) != pantallaPreviewBase() {
+			return fmt.Errorf("recarga de recursos no disponible con --pantalla-dp experimental")
+		}
 		s.m.retiraArchivoCompartido()
 		// Validar antes de mutar: un zip válido sin el layout de esta actividad también es un apk
 		// irrepresentable, y basta con mirar el zip para no verlo. Se construye el modelo contra
@@ -777,6 +780,7 @@ func (s *sesionPreview) actualizaTerminales() {
 // máquina ni su estado.
 func (s *sesionPreview) modeloConResultado() (*modeloVista, error) { return s.modeloConLayoutD20(true) }
 func (s *sesionPreview) modeloConLayoutD20(dispatch bool) (*modeloVista, error) {
+	pantalla := pantallaPreviewDePrograma(s.m.prog)
 	zr, err := zip.NewReader(bytes.NewReader(s.datos), int64(len(s.datos)))
 	if err != nil {
 		return nil, fmt.Errorf("el apk no es un zip: %w", err)
@@ -824,8 +828,8 @@ func (s *sesionPreview) modeloConLayoutD20(dispatch bool) (*modeloVista, error) 
 	}
 	nombre := acotaEtiquetaAplicacion(etiqueta)
 	modeloPortada := &modeloVista{Aproximado: true, Paquete: s.paquete, Nombre: nombre,
-		Pantalla:      rectVista{Ancho: dpPantallaAncho, Alto: dpPantallaAlto},
-		Configuracion: configuracionPreviewDeMaquina(rectVista{Ancho: dpPantallaAncho, Alto: dpPantallaAlto}, s.locale, s.m),
+		Pantalla:      pantalla,
+		Configuracion: configuracionPreviewDeMaquina(pantalla, s.locale, s.m),
 		Actividad:     actividad, Ejecucion: res, Nativos: nativos}
 	if portadaDelApk(modeloPortada, arbolManifiesto, ctxManifiesto, zr, nombreActividad, res) {
 		barraCelEjemplo(modeloPortada.Raiz, actividadCel, etiqueta)
@@ -846,10 +850,10 @@ func (s *sesionPreview) modeloConLayoutD20(dispatch bool) (*modeloVista, error) 
 		copia.Avisos = avisoSinLayoutDevuelve(res.Avisos, actividad)
 		raiz := raizSinLayout(etiqueta)
 		barraCelEjemplo(raiz, actividadCel, etiqueta)
-		coloca(raiz, 0, 0, dpPantallaAncho, dpPantallaAlto)
+		coloca(raiz, 0, 0, pantalla.Ancho, pantalla.Alto)
 		modelo := &modeloVista{Aproximado: true, Paquete: s.paquete, Nombre: nombre,
-			Pantalla:      rectVista{Ancho: dpPantallaAncho, Alto: dpPantallaAlto},
-			Configuracion: configuracionPreviewDeMaquina(rectVista{Ancho: dpPantallaAncho, Alto: dpPantallaAlto}, s.locale, s.m),
+			Pantalla:      pantalla,
+			Configuracion: configuracionPreviewDeMaquina(pantalla, s.locale, s.m),
 			Actividad:     actividad, Layout: "", Raiz: raiz, Icono: icono, Ejecucion: &copia,
 			Nodos: contarNodos(raiz), Nativos: nativos}
 		publicaAvisoNativos(modelo)
@@ -879,7 +883,7 @@ func (s *sesionPreview) modeloConLayoutD20(dispatch bool) (*modeloVista, error) 
 	anotaRecursos(raiz, s.res)
 	cargaImagenes(raiz, zr, tabla)
 	anotaImagenes(raiz, s.res)
-	coloca(raiz, 0, 0, dpPantallaAncho, dpPantallaAlto)
+	coloca(raiz, 0, 0, pantalla.Ancho, pantalla.Alto)
 	anotaTextoDinamico(raiz, s.res)
 	anotaVisibilidad(raiz, s.res)
 	anotaOyentes(raiz, s.res)
@@ -903,7 +907,7 @@ func (s *sesionPreview) modeloConLayoutD20(dispatch bool) (*modeloVista, error) 
 	// Igual que en la pasada única: la franja se inserta tras el tema y antes de medir y contar,
 	// para que su rect tenga la altura medida y el contador vea el nodo nuevo (§458).
 	barraCelEjemplo(raiz, actividadCel, etiqueta)
-	coloca(raiz, 0, 0, dpPantallaAncho, dpPantallaAlto)
+	coloca(raiz, 0, 0, pantalla.Ancho, pantalla.Alto)
 	medidasTablaD20(raiz, s.m)
 	if dispatch {
 		changed, err := observaLayoutD20(raiz, s.m)
@@ -918,8 +922,8 @@ func (s *sesionPreview) modeloConLayoutD20(dispatch bool) (*modeloVista, error) 
 	}
 
 	modelo := &modeloVista{Aproximado: true, Paquete: s.paquete, Nombre: nombre,
-		Pantalla:      rectVista{Ancho: dpPantallaAncho, Alto: dpPantallaAlto},
-		Configuracion: configuracionPreviewDeMaquina(rectVista{Ancho: dpPantallaAncho, Alto: dpPantallaAlto}, s.locale, s.m),
+		Pantalla:      pantalla,
+		Configuracion: configuracionPreviewDeMaquina(pantalla, s.locale, s.m),
 		Actividad:     s.res.Actividad, Layout: ruta, Raiz: raiz, Icono: icono, Ejecucion: s.res,
 		Nodos: contarNodos(raiz), Nativos: nativos}
 	publicaAvisoNativos(modelo)
@@ -1036,6 +1040,9 @@ func (s *sesionPreview) ejecutaOrden(id any, argv []string, escribir func(string
 	argvSinPTY, eventosPTY, errPTY := extraeOrdenesPTY(argv)
 	argvLimpio, recursos, errRecursos := extraeIntercambiarRecursos(argvSinPTY)
 	o, posicionales, err := parsePreview(argvLimpio)
+	if err == nil && o.pantallaDp != "" {
+		err = fmt.Errorf("--pantalla-dp solo se acepta al arrancar; reinicie la sesión explícitamente")
+	}
 	if err == nil && errPTY != nil {
 		err = errPTY
 	}

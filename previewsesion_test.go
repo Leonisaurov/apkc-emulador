@@ -1467,3 +1467,106 @@ func TestD6PersistenciaRomSesion(t *testing.T) {
 		t.Fatal("no reabrió la carpeta")
 	}
 }
+
+// El tamaño de medida pertenece a UNA sesión y alcanza el código Java, no
+// solamente un escalado del canvas. Los calificadores Android de pantalla aún
+// no se resuelven, por lo que se rechazan explícitamente perfiles no-default.
+func TestPantallaPreviewPerfilInmutable(t *testing.T) {
+	apk := apkDelContador(t, fuenteJava{nombre: "R.java", contenido: rContador(t)}, fuenteJava{nombre: "Casos.java", contenido: `package com.hola.contador;
+ import android.app.Activity; import android.os.Bundle;
+ import android.content.res.Configuration; import android.util.DisplayMetrics; import android.widget.TextView;
+ public class Casos extends Activity {
+  public void onCreate(Bundle state) {
+    super.onCreate(state); setContentView(R.layout.main);
+    Configuration c=getResources().getConfiguration(); DisplayMetrics d=getResources().getDisplayMetrics();
+    TextView total=(TextView)findViewById(R.id.total);
+    total.setText(c.screenWidthDp+"x"+c.screenHeightDp+":"+c.smallestScreenWidthDp+":"+c.orientation+":"+d.widthPixels+"x"+d.heightPixels+":"+d.densityDpi);
+  }
+ }`})
+	if ruta := os.Getenv("APKC_PANTALLA_FIXTURE"); ruta != "" {
+		if err := os.WriteFile(ruta, apk, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	casos := []struct {
+		medida, texto string
+		ancho, alto   int
+	}{
+		{"", "360x640:360:1:360x640:160", 360, 640},
+		{"600x960", "600x960:600:1:600x960:160", 600, 960},
+		{"960x600", "960x600:600:2:960x600:160", 960, 600},
+	}
+	sesiones := make([]*sesionPreview, 0, len(casos))
+	for _, caso := range casos {
+		o := opcionesPreview{pantallaDp: caso.medida}
+		m, err := modeloVistaDeAPKConOpciones(apk, o)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if m.Pantalla.Ancho != caso.ancho || m.Pantalla.Alto != caso.alto || m.Raiz.Rect.Ancho != caso.ancho || m.Raiz.Rect.Alto != caso.alto {
+			t.Fatalf("geometria %s: pantalla=%+v raiz=%+v", caso.medida, m.Pantalla, m.Raiz.Rect)
+		}
+		b, err := json.Marshal(m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := totalDe(t, string(b)); got != caso.texto {
+			t.Fatalf("perfil %s: %q no %q, ejecución=%+v", caso.medida, got, caso.texto, m.Ejecucion)
+		}
+		s, err := nuevaSesionPreviewConOpciones(apk, o)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sesiones = append(sesiones, s)
+	}
+	for i, s := range sesiones {
+		antes, code := entrega(t, s, "modelo", nil)
+		if code != 0 || totalDe(t, antes) != casos[i].texto {
+			t.Fatalf("sesion %d: %d", i, code)
+		}
+		_, code = entrega(t, s, "cambio-rechazado", []string{"--pantalla-dp", "400x800"})
+		if code == 0 {
+			t.Fatal("cambio de tamaño vivo aceptado")
+		}
+		despues, code := entrega(t, s, "recrear", []string{"--recrear"})
+		if code != 0 || totalDe(t, despues) != casos[i].texto {
+			t.Fatalf("recreación %d: %d %s", i, code, totalDe(t, despues))
+		}
+		var m modeloVista
+		if err := json.Unmarshal([]byte(despues), &m); err != nil {
+			t.Fatal(err)
+		}
+		if m.Pantalla.Ancho != casos[i].ancho || m.Pantalla.Alto != casos[i].alto {
+			t.Fatal("sesión perdió sus medidas")
+		}
+	}
+}
+
+func TestPantallaPreviewRechazaMedidasYVariantes(t *testing.T) {
+	for _, valor := range []string{"0x600", "200x2001", "+300x640", "0300x640", "300 x640", "300x", "300x640x1", "999999999999999999999x640"} {
+		if _, err := parsePantallaPreview(valor); err == nil {
+			t.Fatalf("aceptó %q", valor)
+		}
+	}
+	for _, ruta := range []string{"res/layout-land/main.xml", "res/values-sw600dp/dimens.xml", "res/layout-w800dp/main.xml", "res/drawable-round/x.xml"} {
+		datos := zipDeEntradas(t, map[string][]byte{ruta: []byte("fixture")})
+		zr, err := zip.NewReader(bytes.NewReader(datos), int64(len(datos)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := validaPantallaPreviewZip(zr, rectVista{Ancho: 600, Alto: 960}); err == nil {
+			t.Fatalf("aceptó %s", ruta)
+		}
+	}
+	for _, off := range []int{12, 20, 22, 28, 30, 32, 34, 48} {
+		c := make([]byte, 64)
+		c[off] = 1
+		tabla := &tablaRecursos{bloques: []bloqueTipo{{config: c}}}
+		if err := validaPantallaPreviewRecursos(tabla, pantallaPreviewBase()); err != nil {
+			t.Fatal("cambió contrato base", err)
+		}
+		if err := validaPantallaPreviewRecursos(tabla, rectVista{Ancho: 600, Alto: 960}); err == nil {
+			t.Fatalf("variante de pantalla %d no rechazada", off)
+		}
+	}
+}

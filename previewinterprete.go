@@ -953,6 +953,7 @@ type claseDalvik struct {
 
 // programaDalvik es el dex cargado como programa: clases con sus métodos y sus estáticos.
 type programaDalvik struct {
+	pantallaPreview   rectVista // inmutable durante una sesión de APK
 	booleanBoxesD217  [2]*objetoDalvik
 	inputDevices      map[int32]*objetoDalvik
 	inputManager      *objetoDalvik
@@ -18247,9 +18248,7 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 		// que muestra el oráculo, y se avisa: no se elige ninguna cadena ni color nuevo aquí.
 		if len(vals) == 0 && (es("Landroid/content/res/Resources;") || esRecursosSinteticos(obj)) {
 			m.avisa("configuracion-sintetica: Resources.getConfiguration entrega uiMode de noche del aparato")
-			return &objetoDalvik{clase: "Landroid/content/res/Configuration;", campos: map[string]any{
-				"Landroid/content/res/Configuration;.uiMode": int32(32), // UI_MODE_NIGHT_YES
-			}}, true, nil
+			return &objetoDalvik{clase: "Landroid/content/res/Configuration;", campos: configuracionPantallaD17(pantallaPreviewDePrograma(m.prog))}, true, nil
 		}
 	case "getDisplayMetrics":
 		// las métricas son la pantalla que el modelo publica (360 por 640 dp en la vista previa). Se
@@ -18257,7 +18256,7 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 		// tanto el Resources del sistema como el sintético del Context.
 		if len(vals) == 0 && obj != nil &&
 			(es("Landroid/content/res/Resources;") || esRecursosSinteticos(obj)) {
-			return &objetoDalvik{clase: "Landroid/util/DisplayMetrics;", campos: displayMetricsD17()}, true, nil
+			return &objetoDalvik{clase: "Landroid/util/DisplayMetrics;", campos: displayMetricsD17Para(pantallaPreviewDePrograma(m.prog))}, true, nil
 		}
 	case "applyDimension":
 		// TypedValue convierte unidades con las métricas que entrega Resources. El perfil del preview
@@ -18469,7 +18468,7 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 	case "getMetrics", "getRealMetrics":
 		if obj != nil && es("Landroid/view/Display;") && len(vals) == 1 {
 			if d, ok := vals[0].(*objetoDalvik); ok && d != nil {
-				for k, v := range displayMetricsD17() {
+				for k, v := range displayMetricsD17Para(pantallaPreviewDePrograma(m.prog)) {
 					d.campos[k] = v
 				}
 				return nil, true, nil
@@ -26423,8 +26422,19 @@ func windowManagerD17(ctx *objetoDalvik) *objetoDalvik {
 	ctx.campos["context.wmD17"] = w
 	return w
 }
-func displayMetricsD17() map[string]any {
-	return map[string]any{"Landroid/util/DisplayMetrics;.widthPixels": int32(360), "Landroid/util/DisplayMetrics;.heightPixels": int32(640), "Landroid/util/DisplayMetrics;.density": float32(1), "Landroid/util/DisplayMetrics;.scaledDensity": float32(1), "Landroid/util/DisplayMetrics;.densityDpi": int32(160), "Landroid/util/DisplayMetrics;.xdpi": float32(160), "Landroid/util/DisplayMetrics;.ydpi": float32(160)}
+func displayMetricsD17() map[string]any { return displayMetricsD17Para(pantallaPreviewBase()) }
+func displayMetricsD17Para(p rectVista) map[string]any {
+	return map[string]any{"Landroid/util/DisplayMetrics;.widthPixels": int32(p.Ancho), "Landroid/util/DisplayMetrics;.heightPixels": int32(p.Alto), "Landroid/util/DisplayMetrics;.density": float32(dpiPantalla) / 160, "Landroid/util/DisplayMetrics;.scaledDensity": float32(dpiPantalla) / 160, "Landroid/util/DisplayMetrics;.densityDpi": int32(dpiPantalla), "Landroid/util/DisplayMetrics;.xdpi": float32(dpiPantalla), "Landroid/util/DisplayMetrics;.ydpi": float32(dpiPantalla)}
+}
+func configuracionPantallaD17(p rectVista) map[string]any {
+	orientacion := int32(1) // ORIENTATION_PORTRAIT
+	if p.Ancho > p.Alto {
+		orientacion = 2
+	} // ORIENTATION_LANDSCAPE
+	return map[string]any{"Landroid/content/res/Configuration;.uiMode": int32(32),
+		"Landroid/content/res/Configuration;.screenWidthDp": int32(p.Ancho), "Landroid/content/res/Configuration;.screenHeightDp": int32(p.Alto),
+		"Landroid/content/res/Configuration;.smallestScreenWidthDp": int32(min(p.Ancho, p.Alto)), "Landroid/content/res/Configuration;.orientation": orientacion,
+		"Landroid/content/res/Configuration;.densityDpi": int32(dpiPantalla), "Landroid/content/res/Configuration;.fontScale": float32(1)}
 }
 
 // D17 elevation-only float property animator on the VM clock. No host time or
