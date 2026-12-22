@@ -872,3 +872,34 @@ fragmentación, rechazo, límites, consulta y reset, incluido `op` real
 de terminfo. `node laboratorio/terminal/test-default-colors-browser.mjs`
 valida el repintado en Chromium de escritorio y táctil, incluido vídeo
 inverso, cursor, colores explícitos y otra sesión/documento intactos.
+
+### Retroceso sobre líneas envueltas (modo privado 45)
+
+La [referencia de controles de xterm](https://invisible-island.net/xterm/ctlseqs/ctlseqs.html)
+y su [manual de usuario, reverseWrap](https://invisible-island.net/xterm/manpage/xterm.html)
+describen el modo privado 45 de retroceso entre líneas. Este subconjunto
+acotado mantiene un vínculo de continuación sólo cuando una escritura
+se envuelve automáticamente (DECAWM), no al ejecutar CR/LF/IND
+explícitos. Con `CSI ? 45 h`, BS y CUB pueden pasar al último
+carácter de la línea anterior si esa continuación sigue siendo válida.
+Un retroceso con autowrap pendiente cancela primero la posición virtual
+después del último carácter. El modo puede consultarse por DECRQM,
+guardarse/restaurarse con los modos privados de xterm y desactivarse
+mediante `CSI ? 45 l`. No afecta al comportamiento por defecto.
+
+Los vínculos se guardan con identidad de filas y límites horizontales;
+una traslación de filas contiguas conserva sus vínculos y un cambio
+destructivo de área, reemplazo de la celda límite o resize los invalida.
+No se cruza al historial, a otra pantalla, a una región con límites
+distintos ni de arriba hacia abajo. No se anuncia el modo extendido
+`?1045` ni la capacidad terminfo `bw` como comportamiento incondicional.
+Las celdas dobles siguen siendo indivisibles al reparar sus bordes.
+El modelo no retiene filas retiradas mediante estos vínculos (claves
+débiles e identidades numéricas).
+
+`node laboratorio/terminal/test-terminal.mjs` comprueba los bytes reales
+de `tput -T xterm-256color cub1` y `cub`, los saltos explícitos, el
+desplazamiento, las páginas y los límites. La prueba
+`node laboratorio/terminal/test-reverse-wrap-browser.mjs` verifica el
+cursor realmente dibujado y la posición reportada, con clic y toque en
+Chromium, además de la edición de una línea larga y un panel dividido.

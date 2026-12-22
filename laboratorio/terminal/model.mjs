@@ -170,7 +170,7 @@ const dim=(n,max)=>Number.isFinite(n)?clamp(Math.trunc(n),1,max):1;
 // reporting or alternate-buffer transitions.
 const SAVABLE_DEC_MODES=new Map([
   [1,"applicationCursor"],[5,"reverseScreen"],[7,"autoWrap"],
-  [25,"cursorVisible"],[66,"applicationKeypad"],[67,"backarrowSendsBs"],
+  [25,"cursorVisible"],[45,"reverseWrap"],[66,"applicationKeypad"],[67,"backarrowSendsBs"],
   [2004,"bracketedPaste"],
 ]);
 
@@ -179,13 +179,13 @@ export class TerminalModel {
     this.cellWidth=8;this.cellHeight=18;
     this.cols=dim(cols,MAX_COLUMNS);
     this.rows=dim(rows,MAX_ROWS);
-    this.main=this.newScreen();
+    this.main=this.newScreen();this.clearWrapLinks();
     this.clearAlternate();
     this.historyVersion=0;this.clearScrollback();
     this.paletteOverrides=new Map();this.defaultColors=[DEFAULT_TERMINAL_FG,DEFAULT_TERMINAL_BG];this.paletteVersion=0;
     this.attr=normal;this.attributeExtent=1;this.leftRightMarginMode=false;this.vt52Mode=false;this.vt52Graphics=false;this.ansiBeforeVt52=null;
     this.styleStack=[];this.styleOverflow=0;this.savedDecModes=new Map();
-    this.cursorVisible=true;this.cursorVeryVisible=false;this.cursorStyle=2;this.linuxCursorHidden=false;this.applicationCursor=false;this.applicationKeypad=false;this.bracketedPaste=false;this.focusReporting=false;this.synchronizedOutput=false;this.alternateScroll=false;this.autoWrap=true;this.insertMode=false;this.newLineMode=false;this.backarrowSendsBs=false;this.reverseScreen=false;
+    this.cursorVisible=true;this.cursorVeryVisible=false;this.cursorStyle=2;this.linuxCursorHidden=false;this.applicationCursor=false;this.applicationKeypad=false;this.bracketedPaste=false;this.focusReporting=false;this.synchronizedOutput=false;this.alternateScroll=false;this.autoWrap=true;this.reverseWrap=false;this.insertMode=false;this.newLineMode=false;this.backarrowSendsBs=false;this.reverseScreen=false;
     this.bell=false;this.mouseModeVersion=0;this.resetMouseModes();
     this.resetTabs();
     this.decoder=new TextDecoder("utf-8");
@@ -222,6 +222,45 @@ export class TerminalModel {
   }
   newScreen(){return {grid:Array.from({length:this.rows},()=>this.newRow()),x:0,y:0,wrap:false,saved:null,top:0,bottom:this.rows-1,left:0,right:this.cols-1,origin:false,g0:false,g1:false,g2:false,g3:false,gl:0,singleShift:null,protectedText:false,images:[]};}
   get screen(){return this.alt??this.main;}
+  clearWrapLinks(){
+    // Row identity is private metadata, not a new screen/cell property.
+    // Weak keys and numeric targets cannot keep removed rows alive.
+    this.wrapLinks=new WeakMap();this.rowIds=new WeakMap();this.nextRowId=0;
+  }
+  rowId(row){
+    let id=this.rowIds.get(row);
+    if(id===undefined){
+      if(this.nextRowId===Number.MAX_SAFE_INTEGER)this.clearWrapLinks();
+      id=++this.nextRowId;this.rowIds.set(row,id);
+    }
+    return id;
+  }
+  recordWrap(b,y,left,right){
+    if(y<0||y+1>=b.grid.length)return;
+    const row=b.grid[y],target=this.rowId(b.grid[y+1]);
+    this.wrapLinks.set(row,{target,left,right});
+  }
+  wrapContinues(b,y,left,right){
+    if(y<0||y+1>=b.grid.length)return false;
+    const row=b.grid[y],link=this.wrapLinks.get(row);
+    return !!link&&link.left===left&&link.right===right&&
+      link.target===this.rowIds.get(b.grid[y+1]);
+  }
+  invalidateWrapRange(b,y,x0,x1){
+    // Explicit destructive painting/edits break continuation affecting
+    // either the source or target row of this horizontal segment.
+    const current=b.grid[y],prior=b.grid[y-1];
+    // A destructive range can repair the other half of a wide glyph
+    // outside its nominal rectangle. Invalidate that boundary as well.
+    if(current?.[x0]?.continuation)x0=Math.max(0,x0-1);
+    if(current?.[x1]?.continuation)x1=Math.min(this.cols,x1+1);
+    for(const row of [current,prior]){
+      if(!row)continue;
+      const link=this.wrapLinks.get(row);
+      if(link&&x0<=link.right&&x1>link.left&&
+         (row===current||link.target===this.rowIds.get(current)))this.wrapLinks.delete(row);
+    }
+  }
   insideHorizontal(b=this.screen,x=b.x){return x>=b.left&&x<=b.right;}
   horizontalBounds(b=this.screen,x=b.x){
     return this.insideHorizontal(b,x)?[b.left,b.right]:[0,this.cols-1];
@@ -245,17 +284,29 @@ export class TerminalModel {
   }
   horizontalCursor(delta){
     const b=this.screen,limit=this.horizontalLimit(delta<0);
-    this.cursor(delta<0?Math.max(b.x+delta,limit):Math.min(b.x+delta,limit),b.y);
+    if(delta>=0||!this.reverseWrap||!this.autoWrap||!this.insideHorizontal(b)||b.y<b.top||b.y>b.bottom){
+      this.cursor(delta<0?Math.max(b.x+delta,limit):Math.min(b.x+delta,limit),b.y);return;
+    }
+    let count=-delta,x=b.x,y=b.y;
+    // Delayed autowrap represents a virtual position after the last cell.
+    // The first backward step lands on that cell and cancels the wrap.
+    if(b.wrap&&count){count--;b.wrap=false;}
+    while(count){
+      const step=Math.min(count,x-b.left);x-=step;count-=step;
+      if(!count||y<=b.top||!this.wrapContinues(b,y-1,b.left,b.right))break;
+      y--;x=b.right;count--;
+    }
+    this.cursor(x,y);
   }
   enterVt52(){
     if(this.vt52Mode)return;
     const b=this.screen;
-    this.ansiBeforeVt52={attr:this.attr,autoWrap:this.autoWrap,insertMode:this.insertMode,
+    this.ansiBeforeVt52={attr:this.attr,autoWrap:this.autoWrap,reverseWrap:this.reverseWrap,insertMode:this.insertMode,
       newLineMode:this.newLineMode,applicationCursor:this.applicationCursor,applicationKeypad:this.applicationKeypad,
       cursorVisible:this.cursorVisible,linuxCursorHidden:this.linuxCursorHidden,
       origin:b.origin,top:b.top,bottom:b.bottom,left:b.left,right:b.right};
     this.vt52Mode=true;this.vt52Graphics=false;
-    this.attr=normal;this.autoWrap=false;this.insertMode=false;this.newLineMode=false;
+    this.attr=normal;this.autoWrap=false;this.reverseWrap=false;this.insertMode=false;this.newLineMode=false;
     this.applicationCursor=false;this.applicationKeypad=false;this.cursorVisible=true;this.linuxCursorHidden=false;
     // No ANSI mouse/focus, bracketed paste or synchronization is negotiated
     // in VT52; do not retain those wire actions across the explicit switch.
@@ -567,11 +618,11 @@ export class TerminalModel {
     this.bell=false;
     this.resetPalette();this.resetDefaultColors();
     this.clearScrollback();
-    this.main=this.newScreen();
+    this.main=this.newScreen();this.clearWrapLinks();
     this.clearAlternate();
     this.attr=normal;this.attributeExtent=1;this.leftRightMarginMode=false;this.vt52Mode=false;this.vt52Graphics=false;this.ansiBeforeVt52=null;
     this.styleStack=[];this.styleOverflow=0;this.savedDecModes=new Map();
-    this.cursorVisible=true;this.cursorVeryVisible=false;this.cursorStyle=2;this.linuxCursorHidden=false;this.applicationCursor=false;this.applicationKeypad=false;this.bracketedPaste=false;this.focusReporting=false;this.synchronizedOutput=false;this.resetMouseModes();this.alternateScroll=false;this.autoWrap=true;this.insertMode=false;this.newLineMode=false;this.backarrowSendsBs=false;this.reverseScreen=false;
+    this.cursorVisible=true;this.cursorVeryVisible=false;this.cursorStyle=2;this.linuxCursorHidden=false;this.applicationCursor=false;this.applicationKeypad=false;this.bracketedPaste=false;this.focusReporting=false;this.synchronizedOutput=false;this.resetMouseModes();this.alternateScroll=false;this.autoWrap=true;this.reverseWrap=false;this.insertMode=false;this.newLineMode=false;this.backarrowSendsBs=false;this.reverseScreen=false;
     this.resetTabs();
     this.resetGraphicTransfers();
     this.decoder=new TextDecoder("utf-8");
@@ -603,7 +654,7 @@ export class TerminalModel {
   resize(cols,rows){
     cols=dim(cols,MAX_COLUMNS);rows=dim(rows,MAX_ROWS);
     if(cols===this.cols&&rows===this.rows)return false;
-    this.lastCell=null;
+    this.lastCell=null;this.clearWrapLinks();
     const heightChanged=rows!==this.rows,widthChanged=cols!==this.cols;
     this.cols=cols;this.rows=rows;
     if(this.ansiBeforeVt52){
@@ -668,14 +719,24 @@ export class TerminalModel {
   }
   put(ch){
     const b=this.screen;
-    let wide=doubleCell(ch),[left,right]=this.horizontalBounds(b);
+    let wide=doubleCell(ch),[left,right]=this.horizontalBounds(b),continuation=null;
     if(b.wrap||(wide&&this.autoWrap&&right>left&&b.x===right)){
-      const scroll=this.insideHorizontal(b);
-      b.x=left;this.linefeed(scroll);
+      const scroll=this.insideHorizontal(b),sourceY=b.y;
+      b.x=left;
+      const moved=this.linefeed(scroll,true);
+      // After a natural scroll the source's content is in the preceding
+      // row; after ordinary LF it is still sourceY. Never link history.
+      if(moved&&b.y>0&&(b.y!==sourceY||b.y>b.top))continuation={y:b.y-1,left,right};
       [left,right]=this.horizontalBounds(b);
     }
     if(wide&&b.x===right){ch="\ufffd";wide=false;}
-    const count=wide?2:1, row=b.grid[b.y];
+    const count=wide?2:1, row=b.grid[b.y],link=this.wrapLinks.get(row);
+    // A replacement of the boundary cell is a new line ending until
+    // another real autowrap takes place. Style-only changes do not break it.
+    if(link){
+      const x0=b.x-(row[b.x]?.continuation?1:0),x1=b.x+count+(row[b.x+count]?.continuation?1:0);
+      if(x0<=link.right&&x1>link.right)this.wrapLinks.delete(row);
+    }
     if(this.insertMode)this.editCharacters("@",count);
     else if(b.images.length)this.eraseTextRowImages(b.x,b.x+count,b.y);
     const cell=this.printCell(ch);
@@ -685,6 +746,7 @@ export class TerminalModel {
     else row[b.x]=cell;
     if(wide)row[b.x+1]={...cell,ch:"",continuation:true};
     this.lastCell={screen:b,x:b.x,y:b.y,cell,marks:0};
+    if(continuation)this.recordWrap(b,continuation.y,continuation.left,continuation.right);
     if(b.x+count<=right)b.x+=count;
     else{b.x=right;b.wrap=this.autoWrap;}
   }
@@ -709,16 +771,18 @@ export class TerminalModel {
     if(this.screen.protectedText)cell.protectedText=true;
     return cell;
   }
-  linefeed(scroll=this.insideHorizontal()){
+  linefeed(scroll=this.insideHorizontal(),soft=false){
     const b=this.screen;
+    if(!soft)this.wrapLinks.delete(b.grid[b.y]);
     b.wrap=false;
     if(b.y===b.bottom&&scroll){
       // LF, VT, FF, IND and NEL all take the same output-scroll path.
       // Programmatic edits and CSI scrolling call shiftLines directly.
       if(b===this.main&&b.top===0&&b.bottom===this.rows-1&&b.left===0&&b.right===this.cols-1)this.archiveLine(b.grid[0]);
-      this.shiftLines(b.top,b.bottom,1,false);
+      return this.shiftLines(b.top,b.bottom,1,false);
     }
-    else if(b.y<this.rows-1)b.y++;
+    if(b.y<this.rows-1){b.y++;return true;}
+    return false;
   }
   reverseIndex(){
     const b=this.screen;
@@ -744,10 +808,11 @@ export class TerminalModel {
     if(left!==0||right!==this.cols-1){
       const cost=(bottom-top+1)*width;
       if(!alreadyCharged){
-        if(cost>this.explicitScrollWork)return;
+        if(cost>this.explicitScrollWork)return false;
         this.explicitScrollWork-=cost;
       }
       // Copy region only: neighboring pane cells are not reordered.
+      const wrapped=Array.from({length:bottom-top+1},(_,i)=>this.wrapContinues(b,top+i,left,right));
       const fill=this.eraseCell(),source=grid.slice(top,bottom+1).map(row=>{
         const part=row.slice(left,right+1);
         repairWideEdge(part,0,fill);repairWideEdge(part,width-1,fill);
@@ -755,11 +820,16 @@ export class TerminalModel {
       });
       for(let y=top;y<=bottom;y++){
         const from=y-top+(down?-n:n),row=grid[y];
+        this.invalidateWrapRange(b,y,left,right+1);
         fillCells(row,fill,left,right+1);
         if(from>=0&&from<source.length)for(let x=0;x<width;x++)row[left+x]=source[from][x];
       }
+      for(let y=top;y<bottom;y++){
+        const from=y-top+(down?-n:n);
+        if(from>=0&&from+1<source.length&&wrapped[from])this.recordWrap(b,y,left,right);
+      }
       this.shiftImagesInRegion(left,right,top,bottom,0,down?n:-n);
-      return;
+      return true;
     }
     if(b.images.some(i=>i.y<=bottom&&i.y+this.imageRows(i)>top)){
       const moved=[];
@@ -783,6 +853,7 @@ export class TerminalModel {
       grid.splice(top,n);
       grid.splice(bottom-n+1,0,...replacement);
     }
+    return true;
   }
   horizontalIndex(back){
     const b=this.screen, edge=this.horizontalLimit(back);
@@ -801,6 +872,7 @@ export class TerminalModel {
     if(width!==this.cols){
       for(let y=b.top;y<=b.bottom;y++){
         const row=b.grid[y],part=row.slice(b.left,b.right+1);
+        this.invalidateWrapRange(b,y,b.left,b.right+1);
         const moved=right?erased.concat(part.slice(0,width-n)):part.slice(n).concat(erased);
         repairWideEdge(moved,0,fill);repairWideEdge(moved,width-1,fill);
         fillCells(row,fill,b.left,b.right+1);
@@ -872,6 +944,7 @@ export class TerminalModel {
     if(b.images.length)this.eraseImages(b.x,end,b.top,b.bottom+1);
     for(let y=b.top;y<=b.bottom;y++){
       const row=b.grid[y];
+      this.invalidateWrapRange(b,y,b.x,end);
       if(insert){
         row.copyWithin(b.x+n,b.x,end-n);
         row.fill(blank,b.x,b.x+n);
@@ -889,6 +962,7 @@ export class TerminalModel {
     if(command!=="X"&&!this.insideHorizontal(b))return;
     const row=b.grid[b.y], end=this.horizontalBounds(b)[1]+1, remaining=end-b.x;
     const n=Math.min(count,remaining), cell=this.eraseCell();
+    this.invalidateWrapRange(b,b.y,b.x,command==="X"?b.x+n:end);
     if(b.images.length)this.eraseTextRowImages(b.x,command==="X"?b.x+n:end,b.y);
     if(command==="@"){
       row.copyWithin(b.x+n,b.x,end-n);
@@ -908,6 +982,7 @@ export class TerminalModel {
     if(!screen){
       const range=mode===0?[b.x,this.cols]:mode===1?[0,b.x+1]:mode===2?[0,this.cols]:null;
       if(range){
+        this.invalidateWrapRange(b,b.y,...range);
         if(b.images.length)this.eraseTextRowImages(...range,b.y);
         fillCells(b.grid[b.y],cell,...range);
       }
@@ -924,8 +999,12 @@ export class TerminalModel {
         }
       }
       for(let y=0;y<this.rows;y++){
-        if(mode===2||(mode===0&&y>b.y)||(mode===1&&y<b.y))b.grid[y].fill(cell);
-        else if(y===b.y)fillCells(b.grid[y],cell,mode===0?b.x:0,mode===1?b.x+1:this.cols);
+        if(mode===2||(mode===0&&y>b.y)||(mode===1&&y<b.y)){
+          this.invalidateWrapRange(b,y,0,this.cols);b.grid[y].fill(cell);
+        }else if(y===b.y){
+          const x0=mode===0?b.x:0,x1=mode===1?b.x+1:this.cols;
+          this.invalidateWrapRange(b,y,x0,x1);fillCells(b.grid[y],cell,x0,x1);
+        }
       }
     }
     b.wrap=false;
@@ -938,7 +1017,7 @@ export class TerminalModel {
     this.selectiveEraseWork-=cost;
     for(let y=y0;y<y1;y++){
       const x0=y===b.y&&mode===0?b.x:0, x1=y===b.y&&mode===1?b.x+1:this.cols;
-      this.eraseUnprotected(b.grid[y],x0,x1);
+      this.invalidateWrapRange(b,y,x0,x1);this.eraseUnprotected(b.grid[y],x0,x1);
     }
     // Selective erase is a text operation. Graphics protocols keep their own lifecycle.
     b.wrap=false;
@@ -1037,6 +1116,7 @@ export class TerminalModel {
     this.rectangleWork-=cost;
     if(!selective&&screen.images.length)this.eraseImages(x1,x2,y1,y2);
     for(let y=y1;y<y2;y++){
+      this.invalidateWrapRange(screen,y,x1,x2);
       if(selective)this.eraseUnprotected(screen.grid[y],x1,x2);
       else fillCells(screen.grid[y],cell,x1,x2,blank);
     }
@@ -1113,6 +1193,7 @@ export class TerminalModel {
     if(b.images.length)this.eraseImages(tx,tx+w,ty,ty+h);
     for(let y=0;y<h;y++){
       const row=b.grid[ty+y];
+      this.invalidateWrapRange(b,ty+y,tx,tx+w);
       fillCells(row,blank,tx,tx+w);
       for(let x=0;x<w;x++)row[tx+x]=rows[y][x];
     }
@@ -1124,7 +1205,7 @@ export class TerminalModel {
     const b=this.screen;
     this.attr=normal;this.attributeExtent=1;this.setLeftRightMode(false);this.cursorVisible=true;this.cursorVeryVisible=false;this.cursorStyle=2;this.linuxCursorHidden=false;
     this.applicationCursor=false;this.applicationKeypad=false;
-    this.insertMode=false;this.autoWrap=true;
+    this.insertMode=false;this.autoWrap=true;this.reverseWrap=false;
     b.origin=false;b.top=0;b.bottom=this.rows-1;b.wrap=false;
     b.g0=false;b.g1=false;b.g2=false;b.g3=false;b.gl=0;b.singleShift=null;b.protectedText=false;
     b.saved={x:0,y:0,attr:normal,g0:false,g1:false,g2:false,g3:false,gl:0,origin:false,protectedText:false};
@@ -1248,6 +1329,7 @@ export class TerminalModel {
         case 7:mode=this.autoWrap;break;
         case 12:mode=(this.cursorStyle%2)===1;break;
         case 25:mode=this.cursorVisible;break;
+        case 45:mode=this.reverseWrap;break;
         case 66:mode=this.applicationKeypad;break;
         case 67:mode=this.backarrowSendsBs;break;
         case 69:mode=this.leftRightMarginMode;break;
@@ -1333,6 +1415,7 @@ export class TerminalModel {
           const steady=this.cursorStyle+(this.cursorStyle%2);
           this.cursorStyle=steady-(enabled?1:0);
         }else if(code===25)this.cursorVisible=enabled;
+        else if(code===45)this.reverseWrap=enabled;
         else if(code===66)this.applicationKeypad=enabled;
         else if(code===67)this.backarrowSendsBs=enabled;
         else if(code===69)this.setLeftRightMode(enabled);
@@ -1574,7 +1657,7 @@ export class TerminalModel {
       else if(ch==="="||ch===">")this.applicationKeypad=ch==="=";
       else if(ch==="n"||ch==="o")this.screen.gl=ch==="n"?2:3;
       else if(this.singleShiftControl(n+64)||this.indexControl(n+64))return;
-      else if(ch==="c"){this.resetPalette();this.resetDefaultColors();this.clearScrollback();this.resetGraphicTransfers();this.resetTabs();this.main=this.newScreen();this.clearAlternate();this.attr=normal;this.attributeExtent=1;this.leftRightMarginMode=false;this.vt52Mode=false;this.vt52Graphics=false;this.ansiBeforeVt52=null;this.styleStack=[];this.styleOverflow=0;this.savedDecModes=new Map();this.cursorVisible=true;this.cursorVeryVisible=false;this.cursorStyle=2;this.linuxCursorHidden=false;this.applicationCursor=false;this.applicationKeypad=false;this.bracketedPaste=false;this.focusReporting=false;this.synchronizedOutput=false;this.resetMouseModes();this.alternateScroll=false;this.autoWrap=true;this.insertMode=false;this.newLineMode=false;this.backarrowSendsBs=false;this.reverseScreen=false;}
+      else if(ch==="c"){this.resetPalette();this.resetDefaultColors();this.clearScrollback();this.resetGraphicTransfers();this.resetTabs();this.main=this.newScreen();this.clearWrapLinks();this.clearAlternate();this.attr=normal;this.attributeExtent=1;this.leftRightMarginMode=false;this.vt52Mode=false;this.vt52Graphics=false;this.ansiBeforeVt52=null;this.styleStack=[];this.styleOverflow=0;this.savedDecModes=new Map();this.cursorVisible=true;this.cursorVeryVisible=false;this.cursorStyle=2;this.linuxCursorHidden=false;this.applicationCursor=false;this.applicationKeypad=false;this.bracketedPaste=false;this.focusReporting=false;this.synchronizedOutput=false;this.resetMouseModes();this.alternateScroll=false;this.autoWrap=true;this.reverseWrap=false;this.insertMode=false;this.newLineMode=false;this.backarrowSendsBs=false;this.reverseScreen=false;}
       return;
     }
     if(this.state==="csi"||this.state==="csiDiscard"){

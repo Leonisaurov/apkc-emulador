@@ -1916,3 +1916,67 @@ console.log("APKC_TERMINAL_VT420_HORIZONTAL_INDEX_OK");
   assert.deepEqual(b.defaultColors,[df,db]);assert.equal(b.paletteOverrides.size,0);
   console.log("APKC_TERMINAL_OSC10_11_110_111_VIRTUAL_DEFAULTS_BOUNDED_RESET_OK");
 }
+
+// Xterm reverse-wraparound ?45, only actual soft-wrap links, never history
+// or an unrelated line/pane. Use real ncurses left-motion bytes.
+{
+  const m=new TerminalModel(4,4),w=v=>send(v,m),q=()=>w("\x1b[6n")[0];
+  const cub1=execFileSync("tput",["-T","xterm-256color","cub1"]).toString();
+  const cub=n=>execFileSync("tput",["-T","xterm-256color","cub",String(n)]).toString();
+  assert.equal(cub1,"\b");assert.equal(cub(5),"\x1b[5D");
+  assert.deepEqual(w("\x1b[?45$p\x1b[?1045$p"),["\x1b[?45;2$y","\x1b[?1045;0$y"]);
+  w("ABCDE"+cub1+cub1);assert.equal(q(),"\x1b[2;1R","default backward motion stays in its line");
+  w("\x1b[?45h"+cub1);assert.equal(q(),"\x1b[1;4R","enable mode after existing soft wrap");
+  assert.deepEqual(w("\x1b[?45$p"),["\x1b[?45;1$y"]);
+  assert.equal(row(0,m),"ABCD");assert.equal(row(1,m),"E   ");
+  // Delayed wrap: the first backspace cancels pending wrap at the edge.
+  w("\x1bc\x1b[?45hABCD"+cub1);assert.equal(q(),"\x1b[1;4R");
+  w("Z");assert.equal(row(0,m),"ABCZ");assert.equal(row(1,m),"    ");
+  w("E"+cub(2));assert.equal(q(),"\x1b[1;4R");
+  w("\x1bc\x1b[?45hABCDEFGHIJ"+cub(7));assert.equal(q(),"\x1b[1;4R");
+  w(cub(9999));assert.equal(q(),"\x1b[1;1R","no top-to-bottom circular reverse wrap");
+  // Hard LF, even following a full row, does not create a connection.
+  w("\x1bc\x1b[?45hABCD\r\nE"+cub(2));assert.equal(q(),"\x1b[2;1R");
+  // Attributes alone retain a link; destructive erasures do not.
+  w("\x1bc\x1b[?45hABCDE\x1b[2*x\x1b[1;4;1;4;1$r"+cub(2));
+  assert.equal(q(),"\x1b[1;4R");assert(m.screen.grid[0][3].bold);
+  w("\x1b[1;4H\x1b[X\x1b[2;1H"+cub1);assert.equal(q(),"\x1b[2;1R");
+  w("\x1bc\x1b[?45hABCDE\x1b[2;1H\x1b[K"+cub1);assert.equal(q(),"\x1b[2;1R");
+  // Insert/delete lines can rearrange rows, but old links refer to the
+  // original target identity, never the newly inserted row.
+  w("\x1bc\x1b[?45hABCDE\x1b[2;1H\x1b[L"+cub1);
+  assert.equal(q(),"\x1b[2;1R");assert.equal(row(2,m),"E   ");
+  // Natural scroll moves surviving links with their content.
+  const scrolled=new TerminalModel(4,3),s=v=>send(v,scrolled),sq=()=>s("\x1b[6n")[0];
+  s("\x1b[?45hABCDEFGHIJKLMNOP"+cub1);
+  assert.equal(sq(),"\x1b[3;4R");assert.deepEqual(scrolled.previousOutput(),["ABCD"]);
+  s(cub(7));assert.equal(sq(),"\x1b[2;1R");s(cub1);assert.equal(sq(),"\x1b[1;4R");
+  s(cub(9999));assert.equal(sq(),"\x1b[1;1R");
+  assert.deepEqual(scrolled.screen.grid.map(r=>r.map(c=>c.ch).join("")),["EFGH","IJKL","MNOP"]);
+  s("\x1bc\x1b[?45hABCDEFGHI\x1b[S\x1b[2;1H"+cub1);
+  assert.equal(sq(),"\x1b[1;4R","explicit scroll preserves adjacency of surviving linked rows");
+  // A wide character wrapping to the next line can be traversed, but
+  // destroying either half at the old boundary invalidates its link.
+  w("\x1bc\x1b[?45hAB界C"+cub(2));assert.equal(q(),"\x1b[1;4R");
+  w("\x1b[1;3HQ\x1b[2;1H"+cub1);assert.equal(q(),"\x1b[2;1R");
+  // Split pane wraps preserve the region and do not touch outside columns.
+  const p=new TerminalModel(10,5),pout=v=>send(v,p),pq=()=>pout("\x1b[6n")[0];
+  const initial=Array.from({length:5},(_,i)=>"\x1b["+(i+1)+";1H"+String.fromCharCode(65+i)+"|      |Z").join("");
+  pout(initial+"\x1b[?69h\x1b[3;6s\x1b[2;4r\x1b[?6h\x1b[?45hABCDEFGHIJKLMNOP");
+  const pane=p.screen.grid.map(r=>r.map(c=>c.ch).join(""));
+  assert.deepEqual(pane,["A|      |Z","B|EFGH  |Z","C|IJKL  |Z","D|MNOP  |Z","E|      |Z"]);
+  pout(cub1+cub(7));assert.equal(pq(),"\x1b[2;1R");pout(cub1);assert.equal(pq(),"\x1b[1;4R");
+  pout(cub(9999));assert.equal(pq(),"\x1b[1;1R");
+  assert.deepEqual(p.previousOutput(),[]);assert.deepEqual(p.screen.grid.map(r=>r.map(c=>c.ch).join("")),pane);
+  // Disabling autowrap blocks reverse wrap; mode can be saved/restored.
+  w("\x1bc\x1b[?45hABCDE\x1b[?7l"+cub(2));assert.equal(q(),"\x1b[2;1R");
+  w("\x1b[?7h\x1b[?45s\x1b[?45l"+cub1);assert.equal(q(),"\x1b[2;1R");
+  w("\x1b[?45r"+cub1);assert.equal(q(),"\x1b[1;4R");
+  // Alternate page is independent. A resize invalidates old geometry.
+  w("\x1b[?1049h\x1b[2;1H"+cub1);assert.equal(q(),"\x1b[2;1R");
+  w("\x1b[?1049l");w("\x1b[2;1H"+cub1);assert.equal(q(),"\x1b[1;4R");
+  m.resize(6,4);w("\x1b[2;1H"+cub1);assert.equal(q(),"\x1b[2;1R");
+  w("\x1b[!p");assert.deepEqual(w("\x1b[?45$p"),["\x1b[?45;2$y"]);
+  w("\x1b[?45h\x1bc");assert.deepEqual(w("\x1b[?45$p"),["\x1b[?45;2$y"]);
+  console.log("APKC_TERMINAL_XTERM_REVERSE_WRAP_SOFT_LINKS_NATIVE_CUB_OK");
+}
