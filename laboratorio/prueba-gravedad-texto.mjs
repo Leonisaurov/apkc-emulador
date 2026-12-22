@@ -1,0 +1,16 @@
+import assert from "node:assert/strict";
+import {alineacionHorizontalTexto,rectsEscalados} from "./vendor/vista-previa.js";
+const tv=(atributos,gravity)=>({tipo:"TextView",atributos,...(gravity===undefined?{}:{gravity})});
+assert.equal(alineacionHorizontalTexto(tv({},"right|top")),"right");
+assert.equal(alineacionHorizontalTexto(tv({"android:gravity":"center_horizontal|bottom"})),"center");
+assert.equal(alineacionHorizontalTexto(tv({"tools:gravity":"right"})),null);
+assert.equal(alineacionHorizontalTexto(tv({},"center_vertical")),null);
+assert.equal(alineacionHorizontalTexto(tv({},"right|left")),null);
+assert.equal(alineacionHorizontalTexto(tv({},"end")),null);
+assert.equal(alineacionHorizontalTexto({tipo:"EditText",gravity:"right"}),null);
+assert.equal(alineacionHorizontalTexto({tipo:"Button",gravity:"right"}),null);
+const rect={x:0,y:0,ancho:200,alto:64};
+const r=rectsEscalados({pantalla:rect,raiz:{...tv({},"right"),rect,texto:"Texto"}},200,64)[0];
+assert.equal(r.alineacionHorizontal,"right");
+assert.deepEqual([r.x,r.y,r.ancho,r.alto],[0,0,200,64]);
+console.log("Gravedad textual declarada: metadata, ausencia de inferencia y rect intacto");

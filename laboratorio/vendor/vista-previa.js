@@ -479,6 +479,18 @@ function atributoDeTexto(nodo, nombre) {
   return prefijado !== undefined ? prefijado : atributos[nombre];
 }
 
+// El modelo compilado deja gravity como texto y el diseñador guarda el
+// atributo android:gravity. Sólo alineamos gravedad HORIZONTAL explícita de
+// etiquetas de texto simples; no inventamos la dirección de start/end, ni
+// cambiamos botones, menús o el campo nativo al enfocar.
+export function alineacionHorizontalTexto(nodo) {
+  if (!/^(TextView|MaterialTextView|AppCompatTextView)$/.test(String(nodo?.tipo || ""))) return null;
+  const g = String(atributoDeTexto(nodo, "gravity") || "").trim().split(/[\s|]+/);
+  const opciones = [g.includes("center") || g.includes("center_horizontal") ? "center" : null,
+    g.includes("left") ? "left" : null, g.includes("right") ? "right" : null].filter(Boolean);
+  return opciones.length === 1 ? opciones[0] : null;
+}
+
 // Un TextView `wrap_content` no lleva un ancho impuesto: ART lo ensancha hasta que el texto cabe
 // entero. El `rect.ancho` que publica `apkc preview` es solo una estimación en dp (88 dp en el
 // contador), calculada con una fuente y un tamaño ajenos al sp que el layout declara. Tomarla como
@@ -1800,6 +1812,7 @@ export function rectsEscalados(modelo, ancho, alto, tema, desplazamiento = 0, de
     const imagen = imagenParaPintar(nodo.imagen);
     const sintetico = idRefSintetico(nodo, hermanos, adaptadoresPulsables);
     const filaPulsable=referenciaFilaAdaptador(nodo,hermanos,adaptadoresPulsables);
+    const alineacionHorizontal = alineacionHorizontalTexto(nodo);
     const escalado = {
       // La palanca horizontal mueve el panel del menú y sus ítems (todos llevan `id/menu_`,
       // incluido el contenedor `id/menu_list`) en la cuenta escalada; el fondo y la tinta leen
@@ -1850,6 +1863,7 @@ export function rectsEscalados(modelo, ancho, alto, tema, desplazamiento = 0, de
         nodo.alto || atributoDeTexto(nodo, "layout_height") || "")),
       creceAncho: creceEnAncho(nodo),
       opcionesTexto: opcionesDeTexto(nodo),
+      ...(alineacionHorizontal ? { alineacionHorizontal } : {}),
       // El reparto de líneas viaja con el rect para que el pintor no vuelva a medir y el
       // hit-test, que consume estos mismos rects, caiga dentro de la caja realmente pintada.
       lineas: Array.isArray(nodo.lineas) ? nodo.lineas : null,
@@ -3051,8 +3065,17 @@ export function pintarModelo(canvas, modelo, medir) {
             ? r.colorTexto : tema.texto, tema.texto);
       // El cell alinea la etiqueta del desplegable al borde derecho con un relleno medido de 12 dp;
       // el botón general la centra y deja ver el gris de cada caja, que aquí ya no se pinta.
-      if (esItemDeMenu(r.id)) xTextoFinal = r.x + r.ancho - 12 * escalaTexto;
-      ctx.textAlign = esItemDeMenu(r.id) ? "right" : (r.boton ? "center" : "left");
+      const itemMenu = esItemDeMenu(r.id);
+      if (itemMenu) xTextoFinal = r.x + r.ancho - 12 * escalaTexto;
+      let alineacion = itemMenu ? "right" : (r.boton ? "center" : "left");
+      if (!itemMenu && r.alineacionHorizontal && !r.imagen && !r.recurso && !r.iconoSistema && !marca) {
+        alineacion = r.alineacionHorizontal;
+        const izquierda = r.x + r.relleno.izq * escalaTexto;
+        const derecha = Math.max(izquierda, r.x + r.ancho - r.relleno.der * escalaTexto);
+        if (alineacion === "center") xTextoFinal = (izquierda + derecha) / 2;
+        else if (alineacion === "right") xTextoFinal = derecha;
+      }
+      ctx.textAlign = alineacion;
       // Con la métrica real se centra la tinta, no la línea: `fillText` con línea base alfabética
       // deja el ascenso arriba y el descenso abajo del punto que aquí se calcula. Sin métrica se
       // conserva la línea base "middle" de antes, para no dejar el texto sin pintar.
