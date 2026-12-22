@@ -2,7 +2,7 @@ name: APKC Emulator Pages preview
 
 on:
   push:
-    branches: [github-pages-preview]
+    branches: [github-pages-preview, work/dots/A61-paridad-ci]
   pull_request:
     branches: [github-pages-preview]
 
@@ -125,6 +125,9 @@ jobs:
           # Authored guest APKs, not copied into the Pages output. This job already
           # requires the Android 35 platform installed on the runner for the share test.
           platform="$ANDROID_HOME/platforms/android-35/android.jar"
+          if [[ ! -s "$platform" ]]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35"
+          fi
           test -s "$platform"
           d="$RUNNER_TEMP/emulator-fixtures"
           dialog_src="web-pages-build/apkc/pages_saved_dialog_fixture_test.go"
@@ -167,7 +170,7 @@ jobs:
         with:
           path: ${{ runner.temp }}/apkc-emulador
   deploy:
-    if: github.event_name == 'push' && contains(github.event.head_commit.message, '[deploy-pages]')
+    if: github.event_name == 'push' && github.ref == 'refs/heads/github-pages-preview' && contains(github.event.head_commit.message, '[deploy-pages]')
     needs: build
     runs-on: ubuntu-24.04
     permissions:
