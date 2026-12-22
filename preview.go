@@ -106,6 +106,11 @@ const (
 // Ids de los atributos del framework que esta fase entiende. Se necesitan para leerlos también de un
 // `style="@style/x"`, donde el registro del estilo nombra el atributo por id y no por nombre.
 const (
+	// LayoutParams lee estos IDs también de la bolsa style propia.
+	idVistaLayoutWidth     = 0x010100f4
+	idVistaLayoutHeight    = 0x010100f5
+	idVistaLayoutWeight    = 0x01010181
+	idVistaLayoutGravity   = 0x010100b3
 	idVistaGravity         = 0x010100af
 	idVistaTextDirection   = 0x010103b0
 	idVistaTextAlignment   = 0x010103b1
@@ -4943,10 +4948,10 @@ func (c *contextoVista) nodoDe(e *elementoLeido) *nodoVista {
 		}
 		n.Marcado = &marcado
 	}
-	if ancho, ok := e.atributo(uriDeRecursos, "layout_width"); ok {
+	if ancho, ok := valorDeVista(e, estilo, "layout_width", idVistaLayoutWidth); ok {
 		n.Ancho, n.declAncho = c.valorDeMedida(ancho)
 	}
-	if alto, ok := e.atributo(uriDeRecursos, "layout_height"); ok {
+	if alto, ok := valorDeVista(e, estilo, "layout_height", idVistaLayoutHeight); ok {
 		n.Alto, n.declAlto = c.valorDeMedida(alto)
 	}
 	// minWidth/minHeight son atributos de la view (no de LayoutParams), así que se leen también del
@@ -4984,7 +4989,7 @@ func (c *contextoVista) nodoDe(e *elementoLeido) *nodoVista {
 			}
 		}
 	}
-	if gravity, ok := e.atributo(uriDeRecursos, "layout_gravity"); ok {
+	if gravity, ok := valorDeVista(e, estilo, "layout_gravity", idVistaLayoutGravity); ok {
 		if bits, ok := enteroDeValor(gravity); ok {
 			n.layoutGravity = bits
 		} else if texto := c.texto(gravity); texto != "" {
@@ -5043,7 +5048,7 @@ func (c *contextoVista) nodoDe(e *elementoLeido) *nodoVista {
 			n.ImagenAjuste = "fitCenter"
 		}
 	}
-	if peso, ok := e.atributo(uriDeRecursos, "layout_weight"); ok {
+	if peso, ok := valorDeVista(e, estilo, "layout_weight", idVistaLayoutWeight); ok {
 		n.Peso = c.numeroDe(peso)
 	}
 	if suma, ok := e.atributo(uriDeRecursos, "weightSum"); ok {

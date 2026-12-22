@@ -1,0 +1,25 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+  android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical" android:background="#ffffff">
+  <LinearLayout android:layout_width="300dp" android:layout_height="60dp" android:orientation="horizontal" android:paddingLeft="10dp" android:paddingRight="10dp" android:baselineAligned="false">
+    <TextView style="@style/Fixed" android:text="A"/>
+    <TextView style="@style/Weighted" android:text="B"/>
+    <TextView style="@style/Weighted.Two" android:layout_height="20dp" android:layout_gravity="top" android:text="C"/>
+  </LinearLayout>
+  <FrameLayout android:layout_width="300dp" android:layout_height="100dp">
+    <TextView style="@style/FrameChild" android:text="D"/>
+    <TextView style="@style/FrameChild.Center" android:layout_width="100dp" android:layout_height="30dp" android:text="E"/>
+  </FrameLayout>
+  <LinearLayout android:layout_width="300dp" android:layout_height="80dp" android:orientation="vertical">
+    <TextView style="@style/Match" android:text="F"/>
+    <TextView style="@style/Wrap" android:text="W"/>
+  </LinearLayout>
+  <LinearLayout android:layout_width="300dp" android:layout_height="60dp" android:orientation="horizontal" android:paddingLeft="10dp" android:paddingRight="10dp" android:baselineAligned="false">
+    <TextView style="@style/Fixed" android:text="G"/>
+    <TextView style="@style/Weighted" android:layout_width="50dp" android:layout_weight="0" android:text="H"/>
+    <TextView style="@style/Weighted.Two" android:text="I"/>
+  </LinearLayout>
+  <FrameLayout android:layout_width="300dp" android:layout_height="50dp">
+    <TextView style="@style/FrameChild" android:layout_width="0dp" android:text="J"/>
+    <TextView style="@style/FrameChild" android:layout_height="0dp" android:text="K"/>
+  </FrameLayout>
+</LinearLayout>

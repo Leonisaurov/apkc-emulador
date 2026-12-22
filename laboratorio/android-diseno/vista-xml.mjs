@@ -245,8 +245,11 @@ function longitud(valor, dimenes) {
 }
 
 // La declaración de `layout_width`/`layout_height`, con los centinelas de `preview.go:60-62`.
+function atributoLayout(nodo,nombre){
+  return nodo.estiloGeometria?espaciado(nodo,nombre):local(nodo.atributos,nombre);
+}
 function declaracion(nodo, nombre) {
-  const v = String(local(nodo.atributos, nombre) || "").trim();
+  const v = String(atributoLayout(nodo,nombre) || "").trim();
   if (/^match_parent$|^fill_parent$/.test(v)) return MEDIDA_MATCH;
   if (v === "wrap_content") return MEDIDA_WRAP;
   const n = aDp(v, nodo.dimenes);
@@ -601,7 +604,8 @@ function resolverTexto(valor, strings, resolucion) {
 // pero no se presentan como soportadas por el renderer.
 const atributosGeomEstilo = new Set([
   ...["","Horizontal","Vertical","Start","End","Left","Right","Top","Bottom"].flatMap(s=>["padding"+s,"layout_margin"+s]),
-  "minWidth","minHeight","gravity","visibility","layoutDirection","textDirection","textAlignment"
+  "minWidth","minHeight","gravity","visibility","layoutDirection","textDirection","textAlignment",
+  "layout_width","layout_height","layout_weight","layout_gravity"
 ]);
 const enumsGeomEstilo = {
   layoutDirection:new Set(["ltr","rtl","inherit","locale"]),
@@ -680,6 +684,18 @@ function crearNodo(elemento, resolucion, strings, colores, dimenes, medirHoja, h
     rect: { x: 0, y: 0, ancho: 0, alto: 0 },
   };
   atributosEspaciado.set(nodo, propios);
+  if(geometriaEstilo){
+    for(const [nombre,campo] of [["layout_width","ancho"],["layout_height","alto"]]){
+      const v=String(espaciado(nodo,nombre)).trim();
+      const dp=aDp(v,dimenes);
+      if(v==="match_parent"||v==="fill_parent")nodo[campo]="match_parent";
+      else if(v==="wrap_content")nodo[campo]=v;
+      else if(dp!==null)nodo[campo]=dp+"dp";
+    }
+    const peso=aNumeroOCero(espaciado(nodo,"layout_weight"));
+    if(peso!==0)nodo.peso=peso;
+  }
+
   const dir=(!nodo.layoutDirection||nodo.layoutDirection==="inherit")?dirPadre:nodo.layoutDirection;
   direccionesEspaciado.set(nodo,{d:dir,soporte:resolucion.soporteRTL});
   // Android INVISIBLE conserva la caja; GONE ni se mide ni participa en
@@ -807,7 +823,7 @@ function medirLineal(nodo, vertical, espAncho, espAlto, pad, declAncho, declAlto
     medir(h, espHijoAncho, espHijoAlto);
     total += (vertical ? h.med.alto : h.med.ancho) +
       (vertical ? m.arriba + m.abajo : m.izq + m.der);
-    const peso = aNumeroOCero(local(h.atributos, "layout_weight"));
+    const peso = aNumeroOCero(atributoLayout(h,"layout_weight"));
     if (peso > 0) pesados.push({ hijo: h, espAncho: espHijoAncho, espAlto: espHijoAlto, peso });
   }
   const sumaPesos = pesados.reduce((s, p) => s + p.peso, 0);
@@ -855,7 +871,7 @@ function medirLineal(nodo, vertical, espAncho, espAlto, pad, declAncho, declAlto
     const dAncho = declaracion(h, "layout_width");
     const dAlto = declaracion(h, "layout_height");
     // Un hijo con peso ya recibió su medida exacta: remedirlo lo devolvería a su `0dp`.
-    if (aNumeroOCero(local(h.atributos, "layout_weight")) > 0 ||
+    if (aNumeroOCero(atributoLayout(h,"layout_weight")) > 0 ||
         (dAncho !== MEDIDA_MATCH && dAlto !== MEDIDA_MATCH)) continue;
     const m = margenDe(h);
     medir(h,
@@ -908,7 +924,7 @@ function gravedadDe(valor) {
 }
 
 function gravedadHijo(hijo, gravedadPadre) {
-  return gravedadDe(local(hijo.atributos, "layout_gravity") || gravedadPadre);
+  return gravedadDe(atributoLayout(hijo,"layout_gravity") || gravedadPadre);
 }
 
 // `colocarVertical`/`colocarHorizontal` de `preview.go:4227-4320`. El bloque se centra en el hueco

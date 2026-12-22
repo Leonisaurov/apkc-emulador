@@ -83,15 +83,17 @@ son 256 archivos, 2 Mi caracteres, 10 000 items y 32 padres.
 **Estado de integración:** el consumidor puro puede entregar
 `modeloDeLayout(xml,{manifiesto,catalogoEstilos:catalogo})` (también
 `pintarLayout`). Se aplican sólo las familias geométricas ya modeladas:
-padding, margen, mínimos, gravedad, visibilidad y dirección explícita.
+padding, margen, mínimos, gravedad, visibilidad, dirección explícita,
+`layout_width/height`, `layout_weight` y `layout_gravity` dentro de
+los contenedores ya modelados.
 `nodo.atributos` sigue siendo el XML escrito; `nodo.estiloGeometria`
 indica estado de la bolsa, declaraciones raw que entraron en el
 modelo y diagnósticos. Una declaración raw no garantiza que su valor
 haya sido resuelto (por ejemplo un `?attr` de un padding). Los enums
 desconocidos no se publican como direcciones resueltas. Sin catálogo,
 el comportamiento previo sigue intacto. Todavía no se aplican desde
-style otras familias como textColor, textSize, layout_width/height,
-layout_weight, layout_gravity, drawables o temas, ni se modifica el
+style otras familias como textColor, textSize, drawables o temas,
+ni se modifica el
 inspector, OPFS o la página pública. El host debe transportar el
 snapshot exacto de values (incluidos borrador/conflicto) y el paquete.
 No se devuelve al editor un atributo que parezca escrito de forma
@@ -114,3 +116,33 @@ El navegador contrasta geometría/render con los JSON:
 `CHROMIUM=... node laboratorio/pages/test-estilo-modelo.cjs laboratorio moderno.json legacy.json tema.json`.
 El tema externo no se inventa, sólo se usa la declaración local
 resoluble. No es una comparación contra un Android físico.
+
+### LayoutParams de estilos propios
+
+[AOSP ViewGroup.LayoutParams](https://android.googlesource.com/platform/frameworks/base/+/master/core/java/android/view/ViewGroup.java)
+obtiene ancho/alto de los atributos estilados;
+[AOSP LinearLayout.LayoutParams](https://android.googlesource.com/platform/frameworks/base/+/master/core/java/android/widget/LinearLayout.java)
+obtiene peso y gravedad del mismo modo. Los cuatro se resuelven contra
+la bolsa propia compilada/declarada, por ID de atributo Android, dando
+prioridad al XML directo. Se conservan 0dp/peso 0 explícitos, @dimen local,
+match_parent y wrap_content. La medida usa los valores efectivos sin
+insertarlos como atributos fuente. La colocación mantiene los límites
+previos de cada contenedor (no se añaden reglas RelativeLayout,
+baselines ni una nueva política de medida). El modelo conserva cajas
+cero; el pintor existente sigue usando su proyección visual mínima.
+Si ancho/peso procede de ?attr sin tema, no se publica un valor
+resuelto; se conserva el respaldo aproximado del medidor, no una
+medición Android.
+
+El fixture de
+`laboratorio/pruebas-layoutparams/compilar-fixture.sh`
+se genera con APKC_AAPT2 y APKC_ANDROID_JAR, incluyendo el layout
+principal y "theme_limits". Ejecutar
+`APKC_LAYOUTPARAMS_APK=... APKC_LAYOUTPARAMS_MODELO=... APKC_LAYOUTPARAMS_TEMA_MODELO=... go test -run '^TestEstiloLayoutParamsAPK$' -v .`
+y comparar JSON con
+`CHROMIUM=... node laboratorio/pages/test-estilo-layoutparams.cjs laboratorio main.json tema.json`.
+La prueba Node
+`node laboratorio/prueba-estilo-layoutparams.mjs`
+comprueba doce hijos, override cero de ancho/alto/peso, herencia de
+LayoutParams y el límite del tema sin contexto. No afirma compatibilidad
+con todas las variantes de Android ni prueba un dispositivo físico.
