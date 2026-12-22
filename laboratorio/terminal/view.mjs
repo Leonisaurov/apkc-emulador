@@ -374,9 +374,10 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
     if(a.inverse)[fg,bg]=[bg,fg];
     if(a.faint)fg=faintForeground(fg,bg);
     const cellFg=fg,cellBg=bg;
-    if(cursorStyle===1||cursorStyle===2)[fg,bg]=[defaultBg,defaultFg];
+    const cursorColor=model.cursorColor(reverse);
+    if(cursorStyle===1||cursorStyle===2)[fg,bg]=[defaultBg,cursorColor];
     const underlineColor=!a.conceal&&a.underline&&a.ul>=0?displayColor(a.ul,fg,reverse,palette):"";
-    return {fg,bg,cellFg,cellBg,underlineColor,bold:a.bold,italic:a.italic,underline:!a.conceal&&a.underline,strike:!a.conceal&&a.strike,overline:!a.conceal&&a.overline,blink:!a.conceal&&a.blink,cursorStyle};
+    return {fg,bg,cellFg,cellBg,cursorColor,underlineColor,bold:a.bold,italic:a.italic,underline:!a.conceal&&a.underline,strike:!a.conceal&&a.strike,overline:!a.conceal&&a.overline,blink:!a.conceal&&a.blink,cursorStyle};
   }
   function paint(){
     frame=null;
@@ -437,6 +438,7 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
             span.className="apkc-terminal-cursor";
             span.dataset.cursorStyle=look.cursorStyle;
             if(cursorEmphasis)span.dataset.cursorEmphasis="high";
+            if(look.cursorStyle>=3)span.style.setProperty("--apkc-cursor-color",look.cursorColor);
             if(look.cursorStyle===1){
               span.style.setProperty("--apkc-cursor-cell-fg",look.cellFg);
               span.style.setProperty("--apkc-cursor-cell-bg",look.cellBg);

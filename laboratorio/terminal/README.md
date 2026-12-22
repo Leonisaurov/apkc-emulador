@@ -842,15 +842,16 @@ terminfo y las reglas de fragmentación, reset, aislamiento y límites.
 repintado de celdas antiguas, consultas, reset selectivo/total, otra sesión
 y el documento anfitrión intactos, con clic y toque en Chromium.
 
-### Colores predeterminados de sesión (OSC 10/11/110/111)
+### Colores predeterminados de sesión (OSC 10/11/12/110/111/112)
 
 La [referencia de xterm](https://invisible-island.net/xterm/ctlseqs/ctlseqs.html#h2-Operating-System-Commands)
-define OSC 10 para el primer plano y OSC 11 para el fondo del texto.
+define OSC 10 para el primer plano, OSC 11 para el fondo del texto y
+OSC 12 para el color del cursor.
 Con `?` se consultan; con una especificación RGB se cambian. Se puede
-enviar `OSC 10;valor;valor ST` para las dos posiciones consecutivas,
-incluida una mezcla de consulta y cambio. OSC 110 y OSC 111, sin
-argumentos, restablecen el primer plano o fondo respectivamente.
-OSC 12 (cursor) y los restantes colores dinámicos no se admiten.
+enviar hasta tres posiciones consecutivas desde OSC 10, o dos desde
+OSC 11, incluyendo una mezcla de consulta y cambio. OSC 110, OSC 111
+y OSC 112, sin argumentos, restablecen respectivamente el primer plano,
+el fondo y el cursor. Los demás colores dinámicos no se admiten.
 
 Se utiliza el mismo formato RGB acotado que en OSC 4, sin resolver
 nombres o valores CSS, y el mismo presupuesto de 32 mutaciones por
@@ -861,18 +862,28 @@ virtual, incluidas sus pantallas principal/alternativa. Los cambios
 recolorean las celdas que usan valores predeterminados, áreas vacías,
 subrayado/cursor y fondo del panel; respetan los índices explícitos y
 RGB directo. En vídeo inverso, consulta/cambio/reset usan las mismas
-posiciones efectivas que el render.
+posiciones efectivas que el render. El cursor sin override sigue el
+primer plano virtual efectivo, también en vídeo inverso; un color
+explícito del cursor no se intercambia al invertir el texto.
+OSC 112 retira ese override. En el cursor de bloque sólo cambia
+el relleno del cursor; en los de subrayado y barra el color de la
+línea se pinta por separado, sin recolorear el glifo ni su fondo.
 
 OSC 104 sigue restableciendo únicamente colores indexados. El `op` de
 ncurses (`tput -T xterm-256color op`, es decir SGR 39/49) vuelve a
 seleccionar esos dos colores, no los restablece. DECSTR conserva los
-valores, RIS y reset del modelo recuperan ambos colores iniciales.
+valores; RIS y reset del modelo recuperan ambos colores iniciales
+y retiran el override del cursor.
 
 `node laboratorio/terminal/test-terminal.mjs` comprueba secuencias,
 fragmentación, rechazo, límites, consulta y reset, incluido `op` real
 de terminfo. `node laboratorio/terminal/test-default-colors-browser.mjs`
 valida el repintado en Chromium de escritorio y táctil, incluido vídeo
 inverso, cursor, colores explícitos y otra sesión/documento intactos.
+La prueba `test-cursor-color-browser.mjs` usa `Cs` y `Cr` reales de
+`tput -T xterm-256color` y las formas de cursor `Ss`, verificando
+el color de bloque, subrayado, barra y énfasis, el texto original,
+las respuestas y otra sesión intacta en ambas modalidades.
 
 ### Retroceso sobre líneas envueltas (modo privado 45)
 

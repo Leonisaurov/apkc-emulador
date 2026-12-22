@@ -1340,7 +1340,7 @@ console.log("APKC_TERMINAL_ECMA_HORIZONTAL_SCROLL_REGIONS_BCE_AND_BUDGET_OK");
   assert.deepEqual(send("\x1b]1",b),[]);
   assert.deepEqual(send("0;?",b),[]);
   assert.deepEqual(send("\x1b\\"+os(11,"?","\x07"),b),[rgb(10,fg),rgb(11,bg,"\x07")]);
-  assert.deepEqual(send("\x1b[?5h"+os(10)+os(11)+os(12)+os(11,"#fffffZ")+os(10,"?;?;?"),b),[rgb(10,bg),rgb(11,fg)]);
+  assert.deepEqual(send("\x1b[?5h"+os(10)+os(11)+os(13)+os(11,"#fffffZ")+os(10,"?;?;?;?"),b),[rgb(10,bg),rgb(11,fg)]);
   assert.deepEqual(send("\u009d11;?\u009c"+os(11,"?\x18")+os(52,"c;?"),b),[rgb(11,fg)]);
   assert.deepEqual(send("\x1bc"+os(11).repeat(10),b),Array(MAX_DSR_BURST).fill(rgb(11,bg)));
   console.log("APKC_TERMINAL_OSC_DEFAULT_COLORS_EXACT_QUERY_AND_BOUNDED_OK");
@@ -1866,8 +1866,8 @@ console.log("APKC_TERMINAL_VT420_HORIZONTAL_INDEX_OK");
   console.log("APKC_TERMINAL_OSC4_104_SESSION_PALETTE_NATIVE_NCURSES_BOUNDED_OK");
 }
 
-// OSC 10/11 dynamically address the two virtual default colors; no
-// cursor color, host CSS, external lookup, or other dynamic slots.
+// OSC 10/11 dynamically address virtual foreground/background.
+// No host CSS or external lookup.
 {
   const a=new TerminalModel(16,4),b=new TerminalModel(16,4),w=v=>send(v,a);
   const osc=(n,p,end="\x1b\\")=>"\x1b]"+n+";"+p+end, reset=(n,end="\x07")=>"\x1b]"+n+end;
@@ -1885,9 +1885,9 @@ console.log("APKC_TERMINAL_VT420_HORIZONTAL_INDEX_OK");
   assert.deepEqual(w(osc(10,"#abcdef;?")),[report(11,"4444/5555/6666")]);assert.equal(a.defaultColor(true),"#abcdef");
   assert.deepEqual(w(osc(10,"?;rgb:1234/abcd/ffff")),[report(10,"abab/cdcd/efef")]);assert.equal(a.defaultColor(false),"#12abff");
   const before=[...a.defaultColors],v=a.paletteVersion;
-  for(const body of [osc(10,"#000000;bad"),osc(10,"?;rgb:12345/1/2"),osc(10,"?;?;?"),osc(11,"#112233;?"),
+  for(const body of [osc(10,"#000000;bad"),osc(10,"?;rgb:12345/1/2"),osc(10,"?;?;?;?"),osc(11,"#112233;?;?"),
     osc(10,""),osc(11,"?;"),osc(10,"rgba:1/2/3/4"),osc(11,"https://outside.invalid"),osc(11,"#12abfZ"),
-    osc(12,"#000000"),reset(112),reset("110;"),reset("111;5"),osc(10,"#000000\x18")])
+    osc(13,"#000000"),reset(113),reset("110;"),reset("111;5"),osc(10,"#000000\x18")])
     assert.deepEqual(w(body),[]);
   assert.deepEqual(a.defaultColors,before);assert.equal(a.paletteVersion,v);
   // Native ncurses resets SGR defaults for subsequent text, not the
@@ -2079,4 +2079,42 @@ console.log("APKC_TERMINAL_VT420_HORIZONTAL_INDEX_OK");
   const cells=m.screen.grid.flat().filter(c=>c.ch.includes("👩"));
   assert(cells.length>1&&cells.some(c=>[...c.ch].length>=15));
   console.log("APKC_TERMINAL_UAX29_WIDE_EMOJI_CLUSTER_BOUNDED_SPLIT_WRAP_EDIT_AND_RESIZE_OK");
+}
+
+{
+  const m=new TerminalModel(16,4),other=new TerminalModel(16,4),w=s=>send(s,m);
+  const osc=(n,p,end="\x07")=>"\x1b]"+n+";"+p+end,reset=n=>"\x1b]"+n+"\x07";
+  const q=(n,c,end="\x07")=>osc(n,"rgb:"+c,end);
+  const native=(...args)=>execFileSync("tput",["-T","xterm-256color",...args]).toString();
+  const set=native("Cs","#ff0022"),clear=native("Cr");
+  assert.equal(set,osc(12,"#ff0022"));assert.equal(clear,reset(112));
+  assert.equal(m.cursorOverride,null);assert.equal(m.cursorColor(),m.defaultColor(true));
+  w("OLD\x1b[31mINDEX");const text=JSON.stringify(m.screen.grid),attrs={...m.attr};
+  for(const byte of e.encode(set))assert.deepEqual(m.write(Uint8Array.of(byte)),[]);
+  assert.equal(m.cursorColor(),"#ff0022");assert.deepEqual(w(osc(12,"?")),[q(12,"ffff/0000/2222")]);
+  assert.equal(other.cursorOverride,null);assert.equal(JSON.stringify(m.screen.grid),text);assert.deepEqual(m.attr,attrs);
+  w(osc(10,"#123456;#654321"));assert.equal(m.cursorColor(),"#ff0022");
+  w("\x1b[?5h");assert.equal(m.cursorColor(),"#ff0022");w(clear);assert.equal(m.cursorOverride,null);
+  assert.equal(m.cursorColor(),"#654321");w("\x1b[?5l");assert.equal(m.cursorColor(),"#123456");
+  assert.deepEqual(w(osc(10,"?;?;#102030")),[q(10,"1212/3434/5656"),q(11,"6565/4343/2121")]);
+  assert.deepEqual(w(osc(11,"#112233;?","\x1b\\")),[q(12,"1010/2020/3030","\x1b\\")]);
+  assert.equal(m.defaultColor(false),"#112233");
+  const snap=[...m.defaultColors,m.cursorOverride,m.paletteVersion];
+  for(const body of [osc(10,"#000000;#ffffff;bad"),osc(12,"?;?"),osc(12,"red"),osc(12,"#001122;"),
+    osc(12,"https://outside.invalid"),osc(13,"?"),reset("112;"),osc(12,"rgb:12345/1/2"),osc(12,"#001122\x18")])
+    assert.deepEqual(w(body),[]);
+  assert.deepEqual([...m.defaultColors,m.cursorOverride,m.paletteVersion],snap);
+  w(osc(10,"rgb:ffff/1111/2222;rgb:3333/4444/5555;rgb:6666/7777/8888"));
+  assert.deepEqual([...m.defaultColors,m.cursorColor()],["#ff1122","#334455","#667788"]);
+  assert.deepEqual(w(osc(10,"?;?;?")),[q(10,"ffff/1111/2222"),q(11,"3333/4444/5555"),q(12,"6666/7777/8888")]);
+  w("\x1b[?1049h\x1b[!p");assert.equal(m.cursorColor(),"#667788");w("\x1b[?1049l");
+  const flood=Array.from({length:30},(_,i)=>osc(4,i+";#010203")).join("");
+  w(flood+osc(10,"#000000;#000000;#000000"));assert.equal(m.remainingPaletteChanges,2);
+  assert.equal(m.cursorColor(),"#667788");assert.equal(m.defaultColor(true),"#ff1122");
+  w(osc(4,"1;#020304").repeat(32)+clear);assert.equal(m.cursorColor(),"#667788");
+  assert.equal(w("\x1b[5n".repeat(8)+osc(12,"?")).length,8);
+  w(clear);assert.equal(m.cursorOverride,null);assert.equal(m.cursorColor(),m.defaultColor(true));
+  w(set+"\x1bc");assert.equal(m.cursorOverride,null);assert.equal(m.cursorColor(),other.cursorColor());
+  w(set);m.reset();assert.equal(m.cursorOverride,null);
+  console.log("APKC_TERMINAL_OSC12_112_NATIVE_CURSOR_COLOR_ATOMIC_BOUNDED_VIRTUAL_OK");
 }

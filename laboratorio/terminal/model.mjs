@@ -190,7 +190,7 @@ export class TerminalModel {
     this.main=this.newScreen();this.clearWrapLinks();
     this.clearAlternate();
     this.historyVersion=0;this.clearScrollback();
-    this.paletteOverrides=new Map();this.defaultColors=[DEFAULT_TERMINAL_FG,DEFAULT_TERMINAL_BG];this.paletteVersion=0;
+    this.paletteOverrides=new Map();this.defaultColors=[DEFAULT_TERMINAL_FG,DEFAULT_TERMINAL_BG];this.cursorOverride=null;this.paletteVersion=0;
     this.attr=normal;this.attributeExtent=1;this.leftRightMarginMode=false;this.vt52Mode=false;this.vt52Graphics=false;this.ansiBeforeVt52=null;
     this.styleStack=[];this.styleOverflow=0;this.savedDecModes=new Map();
     this.cursorVisible=true;this.cursorVeryVisible=false;this.cursorStyle=2;this.linuxCursorHidden=false;this.applicationCursor=false;this.applicationKeypad=false;this.bracketedPaste=false;this.focusReporting=false;this.synchronizedOutput=false;this.alternateScroll=false;this.autoWrap=true;this.reverseWrap=false;this.insertMode=false;this.newLineMode=false;this.backarrowSendsBs=false;this.reverseScreen=false;
@@ -422,16 +422,23 @@ export class TerminalModel {
     if(this.defaultColors[slot]===value)return;
     this.defaultColors[slot]=value;this.paletteVersion++;
   }
+  cursorColor(reverse=this.reverseScreen){
+    return this.cursorOverride??this.defaultColor(true,reverse);
+  }
+  setCursorColor(value){
+    if(this.cursorOverride===value)return;
+    this.cursorOverride=value;this.paletteVersion++;
+  }
   resetDefaultColors(){
-    if(this.defaultColors[0]===DEFAULT_TERMINAL_FG&&this.defaultColors[1]===DEFAULT_TERMINAL_BG)return;
-    this.defaultColors=[DEFAULT_TERMINAL_FG,DEFAULT_TERMINAL_BG];this.paletteVersion++;
+    if(this.defaultColors[0]===DEFAULT_TERMINAL_FG&&this.defaultColors[1]===DEFAULT_TERMINAL_BG&&this.cursorOverride===null)return;
+    this.defaultColors=[DEFAULT_TERMINAL_FG,DEFAULT_TERMINAL_BG];this.cursorOverride=null;this.paletteVersion++;
   }
   defaultColorOsc(payload,first,replies,terminator){
     const specs=payload.split(";");
-    // OSC 10 may address consecutive foreground/background slots; OSC 11
-    // only background. The cursor and every further dynamic color are
-    // intentionally unsupported. A malformed batch is never partial.
-    if(specs.length>12-first)return;
+    // OSC 10–12 may address consecutive foreground/background/cursor
+    // slots. Every further dynamic color remains unsupported. A malformed
+    // batch is never partial, and the cursor does not alter text colors.
+    if(specs.length>13-first)return;
     const values=specs.map(s=>s==="?"?"?":paletteSpec(s));
     if(values.some(value=>value===null))return;
     const changes=values.filter(value=>value!=="?").length;
@@ -440,8 +447,10 @@ export class TerminalModel {
     for(let i=0;i<values.length;i++){
       const selector=first+i,fg=selector===10,value=values[i];
       if(value==="?"&&replies&&replies.length<MAX_TERMINAL_REPLY_BURST)
-        replies.push(`\x1b]${selector};rgb:${oscRgb(this.defaultColor(fg))}${terminator}`);
-      else if(value!=="?")this.setDefaultColor(fg,value);
+        replies.push(`\x1b]${selector};rgb:${oscRgb(selector===12?this.cursorColor():this.defaultColor(fg))}${terminator}`);
+      else if(value!=="?"){
+        if(selector===12)this.setCursorColor(value);else this.setDefaultColor(fg,value);
+      }
     }
   }
   defaultColorResetOsc(foreground){
@@ -506,8 +515,8 @@ export class TerminalModel {
     const mode=this.graphicMode;
     if(mode==="osc"&&!this.graphicHead.endsWith(";")){
       this.graphicHead+=ch;
-      if(!["1337;","10;","11;","4;","104;","110","111"].some(prefix=>prefix.startsWith(this.graphicHead)))this.graphicMode=null;
-      else if(this.graphicHead==="10;"||this.graphicHead==="11;")this.graphicMode="defaultColor";
+      if(!["1337;","10;","11;","12;","4;","104;","110","111","112"].some(prefix=>prefix.startsWith(this.graphicHead)))this.graphicMode=null;
+      else if(this.graphicHead==="10;"||this.graphicHead==="11;"||this.graphicHead==="12;")this.graphicMode="defaultColor";
       else if(this.graphicHead==="4;")this.graphicMode="palette";
       else if(this.graphicHead==="104;")this.graphicMode="paletteReset";
       return;
@@ -538,7 +547,7 @@ export class TerminalModel {
       else this.graphicHead+=ch;
       return;
     }
-    const cap=mode==="defaultColor"?37:mode==="palette"?MAX_PALETTE_PAIRS*23-1:mode==="paletteReset"?MAX_PALETTE_PAIRS*4-1:mode==="status"?12:mode==="capQuery"?MAX_CAP_NAMES*(2*MAX_CAP_NAME_BYTES+1)-1:mode==="tabRestore"?MAX_TERMINAL_INPUT-7:mode==="sixel"?SIXEL_MAX_BYTES:mode==="osc"?MAX_ITERM_OSC_CHARS:MAX_KITTY_APC_CHARS;
+    const cap=mode==="defaultColor"?56:mode==="palette"?MAX_PALETTE_PAIRS*23-1:mode==="paletteReset"?MAX_PALETTE_PAIRS*4-1:mode==="status"?12:mode==="capQuery"?MAX_CAP_NAMES*(2*MAX_CAP_NAME_BYTES+1)-1:mode==="tabRestore"?MAX_TERMINAL_INPUT-7:mode==="sixel"?SIXEL_MAX_BYTES:mode==="osc"?MAX_ITERM_OSC_CHARS:MAX_KITTY_APC_CHARS;
     if(this.graphicPayload.length>=cap){this.graphicMode=null;this.graphicPayload="";return;}
     this.graphicPayload+=ch;
   }
@@ -560,7 +569,11 @@ export class TerminalModel {
       return;
     }
     if(mode==="defaultColor"){
-      this.defaultColorOsc(this.graphicPayload,this.graphicHead==="10;"?10:11,replies,terminator);return;
+      this.defaultColorOsc(this.graphicPayload,Number(this.graphicHead.slice(0,-1)),replies,terminator);return;
+    }
+    if(mode==="osc"&&this.graphicHead==="112"){
+      if(this.remainingPaletteChanges>0){this.remainingPaletteChanges--;this.setCursorColor(null);}
+      return;
     }
     if(mode==="osc"&&(this.graphicHead==="110"||this.graphicHead==="111")){
       this.defaultColorResetOsc(this.graphicHead==="110");return;

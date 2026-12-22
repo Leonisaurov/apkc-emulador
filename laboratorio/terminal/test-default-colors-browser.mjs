@@ -44,7 +44,7 @@ try{
       });
       button("query-defaults","Consultar colores",()=>output("\x1b]10;?;?\x07"));
       button("cursor-defaults","Mostrar cursor",()=>output("\x1b[?25h\x1b[2 q\x1b[2;1H"));
-      button("bad-defaults","Consulta inválida",()=>output("\x1b]10;#000000;bad\x07\x1b]11;?;?\x07\x1b]12;#ffffff\x07\x1b]110;5\x07"));
+      button("bad-defaults","Consulta inválida",()=>output("\x1b]10;#000000;bad\x07\x1b]11;?;?;?\x07\x1b]13;#ffffff\x07\x1b]110;5\x07"));
       button("reverse-defaults","Vídeo inverso",()=>output("\x1b[?5h\x1b]10;?;?\x07"));
       button("mutate-reverse","Cambiar fondo invertido",()=>output("\x1b]10;#345678\x07"));
       button("restore-reverse","Salir de vídeo inverso",()=>output("\x1b[?5l"));
