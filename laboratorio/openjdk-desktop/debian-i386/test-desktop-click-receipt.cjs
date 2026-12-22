@@ -94,6 +94,17 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   advance(650);
   assert.equal(sent().at(-1),"S");
   legacy.close();
+  const ordered=desktopPanel(vm,canvas,session,()=>{},()=>{});
+  rx("APKC_LOCAL_JAR_EXPLICIT_KEY_FOCUS_V1");
+  ordered.setInitialKeyFocus(true);
+  const key=key=>canvas.dispatchEvent(Object.assign(new Event("keydown",{cancelable:true}),{key}));
+  const orderedStart=sent().length;
+  key("x");key("y");tap(206,390);
+  assert.deepEqual(sent().slice(orderedStart),["T xy","C 206 390"]);
+  key("z");key("Enter");tap(340,457);
+  assert.deepEqual(sent().slice(orderedStart),["T xy","C 206 390","T z","F E","C 340 457"]);
+  advance(400);assert.deepEqual(sent().slice(orderedStart),["T xy","C 206 390","T z","F E","C 340 457"]);
+  ordered.close();
   canvas.width=1024;canvas.height=768;
   const wide=desktopPanel(vm,canvas,session,()=>{},()=>{},{wide:true});
   rx("APKC_LOCAL_JAR_SCREEN_1024_768_V1");

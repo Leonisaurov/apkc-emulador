@@ -167,7 +167,19 @@ export function desktopPanel(vm, canvas, session, onMarker, onFrame, {tall=false
       refresh.request();
     } else if(!suspended&&!document?.hidden) settle();
   }
+  function flushBeforePointer() {
+    // A click/drag can focus another guest widget. Send the physical
+    // keyboard burst and its requested Enter in serial order before
+    // changing guest focus, rather than delivering them into the new widget.
+    clearTimeout(timer);
+    flush();
+    if (enter) {
+      enter = false;
+      sendExplicitKey("E");
+    }
+  }
   function tap(target) {
+    flushBeforePointer();
     if(!clickReceipts || clickID===0x7fffffff){send("C " + target);settle();return;}
     refreshTimers.forEach(clearTimeout);
     refreshTimers=[];
@@ -485,9 +497,7 @@ export function desktopPanel(vm, canvas, session, onMarker, onFrame, {tall=false
     const target = point(ev,layout);
     if (!target) { abandonPointer(); return; }
     if (!pointer.held) {
-      clearTimeout(timer);
-      flush();
-      if (enter) { enter = false; send("E"); }
+      flushBeforePointer();
       refreshTimers.forEach(clearTimeout);
       cancelWarmup();
       dragSampleAt = -Infinity;
