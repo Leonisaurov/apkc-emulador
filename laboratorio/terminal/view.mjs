@@ -1,4 +1,4 @@
-import {TerminalModel,DIRECT_COLOR,virtualPaletteColor,MAX_TERMINAL_REPLY_BURST,DEFAULT_TERMINAL_FG as DEFAULT_FG,DEFAULT_TERMINAL_BG as DEFAULT_BG} from "./model.mjs";
+import {TerminalModel,DIRECT_COLOR,virtualPaletteColor,MAX_TERMINAL_REPLY_BURST} from "./model.mjs";
 import {MAX_TERMINAL_INPUT} from "./wire.mjs";
 
 const ANSI_KEYS={
@@ -343,7 +343,7 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
   }
 
   function style(a,cursorStyle,reverse){
-    const defaultFg=reverse?DEFAULT_BG:DEFAULT_FG, defaultBg=reverse?DEFAULT_FG:DEFAULT_BG;
+    const defaultFg=model.defaultColor(true,reverse), defaultBg=model.defaultColor(false,reverse);
     let fg=displayColor(a.fg,defaultFg,reverse,palette),bg=displayColor(a.bg,defaultBg,reverse,palette);
     if(a.inverse)[fg,bg]=[bg,fg];
     if(a.faint)fg=faintForeground(fg,bg);
@@ -358,7 +358,8 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
     const data=model.screen, reverse=model.reverseScreen;
     const needsRepaint=paintedReverse!==reverse||paintedPalette!==model.paletteVersion;
     if(needsRepaint){
-      screen.style.backgroundColor=reverse?DEFAULT_FG:DEFAULT_BG;
+      screen.style.backgroundColor=model.defaultColor(false,reverse);
+      screen.style.color=model.defaultColor(true,reverse);
       paintedReverse=reverse;paintedPalette=model.paletteVersion;
     }
     for(let y=0;y<model.rows;y++){

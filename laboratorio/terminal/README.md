@@ -594,7 +594,8 @@ antes de pedirlo. No prueba el transporte v86.
   `OSC 10;?` y `OSC 11;?` devuelven los colores RGB del panel virtual,
   también en vídeo inverso. Sirven para que una TUI pueda elegir contraste.
   No leen el tema, el portapapeles ni otros datos del anfitrión.
-  No se admiten cambios de los colores predeterminados 10/11 por OSC.
+  También se permite cambiarlos/restablecerlos únicamente dentro del panel
+  virtual (véase la sección de colores predeterminados).
 
 - La designación `ESC ( A` del [juego británico de DEC](https://vt100.net/visual/v220-ug.pdf#page=172)
   convierte `#` en `£` y conserva el resto de ASCII. Sustituye el juego
@@ -829,12 +830,45 @@ directos. Los índices efectivos en vídeo inverso se resuelven con la misma
 regla de consulta, pintura, cambio y reset. El mapa de 256 colores es privado
 de la sesión virtual y compartido por sus pantallas principal y alternativa.
 DECSTR conserva la paleta; RIS y reset del modelo recuperan los valores
-iniciales. No se recolorean imágenes ráster. No se modifican los colores
-predeterminados OSC 10/11 ni los controles específicos de Linux OSC P/R,
-no se consulta el tema del sistema y no se altera CSS fuera del panel.
+iniciales. No se recolorean imágenes ráster. OSC 104 no modifica los colores
+predeterminados OSC 10/11; los controles específicos de Linux OSC P/R
+siguen inertes. No se consulta el tema del sistema y no se altera CSS fuera
+del panel.
 
 `node laboratorio/terminal/test-terminal.mjs` coteja contra los bytes de
 terminfo y las reglas de fragmentación, reset, aislamiento y límites.
 `node laboratorio/terminal/test-osc-palette-browser.mjs` comprueba el
 repintado de celdas antiguas, consultas, reset selectivo/total, otra sesión
 y el documento anfitrión intactos, con clic y toque en Chromium.
+
+### Colores predeterminados de sesión (OSC 10/11/110/111)
+
+La [referencia de xterm](https://invisible-island.net/xterm/ctlseqs/ctlseqs.html#h2-Operating-System-Commands)
+define OSC 10 para el primer plano y OSC 11 para el fondo del texto.
+Con `?` se consultan; con una especificación RGB se cambian. Se puede
+enviar `OSC 10;valor;valor ST` para las dos posiciones consecutivas,
+incluida una mezcla de consulta y cambio. OSC 110 y OSC 111, sin
+argumentos, restablecen el primer plano o fondo respectivamente.
+OSC 12 (cursor) y los restantes colores dinámicos no se admiten.
+
+Se utiliza el mismo formato RGB acotado que en OSC 4, sin resolver
+nombres o valores CSS, y el mismo presupuesto de 32 mutaciones por
+fragmento y de respuestas limitadas. La lista se valida entera antes
+de alterar una posición o responder. No se consulta ni escribe tema,
+portapapeles o valores externos. El estado pertenece sólo a una sesión
+virtual, incluidas sus pantallas principal/alternativa. Los cambios
+recolorean las celdas que usan valores predeterminados, áreas vacías,
+subrayado/cursor y fondo del panel; respetan los índices explícitos y
+RGB directo. En vídeo inverso, consulta/cambio/reset usan las mismas
+posiciones efectivas que el render.
+
+OSC 104 sigue restableciendo únicamente colores indexados. El `op` de
+ncurses (`tput -T xterm-256color op`, es decir SGR 39/49) vuelve a
+seleccionar esos dos colores, no los restablece. DECSTR conserva los
+valores, RIS y reset del modelo recuperan ambos colores iniciales.
+
+`node laboratorio/terminal/test-terminal.mjs` comprueba secuencias,
+fragmentación, rechazo, límites, consulta y reset, incluido `op` real
+de terminfo. `node laboratorio/terminal/test-default-colors-browser.mjs`
+valida el repintado en Chromium de escritorio y táctil, incluido vídeo
+inverso, cursor, colores explícitos y otra sesión/documento intactos.

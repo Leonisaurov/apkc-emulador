@@ -1340,10 +1340,10 @@ console.log("APKC_TERMINAL_ECMA_HORIZONTAL_SCROLL_REGIONS_BCE_AND_BUDGET_OK");
   assert.deepEqual(send("\x1b]1",b),[]);
   assert.deepEqual(send("0;?",b),[]);
   assert.deepEqual(send("\x1b\\"+os(11,"?","\x07"),b),[rgb(10,fg),rgb(11,bg,"\x07")]);
-  assert.deepEqual(send("\x1b[?5h"+os(10)+os(11)+os(12)+os(11,"#ffffff")+os(10,"?;?"),b),[rgb(10,bg),rgb(11,fg)]);
+  assert.deepEqual(send("\x1b[?5h"+os(10)+os(11)+os(12)+os(11,"#fffffZ")+os(10,"?;?;?"),b),[rgb(10,bg),rgb(11,fg)]);
   assert.deepEqual(send("\u009d11;?\u009c"+os(11,"?\x18")+os(52,"c;?"),b),[rgb(11,fg)]);
   assert.deepEqual(send("\x1bc"+os(11).repeat(10),b),Array(MAX_DSR_BURST).fill(rgb(11,bg)));
-  console.log("APKC_TERMINAL_OSC_DEFAULT_COLORS_EXACT_QUERY_ONLY_AND_BOUNDED_OK");
+  console.log("APKC_TERMINAL_OSC_DEFAULT_COLORS_EXACT_QUERY_AND_BOUNDED_OK");
 }
 
 {
@@ -1851,8 +1851,8 @@ console.log("APKC_TERMINAL_VT420_HORIZONTAL_INDEX_OK");
   assert.deepEqual(w(q(0)),["\x1b]4;0;rgb:0000/ffff/0000\x07"]);
   w("\x1b[?5l");assert.equal(a.paletteColor(7),"#00ff00");
   w(reset(7));assert.equal(a.paletteColor(7),"#cbd5df");
-  // Default colors remain read-only; no changes to host or direct-color state.
-  w("\x1b]10;rgb:0/0/0\x07\x1b]11;#ff0000\x07");
+  // Invalid default-color controls do not alter the indexed palette, host or direct colors.
+  w("\x1b]10;rgb:0/0/z\x07\x1b]11;#ff000Z\x07");
   assert.deepEqual(w("\x1b]10;?\x07\x1b]11;?\x07"),["\x1b]10;rgb:e4e4/e9e9/f0f0\x07","\x1b]11;rgb:1010/1515/1d1d\x07"]);
   w(oc);assert.equal(a.paletteOverrides.size,0);
   // Bound palette work separately from replies. A batch that would exceed
@@ -1864,4 +1864,55 @@ console.log("APKC_TERMINAL_VT420_HORIZONTAL_INDEX_OK");
   w(set(1,"#002244"));a.reset();assert.equal(a.paletteColor(1),other.paletteColor(1));
   assert.equal(other.paletteOverrides.size,0);
   console.log("APKC_TERMINAL_OSC4_104_SESSION_PALETTE_NATIVE_NCURSES_BOUNDED_OK");
+}
+
+// OSC 10/11 dynamically address the two virtual default colors; no
+// cursor color, host CSS, external lookup, or other dynamic slots.
+{
+  const a=new TerminalModel(16,4),b=new TerminalModel(16,4),w=v=>send(v,a);
+  const osc=(n,p,end="\x1b\\")=>"\x1b]"+n+";"+p+end, reset=(n,end="\x07")=>"\x1b]"+n+end;
+  const report=(n,rgb,end="\x1b\\")=>osc(n,"rgb:"+rgb,end);
+  const df=a.defaultColor(true),db=a.defaultColor(false);
+  w("OLD\x1b[31mINDEX\x1b[38;2;10;20;30mRGB");
+  const content=JSON.stringify(a.screen.grid),version=a.paletteVersion;
+  const combined=osc(10,"rgb:1/2/3;#445566");
+  for(const byte of e.encode(combined))assert.deepEqual(a.write(Uint8Array.of(byte)),[]);
+  assert.equal(a.defaultColor(true),"#112233");assert.equal(a.defaultColor(false),"#445566");
+  assert.equal(a.paletteVersion,version+2);assert.equal(JSON.stringify(a.screen.grid),content);
+  assert.equal(b.defaultColor(true),df);assert.equal(b.defaultColor(false),db);
+  assert.equal(a.paletteColor(1),b.paletteColor(1));
+  assert.deepEqual(w(osc(10,"?;?","\x07")),[report(10,"1111/2222/3333","\x07"),report(11,"4444/5555/6666","\x07")]);
+  assert.deepEqual(w(osc(10,"#abcdef;?")),[report(11,"4444/5555/6666")]);assert.equal(a.defaultColor(true),"#abcdef");
+  assert.deepEqual(w(osc(10,"?;rgb:1234/abcd/ffff")),[report(10,"abab/cdcd/efef")]);assert.equal(a.defaultColor(false),"#12abff");
+  const before=[...a.defaultColors],v=a.paletteVersion;
+  for(const body of [osc(10,"#000000;bad"),osc(10,"?;rgb:12345/1/2"),osc(10,"?;?;?"),osc(11,"#112233;?"),
+    osc(10,""),osc(11,"?;"),osc(10,"rgba:1/2/3/4"),osc(11,"https://outside.invalid"),osc(11,"#12abfZ"),
+    osc(12,"#000000"),reset(112),reset("110;"),reset("111;5"),osc(10,"#000000\x18")])
+    assert.deepEqual(w(body),[]);
+  assert.deepEqual(a.defaultColors,before);assert.equal(a.paletteVersion,v);
+  // Native ncurses resets SGR defaults for subsequent text, not the
+  // virtual terminal palette. Indexed reset OSC104 is independent.
+  const operation=execFileSync("tput",["-T","xterm-256color","op"]).toString();
+  assert.equal(operation,"\x1b[39;49m");w(operation+"NEW");assert.equal(a.attr.fg,-1);assert.equal(a.attr.bg,-1);
+  w("\x1b]4;1;#123456\x07"+reset(104));assert.equal(a.paletteColor(1),b.paletteColor(1));assert.deepEqual(a.defaultColors,before);
+  w("\x1b[?1049h");assert.deepEqual(a.defaultColors,before);w("\x1b[!p\x1b[?1049l");assert.deepEqual(a.defaultColors,before);
+  // Reverse video addresses effective slots consistently for both mutation
+  // and reset. Restore the background while it is shown as foreground.
+  w("\x1b[?5h");assert.deepEqual(w(osc(10,"?;?")),[report(10,"1212/abab/ffff"),report(11,"abab/cdcd/efef")]);
+  w(osc(10,"#789abc"));assert.equal(a.defaultColor(true),"#789abc");
+  w(reset(110));assert.equal(a.defaultColor(true),db);assert.equal(a.defaultColor(false),"#abcdef");
+  w("\x1b[?5l");assert.equal(a.defaultColor(true),"#abcdef");assert.equal(a.defaultColor(false),db);
+  w(reset(110));assert.equal(a.defaultColor(true),df);
+  w(osc(11,"#102030"));w(reset(111));assert.equal(a.defaultColor(false),db);
+  // Shared mutation budget: 31 indexed changes leave no capacity for a
+  // two-slot default batch, which is rejected without a partial update.
+  const flood=Array.from({length:31},(_,i)=>osc(4,i+";#010203")).join("");
+  assert.deepEqual(w(flood+osc(10,"#000000;#ffffff")),[]);
+  assert.deepEqual(a.defaultColors,[df,db]);assert.equal(a.remainingPaletteChanges,1);
+  w(osc(10,"#000000"));assert.equal(a.defaultColor(true),"#000000");
+  assert.deepEqual(w("\x1b[5n".repeat(7)+osc(10,"?;?")),[...Array(7).fill("\x1b[0n"),report(10,"0000/0000/0000")]);
+  w(osc(10,"#123456;#abcdef")+"\x1bc");assert.deepEqual(a.defaultColors,[df,db]);assert.equal(a.paletteOverrides.size,0);
+  w(osc(10,"#123456;#abcdef"));a.reset();assert.deepEqual(a.defaultColors,[df,db]);
+  assert.deepEqual(b.defaultColors,[df,db]);assert.equal(b.paletteOverrides.size,0);
+  console.log("APKC_TERMINAL_OSC10_11_110_111_VIRTUAL_DEFAULTS_BOUNDED_RESET_OK");
 }
