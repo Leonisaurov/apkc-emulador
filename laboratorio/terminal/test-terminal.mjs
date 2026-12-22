@@ -1603,3 +1603,54 @@ console.log("APKC_TERMINAL_VT420_HORIZONTAL_INDEX_OK");
   assert.equal(row(0,c1),"AAAA      ","REP remains available after a plain graphic");
   console.log("APKC_TERMINAL_C1_CSI_RESTARTS_INCOMPLETE_ESCAPE_WITHOUT_LEAVING_STRINGS_OK");
 }
+
+// VT420 attribute change/reversal, independent of the current rendition.
+{
+  const area=new TerminalModel(8,4), a=value=>send(value,area), cells=()=>area.screen.grid;
+  a("\x1b[31mABCDEFGH\x1b[2;1Habcdefgh\x1b[3;1H12345678\x1b[4;1HKEEP\x1b[34m");
+  // Default stream includes the end of row 1, all of row 2 and start of row 3.
+  const pos=[area.screen.x,area.screen.y,area.screen.wrap];
+  a("\x1b[1;6;3;2;1;4$r");
+  assert.deepEqual(cells().map(r=>r.map(c=>+c.bold).join("")),["00000111","11111111","11000000","00000000"]);
+  assert(cells()[1].every(c=>c.fg===1&&c.underline));
+  assert.deepEqual([area.screen.x,area.screen.y,area.screen.wrap],pos);
+  assert.equal(area.attr.fg,4);assert.equal(area.attr.bold,false);
+  // Rectangle does not cover the rest of intermediate lines.
+  a("\x1b[2*x\x1b[1;2;3;3;7;5$r");
+  assert.deepEqual(cells().map(r=>r.map(c=>+c.inverse).join("")),["01100000","01100000","01100000","00000000"]);
+  assert(cells()[1][1].blink&&cells()[1][1].bold);
+  a("\x1b[1;2;3;3;7;5$t");
+  assert(cells().every(r=>r.every(c=>!c.inverse&&!c.blink)));
+  a("\x1b[2;2;2;3;22;24$r");
+  assert(!cells()[1][1].bold&&!cells()[1][2].underline&&cells()[1][3].bold);
+  a("\x1b[2;2;2;2;0$t");
+  assert(cells()[1][1].bold&&cells()[1][1].underline&&cells()[1][1].blink&&cells()[1][1].inverse);
+  a("\x1b[2;2;2;2;0$r");
+  assert(!cells()[1][1].bold&&!cells()[1][1].underline&&!cells()[1][1].blink&&!cells()[1][1].inverse);
+  assert.equal(cells()[1][1].fg,1);
+  const before=JSON.stringify(cells());
+  a("\x1b[1;1;3;8;1;38$r\x1b[1;1;3;8;24$t\x1b[3;1;1;8;1$r\x1b[1;9;2;8;1$r");
+  assert.equal(JSON.stringify(cells()),before,"invalid lists and inverted/outside ranges are atomic");
+  assert.deepEqual(cells().map(r=>r.map(c=>c.ch).join("")),["ABCDEFGH","abcdefgh","12345678","KEEP    "]);
+  // Protected and wide cells keep their identity, extending style to both halves.
+  a("\x1b[4;1H\x1b[1\"q界Z\x1b[0\"q\x1b[4;2;4;2;4$r");
+  assert(cells()[3][0].widePair===cells()[3][1].widePair&&cells()[3][1].continuation);
+  assert(cells()[3][0].underline&&cells()[3][1].underline&&cells()[3][0].protectedText);
+  assert.equal(cells()[3][2].underline,false);
+  // Origin mode clips the range to the scrolling region.
+  a("\x1b[2;3r\x1b[?6h\x1b[1;1;99;1;7$r");
+  assert(!cells()[0][0].inverse&&cells()[1][0].inverse&&cells()[2][0].inverse&&!cells()[3][0].inverse);
+  a("\x1b[?6l\x1b[?1049h\x1b[1;1HNEW\x1b[1;1;1;1;1$r");
+  assert(cells()[0][0].bold);a("\x1b[?1049l");assert(!cells()[0][0].bold);
+  // Fragmentation and pending autowrap survive both types.
+  a("\x1bcABCDEFGH\x1b[2*");a("x\x1b[1;8;1;8;4");a("$r");
+  assert(area.screen.wrap&&cells()[0][7].underline);
+  a("X");assert.equal(cells()[1][0].ch,"X");
+  a("\x1b[!p");assert.equal(area.attributeExtent,1);
+  a("\x1b[2*x\x1bc");assert.equal(area.attributeExtent,1);
+  area.resize(240,80);
+  a("\x1b[2*x"+"\x1b[1;1;80;240;7$t".repeat(5));
+  assert(cells().every(r=>r.every(c=>!c.inverse)),"the fifth full-page reversal exceeds work budget");
+  assert.equal(area.rectangleWork,0);
+  console.log("APKC_TERMINAL_DEC_ATTRIBUTE_AREAS_STREAM_RECTANGLE_REVERSE_OK");
+}

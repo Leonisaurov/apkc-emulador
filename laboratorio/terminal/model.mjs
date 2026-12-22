@@ -134,7 +134,7 @@ export class TerminalModel {
     this.main=this.newScreen();
     this.clearAlternate();
     this.historyVersion=0;this.clearScrollback();
-    this.attr=normal;
+    this.attr=normal;this.attributeExtent=1;
     this.styleStack=[];this.styleOverflow=0;this.savedDecModes=new Map();
     this.cursorVisible=true;this.cursorVeryVisible=false;this.cursorStyle=2;this.linuxCursorHidden=false;this.applicationCursor=false;this.applicationKeypad=false;this.bracketedPaste=false;this.focusReporting=false;this.synchronizedOutput=false;this.alternateScroll=false;this.autoWrap=true;this.insertMode=false;this.newLineMode=false;this.backarrowSendsBs=false;this.reverseScreen=false;
     this.bell=false;this.mouseModeVersion=0;this.resetMouseModes();
@@ -360,7 +360,7 @@ export class TerminalModel {
     this.clearScrollback();
     this.main=this.newScreen();
     this.clearAlternate();
-    this.attr=normal;
+    this.attr=normal;this.attributeExtent=1;
     this.styleStack=[];this.styleOverflow=0;this.savedDecModes=new Map();
     this.cursorVisible=true;this.cursorVeryVisible=false;this.cursorStyle=2;this.linuxCursorHidden=false;this.applicationCursor=false;this.applicationKeypad=false;this.bracketedPaste=false;this.focusReporting=false;this.synchronizedOutput=false;this.resetMouseModes();this.alternateScroll=false;this.autoWrap=true;this.insertMode=false;this.newLineMode=false;this.backarrowSendsBs=false;this.reverseScreen=false;
     this.resetTabs();
@@ -777,6 +777,48 @@ export class TerminalModel {
     }
     // DECERA/DECFRA leave cursor, margins and wrap-pending untouched.
   }
+  changeAreaAttributes(seq,reverse){
+    // DECCARA / DECRARA operate on existing cells, not future SGR. This
+    // bounded subset supports the four original DEC rendition fields.
+    if(!/^[0-9]{0,4}(?:;[0-9]{0,4}){0,15}\$$/.test(seq))return;
+    const p=seq.slice(0,-1).split(";").map(Number);
+    const [pt,pl,pb,pr]=p, codes=p.slice(4);
+    if(!codes.length)codes.push(0);
+    const fields=new Map([[1,"bold"],[4,"underline"],[5,"blink"],[7,"inverse"]]);
+    const clear=new Map([[22,"bold"],[24,"underline"],[25,"blink"],[27,"inverse"]]);
+    if(codes.some(code=>code!==0&&!fields.has(code)&&(reverse||!clear.has(code))))return;
+    const b=this.screen,origin=b.origin?b.top:0,limit=b.origin?b.bottom:this.rows-1;
+    const top=(pt||1)-1+origin,left=(pl||1)-1;
+    const bottom=Math.min((pb||limit-origin+1)-1+origin,limit),right=Math.min((pr||this.cols)-1,this.cols-1);
+    const rectangular=this.attributeExtent===2;
+    if(top>bottom||left>=this.cols||((rectangular||top===bottom)&&left>right))return;
+    const spans=[];
+    let cost=0;
+    for(let y=top;y<=bottom;y++){
+      const row=b.grid[y];
+      let x0=rectangular||y===top?left:0,x1=(rectangular||y===bottom?right:this.cols-1)+1;
+      // A rendered wide character has one style; include its partner when
+      // a boundary falls between the halves, without changing its glyph.
+      if(row[x0]?.continuation)x0--;
+      if(row[x1-1]?.widePair&&!row[x1-1].continuation)x1=Math.min(x1+1,this.cols);
+      cost+=x1-x0;spans.push({row,x0,x1});
+    }
+    // Treat the command atomically if the shared rectangular work budget
+    // is exhausted. Cursor, wrap, active SGR and images stay untouched.
+    if(cost>this.rectangleWork)return;
+    this.rectangleWork-=cost;
+    for(const {row,x0,x1} of spans)for(let x=x0;x<x1;x++){
+      const next={...row[x]};
+      for(const code of codes){
+        if(code===0){
+          for(const field of fields.values())next[field]=reverse?!next[field]:false;
+        }else if(fields.has(code)){
+          const field=fields.get(code);next[field]=reverse?!next[field]:true;
+        }else next[clear.get(code)]=false;
+      }
+      row[x]=next;
+    }
+  }
   copyRectText(seq){
     if(!/^[0-9]{0,4}(?:;[0-9]{0,4}){0,7}\$$/.test(seq))return;
     const [pt,pl,pb,pr,source,dt,dl,target]=seq.slice(0,-1).split(";").map(Number);
@@ -813,7 +855,7 @@ export class TerminalModel {
     // Reset the supported VT controls to this terminal's defaults without
     // replacing the active page, its text/images, custom tabs or live cursor.
     const b=this.screen;
-    this.attr=normal;this.cursorVisible=true;this.cursorVeryVisible=false;this.cursorStyle=2;this.linuxCursorHidden=false;
+    this.attr=normal;this.attributeExtent=1;this.cursorVisible=true;this.cursorVeryVisible=false;this.cursorStyle=2;this.linuxCursorHidden=false;
     this.applicationCursor=false;this.applicationKeypad=false;
     this.insertMode=false;this.autoWrap=true;
     b.origin=false;b.top=0;b.bottom=this.rows-1;b.wrap=false;
@@ -880,6 +922,14 @@ export class TerminalModel {
     }
     if((final==="J"||final==="K")&&/^\?[0-2]?$/.test(seq)){
       this.selectiveErase(Number(seq.slice(1)),final==="J");
+      return;
+    }
+    if(final==="x"&&/^[0-2]?\*$/.test(seq)){ // DECSACE (intermediate *)
+      this.attributeExtent=Number(seq.slice(0,-1))===2?2:1;
+      return;
+    }
+    if((final==="r"||final==="t")&&seq.endsWith("$")){
+      this.changeAreaAttributes(seq,final==="t");
       return;
     }
     if(final==="v"&&seq.endsWith("$")){
@@ -1229,7 +1279,7 @@ export class TerminalModel {
       else if(ch==="="||ch===">")this.applicationKeypad=ch==="=";
       else if(ch==="n"||ch==="o")this.screen.gl=ch==="n"?2:3;
       else if(this.singleShiftControl(n+64)||this.indexControl(n+64))return;
-      else if(ch==="c"){this.clearScrollback();this.resetGraphicTransfers();this.resetTabs();this.main=this.newScreen();this.clearAlternate();this.attr=normal;this.styleStack=[];this.styleOverflow=0;this.savedDecModes=new Map();this.cursorVisible=true;this.cursorVeryVisible=false;this.cursorStyle=2;this.linuxCursorHidden=false;this.applicationCursor=false;this.applicationKeypad=false;this.bracketedPaste=false;this.focusReporting=false;this.synchronizedOutput=false;this.resetMouseModes();this.alternateScroll=false;this.autoWrap=true;this.insertMode=false;this.newLineMode=false;this.backarrowSendsBs=false;this.reverseScreen=false;}
+      else if(ch==="c"){this.clearScrollback();this.resetGraphicTransfers();this.resetTabs();this.main=this.newScreen();this.clearAlternate();this.attr=normal;this.attributeExtent=1;this.styleStack=[];this.styleOverflow=0;this.savedDecModes=new Map();this.cursorVisible=true;this.cursorVeryVisible=false;this.cursorStyle=2;this.linuxCursorHidden=false;this.applicationCursor=false;this.applicationKeypad=false;this.bracketedPaste=false;this.focusReporting=false;this.synchronizedOutput=false;this.resetMouseModes();this.alternateScroll=false;this.autoWrap=true;this.insertMode=false;this.newLineMode=false;this.backarrowSendsBs=false;this.reverseScreen=false;}
       return;
     }
     if(this.state==="csi"||this.state==="csiDiscard"){

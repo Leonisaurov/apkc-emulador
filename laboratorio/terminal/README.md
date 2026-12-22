@@ -669,3 +669,31 @@ Mueven el cursor una columna; en el borde, si el cursor está dentro de la
 región vertical activa, desplazan sus columnas sin agregar historial. Esta
 implementación usa todo el ancho virtual y no anuncia márgenes horizontales
 configurables.
+
+### Cambio de atributos de un área (VT420/VT520)
+
+La [referencia de controles de xterm](https://invisible-island.net/xterm/ctlseqs/ctlseqs.html)
+y el [manual DEC VT520](https://vt100.net/dec/ek-vt520-rm.pdf) describen
+DECSACE (`CSI Ps * x`), DECCARA (`CSI Pt;Pl;Pb;Pr;Ps $ r`) y
+DECRARA (`CSI Pt;Pl;Pb;Pr;Ps $ t`). Este subconjunto permite modificar o
+invertir los cuatro atributos clásicos DEC (negrita, subrayado, parpadeo
+e inversión), sin volver a escribir el texto. Los valores 0 y 1 de DECSACE
+seleccionan el flujo entre dos posiciones; 2 selecciona un rectángulo.
+DECCARA acepta 0 (desactivar los cuatro), 1, 4, 5, 7 y sus desactivaciones
+22, 24, 25, 27. DECRARA acepta 0 (invertir los cuatro) y 1, 4, 5, 7.
+No implementa colores ni otros atributos mediante estas secuencias;
+una lista con parámetros no admitidos se ignora íntegramente.
+
+Se conservan el cursor, la escritura futura (SGR), los colores, los demás
+atributos, la protección del texto, las imágenes y el contenido de cada
+celda. Si el área cruza un carácter de doble ancho, se aplica el atributo
+a las dos mitades para mantener su representación indivisible. El área
+respeta la pantalla activa y los márgenes de origen, sin afectar al
+historial ni a otras pantallas. Las operaciones comparten el límite de
+trabajo rectangular por fragmento; una operación que exceda el límite
+no se aplica parcialmente. No se anuncian capacidades DEC adicionales.
+
+`node laboratorio/terminal/test-terminal.mjs` comprueba el modelo y
+`node laboratorio/terminal/test-area-attributes-browser.mjs` (Playwright,
+Chromium, `CHROME` opcional) prueba los estilos realmente renderizados
+y su reversión mediante clic y toque, sin JVM ni servicios externos.
