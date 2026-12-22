@@ -38,13 +38,22 @@ const {chromium}=require("playwright");
    const ocupacion=d.modelo.raiz.hijos[2]?.rect;
    const golpe=ocupacion&&engine.golpeEn(d.modelo,ocupacion.x+ocupacion.ancho/2,ocupacion.y+ocupacion.alto/2);
    const textos=panel=>panel.rects.map(v=>v.texto).filter(Boolean);
-   return {diferencias,ocultos:ocultos.size,golpe:golpe?.ruta,pintadosNodos:[d.pintado.nodos,r.nodos],textos:[textos(d.pintado),textos(r)],pintados:[document.querySelector("#diseno").width,document.querySelector("#real").width],nodos:a.length};
+   return {diferencias,cajas:a,ocultos:ocultos.size,golpe:golpe?.ruta,pintadosNodos:[d.pintado.nodos,r.nodos],textos:[textos(d.pintado),textos(r)],pintados:[document.querySelector("#diseno").width,document.querySelector("#real").width],nodos:a.length};
   },{xml,ref});
-  assert.equal(salida.pintados[0],salida.pintados[1]);assert.equal(salida.nodos,process.argv[3]==="peso-visibilidad.xml"?15:8);
+  assert.equal(salida.pintados[0],salida.pintados[1]);assert.equal(salida.nodos,process.argv[3]==="peso-visibilidad.xml"?15:process.argv[3]==="minimos.xml"?10:8);
   if(process.argv[3]==="peso-visibilidad.xml"){
    assert.equal(salida.ocultos,7);assert.deepEqual(salida.golpe,[]);
    assert.deepEqual(salida.pintadosNodos,[8,8]);assert.deepEqual(salida.textos,[["Visible","Visible","Visible marco","Visible relativo"],["Visible","Visible","Visible marco","Visible relativo"]]);
-  }assert.deepEqual(salida.diferencias,[]);
+  }
+  if(process.argv[3]==="minimos.xml"){
+   const cajas=Object.fromEntries(salida.cajas);
+   assert.deepEqual(cajas["raiz/0"],{x:8,y:8,ancho:140,alto:90});
+   assert.deepEqual(cajas["raiz/0/0"],{x:43,y:35,ancho:70,alto:36});
+   assert.deepEqual(cajas["raiz/0/1"],{x:119,y:65,ancho:24,alto:28});
+   assert.deepEqual(cajas["raiz/1/0"],{x:258,y:558,ancho:88,alto:68});
+   assert.deepEqual(cajas["raiz/2"],{x:8,y:562,ancho:105,alto:70});
+  }
+  assert.deepEqual(salida.diferencias,[]);
   console.log(JSON.stringify(salida));
  }finally{await browser?.close();await new Promise(r=>s.close(r));}
 })().catch(e=>{console.error(e);process.exitCode=1});

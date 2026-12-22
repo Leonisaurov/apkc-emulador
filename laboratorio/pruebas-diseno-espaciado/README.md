@@ -51,3 +51,20 @@ y horizontal, weightSum, gravedad, contenedor de marco y relativo. Se excluye
 `tools:visibility` y se acepta el prefijo alternativo de Android. Los dos
 canvas muestran ocho nodos y únicamente cuatro textos visibles; el punto
 central de un nodo invisible no selecciona el nodo oculto.
+
+## Mínimos de medida (FrameLayout, LinearLayout y hojas)
+
+Generar otro modelo con `minimos.xml` y pasarlo como argumento XML tras el
+JSON. El mismo XML prueba `minWidth`/`minHeight` en hojas y contenedores
+wrap_content, gravedad, un tamaño exacto menor que su mínimo, y un mínimo
+mayor que el límite disponible del padre. Se excluyen atributos tools y
+se acepta un alias de Android. El contrato de Android se aplica primero:
+FrameLayout suma su padding al contenido, considera sus mínimos y resuelve
+la medida con las restricciones del padre; EXACTLY manda, AT_MOST acota.
+Referencias AOSP (código primario):
+- https://android.googlesource.com/platform/frameworks/base/+/master/core/java/android/widget/FrameLayout.java
+- https://android.googlesource.com/platform/frameworks/base/+/ed841cb/core/java/android/view/View.java
+
+No es medición del dispositivo Android: el arnés valida dimensiones del
+subconjunto lógico, no la resolución de estilo/tema ni el foreground de un
+FrameLayout.

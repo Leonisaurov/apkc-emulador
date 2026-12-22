@@ -457,15 +457,19 @@ function especDeHijo(esp, relleno, margenes, decl) {
   return { tam: 0, limita: false, exacto: false };
 }
 
-function tamanoPropio(decl, esp, contenido) {
+function tamanoPropio(decl, esp, contenido, minimo = 0) {
   if (esp.exacto) return esp.tam;
   if (decl >= 0) return decl;
-  const c = Math.max(0, contenido);
+  // El mínimo es tamaño deseado, no permiso para sobrepasar AT_MOST.
+  const c = Math.max(0, contenido, minimo);
   return esp.limita && c > esp.tam ? esp.tam : c;
 }
 
 // `medir` de `preview.go:3871-3888`: un contenedor mide a sus hijos con SU espec y después decide.
 function estaGone(nodo) { return nodo.visibilidad === "gone"; }
+function minimoDe(nodo, nombre) {
+  return aDp(espaciado(nodo, nombre), nodo.dimenes) || 0;
+}
 
 function medir(nodo, espAncho, espAlto) {
   if (estaGone(nodo)) { nodo.med = { ancho: 0, alto: 0 }; return; }
@@ -484,8 +488,8 @@ function medir(nodo, espAncho, espAlto) {
   }
   const c = contenidoHoja(nodo);
   nodo.med = {
-    ancho: tamanoPropio(declAncho, espAncho, c.ancho),
-    alto: tamanoPropio(declAlto, espAlto, c.alto),
+    ancho: tamanoPropio(declAncho, espAncho, c.ancho, minimoDe(nodo, "minWidth")),
+    alto: tamanoPropio(declAlto, espAlto, c.alto, minimoDe(nodo, "minHeight")),
   };
 }
 
@@ -546,8 +550,8 @@ function medirLineal(nodo, vertical, espAncho, espAlto, pad, declAncho, declAlto
     }
   }
   nodo.med = {
-    ancho: tamanoPropio(declAncho, espAncho, contenidoAncho + padAncho),
-    alto: tamanoPropio(declAlto, espAlto, contenidoAlto + padAlto),
+    ancho: tamanoPropio(declAncho, espAncho, contenidoAncho + padAncho, minimoDe(nodo, "minWidth")),
+    alto: tamanoPropio(declAlto, espAlto, contenidoAlto + padAlto, minimoDe(nodo, "minHeight")),
   };
   for (const h of nodo.hijos) {
     if (estaGone(h)) continue;
@@ -579,8 +583,8 @@ function medirApilado(nodo, espAncho, espAlto, pad, declAncho, declAlto) {
     maxAlto = Math.max(maxAlto, h.med.alto + m.arriba + m.abajo);
   }
   nodo.med = {
-    ancho: tamanoPropio(declAncho, espAncho, maxAncho + padAncho),
-    alto: tamanoPropio(declAlto, espAlto, maxAlto + padAlto),
+    ancho: tamanoPropio(declAncho, espAncho, maxAncho + padAncho, minimoDe(nodo, "minWidth")),
+    alto: tamanoPropio(declAlto, espAlto, maxAlto + padAlto, minimoDe(nodo, "minHeight")),
   };
   for (const h of nodo.hijos) {
     if (estaGone(h)) continue;

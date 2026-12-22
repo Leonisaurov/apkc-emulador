@@ -6197,6 +6197,11 @@ func tamanoPropio(decl int, esp espec, contenido int) int {
 func medidaConPiso(decl, min int, esp espec, contenido int) int {
 	medida := tamanoPropio(decl, esp, contenido)
 	if !esp.exacto && medida < min {
+		// El tamaño sugerido por el mínimo no anula AT_MOST: el padre
+		// conserva el techo de medida (View.resolveSizeAndState).
+		if esp.limita && min > esp.tam {
+			return esp.tam
+		}
 		return min
 	}
 	return medida

@@ -1,0 +1,31 @@
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
+    xmlns:real="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:padding="8dp">
+    <FrameLayout android:layout_width="wrap_content" android:layout_height="wrap_content"
+        android:minWidth="140dp" android:minHeight="90dp" android:padding="5dp">
+        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:text="A" real:minWidth="70dp" android:minHeight="36dp"
+            android:layout_gravity="center"/>
+        <TextView android:layout_width="24dp" android:layout_height="28dp"
+            android:minWidth="99dp" android:minHeight="88dp"
+            android:layout_gravity="bottom|right" android:text="B"/>
+    </FrameLayout>
+    <FrameLayout android:layout_width="100dp" android:layout_height="80dp"
+        android:layout_gravity="bottom|right" android:padding="6dp">
+        <FrameLayout android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:minWidth="300dp" android:minHeight="200dp">
+            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:text="C" android:minWidth="4dp" android:minHeight="5dp"/>
+        </FrameLayout>
+    </FrameLayout>
+    <LinearLayout android:layout_width="wrap_content" android:layout_height="wrap_content"
+        android:layout_gravity="bottom|left" android:minWidth="105dp" android:minHeight="70dp"
+        android:gravity="center" android:orientation="vertical">
+        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:text="D" tools:minWidth="190dp" tools:minHeight="120dp"/>
+        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:text="EE" android:minWidth="52dp" android:minHeight="32dp"/>
+    </LinearLayout>
+</FrameLayout>

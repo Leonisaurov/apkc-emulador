@@ -16,7 +16,7 @@ func TestEmitDisenoEspaciado(t *testing.T){
  entrada,e:=os.Open(os.Getenv("ESPACIADO_XML"));if e!=nil{t.Fatal(e)};defer entrada.Close()
  d:=xml.NewDecoder(entrada)
  // Constantes android.R.attr del SDK 34 (javap -constants).
- ids:=map[string]uint32{"visibility":idVistaVisibility,"layout_weight":idAttrLayoutWeight,"weightSum":idAttrWeightSum,"gravity":16842927,"layout_gravity":16842931,
+ ids:=map[string]uint32{"minWidth":idVistaMinAncho,"minHeight":idVistaMinAlto,"visibility":idVistaVisibility,"layout_weight":idAttrLayoutWeight,"weightSum":idAttrWeightSum,"gravity":16842927,"layout_gravity":16842931,
  "layout_alignParentRight":idAttrAAlignParentRight,"layout_alignParentBottom":idAttrAAlignParentBottom,"layout_centerInParent":idAttrACenterInParent,
  "layout_height":16842997,"layout_width":16842996,"orientation":16842948,"text":16843087,
  "layout_margin":16842998,"layout_marginBottom":16843002,"layout_marginEnd":16843702,
