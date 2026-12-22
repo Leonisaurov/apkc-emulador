@@ -1,0 +1,29 @@
+name: Emulator EditText visual contract
+on:
+  push:
+    branches: ['work/dots/A62-edittext-padding-ci']
+permissions:
+  contents: read
+jobs:
+  field:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Install pinned Chromium driver and headless browser
+        run: |
+          prefix="$RUNNER_TEMP/apkc-field-browser"
+          npm install --prefix "$prefix" --no-audit --no-fund --ignore-scripts --registry=https://registry.npmjs.org playwright@1.62.1
+          export PLAYWRIGHT_BROWSERS_PATH="$prefix/browsers"
+          node "$prefix/node_modules/playwright/cli.js" install --only-shell --with-deps chromium
+          {
+            printf 'NODE_PATH=%s\n' "$prefix/node_modules"
+            printf 'PLAYWRIGHT_BROWSERS_PATH=%s\n' "$PLAYWRIGHT_BROWSERS_PATH"
+          } >> "$GITHUB_ENV"
+      - name: Verify field model, theme and real painted geometry
+        run: |
+          node laboratorio/prueba-campo-guardado.mjs
+          node laboratorio/pages/test-campo-tema.cjs
+          node laboratorio/pages/test-campo-padding-vertical.cjs
