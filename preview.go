@@ -6959,13 +6959,13 @@ func (n *nodoVista) colocarFrame() {
 		case gravityCentroHorizontal:
 			izq = n.Rect.X + n.pad.Izq + (interiorAncho-h.medAncho)/2 + h.margen.Izq - h.margen.Der
 		case gravityDerecha:
-			izq = n.Rect.X + n.pad.Izq + interiorAncho - h.medAncho + h.margen.Izq - h.margen.Der
+			izq = n.Rect.X + n.pad.Izq + interiorAncho - h.medAncho - h.margen.Der
 		}
 		switch verticalDeGravity(h.layoutGravity) {
 		case gravityCentroVertical:
 			arr = n.Rect.Y + n.pad.Arr + (interiorAlto-h.medAlto)/2 + h.margen.Arr - h.margen.Aba
 		case gravityAbajo:
-			arr = n.Rect.Y + n.pad.Arr + interiorAlto - h.medAlto + h.margen.Arr - h.margen.Aba
+			arr = n.Rect.Y + n.pad.Arr + interiorAlto - h.medAlto - h.margen.Aba
 		}
 		h.colocar(izq, arr)
 	}

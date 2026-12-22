@@ -783,16 +783,16 @@ function colocarMarco(nodo, relativo) {
     let x = nodo.rect.x + pad.izq + m.izq;
     let y = nodo.rect.y + pad.arriba + m.arriba;
     if (!relativo) {
-      const g = gravedadDe(local(h.atributos, "layout_gravity"));
+      const g = gravedadDe(espaciado(h, "layout_gravity"));
       if (g.horizontal === "centro") {
         x = nodo.rect.x + pad.izq + Math.trunc((interiorAncho - h.med.ancho) / 2) + m.izq - m.der;
       } else if (g.horizontal === "derecha") {
-        x = nodo.rect.x + pad.izq + interiorAncho - h.med.ancho + m.izq - m.der;
+        x = nodo.rect.x + pad.izq + interiorAncho - h.med.ancho - m.der;
       }
       if (g.vertical === "centro") {
         y = nodo.rect.y + pad.arriba + Math.trunc((interiorAlto - h.med.alto) / 2) + m.arriba - m.abajo;
       } else if (g.vertical === "abajo") {
-        y = nodo.rect.y + pad.arriba + interiorAlto - h.med.alto + m.arriba - m.abajo;
+        y = nodo.rect.y + pad.arriba + interiorAlto - h.med.alto - m.abajo;
       }
     }
     colocar(h, x, y);

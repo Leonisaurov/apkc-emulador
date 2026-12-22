@@ -68,3 +68,21 @@ Referencias AOSP (código primario):
 No es medición del dispositivo Android: el arnés valida dimensiones del
 subconjunto lógico, no la resolución de estilo/tema ni el foreground de un
 FrameLayout.
+
+## Gravity de FrameLayout con márgenes asimétricos
+
+Generar otro modelo con `gravedad-marco.xml`. La fuente primaria de Android
+35, `FrameLayout.layoutChildren`, define posición respecto al borde del
+padre y al margen de **ese** lado para RIGHT/BOTTOM, sin sumar el margen
+opuesto. CENTER usa ambos márgenes como diferencia; LEFT/TOP conserva el
+margen inicial. El caso cubre end/bottom en LTR, un padre anidado y
+`tools:layout_gravity` que no cambia la ejecución.
+
+Referencia:
+https://android.googlesource.com/platform/prebuilts/fullsdk/sources/+/refs/heads/androidx-xr-scenecore-release/android-35/android/widget/FrameLayout.java
+(consultar layoutChildren, Android 35).
+
+No certifica RTL ni gravity de LinearLayout. La corrección cambia también
+la posición previa del hijo bottom/right en `espaciado.xml`, precisamente
+porque su fórmula tenía el mismo error; se regenera el modelo Go para ese
+fixture y se conserva la paridad de todas las cajas anteriores.

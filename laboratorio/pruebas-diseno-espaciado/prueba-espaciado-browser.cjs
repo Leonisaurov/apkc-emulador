@@ -40,7 +40,7 @@ const {chromium}=require("playwright");
    const textos=panel=>panel.rects.map(v=>v.texto).filter(Boolean);
    return {diferencias,cajas:a,ocultos:ocultos.size,golpe:golpe?.ruta,pintadosNodos:[d.pintado.nodos,r.nodos],textos:[textos(d.pintado),textos(r)],pintados:[document.querySelector("#diseno").width,document.querySelector("#real").width],nodos:a.length};
   },{xml,ref});
-  assert.equal(salida.pintados[0],salida.pintados[1]);assert.equal(salida.nodos,process.argv[3]==="peso-visibilidad.xml"?15:process.argv[3]==="minimos.xml"?10:8);
+  assert.equal(salida.pintados[0],salida.pintados[1]);assert.equal(salida.nodos,process.argv[3]==="peso-visibilidad.xml"?15:["minimos.xml","gravedad-marco.xml"].includes(process.argv[3])?10:8);
   if(process.argv[3]==="peso-visibilidad.xml"){
    assert.equal(salida.ocultos,7);assert.deepEqual(salida.golpe,[]);
    assert.deepEqual(salida.pintadosNodos,[8,8]);assert.deepEqual(salida.textos,[["Visible","Visible","Visible marco","Visible relativo"],["Visible","Visible","Visible marco","Visible relativo"]]);
@@ -52,6 +52,17 @@ const {chromium}=require("playwright");
    assert.deepEqual(cajas["raiz/0/1"],{x:119,y:65,ancho:24,alto:28});
    assert.deepEqual(cajas["raiz/1/0"],{x:258,y:558,ancho:88,alto:68});
    assert.deepEqual(cajas["raiz/2"],{x:8,y:562,ancho:105,alto:70});
+  }
+  if(process.argv[3]==="gravedad-marco.xml"){
+   // FrameLayout.layoutChildren (Android 35): right/bottom subtract only
+   // that side; center uses the asymmetric difference of both margins.
+   const cajas=Object.fromEntries(salida.cajas);
+   const esperado=[
+    [294,582,40,30],[144,313,50,20],[21,23,30,24],[301,24,36,18],
+    [23,599,44,16],[17,20,20,22],[271,585,60,24],[122,277,110,80]
+   ];
+   esperado.forEach(([x,y,ancho,alto],i)=>assert.deepEqual(cajas["raiz/"+i],{x,y,ancho,alto}));
+   assert.deepEqual(cajas["raiz/7/0"],{x:193,y:339,ancho:30,alto:10});
   }
   assert.deepEqual(salida.diferencias,[]);
   console.log(JSON.stringify(salida));
