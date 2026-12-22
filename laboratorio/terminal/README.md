@@ -666,9 +666,8 @@ Node y Chromium táctil comprueban los bytes reales de ambos comandos.
 La terminal también reconoce Back Index (`ESC 6`) y Forward Index (`ESC 9`),
 según [el manual de VT420](https://vaxhaven.com/images/5/55/EK-VT420-RM-002.pdf#page=199).
 Mueven el cursor una columna; en el borde, si el cursor está dentro de la
-región vertical activa, desplazan sus columnas sin agregar historial. Esta
-implementación usa todo el ancho virtual y no anuncia márgenes horizontales
-configurables.
+región activa, desplazan sus columnas sin agregar historial. Con los márgenes
+horizontales habilitados, el desplazamiento se limita a su rectángulo.
 
 ### Cambio de atributos de un área (VT420/VT520)
 
@@ -727,3 +726,40 @@ Pruebas:
 - `node laboratorio/terminal/terminfo/test-terminfo.mjs`
 - `node laboratorio/terminal/test-xtgettcap-browser.mjs` (Chromium, escritorio
   y táctil, fixture local, captura del canal de entrada).
+
+### Márgenes horizontales para paneles (VT420)
+
+La [referencia de xterm](https://invisible-island.net/xterm/ctlseqs/ctlseqs.html)
+y el [manual de referencia VT420](https://vaxhaven.com/images/5/55/EK-VT420-RM-002.pdf)
+definen DECLRMM (modo privado 69) y DECSLRM (`CSI Pl;Pr s`). No cambian
+la geometría del navegador ni el tamaño lógico de la terminal. Sin el
+modo 69, `CSI s` continúa siendo guardar cursor y el ancho sigue completo.
+Al habilitarlo, `CSI Pl;Pr s` establece límites válidos y lleva el cursor
+a inicio; DECOM lo sitúa en el origen relativo de ambos márgenes.
+DECRQM y DECRQSS consultan exclusivamente ese estado virtual.
+
+Los márgenes de cada pantalla activa se aplican al desplazamiento
+vertical/horizontal, al ajuste de línea, IND/RI, inserción y eliminación
+de líneas/caracteres/columnas, y movimiento relativo. No se cambia el
+borrado de página/línea ED/EL para que no adquiera silenciosamente una
+semántica distinta; las operaciones rectangulares directas conservan
+sus límites de página y el origen relativo. Los desplazamientos dentro
+del rectángulo no cambian los paneles de fuera ni añaden filas completas
+al historial. Los caracteres dobles que cruzan un límite se reparan
+como una unidad y las imágenes contenidas se trasladan; se conservan
+las no intersectadas y se descartan las que resultarían recortadas.
+El presupuesto compartido limita el trabajo de desplazamiento incluso
+en saltos automáticos dentro de una región parcial.
+
+Una pantalla alternativa nueva comienza con ancho completo; al cerrar
+el modo se restablecen todos los márgenes horizontales. Un cambio del
+ancho, RIS o DECSTR también restablece los límites. Este subconjunto
+no modifica la descripción terminfo publicada: se comprueba con los
+bytes reales que emiten `tput -T xterm-256color smglr 2 7` y
+`tput -T xterm-256color mgc`, además de secuencias fragmentadas.
+
+Pruebas: `node laboratorio/terminal/test-terminal.mjs`,
+`node laboratorio/terminal/test-graphics-model.mjs` y
+`node laboratorio/terminal/test-horizontal-margins-browser.mjs`.
+La última verifica la vista de paneles contiguos en Chromium de escritorio
+y táctil con clic/toque real, sin JVM ni servicios externos.

@@ -1237,8 +1237,8 @@ console.log("APKC_TERMINAL_ECMA_HORIZONTAL_SCROLL_REGIONS_BCE_AND_BUDGET_OK");
   const invalid="\x1bP0$r\x1b\\";
   assert.deepEqual(send("\x1bP$",model),[]);
   assert.deepEqual(send("qr\x1b",model),[]);
-  assert.deepEqual(send("\\\x1b[2;5r\x1b[6 q\x1b[1\"q"+q("r")+q(" q")+q('"q')+q("m")+q("s"),model),
-    [report("1;6r"),report("2;5r"),report("6 q"),report('1"q'),report("0m"),invalid]);
+  assert.deepEqual(send("\\\x1b[2;5r\x1b[6 q\x1b[1\"q"+q("r")+q(" q")+q('"q')+q("m")+q("s")+q("unknown"),model),
+    [report("1;6r"),report("2;5r"),report("6 q"),report('1"q'),report("0m"),report("1;18s"),invalid]);
   assert.deepEqual(send("\x1b[?1049h"+q("r")+q('"q')+"\x1b[?1049l"+q("r")+q('"q'),model),
     [report("1;6r"),report('0"q'),report("2;5r"),report('1"q')]);
   assert.deepEqual(send("\x1bP$qr\x18safe"+q("https://".repeat(8))+"\x1bP$q\x1b?rr\x1b\\",model),[]);
@@ -1685,4 +1685,77 @@ console.log("APKC_TERMINAL_VT420_HORIZONTAL_INDEX_OK");
   assert.equal(JSON.stringify(v.screen),saved);assert.equal(v.attr,attr);
   assert.equal(v.screen.images.length,0);
   console.log("APKC_TERMINAL_XTGETTCAP_STATIC_VIRTUAL_BOUNDED_QUERY_OK");
+}
+
+// VT420 DECLRMM/DECSLRM: split panes redraw without scrolling neighbors.
+{
+  const t=new TerminalModel(12,6),w=v=>send(v,t);
+  const rows=()=>t.screen.grid.map(r=>r.map(c=>c.ch).join(""));
+  const outside=()=>rows().map(r=>r.slice(0,2)+r.slice(8));
+  const input=Array.from({length:6},(_,i)=>"\x1b["+(i+1)+";1H"+String.fromCharCode(65+i)+"|"+String(i+1).repeat(6)+"|END").join("");
+  w(input);const exterior=outside();
+  const nativeMargin=execFileSync("tput",["-T","xterm-256color","smglr","2","7"]).toString();
+  assert.equal(nativeMargin,"\x1b[?69h\x1b[3;8s");
+  w(nativeMargin.slice(0,-1));w(nativeMargin.slice(-1)+"\x1b[2;5r\x1b[?6h");
+  assert.deepEqual([t.screen.x,t.screen.y],[2,1]);
+  assert.deepEqual(w("\x1b[?69$p\x1bP$qs\x1b\\\x1b[6n\x1b[?6n"),
+    ["\x1b[?69;1$y","\x1bP1$r3;8s\x1b\\","\x1b[1;1R","\x1b[?1;1R"]);
+  // The region scrolls naturally on delayed wrap at its right/bottom edge.
+  w("\x1b[4;6HZX");
+  assert.deepEqual(rows(),["A|111111|END","B|333333|END","C|444444|END","D|55555Z|END","E|X     |END","F|666666|END"]);
+  assert.deepEqual(outside(),exterior);
+  assert.deepEqual([t.screen.x,t.screen.y],[3,4]);assert.deepEqual(t.previousOutput(),[]);
+  w("\x1b[1;1H\x1b[L");
+  assert.deepEqual(rows().slice(1,5).map(r=>r.slice(2,8)),["      ","333333","444444","55555Z"]);
+  w("\x1b[M");assert.deepEqual(rows().slice(1,5).map(r=>r.slice(2,8)),["333333","444444","55555Z","      "]);
+  w("\x1b[T");assert.deepEqual(rows().slice(1,5).map(r=>r.slice(2,8)),["      ","333333","444444","55555Z"]);
+  w("\x1b[S");assert.deepEqual(rows().slice(1,5).map(r=>r.slice(2,8)),["333333","444444","55555Z","      "]);
+  assert.deepEqual(outside(),exterior);
+  // ICH/DCH and column operations stop at the right edge.
+  w("\x1b[1;1Habcdef\x1b[1;3H\x1b[2@");
+  assert.equal(rows()[1].slice(2,8),"ab  cd");
+  w("\x1b[2P");assert.equal(rows()[1].slice(2,8),"abcd  ");
+  w("\x1b[1;2H\x1b[2X");assert.equal(rows()[1].slice(2,8),"a  d  ");
+  w("\x1b[1;1H\x1b[1'}");
+  assert.equal(rows()[1].slice(2,8)," a  d ");
+  w("\x1b[1'~");assert.equal(rows()[1].slice(2,8),"a  d  ");
+  assert.deepEqual(outside(),exterior);
+  // CUF/CUB and tab stops respect the margin; HPA/VPA use origin.
+  w("\x1b[1;1H\x1b[99C");assert.deepEqual(w("\x1b[6n"),["\x1b[1;6R"]);
+  w("\x1b[99D");assert.deepEqual(w("\x1b[6n"),["\x1b[1;1R"]);
+  w("\t");assert.deepEqual(w("\x1b[6n"),["\x1b[1;6R"]);
+  w("\x1b[3G\x1b[2d");assert.deepEqual(w("\x1b[6n"),["\x1b[2;3R"]);
+  w("\r");assert.deepEqual(w("\x1b[6n"),["\x1b[2;1R"]);
+  // Rectangular commands use the horizontal origin, not the screen edge.
+  w("\x1b[81;1;1;1;2$x");assert.equal(rows()[1].slice(2,4),"QQ");
+  w("\x1b[2*x\x1b[1;1;1;2;1$r");assert(t.screen.grid[1][2].bold&&t.screen.grid[1][3].bold);
+  w("\x1b[1;1;1;2;1;2;2;1$v");assert.equal(rows()[2].slice(3,5),"QQ");
+  assert.deepEqual(outside(),exterior);
+  // DECOM off: the cursor can enter the neighboring pane but its LF must
+  // not scroll the rectangular region; explicit SU is still regional.
+  w("\x1b[?6l\x1b[5;1H");
+  const before=rows();w("\x1b[2@\x1b[2P\x1b[L\x1b[M");assert.deepEqual(rows(),before);w("\n");assert.deepEqual(rows(),before);assert.equal(t.screen.y,5);
+  w("\x1b[?6h\x1b[4;1H\x1b[?7l\x1b[4;6H界");
+  assert.equal(t.screen.grid[4][7].ch,"�");assert.deepEqual(outside(),exterior);
+  w("\x1b[?7h\x1b[1;5H界");assert(t.screen.grid[1][6].widePair===t.screen.grid[1][7].widePair&&t.screen.grid[1][7].continuation);
+  w("\x1b[1;6H\x1b[1P");assert(!t.screen.grid[1][6].widePair&&!t.screen.grid[1][7].continuation);
+  assert.deepEqual(outside(),exterior);
+  // Alternate starts full-width, while main maintains its own margins.
+  w("\x1b[?1049h");assert.deepEqual(w("\x1bP$qs\x1b\\"),["\x1bP1$r1;12s\x1b\\"]);
+  w("\x1b[2;4s\x1b[?1049l");assert.deepEqual(w("\x1bP$qs\x1b\\"),["\x1bP1$r3;8s\x1b\\"]);
+  w("\x1b[9;2s\x1b[1;13s");assert.deepEqual(w("\x1bP$qs\x1b\\"),["\x1bP1$r3;8s\x1b\\"]);
+  const clearMargin=execFileSync("tput",["-T","xterm-256color","mgc"]).toString();
+  assert.equal(clearMargin,"\x1b[?69l");w(clearMargin);assert.deepEqual(w("\x1b[?69$p\x1bP$qs\x1b\\"),["\x1b[?69;2$y","\x1bP1$r1;12s\x1b\\"]);
+  w("\x1b[?6l\x1b[2;4H\x1b[s\x1b[1;1H\x1b[u");assert.deepEqual([t.screen.x,t.screen.y],[3,1]);
+  w("\x1b[?69h\x1b[3;8s");t.resize(14,6);assert.deepEqual([t.screen.left,t.screen.right],[0,13]);
+  w("\x1b[3;8s\x1b[!p");assert(!t.leftRightMarginMode);assert.deepEqual([t.screen.left,t.screen.right],[0,13]);
+  w("\x1b[?69h\x1b[3;8s\x1bc");assert(!t.leftRightMarginMode);
+  // Full-height partial-width scrolling should not archive the entire row.
+  w("\x1b[?69h\x1b[2;4s\x1b[?6h\x1b[6;1H\n");assert.deepEqual(t.previousOutput(),[]);
+  const bounded=new TerminalModel(240,80),b=value=>send(value,bounded);
+  b("\x1b[?69h\x1b[2;239s\x1b[?6h");
+  b("\x1b[2 @".repeat(8)+"\x1b[1;1HEND\x1b[2 A");
+  assert.equal(row(0,bounded).slice(1,4),"END","ninth regional shift exceeds shared bounded work");
+  b("\x1b[2 A");assert.equal(row(0,bounded).slice(1,3),"  ","next burst can move the region again");
+  console.log("APKC_TERMINAL_DECLRMM_DECSLRM_SPLIT_PANES_SCROLL_EDIT_ORIGIN_OK");
 }

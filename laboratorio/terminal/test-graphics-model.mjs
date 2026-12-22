@@ -107,3 +107,18 @@ for(const image of [small,pngOsc])for(const [command,column,imageColumn] of [["\
     "an erased wide-text partner removes only overlapping text-coupled graphics");
 }
 console.log("APKC_TERMINAL_ERASE_CONSUMES_WIDE_GLYPH_GRAPHICS_ON_BOTH_EDGES_OK");
+
+// Margin scrolling keeps independent pane images, moves contained images
+// and discards placements crossing a boundary rather than slicing pixels.
+{
+  const m=new TerminalModel(12,6),feed=s=>m.write(enc.encode(s));
+  const crossing='\x1bPq"1;1;16;2#2;2;100;0;0!16@\x1b\\';
+  feed("\x1b[3;1H"+small+"\x1b[3;4H"+small+"\x1b[3;8H"+crossing+"\x1b[3;11H"+small);
+  assert.deepEqual(m.screen.images.map(i=>[i.x,i.y,i.width]),[[0,2,2],[3,2,2],[7,2,16],[10,2,2]]);
+  feed("\x1b[?69h\x1b[3;8s\x1b[2;5r\x1b[S");
+  assert.deepEqual(m.screen.images.map(i=>[i.x,i.y]),[[0,2],[3,1],[10,2]]);
+  feed("\x1b[1 A");assert.deepEqual(m.screen.images.map(i=>[i.x,i.y]),[[0,2],[4,1],[10,2]]);
+  feed("\x1b[3 @");assert.deepEqual(m.screen.images.map(i=>[i.x,i.y]),[[0,2],[10,2]]);
+  assert.deepEqual(m.previousOutput(),[]);
+  console.log("APKC_TERMINAL_HORIZONTAL_MARGIN_IMAGES_ISOLATION_OK");
+}

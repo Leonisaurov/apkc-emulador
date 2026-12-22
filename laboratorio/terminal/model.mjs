@@ -166,7 +166,7 @@ export class TerminalModel {
     this.main=this.newScreen();
     this.clearAlternate();
     this.historyVersion=0;this.clearScrollback();
-    this.attr=normal;this.attributeExtent=1;
+    this.attr=normal;this.attributeExtent=1;this.leftRightMarginMode=false;
     this.styleStack=[];this.styleOverflow=0;this.savedDecModes=new Map();
     this.cursorVisible=true;this.cursorVeryVisible=false;this.cursorStyle=2;this.linuxCursorHidden=false;this.applicationCursor=false;this.applicationKeypad=false;this.bracketedPaste=false;this.focusReporting=false;this.synchronizedOutput=false;this.alternateScroll=false;this.autoWrap=true;this.insertMode=false;this.newLineMode=false;this.backarrowSendsBs=false;this.reverseScreen=false;
     this.bell=false;this.mouseModeVersion=0;this.resetMouseModes();
@@ -203,14 +203,39 @@ export class TerminalModel {
     // BCE keeps the active background, without adding decoration to erased cells.
     return this.attr===normal?blank:{ch:" ",...this.attr,italic:false,underline:false,ul:-1,strike:false,overline:false,blink:false};
   }
-  newScreen(){return {grid:Array.from({length:this.rows},()=>this.newRow()),x:0,y:0,wrap:false,saved:null,top:0,bottom:this.rows-1,origin:false,g0:false,g1:false,g2:false,g3:false,gl:0,singleShift:null,protectedText:false,images:[]};}
+  newScreen(){return {grid:Array.from({length:this.rows},()=>this.newRow()),x:0,y:0,wrap:false,saved:null,top:0,bottom:this.rows-1,left:0,right:this.cols-1,origin:false,g0:false,g1:false,g2:false,g3:false,gl:0,singleShift:null,protectedText:false,images:[]};}
   get screen(){return this.alt??this.main;}
+  insideHorizontal(b=this.screen,x=b.x){return x>=b.left&&x<=b.right;}
+  horizontalBounds(b=this.screen,x=b.x){
+    return this.insideHorizontal(b,x)?[b.left,b.right]:[0,this.cols-1];
+  }
+  horizontalLimit(back,b=this.screen){
+    return back?(b.x>=b.left?b.left:0):(b.x<=b.right?b.right:this.cols-1);
+  }
+  carriageColumn(b=this.screen){return b.x>=b.left?b.left:0;}
+  setLeftRightMode(enabled){
+    this.leftRightMarginMode=enabled;
+    if(!enabled)for(const b of [this.main,this.alt,this.parkedAlternate]){
+      if(!b)continue;
+      b.left=0;b.right=this.cols-1;b.wrap=false;
+    }
+  }
+  setHorizontalMargins(params){
+    const b=this.screen,left=(params[0]||1)-1,right=(params[1]||this.cols)-1;
+    if(params.length>2||left>=right||right>=this.cols)return;
+    b.left=left;b.right=right;
+    this.addressCursor(0,0);
+  }
+  horizontalCursor(delta){
+    const b=this.screen,limit=this.horizontalLimit(delta<0);
+    this.cursor(delta<0?Math.max(b.x+delta,limit):Math.min(b.x+delta,limit),b.y);
+  }
   resetTabs(){
     this.tabs=new Uint8Array(MAX_COLUMNS);
     for(let x=8;x<this.tabs.length;x+=8)this.tabs[x]=1;
   }
   tab(count,forward){
-    const b=this.screen, edge=forward?this.cols-1:0, step=forward?1:-1;
+    const b=this.screen, edge=this.horizontalLimit(!forward), step=forward?1:-1;
     let x=b.x;
     while(x!==edge&&count>0){
       x+=step;
@@ -320,6 +345,7 @@ export class TerminalModel {
       if(this.graphicPayload===" q")setting=`${this.cursorStyle} q`;
       else if(this.graphicPayload==='"q')setting=`${b.protectedText?1:0}"q`;
       else if(this.graphicPayload==="m")setting=renditionStatus(this.attr);
+      else if(this.graphicPayload==="s")setting=`${b.left+1};${b.right+1}s`;
       else if(this.graphicPayload==="r")setting=`${b.top+1};${b.bottom+1}r`;
       replies.push(setting===null?"\x1bP0$r\x1b\\":`\x1bP1$r${setting}\x1b\\`);
       return;
@@ -398,7 +424,7 @@ export class TerminalModel {
     this.clearScrollback();
     this.main=this.newScreen();
     this.clearAlternate();
-    this.attr=normal;this.attributeExtent=1;
+    this.attr=normal;this.attributeExtent=1;this.leftRightMarginMode=false;
     this.styleStack=[];this.styleOverflow=0;this.savedDecModes=new Map();
     this.cursorVisible=true;this.cursorVeryVisible=false;this.cursorStyle=2;this.linuxCursorHidden=false;this.applicationCursor=false;this.applicationKeypad=false;this.bracketedPaste=false;this.focusReporting=false;this.synchronizedOutput=false;this.resetMouseModes();this.alternateScroll=false;this.autoWrap=true;this.insertMode=false;this.newLineMode=false;this.backarrowSendsBs=false;this.reverseScreen=false;
     this.resetTabs();
@@ -433,7 +459,7 @@ export class TerminalModel {
     cols=dim(cols,MAX_COLUMNS);rows=dim(rows,MAX_ROWS);
     if(cols===this.cols&&rows===this.rows)return false;
     this.lastCell=null;
-    const heightChanged=rows!==this.rows;
+    const heightChanged=rows!==this.rows,widthChanged=cols!==this.cols;
     this.cols=cols;this.rows=rows;
     for(const b of [this.main,this.alt,this.parkedAlternate]){
       if(!b)continue;
@@ -446,6 +472,7 @@ export class TerminalModel {
       b.images=b.images.filter(i=>i.x<cols&&i.y<rows);
       b.x=clamp(b.x,0,cols-1);b.y=clamp(b.y,0,rows-1);b.wrap=false;
       if(heightChanged){b.top=0;b.bottom=rows-1;}
+      if(widthChanged){b.left=0;b.right=cols-1;}
       if(b.saved){
         b.saved.x=clamp(b.saved.x,0,cols-1);b.saved.y=clamp(b.saved.y,0,rows-1);b.saved.wrap=false;
       }
@@ -491,11 +518,13 @@ export class TerminalModel {
   }
   put(ch){
     const b=this.screen;
-    let wide=doubleCell(ch);
-    if(b.wrap||(wide&&this.autoWrap&&this.cols>1&&b.x===this.cols-1)){
-      b.x=0;this.linefeed();
+    let wide=doubleCell(ch),[left,right]=this.horizontalBounds(b);
+    if(b.wrap||(wide&&this.autoWrap&&right>left&&b.x===right)){
+      const scroll=this.insideHorizontal(b);
+      b.x=left;this.linefeed(scroll);
+      [left,right]=this.horizontalBounds(b);
     }
-    if(wide&&b.x===this.cols-1){ch="\ufffd";wide=false;}
+    if(wide&&b.x===right){ch="\ufffd";wide=false;}
     const count=wide?2:1, row=b.grid[b.y];
     if(this.insertMode)this.editCharacters("@",count);
     else if(b.images.length)this.eraseTextRowImages(b.x,b.x+count,b.y);
@@ -506,8 +535,8 @@ export class TerminalModel {
     else row[b.x]=cell;
     if(wide)row[b.x+1]={...cell,ch:"",continuation:true};
     this.lastCell={screen:b,x:b.x,y:b.y,cell,marks:0};
-    if(b.x+count<this.cols)b.x+=count;
-    else{b.x=this.cols-1;b.wrap=this.autoWrap;}
+    if(b.x+count<=right)b.x+=count;
+    else{b.x=right;b.wrap=this.autoWrap;}
   }
   combine(ch,code){
     // These marks change emoji presentation or width. They never get
@@ -530,13 +559,13 @@ export class TerminalModel {
     if(this.screen.protectedText)cell.protectedText=true;
     return cell;
   }
-  linefeed(){
+  linefeed(scroll=this.insideHorizontal()){
     const b=this.screen;
     b.wrap=false;
-    if(b.y===b.bottom){
+    if(b.y===b.bottom&&scroll){
       // LF, VT, FF, IND and NEL all take the same output-scroll path.
       // Programmatic edits and CSI scrolling call shiftLines directly.
-      if(b===this.main&&b.top===0&&b.bottom===this.rows-1)this.archiveLine(b.grid[0]);
+      if(b===this.main&&b.top===0&&b.bottom===this.rows-1&&b.left===0&&b.right===this.cols-1)this.archiveLine(b.grid[0]);
       this.shiftLines(b.top,b.bottom,1,false);
     }
     else if(b.y<this.rows-1)b.y++;
@@ -544,11 +573,44 @@ export class TerminalModel {
   reverseIndex(){
     const b=this.screen;
     b.wrap=false;
-    if(b.y===b.top)this.shiftLines(b.top,b.bottom,1,true);
+    if(b.y===b.top&&this.insideHorizontal(b))this.shiftLines(b.top,b.bottom,1,true);
     else if(b.y>0)b.y--;
   }
-  shiftLines(top,bottom,count,down){
+  shiftImagesInRegion(left,right,top,bottom,dx,dy){
+    const b=this.screen,moved=[];
+    for(const image of b.images){
+      const w=this.imageCols(image),h=this.imageRows(image);
+      if(image.x>right||image.x+w<=left||image.y>bottom||image.y+h<=top){moved.push(image);continue;}
+      if(image.x<left||image.x+w-1>right||image.y<top||image.y+h-1>bottom)continue;
+      const x=image.x+dx,y=image.y+dy;
+      if(x>=left&&x+w-1<=right&&y>=top&&y+h-1<=bottom)
+        moved.push({...image,x,y});
+    }
+    b.images=moved;
+  }
+  shiftLines(top,bottom,count,down,alreadyCharged=false){
     const b=this.screen, grid=b.grid, n=Math.min(count,bottom-top+1);
+    const left=b.left,right=b.right,width=right-left+1;
+    if(left!==0||right!==this.cols-1){
+      const cost=(bottom-top+1)*width;
+      if(!alreadyCharged){
+        if(cost>this.explicitScrollWork)return;
+        this.explicitScrollWork-=cost;
+      }
+      // Copy region only: neighboring pane cells are not reordered.
+      const fill=this.eraseCell(),source=grid.slice(top,bottom+1).map(row=>{
+        const part=row.slice(left,right+1);
+        repairWideEdge(part,0,fill);repairWideEdge(part,width-1,fill);
+        return part;
+      });
+      for(let y=top;y<=bottom;y++){
+        const from=y-top+(down?-n:n),row=grid[y];
+        fillCells(row,fill,left,right+1);
+        if(from>=0&&from<source.length)for(let x=0;x<width;x++)row[left+x]=source[from][x];
+      }
+      this.shiftImagesInRegion(left,right,top,bottom,0,down?n:-n);
+      return;
+    }
     if(b.images.some(i=>i.y<=bottom&&i.y+this.imageRows(i)>top)){
       const moved=[];
       for(const i of b.images){
@@ -573,19 +635,30 @@ export class TerminalModel {
     }
   }
   horizontalIndex(back){
-    const b=this.screen, edge=back?0:this.cols-1;
+    const b=this.screen, edge=this.horizontalLimit(back);
     if(b.x!==edge){this.cursor(b.x+(back?-1:1),b.y);return;}
-    // With no configurable horizontal margins, only the active vertical
-    // scroll region may shift. DEC index inserts an unstyled blank column.
+    // Only the active rectangular scrolling region may shift.
+    // DEC index inserts an unstyled blank column.
     b.wrap=false;
-    if(b.y>=b.top&&b.y<=b.bottom)this.shiftColumns(1,back,blank);
+    if(b.y>=b.top&&b.y<=b.bottom&&this.insideHorizontal(b))this.shiftColumns(1,back,blank);
   }
   shiftColumns(count,right,fill=this.eraseCell()){
-    const b=this.screen, cost=(b.bottom-b.top+1)*this.cols;
+    const b=this.screen, cost=(b.bottom-b.top+1)*(b.right-b.left+1);
     if(cost>this.explicitScrollWork)return;
     this.explicitScrollWork-=cost;
-    const n=Math.min(count,this.cols), shift=right?n:-n;
+    const width=b.right-b.left+1,n=Math.min(count,width), shift=right?n:-n;
     const erased=Array(n).fill(fill);
+    if(width!==this.cols){
+      for(let y=b.top;y<=b.bottom;y++){
+        const row=b.grid[y],part=row.slice(b.left,b.right+1);
+        const moved=right?erased.concat(part.slice(0,width-n)):part.slice(n).concat(erased);
+        repairWideEdge(moved,0,fill);repairWideEdge(moved,width-1,fill);
+        fillCells(row,fill,b.left,b.right+1);
+        for(let x=0;x<width;x++)row[b.left+x]=moved[x];
+      }
+      this.shiftImagesInRegion(b.left,b.right,b.top,b.bottom,shift,0);
+      return;
+    }
     for(let y=b.top;y<=b.bottom;y++){
       const row=b.grid[y];
       b.grid[y]=right?erased.concat(row.slice(0,this.cols-n)):row.slice(n).concat(erased);
@@ -612,18 +685,18 @@ export class TerminalModel {
   }
   addressCursor(x,y){
     const b=this.screen;
-    this.cursor(x,y+(b.origin?b.top:0));
+    this.cursor(x+(b.origin?b.left:0),y+(b.origin?b.top:0));
   }
   cursor(x,y){
     const b=this.screen;
-    b.x=clamp(x,0,this.cols-1);b.y=clamp(y,b.origin?b.top:0,b.origin?b.bottom:this.rows-1);b.wrap=false;
+    b.x=clamp(x,b.origin?b.left:0,b.origin?b.right:this.cols-1);b.y=clamp(y,b.origin?b.top:0,b.origin?b.bottom:this.rows-1);b.wrap=false;
   }
   verticalCursor(delta,lineStart=false){
     // A relative cursor command cannot cross the far scrolling margin
     // in its direction of travel, even with absolute addressing (DECOM off).
     const b=this.screen, row=b.y+delta;
     const limit=delta<0?(b.y>=b.top?b.top:0):(b.y<=b.bottom?b.bottom:this.rows-1);
-    this.cursor(lineStart?0:b.x,delta<0?Math.max(row,limit):Math.min(row,limit));
+    this.cursor(lineStart?this.carriageColumn(b):b.x,delta<0?Math.max(row,limit):Math.min(row,limit));
   }
   save(dec=false){
     const b=this.screen;
@@ -636,42 +709,46 @@ export class TerminalModel {
       this.cursor(v.x,v.y);
       // DEC save/restore (including ?1048) retains delayed autowrap, as
       // xterm does. SCO CSI s/u remains positional for wrapping.
-      b.wrap=dec&&v.wrap===true&&this.autoWrap&&b.x===this.cols-1;
+      b.wrap=dec&&v.wrap===true&&this.autoWrap&&b.x===this.horizontalBounds(b)[1];
       this.attr=v.attr;b.g0=v.g0;b.g1=v.g1;b.g2=v.g2;b.g3=v.g3;b.gl=v.gl;
     }
   }
   editColumns(count,insert){
     const b=this.screen;
-    if(b.y<b.top||b.y>b.bottom)return;
-    const n=Math.min(count,this.cols-b.x),cost=(b.bottom-b.top+1)*this.cols;
+    if(b.y<b.top||b.y>b.bottom||!this.insideHorizontal(b))return;
+    const end=b.right+1,n=Math.min(count,end-b.x),cost=(b.bottom-b.top+1)*(b.right-b.left+1);
     if(cost>this.explicitScrollWork)return;
     this.explicitScrollWork-=cost;
-    if(b.images.length)this.eraseImages(b.x,this.cols,b.top,b.bottom+1);
+    if(b.images.length)this.eraseImages(b.x,end,b.top,b.bottom+1);
     for(let y=b.top;y<=b.bottom;y++){
       const row=b.grid[y];
       if(insert){
-        row.copyWithin(b.x+n,b.x,this.cols-n);
+        row.copyWithin(b.x+n,b.x,end-n);
         row.fill(blank,b.x,b.x+n);
       }else{
-        row.copyWithin(b.x,b.x+n);
-        row.fill(blank,this.cols-n);
+        row.copyWithin(b.x,b.x+n,end);
+        row.fill(blank,end-n,end);
       }
-      for(let x=Math.max(0,b.x-1);x<this.cols;x++)repairWideEdge(row,x,blank);
+      for(let x=Math.max(0,b.x-1);x<=Math.min(end,this.cols-1);x++)repairWideEdge(row,x,blank);
     }
   }
   editCharacters(command,count){
-    const b=this.screen, row=b.grid[b.y], remaining=this.cols-b.x;
+    const b=this.screen;
+    // DEC insert/delete cannot shift a neighboring pane from a cursor
+    // outside the horizontal scrolling margins. ECH remains a text erase.
+    if(command!=="X"&&!this.insideHorizontal(b))return;
+    const row=b.grid[b.y], end=this.horizontalBounds(b)[1]+1, remaining=end-b.x;
     const n=Math.min(count,remaining), cell=this.eraseCell();
-    if(b.images.length)this.eraseTextRowImages(b.x,command==="X"?b.x+n:this.cols,b.y);
+    if(b.images.length)this.eraseTextRowImages(b.x,command==="X"?b.x+n:end,b.y);
     if(command==="@"){
-      row.copyWithin(b.x+n,b.x,this.cols-n);
+      row.copyWithin(b.x+n,b.x,end-n);
       row.fill(cell,b.x,b.x+n);
     }else if(command==="P"){
-      row.copyWithin(b.x,b.x+n);
-      row.fill(cell,this.cols-n);
+      row.copyWithin(b.x,b.x+n,end);
+      row.fill(cell,end-n,end);
     }else fillCells(row,cell,b.x,b.x+n);
     if(command!=="X"){
-      for(let x=Math.max(0,b.x-1);x<this.cols;x++)repairWideEdge(row,x,cell);
+      for(let x=Math.max(0,b.x-1);x<=Math.min(end,this.cols-1);x++)repairWideEdge(row,x,cell);
     }
     b.wrap=false;
   }
@@ -800,11 +877,11 @@ export class TerminalModel {
       cell=this.printCell(this.mapGraphic(String.fromCharCode(code),screen.gl));
     }
     if(params.length>4)return;
-    const [pt,pl,pb,pr]=params, origin=screen.origin?screen.top:0;
-    const top=(pt||1)-1,left=(pl||1)-1,bottom=(pb||this.rows-origin)-1,right=(pr||this.cols)-1;
+    const [pt,pl,pb,pr]=params, oy=screen.origin?screen.top:0,ox=screen.origin?screen.left:0;
+    const maxY=this.rows-1,maxX=this.cols-1; // DECERA/DECFRA clip to the page, not scrolling margins.
+    const top=(pt||1)-1+oy,left=(pl||1)-1+ox,bottom=(pb||maxY-oy+1)-1+oy,right=(pr||maxX-ox+1)-1+ox;
     if(top>bottom||left>right)return;
-    const y1=Math.min(top+origin,this.rows-1),y2=Math.min(bottom+origin,this.rows-1)+1;
-    const x1=Math.min(left,this.cols-1),x2=Math.min(right,this.cols-1)+1;
+    const y1=Math.min(top,maxY),y2=Math.min(bottom,maxY)+1,x1=Math.min(left,maxX),x2=Math.min(right,maxX)+1;
     const cost=(x2-x1)*(y2-y1);
     if(cost>this.rectangleWork)return;
     this.rectangleWork-=cost;
@@ -825,16 +902,17 @@ export class TerminalModel {
     const fields=new Map([[1,"bold"],[4,"underline"],[5,"blink"],[7,"inverse"]]);
     const clear=new Map([[22,"bold"],[24,"underline"],[25,"blink"],[27,"inverse"]]);
     if(codes.some(code=>code!==0&&!fields.has(code)&&(reverse||!clear.has(code))))return;
-    const b=this.screen,origin=b.origin?b.top:0,limit=b.origin?b.bottom:this.rows-1;
-    const top=(pt||1)-1+origin,left=(pl||1)-1;
-    const bottom=Math.min((pb||limit-origin+1)-1+origin,limit),right=Math.min((pr||this.cols)-1,this.cols-1);
+    const b=this.screen,oy=b.origin?b.top:0,ox=b.origin?b.left:0;
+    const maxY=b.origin?b.bottom:this.rows-1,maxX=b.origin?b.right:this.cols-1;
+    const top=(pt||1)-1+oy,left=(pl||1)-1+ox;
+    const bottom=Math.min((pb||maxY-oy+1)-1+oy,maxY),right=Math.min((pr||maxX-ox+1)-1+ox,maxX);
     const rectangular=this.attributeExtent===2;
-    if(top>bottom||left>=this.cols||((rectangular||top===bottom)&&left>right))return;
+    if(top>bottom||left>maxX||((rectangular||top===bottom)&&left>right))return;
     const spans=[];
     let cost=0;
     for(let y=top;y<=bottom;y++){
       const row=b.grid[y];
-      let x0=rectangular||y===top?left:0,x1=(rectangular||y===bottom?right:this.cols-1)+1;
+      let x0=rectangular||y===top?left:ox,x1=(rectangular||y===bottom?right:maxX)+1;
       // A rendered wide character has one style; include its partner when
       // a boundary falls between the halves, without changing its glyph.
       if(row[x0]?.continuation)x0--;
@@ -863,14 +941,15 @@ export class TerminalModel {
     // Only the current screen is exposed. Do not interpret page parameters
     // as another terminal buffer or as a browser surface/resource.
     if((source||1)!==1||(target||1)!==1)return;
-    const b=this.screen,origin=b.origin?b.top:0;
-    const top=(pt||1)-1,left=(pl||1)-1,bottom=(pb||this.rows-origin)-1,right=(pr||this.cols)-1;
+    const b=this.screen,oy=b.origin?b.top:0,ox=b.origin?b.left:0;
+    const maxY=this.rows-1,maxX=this.cols-1;
+    const top=(pt||1)-1+oy,left=(pl||1)-1+ox,bottom=(pb||maxY-oy+1)-1+oy,right=(pr||maxX-ox+1)-1+ox;
     if(top>bottom||left>right)return;
-    const sy=Math.min(top+origin,this.rows-1),sx=Math.min(left,this.cols-1);
-    const ty=(dt||1)-1+origin,tx=(dl||1)-1;
-    if(ty>=this.rows||tx>=this.cols)return;
-    const h=Math.min(Math.min(bottom+origin+1,this.rows)-sy,this.rows-ty);
-    const w=Math.min(Math.min(right+1,this.cols)-sx,this.cols-tx);
+    const sy=Math.min(top,maxY),sx=Math.min(left,maxX);
+    const ty=(dt||1)-1+oy,tx=(dl||1)-1+ox;
+    if(ty>maxY||tx>maxX)return;
+    const h=Math.min(Math.min(bottom,maxY)-sy+1,maxY-ty+1);
+    const w=Math.min(Math.min(right,maxX)-sx+1,maxX-tx+1);
     const cost=2*w*h;
     if(cost>this.rectangleWork)return;
     this.rectangleWork-=cost;
@@ -893,7 +972,7 @@ export class TerminalModel {
     // Reset the supported VT controls to this terminal's defaults without
     // replacing the active page, its text/images, custom tabs or live cursor.
     const b=this.screen;
-    this.attr=normal;this.attributeExtent=1;this.cursorVisible=true;this.cursorVeryVisible=false;this.cursorStyle=2;this.linuxCursorHidden=false;
+    this.attr=normal;this.attributeExtent=1;this.setLeftRightMode(false);this.cursorVisible=true;this.cursorVeryVisible=false;this.cursorStyle=2;this.linuxCursorHidden=false;
     this.applicationCursor=false;this.applicationKeypad=false;
     this.insertMode=false;this.autoWrap=true;
     b.origin=false;b.top=0;b.bottom=this.rows-1;b.wrap=false;
@@ -1020,6 +1099,7 @@ export class TerminalModel {
         case 25:mode=this.cursorVisible;break;
         case 66:mode=this.applicationKeypad;break;
         case 67:mode=this.backarrowSendsBs;break;
+        case 69:mode=this.leftRightMarginMode;break;
         case 47:case 1047:case 1049:mode=this.alternateMode===code;break;
         case 1000:case 1002:case 1003:mode=this.mouseTracking===code;break;
         case 1004:mode=this.focusReporting;break;
@@ -1049,7 +1129,7 @@ export class TerminalModel {
       if(final==="n"&&seq==="?6"){
         if(replies&&replies.length<MAX_TERMINAL_REPLY_BURST){
           const b=this.screen;
-          replies.push(`\x1b[?${b.y-(b.origin?b.top:0)+1};${b.x+1}R`);
+          replies.push(`\x1b[?${b.y-(b.origin?b.top:0)+1};${b.x-(b.origin?b.left:0)+1}R`);
         }
         return;
       }
@@ -1103,6 +1183,7 @@ export class TerminalModel {
         }else if(code===25)this.cursorVisible=enabled;
         else if(code===66)this.applicationKeypad=enabled;
         else if(code===67)this.backarrowSendsBs=enabled;
+        else if(code===69)this.setLeftRightMode(enabled);
         else if(code===1000||code===1002||code===1003){
           const tracking=enabled?code:this.mouseTracking===code?0:this.mouseTracking;
           if(this.mouseTracking!==tracking){this.mouseTracking=tracking;this.mouseModeVersion++;}
@@ -1149,7 +1230,7 @@ export class TerminalModel {
         // reply here so later output from the same UART chunk cannot change it.
         if(replies&&replies.length<MAX_TERMINAL_REPLY_BURST&&p.length===1){
           if(p[0]===5)replies.push("\x1b[0n");
-          if(p[0]===6)replies.push(`\x1b[${y-(b.origin?b.top:0)+1};${x+1}R`);
+          if(p[0]===6)replies.push(`\x1b[${y-(b.origin?b.top:0)+1};${x-(b.origin?b.left:0)+1}R`);
         }
         break;
       case "b":
@@ -1162,9 +1243,9 @@ export class TerminalModel {
       case "A":this.verticalCursor(-n);break;
       case "e":if(p.length===1)this.cursor(x,y+n);break; // VPR uses addressing, not CUD margins.
       case "B":this.verticalCursor(n);break;
-      case "a":if(p.length!==1)break; // HPR
-      case "C":this.cursor(x+n,y);break;
-      case "D":this.cursor(x-n,y);break;
+      case "a":if(p.length===1)this.cursor(x+n,y);break; // HPR
+      case "C":this.horizontalCursor(n);break;
+      case "D":this.horizontalCursor(-n);break;
       case "j":if(p.length===1)this.cursor(x-n,y);break; // ECMA-48 HPB
       case "k":if(p.length===1)this.cursor(x,y-n);break; // ECMA-48 VPB
       case "E":this.verticalCursor(n,true);break;
@@ -1186,22 +1267,22 @@ export class TerminalModel {
         if(p.length===1&&p[0]===3)this.tabs.fill(0);
         break;
       case "`":if(p.length!==1)break; // HPA
-      case "G":this.cursor(n-1,y);break;
-      case "d":this.addressCursor(x,n-1);break;
+      case "G":this.cursor(n-1+(b.origin?b.left:0),y);break;
+      case "d":this.cursor(x,n-1+(b.origin?b.top:0));break;
       case "H":case "f":this.addressCursor((p[1]||1)-1,n-1);break;
       case "r":this.setMargins(p);break;
       case "S":case "T":case "^":{
         // SU/SD operate on the active scrolling region, not at the cursor.
         // In particular, xterm's five-parameter CSI T is not a scroll.
         if(p.length!==1)break;
-        const cost=(b.bottom-b.top+1)*this.cols;
+        const cost=(b.bottom-b.top+1)*(b.right-b.left+1);
         if(cost>this.explicitScrollWork)break;
         this.explicitScrollWork-=cost;
-        this.shiftLines(b.top,b.bottom,n,final!=="S");
+        this.shiftLines(b.top,b.bottom,n,final!=="S",true);
         break;
       }
       case "L":case "M":
-        if(y>=b.top&&y<=b.bottom){this.shiftLines(y,b.bottom,n,final==="L");b.wrap=false;}
+        if(y>=b.top&&y<=b.bottom&&this.insideHorizontal(b)){this.shiftLines(y,b.bottom,n,final==="L");b.wrap=false;}
         break;
       case "@":case "P":case "X":
         if(p.length===1)this.editCharacters(final,n);
@@ -1212,7 +1293,7 @@ export class TerminalModel {
         break;
       case "K":this.erase(p[0],false);break;
       case "m":this.sgr(p,parts);break;
-      case "s":this.save();break;
+      case "s":if(this.leftRightMarginMode)this.setHorizontalMargins(p);else if(seq==="")this.save();break;
       case "u":this.restore();break;
     }
   }
@@ -1223,7 +1304,7 @@ export class TerminalModel {
   }
   indexControl(code){
     if(code===0x84)this.linefeed();                   // IND ignores LNM.
-    else if(code===0x85){this.cursor(0,this.screen.y);this.linefeed();}
+    else if(code===0x85){this.cursor(this.carriageColumn(),this.screen.y);this.linefeed();}
     else if(code===0x88)this.tabs[this.screen.x]=1;   // HTS
     else if(code===0x8d)this.reverseIndex();
     else return false;
@@ -1232,12 +1313,12 @@ export class TerminalModel {
   c0(n){
     if(n===7){this.bell=true;return;}
     if(n===14||n===15)this.screen.gl=n===14?1:0;
-    else if(n===13)this.cursor(0,this.screen.y);
+    else if(n===13)this.cursor(this.carriageColumn(),this.screen.y);
     else if(n===10||n===11||n===12){
-      if(this.newLineMode)this.cursor(0,this.screen.y);
+      if(this.newLineMode)this.cursor(this.carriageColumn(),this.screen.y);
       this.linefeed();
     }
-    else if(n===8)this.cursor(this.screen.x-1,this.screen.y);
+    else if(n===8)this.horizontalCursor(-1);
     else if(n===9)this.tab(1,true);
   }
   consume(ch,replies=null){
@@ -1317,7 +1398,7 @@ export class TerminalModel {
       else if(ch==="="||ch===">")this.applicationKeypad=ch==="=";
       else if(ch==="n"||ch==="o")this.screen.gl=ch==="n"?2:3;
       else if(this.singleShiftControl(n+64)||this.indexControl(n+64))return;
-      else if(ch==="c"){this.clearScrollback();this.resetGraphicTransfers();this.resetTabs();this.main=this.newScreen();this.clearAlternate();this.attr=normal;this.attributeExtent=1;this.styleStack=[];this.styleOverflow=0;this.savedDecModes=new Map();this.cursorVisible=true;this.cursorVeryVisible=false;this.cursorStyle=2;this.linuxCursorHidden=false;this.applicationCursor=false;this.applicationKeypad=false;this.bracketedPaste=false;this.focusReporting=false;this.synchronizedOutput=false;this.resetMouseModes();this.alternateScroll=false;this.autoWrap=true;this.insertMode=false;this.newLineMode=false;this.backarrowSendsBs=false;this.reverseScreen=false;}
+      else if(ch==="c"){this.clearScrollback();this.resetGraphicTransfers();this.resetTabs();this.main=this.newScreen();this.clearAlternate();this.attr=normal;this.attributeExtent=1;this.leftRightMarginMode=false;this.styleStack=[];this.styleOverflow=0;this.savedDecModes=new Map();this.cursorVisible=true;this.cursorVeryVisible=false;this.cursorStyle=2;this.linuxCursorHidden=false;this.applicationCursor=false;this.applicationKeypad=false;this.bracketedPaste=false;this.focusReporting=false;this.synchronizedOutput=false;this.resetMouseModes();this.alternateScroll=false;this.autoWrap=true;this.insertMode=false;this.newLineMode=false;this.backarrowSendsBs=false;this.reverseScreen=false;}
       return;
     }
     if(this.state==="csi"||this.state==="csiDiscard"){
