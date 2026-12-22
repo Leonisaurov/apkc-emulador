@@ -21,7 +21,7 @@ scratch=$(mktemp -d)
 fixture="$web/apkc/pages_menu_fixture_test.go"
 test ! -e "$fixture"
 trap 'rm -rf -- "$scratch"; rm -f -- "$fixture"' EXIT
-mkdir -p "$scratch"/{abi,src/android/{app,content/pm,graphics,os,view,widget}}
+mkdir -p "$scratch"/{abi,src/android/{app,content/pm,graphics,os,util,view,widget}}
 cat >"$scratch/src/android/os/Bundle.java" <<'JAVA'
 package android.os;
 public class Bundle {}
@@ -88,6 +88,13 @@ public class TextView extends android.view.View {
   public CharSequence getText() { return null; }
 }
 JAVA
+cat >"$scratch/src/android/util/Log.java" <<'JAVA'
+package android.util;
+public class Log {
+  public static int i(String tag, String text) { return 0; }
+  public static int e(String tag, String text) { return 0; }
+}
+JAVA
 cat >"$scratch/src/android/app/Activity.java" <<'JAVA'
 package android.app;
 public class Activity extends android.content.Context {
@@ -121,5 +128,5 @@ mkdir "$out/multidex"
   APKC_EXACT_MULTIDEX_FIXTURES="$out/multidex" go test -mod=readonly -count=1 \
   -run '^(TestEmit(StandaloneMenuFixtures|BrowserVirtualPermissionFixture|StandalonePaintFixture|StandaloneEditTextFixture)|TestSesionIntercambiaMetodoExactoEnSegundoDex)$' .)
 test -s "$out/paint.apk" && test -s "$out/edittext.apk"
-test -s "$out/menu.apk" && test -s "$out/plain.apk" && test -s "$out/simulated-permission.apk"
+test -s "$out/menu.apk" && test -s "$out/plain.apk" && test -s "$out/log.apk" && test -s "$out/simulated-permission.apk"
 test -s "$out/multidex/start.apk" && test -s "$out/multidex/modified.dex"

@@ -1,5 +1,5 @@
 import {crearSesionAndroid} from "./android-session.mjs";
-import {mountEmulatorControls,montarLimitacionesAndroid} from "./shared-emulator.mjs";
+import {mountEmulatorControls,montarLimitacionesAndroid,montarRegistroInvitadoAndroid} from "./shared-emulator.mjs";
 
 // Surface only. The owner supplies the APK reference, rendering policy and
 // transport; no cross-frame bridge, network, worker creation or OPFS here.
@@ -46,6 +46,7 @@ export function montarSuperficieAndroid(root, {clave, transporte, obtenerReferen
   if(listaMenu)dom.append(listaMenu);
   dom.append(canvas,estado);
   const limitaciones=montarLimitacionesAndroid(dom);
+  const registroInvitado=montarRegistroInvitadoAndroid(dom);
   root.append(dom);
   const listeners=new AbortController();
   let dibujo=null, modeloDibujado=null, pending=false, ultimaMedida="", error="";
@@ -132,6 +133,7 @@ export function montarSuperficieAndroid(root, {clave, transporte, obtenerReferen
     const modeloPermisos=s.visible&&s.fase==="lista"?s.modelo:null;
     permisos?.actualizar(s.sesion,modeloPermisos?.paquete,modeloPermisos?.ejecucion?.permisosSimulados,pending||s.ocupada);
     limitaciones.actualizar(modeloPermisos);
+    registroInvitado.actualizar(s);
     estado.textContent=error||(s.fase==="lista"?"Android en ejecución":s.fase==="abriendo"?"Abriendo Android…":"Android cerrado");
     if(pantalla&&(!s.visible||s.fase!=="lista")&&ampliada())
       void reducirPantalla().catch(()=>{});
@@ -170,6 +172,17 @@ export function montarSuperficieAndroid(root, {clave, transporte, obtenerReferen
       error="Recursos actualizados sin reiniciar.";
     },"No se pudieron actualizar los recursos de esta APK.");
   }
+  async function abrirReferencia(ref) {
+    if(pending||disposing||controller.estado().ocupada)throw Error("Android está ocupado.");
+    pending=true;error="";actualizar();
+    try {
+      const copia=reiniciar?referenciaReinicio(ref):null;
+      const modelo=await controller.abrir(ref);
+      if(!disposing)referenciaActiva=copia;
+      return modelo;
+    } catch(e) {error="No se pudo abrir Android.";throw e;}
+    finally {pending=false;if(!disposing)actualizar();}
+  }
   abrir.addEventListener("click",()=>void operar(async()=>{
     const ref=await obtenerReferencia();
     if(disposing)return;
@@ -203,10 +216,11 @@ export function montarSuperficieAndroid(root, {clave, transporte, obtenerReferen
   actualizar();
   return Object.freeze({
     estado:controller.estado,
+    abrirReferencia,
     visible:controller.visible,
     dispose(){
       if(disposing)return disposing;
-      listeners.abort();observe?.disconnect();unsub();toolbar.dispose();permisos?.dispose();limitaciones.dispose();
+      listeners.abort();observe?.disconnect();unsub();toolbar.dispose();permisos?.dispose();limitaciones.dispose();registroInvitado.dispose();
       if(pantalla&&ampliada())void reducirPantalla().catch(()=>{});
       dom.remove();
       disposing=controller.destruir();

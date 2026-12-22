@@ -8,7 +8,7 @@ import { crearHost } from './host.js';
 import { crearControlLocaleApp } from './locale-app.js';
 import { crearControlMarco } from './pantalla-marco.js';
 import { crearControlPermisosSimulados, argumentosPermisosAlAbrir, permisoVirtualEditable, guardarPermisosVirtuales, olvidarPermisosVirtuales, restaurarPermisosVirtuales } from './permisos-simulados.mjs';
-import { montarAndroidPredeterminado, actualizarRecursosEnSesion, objetivoDialogoAndroid } from './shared-emulator.mjs';
+import { montarAndroidPredeterminado, actualizarRecursosEnSesion, objetivoDialogoAndroid, montarRegistroInvitadoAndroid } from './shared-emulator.mjs';
 import { identidadInstalada, listarInstaladas, guardarInstalada, abrirInstalada, conInventario, iconosDeInventario } from './instaladas.mjs';
 
 import { crearMenuApp, menuAutorizaItem } from './menu-app.js';
@@ -81,6 +81,7 @@ olvidarPermisos.addEventListener('click', evento => {
 });
 const localeApp = crearControlLocaleApp($('config-locale'));
 const canvas = $('vista-previa'), marco = $('marco'), estado = $('estado'), registro = $('registro');
+const registroInvitado = modoCompartido ? null : montarRegistroInvitadoAndroid($('registro-invitado-host'));
 const limiteAPK = 128 * 1024 * 1024;
 const entradaLocal = globalThis.crypto?.randomUUID?.() || String(Date.now()) + '-' + Math.random().toString(36).slice(2);
 const rutaAPK = '/laboratorio/entrada.apk';
@@ -411,6 +412,7 @@ function presentar(m, silencioso = false) {
   if (modelo && cambiaActividad) { desplazamiento = 0; visorAndroid.puntero.cancelar(); cerrarCampo(); }
   // El lienzo del laboratorio representa el área cliente, no un SystemUI simulado.
   modelo = { ...m, decorSistema: false };
+  registroInvitado?.actualizar({sesion:String(sesion),modelo});
   actualizarPermisosApp(); actualizarMenuApp();
   desplazamiento = Math.min(desplazamiento, maxDesplazamiento(modelo));
   pintar();

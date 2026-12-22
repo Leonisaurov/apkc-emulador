@@ -81,6 +81,8 @@ const server = http.createServer((req, res) => {
             intentosNativos:[{estado:'fallida',ruta:sensible},{estado:'ausente'}],
             cortes:[{tipo:'limite_pasos',dato:sensible}],
             error:sensible,
+            consola:[{secuencia:1,origen:'Log.i',texto:'fixture guest <b>literal</b>'},{secuencia:2,origen:'Log.e',texto:'fixture guest error'}],
+            capturas:[{texto:sensible}],
           },
         };
         if(resumenLimitacionesAndroid(modelo).length!==5 ||
@@ -107,6 +109,19 @@ const server = http.createServer((req, res) => {
       assert.equal(await resumen.locator('li').count(),5);
       assert(!(await standalone.locator('.apkc-abrir-limitaciones').isVisible()));
       assert(!(await page.locator('body').textContent()).includes('SECRET/GUEST-DATA'));
+      await press(button(studio, 'Limitaciones (5)'));
+      const guest=studio.locator('.apkc-registro-invitado');
+      assert.equal(await guest.locator('pre').textContent(),'');
+      await press(guest.locator('summary'));
+      await guest.locator('pre').getByText(/fixture guest/).waitFor();
+      assert.equal(await guest.locator('b').count(),0);
+      assert.equal(await guest.locator('pre').textContent(),'1 [Log.i] fixture guest <b>literal</b>\n2 [Log.e] fixture guest error');
+      assert(!(await page.locator('body').textContent()).includes('SECRET/GUEST-DATA'));
+      await guest.locator('select').selectOption('error');
+      assert.equal(await guest.locator('pre').textContent(),'2 [Log.e] fixture guest error');
+      assert(!(await standalone.locator('.apkc-registro-invitado').isVisible()));
+      await press(guest.locator('summary'));
+      await press(button(studio, 'Limitaciones (5)'));
       await page.evaluate(()=>surfaces.studio.visible(false));
       assert(!(await resumen.isVisible()));
       assert(!(await avisos.isVisible()));
@@ -116,7 +131,10 @@ const server = http.createServer((req, res) => {
       await press(button(studio, 'Cerrar Android'));
       assert(!(await resumen.isVisible()));
       assert(!(await avisos.isVisible()));
+      await press(guest.locator('summary'));
+      assert.equal(await guest.locator('pre').textContent(),'2 [Log.e] fixture guest error');
       await page.evaluate(()=>surfaces.studio.dispose());
+      assert.equal(await guest.count(),0);
       assert.equal(await avisos.count(),0);
       await page.evaluate(()=>surfaces.standalone.dispose());
       console.log('SHARED_ANDROID_LIMITATIONS_CATEGORIES_CLEANUP_OK',mobile?'touch':'desktop');

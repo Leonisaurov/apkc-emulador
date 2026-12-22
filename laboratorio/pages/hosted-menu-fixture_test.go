@@ -41,7 +41,12 @@ func TestEmitStandaloneMenuFixtures(t *testing.T) {
     }
 }
 `
-	for name, source := range map[string]string{"menu.apk": menu, "plain.apk": plain} {
+	logSource := strings.Replace(plain, "setContentView(R.layout.main);", "setContentView(R.layout.main); android.util.Log.i(\"Fixture\", \"REGISTRO_INICIO\");", 1)
+	logSource = strings.Replace(logSource, "pulsos = pulsos + 1;", "pulsos = pulsos + 1; android.util.Log.e(\"Fixture\", \"REGISTRO_CLIC \" + pulsos);", 1)
+	if !strings.Contains(logSource, "REGISTRO_INICIO") || !strings.Contains(logSource, "REGISTRO_CLIC") {
+		t.Fatal("counter source for log fixture changed")
+	}
+	for name, source := range map[string]string{"menu.apk": menu, "plain.apk": plain, "log.apk": logSource} {
 		dex := dexDeFuentes(t, fuenteJava{nombre: "R.java", contenido: rContador(t)},
 			fuenteJava{nombre: "MainActivity.java", contenido: source})
 		manifest, err := escribeAXML(manifiestoDelContador())

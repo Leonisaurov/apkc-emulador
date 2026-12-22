@@ -236,3 +236,7 @@ body.previa-expandida .previa-marco{border-color:transparent;padding:4px}
 
 /* A guest frame can block clicks without flashing the host toolbar. */
 .previa-control[data-turno-android]:disabled { opacity: 1; }
+
+.apkc-registro-invitado { max-inline-size:100%; margin-block:.45rem; overflow-wrap:anywhere; }
+.apkc-registro-invitado summary { cursor:pointer; min-block-size:36px; }
+.apkc-registro-invitado pre { max-block-size:32vh; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere; }

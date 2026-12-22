@@ -523,3 +523,116 @@ export function montarLimitacionesAndroid(raiz, { id } = {}) {
     },
   });
 }
+
+// The guest publishes ordered console lines in its model. Read this channel
+// only; never copy the model's captures, shared preferences, terminal payload,
+// input fields, host console, compiler output or physical-device logs.
+const MAX_LINEAS_INVITADO=250, MAX_TEXTO_INVITADO=2048, MAX_TEXTO_TOTAL_INVITADO=65536, MAX_AVISOS_INVITADO=20;
+const nivelesInvitado=Object.freeze({"Log.e":"error","Log.wtf":"error","Log.w":"aviso",
+  "Log.i":"info","Log.d":"depuracion","Log.v":"depuracion","print":"salida",
+  "println":"salida","log":"salida","Toast":"interfaz","Snackbar":"interfaz"});
+function textoRegistroInvitado(texto) {
+  if(typeof texto!=="string")return "";
+  const acotado=texto.slice(0,MAX_TEXTO_INVITADO).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g,"�");
+  return texto.length>MAX_TEXTO_INVITADO?acotado+"…":acotado;
+}
+export function crearRegistroInvitadoAndroid() {
+  let sesion=null,lineas=[],errores=[],ultimoModelo=null,ultimoError=false,omitidas=0;
+  function actualizar(estado) {
+    if(!estado||typeof estado!=="object")return;
+    if(typeof estado.sesion==="string"&&estado.sesion&&estado.sesion!==sesion){
+      sesion=estado.sesion;lineas=[];errores=[];omitidas=0;ultimoModelo=null;ultimoError=false;
+    }
+    const modelo=estado.modelo?.ejecucion;
+    if(!sesion||!modelo||modelo===ultimoModelo)return;
+    ultimoModelo=modelo;
+    const consola=Array.isArray(modelo.consola)?modelo.consola:null;
+    // Model snapshots are cumulative for this execution. Replacing the
+    // bounded tail, rather than appending snapshots, avoids duplicate lines
+    // during redraws. The guest's sequence is the observed order, not a time.
+    if(consola){
+    const vistas=new Set(),nuevas=[];
+    let descartadas=Math.max(0,consola.length-MAX_LINEAS_INVITADO);
+    for(const l of consola.slice(-MAX_LINEAS_INVITADO)) {
+      if(!l||typeof l.origen!=="string"||!Object.hasOwn(nivelesInvitado,l.origen)||
+         typeof l.texto!=="string"||!Number.isSafeInteger(l.secuencia)||l.secuencia<1||vistas.has(l.secuencia)){
+        descartadas++;continue;
+      }
+      vistas.add(l.secuencia);
+      nuevas.push({secuencia:l.secuencia,origen:l.origen,nivel:nivelesInvitado[l.origen],texto:textoRegistroInvitado(l.texto)});
+    }
+    lineas=nuevas.sort((a,b)=>a.secuencia-b.secuencia);
+    let largo=lineas.reduce((n,l)=>n+l.texto.length,0);
+    while(largo>MAX_TEXTO_TOTAL_INVITADO&&lineas.length){
+      largo-=lineas.shift().texto.length;descartadas++;
+    }
+    omitidas=descartadas;
+    }
+    // The raw interpreter diagnostic can contain internal paths or guest
+    // data; the shared limitations panel already classifies it. Keep a
+    // bounded marker of each transition into error, not the raw diagnostic.
+    const error=typeof modelo.error==="string"&&!!modelo.error;
+    if(error&&!ultimoError) {
+      errores.push("El intérprete informó un error. Consulta las limitaciones de esta sesión.");
+      if(errores.length>MAX_AVISOS_INVITADO)errores.shift();
+    }
+    ultimoError=error;
+  }
+  return Object.freeze({
+    actualizar,
+    estado:()=>({sesion,lineas:lineas.map(l=>({...l})),errores:[...errores],omitidas}),
+    limpiar(){sesion=null;lineas=[];errores=[];omitidas=0;ultimoModelo=null;ultimoError=false;},
+  });
+}
+
+// A collapsed, filtered view is shared by both hosts. Keep text in memory
+// while collapsed and do not repaint its DOM until the user opens it.
+export function montarRegistroInvitadoAndroid(root) {
+  if(!root?.ownerDocument)throw new TypeError("Falta la raíz del registro Android.");
+  const d=root.ownerDocument, detalle=d.createElement("details"), resumen=d.createElement("summary"),
+    etiqueta=d.createElement("label"), filtro=d.createElement("select"), salida=d.createElement("pre"),
+    avisos=d.createElement("ul"), estado=d.createElement("p");
+  detalle.className="apkc-registro-invitado";detalle.hidden=true;
+  resumen.textContent="Registro de la app";
+  etiqueta.textContent="Filtrar registro ";
+  for(const [valor,titulo] of [["todos","Todos"],["error","Errores"],["aviso","Avisos"],["info","Información"],
+    ["depuracion","Depuración"],["salida","Salida estándar"],["interfaz","Interfaz"]]){
+    const o=d.createElement("option");o.value=valor;o.textContent=titulo;filtro.append(o);
+  }
+  etiqueta.append(filtro);
+  salida.setAttribute("aria-label","Salida de la aplicación invitada");
+  avisos.setAttribute("aria-label","Errores del intérprete");
+  estado.setAttribute("role","status");
+  detalle.append(resumen,etiqueta,estado,salida,avisos);root.append(detalle);
+  const registro=crearRegistroInvitadoAndroid(),control=new AbortController();
+  let anterior="",desmontado=false;
+  function pintar() {
+    if(desmontado||!detalle.open)return;
+    const s=registro.estado(),fil=filtro.value;
+    const filas=s.lineas.filter(l=>fil==="todos"||l.nivel===fil);
+    const texto=filas.map(l=>l.secuencia+" ["+l.origen+"] "+l.texto).join("\n");
+    const clave=JSON.stringify([texto,s.errores,s.omitidas,fil,s.sesion]);
+    if(clave===anterior)return;anterior=clave;
+    salida.textContent=texto;
+    estado.textContent=filas.length+" líneas de la app"+(s.omitidas?" · "+s.omitidas+" omitidas por límites o formato":"")+
+      ". Registro local del modelo; no es Logcat del sistema.";
+    avisos.replaceChildren();
+    if(fil==="todos"||fil==="error")for(const error of s.errores){
+      const li=d.createElement("li");li.textContent=error;avisos.append(li);
+    }
+  }
+  filtro.addEventListener("change",pintar,{signal:control.signal});
+  detalle.addEventListener("toggle",pintar,{signal:control.signal});
+  return Object.freeze({
+    actualizar(s){
+      if(desmontado)return;
+      registro.actualizar(s);
+      const foto=registro.estado();
+      detalle.hidden=foto.lineas.length===0&&foto.errores.length===0;
+      const titulo="Registro de la app ("+foto.lineas.length+(foto.errores.length?" · "+foto.errores.length+" errores":"")+")";
+      if(resumen.textContent!==titulo)resumen.textContent=titulo;
+      pintar();
+    },
+    dispose(){if(desmontado)return;desmontado=true;control.abort();registro.limpiar();detalle.remove();},
+  });
+}

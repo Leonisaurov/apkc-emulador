@@ -1,0 +1,23 @@
+import assert from "node:assert/strict";
+import {crearRegistroInvitadoAndroid} from "./shared-emulator.mjs";
+const estado=(sesion,consola,error,extra={})=>({sesion,modelo:{ejecucion:{consola,error,...extra}}});
+const l=(secuencia,origen,texto)=>({secuencia,origen,texto});
+const r=crearRegistroInvitadoAndroid();
+const foto=estado("a",[l(1,"Log.i","hola"),l(2,"println","<b>texto</b>")],"/private/host",{
+  capturas:[{texto:"SECRET"}],preferencias:{"x":"SECRET"},terminales:[{output:"SECRET"}]});
+r.actualizar(foto);r.actualizar(foto);
+assert.equal(r.estado().lineas.length,2);assert.equal(r.estado().errores.length,1);
+assert.equal(r.estado().lineas[1].texto,"<b>texto</b>");
+assert.ok(!JSON.stringify(r.estado()).includes("SECRET"));assert.ok(!JSON.stringify(r.estado()).includes("/private/host"));
+r.actualizar(estado("a",[...foto.modelo.ejecucion.consola,l(3,"Log.e","fallo"),l(3,"Log.e","duplicada"),l(4,"setText","no salida")]));
+assert.deepEqual(r.estado().lineas.map(x=>x.secuencia),[1,2,3]);assert.equal(r.estado().omitidas,2);
+r.actualizar({sesion:null,modelo:null,fase:"cerrada"});assert.equal(r.estado().lineas.length,3);
+r.actualizar({sesion:"b",modelo:null,fase:"abriendo"});assert.equal(r.estado().lineas.length,0);
+assert.equal(r.estado().errores.length,0);
+r.actualizar(estado("b",Array.from({length:300},(_,i)=>l(i+1,"Log.v","x".repeat(3000)))));
+assert.ok(r.estado().lineas.length<=250);assert.ok(r.estado().lineas.reduce((n,x)=>n+x.texto.length,0)<=65536);
+assert.equal(r.estado().lineas.at(-1).secuencia,300);assert.ok(r.estado().omitidas>=50);
+r.actualizar(estado("b",undefined,undefined,{capturas:[{texto:"no"}]}));
+assert.equal(r.estado().lineas.at(-1).secuencia,300);
+r.limpiar();assert.equal(r.estado().sesion,null);
+console.log("PASS: guest console bounded, ordered, session-scoped; no host or view contents");

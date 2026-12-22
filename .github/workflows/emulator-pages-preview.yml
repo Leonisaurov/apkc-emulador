@@ -43,6 +43,7 @@ jobs:
           set -euo pipefail
           node laboratorio/prueba-texto-filas-android.mjs
           node laboratorio/prueba-gestos-android.mjs
+          node laboratorio/prueba-registro-invitado.mjs
           node laboratorio/prueba-archivo-compartido.mjs
           cd web-pages-build/apkc
           go test -mod=readonly -count=1 -run '^Test(PuenteCompartir.*|DialogoXMLExponeContenidoYAccionesVisibles|DialogoCustomPublicaArbolYConservaCallback|IconoLocalDePaqueteRespetaDuenioYLimites|ExportacionLocalProviderYChooser|LaListaVaciaNoReviveCapturasNiPierdeElDialogoActivo)$' .
@@ -70,6 +71,10 @@ jobs:
         run: |
           "$RUNNER_TEMP/emulator-browser/bin/python" laboratorio/pages/smoke-boton-primario.py "$RUNNER_TEMP/apkc-emulador" \
             "$RUNNER_TEMP/emulator-fixtures/edittext.apk"
+      - name: Verify filtered guest logs on both Android surfaces
+        run: |
+          "$RUNNER_TEMP/emulator-browser/bin/python" laboratorio/pages/smoke-registro-invitado.py "$RUNNER_TEMP/apkc-emulador" \
+            "$RUNNER_TEMP/emulator-fixtures/log.apk" "$RUNNER_TEMP/emulator-fixtures/plain.apk"
       - name: Load the reusable Android design package in Chromium
         run: |
           "$RUNNER_TEMP/emulator-browser/bin/python" laboratorio/pages/smoke-android-diseno.py "$RUNNER_TEMP/apkc-emulador/android"
