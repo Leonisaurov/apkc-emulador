@@ -7,6 +7,47 @@ function recortaACaja(r, c) {
   return ancho > 0 && alto > 0 ? {x,y,ancho,alto} : null;
 }
 
+// La primera pulsación viene del lienzo, no del input HTML; aproximamos la
+// posición en el renglón con la fuente que se aplicó al campo. Las demás
+// pulsaciones y selecciones se dejan al control nativo. Nunca se selecciona
+// toda una cadena sólo por recibir foco.
+export function posicionCaretPorX(texto, x, medir) {
+  const total = texto.length;
+  if (!Number.isFinite(x) || total > 4096 || typeof medir !== 'function') return total;
+  if (x <= 0) return 0;
+  if (typeof Intl.Segmenter !== 'function') return total;
+  // No hacer una resta de avances LTR en texto de dirección mixta. La
+  // siguiente pulsación sobre el input nativo sí tiene su hit-test propio.
+  if (/[\u0590-\u08ff\ufb1d-\ufeff]/u.test(texto)) return total;
+  const limites = [0, ...Array.from(new Intl.Segmenter(undefined,{granularity:'grapheme'}).segment(texto),
+    s => s.index + s.segment.length)];
+  const ancho = medir(texto);
+  if (!Number.isFinite(ancho) || ancho < 0 || x >= ancho) return total;
+  let izq = 0, der = limites.length - 1;
+  while (der - izq > 1) {
+    const mitad = (izq + der) >>> 1, avance = medir(texto.slice(0,limites[mitad]));
+    if (!Number.isFinite(avance)) return total;
+    if (avance < x) izq = mitad;
+    else der = mitad;
+  }
+  const a = medir(texto.slice(0,limites[izq])), b = medir(texto.slice(0,limites[der]));
+  if (!Number.isFinite(a) || !Number.isFinite(b)) return total;
+  return limites[x - a < b - x ? izq : der];
+}
+
+function caretInicial(input, origenX) {
+  if (!Number.isFinite(origenX)) return input.value.length;
+  const caja = input.getBoundingClientRect();
+  if (!(caja.width > 0)) return input.value.length;
+  const s = input.ownerDocument.defaultView?.getComputedStyle(input);
+  if (!s || s.direction !== 'ltr') return input.value.length;
+  const contexto = input.ownerDocument.createElement('canvas').getContext('2d');
+  if (!contexto) return input.value.length;
+  contexto.font = [s.fontStyle,s.fontWeight,s.fontSize,s.fontFamily].join(' ');
+  const inicio = caja.left + (parseFloat(s.borderLeftWidth)||0) + (parseFloat(s.paddingLeft)||0);
+  return posicionCaretPorX(input.value,origenX-inicio,t=>contexto.measureText(t).width);
+}
+
 export function montarCampoEditable(input, {
   activo, cambiar, confirmar, cancelar, perderFoco, diferirBlur = true,
 }) {
@@ -49,15 +90,16 @@ export function montarCampoEditable(input, {
     borderRadius:'0', outline:'none', boxShadow:'none',
   });
   return {
-    abrir({valor, pista = '', etiqueta}) {
+    abrir({valor, pista = '', etiqueta, origenX}) {
       desarmarBlur();
       componiendo = false;
       input.placeholder = pista;
       input.setAttribute('aria-label',etiqueta);
       input.value = valor;
       input.hidden = false;
+      const caret = caretInicial(input,origenX);
       input.focus({preventScroll:true});
-      input.setSelectionRange(0, input.value.length);
+      input.setSelectionRange(caret, caret);
     },
     cerrar() {
       desarmarBlur();

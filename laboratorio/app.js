@@ -436,12 +436,12 @@ function extraerTexto() {
   return actual && actual.sesion === sesion && actual.actividad === modelo?.actividad && valor !== actual.valor
     ? ['--escribir',actual.id+'/'+valor] : [];
 }
-function abrirCampo(r, valor, dialogo = false) {
+function abrirCampo(r, valor, dialogo = false, origenX) {
   const id=dialogo ? r.id : r.idRef;
   if (campo?.id === id && campo.dialogo === dialogo) { textoAndroid.focus({preventScroll:true}); return; }
   campo={id,valor,borrador:valor,dialogo,tipo:r.tipo,recurso:r.id,sesion,actividad:modelo?.actividad};
   if (!colocarCampo()) { cerrarCampo(); return; }
-  editorTexto.abrir({valor, pista:r.pista, etiqueta:r.pista || 'Editar texto del APK'});
+  editorTexto.abrir({valor, pista:r.pista, etiqueta:r.pista || 'Editar texto del APK', origenX});
 }
 function cambiarCampo(valor) {
   const actual = campo;
@@ -634,7 +634,7 @@ async function elegir(e) {
     const z = modal.zona;
     if (z?.editable) {
       if (campo && (campo.id !== z.id || !campo.dialogo)) await orden();
-      abrirCampo(z,z.texto || '',true);
+      abrirCampo(z,z.texto || '',true,e.clientX);
     } else if(z) await orden('--pulsar',z.id);
     else if(modal.cancelar) await orden('--pulsar',modal.cancelar);
     else if(campo) await orden();
@@ -648,7 +648,7 @@ async function elegir(e) {
     const n = nodosAplanados(pintado?.modelo).map(v => v.nodo).find(n => n?.idRef === r.idRef && n.tipo === r.tipo && n.id === r.id);
     const capturas = (modelo.ejecucion?.capturas || []).filter(c =>
       ['TextView.setText', 'usuario.escribir'].includes(c.origen) && (c.idRef || c.id) === r.idRef && typeof c.texto === 'string');
-    abrirCampo(r,capturas.length ? capturas.at(-1).texto : textoEditableDe(r,n));
+    abrirCampo(r,capturas.length ? capturas.at(-1).texto : textoEditableDe(r,n),false,e.clientX);
     return;
   }
   r = oyenteEnPunto(pintado.modelo, pintado.ancho, pintado.alto, x, y, desplazamiento, 0, pintado.rects);

@@ -14,6 +14,14 @@ la misma integración que la superficie Android de Studio.
 - `android-superficie.mjs` monta la superficie autónoma opcional. Su transporte
   tipado jamás recibe una línea de órdenes genérica. `android-session.mjs`
   vigila el dueño y el ciclo de la superficie; cerrar no borra la biblioteca.
+- `campo-editable.js` mantiene el campo nativo sobre el lienzo. Al abrir un
+  EditText que ya tiene texto, deja un cursor colapsado en vez de reemplazar
+  toda la selección. El anfitrión puede pasar `origenX` en píxeles CSS del
+  viewport a `abrir`, para aproximar el cursor mediante los avances del primer
+  renglón (sin partir grafemas). Sin puntero, o si no hay un mapeo LTR fiable,
+  el cursor queda al final. Las selecciones y pulsaciones posteriores, y la
+  composición, siguen siendo las del input. No es un motor de hit-test
+  bidireccional ni de composición nativa Android.
 - `menu-app.js` dibuja el menú publicado por la aplicación, no el de ajustes
   del emulador. Oculta ítems no publicados y distingue deshabilitados. El
   anfitrión vuelve a autorizar el ID contra el modelo vivo antes de enviarlo.

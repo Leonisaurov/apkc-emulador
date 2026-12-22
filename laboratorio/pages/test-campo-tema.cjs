@@ -23,7 +23,7 @@ const servidor = http.createServer((req,res)=>{
       await p.goto('http://127.0.0.1:'+servidor.address().port);
       const got=await p.evaluate(async ({actual})=>{
         const {pintarModelo}=await import('/vista-previa.js');
-        const {montarCampoEditable,posicionarCampoEditable}=await import('/campo-editable.js');
+        const {montarCampoEditable,posicionarCampoEditable,posicionCaretPorX}=await import('/campo-editable.js');
         const canvas=document.querySelector('canvas'), input=document.querySelector('input');
         const calls=[];
         const controller=montarCampoEditable(input,{activo:()=>!input.hidden,cambiar:v=>calls.push(v)});
@@ -73,6 +73,15 @@ const servidor = http.createServer((req,res)=>{
         posicionarCampoEditable(input,canvas,out,{id:item.idRef,tipo:item.tipo,recurso:item.id});
         controller.abrir({valor:'',pista:item.pista,etiqueta:item.pista});
         input.value='abc';input.dispatchEvent(new InputEvent('input'));result.calls=calls;
+        controller.cerrar();
+        // Sin puntero (consumidor compartido) deja caret al final, no una selección destructiva.
+        controller.abrir({valor:'ab😀c',pista:'Hint custom',etiqueta:'Campo'});
+        result.caretSinPuntero=[input.selectionStart,input.selectionEnd];
+        input.setSelectionRange(2,4);input.dispatchEvent(new Event('compositionstart'));
+        result.seleccionComponiendo=[input.selectionStart,input.selectionEnd];
+        controller.cerrar();
+        const ancho=t=>Array.from(t).length*10;
+        result.grafemas=[0,11,19,31,39,50].map(x=>posicionCaretPorX('A😀e\u0301B',x,ancho));
         return result;
       },{actual});
       assert.deepEqual(got.stock,[113,140,32],'unfocused stock tint painted at Android inset');
@@ -88,6 +97,10 @@ const servidor = http.createServer((req,res)=>{
       }
       assert.equal(got.customField.gradient,'none');assert.equal(got.nullField.gradient,'none');
       assert.deepEqual(got.calls,['abc']);
+      assert.deepEqual(got.caretSinPuntero,[5,5]);
+      assert.deepEqual(got.seleccionComponiendo,[2,4]);
+      assert.ok(got.grafemas.every(n=>[0,1,3,5,6].includes(n)),JSON.stringify(got.grafemas));
+      assert.deepEqual(got.grafemas,[0,1,3,5,5,6]);
       if(actual){
         assert.ok(got.real.placeholder);
         assert.equal(got.real.backdrop,'#333333');assert.equal(got.real.raya,null);

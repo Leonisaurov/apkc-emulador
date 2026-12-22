@@ -121,24 +121,49 @@ with ThreadingHTTPServer(('127.0.0.1', 0),
             estilo = field.evaluate('(e)=>{const s=getComputedStyle(e);return [s.backgroundColor,s.color,s.caretColor,s.borderTopWidth,s.animationName]}')
             rgb = 'rgb(' + ', '.join(map(str, tono)) + ')'
             assert estilo[0]==rgb and estilo[1]==estilo[2] and estilo[3:]==['0px','none'], estilo
+            expect(field).to_have_value('Edit here')
+            inicio, fin = field.evaluate('(e)=>[e.selectionStart,e.selectionEnd]')
+            assert 0 < inicio == fin < len('Edit here'), (inicio,fin)
+            page.keyboard.press('Control+a')
             page.keyboard.type('abc')
             page.keyboard.press('ArrowLeft')
             page.keyboard.insert_text('Z')
             expect(field).to_have_value('abZc')
             field.dispatch_event('compositionstart')
+            field.evaluate("""e => {e.value='provisional漢';
+                e.dispatchEvent(new InputEvent('input',{isComposing:true,bubbles:true}));}""")
             field.dispatch_event('keydown', {'key': 'Enter', 'isComposing': True, 'keyCode': 229})
             expect(field).to_be_focused()
-            assert not page.evaluate("commands.some(o => o.includes('--escribir'))")
+            # Las escrituras en vivo que ya estaban pendientes pueden salir.
+            # Nunca se envía el búfer de composición provisional.
+            assert not page.evaluate("commands.some(o => o.some(v => String(v).includes('provisional漢')))")
+            field.evaluate("e=>{e.value='abZc'}")
             field.dispatch_event('compositionend')
             press_painted('SEARCH')
             page.wait_for_function("drawn.has('RECEIVED ABZC') || drawn.has('RECEIVED abZc')")
-            order = page.evaluate("commands.find(o => o.includes('--escribir') && o.includes('--pulsar'))")
-            assert order.index('--escribir') < order.index('--pulsar'), order
-            assert order[order.index('--escribir') + 1].endswith('/abZc'), order
+            orders = page.evaluate("commands.filter(o => o.includes('--escribir') || o.includes('--pulsar'))")
+            assert not any('provisional漢' in str(o) for o in orders)
+            # Una escritura viva puede adelantarse al botón; si se juntan en
+            # una orden, --escribir debe aparecer antes de --pulsar.
+            secuencia = [(a,v) for o in orders for a,v in zip(o,o[1:]) if a in ('--escribir','--pulsar')]
+            ultimo = max(i for i,(a,v) in enumerate(secuencia) if a=='--escribir')
+            assert secuencia[ultimo][1].endswith('/abZc') and ultimo < len(secuencia)-1 and secuencia[-1][0]=='--pulsar',secuencia
             expect(field).to_be_hidden()
 
             press_painted('abZc')
             expect(field).to_have_value('abZc')
+            inicio, fin = field.evaluate('(e)=>[e.selectionStart,e.selectionEnd]')
+            assert 0 < inicio == fin < len('abZc'), (inicio,fin)
+            page.keyboard.type('Q')
+            editada = 'abZc'[:inicio] + 'Q' + 'abZc'[inicio:]
+            expect(field).to_have_value(editada)
+            page.keyboard.press('Enter')
+            expect(field).to_be_hidden()
+            page.wait_for_function('t=>drawn.has(t)', arg=editada)
+            press_painted(editada)
+            expect(field).to_have_value(editada)
+            # Una selección explícita sí reemplaza el texto: tocar inicialmente no.
+            page.keyboard.press('Control+a')
             page.keyboard.type('final')
             page.keyboard.press('Enter')
             expect(field).to_be_hidden()
