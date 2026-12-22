@@ -523,6 +523,7 @@ async function arrancar(file, yaInstalada = false, titular = null, bytesComproba
       // El worker de Studio recuerda la ruta en preview clásico y abre la sesión
       // persistente en la primera orden. El primer modelo se publica desde esa sesión.
       let rom = [], romGuardada = {}, hash = null, identidad = null, avisoBiblioteca = '';
+      let faltaEtiqueta = false;
       let permisosIniciales = [];
       if (globalThis.isSecureContext && globalThis.crossOriginIsolated && globalThis.crypto?.subtle) {
         hash = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),b=>b.toString(16).padStart(2,'0')).join('');
@@ -548,6 +549,8 @@ async function arrancar(file, yaInstalada = false, titular = null, bytesComproba
         try { fichas = await listarInstaladas(); }
         catch (e) { avisoBiblioteca = 'Biblioteca local no disponible: ' + e.message; }
         vigente(turno);
+        faltaEtiqueta = !!identidad && identidad.etiqueta !== identidad.paquete &&
+          fichas.some(f => f.sha256 === hash && f.paquete === identidad.paquete && f.etiqueta === f.paquete);
         let iconos = [];
         if (typeof crypto.randomUUID === 'function') {
           const candidatos = await iconosDeInventario(fichas,
@@ -574,7 +577,7 @@ async function arrancar(file, yaInstalada = false, titular = null, bytesComproba
       const m = await ejecutar(['preview', '--sesion', String(sesion)], turno);
       ultimo = file; presentar(m); marcarApkActiva({hash, archivo: file.name});
       ultimaApertura = {file, yaInstalada, idioma: idiomaArranque[1] || ""};
-      if (identidad && hash && !yaInstalada) {
+      if (identidad && hash && (!yaInstalada || faltaEtiqueta)) {
         try {
           await guardarInstalada(bytes, identidad, hash);
           vigente(turno);

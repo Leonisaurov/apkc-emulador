@@ -66,14 +66,23 @@ export async function guardarInstalada(datos, identidad, suma) {
       !sumaValida.test(suma) || !navigator.locks?.request) throw Error('No se puede guardar el APK localmente.');
   const comprobada = identidadInstalada({ ...identidad, nombre: identidad.etiqueta }, identidad.archivo);
   const ficha = { ...comprobada, version:1, sha256:suma, bytes:datos.length, instalada:Date.now() };
-  const cab = te.encode(JSON.stringify(ficha));
-  if (cab.length > maxCabecera) throw Error('Ficha demasiado grande');
-  const prefijo = new Uint8Array(4);
-  new DataView(prefijo.buffer).setUint32(0, cab.length);
   await navigator.locks.request(bloqueo, async () => {
     const fichas = await listarInstaladas();
-    if (fichas.some(f => f.sha256 === suma)) return;
-    if (fichas.length >= maxApps) throw Error('La biblioteca local admite hasta 64 APKs.');
+    const anterior = fichas.find(f => f.sha256 === suma);
+    if (anterior) {
+      // Solo rellena el nombre de una ficha antigua sin etiqueta al volver
+      // a verificar su APK. Mantiene nombre de archivo, orden e identidad.
+      if (anterior.paquete !== ficha.paquete || anterior.bytes !== ficha.bytes ||
+          anterior.etiqueta !== anterior.paquete ||
+          ficha.etiqueta === ficha.paquete) return;
+      ficha.actividad = anterior.actividad;
+      ficha.archivo = anterior.archivo;
+      ficha.instalada = anterior.instalada;
+    } else if (fichas.length >= maxApps) throw Error('La biblioteca local admite hasta 64 APKs.');
+    const cab = te.encode(JSON.stringify(ficha));
+    if (cab.length > maxCabecera) throw Error('Ficha demasiado grande');
+    const prefijo = new Uint8Array(4);
+    new DataView(prefijo.buffer).setUint32(0, cab.length);
     const d = await directorio();
     const h = await d.getFileHandle(suma + '.apkpack',{create:true});
     const w = await h.createWritable();

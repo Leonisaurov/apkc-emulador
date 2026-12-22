@@ -63,6 +63,36 @@ func TestEmitStandaloneMenuFixtures(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(out, name), apk, 0600); err != nil {
 			t.Fatal(err)
 		}
+		if name == "plain.apk" {
+			m := manifiestoDelContador()
+			m.raiz.attrs[0].texto = "com.hola.etiqueta"
+			app := m.raiz.hijos[0]
+			app.attrs[0].tipo, app.attrs[0].datos = tipoReferencia, 0x7f030000
+			actividad := app.hijos[0]
+			actividad.attrs[0].texto = "com.hola.contador.MainActivity"
+			actividad.attrs = append(actividad.attrs, atributoEscribir{
+				ns: "android", nombre: "label", id: 0x01010001, tipo: tipoCadena, texto: "Otra etiqueta de actividad",
+			})
+			manifestEtiqueta, err := escribeAXML(m)
+			if err != nil {
+				t.Fatal(err)
+			}
+			res := tablaDelContador()
+			res.nombrePaquete = "com.hola.etiqueta"
+			res.global[1] = "Recursos <b>Ω</b>"
+			arscEtiqueta, err := escribeTablaRecursos(res)
+			if err != nil {
+				t.Fatal(err)
+			}
+			apkEtiqueta := zipDeEntradas(t, map[string][]byte{
+				"AndroidManifest.xml": manifestEtiqueta, "res/layout/main.xml": layout,
+				"resources.arsc": arscEtiqueta, "classes.dex": dex,
+			})
+			if err := os.WriteFile(filepath.Join(out, "etiquetas.apk"), apkEtiqueta, 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+
 	}
 
 	reload := filepath.Join(out, "reload")

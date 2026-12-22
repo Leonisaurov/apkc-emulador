@@ -302,25 +302,6 @@ func (s *sesionPreview) preparadorSesion() func(*maquinaDalvik) {
 	}
 }
 
-// etiquetaDeLaApkEnZip lee el manifiesto del apk vivo para el marco que se publica cuando la
-// actividad no tiene layout XML. La sesión no guarda el árbol del arranque, así que lo reconstruye.
-func etiquetaDeLaApkEnZip(zr *zip.Reader, tabla *tablaRecursos) string {
-	datos, err := entradaDeZip(zr, "AndroidManifest.xml")
-	if err != nil {
-		return ""
-	}
-	axml, err := leeAXML(datos)
-	if err != nil {
-		return ""
-	}
-	ctx := &contextoVista{axml: axml, tabla: tabla}
-	arbol, err := ctx.arbol()
-	if err != nil {
-		return ""
-	}
-	return etiquetaDeLaApp(arbol, ctx)
-}
-
 // estabilizaSesion hace por la sesión viva lo que el cierre `estabiliza` de previewinterprete.go:1453
 // hace en una pasada: abre la actividad que dejó pendiente un `startActivity` y vuelve a la anterior
 // si alguien llamó a `finish()`. La máquina que queda delante y su pila se guardan en la sesión para
@@ -837,12 +818,17 @@ func (s *sesionPreview) modeloConLayoutD20(dispatch bool) (*modeloVista, error) 
 	// por actividad exacta y es fail-closed, así que sobre una portada Compose (raíz Column) no
 	// añade nada: ahí la fidelidad del cell ya la aplica `portadaDelApk` → `publicaCompose`.
 	actividadCel := s.paquete + "." + strings.TrimPrefix(nombreActividad, ".")
-	modeloPortada := &modeloVista{Aproximado: true, Paquete: s.paquete,
+	var etiqueta string
+	if arbolManifiesto != nil {
+		etiqueta = etiquetaDeLaApp(arbolManifiesto, ctxManifiesto)
+	}
+	nombre := acotaEtiquetaAplicacion(etiqueta)
+	modeloPortada := &modeloVista{Aproximado: true, Paquete: s.paquete, Nombre: nombre,
 		Pantalla:      rectVista{Ancho: dpPantallaAncho, Alto: dpPantallaAlto},
 		Configuracion: configuracionPreviewDeMaquina(rectVista{Ancho: dpPantallaAncho, Alto: dpPantallaAlto}, s.locale, s.m),
 		Actividad:     actividad, Ejecucion: res, Nativos: nativos}
 	if portadaDelApk(modeloPortada, arbolManifiesto, ctxManifiesto, zr, nombreActividad, res) {
-		barraCelEjemplo(modeloPortada.Raiz, actividadCel, etiquetaDeLaApkEnZip(zr, tabla))
+		barraCelEjemplo(modeloPortada.Raiz, actividadCel, etiqueta)
 		publicaAvisoNativos(modeloPortada)
 		return modeloPortada, nil
 	}
@@ -858,11 +844,10 @@ func (s *sesionPreview) modeloConLayoutD20(dispatch bool) (*modeloVista, error) 
 		}
 		copia := *res
 		copia.Avisos = avisoSinLayoutDevuelve(res.Avisos, actividad)
-		etiqueta := etiquetaDeLaApkEnZip(zr, tabla)
 		raiz := raizSinLayout(etiqueta)
 		barraCelEjemplo(raiz, actividadCel, etiqueta)
 		coloca(raiz, 0, 0, dpPantallaAncho, dpPantallaAlto)
-		modelo := &modeloVista{Aproximado: true, Paquete: s.paquete,
+		modelo := &modeloVista{Aproximado: true, Paquete: s.paquete, Nombre: nombre,
 			Pantalla:      rectVista{Ancho: dpPantallaAncho, Alto: dpPantallaAlto},
 			Configuracion: configuracionPreviewDeMaquina(rectVista{Ancho: dpPantallaAncho, Alto: dpPantallaAlto}, s.locale, s.m),
 			Actividad:     actividad, Layout: "", Raiz: raiz, Icono: icono, Ejecucion: &copia,
@@ -917,7 +902,7 @@ func (s *sesionPreview) modeloConLayoutD20(dispatch bool) (*modeloVista, error) 
 	}
 	// Igual que en la pasada única: la franja se inserta tras el tema y antes de medir y contar,
 	// para que su rect tenga la altura medida y el contador vea el nodo nuevo (§458).
-	barraCelEjemplo(raiz, actividadCel, etiquetaDeLaApkEnZip(zr, tabla))
+	barraCelEjemplo(raiz, actividadCel, etiqueta)
 	coloca(raiz, 0, 0, dpPantallaAncho, dpPantallaAlto)
 	medidasTablaD20(raiz, s.m)
 	if dispatch {
@@ -932,7 +917,7 @@ func (s *sesionPreview) modeloConLayoutD20(dispatch bool) (*modeloVista, error) 
 		}
 	}
 
-	modelo := &modeloVista{Aproximado: true, Paquete: s.paquete,
+	modelo := &modeloVista{Aproximado: true, Paquete: s.paquete, Nombre: nombre,
 		Pantalla:      rectVista{Ancho: dpPantallaAncho, Alto: dpPantallaAlto},
 		Configuracion: configuracionPreviewDeMaquina(rectVista{Ancho: dpPantallaAncho, Alto: dpPantallaAlto}, s.locale, s.m),
 		Actividad:     s.res.Actividad, Layout: ruta, Raiz: raiz, Icono: icono, Ejecucion: s.res,
