@@ -1,0 +1,26 @@
+name: Shared Emulator session contract
+on:
+  push:
+    branches: ['work/dots/A62-shared-harness-ci']
+permissions:
+  contents: read
+jobs:
+  shared:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Install pinned Chromium driver
+        run: |
+          prefix="$RUNNER_TEMP/apkc-shared-browser"
+          npm install --prefix "$prefix" --no-audit --no-fund --ignore-scripts --registry=https://registry.npmjs.org playwright@1.62.1
+          export PLAYWRIGHT_BROWSERS_PATH="$prefix/browsers"
+          node "$prefix/node_modules/playwright/cli.js" install --only-shell --with-deps chromium
+          {
+            printf 'NODE_PATH=%s\n' "$prefix/node_modules"
+            printf 'PLAYWRIGHT_BROWSERS_PATH=%s\n' "$PLAYWRIGHT_BROWSERS_PATH"
+          } >> "$GITHUB_ENV"
+      - name: Check shared controller and isolated session lifecycle
+        run: node laboratorio/test-shared-emulator.cjs
