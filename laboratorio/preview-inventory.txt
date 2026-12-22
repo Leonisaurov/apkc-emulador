@@ -16,6 +16,8 @@ preview_viewtree_test.go
 previewargumentos_test.go
 previewcapturas_test.go
 previewcoloca_test.go
+previewconfigpantalla.go
+previewconfigpantalla_test.go
 previewcoroutines.go
 previewdialogofuera.go
 previewdialogofuera_test.go
@@ -39,6 +41,8 @@ previewmenu_test.go
 previewmetodoexacto.go
 previewmetodoexacto_test.go
 previewnavega_test.go
+previewproyeccionpantalla.go
+previewproyeccionpantalla_test.go
 previewrecargalocal.go
 previewrecargalocal_test.go
 previewreloj_test.go

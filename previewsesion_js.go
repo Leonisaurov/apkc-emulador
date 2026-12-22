@@ -27,6 +27,7 @@ func previewSesion() {
 	set.SetOutput(os.Stderr)
 	idFlag := set.String("sesion", "", "id de la sesión viva del hospedador")
 	pantallaDp := set.String("pantalla-dp", "", "medida mdpi experimental al arrancar")
+	variantesPantalla := set.Bool("variantes-pantalla", false, "selección acotada de recursos de pantalla al arrancar")
 	// La ROM del panel viaja en el ARGV de arranque, igual que en el `preview` de una pasada. Sin
 	// registrar la bandera, el FlagSet de la sesión rechazaría el arranque con un flag desconocido.
 	romFlag := set.String("rom", "", "fichero JSON de la ROM del arranque")
@@ -55,7 +56,7 @@ func previewSesion() {
 		if err != nil {
 			motivo = err.Error()
 		} else if s, err = nuevaSesionPreviewDelEntornoConOpciones(datos,
-			opcionesPreview{pantallaDp: *pantallaDp, rom: *romFlag, iconosLocales: *iconos, perfilSistema: *perfilSistemaFlag, permisos: permisos}); err != nil {
+			opcionesPreview{pantallaDp: *pantallaDp, variantesPantalla: *variantesPantalla, rom: *romFlag, iconosLocales: *iconos, perfilSistema: *perfilSistemaFlag, permisos: permisos}); err != nil {
 			motivo = err.Error()
 		}
 	}

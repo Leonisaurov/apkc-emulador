@@ -1012,13 +1012,14 @@ type contextoVista struct {
 // opcionesPreview es lo que el parseo de `preview` produce. Separarlo del comando permite que la
 // sesión viva parse una orden sin que un error llame a os.Exit y se lleve la máquina por delante.
 type opcionesPreview struct {
-	pantallaDp      string // experimental: medidas mdpi al arrancar, sin cambio en vivo
-	layout          string
-	locale          string
-	perfilSistema   string
-	sinEjecutar     bool
-	guion           []eventoUsuario
-	caracteristicas []string
+	variantesPantalla bool   // selección acotada, explícita, startup mdpi
+	pantallaDp        string // experimental: medidas mdpi al arrancar, sin cambio en vivo
+	layout            string
+	locale            string
+	perfilSistema     string
+	sinEjecutar       bool
+	guion             []eventoUsuario
+	caracteristicas   []string
 	// rom es el fichero de la ROM que se quiere usar; vacío significa la ROM sembrada por defecto.
 	rom           string
 	iconosLocales string
@@ -1714,6 +1715,7 @@ func (l listaDeCaracteristicas) Set(valor string) error {
 // registrarBanderasPreview registra las banderas comunes del comando y de cada orden de la sesión.
 func registrarBanderasPreview(set *flag.FlagSet, o *opcionesPreview) {
 	set.StringVar(&o.pantallaDp, "pantalla-dp", "", "medida mdpi experimental al arrancar, ancho x alto (APK sin variantes de pantalla)")
+	set.BoolVar(&o.variantesPantalla, "variantes-pantalla", false, "selección acotada de recursos de pantalla al arrancar (sin locale/densidad)")
 	set.StringVar(&o.layout, "layout", "", "nombre del recurso layout que se lee (por defecto main)")
 	set.StringVar(&o.locale, "locale", "", "idioma cuyos valores se leen (p. ej. es o es-MX; por defecto los valores base)")
 	set.StringVar(&o.perfilSistema, "perfil-sistema", "", "paquete ZIP de bibliotecas Android del sistema (API/ABI), separado de la ROM de la app")
@@ -1856,6 +1858,7 @@ process is started and nothing is written, so it runs inside the tab.
 `)
 	}
 	pantallaDp := set.String("pantalla-dp", "", "medida mdpi experimental al arrancar, ancho x alto (APK sin variantes de pantalla)")
+	variantesPantalla := set.Bool("variantes-pantalla", false, "selección acotada de recursos de pantalla al arrancar (sin locale/densidad)")
 	layout := set.String("layout", "", "nombre del recurso layout que se lee (por defecto main)")
 	locale := set.String("locale", "", "idioma cuyos valores se leen (p. ej. es o es-MX; por defecto los valores base)")
 	perfilSistema := set.String("perfil-sistema", "", "paquete ZIP de bibliotecas Android del sistema (API/ABI), separado de la ROM de la app")
@@ -1904,7 +1907,7 @@ process is started and nothing is written, so it runs inside the tab.
 	if e := set.Parse(os.Args[2:]); e != nil {
 		err = e
 	} else {
-		o := opcionesPreview{pantallaDp: *pantallaDp, layout: *layout, locale: *locale, perfilSistema: *perfilSistema, sinEjecutar: *sinEjecutar, guion: guion,
+		o := opcionesPreview{pantallaDp: *pantallaDp, variantesPantalla: *variantesPantalla, layout: *layout, locale: *locale, perfilSistema: *perfilSistema, sinEjecutar: *sinEjecutar, guion: guion,
 			rom: *romFichero, iconosLocales: *iconosLocales, guardarRom: *guardarRom, permisos: permisos, caracteristicas: caracteristicas}
 		salida, err = ejecutaPreviewValidado(o, set.Args())
 	}
@@ -2235,7 +2238,11 @@ func modeloVistaDeAPKConOpciones(datos []byte, o opcionesPreview) (*modeloVista,
 	if err != nil {
 		return nil, fmt.Errorf("el apk no es un zip: %w", err)
 	}
-	if err := validaPantallaPreviewZip(zr, pantalla); err != nil {
+	if o.variantesPantalla {
+		if pantalla == pantallaPreviewBase() || o.locale != "" || o.perfilSistema != "" || o.iconosLocales != "" {
+			return nil, fmt.Errorf("--variantes-pantalla requiere medida no predeterminada y ningún locale/perfil de sistema/icono externo")
+		}
+	} else if err := validaPantallaPreviewZip(zr, pantalla); err != nil {
 		return nil, err
 	}
 	var perfilSistema *nativearm64.AndroidGuestSystemProfile
@@ -2278,7 +2285,14 @@ func modeloVistaDeAPKConOpciones(datos []byte, o opcionesPreview) (*modeloVista,
 		}
 	}
 
-	if err := validaPantallaPreviewRecursos(tabla, pantalla); err != nil {
+	var proyeccion *proyeccionPantalla
+	if o.variantesPantalla {
+		proyeccion, err = proyectaRecursosPantalla(tabla, zr, perfilPantallaDePreview(pantalla))
+		if err != nil {
+			return nil, err
+		}
+		tabla = proyeccion.tabla
+	} else if err := validaPantallaPreviewRecursos(tabla, pantalla); err != nil {
 		return nil, err
 	}
 	ctxManifiesto := &contextoVista{axml: axmlManifiesto, tabla: tabla}
@@ -2419,6 +2433,7 @@ func modeloVistaDeAPKConOpciones(datos []byte, o opcionesPreview) (*modeloVista,
 					}
 					prog.androidSystemProfile = perfilSistema
 					prog.pantallaPreview = pantalla
+					prog.proyeccionPantalla = proyeccion
 					prog.serviciosDeclarados = servicios
 					prog.caracteristicasSistema = make(map[string]bool, len(o.caracteristicas))
 					for _, caracteristica := range o.caracteristicas {
@@ -2427,6 +2442,10 @@ func modeloVistaDeAPKConOpciones(datos []byte, o opcionesPreview) (*modeloVista,
 				}, cargadorNativoARM64ConPerfil(zr, perfilSistema))
 			if errEventos != nil {
 				return nil, errEventos
+			}
+			if proyeccion != nil && modelo.Ejecucion != nil && modelo.Ejecucion.maquina != nil &&
+				modelo.Ejecucion.maquina.tabla != proyeccion.tabla {
+				return nil, fmt.Errorf("variantes de pantalla: tabla de ejecución incoherente")
 			}
 			// la pantalla que se pinta es la que quedó delante tras la navegación, no la lanzadora
 			if modelo.Ejecucion != nil && len(modelo.Ejecucion.Pantallas) > 1 &&

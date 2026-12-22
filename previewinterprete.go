@@ -953,16 +953,17 @@ type claseDalvik struct {
 
 // programaDalvik es el dex cargado como programa: clases con sus métodos y sus estáticos.
 type programaDalvik struct {
-	pantallaPreview   rectVista // inmutable durante una sesión de APK
-	booleanBoxesD217  [2]*objetoDalvik
-	inputDevices      map[int32]*objetoDalvik
-	inputManager      *objetoDalvik
-	configurarMaquina func(*maquinaDalvik)
-	apkRecursosVivos  *zip.Reader
-	tablaRecursosViva *tablaRecursos
-	dex               *dexFile
-	dexes             []*dexFile
-	clases            map[string]*claseDalvik
+	pantallaPreview    rectVista           // inmutable durante una sesión de APK
+	proyeccionPantalla *proyeccionPantalla // tabla seleccionada al arranque; sin recarga
+	booleanBoxesD217   [2]*objetoDalvik
+	inputDevices       map[int32]*objetoDalvik
+	inputManager       *objetoDalvik
+	configurarMaquina  func(*maquinaDalvik)
+	apkRecursosVivos   *zip.Reader
+	tablaRecursosViva  *tablaRecursos
+	dex                *dexFile
+	dexes              []*dexFile
+	clases             map[string]*claseDalvik
 	// androidSystemProfile is shared by activities and survives machine recreation for this app run.
 	androidSystemProfile *nativearm64.AndroidGuestSystemProfile
 	// serviciosDeclarados es la lista del manifiesto instalado. Context no puede crear servicios

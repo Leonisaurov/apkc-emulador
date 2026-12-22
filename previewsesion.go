@@ -288,7 +288,9 @@ func (s *sesionPreview) preparadorSesion() func(*maquinaDalvik) {
 			return
 		}
 		var tabla *tablaRecursos
-		if arsc, err := entradaDeZip(zr, "resources.arsc"); err == nil {
+		if m.prog.proyeccionPantalla != nil {
+			tabla = m.prog.proyeccionPantalla.tabla
+		} else if arsc, err := entradaDeZip(zr, "resources.arsc"); err == nil {
 			tabla, err = leeTabla(arsc)
 			if err == nil && s.locale != "" {
 				tabla.locale = s.locale
@@ -787,7 +789,12 @@ func (s *sesionPreview) modeloConLayoutD20(dispatch bool) (*modeloVista, error) 
 	}
 	nativos := inventarioNativoDeLaAPK(zr)
 	var tabla *tablaRecursos
-	if arsc, err := entradaDeZip(zr, "resources.arsc"); err == nil {
+	if s.m.prog.proyeccionPantalla != nil {
+		tabla = s.m.prog.proyeccionPantalla.tabla
+		if s.m.tabla != tabla || (s.m.tablaInflado != nil && s.m.tablaInflado != tabla) {
+			return nil, fmt.Errorf("variantes de pantalla: tabla de sesión incoherente")
+		}
+	} else if arsc, err := entradaDeZip(zr, "resources.arsc"); err == nil {
 		if tabla, err = leeTabla(arsc); err != nil {
 			return nil, err
 		}
@@ -1040,7 +1047,7 @@ func (s *sesionPreview) ejecutaOrden(id any, argv []string, escribir func(string
 	argvSinPTY, eventosPTY, errPTY := extraeOrdenesPTY(argv)
 	argvLimpio, recursos, errRecursos := extraeIntercambiarRecursos(argvSinPTY)
 	o, posicionales, err := parsePreview(argvLimpio)
-	if err == nil && o.pantallaDp != "" {
+	if err == nil && (o.pantallaDp != "" || o.variantesPantalla) {
 		err = fmt.Errorf("--pantalla-dp solo se acepta al arrancar; reinicie la sesión explícitamente")
 	}
 	if err == nil && errPTY != nil {
