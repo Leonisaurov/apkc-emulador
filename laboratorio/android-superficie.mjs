@@ -1,3 +1,4 @@
+import {montarPerfilInvitado,perfilInvitadoValido} from "./perfil-invitado.mjs";
 import {crearControlLocaleApp} from "./locale-app.js";
 import {montarMarcoGuardado,espacioMarcoGuardado} from "./marco-guardado.mjs";
 import {montarDesplazamientoGuardado} from "./desplazamiento-guardado.mjs";
@@ -7,7 +8,7 @@ import {mountEmulatorControls,montarLimitacionesAndroid,montarRegistroInvitadoAn
 
 // Surface only. The owner supplies the APK reference, rendering policy and
 // transport; no cross-frame bridge, network, worker creation or OPFS here.
-export function montarSuperficieAndroid(root, {clave, transporte, obtenerReferencia, pintar, vistaEnPunto, referenciaReinicio, adaptarMenu, elegirRecursos, adaptarPermisos, pantallaCompleta=false, edicionTexto=false,dialogos=false,marcoFijo=false,locale=false} = {}) {
+export function montarSuperficieAndroid(root, {clave, transporte, obtenerReferencia, pintar, vistaEnPunto, referenciaReinicio, adaptarMenu, elegirRecursos, adaptarPermisos, pantallaCompleta=false, edicionTexto=false,dialogos=false,marcoFijo=false,locale=false,prepararPerfil} = {}) {
   if (!root?.ownerDocument || ![obtenerReferencia,pintar,vistaEnPunto].every(fn=>typeof fn==="function"))
     throw new TypeError("Faltan los adaptadores de la superficie Android.");
   const controller=crearSesionAndroid({clave,transporte});
@@ -68,8 +69,8 @@ export function montarSuperficieAndroid(root, {clave, transporte, obtenerReferen
   root.append(dom);
   const listeners=new AbortController();
   let dibujo=null, modeloDibujado=null, pending=false, ultimaMedida="", error="";
-  let disposing=null, referenciaActiva=null, campo=null, guardando=null,marcoGuardado=null;
-  function cerrarCampo() {campo=null;guardando=null;editorTexto?.cerrar();}
+  let disposing=null, referenciaActiva=null, campo=null, guardando=null,marcoGuardado=null,perfilControl=null;
+  function cerrarCampo() {campo=null;guardando=null;editorTexto?.cerrar();perfilControl?.actualizar();}
   function posicionCampo(){
     if(!campo||!dibujo?.valida)return false;
     const r=(dibujo.rects||[]).find(z=>z.idRef===campo.vista&&z.tipo===campo.tipo&&(z.id||"")===campo.recurso);
@@ -86,6 +87,7 @@ export function montarSuperficieAndroid(root, {clave, transporte, obtenerReferen
     campo={...encontrado.campo,borrador:encontrado.campo.valor,modelo:s.modelo,sesion:s.sesion};
     if(!posicionCampo()){cerrarCampo();return false;}
     editorTexto.abrir({valor:campo.valor,pista:campo.pista,etiqueta:campo.pista||"Editar texto Android",origenX:e.clientX});
+    perfilControl?.actualizar();
     return true;
   }
   async function guardarCampo(mantener=false){
@@ -107,6 +109,39 @@ export function montarSuperficieAndroid(root, {clave, transporte, obtenerReferen
     }catch(e){cerrarCampo();throw e;}
     finally{guardando=null;entrada.readOnly=false;if(campo&&!posicionCampo())cerrarCampo();}
   }
+  const puedePerfil=perfil=>{
+    const s=controller.estado();
+    return perfilInvitadoValido(perfil)&&s.visible&&s.fase==="lista"&&!pending&&!s.ocupada&&!!referenciaActiva&&!campo&&
+      !idioma?.valor()&&s.modelo?.configuracion?.locale==="default"&&perfil!==(referenciaActiva.perfil||"");
+  };
+  if(reiniciar&&typeof prepararPerfil==="function"){
+    perfilControl=montarPerfilInvitado(botones,{
+      signal:listeners.signal,puede:puedePerfil,alCambiar:()=>marcoGuardado?.refrescar(),
+      async comprobar(perfil,signal){
+        if(!puedePerfil(perfil))throw Error("El perfil requiere una sesión estable y predeterminada de idioma.");
+        const s=controller.estado(),ref=referenciaActiva;
+        const preparada=await prepararPerfil({referencia:ref,perfil,sesion:s.sesion,modelo:s.modelo,signal});
+        signal.throwIfAborted();
+        if(!preparada||preparada.perfil!==perfil)throw Error("El adaptador no confirmó la medida solicitada.");
+        if(!puedePerfil(perfil)||referenciaActiva!==ref||controller.estado().modelo!==s.modelo||controller.estado().sesion!==s.sesion)
+          throw Error("La APK cambió durante la comprobación.");
+        return {s,ref,preparada};
+      },
+      async confirmar(perfil,p){
+        if(!puedePerfil(perfil)||referenciaActiva!==p.ref||controller.estado().modelo!==p.s.modelo||controller.estado().sesion!==p.s.sesion)
+          throw Error("Comprobación obsoleta; la sesión no cambió.");
+        pending=true;error="";actualizar();
+        try{
+          await controller.abrir(referenciaConIdioma(p.preparada));
+          if(!disposing)referenciaActiva=p.preparada;
+        }catch(e){
+          error="La APK no pudo reiniciarse con el perfil seleccionado.";
+          throw Error(error);
+        }finally{pending=false;if(!disposing)actualizar();}
+      },
+    });
+  }
+  idiomaCaja?.addEventListener("change",()=>perfilControl?.actualizar(),{signal:listeners.signal});
   const editorTexto=entrada?montarCampoEditable(entrada,{
     activo:()=>!!campo,
     cambiar:valor=>{if(campo&&!guardando)campo.borrador=valor;},
@@ -195,6 +230,7 @@ export function montarSuperficieAndroid(root, {clave, transporte, obtenerReferen
   }
   function actualizar(s=controller.estado()) {
     idioma?.actualizar(pending||s.ocupada,s.fase==="lista"?s.modelo?.configuracion?.locale:null);
+    perfilControl?.actualizar();
     abrir.disabled=pending||s.fase==="lista";
     cerrar.disabled=pending||s.fase!=="lista";
     if(reiniciar)
@@ -265,6 +301,10 @@ export function montarSuperficieAndroid(root, {clave, transporte, obtenerReferen
   reiniciar?.addEventListener("click",event=>{
     if(!event.isTrusted||reiniciar.disabled)return;
     const ref=referenciaActiva;
+    if(ref?.perfil&&idioma?.valor()){
+      error="El perfil invitado experimental no combina idioma: elige Predeterminado o restablece el perfil.";
+      actualizar();return;
+    }
     cerrarCampo();void operar(()=>controller.abrir(referenciaConIdioma(ref)),"No se pudo reiniciar la misma APK.");
   },{signal:listeners.signal});
   cerrar.addEventListener("click",()=>void operar(async()=>{
@@ -380,10 +420,11 @@ export function montarSuperficieAndroid(root, {clave, transporte, obtenerReferen
     visible:controller.visible,
     dispose(){
       if(disposing)return disposing;
+      const finPerfil=perfilControl?.dispose()||Promise.resolve();
       cerrarCampo();listeners.abort();observe?.disconnect();unsub();toolbar.dispose();permisos?.dispose();limitaciones.dispose();registroInvitado.dispose();
       if(pantalla&&ampliada())void reducirPantalla().catch(()=>{});
       dom.remove();
-      disposing=controller.destruir();
+      disposing=Promise.all([controller.destruir(),finPerfil]).then(()=>{});
       return disposing;
     },
   });

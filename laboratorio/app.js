@@ -1,3 +1,5 @@
+import {argumentosPerfilInvitado,perfilInvitadoValido,modeloConfirmaPerfil} from "./perfil-invitado.mjs";
+import {preflightPerfilInvitado} from "./preflight-perfil-invitado.mjs";
 import { crearOfertaCompartida, materializarArchivoCompartido, retirarArchivoCompartido } from './archivo-compartido.mjs';
 import { montarPanelArchivoCompartido } from './panel-archivo-compartido.mjs';
 import { montarCampoEditable, posicionarCampoEditable, campoModeloGuardado, textoGuardadoValido } from './campo-editable.js';
@@ -488,6 +490,7 @@ window.visualViewport?.addEventListener('resize',()=>{if(campo)colocarCampo();})
 window.visualViewport?.addEventListener('scroll',()=>{if(campo)colocarCampo();});
 async function arrancar(file, yaInstalada = false, titular = null, bytesComprobados = null) {
   const idiomaArranque = titular?argumentosLocaleApp(titular.locale):localeApp.argumentos();
+  const perfilArranque=argumentosPerfilInvitado(titular?.perfil||"");
   return trabajo(async turno => {
     // Capturar una elección explícita antes de cualquier await y consumirla incluso si la APK falla.
     const modoPermisosAlAbrir = modoCompartido ? null
@@ -530,7 +533,7 @@ async function arrancar(file, yaInstalada = false, titular = null, bytesComproba
           if (!romGuardada || typeof romGuardada !== 'object' || Array.isArray(romGuardada))
             throw Error('El estado guardado del APK no es válido.');
         }
-        const estatico = await ejecutar(['preview', '--sin-ejecutar', rutaAPK], turno);
+        const estatico = await ejecutar(['preview', '--sin-ejecutar', ...perfilArranque, rutaAPK], turno);
         if (modoPermisosAlAbrir === 'todos') {
           permisosIniciales = argumentosPermisosAlAbrir(estatico.paquete, estatico.permisosSimulados);
           if (!permisosIniciales.length) avisoBiblioteca = 'Esta APK no declara almacenamiento virtual configurable';
@@ -546,7 +549,7 @@ async function arrancar(file, yaInstalada = false, titular = null, bytesComproba
         catch (e) { avisoBiblioteca = 'Biblioteca local no disponible: ' + e.message; }
         vigente(turno);
         let iconos = [];
-        if (typeof crypto.randomUUID === 'function') {
+        if (!perfilArranque.length && typeof crypto.randomUUID === 'function') {
           const candidatos = await iconosDeInventario(fichas,
             identidad && {...identidad, sha256:hash, bytes:bytes.length, datos:bytes});
           vigente(turno);
@@ -566,7 +569,7 @@ async function arrancar(file, yaInstalada = false, titular = null, bytesComproba
         rom = ['--rom', rutaInicio];
         if (iconos.length) rom.push('--iconos-locales', nonceIconos);
       }
-      await ejecutar(['preview', ...permisosIniciales, ...idiomaArranque, ...rom, rutaAPK], turno);
+      await ejecutar(['preview', ...permisosIniciales, ...idiomaArranque, ...perfilArranque, ...rom, rutaAPK], turno);
       sesion++;
       const m = await ejecutar(['preview', '--sesion', String(sesion)], turno);
       ultimo = file; presentar(m); marcarApkActiva({hash, archivo: file.name});
@@ -970,6 +973,25 @@ async function prepararSuperficieCompartida() {
   const exige = ficha => {
     if (!propia(ficha)) throw Error('No se pudo verificar la sesión de esta APK.');
   };
+  // The token binds the selected immutable bytes, profile and current APK.
+  // Neither the live Worker nor its OPFS is used during preflight.
+  const preparados=new WeakMap();
+  async function prepararPerfil({referencia,perfil,sesion:control,modelo:vista,signal}){
+    const ficha=titularCompartido;
+    if(!perfilInvitadoValido(perfil)||!ficha||ficha.control!==control||
+       !propia(ficha)||referencia?.hash!==ficha.hash||modelo!==vista||
+       modelo?.configuracion?.locale!=="default")throw Error("APK o idioma obsoleto.");
+    const archivo=ultimo,bytes=new Uint8Array(await archivo.arrayBuffer());
+    signal.throwIfAborted();
+    const hash=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),b=>b.toString(16).padStart(2,"0")).join("");
+    if(!propia(ficha)||hash!==ficha.hash||modelo!==vista)throw Error("Los bytes activos cambiaron.");
+    await preflightPerfilInvitado(bytes,perfil,vista.paquete,signal);
+    signal.throwIfAborted();
+    if(!propia(ficha)||modelo!==vista)throw Error("La sesión Android cambió durante la comprobación.");
+    const prueba=Object.freeze({});
+    preparados.set(prueba,{hash,perfil,archivo,bytes,paquete:vista.paquete});
+    return Object.freeze({hash,perfil,prueba});
+  }
   function capaSinPulsos(dibujo,x,y) {
     if (!dibujo?.valida || dibujo.modelo?.dialogoVista || dibujo.modelo?.ejecucion?.menu?.abierto) return null;
     const arriba = dibujo.decor?.arriba || 0, abajo = dibujo.decor?.abajo || 0;
@@ -982,6 +1004,7 @@ async function prepararSuperficieCompartida() {
     const {montarSuperficieAndroid} = await import('./android-superficie.mjs');
     const panel = montarSuperficieAndroid($('montaje-compartido'), {
       clave:'laboratorio-compartido',
+      prepararPerfil,
       locale:true,
       marcoFijo:true,
       pantallaCompleta:true,
@@ -1003,18 +1026,25 @@ async function prepararSuperficieCompartida() {
             throw Error('Selecciona una APK instalada o cierra la sesión anterior.');
           const locale=referencia?.locale;
           if(!localeAppValido(locale))throw Error('Idioma Android no admitido.');
-          const ficha = {control,hash,locale,identidad:null,apertura:null};
+          const perfil=referencia?.perfil??"";
+          if(!perfilInvitadoValido(perfil)||perfil&&locale)throw Error('Perfil/idioma Android no admitido.');
+          const preparada=referencia?.prueba?preparados.get(referencia.prueba):null;
+          if((perfil||referencia?.prueba)&&(!preparada||preparada.hash!==hash||preparada.perfil!==perfil))
+            throw Error('Falta comprobación de los mismos bytes.');
+          const ficha = {control,hash,locale,perfil,identidad:null,apertura:null};
           titularCompartido = ficha;
           ficha.apertura = (async()=>{
             try {
               signal.throwIfAborted();
-              await arrancar(()=>abrirInstalada(hash),true,ficha);
+              if(preparada)await arrancar(preparada.archivo,true,ficha,preparada.bytes);
+              else await arrancar(()=>abrirInstalada(hash),true,ficha);
             } finally {
               if (host.activo() && ultimo && apkActiva?.hash === hash)
                 ficha.identidad = {generacion:host.generacion(),sesion,archivo:ultimo.name};
             }
             exige(ficha);
             if(modelo?.configuracion?.locale!==(locale||"default"))throw Error('El invitado no confirmó el idioma.');
+            if(perfil&&!modeloConfirmaPerfil(modelo,perfil))throw Error('El invitado no confirmó el perfil.');
             return modelo;
           })();
           return ficha.apertura;

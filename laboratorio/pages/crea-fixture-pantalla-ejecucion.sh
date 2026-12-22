@@ -35,6 +35,10 @@ XML
 <resources><string name="probe">$marca</string><dimen name="probe">${indice}0dp</dimen><style name="Probe"><item name="android:textColor">$color</item><item name="android:textSize">${indice}0sp</item></style><string-array name="probe"><item>$marca</item></string-array></resources>
 XML
 done
+if [[ "${APKC_PREFLIGHT_NEGATIVO:-}" == 1 ]]; then
+ mkdir -p "$work/res/values-night"
+ printf '<resources><string name="probe">NIGHT_UNSUPPORTED</string></resources>\n' >"$work/res/values-night/probe.xml"
+fi
 "$aapt2" compile --dir "$work/res" -o "$work/res.zip"
 "$aapt2" link --manifest "$work/AndroidManifest.xml" -I "$jar" --min-sdk-version 13 --target-sdk-version 34 --java "$work/gen" -o "$work/base.apk" "$work/res.zip"
 cat >"$work/MainActivity.java" <<'JAVA'

@@ -1,6 +1,6 @@
 // Transporte privado del laboratorio al worker original de Studio. La raíz OPFS
 // es distinta de la del editor; no se montan proyectos ni se instala un puente de red.
-export function crearHost(aviso = () => {}, alCerrar = () => {}) {
+export function crearHost(aviso = () => {}, alCerrar = () => {}, {raizPrivada}={}) {
   let worker = null, siguiente = 0, arranque = null, generacion = 0;
   const pendientes = new Map();
   function cerrar(motivo = 'Emulador apagado') {
@@ -53,7 +53,7 @@ export function crearHost(aviso = () => {}, alCerrar = () => {}) {
       propio.onerror = e => { if (worker === propio) cerrar(e.message || 'Error del worker'); };
       propio.onmessageerror = () => { if (worker === propio) cerrar('Mensaje ilegible del worker'); };
       const origen = await navigator.storage.getDirectory();
-      const raiz = await origen.getDirectoryHandle('apkc-laboratorio-v1', { create: true });
+      const raiz = raizPrivada || await origen.getDirectoryHandle('apkc-laboratorio-v1', { create: true });
       if (worker !== propio) throw Error('Arranque cancelado');
       await pedir({ tipo: 'raiz', raiz });
     };
