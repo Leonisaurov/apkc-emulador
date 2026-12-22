@@ -180,48 +180,7 @@ jobs:
           test ! -e "$src"
           trap 'rm -f -- "$src"' EXIT
           cp "$fixture/espaciado-modelo.go.txt" "$src"
-          (cd web-pages-build/apkc; ESPACIADO_XML="$fixture/espaciado.xml" ESPACIADO_MODELO="$modelo" go test -mod=readonly -count=1 -run '^TestEmitDisenoEspaciado with a public synthetic APK
-        run: |
-          set -euo pipefail
-          build_tools="$ANDROID_HOME/build-tools/35.0.0"
-          platform="$ANDROID_HOME/platforms/android-35"
-          sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
-          if [[ ! -x "$build_tools/aapt2" || ! -s "$platform/android.jar" || ! -s "$build_tools/lib/d8.jar" ]]; then
-            "$sdkmanager" "build-tools;35.0.0" "platforms;android-35"
-          fi
-          work="$(mktemp -d "$RUNNER_TEMP/share-fixture.XXXXXX")"
-          trap 'rm -rf -- "$work"' EXIT
-          curl --fail --silent --show-error --location --proto '=https' --retry 3 \
-            https://dl.google.com/dl/android/maven2/com/android/support/support-compat/28.0.0/support-compat-28.0.0.aar \
-            --output "$work/support.aar"
-          printf '%s  %s\n' e17e3b01dbea3f9ea1c86943292f903ca93d2231c6242e456e0b6a9c5817118a \
-            "$work/support.aar" | sha256sum -c -
-          unzip -p "$work/support.aar" classes.jar >"$work/file-provider.jar"
-          AAPT2="$build_tools/aapt2" ANDROID_JAR="$platform/android.jar" \
-            FILE_PROVIDER_JAR="$work/file-provider.jar" R8_JAR="$build_tools/lib/d8.jar" \
-            bash laboratorio/pages/crea-fixture-share.sh "$work/fixture"
-          "$RUNNER_TEMP/emulator-browser/bin/python" laboratorio/pages/smoke-share-bridge.py \
-            "$RUNNER_TEMP/apkc-emulador" "$work/fixture/share-fixture.apk" "$work/fixture/expected.txt"
-          "$RUNNER_TEMP/emulator-browser/bin/python" laboratorio/pages/smoke-share-bridge.py \
-            "$RUNNER_TEMP/apkc-emulador" "$work/fixture/share-fixture.apk" "$work/fixture/expected.txt" --max-size
-      - uses: actions/upload-pages-artifact@7b1f4a764d45c48632c6b24a0339c27f5614fb0b
-        with:
-          path: ${{ runner.temp }}/apkc-emulador
-  deploy:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/github-pages-preview' && contains(github.event.head_commit.message, '[deploy-pages]')
-    needs: build
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: read
-      pages: write
-      id-token: write
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    steps:
-      - uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e
-        id: deployment
- .)
+          (cd web-pages-build/apkc; ESPACIADO_XML="$fixture/espaciado.xml" ESPACIADO_MODELO="$modelo" go test -mod=readonly -count=1 -run '^TestEmitDisenoEspaciado$' .)
           node "$fixture/prueba-espaciado.cjs" "$modelo"
           CHROME="$(command -v google-chrome)" node "$fixture/prueba-espaciado-browser.cjs" "$modelo"
           APKC_PRUEBA_TACTIL=1 CHROME="$(command -v google-chrome)" node "$fixture/prueba-espaciado-browser.cjs" "$modelo"
