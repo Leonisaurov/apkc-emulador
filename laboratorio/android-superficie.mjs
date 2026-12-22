@@ -1,10 +1,10 @@
 import {crearSesionAndroid} from "./android-session.mjs";
 import {montarCampoEditable,posicionarRectEditable,campoGuardadoEnPunto,campoModeloGuardado,textoGuardadoValido} from "./campo-editable.js";
-import {mountEmulatorControls,montarLimitacionesAndroid,montarRegistroInvitadoAndroid} from "./shared-emulator.mjs";
+import {mountEmulatorControls,montarLimitacionesAndroid,montarRegistroInvitadoAndroid,objetivoDialogoAndroid,dialogoModeloAndroid,dialogoAutorizaAccion} from "./shared-emulator.mjs";
 
 // Surface only. The owner supplies the APK reference, rendering policy and
 // transport; no cross-frame bridge, network, worker creation or OPFS here.
-export function montarSuperficieAndroid(root, {clave, transporte, obtenerReferencia, pintar, vistaEnPunto, referenciaReinicio, adaptarMenu, elegirRecursos, adaptarPermisos, pantallaCompleta=false, edicionTexto=false} = {}) {
+export function montarSuperficieAndroid(root, {clave, transporte, obtenerReferencia, pintar, vistaEnPunto, referenciaReinicio, adaptarMenu, elegirRecursos, adaptarPermisos, pantallaCompleta=false, edicionTexto=false,dialogos=false} = {}) {
   if (!root?.ownerDocument || ![obtenerReferencia,pintar,vistaEnPunto].every(fn=>typeof fn==="function"))
     throw new TypeError("Faltan los adaptadores de la superficie Android.");
   const controller=crearSesionAndroid({clave,transporte});
@@ -184,7 +184,7 @@ export function montarSuperficieAndroid(root, {clave, transporte, obtenerReferen
     if(reiniciar)
       reiniciar.disabled=pending||s.ocupada||!s.visible||s.fase!=="lista"||!referenciaActiva;
     menu?.actualizar(s.modelo?.ejecucion?.menu,
-      s.visible&&s.fase==="lista"&&!!s.modelo&&!s.modelo.dialogoVista,pending||s.ocupada);
+      s.visible&&s.fase==="lista"&&!!s.modelo&&!dialogoModeloAndroid(s.modelo),pending||s.ocupada);
     const modeloPermisos=s.visible&&s.fase==="lista"?s.modelo:null;
     permisos?.actualizar(s.sesion,modeloPermisos?.paquete,modeloPermisos?.ejecucion?.permisosSimulados,pending||s.ocupada);
     limitaciones.actualizar(modeloPermisos);
@@ -271,6 +271,21 @@ export function montarSuperficieAndroid(root, {clave, transporte, obtenerReferen
       return {x:(event.clientX-bounds.left)*dibujo.ancho/bounds.width,y:(event.clientY-bounds.top)*dibujo.alto/bounds.height};
     };
     const p=punto();if(!p)return;
+    // La capa modal consume el toque incluso cuando no hay zona accionable.
+    // No se usa el hit-test de Activity ni se abre un campo que esté debajo.
+    if(dialogoModeloAndroid(s.modelo)||dibujo.modelo?.dialogoVista){
+      const modal=objetivoDialogoAndroid(dibujo,p);
+      if(!dialogos||!dibujo.valida||!modal||modal.zona?.editable)return;
+      const vista=modal.zona?.id||modal.cancelar;
+      const limites=dibujo.dialogo?.limites;
+      if(modal.zona&&(!limites||p.x<limites.x||p.y<limites.y||
+          p.x>=limites.x+limites.ancho||p.y>=limites.y+limites.alto))return;
+      if(!dialogoAutorizaAccion(s.modelo,vista))return;
+      cerrarCampo();
+      void operar(()=>controller.ordenar(s.sesion,"dialogo",{vista,actividad:s.modelo.actividad,
+        paquete:s.modelo.paquete}),"Android no respondió al diálogo.");
+      return;
+    }
     const editable=entrada&&campoGuardadoEnPunto(dibujo,s.modelo,p.x,p.y);
     if(editable&&!campo){abrirCampo(event,p.x,p.y);return;}
     if(editable?.campo&&campo?.vista===editable.campo.vista){entrada.focus({preventScroll:true});return;}

@@ -94,6 +94,25 @@ export function mountEmulatorControls(root, adapters, { existing = null, reportS
   });
 }
 
+// El estado crudo del intérprete no contiene necesariamente dialogoVista (que
+// es una capa preparada por el pintor). La última entrada es la única activa.
+export function dialogoModeloAndroid(modelo) {
+  const pila=modelo?.ejecucion?.dialogos;
+  return (Array.isArray(pila)&&pila.length?pila.at(-1):
+    modelo?.ejecucion?.dialogo||modelo?.dialogo||modelo?.dialogoVista)||null;
+}
+
+// Solo rutas declaradas por el diálogo superior; nunca vistas de Activity
+// ni campos editables. La revisión de la máquina se verifica en el hospedador.
+export function dialogoAutorizaAccion(modelo, vista) {
+  const d=dialogoModeloAndroid(modelo);
+  if(!d||typeof vista!=="string")return false;
+  if(/^dialogo\/afuera-[1-9]\d{0,19}$/.test(vista))return vista===d.cancelarFuera;
+  if(!/^dialogo\/(positivo|negativo|neutro|item-[0-9]{1,9}|vista-[0-9a-f]{8})$/.test(vista))return false;
+  const tipo=vista.slice("dialogo/".length);
+  return Array.isArray(d.botones)&&d.botones.filter(b=>b?.tipo===tipo&&typeof b.texto==="string").length===1;
+}
+
 // Modal geometry is taken only from the current painted frame. A modal still
 // captures clicks outside its controls; those clicks never reach the Activity below.
 export function objetivoDialogoAndroid(dibujo, {x,y} = {}) {

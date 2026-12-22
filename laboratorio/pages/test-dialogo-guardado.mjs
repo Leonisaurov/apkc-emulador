@@ -1,0 +1,16 @@
+import assert from "node:assert/strict";
+import {dialogoModeloAndroid,dialogoAutorizaAccion,objetivoDialogoAndroid} from "../shared-emulator.mjs";
+const anterior={cancelarFuera:"dialogo/afuera-1",botones:[{tipo:"positivo",texto:"A"}]};
+const superior={botones:[{tipo:"negativo",texto:"B"},{tipo:"item-2",texto:"C"},{tipo:"vista-000000ff",texto:"D"}]};
+const m={ejecucion:{dialogos:[anterior,superior]},dialogo:anterior};
+assert.equal(dialogoModeloAndroid(m),superior);
+for(const v of ["dialogo/positivo","dialogo/afuera-1","id/pulsar","dialogo-campo-1","dialogo/../negativo"])assert.equal(dialogoAutorizaAccion(m,v),false,v);
+for(const v of ["dialogo/negativo","dialogo/item-2","dialogo/vista-000000ff"])assert.equal(dialogoAutorizaAccion(m,v),true,v);
+assert.equal(dialogoAutorizaAccion({dialogo:anterior},"dialogo/afuera-1"),true);
+assert.equal(dialogoAutorizaAccion({dialogo:{botones:[superior.botones[0],superior.botones[0]]}},"dialogo/negativo"),false);
+const dibujo={modelo:{dialogoVista:anterior},dialogo:{zonas:[{id:"dialogo/positivo",x:20,y:20,ancho:10,alto:10}],fondo:{x:0,y:0,ancho:100,alto:100},limites:{x:10,y:10,ancho:40,alto:40}}};
+assert.equal(objetivoDialogoAndroid(dibujo,{x:25,y:25}).zona.id,"dialogo/positivo");
+assert.equal(objetivoDialogoAndroid(dibujo,{x:15,y:15}).cancelar,undefined);
+assert.equal(objetivoDialogoAndroid(dibujo,{x:60,y:60}).cancelar,"dialogo/afuera-1");
+assert.equal(objetivoDialogoAndroid({...dibujo,modelo:{dialogoVista:superior}},{x:60,y:60}).cancelar,undefined);
+console.log("Diálogo guardado: modelo superior, IDs únicos y geometría canónica.");

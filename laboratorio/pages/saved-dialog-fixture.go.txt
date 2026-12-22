@@ -1,0 +1,45 @@
+package main
+import("testing";"os")
+func TestEmitSavedDialogFixture(t *testing.T) {
+ src:=`package com.hola.contador;
+import android.app.*;
+import android.content.*;
+import android.os.*;
+import android.view.*;
+import android.widget.*;
+public class MainActivity extends Activity {
+ TextView total;
+ int veces=0;
+ public void onCreate(Bundle b) {
+ super.onCreate(b); setContentView(R.layout.main);
+ total=(TextView)findViewById(R.id.total);
+ findViewById(R.id.pulsar).setOnClickListener(new View.OnClickListener() {
+ public void onClick(View v) { abrir(); }
+ });
+ }
+ void abrir() {
+ veces=veces+1;
+ final boolean cancelable=veces==1;
+ AlertDialog.Builder b=new AlertDialog.Builder(this);
+ b.setTitle("Confirmar").setMessage("Seguro").setCancelable(cancelable);
+ b.setPositiveButton("Aceptar",new DialogInterface.OnClickListener() {
+ public void onClick(DialogInterface d,int w){total.setText("POSITIVO");}
+ });
+ b.setNegativeButton("Cancelar",new DialogInterface.OnClickListener() {
+ public void onClick(DialogInterface d,int w){total.setText("NEGATIVO");}
+ });
+ AlertDialog d=b.create();
+ d.setCanceledOnTouchOutside(cancelable);
+ d.setOnCancelListener(new DialogInterface.OnCancelListener() {
+ public void onCancel(DialogInterface d){total.setText("FUERA");}
+ });
+ d.show();
+ }
+}`
+ dex:=dexDeFuentes(t,fuenteJava{nombre:"R.java",contenido:rContador(t)},fuenteJava{nombre:"MainActivity.java",contenido:src})
+ m,e:=escribeAXML(manifiestoDelContador());if e!=nil{t.Fatal(e)}
+ l,e:=escribeAXML(layoutDelContador());if e!=nil{t.Fatal(e)}
+ a,e:=escribeTablaRecursos(tablaDelContador());if e!=nil{t.Fatal(e)}
+ apk:=zipDeEntradas(t,map[string][]byte{"AndroidManifest.xml":m,"resources.arsc":a,"res/layout/main.xml":l,"classes.dex":dex})
+ if e:=os.WriteFile(os.Getenv("DIALOG_FIXTURE"),apk,0600);e!=nil{t.Fatal(e)}
+}
