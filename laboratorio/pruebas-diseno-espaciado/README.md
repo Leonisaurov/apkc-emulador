@@ -38,3 +38,16 @@ y alignParentRight, bandera false y atributo tools de diseño no ejecutable.
 Se verifica que false y tools no cambian el rectángulo inicial, y un alias
 del namespace Android sí activa la regla. Ocho cajas. No generaliza esta
 corrección a otras relaciones sibling o RTL.
+
+
+## Visibilidad y reparto de peso
+
+Generar otro modelo con `peso-visibilidad.xml` y pasar ese nombre después
+del JSON a los dos scripts, también en Chromium táctil. GONE no ocupa espacio,
+ni cuenta en el reparto de peso o en la medición de un contenedor; INVISIBLE
+sí ocupa su caja pero no se pinta ni se selecciona. Se conserva el árbol XML,
+incluso los descendientes de un contenedor GONE. Quince cajas: reparto vertical
+y horizontal, weightSum, gravedad, contenedor de marco y relativo. Se excluye
+`tools:visibility` y se acepta el prefijo alternativo de Android. Los dos
+canvas muestran ocho nodos y únicamente cuatro textos visibles; el punto
+central de un nodo invisible no selecciona el nodo oculto.

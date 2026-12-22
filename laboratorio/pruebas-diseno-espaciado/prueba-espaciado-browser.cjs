@@ -34,9 +34,17 @@ const {chromium}=require("playwright");
    function rects(n,p="raiz"){return [[p,n.rect],...(n.hijos||[]).flatMap((h,i)=>rects(h,p+"/"+i))];}
    const a=rects(d.modelo.raiz),b=rects(ref.raiz);
    const diferencias=a.filter(([p,v],i)=>p!==b[i][0]||["x","y","ancho","alto"].some(k=>v[k]!==b[i][1][k]));
-   return {diferencias,pintados:[document.querySelector("#diseno").width,document.querySelector("#real").width],nodos:a.length};
+   const ocultos=engine.nodosOcultos(d.modelo);
+   const ocupacion=d.modelo.raiz.hijos[2]?.rect;
+   const golpe=ocupacion&&engine.golpeEn(d.modelo,ocupacion.x+ocupacion.ancho/2,ocupacion.y+ocupacion.alto/2);
+   const textos=panel=>panel.rects.map(v=>v.texto).filter(Boolean);
+   return {diferencias,ocultos:ocultos.size,golpe:golpe?.ruta,pintadosNodos:[d.pintado.nodos,r.nodos],textos:[textos(d.pintado),textos(r)],pintados:[document.querySelector("#diseno").width,document.querySelector("#real").width],nodos:a.length};
   },{xml,ref});
-  assert.equal(salida.pintados[0],salida.pintados[1]);assert.equal(salida.nodos,8);assert.deepEqual(salida.diferencias,[]);
+  assert.equal(salida.pintados[0],salida.pintados[1]);assert.equal(salida.nodos,process.argv[3]==="peso-visibilidad.xml"?15:8);
+  if(process.argv[3]==="peso-visibilidad.xml"){
+   assert.equal(salida.ocultos,7);assert.deepEqual(salida.golpe,[]);
+   assert.deepEqual(salida.pintadosNodos,[8,8]);assert.deepEqual(salida.textos,[["Visible","Visible","Visible marco","Visible relativo"],["Visible","Visible","Visible marco","Visible relativo"]]);
+  }assert.deepEqual(salida.diferencias,[]);
   console.log(JSON.stringify(salida));
  }finally{await browser?.close();await new Promise(r=>s.close(r));}
 })().catch(e=>{console.error(e);process.exitCode=1});

@@ -385,6 +385,13 @@ function crearNodo(elemento, resolucion, strings, colores, dimenes, medirHoja, h
     rect: { x: 0, y: 0, ancho: 0, alto: 0 },
   };
   atributosEspaciado.set(nodo, propios);
+  // Android INVISIBLE conserva la caja; GONE ni se mide ni participa en
+  // peso, márgenes o gravedad. Conservamos el nodo para editar su XML.
+  const visibilidad = String(espaciado(nodo, "visibility")).trim();
+  if (visibilidad === "gone" || visibilidad === "invisible") {
+    nodo.visibilidad = visibilidad;
+    nodo.visible = false;
+  }
   nodo.padding = paddingDe(nodo);
   // Igual que el modelo compilado, solo transmite el valor explícito reconocido.
   if (elemento.atributos["android:scaleType"] === "fitCenter") nodo.imagenAjuste = "fitCenter";
@@ -458,7 +465,10 @@ function tamanoPropio(decl, esp, contenido) {
 }
 
 // `medir` de `preview.go:3871-3888`: un contenedor mide a sus hijos con SU espec y después decide.
+function estaGone(nodo) { return nodo.visibilidad === "gone"; }
+
 function medir(nodo, espAncho, espAlto) {
+  if (estaGone(nodo)) { nodo.med = { ancho: 0, alto: 0 }; return; }
   const pad = paddingDe(nodo);
   const declAncho = declaracion(nodo, "layout_width");
   const declAlto = declaracion(nodo, "layout_height");
@@ -489,6 +499,7 @@ function medirLineal(nodo, vertical, espAncho, espAlto, pad, declAncho, declAlto
   let total = 0;
   const pesados = [];
   for (const h of nodo.hijos) {
+    if (estaGone(h)) continue;
     const m = margenDe(h);
     const espHijoAncho = especDeHijo(espAncho, padAncho, m.izq + m.der, declaracion(h, "layout_width"));
     const espHijoAlto = especDeHijo(espAlto, padAlto, m.arriba + m.abajo, declaracion(h, "layout_height"));
@@ -522,12 +533,14 @@ function medirLineal(nodo, vertical, espAncho, espAlto, pad, declAncho, declAlto
   if (vertical) {
     contenidoAlto = total;
     for (const h of nodo.hijos) {
+      if (estaGone(h)) continue;
       const m = margenDe(h);
       contenidoAncho = Math.max(contenidoAncho, h.med.ancho + m.izq + m.der);
     }
   } else {
     contenidoAncho = total;
     for (const h of nodo.hijos) {
+      if (estaGone(h)) continue;
       const m = margenDe(h);
       contenidoAlto = Math.max(contenidoAlto, h.med.alto + m.arriba + m.abajo);
     }
@@ -537,6 +550,7 @@ function medirLineal(nodo, vertical, espAncho, espAlto, pad, declAncho, declAlto
     alto: tamanoPropio(declAlto, espAlto, contenidoAlto + padAlto),
   };
   for (const h of nodo.hijos) {
+    if (estaGone(h)) continue;
     const dAncho = declaracion(h, "layout_width");
     const dAlto = declaracion(h, "layout_height");
     // Un hijo con peso ya recibió su medida exacta: remedirlo lo devolvería a su `0dp`.
@@ -556,6 +570,7 @@ function medirApilado(nodo, espAncho, espAlto, pad, declAncho, declAlto) {
   const padAlto = pad.arriba + pad.abajo;
   let maxAncho = 0, maxAlto = 0;
   for (const h of nodo.hijos) {
+    if (estaGone(h)) continue;
     const m = margenDe(h);
     medir(h,
       especDeHijo(espAncho, padAncho, m.izq + m.der, declaracion(h, "layout_width")),
@@ -568,6 +583,7 @@ function medirApilado(nodo, espAncho, espAlto, pad, declAncho, declAlto) {
     alto: tamanoPropio(declAlto, espAlto, maxAlto + padAlto),
   };
   for (const h of nodo.hijos) {
+    if (estaGone(h)) continue;
     const dAncho = declaracion(h, "layout_width");
     const dAlto = declaracion(h, "layout_height");
     if (dAncho !== MEDIDA_MATCH && dAlto !== MEDIDA_MATCH) continue;
@@ -606,6 +622,7 @@ function colocarLineal(nodo, vertical) {
   const principal = vertical ? interiorAlto : interiorAncho;
   let total = 0;
   for (const h of nodo.hijos) {
+    if (estaGone(h)) continue;
     const m = margenDe(h);
     total += (vertical ? h.med.alto : h.med.ancho) +
       (vertical ? m.arriba + m.abajo : m.izq + m.der);
@@ -613,6 +630,7 @@ function colocarLineal(nodo, vertical) {
   if (!vertical && total > interiorAncho && interiorAncho > 0 && nodo.hijos.length > 1) {
     const factor = interiorAncho / total;
     for (const h of nodo.hijos) {
+      if (estaGone(h)) continue;
       const m = margenDe(h);
       h.med.ancho = Math.max(1, Math.trunc(h.med.ancho * factor));
       h.margenAjustado = { ...m, izq: Math.trunc(m.izq * factor), der: Math.trunc(m.der * factor) };
@@ -630,6 +648,7 @@ function colocarLineal(nodo, vertical) {
     else if (g.horizontal === "centro") cursor += Math.trunc((principal - total) / 2);
   }
   for (const h of nodo.hijos) {
+    if (estaGone(h)) continue;
     const m = h.margenAjustado || margenDe(h);
     if (vertical) {
       let x = nodo.rect.x + pad.izq + m.izq;
@@ -685,11 +704,13 @@ function tieneReglas(hijo) {
 function resolverRelativas(nodo) {
   const porId = {};
   for (const h of nodo.hijos) {
+    if (estaGone(h)) continue;
     h.resueltoRel = !tieneReglas(h);
     if (h.id) porId[h.id] = h;
   }
   for (let pasada = 0; pasada < 2; pasada++) {
     for (const h of nodo.hijos) {
+      if (estaGone(h)) continue;
       if (!tieneReglas(h)) continue;
       const m = margenDe(h);
       const der = porId[referenciaDe(h, "layout_toRightOf")] || null;
@@ -753,6 +774,7 @@ function colocarMarco(nodo, relativo) {
   const interiorAncho = nodo.med.ancho - (pad.izq + pad.der);
   const interiorAlto = nodo.med.alto - (pad.arriba + pad.abajo);
   for (const h of nodo.hijos) {
+    if (estaGone(h)) continue;
     const m = margenDe(h);
     let x = nodo.rect.x + pad.izq + m.izq;
     let y = nodo.rect.y + pad.arriba + m.arriba;
@@ -776,6 +798,7 @@ function colocarMarco(nodo, relativo) {
 
 // `colocar` de `preview.go:4037-4087`: deja el rect con lo ya medido y reparte a los hijos.
 function colocar(nodo, x, y) {
+  if (estaGone(nodo)) { nodo.rect = { x, y, ancho: 0, alto: 0 }; return; }
   nodo.rect = { x, y, ancho: nodo.med.ancho, alto: nodo.med.alto };
   if (!nodo.hijos.length) return;
   if (contenedorDe(nodo) === "lineal") {

@@ -9,12 +9,14 @@ import (
  "testing"
  "strings"
  "io"
+ "math"
+ "strconv"
 )
 func TestEmitDisenoEspaciado(t *testing.T){
  entrada,e:=os.Open(os.Getenv("ESPACIADO_XML"));if e!=nil{t.Fatal(e)};defer entrada.Close()
  d:=xml.NewDecoder(entrada)
  // Constantes android.R.attr del SDK 34 (javap -constants).
- ids:=map[string]uint32{"gravity":16842927,"layout_gravity":16842931,
+ ids:=map[string]uint32{"visibility":idVistaVisibility,"layout_weight":idAttrLayoutWeight,"weightSum":idAttrWeightSum,"gravity":16842927,"layout_gravity":16842931,
  "layout_alignParentRight":idAttrAAlignParentRight,"layout_alignParentBottom":idAttrAAlignParentBottom,"layout_centerInParent":idAttrACenterInParent,
  "layout_height":16842997,"layout_width":16842996,"orientation":16842948,"text":16843087,
  "layout_margin":16842998,"layout_marginBottom":16843002,"layout_marginEnd":16843702,
@@ -37,6 +39,8 @@ func TestEmitDisenoEspaciado(t *testing.T){
       switch a.Value{case "match_parent":at.tipo=tipoEnteroDec;at.datos=0xffffffff;case "wrap_content":at.tipo=tipoEnteroDec;at.datos=0xfffffffe}
      }
      if a.Name.Local=="layout_alignParentRight"||a.Name.Local=="layout_alignParentBottom"||a.Name.Local=="layout_centerInParent"{at.tipo=tipoBooleano;if a.Value=="true"{at.datos=1}else if a.Value!="false"{t.Fatal("booleano inesperado")}}
+     if a.Name.Local=="visibility"{at.tipo=tipoEnteroDec;switch a.Value{case "visible":at.datos=0;case "invisible":at.datos=4;case "gone":at.datos=8;default:t.Fatal("visibility inesperada")}}
+     if a.Name.Local=="layout_weight"||a.Name.Local=="weightSum"{v,e:=strconv.ParseFloat(a.Value,32);if e!=nil{t.Fatal(e)};at.tipo=tipoFlotante;at.datos=math.Float32bits(float32(v))}
      if a.Name.Local=="orientation"{at.tipo=tipoEnteroDec;if a.Value=="vertical"{at.datos=1}else if a.Value!="horizontal"{t.Fatal("orientacion inesperada")}}
      if strings.HasSuffix(a.Name.Local,"gravity"){if bits,ok:=bitsDeGravityDeTexto(a.Value);ok{at.tipo=tipoEnteroHex;at.datos=uint32(bits)}}
      nodo.attrs=append(nodo.attrs,at)
