@@ -223,7 +223,7 @@ function colorDeCanvas(valor, colores, profundidad = 0) {
 // Unidades de `preview.go:3671-3691` (`dpDeTexto`): dp/dip/sp y px valen lo mismo a 160 dpi y pt,
 // in y mm se convierten a esa densidad. `@dimen/…` se sigue en el mapa que pase el panel, como hace
 // `preview.go:3626-3638` en la tabla de recursos; sin mapa no se inventa una medida.
-function aDp(valor, dimenes) {
+function aDp(valor, dimenes, signo = false) {
   if (typeof valor !== "string" || !valor.trim()) return null;
   let v = valor.trim();
   const referencia = /^@(?:android:)?dimen\/([A-Za-z_][\w]*)$/.exec(v);
@@ -234,7 +234,8 @@ function aDp(valor, dimenes) {
   const m = /^(-?\d+(?:\.\d+)?)\s*(dip|dp|sp|px|pt|in|mm)?$/.exec(v);
   if (!m) return null;
   const factor = { dip: 1, dp: 1, sp: 1, px: 1, pt: 160 / 72, in: 160, mm: 160 / 25.4 }[m[2] || "px"];
-  return Math.max(0, Math.round(Number(m[1]) * factor));
+  const dp=Number(m[1])*factor;
+  return signo?Math.sign(dp)*Math.round(Math.abs(dp)):Math.max(0, Math.round(dp));
 }
 
 // Relleno y márgenes: una referencia o una unidad no reconocida valen 0 (`preview.go:3613-3640`).
@@ -360,7 +361,24 @@ export function paddingDe(nodo) {
   }
   return pad;
 }
-function margenDe(nodo) { return ladosDeEspaciado(nodo, "layout_margin"); }
+function margenDe(nodo) {
+  const dir=direccionesEspaciado.get(nodo);
+  const dp=s=>aDp(espaciado(nodo,"layout_margin"+s),nodo?.dimenes,true);
+  const inicio=dp("Start"),fin=dp("End");
+  if(!dir||!["ltr","rtl"].includes(dir.d)||(inicio===null&&fin===null))
+    return ladosDeEspaciado(nodo,"layout_margin");
+  // AOSP MarginLayoutParams: general ignora relativos; horizontal/vertical
+  // ganan a físicos; con relativos modernos, el lado ausente vale cero.
+  const general=dp("");
+  if(general!==null&&general>=0)
+    return {izq:general,der:general,arriba:general,abajo:general};
+  const h=dp("Horizontal"),v=dp("Vertical");
+  const izq=h!==null&&h>=0?h:dp("Left"),der=h!==null&&h>=0?h:dp("Right");
+  const arriba=v!==null&&v>=0?v:dp("Top")??0,abajo=v!==null&&v>=0?v:dp("Bottom")??0;
+  if(dir.soporte!==false)
+    return {izq:(dir.d==="rtl"?fin:inicio)??0,der:(dir.d==="rtl"?inicio:fin)??0,arriba,abajo};
+  return {izq:izq??inicio??0,der:der??fin??0,arriba,abajo};
+}
 
 function esBoton(tipo) {
   return /^(Button|ImageButton|MaterialButton|AppCompatButton)$/.test(tipo);

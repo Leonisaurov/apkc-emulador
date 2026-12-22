@@ -117,6 +117,7 @@ public final class SwingGuestSerialDisplay {
         void move(int x, int y);
         void press();
         void release();
+        void scroll(int steps);
     }
 
     /** Bounded, console-only diagnostic. No input or application output is read by it. */
@@ -163,6 +164,8 @@ public final class SwingGuestSerialDisplay {
             delegate.release();
             mark("RELEASE_RETURNED");
         }
+
+        public void scroll(int steps) { delegate.scroll(steps); }
     }
 
     /** One guest-local button; finally always drains an outstanding hold. */
@@ -222,6 +225,21 @@ public final class SwingGuestSerialDisplay {
             // Even if onscreen injection reports an error, unwind the guest button on exit.
             held = true;
             device.press();
+        }
+
+        void wheel(String[] words) {
+            // W2 id x y steps is local X11 pointer input; validate every
+            // field before moving the Robot or generating a wheel event.
+            requireIdle();
+            if (words.length != 5 || !words[0].equals("W2") || !words[1].matches("[1-9][0-9]{0,9}")
+                    || !words[2].matches("0|[1-9][0-9]{0,3}")
+                    || !words[3].matches("0|[1-9][0-9]{0,3}")
+                    || !words[4].matches("-?[1-3]"))
+                throw new IllegalArgumentException("invalid wheel");
+            Integer.parseInt(words[1]);
+            int steps = Integer.parseInt(words[4]);
+            move(words, 2);
+            device.scroll(steps);
         }
 
         void requireIdle() {
@@ -307,6 +325,7 @@ public final class SwingGuestSerialDisplay {
             public void move(int x, int y) { robot.mouseMove(x, y); }
             public void press() { robot.mousePress(InputEvent.BUTTON1_DOWN_MASK); }
             public void release() { robot.mouseRelease(InputEvent.BUTTON1_DOWN_MASK); }
+            public void scroll(int steps) { robot.mouseWheel(steps); }
         };
         ClickTrace trace = x11 != null && Boolean.getBoolean("apkc.fixture.pointerTrace")
             ? new ClickTrace(device, System.out::println) : null;
@@ -331,6 +350,7 @@ public final class SwingGuestSerialDisplay {
                     if (width != WIDTH) System.out.println("APKC_LOCAL_JAR_SCREEN_" + width + "_" + height + "_V1");
                     System.out.println("APKC_LOCAL_JAR_POINTER_V1");
                     System.out.println("APKC_LOCAL_JAR_CLICK_RECEIPT_V1");
+                    System.out.println("APKC_LOCAL_JAR_WHEEL_V1");
                     System.out.println("APKC_LOCAL_JAR_FRAME_REUSE_V1");
                     System.out.println("APKC_LOCAL_JAR_CTRL_V1");
                     System.out.println("APKC_LOCAL_JAR_SPECIAL_KEYS_V1");
@@ -354,6 +374,14 @@ public final class SwingGuestSerialDisplay {
                         if (trace == null) pointer.apply(click);
                         else trace.apply(pointer, click);
                         System.out.println("SWING_FRAME_CLICK " + receipt + " " + png(capture(robot, width, height)));
+                        continue;
+                    }
+                    case "W2": {
+                        if (x11 == null || !line.equals(String.join(" ",words)))
+                            throw new IllegalArgumentException("unexpected wheel");
+                        pointer.wheel(words);
+                        // Use the existing correlated input-frame receipt.
+                        System.out.println("SWING_FRAME_CLICK " + words[1] + " " + png(capture(robot, width, height)));
                         continue;
                     }
                     case "C":

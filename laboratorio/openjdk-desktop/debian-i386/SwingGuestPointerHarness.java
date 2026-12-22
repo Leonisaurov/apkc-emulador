@@ -11,6 +11,7 @@ public final class SwingGuestPointerHarness {
         public void move(int x, int y) { calls.add("m" + x + "," + y); }
         public void press() { calls.add("p"); if (failPress) throw new IllegalArgumentException("test injection error"); }
         public void release() { calls.add("r"); }
+        public void scroll(int steps) { calls.add("w" + steps); }
     }
 
     private static boolean send(SwingGuestSerialDisplay.Pointer p, String line) { return p.apply(line.split(" ")); }
@@ -142,6 +143,19 @@ public final class SwingGuestPointerHarness {
         }
         check(wide.calls.equals(List.of("m1023,767","p","r")));
         System.out.println("SWING_GUEST_WIDE_POINTER_EXACT_BOUNDARY_OK");
+        Fake wheel = new Fake();
+        try (var p = new SwingGuestSerialDisplay.Pointer(wheel,1024,768)) {
+            p.wheel("W2 1 1023 767 3".split(" "));
+            p.wheel("W2 2 0 0 -1".split(" "));
+            for (String invalid : List.of("W2 0 0 0 1","W2 2147483648 0 0 1","W2 3 1024 0 1",
+                         "W2 3 0 768 1","W2 3 0 0 0","W2 3 0 0 -4","W2 3 0 0 +1","W2 3 00 0 1",
+                         "W2 3 0 0 1 extra"))
+                rejects(() -> p.wheel(invalid.split(" ")));
+            send(p,"P 1 3 4");
+            rejects(() -> p.wheel("W2 4 0 0 1".split(" ")));
+        }
+        check(wheel.calls.equals(List.of("m1023,767","w3","m0,0","w-1","m3,4","p","r")));
+        System.out.println("SWING_GUEST_WHEEL_BOUNDED_POINTER_AND_NO_INPUT_ON_REJECT_OK");
         serialTrace();
         System.out.println("SWING_GUEST_TALL_POINTER_EXACT_BOUNDARY_OK");
         System.out.println("SWING_GUEST_POINTER_HOLD_RELEASE_CANCEL_OK");

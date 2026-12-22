@@ -319,21 +319,22 @@ type nodoVista struct {
 
 	orientacion string // "vertical", "horizontal" o "" (se apilan en el origen)
 
-	declAncho     int                   // medidaMatch, medidaWrap o el dp declarado
-	declAlto      int                   // lo mismo para el alto
-	minAncho      int                   // android:minWidth en dp, o 0 cuando no se declara
-	minAlto       int                   // android:minHeight en dp, o 0 cuando no se declara
-	gravityBits   int32                 // android:gravity de la view, ya como bits
-	layoutGravity int32                 // android:layout_gravity, o -1 cuando no se declara
-	pesoSuma      float64               // android:weightSum del contenedor, o 0 cuando no se declara
-	pad           ladosVista            // el relleno efectivo, en dp
-	padRelativo   *rellenoRelativoVista // declaraciones físicas/relativas antes de medir
-	margen        ladosVista            // el margen efectivo, en dp
-	medAncho      int                   // el tamaño medido, que es el que ocupa en la colocación
-	medAlto       int
-	visibilidad   int    // vistaVisible, vistaInvisible o vistaGone
-	tamTextoDp    int    // android:textSize ya en dp, o 0 cuando no se declara
-	srcRef        uint32 // el id de `android:src` si es una referencia, o 0
+	declAncho      int                   // medidaMatch, medidaWrap o el dp declarado
+	declAlto       int                   // lo mismo para el alto
+	minAncho       int                   // android:minWidth en dp, o 0 cuando no se declara
+	minAlto        int                   // android:minHeight en dp, o 0 cuando no se declara
+	gravityBits    int32                 // android:gravity de la view, ya como bits
+	layoutGravity  int32                 // android:layout_gravity, o -1 cuando no se declara
+	pesoSuma       float64               // android:weightSum del contenedor, o 0 cuando no se declara
+	pad            ladosVista            // el relleno efectivo, en dp
+	padRelativo    *rellenoRelativoVista // declaraciones físicas/relativas antes de medir
+	margen         ladosVista            // el margen efectivo, en dp
+	margenRelativo *margenRelativoVista  // LayoutParams relativos antes de medir
+	medAncho       int                   // el tamaño medido, que es el que ocupa en la colocación
+	medAlto        int
+	visibilidad    int    // vistaVisible, vistaInvisible o vistaGone
+	tamTextoDp     int    // android:textSize ya en dp, o 0 cuando no se declara
+	srcRef         uint32 // el id de `android:src` si es una referencia, o 0
 	// incluyeID guarda el `layout="@layout/x"` de un `<include>` para plegar el AXML citado una vez
 	// que el modelo tiene el zip y la tabla a mano. No se resuelve aquí: el pool de cadenas del
 	// layout incluido es distinto del del layout que lo llama.
@@ -5047,6 +5048,7 @@ func (c *contextoVista) nodoDe(e *elementoLeido) *nodoVista {
 		n.margen = margen
 		copia := margen
 		n.Margen = &copia
+		n.margenRelativo = c.margenRelativoDe(e, margen)
 	}
 	if orientacion, ok := e.atributo(uriDeRecursos, "orientation"); ok {
 		// el enlace escribe el enum como entero: 0 es horizontal y 1 vertical, que son las dos
@@ -5204,6 +5206,84 @@ func (c *contextoVista) rellenoRelativoDe(e *elementoLeido, estilo map[uint32]va
 	return r
 }
 
+// MarginLayoutParams no resuelve igual que View.padding: un margen general
+// no negativo impide leer los relativos; con uno relativo, el lado opuesto
+// indefinido se vuelve cero en RTL moderno, no el margen físico previo.
+type margenRelativoVista struct {
+	fisico, legado             ladosVista
+	izqDeclarado, derDeclarado bool
+	inicio, fin                *int
+	general                    bool
+}
+
+func (c *contextoVista) margenRelativoDe(e *elementoLeido, legado ladosVista) *margenRelativoVista {
+	leer := func(sufijo string) *int {
+		if v, ok := e.atributo(uriDeRecursos, "layout_margin"+sufijo); ok {
+			if dp, ok := c.dpDe(v); ok {
+				return &dp
+			}
+		}
+		return nil
+	}
+	m := &margenRelativoVista{legado: legado, inicio: leer("Start"), fin: leer("End")}
+	if m.inicio == nil && m.fin == nil {
+		return nil
+	}
+	if todo := leer(""); todo != nil && *todo >= 0 {
+		m.general = true
+		m.fisico = ladosVista{Izq: *todo, Der: *todo, Arr: *todo, Aba: *todo}
+		return m
+	}
+	izq, der, h := leer("Left"), leer("Right"), leer("Horizontal")
+	arr, aba, v := leer("Top"), leer("Bottom"), leer("Vertical")
+	if h != nil && *h >= 0 {
+		izq, der = h, h
+	}
+	if v != nil && *v >= 0 {
+		arr, aba = v, v
+	}
+	m.izqDeclarado, m.derDeclarado = izq != nil, der != nil
+	valor := func(p *int) int {
+		if p != nil {
+			return *p
+		}
+		return 0
+	}
+	m.fisico = ladosVista{Izq: valor(izq), Der: valor(der), Arr: valor(arr), Aba: valor(aba)}
+	return m
+}
+
+func (r *margenRelativoVista) resolver(d string, soporte *bool) ladosVista {
+	if d != "ltr" && d != "rtl" {
+		return r.legado
+	}
+	margen := r.fisico
+	if r.general {
+		return margen
+	}
+	if soporte != nil && *soporte {
+		a, b := r.inicio, r.fin
+		if d == "rtl" {
+			a, b = b, a
+		}
+		margen.Izq, margen.Der = 0, 0
+		if a != nil {
+			margen.Izq = *a
+		}
+		if b != nil {
+			margen.Der = *b
+		}
+	} else {
+		if !r.izqDeclarado && r.inicio != nil {
+			margen.Izq = *r.inicio
+		}
+		if !r.derDeclarado && r.fin != nil {
+			margen.Der = *r.fin
+		}
+	}
+	return margen
+}
+
 // Sólo se altera el contrato anterior para un nodo relativo con dirección
 // LTR/RTL declarada o heredada conocida. No se resuelve locale ni el orden
 // de los contenedores. El modelo publica el padding físico efectivo una vez,
@@ -5242,6 +5322,11 @@ func resuelveRellenosRelativos(n *nodoVista, soporte *bool, padre string) {
 		}
 		n.pad = pad
 		n.Padding = &n.pad
+	}
+	if r := n.margenRelativo; r != nil {
+		n.margen = r.resolver(d, soporte)
+		copia := n.margen
+		n.Margen = &copia
 	}
 	for _, h := range n.Hijos {
 		resuelveRellenosRelativos(h, soporte, d)

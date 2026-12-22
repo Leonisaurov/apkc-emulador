@@ -83,3 +83,23 @@ go test -run '^TestRellenoRelativo' -count=1 .
 CHROMIUM=/ruta/chromium node laboratorio/pages/test-relleno-relativo.cjs \
   laboratorio /tmp/relleno.json /tmp/relleno-legacy.json
 ```
+
+## Margen relativo declarado
+
+[MarginLayoutParams de AOSP](https://android.googlesource.com/platform/frameworks/base/+/master/core/java/android/view/ViewGroup.java)
+no trata el margen como padding: si `layout_margin` es no negativo,
+no lee inicio/fin. Sin ese valor general, cada eje no negativo tiene
+prioridad sobre su pareja física. En una app con soporte RTL, si se
+declara al menos un relativo, se usan ambos relativos por dirección;
+el que falta queda a cero. En modo compatible, sólo se usa inicio/fin
+(LTR) si el lateral físico correspondiente estaba ausente. El margen
+puede ser cero explícito. [View.resolveLayoutParams](https://android.googlesource.com/platform/frameworks/base/+/master/core/java/android/view/View.java)
+resuelve los parámetros por la dirección de esa vista, no por su texto.
+
+Se aplica esta resolución en Diseño y el modelo APK a un nodo con
+inicio/fin resoluble y dirección LTR/RTL declarada o heredada conocida.
+El margen resuelto participa en la medida (incluyendo match_parent) y
+posicionamiento físico existentes. No se invierte el orden de los hijos,
+no se adivina la dirección de `locale`, no se cambia el comportamiento
+anterior sin relativo y no se afirma paridad de márgenes escritos
+programáticamente ni de todos los parámetros de todos los ViewGroups.

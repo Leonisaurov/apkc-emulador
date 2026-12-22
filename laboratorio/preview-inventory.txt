@@ -38,6 +38,7 @@ previewinterprete_test.go
 previewinterprete_try_test.go
 previewlienzo_toques_test.go
 previewlistas_test.go
+previewmargenrelativo_test.go
 previewmenu_test.go
 previewmetodoexacto.go
 previewmetodoexacto_test.go

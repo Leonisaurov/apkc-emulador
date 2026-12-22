@@ -623,3 +623,42 @@ momento de enviar la tecla no puede deducirse de un PNG recibido
 antes: el juego se mueve mientras los cuadros cruzan el puente y
 el tablero original es más ancho que la captura. Tampoco se midió
 si el `KeyListener` de Snake recibió esa tecla.
+
+### Rueda del ratón de la ventana X11 (bridge actualizado)
+
+El puente invitado anuncia `APKC_LOCAL_JAR_WHEEL_V1` después de detectar
+una ventana mapeada y también debe anunciar el protocolo de recibos
+`APKC_LOCAL_JAR_CLICK_RECEIPT_V1`. Sólo entonces una rueda vertical
+real sobre el Canvas visible y enfocado puede llegar al invitado; la
+vista de consola, los puentes anteriores, los eventos sintéticos,
+los modificadores (incluido Ctrl para zoom) y el desplazamiento
+horizontal conservan su comportamiento previo. No se convierte un gesto
+táctil en rueda ni se capturan eventos de la página fuera del Canvas.
+
+El comando `W2 id x y pasos` usa la posición dentro de los píxeles de la
+pantalla invitada y entre uno y tres pasos por evento, negativos hacia
+arriba y positivos hacia abajo. El puente valida todos los campos
+antes de mover el puntero e invocar `Robot.mouseWheel` dentro de X11
+del invitado. Usa el recibo de captura de entrada ya existente.
+No se encolan ráfagas de rueda mientras hay un recibo pendiente:
+se descartan y nunca se reproducen más tarde al cambiar de ventana.
+
+Pruebas de fuente: `SwingGuestPointerHarness` con un dispositivo falso
+comprueba límites y ausencia de acción en entradas inválidas; en
+`test-desktop-wheel-browser.cjs` se prueban eventos reales de Chromium
+en escritorio y viewport táctil, con UART/PNG de prueba, recibos válidos
+y obsoletos. No se realiza inyección en el X11 anfitrión. Hace falta
+reconstruir el disco invitado con el bridge y verificar una aplicación
+real con rueda para considerar comprobada la ruta completa en v86;
+un disco antiguo no recibe este comando.
+
+Una receta de prueba para ese próximo arranque: compilar el fixture
+`local-fixtures/SwingWheelProbe.java` con JDK 17 y empaquetar su clase
+principal `SwingWheelProbe` en un JAR. Incluye un `JScrollPane` de 120
+filas numeradas y una etiqueta con el índice de la primera fila visible.
+Abrirlo en el perfil estándar, enfocar su ventana, mover la rueda
+sobre la lista (primero abajo y luego arriba), esperar los recibos y
+comparar el índice y las capturas. Verificar el mismo proceso al volver
+de la consola, y que los gestos sobre la página fuera de la ventana no
+mueven el contenido invitado. No usar un JAR externo ni el X11 del
+anfitrión para dar por válida esta prueba.

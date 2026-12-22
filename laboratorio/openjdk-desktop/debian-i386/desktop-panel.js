@@ -155,7 +155,7 @@ export function desktopPanel(vm, canvas, session, onMarker, onFrame, {tall=false
   function send(msg) { if (!closed) vm.serial_send_bytes(1, encoder.encode(msg + "\n")); }
   let focusSupported=false, focusOptIn=false;
   function sendExplicitKey(msg) {send(focusSupported&&focusOptIn?"F "+msg:msg);}
-  let canReuse=false, displayed=0, clickReceipts=false, clickID=0, waitingClick=0, clickTimeout=null;
+  let canReuse=false, displayed=0, clickReceipts=false, wheelSupported=false, clickID=0, waitingClick=0, clickTimeout=null;
   function clickSettled(receipt) {
     if (closed || receipt===0 || receipt!==waitingClick) return;
     waitingClick=0;
@@ -181,6 +181,9 @@ export function desktopPanel(vm, canvas, session, onMarker, onFrame, {tall=false
   function tap(target) {
     flushBeforePointer();
     if(!clickReceipts || clickID===0x7fffffff){send("C " + target);settle();return;}
+    correlatedPointer(receipt=> "C2 " + receipt + " " + target);
+  }
+  function correlatedPointer(command) {
     refreshTimers.forEach(clearTimeout);
     refreshTimers=[];
     cancelWarmup();
@@ -192,7 +195,7 @@ export function desktopPanel(vm, canvas, session, onMarker, onFrame, {tall=false
     // an older request is already on the wire. Keep the existing bound on
     // smaller screens and a separate finite deadline for the wide profile.
     clickTimeout=setTimeout(()=>clickSettled(receipt),wide ? 180_000 : 120_000);
-    send("C2 " + receipt + " " + target);
+    send(command(receipt));
   }
   const refresh=desktopRefresh(id=>{
     captureEpoch=epoch;capturePageEpoch=pageEpoch;
@@ -376,6 +379,7 @@ export function desktopPanel(vm, canvas, session, onMarker, onFrame, {tall=false
           canvas.width === screen[0] && canvas.height === screen[1]) screenReady = true;
       if (complete === "APKC_LOCAL_JAR_POINTER_V1" && session.acceptsFrame()) dragSupported = true;
       if (complete === "APKC_LOCAL_JAR_CLICK_RECEIPT_V1" && session.acceptsFrame()) clickReceipts = true;
+      if (complete === "APKC_LOCAL_JAR_WHEEL_V1" && session.acceptsFrame()) wheelSupported = true;
       if (complete === "APKC_LOCAL_JAR_SPECIAL_KEYS_V1" && session.acceptsFrame()) specialSupported = true;
       if (complete === "APKC_LOCAL_JAR_EDIT_KEYS_V1" && session.acceptsFrame()) editingSupported = true;
       if (complete === "APKC_LOCAL_JAR_LINE_EDGE_KEYS_V1" && session.acceptsFrame()) lineEdgeSupported = true;
@@ -566,6 +570,23 @@ export function desktopPanel(vm, canvas, session, onMarker, onFrame, {tall=false
       tap(target);
     }
   }
+  function wheel(ev) {
+    if (!ev.isTrusted || !wheelSupported || !clickReceipts || inputBlocked() || !screenReady ||
+        !hasPresented || canvas.hidden || document?.hidden || document?.activeElement!==canvas ||
+        !session.acceptsFrame() || pointer || ev.buttons!==0 || ev.ctrlKey || ev.metaKey || ev.altKey || ev.shiftKey ||
+        !Number.isFinite(ev.deltaY) || !Number.isFinite(ev.deltaX) || !ev.deltaY ||
+        Math.abs(ev.deltaX)>=Math.abs(ev.deltaY) || ![0,1,2].includes(ev.deltaMode)) return;
+    const target=point(ev,transform());
+    if(!target)return;
+    // A wheel burst must not fill the sequential guest capture queue.
+    // Drop extra motion until the matching input frame settles; never replay.
+    ev.preventDefault();
+    if(waitingClick || clickID===0x7fffffff || decoding!==0)return;
+    const unit=ev.deltaMode===0?100:ev.deltaMode===1?3:1;
+    const steps=Math.sign(ev.deltaY)*Math.min(3,Math.ceil(Math.abs(ev.deltaY)/unit));
+    flushBeforePointer();
+    correlatedPointer(receipt=>"W2 "+receipt+" "+target+" "+steps);
+  }
   function pressEnter() {
     if (inputBlocked() || !screenReady || canvas.hidden || document?.hidden || pointer?.held) return;
     clearTimeout(timer);
@@ -648,6 +669,7 @@ export function desktopPanel(vm, canvas, session, onMarker, onFrame, {tall=false
     pointercancel:cancel, lostpointercapture:cancel, blur:loseFocus};
   for (const [event, handler] of Object.entries(pointers)) canvas.addEventListener(event, handler);
   canvas.addEventListener("keydown", keydown);
+  canvas.addEventListener("wheel",wheel,{passive:false});
   window?.addEventListener("blur", loseFocus);
   document?.addEventListener("visibilitychange", onVisibility);
   document?.addEventListener("pointerdown", watchOtherTouch, true);
@@ -690,6 +712,7 @@ export function desktopPanel(vm, canvas, session, onMarker, onFrame, {tall=false
       vm.remove_listener("serial0-output-byte", serial);
       for (const [event, handler] of Object.entries(pointers)) canvas.removeEventListener(event, handler);
       canvas.removeEventListener("keydown", keydown);
+      canvas.removeEventListener("wheel",wheel);
       window?.removeEventListener("blur", loseFocus);
       document?.removeEventListener("visibilitychange", onVisibility);
       document?.removeEventListener("pointerdown", watchOtherTouch, true);
