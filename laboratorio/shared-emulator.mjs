@@ -296,7 +296,9 @@ export function montarGestosAndroid(canvas, adaptador, signal) {
 
   const cancelar = () => { gesto = null; };
   canvas.addEventListener("pointerdown", e => {
-    if (adaptador.admite?.(e) === false || gesto) return;
+    // isPrimary identifies the pointer, not the pressed button. A mouse's
+    // secondary/middle clicks (or a pen barrel click) are not Android taps.
+    if (e.button !== 0 || adaptador.admite?.(e) === false || gesto) return;
     if (adaptador.inmediato?.(e)) {
       adaptador.pulsar?.(e);
       return;
@@ -315,6 +317,12 @@ export function montarGestosAndroid(canvas, adaptador, signal) {
     if (!gesto || gesto.id !== e.pointerId) return;
     const g = gesto;
     cancelar();
+    // Chorded mouse buttons can send pointerup only on the last release.
+    // A non-primary release must not turn an unfinished primary gesture into a tap.
+    if (e.button !== 0) {
+      adaptador.cancelar?.(e);
+      return;
+    }
     adaptador.soltar?.(e, g);
     if (g.movido) {
       if (adaptador.arrastrar?.(e, g)) return;

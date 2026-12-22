@@ -66,6 +66,10 @@ jobs:
         run: |
           "$RUNNER_TEMP/emulator-browser/bin/python" laboratorio/pages/smoke-edittext.py "$RUNNER_TEMP/apkc-emulador" \
             "$RUNNER_TEMP/emulator-fixtures/edittext.apk"
+      - name: Verify guest Button ignores secondary and middle clicks
+        run: |
+          "$RUNNER_TEMP/emulator-browser/bin/python" laboratorio/pages/smoke-boton-primario.py "$RUNNER_TEMP/apkc-emulador" \
+            "$RUNNER_TEMP/emulator-fixtures/edittext.apk"
       - name: Load the reusable Android design package in Chromium
         run: |
           "$RUNNER_TEMP/emulator-browser/bin/python" laboratorio/pages/smoke-android-diseno.py "$RUNNER_TEMP/apkc-emulador/android"

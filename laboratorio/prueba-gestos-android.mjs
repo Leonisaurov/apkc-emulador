@@ -19,7 +19,7 @@ const gesto = montarGestosAndroid(canvas, {
 assert.equal(canvas.style.touchAction, "none");
 function emitir(tipo, datos = {}) {
   const e = new Event(tipo, {cancelable:true});
-  Object.assign(e, {pointerId:1,pointerType:"touch",isPrimary:true,clientX:30,clientY:30}, datos);
+  Object.assign(e, {pointerId:1,pointerType:"touch",isPrimary:true,button:0,clientX:30,clientY:30}, datos);
   canvas.dispatchEvent(e);
   return e;
 }
@@ -44,6 +44,21 @@ emitir("pointerdown", {pointerType:"mouse",pointerId:3});
 emitir("pointerup", {pointerType:"mouse",pointerId:3});
 assert.deepEqual(eventos.splice(0), [["pulsar",3]]);
 assert.deepEqual(capturas,[1,1,1]);
+// Secondary buttons and pen barrel cannot call the immediate or delayed tap.
+for (const [pointerType,button] of [["mouse",1],["mouse",2],["pen",2]]) {
+  emitir("pointerdown",{pointerType,button});
+  emitir("pointerup",{pointerType,button});
+  assert.equal(gesto.actual(),null);
+  assert.deepEqual(eventos.splice(0),[]);
+}
+// A delayed primary gesture still cancels when the final release is secondary.
+emitir("pointerdown",{pointerType:"pen"});
+emitir("pointerup",{pointerType:"pen",button:2});
+assert.deepEqual(eventos.splice(0),[["cancelar",1]]);
+// The next ordinary touch remains usable.
+emitir("pointerdown");
+emitir("pointerup");
+assert.deepEqual(eventos.splice(0),[["pulsar",1]]);
 assert.equal(emitir("wheel", {deltaY:15}).defaultPrevented, true);
 assert.deepEqual(eventos.splice(0), [["rueda",15]]);
 emitir("pointerdown");

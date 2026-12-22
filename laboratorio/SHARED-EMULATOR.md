@@ -22,6 +22,13 @@ la misma integración que la superficie Android de Studio.
   el cursor queda al final. Las selecciones y pulsaciones posteriores, y la
   composición, siguen siendo las del input. No es un motor de hit-test
   bidireccional ni de composición nativa Android.
+- El coordinador compartido `montarGestosAndroid` diferencia el puntero
+  primario del botón que realmente se pulsó. Solo el botón principal o el
+  toque normal abre una ruta de pulsación; los botones secundario y central
+  (también el botón lateral de un lápiz) no se convierten en clics ordinarios.
+  Una liberación secundaria de una combinación cancela el gesto pendiente.
+  Esto no emula aún menús contextuales Android, clics auxiliares ni un evento
+  de entrada completo para cada combinación de botones.
 - `menu-app.js` dibuja el menú publicado por la aplicación, no el de ajustes
   del emulador. Oculta ítems no publicados y distingue deshabilitados. El
   anfitrión vuelve a autorizar el ID contra el modelo vivo antes de enviarlo.
