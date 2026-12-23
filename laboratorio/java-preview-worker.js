@@ -28,6 +28,7 @@ self.onmessage = async ({data}) => {
       }
       if (result.x11) {
         self.onmessage = ({data}) => {
+          if(result.list && data?.kind==="list" && Number.isInteger(data.value) && data.value>=0 && data.value<16) {self.postMessage(click("list",data.value));return;}
           if(result.combo && data?.kind==="combo" && Number.isInteger(data.value) && data.value>=0 && data.value<16) {self.postMessage(click("combo",data.value));return;}
           if (result.textField && data?.kind==="textField" && typeof data.text==="string" && typeof data.submit==="boolean" && new TextEncoder().encode(data.text).length<=160) { self.postMessage(click(data.text,data.submit)); return; }
           if (data && typeof data.kind === "string" && Number.isInteger(data.x) && Number.isInteger(data.y) &&

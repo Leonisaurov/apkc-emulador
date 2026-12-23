@@ -363,16 +363,15 @@ sh laboratorio/preparar-java.sh "$lab/dist"
 node laboratorio/fixtures/prueba-java-mutf8-chrome.cjs "$lab/dist" "$CHROME" "$lab"
 ```
 
-### JList de cadenas, selección simple (HTML)
+### JList de cadenas, selección simple (HTML y X11 privado del navegador)
 
 El mismo perfil Java SE acotado permite un `JList<String>` con constructor
 `JList(new String[]{...})`, hasta 16 cadenas válidas, y selección explícita
 `ListSelectionModel.SINGLE_SELECTION` antes de adjuntar a JFrame. Solo una
 matriz String de inicialización por ejecución, sin elementos null, y sin
 mutaciones posteriores a la construcción. No hay soporte general de arrays,
-ListModel, renderer personalizado, selección múltiple, JScrollPane o X.Org/X11
-para JList. El compositor X11 privado rechaza este control explícitamente.
-El selector HTML presenta filas visibles y no deduplica cadenas iguales.
+ListModel, renderer personalizado, selección múltiple ni JScrollPane. No hay soporte de servidor X.Org externo: el cliente jar-x11 externo sigue rechazando JList.
+HTML y el compositor X11 privado presentan filas visibles, con desplazamiento nativo del navegador, y no deduplican cadenas iguales.
 
 Los métodos getSelectedIndex, getSelectedValue (solo selección no nula),
 setSelectedIndex, clearSelection y un ListSelectionListener sin captura forman
@@ -384,3 +383,13 @@ comprueban getSource, getFirstIndex, getLastIndex y ejecución EDT. La vista
 solo publica una transacción completada; un callback rechazado revierte la
 selección. No se modelan gestos de ajuste intermedio, null de retorno ni
 excepciones Java completas.
+
+En X11 privado, la geometría de la lista se deriva de los rectángulos reales
+decodificados por el compositor (ventana packed más alta que JComboBox, hasta
+ocho filas visibles). Los rótulos UTF-8, el foco y la selección visible los
+presenta el listbox nativo, no ImageText8 ni una ventana/picker externo. Una
+selección completa por teclado/toque lleva solo el índice al VM mediante un
+puente local enfocado: no inventa paquetes input X11. Los gestos del canvas,
+selección fuera de foco y re-selección son no-op; una transacción rechazada
+no repinta ni compromete el estado. Ventanas explícitas menores de 64 dp
+de alto quedan fuera del perfil X11 JList.

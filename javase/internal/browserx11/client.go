@@ -50,15 +50,21 @@ func (c *client) init(v javase.SwingView) error {
 		return errors.New("X11 Swing requires bounded printable ASCII labels")
 	}
 	c.slider = v.Slider
-	c.field = v.TextField || v.Combo
+	c.field = v.TextField || v.Combo || v.List
 	c.w, c.h = int(v.Width), int(v.Height)
 	if c.w == 0 && c.h == 0 {
 		c.w, c.h = 320, 100
+		if v.List {
+			c.h = max(100, min(8, int(v.ListCount))*24+20)
+		}
 	}
-	if c.w < 64 || c.h < 40 || c.w > 1024 || c.h > 1024 {
+	if c.w < 64 || c.h < 40 || c.w > 1024 || c.h > 1024 || v.List && c.h < 64 {
 		return errors.New("invalid X11 Swing window size")
 	}
 	bw, bh := min(c.w-16, 992), min(c.h-16, 44)
+	if v.List {
+		bh = c.h - 16
+	}
 	c.button = rect{(c.w - bw) / 2, (c.h - bh) / 2, bw, bh}
 	if err := c.command(1, 0, 36, func(p []byte) {
 		xle.PutUint32(p[4:], windowID)
@@ -297,8 +303,8 @@ type Session struct {
 // New opens an in-process X11 client and display server. The server has no
 // browser fetch or socket integration and never sees the Java JAR.
 func New(vm *javase.SwingSession, v javase.SwingView) (*Session, Frame, error) {
-	if v.List {
-		return nil, Frame{}, errors.New("JList is supported in HTML preview only")
+	if v.List && !validListView(v) {
+		return nil, Frame{}, errors.New("invalid JList X11 preview")
 	}
 	if v.Combo && !validComboView(v) {
 		return nil, Frame{}, errors.New("invalid JComboBox X11 preview")
@@ -351,7 +357,7 @@ func (s *Session) Input(kind string, x, y int) (*Frame, error) {
 		s.client.key, s.client.armed = 0, false
 		return nil, nil
 	case "dn", "up":
-		if s.v.TextField || s.v.Combo {
+		if s.v.TextField || s.v.Combo || s.v.List {
 			return nil, nil
 		}
 		typ, detail = 4, 1
@@ -359,7 +365,7 @@ func (s *Session) Input(kind string, x, y int) (*Frame, error) {
 			typ = 5
 		}
 	case "enter-dn", "enter-up", "space-dn", "space-up":
-		if s.v.TextField || s.v.Combo || s.v.Slider || s.v.Checkbox && (kind == "enter-dn" || kind == "enter-up") {
+		if s.v.TextField || s.v.Combo || s.v.List || s.v.Slider || s.v.Checkbox && (kind == "enter-dn" || kind == "enter-up") {
 			return nil, nil
 		}
 		if !s.server.hasFocus {

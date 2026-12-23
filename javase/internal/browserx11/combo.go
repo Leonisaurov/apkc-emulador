@@ -6,7 +6,7 @@ import (
 )
 
 func validComboView(v javase.SwingView) bool {
-	if !v.Combo || !v.Interactive || v.TextField || v.Slider || v.Checkbox ||
+	if !v.Combo || !v.Interactive || v.List || v.TextField || v.Slider || v.Checkbox ||
 		v.ComboCount < 0 || int(v.ComboCount) > len(v.ComboItems) ||
 		v.ComboIndex < -1 || v.ComboIndex >= v.ComboCount {
 		return false

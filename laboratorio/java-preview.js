@@ -169,8 +169,8 @@ comboInput.addEventListener("change",event=>{
   wait(session);
   session.worker.postMessage({kind:session.list?"list":"combo",value});
 });
-comboInput.addEventListener("focus",()=>{if(active?.x11&&active.combo)sendX11("focus");});
-comboInput.addEventListener("blur",()=>{if(active?.x11&&active.combo)sendX11("blur");});
+comboInput.addEventListener("focus",()=>{if(active?.x11&&(active.combo||active.list))sendX11("focus");});
+comboInput.addEventListener("blur",()=>{if(active?.x11&&(active.combo||active.list))sendX11("blur");});
 function sendFieldText(submit) {
   const session=active;
   if(!session?.textField || session.textPending || session.composing || textFieldInput.disabled) return;
@@ -198,7 +198,7 @@ function sendX11(kind,x=0,y=0) {
   active.worker.postMessage({kind,x,y});
 }
 function pointerX11(e,kind) {
-  if (!active?.x11 || active.textField || active.combo || !e.isTrusted || !e.isPrimary || e.button !== 0) return;
+  if (!active?.x11 || active.textField || active.combo || active.list || !e.isTrusted || !e.isPrimary || e.button !== 0) return;
   const r = x11.getBoundingClientRect();
   const clamp = n => Math.max(-2048,Math.min(2048,n));
   const px = clamp(Math.floor((e.clientX-r.left)*x11.width/r.width));
@@ -212,11 +212,11 @@ function pointerX11(e,kind) {
 x11.addEventListener("pointerdown",e => pointerX11(e,"dn"));
 x11.addEventListener("pointerup",e => pointerX11(e,"up"));
 x11.addEventListener("pointercancel",() => sendX11("cancel"));
-x11.addEventListener("focus",() => {if(!active?.textField&&!active?.combo)sendX11("focus");});
-x11.addEventListener("blur",() => {if(!active?.textField&&!active?.combo)sendX11("blur");});
+x11.addEventListener("focus",() => {if(!active?.textField&&!active?.combo&&!active?.list)sendX11("focus");});
+x11.addEventListener("blur",() => {if(!active?.textField&&!active?.combo&&!active?.list)sendX11("blur");});
 for (const type of ["keydown","keyup"]) {
   x11.addEventListener(type,e => {
-    if (!active?.x11 || active.textField || active.combo || !e.isTrusted || e.repeat) return;
+    if (!active?.x11 || active.textField || active.combo || active.list || !e.isTrusted || e.repeat) return;
     const keys=active.x11Slider ? {ArrowLeft:"left",ArrowRight:"right",Home:"home",End:"end"} : {Enter:"enter"," ":"space"};
     const k=keys[e.key];
     if(!Object.hasOwn(keys,e.key))return;
@@ -234,7 +234,7 @@ function placeNativeX11Input(group,bounds,frame) {
 }
 function placeX11TextField(data,session) {
   const {text,columns,textBounds:bounds,x11:frame}=data;
-  if(data.checkbox||data.slider||data.combo||!data.interactive||!validFieldText(text)||!Number.isInteger(columns)||columns<0||columns>80)throw new Error("Campo X11 inválido.");
+  if(data.checkbox||data.slider||data.combo||data.list||!data.interactive||!validFieldText(text)||!Number.isInteger(columns)||columns<0||columns>80)throw new Error("Campo X11 inválido.");
   placeNativeX11Input(textFieldGroup,bounds,frame);
   textFieldGroup.hidden=false;textFieldGroup.removeAttribute("aria-busy");
   session.textField=true;session.textPending=false;session.textCommitted=text;
@@ -245,7 +245,8 @@ function validComboOptions(items,index) {
   return Array.isArray(items)&&items.length<=16&&items.every(validFieldText)&&Number.isInteger(index)&&index>=-1&&index<items.length;
 }
 function updateCombo(session,combo,items,index,interactive,list=false) {
-  session.list=list;comboInput.size=list?Math.max(2,Math.min(8,items.length)):1;
+  session.list=list;const rows=list?Math.max(2,Math.min(8,items.length)):1;
+  if(comboInput.size!==rows)comboInput.size=rows;
   comboInput.setAttribute("aria-label",list?"Lista de selección Java":"Lista Java");
   comboGroup.hidden=!combo;comboGroup.removeAttribute("aria-busy");
   session.combo=combo&&!list;session.comboPending=false;session.comboCommitted=index;
@@ -258,9 +259,14 @@ function updateCombo(session,combo,items,index,interactive,list=false) {
   comboInput.disabled=!combo||!interactive||items.length===0;
 }
 function placeX11Combo(data,session) {
-  if(data.checkbox||data.slider||data.textField||!data.interactive||!validComboOptions(data.comboItems,data.comboIndex))throw new Error("Lista X11 inválida.");
+  if(data.checkbox||data.slider||data.textField||data.list||!data.interactive||!validComboOptions(data.comboItems,data.comboIndex))throw new Error("Lista X11 inválida.");
   placeNativeX11Input(comboGroup,data.comboBounds,data.x11);
   updateCombo(session,true,data.comboItems,data.comboIndex,true);
+}
+function placeX11List(data,session) {
+ if(data.checkbox||data.slider||data.textField||data.combo||!data.interactive||!validComboOptions(data.listItems,data.listIndex))throw new Error("Lista X11 inválida.");
+ placeNativeX11Input(comboGroup,data.listBounds,data.x11);
+ updateCombo(session,true,data.listItems,data.listIndex,true,true);
 }
 form.addEventListener("submit", event => {
   event.preventDefault();
@@ -290,7 +296,7 @@ form.addEventListener("submit", event => {
   worker.onmessage = ({data}) => {
     if (active !== session) return;
     if (data.x11) {
-      try { drawX11(data.x11, data.interactive, data.checkbox, data.selected,data.slider,data.minimum,data.maximum,data.value,data.textField===true||data.combo===true); if(data.textField===true)placeX11TextField(data,session); if(data.combo===true)placeX11Combo(data,session); }
+      try { drawX11(data.x11, data.interactive, data.checkbox, data.selected,data.slider,data.minimum,data.maximum,data.value,data.textField===true||data.combo===true||data.list===true); if(data.textField===true)placeX11TextField(data,session); if(data.combo===true)placeX11Combo(data,session); if(data.list===true)placeX11List(data,session); }
       catch { stop(session,"No se pudo dibujar la pantalla X11."); return; }
       clearTimeout(session.timer);
       session.swing = session.x11 = true;
@@ -298,7 +304,7 @@ form.addEventListener("submit", event => {
       swingButton.hidden = true;
       checkboxGroup.hidden = true;
       sliderGroup.hidden = true;
-      if(!data.combo)comboGroup.hidden=true;
+      if(!data.combo&&!data.list)comboGroup.hidden=true;
       if(!data.textField)textFieldGroup.hidden=true;
       swing.hidden = false;
       swing.style.width = "";

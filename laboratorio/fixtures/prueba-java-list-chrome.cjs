@@ -8,9 +8,10 @@ const server=http.createServer((q,r)=>{const f=q.url.slice(1);if(q.method!=="GET
  b=await chromium.launch({executablePath:chrome,args:["--disable-background-networking"]});
  for(const mobile of [false,true]){
  const p=await b.newPage(mobile?{viewport:{width:390,height:844},hasTouch:true,isMobile:true}:{viewport:{width:1000,height:800}});
- await p.route("**/*",r=>r.request().method()==="GET"&&r.request().url().startsWith(origin+"/")?r.continue():r.abort());
+ const errors=[];
+ await p.route("**/*",r=>r.request().method()==="GET"&&r.request().url().startsWith(origin+"/")?r.continue():(errors.push(r.request().url()),r.abort()));
  await p.goto(origin+"/java-preview.html");
- const errors=[];p.on("pageerror",e=>errors.push(e.message));p.on("websocket",e=>errors.push(e.url()));
+ p.on("pageerror",e=>errors.push(e.message));p.on("websocket",e=>errors.push(e.url()));
  const status=p.getByRole("status"),list=p.locator("#java-combo");
  const load=async(n,x11=false)=>{await p.reload();await p.locator("#java-file").setInputFiles(path.join(fixtures,n+".jar"));if(x11)await p.locator("#java-use-x11").check();await p.locator("#java-run").click();};
  const choose=async(n,want)=>{await list.focus();await list.press(n===0?"Home":n===2?"End":"ArrowDown");await p.waitForFunction(([n])=>{const e=document.querySelector("#java-combo");return e.selectedIndex===n&&!document.querySelector("#java-combo-group").hasAttribute("aria-busy")},[want]);};
@@ -21,9 +22,30 @@ const server=http.createServer((q,r)=>{const f=q.url.slice(1);if(q.method!=="GET
  await load("JavaPreviewListClear");await list.waitFor();assert.equal(await list.evaluate(e=>e.selectedIndex),1);await choose(2,-1);
  await load("JavaPreviewListRollback");await list.waitFor();await list.focus();await list.press("End");await status.getByText(/^No se pudo ejecutar:/).waitFor();assert(await list.isHidden());
  await load("JavaPreviewListIncomplete");await status.getByText(/^No se pudo ejecutar:/).waitFor();
- await load("JavaPreviewList",true);await status.getByText(/^No se pudo ejecutar:/).waitFor();assert.match(await status.textContent(),/JList is supported in HTML preview only/);
+ const x11=p.locator("#java-x11"), wire=()=>x11.getAttribute("data-wire").then(Number);
+ const openX11=async n=>{await load(n,true);await status.getByText("Ventana Java activa en X11 local.",{exact:true}).waitFor();await list.waitFor();};
+ await openX11("JavaPreviewList");
+ assert.equal(await list.evaluate(e=>e.size),3);assert.equal(await list.evaluate(e=>e.selectedIndex),-1);
+ const bounds=await list.boundingBox(),screen=await x11.boundingBox();
+ assert(bounds.x>=screen.x&&bounds.y>=screen.y&&bounds.x+bounds.width<=screen.x+screen.width+1&&bounds.y+bounds.height<=screen.y+screen.height+1);
+ assert.equal(await x11.getAttribute("aria-hidden"),"true");
+ const baseWire=await wire();
+ if(mobile){await p.touchscreen.tap(bounds.x+bounds.width/2,bounds.y+bounds.height/6);await p.waitForFunction(()=>document.querySelector("#java-combo").selectedIndex===0&&!document.querySelector("#java-combo-group").hasAttribute("aria-busy"));}else await choose(0,0);
+ assert.equal(await wire()-baseWire,9);
+ await choose(0,0);assert.equal(await wire()-baseWire,9);
+ await choose(2,1);assert.equal(await wire()-baseWire,18);
+ assert(await list.evaluate(e=>document.activeElement===e));
+ await list.press("Tab");await x11.focus();await x11.press("Enter");assert.equal(await wire()-baseWire,18);
+ await openX11("JavaPreviewListClear");await choose(2,-1);
+ await openX11("JavaPreviewListLong");assert.equal(await list.evaluate(e=>e.size),8);
+ assert.equal(await list.locator("option").count(),16);assert.equal(await list.locator("option").nth(1).textContent(),"日本語🙂");
+ await list.focus();await list.press("End");await p.waitForFunction(()=>document.querySelector("#java-combo").selectedIndex===15&&!document.querySelector("#java-combo-group").hasAttribute("aria-busy"));
+ assert(await list.evaluate(e=>e.scrollHeight>e.clientHeight&&e.scrollTop>0));
+ await list.press("Home");await p.waitForFunction(()=>document.querySelector("#java-combo").selectedIndex===0&&!document.querySelector("#java-combo-group").hasAttribute("aria-busy"));
+ await openX11("JavaPreviewListRollback");await list.focus();await list.press("End");await status.getByText(/^No se pudo ejecutar:/).waitFor();assert(await list.isHidden());assert(await x11.isHidden());
+ await load("JavaPreviewList");await list.waitFor();assert.equal(await list.evaluate(e=>e.parentElement.parentElement.id),"java-swing");
  assert.deepEqual(errors,[]);
- console.log("JLIST_CHROME_"+(mobile?"TOUCH":"DESKTOP")+"_PASS");
+ console.log("JLIST_HTML_PRIVATE_X11_CHROME_"+(mobile?"TOUCH":"DESKTOP")+"_PASS");
  await p.close();
  }
  }finally{if(b)await b.close();server.close();}})().catch(e=>{console.error(e);server.close();process.exitCode=1;});
