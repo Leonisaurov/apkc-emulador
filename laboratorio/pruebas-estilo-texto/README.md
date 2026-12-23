@@ -50,3 +50,25 @@ en ambos perfiles del navegador. Repetir también con
 `APKC_TEXTSTYLE_EDGE=1` al compilar y al pintar.
 Esta prueba no afirma una paridad general de todos los drawables,
 fuentes o temas Android.
+
+## Fuente de respaldo y origen del glifo
+
+La traza del corredor remoto mostraba una segunda diferencia independiente:
+DejaVu Sans (respaldo del navegador, sin Roboto ni Noto Sans) tiene
+`actualBoundingBoxLeft=1` para «Theme» y «Tools». Design desplazaba sus
+orígenes x=8 → x=9 usando `medidaHoja.izquierda`; el modelo compilado
+no publicaba esa medida y los otros cuatro textos coincidían. La traza
+mostró 778 píxeles distintos en ambas modalidades del corredor remoto;
+la reproducción local con sólo DejaVu Sans mostró 724 con el mismo
+desplazamiento. El pintor mide ahora el exceso horizontal de cada línea
+alineada a la izquierda con la fuente final de Canvas, sin depender
+de que el modelo provenga de Design. Esta corrección no cambia el tamaño
+de la fuente ni la caja asignada al widget.
+
+Para reproducir la variante de fuentes sin instalar ni distribuir
+nuevos recursos, crear un archivo Fontconfig privado que enumere
+solamente una carpeta temporal con DejaVuSans.ttf y DejaVuSans-Bold.ttf
+ya disponibles en el sistema. Ejecutar el mismo comando Chromium con
+`FONTCONFIG_FILE=/ruta/fonts.conf`; el modelo compilado no cambia.
+Los cuatro escenarios (con/sin padding, escritorio/táctil) deben
+coincidir exactamente bajo cada configuración de fuentes probada.
