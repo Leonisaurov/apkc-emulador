@@ -213,7 +213,7 @@ Ese test usa un Worker simulado deliberadamente lento y comprueba que una
 segunda pulsación no se encola, que la casilla conserva su selección y
 foco y que sólo la respuesta confirmada cambia el valor.
 
-### JSlider horizontal acotado (HTML)
+### JSlider horizontal acotado (HTML y X11 privado)
 
 El perfil Java Preview admite un único JFrame con un JSlider horizontal:
 constructores sin argumentos, mínimo/máximo y mínimo/máximo/valor (rango
@@ -224,7 +224,10 @@ ejecutan el listener en el EDT modelado; las notificaciones síncronas
 anidadas tienen un límite de ocho en la misma transacción. Si se agota o
 falla el bytecode, no se publica ningún valor parcialmente modificado.
 No es Swing completo: no incluye el modelo de arrastre continuo, orientación
-vertical, etiquetas, ticks ni soporte JSlider en X11 privado/externo.
+vertical, etiquetas o ticks. En X11 privado, el track y el thumb se pintan con
+rectángulos del protocolo, el puntero confirma al soltar y las flechas
+izquierda/derecha e Inicio/Fin se procesan como registros X11 de eventos.
+No se ofrece este control en el cliente X11 externo.
 
 Pruebas reproducibles (JDK 17, Go 1.24, Chromium con Playwright):
 
@@ -245,4 +248,4 @@ El oráculo OpenJDK imprime valor y número acumulado de notificaciones:
 30:1, 80:3, 80:3, 79:4, 10:6, 10:6. Los tests de Go comparan los valores
 de los JARs, la saturación y la reversión ante recursión. Chromium prueba
 la interacción real con el motor Wasm en escritorio y viewport táctil,
-incluido el foco de teclado y el diagnóstico explícito de X11.
+incluido el foco de teclado y el perfil X11 privado.

@@ -613,9 +613,7 @@ const enumsGeomEstilo = {
   textAlignment:new Set(["inherit","gravity","textStart","textEnd","center","viewStart","viewEnd"]),
   visibility:new Set(["visible","invisible","gone"]),
 };
-function leerGeometriaEstilo(elemento,resolucion,heredados,propios){
-  if(!resolucion.catalogoEstilos||!elemento.atributos.style)return null;
-  const datos=atributosAndroidConEstilo(elemento.atributos,resolucion.catalogoEstilos,heredados);
+function leerGeometriaEstilo(datos,propios){
   if(!datos.bolsa)return null;
   const declaraciones=[];
   for(const item of datos.bolsa.items){
@@ -630,10 +628,33 @@ function leerGeometriaEstilo(elemento,resolucion,heredados,propios){
   return {estado:datos.bolsa.estado,declaraciones,diagnosticos:datos.bolsa.diagnosticos};
 }
 
+// Al igual que el modelo compilado, la referencia local de textSize se
+// publica como medida dp resuelta (el pintor no lee la tabla de recursos).
+function tamanoTextoDeclarado(valor, dimenes) {
+  let v = String(valor ?? "").trim();
+  const vistos = new Set();
+  while (v.startsWith("@")) {
+    const ref = /^@dimen\/([A-Za-z_][\w]*)$/.exec(v);
+    if (!ref || vistos.has(ref[1]) || vistos.size >= 32 ||
+        !Object.hasOwn(dimenes || {}, ref[1])) return "";
+    vistos.add(ref[1]);
+    v = String(dimenes[ref[1]]).trim();
+  }
+  const dp = aDp(v);
+  if (dp === null) return "";
+  return vistos.size ? dp + "dp" : v;
+}
+
 function crearNodo(elemento, resolucion, strings, colores, dimenes, medirHoja, heredados, dirPadre="") {
   const { prefijos, propios } = resolverEspaciado(elemento.atributos, heredados);
-  const geometriaEstilo=leerGeometriaEstilo(elemento,resolucion,heredados,propios);
+  const datosEstilo = atributosAndroidConEstilo(elemento.atributos, resolucion.catalogoEstilos, heredados);
   const tipo = elemento.nombre.replace(/^.*\./, "");
+  // Sólo atributos Android auténticos; el style no altera el XML fuente y
+  // cualquier declaración explícita (incluido @null) gana a la bolsa.
+  const efectivosTexto = datosEstilo.efectivos;
+  // Compatibilidad con fragmentos editoriales que aún no declaran xmlns.
+  for (const [nombre, valor] of propios) efectivosTexto.set(nombre, valor);
+  const geometriaEstilo=leerGeometriaEstilo(datosEstilo,propios);
   const id = (() => {
     const crudo = local(elemento.atributos, "id");
     if (!crudo) return "";
@@ -645,11 +666,11 @@ function crearNodo(elemento, resolucion, strings, colores, dimenes, medirHoja, h
   // (`preview.go:2694`) y el pintor la lee con ese mismo nombre. `@string/…` se resuelve igual que
   // el texto. La medida NO la cuenta: `contenidoHoja` de `preview.go:3864` mide `Texto`, no `Pista`.
   const pista = resolverTexto(local(elemento.atributos, "hint"), strings, resolucion);
-  const colorTextoDeclarado = colorDeCanvas(local(elemento.atributos, "textColor"), colores);
+  const colorTextoDeclarado = colorDeCanvas(efectivosTexto.get("textColor"), colores);
   // colorDeCanvas devuelve RGBA para atributos visuales CSS, pero el
   // contrato colorPista del renderer (nodoVista de Go) recibe Android ARGB.
   // Conservar el alfa original permite combinarlo con el fondo efectivo.
-  const colorPistaCanvas = colorDeCanvas(propios.get("textColorHint"), colores);
+  const colorPistaCanvas = colorDeCanvas(efectivosTexto.get("textColorHint"), colores);
   const colorPistaDeclarado = /^#[0-9a-f]{8}$/i.test(colorPistaCanvas)
     ? "#" + colorPistaCanvas.slice(7) + colorPistaCanvas.slice(1, 7) : colorPistaCanvas;
   const nodo = {
@@ -658,14 +679,16 @@ function crearNodo(elemento, resolucion, strings, colores, dimenes, medirHoja, h
     id,
     texto,
     pista,
-    fondo: colorDeCanvas(local(elemento.atributos, "background"), colores),
+    fondo: colorDeCanvas(efectivosTexto.get("background"), colores),
+    ...(/^(?:EditText|AutoCompleteTextView|MultiAutoCompleteTextView|TextInputEditText)$/.test(tipo) &&
+        efectivosTexto.has("background") ? {fondoCampoPropio:true} : {}),
     // Igual que el modelo compilado: la pista nunca sustituye la tinta que
     // usará el campo cuando el usuario empiece a escribir.
     colorTexto: colorTextoDeclarado,
     colorPista: colorPistaDeclarado,
     // El pintor comparte la apariencia por defecto con el emulador: lo declarado gana y lo que
     // falta cae al tema del aparato (texto de 14sp, botón gris, relleno del botón).
-    tamTexto: String(local(elemento.atributos, "textSize") || "").trim(),
+    tamTexto: tamanoTextoDeclarado(efectivosTexto.get("textSize"), dimenes),
     estilo: String(elemento.atributos.style || local(elemento.atributos, "style") || "").trim(),
     estiloTexto: String(local(elemento.atributos, "textStyle") || "").trim(),
     // El panel puede pasar `dimenes` junto a `strings` y `colores` para resolver `@dimen/…`.

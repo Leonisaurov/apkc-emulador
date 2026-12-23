@@ -1,0 +1,11 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+ xmlns:tools="http://schemas.android.com/tools"
+ android:layout_width="240dp" android:layout_height="320dp" android:orientation="vertical"
+ android:background="#ffffff" android:paddingLeft="8dp">
+ <TextView style="@style/Declared" android:layout_width="200dp" android:layout_height="48dp" android:text="Parent"/>
+ <TextView style="@style/Declared.Child" android:layout_width="200dp" android:layout_height="48dp" android:text="Child"/>
+ <TextView style="@style/Declared.Child" android:layout_width="200dp" android:layout_height="48dp" android:text="Override" android:textSize="20sp" android:textColor="#abc" android:background="@null"/>
+ <EditText style="@style/Declared.Child" android:layout_width="200dp" android:layout_height="48dp" android:hint="Hint"/>
+ <TextView style="@style/Unknown" android:layout_width="200dp" android:layout_height="48dp" android:text="Theme"/>
+ <TextView style="@style/Declared" android:layout_width="200dp" android:layout_height="48dp" android:text="Tools" tools:textSize="99sp" tools:textColor="#ff0000" tools:background="#ff0000"/>
+</LinearLayout>

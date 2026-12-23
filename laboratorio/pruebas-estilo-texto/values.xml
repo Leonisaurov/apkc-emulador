@@ -1,0 +1,23 @@
+<resources>
+ <color name="foreground">#123456</color>
+ <color name="foreground_alias">@color/foreground</color>
+ <color name="background">#ffffff</color>
+ <color name="background_alias">@color/background</color>
+ <dimen name="size">18sp</dimen>
+ <attr name="unknownSize" format="dimension"/>
+ <attr name="unknownColor" format="color"/>
+ <style name="Declared">
+   <item name="android:textSize">24sp</item>
+   <item name="android:textColor">@color/foreground_alias</item>
+   <item name="android:background">@color/background_alias</item>
+   <item name="android:textColorHint">#80112233</item>
+ </style>
+ <style name="Declared.Child">
+   <item name="android:textSize">@dimen/size</item>
+ </style>
+ <style name="Unknown" parent="Declared">
+   <item name="android:textSize">?attr/unknownSize</item>
+   <item name="android:textColor">?attr/unknownColor</item>
+   <item name="android:background">@null</item>
+ </style>
+</resources>

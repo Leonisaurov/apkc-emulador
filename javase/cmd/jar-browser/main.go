@@ -48,7 +48,7 @@ func main() {
 						return map[string]any{"error": e.Error()}
 					}
 					localX11 = x
-					return map[string]any{"x11": x11view(v), "interactive": initial.Interactive, "checkbox": initial.Checkbox, "selected": initial.Selected}
+					return map[string]any{"x11": x11view(v), "interactive": initial.Interactive, "checkbox": initial.Checkbox, "selected": initial.Selected, "slider": initial.Slider, "minimum": int(initial.Minimum), "maximum": int(initial.Maximum), "value": int(initial.Value)}
 				}
 				if initial.Interactive {
 					session = s
@@ -83,7 +83,7 @@ func main() {
 				return map[string]any{"x11idle": true}
 			}
 			snapshot := localX11.View()
-			return map[string]any{"x11": x11view(*v), "interactive": snapshot.Interactive, "checkbox": snapshot.Checkbox, "selected": snapshot.Selected}
+			return map[string]any{"x11": x11view(*v), "interactive": snapshot.Interactive, "checkbox": snapshot.Checkbox, "selected": snapshot.Selected, "slider": snapshot.Slider, "minimum": int(snapshot.Minimum), "maximum": int(snapshot.Maximum), "value": int(snapshot.Value)}
 		}
 		if session == nil {
 			return map[string]any{"error": "No hay una ventana Swing activa."}

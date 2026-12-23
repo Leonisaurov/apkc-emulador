@@ -32,6 +32,7 @@ previewestado_hotswap_test.go
 previewestado_test.go
 previewestilolayoutparams_test.go
 previewestilomodelo_test.go
+previewestilotexto_test.go
 previewfilartl_test.go
 previewfirma_test.go
 previewhotswap.go

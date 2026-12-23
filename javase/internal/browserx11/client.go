@@ -3,6 +3,7 @@ package browserx11
 import (
 	"errors"
 	"fmt"
+	"strconv"
 
 	"github.com/Leonisaurov/apkc-emulador/javase"
 )
@@ -17,6 +18,7 @@ type client struct {
 	w, h   int
 	button rect
 	armed  bool
+	slider bool
 	key    byte
 }
 
@@ -46,6 +48,7 @@ func (c *client) init(v javase.SwingView) error {
 	if !printable([]byte(v.Title)) || !printable([]byte(v.Button)) {
 		return errors.New("X11 Swing requires bounded printable ASCII labels")
 	}
+	c.slider = v.Slider
 	c.w, c.h = int(v.Width), int(v.Height)
 	if c.w == 0 && c.h == 0 {
 		c.w, c.h = 320, 100
@@ -127,6 +130,12 @@ func (c *client) paint(v javase.SwingView) error {
 	if err := c.paintRect(rect{0, 0, c.w, c.h}); err != nil {
 		return err
 	}
+	if c.slider {
+		if err := c.paintSlider(v); err != nil {
+			return err
+		}
+		return c.barrier()
+	}
 	buttonColor := uint32(0x86bbfc)
 	if !v.Interactive {
 		buttonColor = 0xa0a7b1
@@ -154,6 +163,53 @@ func (c *client) paint(v javase.SwingView) error {
 	}); err != nil {
 		return err
 	}
+	return c.barrier()
+}
+func (c *client) sliderBounds() (int, int) {
+	return c.button.x + 6, c.button.x + c.button.w - 7
+}
+func (c *client) sliderValue(v javase.SwingView, x int) int32 {
+	lo, hi := c.sliderBounds()
+	x = max(lo, min(x, hi))
+	span := int64(v.Maximum) - int64(v.Minimum)
+	return int32(int64(v.Minimum) + (int64(x-lo)*span+int64(hi-lo)/2)/int64(hi-lo))
+}
+func (c *client) paintSlider(v javase.SwingView) error {
+	lo, hi := c.sliderBounds()
+	center := c.button.y + c.button.h/2
+	span := int64(v.Maximum) - int64(v.Minimum)
+	thumb := lo
+	if span > 0 {
+		thumb += int(((int64(v.Value)-int64(v.Minimum))*int64(hi-lo) + span/2) / span)
+	}
+	if err := c.color(0x526070, 0x526070); err != nil {
+		return err
+	}
+	if err := c.paintRect(rect{lo, center - 2, hi - lo + 1, 4}); err != nil {
+		return err
+	}
+	if err := c.color(0x86bbfc, 0x86bbfc); err != nil {
+		return err
+	}
+	if err := c.paintRect(rect{thumb - 5, center - 8, 11, 16}); err != nil {
+		return err
+	}
+	label := strconv.FormatInt(int64(v.Value), 10)
+	if len(label)*6 > c.w-4 || c.h < 48 {
+		label = ""
+	}
+	if err := c.color(0xe6edf3, 0x172333); err != nil {
+		return err
+	}
+	return c.command(76, byte(len(label)), 16+align(len(label)), func(p []byte) {
+		xle.PutUint32(p[4:], windowID)
+		xle.PutUint32(p[8:], gcID)
+		xle.PutUint16(p[12:], uint16((c.w-len(label)*6)/2))
+		xle.PutUint16(p[14:], uint16(c.h-3))
+		copy(p[16:], label)
+	})
+}
+func (c *client) barrier() error {
 	// Wait for a protocol reply before the compositor sees the frame.
 	reply, err := c.request(43, 0, 4, nil)
 	if err != nil {
@@ -173,7 +229,7 @@ func (c *client) event(e []byte) bool {
 	inside := c.button.contains(int(int16(xle.Uint16(e[24:]))), int(int16(xle.Uint16(e[26:]))))
 	switch e[0] {
 	case 2:
-		if (e[1] == 36 || e[1] == 65) && c.key == 0 {
+		if ((!c.slider && (e[1] == 36 || e[1] == 65)) || (c.slider && sliderKey(e[1]))) && c.key == 0 {
 			c.key = e[1]
 		}
 	case 3:
@@ -189,7 +245,7 @@ func (c *client) event(e []byte) bool {
 		if e[1] == 1 {
 			old := c.armed
 			c.armed = false
-			return old && inside
+			return old && (inside || c.slider)
 		}
 	}
 	return false
@@ -206,8 +262,8 @@ type Session struct {
 // New opens an in-process X11 client and display server. The server has no
 // browser fetch or socket integration and never sees the Java JAR.
 func New(vm *javase.SwingSession, v javase.SwingView) (*Session, Frame, error) {
-	if v.Slider {
-		return nil, Frame{}, errors.New("JSlider is supported in HTML preview only")
+	if v.Slider && (!v.Interactive || v.Checkbox || v.Minimum > v.Value || v.Value > v.Maximum || int64(v.Maximum)-int64(v.Minimum) > 2147483647) {
+		return nil, Frame{}, errors.New("invalid JSlider X11 preview range")
 	}
 	s := &server{}
 	c := &client{send: s.packet}
@@ -234,6 +290,9 @@ func New(vm *javase.SwingSession, v javase.SwingView) (*Session, Frame, error) {
 // invokes the Java callback only if the X client accepts a matching gesture.
 func (s *Session) View() javase.SwingView { return s.v }
 
+func sliderKey(detail byte) bool {
+	return detail == 110 || detail == 113 || detail == 114 || detail == 115
+}
 func (s *Session) Input(kind string, x, y int) (*Frame, error) {
 	var typ, detail byte
 	switch kind {
@@ -253,7 +312,7 @@ func (s *Session) Input(kind string, x, y int) (*Frame, error) {
 			typ = 5
 		}
 	case "enter-dn", "enter-up", "space-dn", "space-up":
-		if s.v.Checkbox && (kind == "enter-dn" || kind == "enter-up") {
+		if s.v.Slider || s.v.Checkbox && (kind == "enter-dn" || kind == "enter-up") {
 			return nil, nil
 		}
 		if !s.server.hasFocus {
@@ -265,6 +324,24 @@ func (s *Session) Input(kind string, x, y int) (*Frame, error) {
 		}
 		if kind == "space-dn" || kind == "space-up" {
 			detail = 65
+		}
+	case "left-dn", "left-up", "right-dn", "right-up", "home-dn", "home-up", "end-dn", "end-up":
+		if !s.v.Slider || !s.server.hasFocus {
+			return nil, nil
+		}
+		typ = 2
+		if kind[len(kind)-2:] == "up" {
+			typ = 3
+		}
+		switch kind[:len(kind)-3] {
+		case "left":
+			detail = 113
+		case "right":
+			detail = 114
+		case "home":
+			detail = 110
+		case "end":
+			detail = 115
 		}
 	default:
 		return nil, errors.New("unknown X11 host input")
@@ -282,7 +359,35 @@ func (s *Session) Input(kind string, x, y int) (*Frame, error) {
 	if s.vm == nil {
 		return nil, errors.New("no Java X11 guest session")
 	}
-	next, err := s.vm.Click()
+	var next javase.SwingView
+	if s.v.Slider {
+		requested := s.v.Value
+		switch typ {
+		case 5:
+			requested = s.client.sliderValue(s.v, x)
+		case 3:
+			switch detail {
+			case 110:
+				requested = s.v.Minimum
+			case 115:
+				requested = s.v.Maximum
+			case 113:
+				if requested > s.v.Minimum {
+					requested--
+				}
+			case 114:
+				if requested < s.v.Maximum {
+					requested++
+				}
+			}
+		}
+		if requested == s.v.Value {
+			return nil, nil
+		}
+		next, err = s.vm.SetValue(requested)
+	} else {
+		next, err = s.vm.Click()
+	}
 	if err != nil {
 		return nil, err
 	}

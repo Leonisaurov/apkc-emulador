@@ -28,10 +28,10 @@ function draw(frame) {
   canvas.getContext("2d").putImageData(new ImageData(rgba, width, height), 0, 0);
   canvas.hidden = false;
 }
-function drawX11(frame, interactive, checkbox=false, selected=false) {
+function drawX11(frame, interactive, checkbox=false, selected=false, slider=false, minimum=0,maximum=0,value=0) {
   const {title,width,height,rects,text,wire} = frame;
   const intRange = (v, min, max) => Number.isInteger(v) && v >= min && v <= max;
-  if (typeof title !== "string" || title.length > 160 || typeof interactive !== "boolean" || typeof checkbox !== "boolean" || typeof selected !== "boolean" || (!checkbox && selected) ||
+  if (typeof title !== "string" || title.length > 160 || typeof interactive !== "boolean" || typeof checkbox !== "boolean" || typeof selected !== "boolean" || (!checkbox && selected) || typeof slider !== "boolean" || (slider && (checkbox || !interactive || ![minimum,maximum,value].every(n=>intRange(n,-2147483648,2147483647)) || minimum>value || value>maximum || maximum-minimum>2147483647)) ||
       !intRange(width,64,1024) || !intRange(height,40,1024) || !intRange(wire,1,32768) ||
       !Array.isArray(rects) || rects.length < 1 || rects.length > 16 ||
       !Array.isArray(text) || text.length !== 6) throw new Error("Pantalla X11 inválida.");
@@ -62,10 +62,12 @@ function drawX11(frame, interactive, checkbox=false, selected=false) {
     ctx.fillText(label,x,y,w);
   }
   x11.dataset.wire = String(wire);
-  x11.setAttribute("role",checkbox?"checkbox":"button");
+  x11.setAttribute("role",slider?"slider":checkbox?"checkbox":"button");
+  if(slider){ x11.setAttribute("aria-valuemin",String(minimum)); x11.setAttribute("aria-valuemax",String(maximum)); x11.setAttribute("aria-valuenow",String(value)); }
+  else for(const attr of ["aria-valuemin","aria-valuemax","aria-valuenow"]) x11.removeAttribute(attr);
   if(checkbox)x11.setAttribute("aria-checked",String(selected));
   else x11.removeAttribute("aria-checked");
-  x11.setAttribute("aria-label",checkbox ? (label.slice(4)||"Casilla X11") : (label || "Pantalla X11"));
+  x11.setAttribute("aria-label",slider?"Deslizador Java X11":checkbox ? (label.slice(4)||"Casilla X11") : (label || "Pantalla X11"));
   x11.setAttribute("aria-disabled",String(!interactive));
   x11.hidden = false;
   swingTitle.textContent = title;
@@ -90,6 +92,7 @@ function stop(session, message, output) {
   x11.hidden = true;
   x11.setAttribute("role","button");
   x11.removeAttribute("aria-checked");
+  for(const attr of ["aria-valuemin","aria-valuemax","aria-valuenow"]) x11.removeAttribute(attr);
   x11.width = x11.height = 1;
   x11.removeAttribute("data-wire");
   x11.setAttribute("aria-label","Pantalla X11");
@@ -158,9 +161,11 @@ x11.addEventListener("focus",() => sendX11("focus"));
 x11.addEventListener("blur",() => sendX11("blur"));
 for (const type of ["keydown","keyup"]) {
   x11.addEventListener(type,e => {
-    if (!active?.x11 || !e.isTrusted || e.repeat || (e.key!=="Enter" && e.key!==" ")) return;
+    if (!active?.x11 || !e.isTrusted || e.repeat) return;
+    const keys=active.x11Slider ? {ArrowLeft:"left",ArrowRight:"right",Home:"home",End:"end"} : {Enter:"enter"," ":"space"};
+    const k=keys[e.key];
+    if(!Object.hasOwn(keys,e.key))return;
     e.preventDefault();
-    const k = e.key==="Enter" ? "enter" : "space";
     sendX11(k + (type==="keydown" ? "-dn" : "-up"));
   });
 }
@@ -192,10 +197,11 @@ form.addEventListener("submit", event => {
   worker.onmessage = ({data}) => {
     if (active !== session) return;
     if (data.x11) {
-      try { drawX11(data.x11, data.interactive, data.checkbox, data.selected); }
+      try { drawX11(data.x11, data.interactive, data.checkbox, data.selected,data.slider,data.minimum,data.maximum,data.value); }
       catch { stop(session,"No se pudo dibujar la pantalla X11."); return; }
       clearTimeout(session.timer);
       session.swing = session.x11 = true;
+      session.x11Slider=data.slider===true;
       swingButton.hidden = true;
       checkboxGroup.hidden = true;
       sliderGroup.hidden = true;

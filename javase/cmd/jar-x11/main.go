@@ -37,7 +37,7 @@ func run() error {
 			return err
 		}
 		if view.Slider {
-			return errors.New("JSlider is supported in HTML preview only")
+			return errors.New("JSlider is supported in the browser preview only")
 		}
 		cookie, err := readCookie(*auth, *display)
 		if err != nil {

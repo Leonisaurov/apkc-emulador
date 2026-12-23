@@ -219,7 +219,7 @@ func (s *server) packet(p []byte) ([]byte, error) {
 func (s *server) hostInput(typ, detail byte, x, y int) ([]byte, error) {
 	if !s.mapped || typ < 2 || typ > 5 || s.eventMask&(1<<(typ-2)) == 0 ||
 		x < -2048 || y < -2048 || x > 2048 || y > 2048 ||
-		(typ <= 3 && detail != 36 && detail != 65) || (typ >= 4 && detail != 1) {
+		(typ <= 3 && detail != 36 && detail != 65 && !sliderKey(detail)) || (typ >= 4 && detail != 1) {
 		return nil, errors.New("unsupported X11 host event")
 	}
 	ev := make([]byte, 32)
