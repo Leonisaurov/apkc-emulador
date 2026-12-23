@@ -920,15 +920,18 @@ func TestComposeColumnNoApilaEnElOrigen(t *testing.T) {
 	}
 }
 
-// goldenModeloHola es el JSON byte a byte del modelo no Compose de la plantilla Hola con el pin
-// a8f184ad, tomado antes de tocar `tipoDeContenedor`. Cualquier cambio en XML lo rompe.
-const goldenModeloHola = `{"contractVersion":2,"paquete":"com.hola.apkcstudio","version":"0.1","actividad":".MainActivity","layout":"res/layout/main.xml","pantalla":{"x":0,"y":0,"ancho":360,"alto":640},"configuracion":{"perfil":"base-mdpi-360x640","pantallaDp":{"ancho":360,"alto":640},"densidadDpi":160,"nivelApi":null,"locale":"default","runtime":"modelo-apkc"},"aproximado":true,"nodos":2,"raiz":{"tipo":"LinearLayout","ancho":"match_parent","alto":"match_parent","gravity":"center","visible":true,"rect":{"x":0,"y":0,"ancho":360,"alto":640},"hijos":[{"tipo":"TextView","texto":"Hello World!","ancho":"wrap_content","alto":"wrap_content","visible":true,"rect":{"x":124,"y":308,"ancho":112,"alto":24}}]}}`
+// goldenModeloHola conserva byte a byte el modelo XML Hola del pin a8f184ad salvo los dos
+// metadatos de manifiesto añadidos deliberadamente al contrato canónico: nombre (29afc28)
+// y soporteRTL (1a8661a). Este fixture declara label="Hola apkc" y no declara supportsRtl.
+// Cualquier otro cambio en XML, geometría o serialización sigue rompiendo el golden.
+const goldenModeloHola = `{"contractVersion":2,"paquete":"com.hola.apkcstudio","nombre":"Hola apkc","version":"0.1","actividad":".MainActivity","layout":"res/layout/main.xml","pantalla":{"x":0,"y":0,"ancho":360,"alto":640},"configuracion":{"perfil":"base-mdpi-360x640","pantallaDp":{"ancho":360,"alto":640},"densidadDpi":160,"nivelApi":null,"locale":"default","runtime":"modelo-apkc"},"aproximado":true,"soporteRTL":false,"nodos":2,"raiz":{"tipo":"LinearLayout","ancho":"match_parent","alto":"match_parent","gravity":"center","visible":true,"rect":{"x":0,"y":0,"ancho":360,"alto":640},"hijos":[{"tipo":"TextView","texto":"Hello World!","ancho":"wrap_content","alto":"wrap_content","visible":true,"rect":{"x":124,"y":308,"ancho":112,"alto":24}}]}}`
 
 // TestComposeNoCambiaModeloNoCompose comprueba que añadir `Column`/`Row` a `tipoDeContenedor` no
 // altera la serialización de una app con layout XML: la tabla de regresión de LinearLayout sigue
 // exactamente igual.
 func TestComposeNoCambiaModeloNoCompose(t *testing.T) {
-	m, err := modeloVistaDeAPK(apkConLayout(t, layoutHola()), "")
+	apk := apkConLayout(t, layoutHola())
+	m, err := modeloVistaDeAPK(apk, "")
 	if err != nil {
 		t.Fatalf("el apk de la plantilla Hola no se deja leer: %v", err)
 	}
@@ -941,6 +944,22 @@ func TestComposeNoCambiaModeloNoCompose(t *testing.T) {
 	}
 	if string(datos) != goldenModeloHola {
 		t.Errorf("el JSON no Compose cambió:\n  antes: %s\n  ahora: %s", goldenModeloHola, datos)
+	}
+	if m.Nombre != "Hola apkc" || m.SoporteRTL == nil || *m.SoporteRTL {
+		t.Fatalf("metadatos del manifiesto Hola: nombre=%q, soporteRTL=%v", m.Nombre, m.SoporteRTL)
+	}
+	// La selección automática y explícita del layout XML deben producir el mismo
+	// contrato, sin pasar por una composición. El fixture no tiene classes.dex.
+	explicito, err := modeloVistaDeAPKCon(apk, "main", true)
+	if err != nil {
+		t.Fatalf("layout explícito: %v", err)
+	}
+	jsonExplicito, err := json.Marshal(explicito)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(jsonExplicito) != goldenModeloHola {
+		t.Errorf("el layout XML explícito cambió:\n  antes: %s\n  ahora: %s", goldenModeloHola, jsonExplicito)
 	}
 }
 
@@ -1488,7 +1507,7 @@ func TestFidelidadCelNoComposeGoldenByteIgual(t *testing.T) {
 	permitidas := map[string]bool{}
 	for _, clave := range []string{
 		"contractVersion", "paquete", "version", "actividad", "layout", "pantalla", "configuracion",
-		"perfil", "pantallaDp", "densidadDpi", "nivelApi", "locale", "runtime", "aproximado", "nodos",
+		"perfil", "pantallaDp", "densidadDpi", "nivelApi", "locale", "runtime", "aproximado", "soporteRTL", "nodos",
 		"ejecucion", "dialogo", "icono", "raiz", "x", "y", "ancho", "alto", "recurso",
 		"nombre", "densidad", "imagen", "tipo", "id", "idRef", "texto", "textoDinamico",
 		"pista", "marcado", "oyente", "estilo", "gravity", "peso", "padding", "margen",
