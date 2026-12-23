@@ -45,6 +45,7 @@ if ((browser)); then
     node "$desktop/test-mixed-view-browser.cjs" --c1
     node "$desktop/javafx-fixture/test-chooser.cjs"
     node "$lab/terminal/test-terminal-browser.mjs"
+    node "$lab/terminal/test-screen-flash-browser.mjs"
     node "$lab/terminal/test-classic-mouse-browser.mjs"
     node "$lab/terminal/test-area-attributes-browser.mjs"
     node "$lab/terminal/test-xtgettcap-browser.mjs"

@@ -71,7 +71,12 @@ misma vista a una JVM en el invitado preparado con PTY.
   el BEL que cierra OSC no cuenta como alerta. Si las dos órdenes consecutivas
   de `tput -T xterm-256color flash` llegan en el mismo bloque, la inversión
   desaparecería antes de dibujarse. En ese caso se muestra el mismo aviso
-  sin parpadear y sin modificar los colores permanentes. [DECSTR](https://invisible-island.net/xterm/manpage/xterm.html)
+  sin parpadear y sin modificar los colores permanentes. El mismo aviso
+  acotado sirve para `ESC g`, la secuencia real de ncurses `TERM=screen`
+  (`flash` de terminfo). Funciona incluso con ESC fragmentado; no
+  invierte la pantalla, no altera el cursor ni la apariencia, y no
+  se ejecuta dentro de OSC/DCS/APC ni en modo VT52.
+  [DECSTR](https://invisible-island.net/xterm/manpage/xterm.html)
   restablece los modos VT admitidos sin vaciar el búfer actual; conserva
   los tabuladores y sigue el valor inicial de autowrap de la vista.
   El modo DEC DECAWM activa o desactiva el salto

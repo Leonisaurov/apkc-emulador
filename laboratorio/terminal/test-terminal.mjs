@@ -61,6 +61,39 @@ send("\x1b[?5h",flashModel);
 send(flash,flashModel);
 assert.equal(flashModel.bell,false,"persistent reverse only returning to normal is not a pulse");
 console.log("APKC_TERMINAL_COALESCED_NCURSES_FLASH_NOTICE_OK");
+const screenFlash=execFileSync("tput",["-T","screen","flash"]);
+assert.deepEqual(screenFlash,Buffer.from("\x1bg"));
+const nativeScreenFlash=execFileSync("python3",["-c",`
+import curses, sys, os
+w=curses.initscr()
+w.refresh()
+curses.flash()
+sys.stdout.flush()
+os._exit(0)
+`],{env:{...process.env,TERM:"screen",LC_ALL:"C",LINES:"24",COLUMNS:"80"}});
+assert.deepEqual(nativeScreenFlash.subarray(-2),screenFlash);
+const screenFlashModel=new TerminalModel(12,4);
+screenFlashModel.write(nativeScreenFlash.subarray(0,-2));
+send("\x1b[1;1H\x1b[31;44mKEEP\x1b[?5h",screenFlashModel);
+const flashScreenBefore=JSON.stringify(screenFlashModel.screen);
+const flashAttrBefore=screenFlashModel.attr;
+assert.deepEqual(screenFlashModel.write(screenFlash.subarray(0,1)),[]);
+assert.equal(screenFlashModel.bell,false);
+assert.deepEqual(screenFlashModel.write(screenFlash.subarray(1)),[]);
+assert.equal(screenFlashModel.bell,true,"screen visual bell activates the existing bounded bell");
+assert.equal(JSON.stringify(screenFlashModel.screen),flashScreenBefore,"screen flash leaves page/cursor/margins untouched");
+assert.equal(screenFlashModel.attr,flashAttrBefore);
+assert.equal(screenFlashModel.reverseScreen,true);
+assert.deepEqual(send("\x1b[6n\x1b[?5$p",screenFlashModel),["\x1b[1;5R","\x1b[?5;1$y"]);
+for(const seq of ["\x1b]0;\x1bg\x07","\x1bP\x1bg\x1b\\","\x1b_\x1bg\x1b\\","\x1b g","\x1b[1g","\x1b\x18g","\x1b[?2l\x1bg\x1b<"]){
+  const inert=new TerminalModel(12,4);
+  send(seq,inert);assert.equal(inert.bell,false,"Screen bell only applies to a direct ANSI ESC g");
+}
+const repeatFlash=new TerminalModel(12,4);
+send("A\x1bg\x1b[2b",repeatFlash);
+assert.equal(row(0,repeatFlash),"AAA         ","visual bell does not consume REP's graphic");
+console.log("APKC_TERMINAL_REAL_NCURSES_SCREEN_FLASH_BOUNDED_NOTICE_OK");
+
 
 // Linux-console terminfo uses fixed-length OSC palette commands with no ST/BEL.
 const linuxPalette=new TerminalModel(12,4);

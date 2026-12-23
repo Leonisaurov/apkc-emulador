@@ -1772,6 +1772,9 @@ export class TerminalModel {
       else if(ch==="7")this.save(true);
       else if(ch==="8")this.restore(true);
       else if(ch==="6"||ch==="9")this.horizontalIndex(ch==="6");
+      // GNU Screen advertises ESC g as its visual bell. Keep the same
+      // bounded local notice as BEL; do not invert the page or mutate SGR.
+      else if(ch==="g"){this.bell=true;this.lastGraphic=graphic;}
       else if(ch==="="||ch===">")this.applicationKeypad=ch==="=";
       else if(ch==="n"||ch==="o")this.screen.gl=ch==="n"?2:3;
       else if(this.singleShiftControl(n+64)||this.indexControl(n+64))return;
