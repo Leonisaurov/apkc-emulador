@@ -25,7 +25,7 @@ const reply=(data)=>Buffer.from(data.slice(7).replaceAll(" ",""),"hex");
 try{
   browser=await chromium.launch({executablePath:process.env.CHROME||undefined,args:["--disable-background-networking"]});
   for(const touch of [false,true]){
-    const page=await browser.newPage({viewport:{width:touch?420:900,height:720},isMobile:touch,hasTouch:touch});
+    const page=await browser.newPage({viewport:{width:touch?Number(process.env.APKC_MOUSE_TOUCH_WIDTH||420):900,height:720},isMobile:touch,hasTouch:touch,deviceScaleFactor:touch?Number(process.env.APKC_MOUSE_TOUCH_DPR||1):1});
     const outside=[],errors=[];page.on("pageerror",e=>errors.push(e.message));
     await page.route("**/*",r=>r.request().method()==="GET"&&r.request().url().startsWith(url+"/")?r.continue():(outside.push(r.request().url()),r.abort()));
     await page.goto(url+"/fixture.html");
@@ -37,14 +37,67 @@ try{
     const output=s=>page.evaluate(v=>window.apkcTerminalFixture.output(Uint8Array.from(v)),[...Buffer.from(s)]);
     await page.evaluate(()=>window.apkcTerminalFixture.resize(240,24));
     await page.waitForFunction(()=>document.querySelector(".apkc-terminal-row").textContent.length===240);
-    await region.evaluate(e=>{e.scrollLeft=e.scrollWidth;});
-    const hit=async(col=230)=>page.locator(".apkc-terminal-grid").evaluate((el,col)=>{
-      const r=el.getBoundingClientRect(),c=el.parentElement.querySelector(".apkc-terminal-cell-probe").getBoundingClientRect();
-      const point=[r.left+c.width*(col-.5),r.top+c.height*3.5];
-      if(!document.elementFromPoint(...point)?.closest(".apkc-terminal-grid"))throw new Error("grid target is not visible");
+    const grid=page.locator(".apkc-terminal-grid");
+    // A CDP touch pan can keep scrolling on the compositor after touchEnd.
+    // Reposition only after the old viewport is settled, then wait for the
+    // actual right-edge geometry to stop moving before sampling any tap.
+    await grid.evaluate(el=>{
+      const screen=el.closest(".apkc-terminal"),probe=screen.querySelector(".apkc-terminal-cell-probe");
+      const geometry=()=>{
+        const r=el.getBoundingClientRect(),c=probe.getBoundingClientRect();
+        return {left:r.left,top:r.top,cellWidth:c.width,cellHeight:c.height,scrollLeft:screen.scrollLeft,max:screen.scrollWidth-screen.clientWidth};
+      };
+      let scrollSerial=0;
+      screen.addEventListener("scroll",()=>{scrollSerial++;},{passive:true});
+      const settle=async()=>{
+        const started=performance.now();
+        let last=geometry(),serial=scrollSerial,quietSince=started,frames=0;
+        while(performance.now()-started<3000){
+          await new Promise(resolve=>requestAnimationFrame(resolve));
+          const now=performance.now(),next=geometry();
+          if(serial!==scrollSerial||Object.keys(next).some(k=>Math.abs(next[k]-last[k])>.125)){
+            quietSince=now;frames=0;
+          }else frames++;
+          last=next;serial=scrollSerial;
+          if(frames>=3&&now-quietSince>=120)return next;
+        }
+        throw new Error("terminal viewport did not settle: "+JSON.stringify(last));
+      };
+      const hits=[];
+      for(const type of ["pointerdown","pointerup","pointercancel"])el.addEventListener(type,event=>{
+        if(!event.isTrusted)return;
+        const g=geometry();
+        hits.push({type,clientX:event.clientX,clientY:event.clientY,...g,
+          col:1+Math.floor((event.clientX-g.left)/g.cellWidth),
+          row:1+Math.floor((event.clientY-g.top)/g.cellHeight)});
+      },true);
+      window.utf8MouseFixture={geometry,settle,hits,positionRight:async()=>{
+        await settle();
+        screen.scrollLeft=screen.scrollWidth;
+        const g=await settle();
+        if(Math.abs(g.scrollLeft-g.max)>1)throw new Error("terminal did not reach its right edge: "+JSON.stringify(g));
+      }};
+    });
+    const positionRight=()=>page.evaluate(()=>utf8MouseFixture.positionRight());
+    await positionRight();
+    const hit=async(col=230,recordTap=false)=>grid.evaluate(async(el,{col,recordTap})=>{
+      const fixture=window.utf8MouseFixture,g=await fixture.settle();
+      const point=[g.left+g.cellWidth*(col-.5),g.top+g.cellHeight*3.5];
+      if(!document.elementFromPoint(...point)?.closest(".apkc-terminal-grid"))
+        throw new Error("grid target is not visible: "+JSON.stringify({col,point,g}));
+      if(recordTap)fixture.hits.length=0;
       return point;
-    },col);
-    const tap=async(col=230)=>{const point=await hit(col);return touch?page.touchscreen.tap(...point):page.mouse.click(...point);};
+    },{col,recordTap});
+    const tap=async(col=230)=>{
+      const point=await hit(col,true);
+      if(touch)await page.touchscreen.tap(...point);else await page.mouse.click(...point);
+      const events=await page.evaluate(()=>utf8MouseFixture.hits.slice());
+      // Verify the physical point in the trusted event-time geometry,
+      // independently of the emitted bytes; a moved viewport is test
+      // failure, never permission to change the expected column.
+      assert.deepEqual(events.map(e=>[e.type,e.col,e.row]),[["pointerdown",col,4],["pointerup",col,4]],
+        "trusted tap missed target cell: "+JSON.stringify({point,events}));
+    };
     // Classic coordinates above 223 cannot be encoded. They stay local.
     await output("\x1b[?1000h");await mark();await tap();assert.equal(await status(),"quiet");
     await output("\x1b[?1005h");await mark();
@@ -78,7 +131,14 @@ try{
       await cdp.send("Input.dispatchTouchEvent",{type:"touchMove",touchPoints:[{x:point[0]+30,y:point[1]}]});
       await cdp.send("Input.dispatchTouchEvent",{type:"touchEnd",touchPoints:[]});
       assert.equal(await status(),"quiet","touch pan remains local");await cdp.detach();
-      await region.evaluate(e=>{e.scrollLeft=e.scrollWidth;});
+      // Exercise a moving viewport deterministically even when the physical
+      // pan has already settled: a stale point measured before this 9-cell
+      // smooth scroll would actually hit column 221, not column 230.
+      await region.evaluate(async screen=>{
+        const fixture=window.utf8MouseFixture;
+        screen.scrollTo({left:Math.max(0,screen.scrollLeft-9*fixture.geometry().cellWidth),behavior:"smooth"});
+        await fixture.positionRight();
+      });
     }
     // Actual xterm terminfo negotiates SGR normally; 1006 supersedes 1005.
     await output(cap);await mark();await tap();
