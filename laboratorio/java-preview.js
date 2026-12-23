@@ -16,6 +16,7 @@ const sliderValue=document.querySelector("#java-slider-value");
 const textFieldGroup=document.querySelector("#java-text-field-group");
 const textFieldInput=document.querySelector("#java-text-field");
 const x11 = document.querySelector("#java-x11");
+const x11Surface=document.querySelector("#java-x11-surface");
 const x11Option = document.querySelector("#java-use-x11");
 const swingClose = document.querySelector("#java-swing-close");
 let active;
@@ -30,7 +31,7 @@ function draw(frame) {
   canvas.getContext("2d").putImageData(new ImageData(rgba, width, height), 0, 0);
   canvas.hidden = false;
 }
-function drawX11(frame, interactive, checkbox=false, selected=false, slider=false, minimum=0,maximum=0,value=0) {
+function drawX11(frame, interactive, checkbox=false, selected=false, slider=false, minimum=0,maximum=0,value=0,textField=false) {
   const {title,width,height,rects,text,wire} = frame;
   const intRange = (v, min, max) => Number.isInteger(v) && v >= min && v <= max;
   if (typeof title !== "string" || title.length > 160 || typeof interactive !== "boolean" || typeof checkbox !== "boolean" || typeof selected !== "boolean" || (!checkbox && selected) || typeof slider !== "boolean" || (slider && (checkbox || !interactive || ![minimum,maximum,value].every(n=>intRange(n,-2147483648,2147483647)) || minimum>value || value>maximum || maximum-minimum>2147483647)) ||
@@ -64,14 +65,16 @@ function drawX11(frame, interactive, checkbox=false, selected=false, slider=fals
     ctx.fillText(label,x,y,w);
   }
   x11.dataset.wire = String(wire);
-  x11.setAttribute("role",slider?"slider":checkbox?"checkbox":"button");
+  x11.setAttribute("role",textField?"img":slider?"slider":checkbox?"checkbox":"button");
+  x11.tabIndex=textField?-1:0;
+  if(textField)x11.setAttribute("aria-hidden","true");else x11.removeAttribute("aria-hidden");
   if(slider){ x11.setAttribute("aria-valuemin",String(minimum)); x11.setAttribute("aria-valuemax",String(maximum)); x11.setAttribute("aria-valuenow",String(value)); }
   else for(const attr of ["aria-valuemin","aria-valuemax","aria-valuenow"]) x11.removeAttribute(attr);
   if(checkbox)x11.setAttribute("aria-checked",String(selected));
   else x11.removeAttribute("aria-checked");
   x11.setAttribute("aria-label",slider?"Deslizador Java X11":checkbox ? (label.slice(4)||"Casilla X11") : (label || "Pantalla X11"));
   x11.setAttribute("aria-disabled",String(!interactive));
-  x11.hidden = false;
+  x11.hidden = false; x11Surface.hidden=false;
   swingTitle.textContent = title;
 }
 
@@ -92,7 +95,10 @@ function stop(session, message, output) {
   checkboxLabel.textContent="";
   sliderGroup.hidden=true; sliderInput.disabled=true; sliderGroup.removeAttribute("aria-busy"); sliderValue.textContent="";
   textFieldGroup.hidden=true; textFieldGroup.removeAttribute("aria-busy"); textFieldInput.disabled=true; textFieldInput.readOnly=false; textFieldInput.value="";
-  x11.hidden = true;
+  x11.hidden = true; x11Surface.hidden=true;
+  x11.tabIndex=0; x11.removeAttribute("aria-hidden");
+  textFieldGroup.removeAttribute("style");
+  swing.insertBefore(textFieldGroup,sliderGroup);
   x11.setAttribute("role","button");
   x11.removeAttribute("aria-checked");
   for(const attr of ["aria-valuemin","aria-valuemax","aria-valuenow"]) x11.removeAttribute(attr);
@@ -147,7 +153,7 @@ const validFieldText = text => typeof text === "string" && new TextEncoder().enc
   !/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/u.test(text);
 function sendFieldText(submit) {
   const session=active;
-  if(!session?.textField || session.x11 || session.textPending || textFieldInput.disabled) return;
+  if(!session?.textField || session.textPending || session.composing || textFieldInput.disabled) return;
   const text=textFieldInput.value;
   if(!validFieldText(text)) { textFieldInput.value=session.textCommitted; return; }
   if(!submit && text===session.textCommitted) return;
@@ -158,17 +164,21 @@ function sendFieldText(submit) {
   session.worker.postMessage({kind:"textField", text, submit});
 }
 textFieldInput.addEventListener("keydown", e => {
-  if(e.key!=="Enter" || !e.isTrusted || e.isComposing || e.repeat) return;
+  if(e.key!=="Enter" || !e.isTrusted || e.isComposing || e.keyCode===229 || active?.composing) return;
   e.preventDefault();
-  sendFieldText(true);
+  if(!e.repeat)sendFieldText(true);
 });
 textFieldInput.addEventListener("change",e=>{ if(e.isTrusted)sendFieldText(false); });
+textFieldInput.addEventListener("compositionstart",()=>{if(active?.textField)active.composing=true;});
+textFieldInput.addEventListener("compositionend",()=>{if(active?.textField)active.composing=false;});
+textFieldInput.addEventListener("focus",()=>{if(active?.x11&&active.textField)sendX11("focus");});
+textFieldInput.addEventListener("blur",e=>{if(!e.isTrusted)return;sendFieldText(false);if(active?.x11&&active.textField)sendX11("blur");});
 function sendX11(kind,x=0,y=0) {
   if (!active?.x11) return;
   active.worker.postMessage({kind,x,y});
 }
 function pointerX11(e,kind) {
-  if (!active?.x11 || !e.isTrusted || !e.isPrimary || e.button !== 0) return;
+  if (!active?.x11 || active.textField || !e.isTrusted || !e.isPrimary || e.button !== 0) return;
   const r = x11.getBoundingClientRect();
   const clamp = n => Math.max(-2048,Math.min(2048,n));
   const px = clamp(Math.floor((e.clientX-r.left)*x11.width/r.width));
@@ -182,17 +192,31 @@ function pointerX11(e,kind) {
 x11.addEventListener("pointerdown",e => pointerX11(e,"dn"));
 x11.addEventListener("pointerup",e => pointerX11(e,"up"));
 x11.addEventListener("pointercancel",() => sendX11("cancel"));
-x11.addEventListener("focus",() => sendX11("focus"));
-x11.addEventListener("blur",() => sendX11("blur"));
+x11.addEventListener("focus",() => {if(!active?.textField)sendX11("focus");});
+x11.addEventListener("blur",() => {if(!active?.textField)sendX11("blur");});
 for (const type of ["keydown","keyup"]) {
   x11.addEventListener(type,e => {
-    if (!active?.x11 || !e.isTrusted || e.repeat) return;
+    if (!active?.x11 || active.textField || !e.isTrusted || e.repeat) return;
     const keys=active.x11Slider ? {ArrowLeft:"left",ArrowRight:"right",Home:"home",End:"end"} : {Enter:"enter"," ":"space"};
     const k=keys[e.key];
     if(!Object.hasOwn(keys,e.key))return;
     e.preventDefault();
     sendX11(k + (type==="keydown" ? "-dn" : "-up"));
   });
+}
+function placeX11TextField(data,session) {
+  const {text,columns,textBounds:bounds,x11:frame}=data;
+  if(data.checkbox||data.slider||!data.interactive||!validFieldText(text)||!Number.isInteger(columns)||columns<0||columns>80||
+      !Array.isArray(bounds)||bounds.length!==4||!bounds.every(Number.isInteger))throw new Error("Campo X11 inválido.");
+  const [x,y,w,h]=bounds;
+  if(x<0||y<0||w<=0||h<=0||x+w>frame.width||y+h>frame.height||
+      frame.rects.length!==3||!frame.rects[2].slice(0,4).every((n,i)=>n===bounds[i]))throw new Error("Geometría X11 inválida.");
+  if(textFieldGroup.parentElement!==x11Surface)x11Surface.appendChild(textFieldGroup);
+  Object.assign(textFieldGroup.style,{left:(100*x/frame.width)+"%",top:(100*y/frame.height)+"%",width:(100*w/frame.width)+"%",height:(100*h/frame.height)+"%"});
+  textFieldGroup.hidden=false;textFieldGroup.removeAttribute("aria-busy");
+  session.textField=true;session.textPending=false;session.textCommitted=text;
+  if(textFieldInput.value!==text)textFieldInput.value=text;
+  textFieldInput.disabled=false;textFieldInput.readOnly=false;
 }
 form.addEventListener("submit", event => {
   event.preventDefault();
@@ -222,7 +246,7 @@ form.addEventListener("submit", event => {
   worker.onmessage = ({data}) => {
     if (active !== session) return;
     if (data.x11) {
-      try { drawX11(data.x11, data.interactive, data.checkbox, data.selected,data.slider,data.minimum,data.maximum,data.value); }
+      try { drawX11(data.x11, data.interactive, data.checkbox, data.selected,data.slider,data.minimum,data.maximum,data.value,data.textField===true); if(data.textField===true)placeX11TextField(data,session); }
       catch { stop(session,"No se pudo dibujar la pantalla X11."); return; }
       clearTimeout(session.timer);
       session.swing = session.x11 = true;
@@ -230,12 +254,16 @@ form.addEventListener("submit", event => {
       swingButton.hidden = true;
       checkboxGroup.hidden = true;
       sliderGroup.hidden = true;
-      textFieldGroup.hidden = true;
+      if(!data.textField)textFieldGroup.hidden=true;
       swing.hidden = false;
       swing.style.width = "";
       swing.style.minHeight = "";
       run.disabled = false;
       status.textContent = "Ventana Java activa en X11 local.";
+      return;
+    }
+    if(data.x11textidle){
+      if(session.textPending){clearTimeout(session.timer);session.textPending=false;textFieldInput.value=session.textCommitted;textFieldInput.readOnly=false;textFieldGroup.removeAttribute("aria-busy");}
       return;
     }
     if (data.x11idle) return;

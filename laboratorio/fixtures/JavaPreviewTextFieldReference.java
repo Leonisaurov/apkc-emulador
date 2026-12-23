@@ -19,10 +19,17 @@ public final class JavaPreviewTextFieldReference {
             if(count[0]!=2 || !field.getText().equals("enviado::mutado"))
                 throw new AssertionError(field.getText());
             System.out.println(field.getText()+":"+count[0]);
+            field.setText("edición🙂");
+            field.postActionEvent();
+            if(count[0]!=3 || !field.getText().equals("enviado:edición🙂:mutado"))
+                throw new AssertionError(field.getText());
+            System.out.println(field.getText()+":"+count[0]);
             JTextField plain=new JTextField(8);
             plain.setText("hola");plain.setText("mundo");
             if(plain.getColumns()!=8 || !plain.getText().equals("mundo"))
                 throw new AssertionError();
+            plain.setText("日本語🙂");
+            if(!plain.getText().equals("日本語🙂")) throw new AssertionError();
             if(!new JTextField().getText().isEmpty() || new JTextField("a").getColumns()!=0)
                 throw new AssertionError();
             System.out.println("JAVA_JTEXTFIELD_JDK_ORACLE_OK");

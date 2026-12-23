@@ -1190,7 +1190,7 @@ assert.equal(classicMode.mouseButtons,true);
 const classicVersion=classicMode.mouseModeVersion;
 send("\x1b[?1000h",classicMode);
 assert.equal(classicMode.mouseModeVersion,classicVersion);
-for(const unsupported of [1005,1015,1016]){
+for(const unsupported of [1015,1016]){
   send(`\x1b[?${unsupported}h`,classicMode);
   assert.equal(classicMode.mouseButtons,false);
   const v=classicMode.mouseModeVersion;
@@ -1208,12 +1208,37 @@ send("\x1b[?1002h",classicMode);
 assert.equal(classicMode.mouseButtons,false,"unsupported classic motion mode remains silent");
 send("\x1b[?1000h\x1b[?1016h\x1bc\x1b[?1000h",classicMode);
 assert.equal(classicMode.classicMouseButtons,true,"RIS clears unsupported encoding");
-assert.deepEqual(encodeMouseReport(0,[5,4],false,false),Uint8Array.of(27,91,77,32,37,36));
-assert.deepEqual(encodeMouseReport(16,[223,80],true,false),Uint8Array.of(27,91,77,51,255,112));
-assert.deepEqual(encodeMouseReport(64,[200,2],false,false),Uint8Array.of(27,91,77,96,232,34));
-assert.equal(encodeMouseReport(0,[224,1],false,false),null,"classic byte limit cannot wrap");
-assert.deepEqual(encodeMouseReport(0,[240,80],false,true),e.encode("\x1b[<0;240;80M"));
+assert.deepEqual(encodeMouseReport(0,[5,4],false,0),Uint8Array.of(27,91,77,32,37,36));
+assert.deepEqual(encodeMouseReport(16,[223,80],true,0),Uint8Array.of(27,91,77,51,255,112));
+assert.deepEqual(encodeMouseReport(64,[200,2],false,0),Uint8Array.of(27,91,77,96,232,34));
+assert.equal(encodeMouseReport(0,[224,1],false,0),null,"classic byte limit cannot wrap");
+assert.deepEqual(encodeMouseReport(0,[240,80],false,1006),e.encode("\x1b[<0;240;80M"));
 console.log("APKC_TERMINAL_CLASSIC_MOUSE_RAW_BYTES_AND_ENCODING_ISOLATION_OK");
+const utf8Mouse=new TerminalModel(240,80);
+send("\x1b[?1000;1005h",utf8Mouse);
+assert.deepEqual(send("\x1b[?1005$p\x1b[?1006$p",utf8Mouse),["\x1b[?1005;1$y","\x1b[?1006;2$y"]);
+assert.equal(utf8Mouse.mouseButtons,true);
+assert.equal(utf8Mouse.utf8MouseButtons,true);
+assert.equal(utf8Mouse.classicMouseButtons,false);
+assert.equal(utf8Mouse.mouseDrag,false);
+assert.equal(utf8Mouse.mouseHover,false);
+const utf8Version=utf8Mouse.mouseModeVersion;
+send("\x1b[?1006l\x1b[?1015l\x1b[?1005h",utf8Mouse);
+assert.equal(utf8Mouse.mouseModeVersion,utf8Version,"resetting inactive or selecting same encoding is idempotent");
+send("\x1b[?1002h",utf8Mouse);assert.equal(utf8Mouse.mouseDrag,true);assert.equal(utf8Mouse.mouseHover,false);
+send("\x1b[?1003h",utf8Mouse);assert.equal(utf8Mouse.mouseHover,true);
+send("\x1b[?1006h",utf8Mouse);assert.equal(utf8Mouse.sgrMouseButtons,true);assert.equal(utf8Mouse.mouseUtf8,false);
+send("\x1b[?1016h\x1b[?1005l",utf8Mouse);assert.equal(utf8Mouse.mouseButtons,false);
+send("\x1b[?1005h",utf8Mouse);assert.equal(utf8Mouse.utf8MouseButtons,true);
+send("\x1bc",utf8Mouse);assert.equal(utf8Mouse.mouseUtf8,false);assert.equal(utf8Mouse.mouseButtons,false);
+assert.deepEqual(encodeMouseReport(0,[230,4],false,1005),e.encode("\x1b[M "+String.fromCodePoint(262)+"$"));
+assert.deepEqual(encodeMouseReport(0,[240,80],true,1005),e.encode("\x1b[M#"+String.fromCodePoint(272)+"p"));
+assert.deepEqual(encodeMouseReport(32,[231,4],false,1005),e.encode("\x1b[M@"+String.fromCodePoint(263)+"$"));
+assert.equal(encodeMouseReport(0,[241,1],false,1005),null);
+assert.equal(encodeMouseReport(0,[5,4],false,1015),null);
+assert.equal(encodeMouseReport(0,[5,4],false,1016),null);
+console.log("APKC_TERMINAL_UTF8_MOUSE_COORDINATES_AND_EXCLUSIVE_MODE_OK");
+
 
 
 // Modified xterm navigation never drops the modifier or falls into C0.

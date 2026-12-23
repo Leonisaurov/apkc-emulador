@@ -202,15 +202,20 @@ export class TerminalModel {
     this.resetParser();
   }
   resetMouseModes(){
-    this.mouseTracking=0;this.mouseSgr=false;this.mouseUnsupportedEncoding=0;this.mouseModeVersion++;
+    this.mouseTracking=0;this.mouseEncoding=0;this.mouseModeVersion++;
   }
+  get mouseSgr(){return this.mouseEncoding===1006;}
+  get mouseUtf8(){return this.mouseEncoding===1005;}
   get sgrMouseButtons(){return this.mouseTracking!==0&&this.mouseSgr;}
-  // Normal xterm tracking without an explicit extended encoding uses the
-  // classic six-byte report. Motion remains SGR-only in this profile.
-  get classicMouseButtons(){return this.mouseTracking===1000&&!this.mouseSgr&&!this.mouseUnsupportedEncoding;}
-  get mouseButtons(){return this.sgrMouseButtons||this.classicMouseButtons;}
+  get utf8MouseButtons(){return this.mouseTracking!==0&&this.mouseUtf8;}
+  // Normal tracking with no negotiated extended encoding uses single
+  // bytes. Classic motion remains unimplemented in this profile.
+  get classicMouseButtons(){return this.mouseTracking===1000&&this.mouseEncoding===0;}
+  get mouseButtons(){return this.sgrMouseButtons||this.utf8MouseButtons||this.classicMouseButtons;}
   get sgrMouseDrag(){return (this.mouseTracking===1002||this.mouseTracking===1003)&&this.mouseSgr;}
   get sgrMouseHover(){return this.mouseTracking===1003&&this.mouseSgr;}
+  get mouseDrag(){return (this.mouseTracking===1002||this.mouseTracking===1003)&&(this.mouseSgr||this.mouseUtf8);}
+  get mouseHover(){return this.mouseTracking===1003&&(this.mouseSgr||this.mouseUtf8);}
   clearScrollback(){
     this.history=new Array(MAX_SCROLLBACK);
     this.historyStart=0;this.historyLength=0;this.historyVersion++;
@@ -1442,6 +1447,7 @@ export class TerminalModel {
         case 47:case 1047:case 1049:mode=this.alternateMode===code;break;
         case 1000:case 1002:case 1003:mode=this.mouseTracking===code;break;
         case 1004:mode=this.focusReporting;break;
+        case 1005:mode=this.mouseUtf8;break;
         case 1006:mode=this.mouseSgr;break;
         case 1007:mode=this.alternateScroll;break;
         case 2004:mode=this.bracketedPaste;break;
@@ -1528,23 +1534,14 @@ export class TerminalModel {
         else if(code===1000||code===1002||code===1003){
           const tracking=enabled?code:this.mouseTracking===code?0:this.mouseTracking;
           if(this.mouseTracking!==tracking){this.mouseTracking=tracking;this.mouseModeVersion++;}
-        }else if(code===1006){
-          if(this.mouseSgr!==enabled||enabled&&this.mouseUnsupportedEncoding){
-            this.mouseSgr=enabled;
-            if(enabled)this.mouseUnsupportedEncoding=0;
-            this.mouseModeVersion++;
-          }
+        }else if([1005,1006,1015,1016].includes(code)){
+          // The latest selected coordinate encoding is exclusive; reset
+          // only affects that selection. Remember unsupported urxvt/pixel
+          // modes so they cannot accidentally fall back to another wire.
+          const encoding=enabled?code:this.mouseEncoding===code?0:this.mouseEncoding;
+          if(encoding!==this.mouseEncoding){this.mouseEncoding=encoding;this.mouseModeVersion++;}
         }else if(enabled&&[9,1001].includes(code)&&this.mouseTracking){
           this.mouseTracking=0;this.mouseModeVersion++;
-        }else if([1005,1015,1016].includes(code)){
-          // Unsupported UTF-8, urxvt or pixel coordinates must not silently
-          // fall back to six-byte reports. Encodings are mutually exclusive.
-          const encoding=enabled?code:this.mouseUnsupportedEncoding===code?0:this.mouseUnsupportedEncoding;
-          if(encoding!==this.mouseUnsupportedEncoding||enabled&&this.mouseSgr){
-            this.mouseUnsupportedEncoding=encoding;
-            if(enabled)this.mouseSgr=false;
-            this.mouseModeVersion++;
-          }
         }else if(code===1004)this.focusReporting=enabled;
         else if(code===1007)this.alternateScroll=enabled;
         else if(code===2004)this.bracketedPaste=enabled;

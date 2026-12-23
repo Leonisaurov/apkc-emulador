@@ -26,13 +26,20 @@ const SYNC_OUTPUT_LIMIT_MS=200;
 
 // Classic mouse coordinates are encoded as single bytes, not Unicode.
 // The six-byte format cannot represent a column above 223.
-export function encodeMouseReport(button,cell,release,sgr){
+export function encodeMouseReport(button,cell,release,encoding){
   const [col,row]=cell;
   if(!Number.isInteger(button)||button<0||button>127||
      !Number.isInteger(col)||!Number.isInteger(row)||col<1||row<1||col>240||row>80)return null;
-  if(sgr)return enc.encode(`\x1b[<${button};${col};${row}${release?"m":"M"}`);
-  if(col>223||row>223)return null;
-  return Uint8Array.of(27,91,77,32+(release?(button&~3)|3:button),col+32,row+32);
+  if(encoding===1006)return enc.encode(`\x1b[<${button};${col};${row}${release?"m":"M"}`);
+  const cb=32+(release?(button&~3)|3:button);
+  // XTerm 1005 retains the classic button semantics and prefix, but
+  // encodes each coordinate (value+32) as a UTF-8 scalar.
+  if(encoding===1005){
+    if(cb>127)return null; // only supported button/modifier values
+    return enc.encode("\x1b[M"+String.fromCodePoint(cb,col+32,row+32));
+  }
+  if(encoding!==0||col>223||row>223)return null;
+  return Uint8Array.of(27,91,77,cb,col+32,row+32);
 }
 function displayColor(color,fallback,reverse=false,palette=virtualPaletteColor){
   if(color<0)return fallback;
@@ -625,7 +632,7 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
     const row=1+Math.floor((event.clientY-box.top)/cell.height);
     return col>=1&&col<=model.cols&&row>=1&&row<=model.rows&&(!model.classicMouseButtons||col<=223)?[col,row]:null;
   }
-  function mouseWire(button,cell,release){return encodeMouseReport(button,cell,release,model.mouseSgr);}
+  function mouseWire(button,cell,release){return encodeMouseReport(button,cell,release,model.mouseEncoding);}
   function onPointerDown(event){
     if(destroyed||finished||suspended||!model.mouseButtons||!event.isTrusted||
        !event.isPrimary||event.shiftKey||event.metaKey||mousePress||event.button<0||event.button>2)return;
@@ -655,7 +662,7 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
     const press=mousePress;
     if(!event.isTrusted)return;
     if(!press){
-      if(destroyed||finished||suspended||!model.sgrMouseHover||doc.activeElement!==screen||
+      if(destroyed||finished||suspended||!model.mouseHover||doc.activeElement!==screen||
          !event.isPrimary||(event.pointerType!=="mouse"&&event.pointerType!=="pen")||
          event.buttons!==0||event.shiftKey||event.metaKey)return;
       const cell=mouseCell(event), prev=lastHover;
@@ -673,7 +680,7 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
       if(Math.abs(event.clientX-press.x)>8||Math.abs(event.clientY-press.y)>8)mousePress=null;
       return; // Keep touch drag/pan local; never send a synthetic guest press.
     }
-    if(!press.sent||destroyed||finished||suspended||!model.sgrMouseDrag||
+    if(!press.sent||destroyed||finished||suspended||!model.mouseDrag||
        press.version!==model.mouseModeVersion||event.shiftKey||event.metaKey)return;
     const kind=press.button&3, mask=kind===0?1:kind===1?4:2;
     if(!(event.buttons&mask))return;

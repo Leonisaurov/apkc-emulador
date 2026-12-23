@@ -425,7 +425,7 @@ func (s *swingState) call(ref symbol, stack *operandStack, clicking bool) (bool,
 	case (symbol{jTextField, "setText", "(Ljava/lang/String;)V"}):
 		text := stack.pop(stringValue).text
 		stack.pop(swingTextField)
-		if stack.bad || !s.buttonReady || !validSwingFieldText(text) {
+		if stack.bad || !s.buttonReady || !ValidSwingFieldText(text) {
 			return true, fail
 		}
 		s.Text = text

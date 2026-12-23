@@ -19,6 +19,7 @@ type client struct {
 	button rect
 	armed  bool
 	slider bool
+	field  bool
 	key    byte
 }
 
@@ -49,6 +50,7 @@ func (c *client) init(v javase.SwingView) error {
 		return errors.New("X11 Swing requires bounded printable ASCII labels")
 	}
 	c.slider = v.Slider
+	c.field = v.TextField
 	c.w, c.h = int(v.Width), int(v.Height)
 	if c.w == 0 && c.h == 0 {
 		c.w, c.h = 320, 100
@@ -130,6 +132,12 @@ func (c *client) paint(v javase.SwingView) error {
 	if err := c.paintRect(rect{0, 0, c.w, c.h}); err != nil {
 		return err
 	}
+	if c.field {
+		if err := c.paintTextField(); err != nil {
+			return err
+		}
+		return c.barrier()
+	}
 	if c.slider {
 		if err := c.paintSlider(v); err != nil {
 			return err
@@ -165,6 +173,33 @@ func (c *client) paint(v javase.SwingView) error {
 	}
 	return c.barrier()
 }
+
+// The field interior is decoded from the third X11 rectangle. The
+// compositor overlays its native UTF-8 input there; ImageText8 retains its
+// true ASCII semantics and is not misused as a Unicode drawing protocol.
+func (c *client) paintTextField() error {
+	if err := c.color(0x526070, 0x526070); err != nil {
+		return err
+	}
+	if err := c.paintRect(c.button); err != nil {
+		return err
+	}
+	inner := rect{c.button.x + 2, c.button.y + 2, c.button.w - 4, c.button.h - 4}
+	if err := c.color(0xffffff, 0xffffff); err != nil {
+		return err
+	}
+	if err := c.paintRect(inner); err != nil {
+		return err
+	}
+	// An empty ImageText8 packet carries the baseline, not the field text.
+	return c.command(76, 0, 16, func(p []byte) {
+		xle.PutUint32(p[4:], windowID)
+		xle.PutUint32(p[8:], gcID)
+		xle.PutUint16(p[12:], uint16(inner.x))
+		xle.PutUint16(p[14:], uint16(c.button.y+c.button.h/2+4))
+	})
+}
+
 func (c *client) sliderBounds() (int, int) {
 	return c.button.x + 6, c.button.x + c.button.w - 7
 }
@@ -262,8 +297,8 @@ type Session struct {
 // New opens an in-process X11 client and display server. The server has no
 // browser fetch or socket integration and never sees the Java JAR.
 func New(vm *javase.SwingSession, v javase.SwingView) (*Session, Frame, error) {
-	if v.TextField {
-		return nil, Frame{}, errors.New("JTextField is supported in HTML preview only")
+	if v.TextField && (!v.Interactive || v.Checkbox || v.Slider || v.Columns < 0 || v.Columns > 80 || !javase.ValidSwingFieldText(v.Text)) {
+		return nil, Frame{}, errors.New("invalid JTextField X11 preview")
 	}
 	if v.Slider && (!v.Interactive || v.Checkbox || v.Minimum > v.Value || v.Value > v.Maximum || int64(v.Maximum)-int64(v.Minimum) > 2147483647) {
 		return nil, Frame{}, errors.New("invalid JSlider X11 preview range")
@@ -310,12 +345,15 @@ func (s *Session) Input(kind string, x, y int) (*Frame, error) {
 		s.client.key, s.client.armed = 0, false
 		return nil, nil
 	case "dn", "up":
+		if s.v.TextField {
+			return nil, nil
+		}
 		typ, detail = 4, 1
 		if kind == "up" {
 			typ = 5
 		}
 	case "enter-dn", "enter-up", "space-dn", "space-up":
-		if s.v.Slider || s.v.Checkbox && (kind == "enter-dn" || kind == "enter-up") {
+		if s.v.TextField || s.v.Slider || s.v.Checkbox && (kind == "enter-dn" || kind == "enter-up") {
 			return nil, nil
 		}
 		if !s.server.hasFocus {

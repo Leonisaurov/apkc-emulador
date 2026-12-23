@@ -25,6 +25,21 @@ func x11view(v browserx11.Frame) map[string]any {
 		"text": []any{t.X, t.Y, t.W, t.Label, int(t.Color), int(t.Background)}}
 }
 
+func localX11View(s *browserx11.Session, f browserx11.Frame) map[string]any {
+	v := s.View()
+	out := map[string]any{"x11": x11view(f), "interactive": v.Interactive, "checkbox": v.Checkbox, "selected": v.Selected, "slider": v.Slider, "minimum": int(v.Minimum), "maximum": int(v.Maximum), "value": int(v.Value)}
+	if v.TextField {
+		r, ok := s.TextFieldBounds()
+		if !ok {
+			return map[string]any{"error": "invalid X11 text field geometry"}
+		}
+		out["textField"] = true
+		out["text"] = v.Text
+		out["columns"] = int(v.Columns)
+		out["textBounds"] = []any{r.X, r.Y, r.W, r.H}
+	}
+	return out
+}
 func main() {
 	var session *javase.SwingSession
 	var localX11 *browserx11.Session
@@ -48,7 +63,7 @@ func main() {
 						return map[string]any{"error": e.Error()}
 					}
 					localX11 = x
-					return map[string]any{"x11": x11view(v), "interactive": initial.Interactive, "checkbox": initial.Checkbox, "selected": initial.Selected, "slider": initial.Slider, "minimum": int(initial.Minimum), "maximum": int(initial.Maximum), "value": int(initial.Value)}
+					return localX11View(localX11, v)
 				}
 				if initial.Interactive {
 					session = s
@@ -71,19 +86,26 @@ func main() {
 	defer run.Release()
 	click := js.FuncOf(func(_ js.Value, args []js.Value) any {
 		if localX11 != nil {
-			if len(args) != 3 || args[0].Type() != js.TypeString || args[1].Type() != js.TypeNumber || args[2].Type() != js.TypeNumber {
+			var v *browserx11.Frame
+			var e error
+			if len(args) == 2 && args[0].Type() == js.TypeString && args[1].Type() == js.TypeBoolean {
+				v, e = localX11.TextInput(args[0].String(), args[1].Bool())
+			} else if len(args) == 3 && args[0].Type() == js.TypeString && args[1].Type() == js.TypeNumber && args[2].Type() == js.TypeNumber {
+				v, e = localX11.Input(args[0].String(), args[1].Int(), args[2].Int())
+			} else {
 				return map[string]any{"error": "Evento X11 inválido."}
 			}
-			v, e := localX11.Input(args[0].String(), args[1].Int(), args[2].Int())
 			if e != nil {
 				localX11 = nil
 				return map[string]any{"error": e.Error()}
 			}
 			if v == nil {
+				if len(args) == 2 {
+					return map[string]any{"x11textidle": true}
+				}
 				return map[string]any{"x11idle": true}
 			}
-			snapshot := localX11.View()
-			return map[string]any{"x11": x11view(*v), "interactive": snapshot.Interactive, "checkbox": snapshot.Checkbox, "selected": snapshot.Selected, "slider": snapshot.Slider, "minimum": int(snapshot.Minimum), "maximum": int(snapshot.Maximum), "value": int(snapshot.Value)}
+			return localX11View(localX11, *v)
 		}
 		if session == nil {
 			return map[string]any{"error": "No hay una ventana Swing activa."}

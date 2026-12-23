@@ -106,15 +106,28 @@ misma vista a una JVM en el invitado preparado con PTY.
   pulsación) que ncurses solicita con `TERM=screen`, cuyo `kmous` es
   `ESC[M`. Las coordenadas son bytes (no UTF-8), con columnas 1–223;
   una pulsación fuera del rango no se envía, y una suelta tras salir del
-  rango usa la celda de la pulsación. Los modos 1005/1015/1016 no se
-  interpretan como este protocolo: su activación suspende los informes
-  hasta cambiar a otra codificación admitida. La prueba
+  rango usa la celda de la pulsación. El modo
+  [UTF-8 1005 de XTerm](https://invisible-island.net/xterm/ctlseqs/ctlseqs.html#h3-Extended-coordinates)
+  conserva el prefijo y los códigos de botón clásicos, pero convierte
+  cada coordenada +32 en un escalar UTF-8. Así se admiten todas las
+  240 × 80 celdas virtuales, sin bytes crudos inválidos, con pulsación,
+  suelta y rueda en 1000, arrastre en 1002 y movimiento en 1003. La
+  selección de codificación es exclusiva (1005, 1006 o clásica);
+  el cambio invalida eventos pendientes. Los modos 1015 (urxvt)
+  y 1016 (píxeles) siguen sin implementarse; su selección suspende
+  informes hasta cambiar a otra codificación admitida. La prueba
+  `test-utf8-mouse-browser.mjs` entrega los bytes Chromium de la columna
+  230 al analizador y al manejador reales de
+  [Prompt Toolkit](https://github.com/prompt-toolkit/python-prompt-toolkit)
+  en escritorio y móvil emulado. Requiere `python3-prompt-toolkit`
+  instalado en el Python de prueba (se puede especificar con
+  `APKC_MOUSE_ORACLE_PYTHON`). No afirma que ncurses negocie 1005. La prueba
   `test-classic-mouse-browser.mjs` usa una negociación real de ncurses
   y devuelve los bytes del navegador a `getmouse()` en escritorio y
   móvil emulado. No inicia el invitado v86 ni lee el ratón físico del equipo.
   Con
   [1002 y 1006](https://invisible-island.net/xterm/ctlseqs/ctlseqs.html#h3-Button-event-tracking)
-  también envía eventos de arrastre con un botón ya pulsado, al cambiar de celda y
+  o con 1002 y 1005, también envía eventos de arrastre con un botón ya pulsado, al cambiar de celda y
   separados al menos 25 ms durante el mismo gesto. El modo 1002 no envía
   movimiento sin pulsación. No se envían coordenadas de pantalla ni
   posiciones fuera de la rejilla.
@@ -597,7 +610,7 @@ antes de pedirlo. No prueba el transporte v86.
   otra pantalla o el historial; no emite respuestas.
 
 - Con [1003 y 1006](https://invisible-island.net/xterm/ctlseqs/ctlseqs.html#h3-Any-event-tracking)
-  la consola envía movimiento sin pulsar al cambiar de celda, solo para ratón
+  o con 1003 y 1005, la consola envía movimiento sin pulsar al cambiar de celda, solo para ratón
   o lápiz reales sobre una terminal enfocada y visible, con un máximo de un
   informe cada 25 ms. Los gestos táctiles siguen desplazando la página.
 

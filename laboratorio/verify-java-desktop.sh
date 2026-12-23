@@ -47,6 +47,7 @@ if ((browser)); then
     node "$lab/terminal/test-terminal-browser.mjs"
     node "$lab/terminal/test-screen-flash-browser.mjs"
     node "$lab/terminal/test-classic-mouse-browser.mjs"
+    node "$lab/terminal/test-utf8-mouse-browser.mjs"
     node "$lab/terminal/test-area-attributes-browser.mjs"
     node "$lab/terminal/test-xtgettcap-browser.mjs"
     printf '%s\n' 'APKC_DESKTOP_CHROMIUM_COMPONENT_CHECKS_OK (no guest boot)'

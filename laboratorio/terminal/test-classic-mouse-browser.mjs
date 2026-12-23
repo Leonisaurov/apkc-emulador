@@ -103,7 +103,7 @@ assert curses.getmouse()[1:]==(4,3,0,getattr(curses,"BUTTON"+sys.argv[1]+"_PRESS
     await output("\x1b[?1000;1006h");await mark();await tap();
     const sgrRelease=Buffer.from("\x1b[<0;5;4m");
     assert.deepEqual(await bytes(),touch?Buffer.concat([Buffer.from("\x1b[<0;5;4M"),sgrRelease]):sgrRelease);
-    for(const unsupported of [1005,1015,1016]){
+    for(const unsupported of [1015,1016]){
       await output("\x1b[?"+unsupported+"h");await mark();await tap();assert.equal(await status(),"quiet","unsupported encoding must not fall back to classic");
       await output("\x1b[?"+unsupported+"l");await mark();await tap();
       assert.deepEqual(await bytes(),touch?Buffer.concat([expected(0),expected(3)]):expected(3));

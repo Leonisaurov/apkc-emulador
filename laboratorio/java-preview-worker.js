@@ -26,6 +26,7 @@ self.onmessage = async ({data}) => {
       }
       if (result.x11) {
         self.onmessage = ({data}) => {
+          if (result.textField && data?.kind==="textField" && typeof data.text==="string" && typeof data.submit==="boolean" && new TextEncoder().encode(data.text).length<=160) { self.postMessage(click(data.text,data.submit)); return; }
           if (data && typeof data.kind === "string" && Number.isInteger(data.x) && Number.isInteger(data.y) &&
               Math.abs(data.x) <= 2048 && Math.abs(data.y) <= 2048) {
             self.postMessage(click(data.kind, data.x, data.y));

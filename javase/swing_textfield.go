@@ -6,10 +6,10 @@ import (
 	"unicode/utf8"
 )
 
-// The bounded profile accepts ordinary single-line input. Newlines and control
+// ValidSwingFieldText accepts ordinary single-line input in the bounded profile. Newlines and control
 // characters have a Document/filter policy not covered by this model; reject
 // them rather than silently mutate or truncate the guest's text.
-func validSwingFieldText(text string) bool {
+func ValidSwingFieldText(text string) bool {
 	if len(text) > maxSwingText || !utf8.ValidString(text) {
 		return false
 	}
@@ -37,7 +37,7 @@ func (s *swingState) initializeTextField(desc string, stack *operandStack) error
 		return errors.New("unsupported JTextField constructor")
 	}
 	stack.pop(swingTextField)
-	if stack.bad || s.buttonReady || columns < 0 || columns > 80 || !validSwingFieldText(text) {
+	if stack.bad || s.buttonReady || columns < 0 || columns > 80 || !ValidSwingFieldText(text) {
 		return errors.New("invalid JTextField text or columns")
 	}
 	s.Text, s.Columns, s.buttonReady, s.Interactive = text, columns, true, true
@@ -50,7 +50,7 @@ func (s *swingState) initializeTextField(desc string, stack *operandStack) error
 // The guest may reject an event; neither input nor partial callback escapes.
 func (s *SwingSession) EditText(text string, submit bool) (SwingView, error) {
 	draft := s.state
-	if !draft.TextField || !draft.Interactive || !draft.buttonReady || !validSwingFieldText(text) {
+	if !draft.TextField || !draft.Interactive || !draft.buttonReady || !ValidSwingFieldText(text) {
 		return SwingView{}, errors.New("invalid JTextField input")
 	}
 	draft.Text = text

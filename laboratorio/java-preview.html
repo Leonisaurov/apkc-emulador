@@ -11,7 +11,7 @@
 <main>
 <a href="./index.html">← Emulador Android</a>
 <h1>Consola Java <small>Vista previa</small></h1>
-<p>Ejecuta un JAR Java 8 compatible. El archivo no sale de tu navegador. Admite consola, una imagen simple y una ventana Swing experimental con un botón. El modo X11 experimental abre una pantalla local sin servidor externo. No admite Swing completo ni bibliotecas nativas.</p>
+<p>Ejecuta un JAR Java 8 compatible. El archivo no sale de tu navegador. Admite consola, una imagen simple y una ventana Swing experimental con un control. El modo X11 experimental abre una pantalla local sin servidor externo. No admite Swing completo ni bibliotecas nativas.</p>
 <form id="java-form">
 <label for="java-file">JAR local</label>
 <input id="java-file" type="file" accept=".jar,application/java-archive" required>
@@ -27,7 +27,7 @@
 <label id="java-text-field-group" hidden><input id="java-text-field" type="text" aria-label="Campo de texto Java" maxlength="160" autocomplete="off" spellcheck="false" disabled></label>
 <label id="java-slider-group" hidden><input id="java-slider" type="range" aria-label="Deslizador Java" disabled><output id="java-slider-value"></output></label>
 <label id="java-checkbox-group" hidden><input id="java-checkbox" type="checkbox" disabled> <span id="java-checkbox-label"></span></label>
-<canvas id="java-x11" aria-label="Pantalla X11" role="button" tabindex="0" hidden></canvas>
+<div id="java-x11-surface" hidden><canvas id="java-x11" aria-label="Pantalla X11" role="button" tabindex="0" hidden></canvas></div>
 <button id="java-swing-close" type="button">Cerrar ventana Java</button>
 </section>
 </main>

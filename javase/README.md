@@ -250,7 +250,7 @@ de los JARs, la saturación y la reversión ante recursión. Chromium prueba
 la interacción real con el motor Wasm en escritorio y viewport táctil,
 incluido el foco de teclado y el perfil X11 privado.
 
-### JTextField (una línea, HTML local)
+### JTextField (una línea, HTML y X11 privado local)
 
 Un JFrame con un JTextField acepta los constructores sin argumentos, texto,
 columnas, texto/columnas (0–80); `getText()`, `setText(String)` y
@@ -261,9 +261,18 @@ modelado. El comando del ActionEvent conserva el texto al iniciar el evento,
 aunque el listener cambie el campo. Si el bytecode es rechazado, no se
 confirma ningún cambio parcial. La presentación HTML conserva el mismo
 elemento de entrada y el foco; el controlador espera la respuesta del Worker.
-Los perfiles X11 privado y externo rechazan este control explícitamente: aún
-no implementan entrada de texto. No se promete DocumentListener, múltiples
-componentes, composición de IME en el modelo Java ni Swing completo.
+El perfil X11 privado dibuja el borde e interior vía rectángulos del
+protocolo y confirma con la barrera del servidor. El mismo control HTML
+accesible se ancla al interior decodificado para preservar caret, selección,
+entrada UTF-8 e IME del navegador. Este puente de texto local es explícito:
+no es XIM, no codifica Unicode falsamente como ImageText8, no tiene sockets,
+y no inyecta teclas al anfitrión. Enter enfocado genera un par KeyPress/
+KeyRelease X11 antes de la transacción Java; otros gestos del canvas no
+duplican la acción. La edición ordinaria requiere foco, se confirma al
+cambiar/salir y no dispara listener. Enter durante composición o repetición
+no se entrega como acción Java. El X11 externo aún rechaza este control.
+No se promete DocumentListener, múltiples componentes, IME dentro de Java
+ni Swing completo.
 
 ```sh
 lab=$(mktemp -d)
