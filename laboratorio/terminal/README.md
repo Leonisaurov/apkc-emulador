@@ -95,7 +95,19 @@ misma vista a una JVM en el invitado preparado con PTY.
   el teclado sin cambiar el gesto. «Pegar o enviar texto» queda plegado. La terminal
   admite pulsar y soltar dentro de la rejilla con el
   [protocolo SGR](https://invisible-island.net/xterm/ctlseqs/ctlseqs.html#h3-Extended-coordinates)
-  cuando el programa habilita 1000 y 1006 (`XM` de terminfo). Con
+  cuando el programa habilita 1000 y 1006 (`XM` de terminfo).
+  Con 1000 sin una codificación extendida, también admite los informes
+  clásicos de seis bytes `ESC [ M Cb Cx Cy` (botón, suelta y rueda como
+  pulsación) que ncurses solicita con `TERM=screen`, cuyo `kmous` es
+  `ESC[M`. Las coordenadas son bytes (no UTF-8), con columnas 1–223;
+  una pulsación fuera del rango no se envía, y una suelta tras salir del
+  rango usa la celda de la pulsación. Los modos 1005/1015/1016 no se
+  interpretan como este protocolo: su activación suspende los informes
+  hasta cambiar a otra codificación admitida. La prueba
+  `test-classic-mouse-browser.mjs` usa una negociación real de ncurses
+  y devuelve los bytes del navegador a `getmouse()` en escritorio y
+  móvil emulado. No inicia el invitado v86 ni lee el ratón físico del equipo.
+  Con
   [1002 y 1006](https://invisible-island.net/xterm/ctlseqs/ctlseqs.html#h3-Button-event-tracking)
   también envía eventos de arrastre con un botón ya pulsado, al cambiar de celda y
   separados al menos 25 ms durante el mismo gesto. El modo 1002 no envía

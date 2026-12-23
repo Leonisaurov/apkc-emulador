@@ -23,6 +23,17 @@ function usesApplicationKeypad(event,enabled){
     Object.hasOwn(APPLICATION_KEYPAD,event.code);
 }
 const SYNC_OUTPUT_LIMIT_MS=200;
+
+// Classic mouse coordinates are encoded as single bytes, not Unicode.
+// The six-byte format cannot represent a column above 223.
+export function encodeMouseReport(button,cell,release,sgr){
+  const [col,row]=cell;
+  if(!Number.isInteger(button)||button<0||button>127||
+     !Number.isInteger(col)||!Number.isInteger(row)||col<1||row<1||col>240||row>80)return null;
+  if(sgr)return enc.encode(`\x1b[<${button};${col};${row}${release?"m":"M"}`);
+  if(col>223||row>223)return null;
+  return Uint8Array.of(27,91,77,32+(release?(button&~3)|3:button),col+32,row+32);
+}
 function displayColor(color,fallback,reverse=false,palette=virtualPaletteColor){
   if(color<0)return fallback;
   if(color>=DIRECT_COLOR&&color<2*DIRECT_COLOR)
@@ -612,13 +623,11 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
     if(!cell.width||!cell.height)return null;
     const col=1+Math.floor((event.clientX-box.left)/cell.width);
     const row=1+Math.floor((event.clientY-box.top)/cell.height);
-    return col>=1&&col<=model.cols&&row>=1&&row<=model.rows?[col,row]:null;
+    return col>=1&&col<=model.cols&&row>=1&&row<=model.rows&&(!model.classicMouseButtons||col<=223)?[col,row]:null;
   }
-  function mouseWire(button,[col,row],release){
-    return `\x1b[<${button};${col};${row}${release?"m":"M"}`;
-  }
+  function mouseWire(button,cell,release){return encodeMouseReport(button,cell,release,model.mouseSgr);}
   function onPointerDown(event){
-    if(destroyed||finished||suspended||!model.sgrMouseButtons||!event.isTrusted||
+    if(destroyed||finished||suspended||!model.mouseButtons||!event.isTrusted||
        !event.isPrimary||event.shiftKey||event.metaKey||mousePress||event.button<0||event.button>2)return;
     const cell=mouseCell(event);
     if(!cell)return;
@@ -631,14 +640,14 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
     const claim=mousePress;
     if(!claim||claim.version!==model.mouseModeVersion)return;
     claim.sent=true;
-    if(onInput(enc.encode(mouseWire(button,cell,false)))===false){mousePress=null;return;}
+    if(onInput(mouseWire(button,cell,false))===false){mousePress=null;return;}
     if(mousePress!==claim)return;
     try{display.setPointerCapture(event.pointerId);}
     catch{ // Ownership disappeared during dispatch; do not leave a press pending.
       if(mousePress===claim){
         mousePress=null;
         if(!destroyed&&!finished&&!suspended&&claim.version===model.mouseModeVersion)
-          onInput(enc.encode(mouseWire(button,cell,true)));
+          onInput(mouseWire(button,cell,true));
       }
     }
   }
@@ -655,7 +664,7 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
          prev.cell[0]===cell[0]&&prev.cell[1]===cell[1])return;
       hoverAt=event.timeStamp;
       const button=35|(event.altKey?8:0)|(event.ctrlKey?16:0);
-      if(onInput(enc.encode(mouseWire(button,cell,false)))!==false)
+      if(onInput(mouseWire(button,cell,false))!==false)
         lastHover={cell,version:model.mouseModeVersion,page:model.alternateMode};
       return;
     }
@@ -674,21 +683,21 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
     if(press.sampledAt!==undefined&&event.timeStamp-press.sampledAt<25)return;
     press.sampledAt=event.timeStamp;
     const button=kind|32|(event.altKey?8:0)|(event.ctrlKey?16:0);
-    if(onInput(enc.encode(mouseWire(button,cell,false)))!==false)press.lastCell=cell;
+    if(onInput(mouseWire(button,cell,false))!==false)press.lastCell=cell;
   }
   function onPointerEnd(event){
     const press=mousePress;
     if(!press||press.id!==event.pointerId||!event.isTrusted)return;
     mousePress=null;
-    if(destroyed||finished||suspended||!model.sgrMouseButtons||press.version!==model.mouseModeVersion)return;
+    if(destroyed||finished||suspended||!model.mouseButtons||press.version!==model.mouseModeVersion)return;
     const up=event.type==="pointerup", cell=up?mouseCell(event):null;
     if(press.touch){
       if(cell&&cell[0]===press.cell[0]&&cell[1]===press.cell[1]){
         screen.focus({preventScroll:true});
         if(!finished&&!destroyed&&!suspended&&press.version===model.mouseModeVersion)
-          onInput(enc.encode(mouseWire(press.button,cell,false)+mouseWire(press.button,cell,true)));
+          onInput(Uint8Array.from([...mouseWire(press.button,cell,false),...mouseWire(press.button,cell,true)]));
       }
-    }else onInput(enc.encode(mouseWire(press.button,cell??press.lastCell??press.cell,true)));
+    }else onInput(mouseWire(press.button,cell??press.lastCell??press.cell,true));
   }
   function onWheel(event){
     if(destroyed||finished||suspended||!event.isTrusted||
@@ -696,19 +705,19 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
        Math.abs(event.deltaY)<=Math.abs(event.deltaX))return;
     const cell=mouseCell(event);
     if(!cell)return;
-    if(!model.sgrMouseButtons){
+    if(!model.mouseButtons){
       if(!model.alternateScroll||!model.alternateMode||model.mouseTracking||event.altKey)return;
       const bytes=encodeKey({key:event.deltaY<0?"ArrowUp":"ArrowDown"},model.applicationCursor,false,false,false,model.vt52Mode,model.keyboardFlags);
       if(onInput(bytes)!==false)event.preventDefault();
       return;
     }
-    // Wheel movement is a press-only SGR event. Send one bounded pulse per
+    // Wheel movement is a press-only mouse event in both supported encodings. Send one bounded pulse per
     // browser event without exposing magnitude, pixel position or device kind.
     const button=(event.deltaY<0?64:65)|(event.altKey?8:0);
-    if(onInput(enc.encode(mouseWire(button,cell,false)))!==false)event.preventDefault();
+    if(onInput(mouseWire(button,cell,false))!==false)event.preventDefault();
   }
   function onMouseMenu(event){
-    if(!destroyed&&!finished&&!suspended&&model.sgrMouseButtons&&event.isTrusted&&!event.shiftKey&&mouseCell(event))event.preventDefault();
+    if(!destroyed&&!finished&&!suspended&&model.mouseButtons&&event.isTrusted&&!event.shiftKey&&mouseCell(event))event.preventDefault();
   }
   function cancelMultiTouch(event){
     // A pinch can start outside the grid while its first contact is still
@@ -754,8 +763,8 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
     if(press&&display.hasPointerCapture(press.id))display.releasePointerCapture(press.id);
     // Finish an already sent pointer press; an uncommitted touch has no
     // corresponding input to cancel. Clearing ownership prevents a stale up.
-    if(press?.sent&&!finished&&model.sgrMouseButtons&&press.version===model.mouseModeVersion)
-      onInput(enc.encode(mouseWire(press.button,press.lastCell??press.cell,true)));
+    if(press?.sent&&!finished&&model.mouseButtons&&press.version===model.mouseModeVersion)
+      onInput(mouseWire(press.button,press.lastCell??press.cell,true));
     // Close the opted-in focus before hiding a still-focused terminal.
     // The ensuing DOM blur is deliberately ignored while suspended.
     if(!finished&&model.focusReporting&&ownsKeyboard())

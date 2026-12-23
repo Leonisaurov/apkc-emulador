@@ -1,7 +1,7 @@
 import {execFileSync} from "node:child_process";
 import assert from "node:assert/strict";
 import {TerminalModel,MAX_TERMINAL_CHUNK,DIRECT_COLOR,MAX_DSR_BURST} from "./model.mjs";
-import {encodeKey,encodeTerminalText,encodeTerminalPaste,terminalReplyBudget} from "./view.mjs";
+import {encodeKey,encodeTerminalText,encodeTerminalPaste,terminalReplyBudget,encodeMouseReport} from "./view.mjs";
 const e=new TextEncoder(), m=new TerminalModel(8,4);
 const send=(value,terminal=m)=>terminal.write(e.encode(value));
 const row=(y=0,terminal=m)=>terminal.screen.grid[y].map(c=>c.ch).join("");
@@ -1119,7 +1119,8 @@ send("\x1b[?1000l\x1b[?1000h",mouseMode);
 assert.equal(mouseMode.sgrMouseButtons,true);
 assert.equal(mouseMode.mouseModeVersion,priorMouseVersion+2,"disable then enable invalidates active browser press");
 send("\x1b[?1006l",mouseMode);
-assert.equal(mouseMode.sgrMouseButtons,false,"normal tracking without SGR is not forwarded");
+assert.equal(mouseMode.sgrMouseButtons,false,"normal tracking without SGR does not use the SGR encoding");
+assert.equal(mouseMode.classicMouseButtons,true);
 send("\x1b[?1006h\x1bc",mouseMode);
 assert.equal(mouseMode.sgrMouseButtons,false,"RIS clears guest subscription");
 console.log("APKC_TERMINAL_SGR_MOUSE_SPLIT_MODES_QUERY_AND_RESET_OK");
@@ -1149,6 +1150,38 @@ assert.equal(mouseMode.sgrMouseHover,false,"do not send hover without SGR negoti
 send("\x1b[?1002h\x1bc",mouseMode);
 assert.equal(mouseMode.sgrMouseDrag,false);
 console.log("APKC_TERMINAL_CELL_MOTION_NEGOTIATION_EXCLUSIVE_AND_RESET_OK");
+const classicMode=new TerminalModel(240,80);
+send("\x1b[?1000h",classicMode);
+assert.equal(classicMode.classicMouseButtons,true);
+assert.equal(classicMode.mouseButtons,true);
+const classicVersion=classicMode.mouseModeVersion;
+send("\x1b[?1000h",classicMode);
+assert.equal(classicMode.mouseModeVersion,classicVersion);
+for(const unsupported of [1005,1015,1016]){
+  send(`\x1b[?${unsupported}h`,classicMode);
+  assert.equal(classicMode.mouseButtons,false);
+  const v=classicMode.mouseModeVersion;
+  send("\x1b[?1006l",classicMode);
+  assert.equal(classicMode.mouseModeVersion,v,"reset inactive SGR must preserve unsupported encoding");
+  send(`\x1b[?${unsupported}l`,classicMode);
+  assert.equal(classicMode.classicMouseButtons,true);
+}
+send("\x1b[?1005h\x1b[?1006h",classicMode);
+assert.equal(classicMode.sgrMouseButtons,true);
+assert.equal(classicMode.classicMouseButtons,false);
+send("\x1b[?1006l",classicMode);
+assert.equal(classicMode.classicMouseButtons,true);
+send("\x1b[?1002h",classicMode);
+assert.equal(classicMode.mouseButtons,false,"unsupported classic motion mode remains silent");
+send("\x1b[?1000h\x1b[?1016h\x1bc\x1b[?1000h",classicMode);
+assert.equal(classicMode.classicMouseButtons,true,"RIS clears unsupported encoding");
+assert.deepEqual(encodeMouseReport(0,[5,4],false,false),Uint8Array.of(27,91,77,32,37,36));
+assert.deepEqual(encodeMouseReport(16,[223,80],true,false),Uint8Array.of(27,91,77,51,255,112));
+assert.deepEqual(encodeMouseReport(64,[200,2],false,false),Uint8Array.of(27,91,77,96,232,34));
+assert.equal(encodeMouseReport(0,[224,1],false,false),null,"classic byte limit cannot wrap");
+assert.deepEqual(encodeMouseReport(0,[240,80],false,true),e.encode("\x1b[<0;240;80M"));
+console.log("APKC_TERMINAL_CLASSIC_MOUSE_RAW_BYTES_AND_ENCODING_ISOLATION_OK");
+
 
 // Modified xterm navigation never drops the modifier or falls into C0.
 for(const applicationCursor of [false,true]){

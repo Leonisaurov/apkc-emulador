@@ -202,9 +202,13 @@ export class TerminalModel {
     this.resetParser();
   }
   resetMouseModes(){
-    this.mouseTracking=0;this.mouseSgr=false;this.mouseModeVersion++;
+    this.mouseTracking=0;this.mouseSgr=false;this.mouseUnsupportedEncoding=0;this.mouseModeVersion++;
   }
   get sgrMouseButtons(){return this.mouseTracking!==0&&this.mouseSgr;}
+  // Normal xterm tracking without an explicit extended encoding uses the
+  // classic six-byte report. Motion remains SGR-only in this profile.
+  get classicMouseButtons(){return this.mouseTracking===1000&&!this.mouseSgr&&!this.mouseUnsupportedEncoding;}
+  get mouseButtons(){return this.sgrMouseButtons||this.classicMouseButtons;}
   get sgrMouseDrag(){return (this.mouseTracking===1002||this.mouseTracking===1003)&&this.mouseSgr;}
   get sgrMouseHover(){return this.mouseTracking===1003&&this.mouseSgr;}
   clearScrollback(){
@@ -1525,11 +1529,22 @@ export class TerminalModel {
           const tracking=enabled?code:this.mouseTracking===code?0:this.mouseTracking;
           if(this.mouseTracking!==tracking){this.mouseTracking=tracking;this.mouseModeVersion++;}
         }else if(code===1006){
-          if(this.mouseSgr!==enabled){this.mouseSgr=enabled;this.mouseModeVersion++;}
+          if(this.mouseSgr!==enabled||enabled&&this.mouseUnsupportedEncoding){
+            this.mouseSgr=enabled;
+            if(enabled)this.mouseUnsupportedEncoding=0;
+            this.mouseModeVersion++;
+          }
         }else if(enabled&&[9,1001].includes(code)&&this.mouseTracking){
           this.mouseTracking=0;this.mouseModeVersion++;
-        }else if(enabled&&[1005,1015,1016].includes(code)&&this.mouseSgr){
-          this.mouseSgr=false;this.mouseModeVersion++;
+        }else if([1005,1015,1016].includes(code)){
+          // Unsupported UTF-8, urxvt or pixel coordinates must not silently
+          // fall back to six-byte reports. Encodings are mutually exclusive.
+          const encoding=enabled?code:this.mouseUnsupportedEncoding===code?0:this.mouseUnsupportedEncoding;
+          if(encoding!==this.mouseUnsupportedEncoding||enabled&&this.mouseSgr){
+            this.mouseUnsupportedEncoding=encoding;
+            if(enabled)this.mouseSgr=false;
+            this.mouseModeVersion++;
+          }
         }else if(code===1004)this.focusReporting=enabled;
         else if(code===1007)this.alternateScroll=enabled;
         else if(code===2004)this.bracketedPaste=enabled;
