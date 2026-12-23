@@ -61,13 +61,14 @@ const server=http.createServer((q,r)=>{const f=q.url.slice(1);if(q.method!=="GET
    // Switching back to HTML does not leave stale overlay state.
    await page.locator("#java-use-x11").uncheck();await open(jar);await expect(0,["Uno","Dos","Tres"]);
    assert.equal(await page.locator("#java-combo-group").evaluate(e=>e.parentElement.id),"java-swing");
-   // Non-ASCII JVM literal decoding is independently unsupported. The
-   // bounded X11 model preserves UTF-8, but this real JAR must fail closed
-   // until the shared bytecode literal path is implemented.
-   await open(unicode);await status.getByText(/only ASCII string literals/).waitFor();
-   assert(await page.locator("#java-swing").isHidden());
-   await page.locator("#java-use-x11").check();await open(unicode);await status.getByText(/only ASCII string literals/).waitFor();
-   assert(await page.locator("#java-swing").isHidden());
+   // The shared modified-UTF8 literal decoder now carries BMP and
+   // supplementary Unicode labels from a real Java class into both modes.
+   const unicodeLabels=["Árbol","日本語🙂","Árbol"];
+   await open(unicode);await expect(-1,unicodeLabels);
+   await combo.focus();await combo.press("End");await expect(0,unicodeLabels);
+   await page.locator("#java-use-x11").check();await open(unicode);
+   await status.getByText("Ventana Java activa en X11 local.",{exact:true}).waitFor();
+   await expect(-1,unicodeLabels);await combo.focus();await combo.press("End");await expect(0,unicodeLabels);
    assert.deepEqual(errors,[]);await page.close();
    console.log("JAVA_JCOMBOBOX_CHROME_HTML_PRIVATE_X11_"+(touch?"TOUCH":"DESKTOP")+"_OK");
  }

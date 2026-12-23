@@ -5,7 +5,6 @@ import (
 	"github.com/Leonisaurov/apkc-emulador/javase"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 )
 
@@ -85,8 +84,8 @@ func TestComboPrivateX11(t *testing.T) {
 	if f, err := bad.ComboInput(0); err == nil || f != nil || bad.View().ComboIndex != 1 || bad.server.frame.Wire != wire {
 		t.Fatal("failed callback escaped")
 	}
-	// UTF-8 is supported by the compositor/model boundary but not currently
-	// by JVM literal loading. Preserve the distinction in separate checks.
+	// The compositor validates UTF-8 before painting, independently of
+	// classfile literal decoding.
 	unicodeView := s.View()
 	unicodeView.ComboItems[0] = "Árbol"
 	unicodeView.ComboItems[1] = "日本語"
@@ -98,12 +97,15 @@ func TestComboPrivateX11(t *testing.T) {
 	if _, _, err := New(nil, unicodeView); err == nil {
 		t.Fatal("invalid UTF-8 model accepted")
 	}
-	b, err := os.ReadFile(filepath.Join(dir, "JavaPreviewComboUnicode.jar"))
-	if err != nil {
-		t.Fatal(err)
+	// A genuine Unicode constant JAR now traverses the shared JVM literal
+	// decoder into the same bounded private X11 select model.
+	unicodeGuest := load("JavaPreviewComboUnicode")
+	if unicodeGuest.View().ComboItems[0] != "Árbol" || unicodeGuest.View().ComboItems[1] != "日本語🙂" || unicodeGuest.View().ComboItems[2] != "Árbol" {
+		t.Fatalf("Unicode literal options %+v", unicodeGuest.View())
 	}
-	if _, _, err := javase.StartSwing(bytes.NewReader(b), int64(len(b))); err == nil || !strings.Contains(err.Error(), "only ASCII string literals") {
-		t.Fatalf("expected JVM literal boundary: %v", err)
+	unicodeGuest.Input("focus", 0, 0)
+	if f, err := unicodeGuest.ComboInput(1); err != nil || f == nil || unicodeGuest.View().ComboIndex != 1 {
+		t.Fatal("Unicode option selection", err)
 	}
 	view := s.View()
 	view.ComboCount = 99

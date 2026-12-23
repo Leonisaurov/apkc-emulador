@@ -316,8 +316,8 @@ el cambio de selección completado viaja por un puente explícito de índice
 acotado y solo con foco. No se inventan registros X11 de rueda, ratón o
 teclado para una selección del picker. Gestos crudos del canvas y una
 selección del mismo índice son no-op de usuario; un setSelectedIndex
-programático en Java sí puede notificar. La frontera de modelo admite UTF-8, pero el cargador actual de literales
-JVM solo acepta ASCII: el JAR con literales no ASCII se rechaza explícitamente.
+programático en Java sí puede notificar. La frontera de modelo admite UTF-8 y el cargador de literales JVM decodifica
+modified UTF-8; se conservan los límites de texto de cada control.
 No se afirma XIM ni compatibilidad
 con un servidor X.Org externo, que todavía rechaza este control.
 
@@ -332,4 +332,33 @@ done
 sh laboratorio/preparar-java.sh "$lab/dist"
 node laboratorio/fixtures/prueba-java-combo-chrome.cjs "$lab/dist" "$CHROME" \
   "$lab/JavaPreviewCombo.jar" "$lab/JavaPreviewComboPlain.jar" "$lab/JavaPreviewComboRollback.jar" "$lab/JavaPreviewComboUnicode.jar"
+```
+
+### Literales String de clase (modified UTF-8)
+
+LDC/LDC_W CONSTANT_String decodifican el modified UTF-8 de
+CONSTANT_Utf8 (JVMS 4.4.7) en UTF-8 escalar del modelo: ASCII, NUL codificado
+como C0 80, BMP y pares surrogate válidos. El NUL y los caracteres Unicode
+son datos de texto, sin cambio de las políticas de cada componente; por
+ejemplo, JTextField/JComboBox siguen limitando longitud y controles y el
+ImageText8 X11 conserva su frontera ASCII. Los símbolos y nombres de
+clase/manifest siguen las restricciones anteriores. Un literal malformado
+(p. ej. NUL crudo, secuencia demasiado larga o UTF-8 de cuatro bytes en el
+classfile) se rechaza al cargarlo, sin publicar salida parcial. Java permite
+surrogates solitarios en un String UTF-16; el modelo escalar aún no los
+representa sin pérdida, por tanto los rechaza explícitamente en vez de
+sustituirlos con un carácter distinto. No es un verificador de todo el
+classfile ni amplía las APIs de acceso al sistema.
+
+```sh
+lab=$(mktemp -d)
+javac --release 8 -encoding UTF-8 -d "$lab" laboratorio/fixtures/JavaPreviewModifiedUTF8*.java
+java -Dfile.encoding=UTF-8 -cp "$lab" JavaPreviewModifiedUTF8 >"$lab/jdk-valid.bin"
+for name in JavaPreviewModifiedUTF8 JavaPreviewModifiedUTF8Surrogate; do
+  jar cfe "$lab/$name.jar" "$name" -C "$lab" "$name.class"
+done
+python3 laboratorio/fixtures/mutate-mutf8-fixture.py "$lab/JavaPreviewModifiedUTF8Malformed.class" "$lab"
+(cd javase && APKC_MUTF8_JARS="$lab" go test ./...)
+sh laboratorio/preparar-java.sh "$lab/dist"
+node laboratorio/fixtures/prueba-java-mutf8-chrome.cjs "$lab/dist" "$CHROME" "$lab"
 ```

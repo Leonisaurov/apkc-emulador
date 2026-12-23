@@ -288,12 +288,11 @@ func executeJava(m *mainCode, budget int, frame *Frame, ui *swingState, first va
 					if str.tag != 1 {
 						return "", errors.New("bad string constant reference")
 					}
-					for _, b := range []byte(str.text) {
-						if b == 0 || b >= 128 {
-							return "", errors.New("only ASCII string literals in console profile")
-						}
+					text, err := decodeModifiedUTF8String(str.text)
+					if err != nil {
+						return "", err
 					}
-					stack.push(value{kind: stringValue, text: str.text})
+					stack.push(value{kind: stringValue, text: text})
 				default:
 					return "", errors.New("constant kind outside console profile")
 				}
