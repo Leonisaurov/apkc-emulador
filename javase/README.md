@@ -249,3 +249,31 @@ El oráculo OpenJDK imprime valor y número acumulado de notificaciones:
 de los JARs, la saturación y la reversión ante recursión. Chromium prueba
 la interacción real con el motor Wasm en escritorio y viewport táctil,
 incluido el foco de teclado y el perfil X11 privado.
+
+### JTextField (una línea, HTML local)
+
+Un JFrame con un JTextField acepta los constructores sin argumentos, texto,
+columnas, texto/columnas (0–80); `getText()`, `setText(String)` y
+`getColumns()`. El texto Unicode está limitado a 160 bytes UTF-8, sin
+controles ni saltos de línea. Editar sin Enter no llama al ActionListener;
+Enter confirma una edición y ejecuta el listener sin capturas en el EDT
+modelado. El comando del ActionEvent conserva el texto al iniciar el evento,
+aunque el listener cambie el campo. Si el bytecode es rechazado, no se
+confirma ningún cambio parcial. La presentación HTML conserva el mismo
+elemento de entrada y el foco; el controlador espera la respuesta del Worker.
+Los perfiles X11 privado y externo rechazan este control explícitamente: aún
+no implementan entrada de texto. No se promete DocumentListener, múltiples
+componentes, composición de IME en el modelo Java ni Swing completo.
+
+```sh
+lab=$(mktemp -d)
+javac --release 8 -d "$lab" laboratorio/fixtures/JavaPreviewTextField*.java
+java -Djava.awt.headless=true -cp "$lab" JavaPreviewTextFieldReference
+for name in JavaPreviewTextField JavaPreviewTextFieldPlain JavaPreviewTextFieldRollback; do
+  jar cfe "$lab/$name.jar" "$name" -C "$lab" "$name.class"
+done
+(cd javase && APKC_TEXTFIELD_JARS="$lab" go test ./...)
+sh laboratorio/preparar-java.sh "$lab/dist"
+node laboratorio/fixtures/prueba-java-textfield-chrome.cjs "$lab/dist" "$CHROME" \
+  "$lab/JavaPreviewTextField.jar" "$lab/JavaPreviewTextFieldPlain.jar" "$lab/JavaPreviewTextFieldRollback.jar"
+```

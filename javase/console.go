@@ -58,6 +58,7 @@ const (
 	swingListener
 	swingStartup // Execution origin, not an object.
 	swingRunnable
+	swingTextField
 )
 
 type builder struct {
@@ -68,7 +69,7 @@ type builder struct {
 func accepts(kind, have int) bool {
 	return have != invalid && (kind == invalid || kind == have ||
 		kind == imageReference && (have == imageValue || have == graphicsValue || have == colorValue ||
-			have == swingWindow || have == swingButton || have == swingCheckbox || have == swingSlider || have == swingChange || have == swingChangeListener || have == swingAction || have == swingListener || have == swingRunnable))
+			have == swingWindow || have == swingButton || have == swingCheckbox || have == swingSlider || have == swingTextField || have == swingChange || have == swingChangeListener || have == swingAction || have == swingListener || have == swingRunnable))
 }
 
 type value struct {
@@ -344,6 +345,8 @@ func executeJava(m *mainCode, budget int, frame *Frame, ui *swingState, first va
 					stack.push(stack.pop(swingCheckbox))
 				case jSlider:
 					stack.push(stack.pop(swingSlider))
+				case jTextField:
+					stack.push(stack.pop(swingTextField))
 				default:
 					return "", errors.New("cast outside Swing profile")
 				}
@@ -380,7 +383,7 @@ func executeJava(m *mainCode, budget int, frame *Frame, ui *swingState, first va
 				switch name(word(pc + 1)) {
 				case "java/lang/StringBuilder":
 					stack.push(value{kind: stringBuilder, builder: &builder{}})
-				case jFrame, jButton, jCheckbox, jSlider:
+				case jFrame, jButton, jCheckbox, jSlider, jTextField:
 					if ui == nil || (first.kind == swingAction || first.kind == swingChange) || first.kind == arguments && ui.startup != nil {
 						return "", errors.New("Swing allocation outside window setup")
 					}
@@ -406,6 +409,15 @@ func executeJava(m *mainCode, budget int, frame *Frame, ui *swingState, first va
 				}
 			case 0xb7:
 				ref := member(word(pc+1), 10)
+				if ref.owner == jTextField && ref.name == "<init>" {
+					if ui == nil || (first.kind == swingAction || first.kind == swingChange) || first.kind == arguments && ui.startup != nil {
+						return "", errors.New("Swing constructor outside preview")
+					}
+					if err := ui.initializeTextField(ref.descriptor, &stack); err != nil {
+						return "", err
+					}
+					break
+				}
 				if ref.owner == jSlider && ref.name == "<init>" {
 					if ui == nil || (first.kind == swingAction || first.kind == swingChange) || first.kind == arguments && ui.startup != nil {
 						return "", errors.New("Swing constructor outside preview")

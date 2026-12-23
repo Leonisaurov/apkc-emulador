@@ -19,7 +19,8 @@ self.onmessage = async ({data}) => {
       const result = execute(bytes, useX11 === true);
       if (result.swing?.interactive) {
         self.onmessage = ({data}) => {
-          if (data === "click" && !result.swing.slider) self.postMessage(click());
+          if (data === "click" && !result.swing.slider && !result.swing.textField) self.postMessage(click());
+          if (result.swing.textField && data?.kind === "textField" && typeof data.text === "string" && typeof data.submit === "boolean" && new TextEncoder().encode(data.text).length <= 160) self.postMessage(click(data.text,data.submit));
           if (result.swing.slider && data?.kind === "slider" && Number.isInteger(data.value) && data.value >= -2147483648 && data.value <= 2147483647) self.postMessage(click(data.value));
         };
       }

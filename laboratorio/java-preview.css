@@ -34,3 +34,6 @@ canvas { margin-top: 1rem; border: 1px solid #526070; width: min(100%, 20rem); h
 #java-slider-group:not([hidden]) { display:flex; align-items:center; gap:.5rem; min-height:44px; }
 #java-slider { flex:1; min-width:0; touch-action:pan-y; }
 #java-slider-value { font-variant-numeric:tabular-nums; }
+
+#java-text-field-group:not([hidden]) { display:flex; min-height:44px; align-items:center; }
+#java-text-field { min-width:0; max-width:100%; font:inherit; padding:.35rem .5rem; box-sizing:border-box; }

@@ -9,6 +9,7 @@ const (
 	jFrame             = "javax/swing/JFrame"
 	jButton            = "javax/swing/JButton"
 	jSlider            = "javax/swing/JSlider"
+	jTextField         = "javax/swing/JTextField"
 	changeDescriptor   = "(Ljavax/swing/event/ChangeEvent;)V"
 	jCheckbox          = "javax/swing/JCheckBox"
 	actionDescriptor   = "(Ljava/awt/event/ActionEvent;)V"
@@ -27,6 +28,9 @@ type SwingView struct {
 	Interactive bool   `json:"interactive"`
 	Checkbox    bool   `json:"checkbox"`
 	Slider      bool   `json:"slider"`
+	TextField   bool   `json:"textField"`
+	Text        string `json:"text"`
+	Columns     int32  `json:"columns"`
 	Minimum     int32  `json:"minimum"`
 	Maximum     int32  `json:"maximum"`
 	Value       int32  `json:"value"`
@@ -57,6 +61,7 @@ type swingState struct {
 	listener, startup                                   *mainCode
 	changeBudget                                        int
 	changeOnEDT                                         bool
+	actionText                                          string
 }
 
 func StartSwing(r io.ReaderAt, size int64) (*SwingSession, SwingView, error) {
@@ -85,7 +90,7 @@ func StartSwing(r io.ReaderAt, size int64) (*SwingSession, SwingView, error) {
 		}
 	}
 	if !s.state.visible || !s.state.attached {
-		return nil, SwingView{}, errors.New("expected a visible Swing JFrame with one JButton, JCheckBox or horizontal JSlider")
+		return nil, SwingView{}, errors.New("expected a visible Swing JFrame with one JButton, JCheckBox, horizontal JSlider or JTextField")
 	}
 	return s, s.state.SwingView, nil
 }
@@ -94,7 +99,7 @@ func StartSwing(r io.ReaderAt, size int64) (*SwingSession, SwingView, error) {
 // publish any partial view, and the host can discard the session on error.
 func (s *SwingSession) Click() (SwingView, error) {
 	draft := s.state
-	if !draft.Interactive || draft.Slider {
+	if !draft.Interactive || draft.Slider || draft.TextField {
 		return SwingView{}, errors.New("no interactive Swing control")
 	}
 	if draft.Checkbox {
@@ -203,20 +208,24 @@ func (s *swingState) allocate(owner string) (int, error) {
 			s.windowAllocated = true
 			return swingWindow, nil
 		}
-	case jButton, jCheckbox, jSlider:
+	case jButton, jCheckbox, jSlider, jTextField:
 		if !s.buttonAllocated {
 			s.buttonAllocated = true
 			s.Checkbox = owner == jCheckbox
 			s.Slider = owner == jSlider
+			s.TextField = owner == jTextField
 			return s.controlKind(), nil
 		}
 	}
-	return invalid, errors.New("only one JFrame and one JButton, JCheckBox or horizontal JSlider supported")
+	return invalid, errors.New("only one JFrame and one JButton, JCheckBox, horizontal JSlider or JTextField supported")
 }
 
 func (s *swingState) controlKind() int {
 	if s.Slider {
 		return swingSlider
+	}
+	if s.TextField {
+		return swingTextField
 	}
 	if s.Checkbox {
 		return swingCheckbox
@@ -295,7 +304,7 @@ func (s *swingState) callStatic(ref symbol, stack *operandStack, origin int) err
 
 func (s *swingState) call(ref symbol, stack *operandStack, clicking bool) (bool, error) {
 	fail := errors.New("invalid call for the Swing preview window or action")
-	if (ref.owner == jButton && (s.Checkbox || s.Slider)) || (ref.owner == jCheckbox && !s.Checkbox) || (ref.owner == jSlider && !s.Slider) {
+	if (ref.owner == jButton && (s.Checkbox || s.Slider || s.TextField)) || (ref.owner == jCheckbox && !s.Checkbox) || (ref.owner == jSlider && !s.Slider) || (ref.owner == jTextField && !s.TextField) {
 		return true, fail
 	}
 	switch ref {
@@ -333,7 +342,7 @@ func (s *swingState) call(ref symbol, stack *operandStack, clicking bool) (bool,
 			return true, fail
 		}
 		s.visible = true
-	case (symbol{jButton, "addActionListener", "(Ljava/awt/event/ActionListener;)V"}), (symbol{jCheckbox, "addActionListener", "(Ljava/awt/event/ActionListener;)V"}):
+	case (symbol{jButton, "addActionListener", "(Ljava/awt/event/ActionListener;)V"}), (symbol{jCheckbox, "addActionListener", "(Ljava/awt/event/ActionListener;)V"}), (symbol{jTextField, "addActionListener", "(Ljava/awt/event/ActionListener;)V"}):
 		listener := stack.pop(swingListener).callback
 		stack.pop(s.controlKind())
 		if clicking || stack.bad || !s.buttonReady || s.listener != nil || listener == nil {
@@ -407,6 +416,31 @@ func (s *swingState) call(ref symbol, stack *operandStack, clicking bool) (bool,
 			return true, fail
 		}
 		stack.push(value{kind: swingSlider})
+	case (symbol{jTextField, "getText", "()Ljava/lang/String;"}):
+		stack.pop(swingTextField)
+		if stack.bad || !s.buttonReady {
+			return true, fail
+		}
+		stack.push(value{kind: stringValue, text: s.Text})
+	case (symbol{jTextField, "setText", "(Ljava/lang/String;)V"}):
+		text := stack.pop(stringValue).text
+		stack.pop(swingTextField)
+		if stack.bad || !s.buttonReady || !validSwingFieldText(text) {
+			return true, fail
+		}
+		s.Text = text
+	case (symbol{jTextField, "getColumns", "()I"}):
+		stack.pop(swingTextField)
+		if stack.bad || !s.buttonReady {
+			return true, fail
+		}
+		stack.push(value{kind: integer, num: s.Columns})
+	case (symbol{"java/awt/event/ActionEvent", "getActionCommand", "()Ljava/lang/String;"}):
+		stack.pop(swingAction)
+		if stack.bad || !clicking || !s.TextField {
+			return true, fail
+		}
+		stack.push(value{kind: stringValue, text: s.actionText})
 	case (symbol{"java/awt/event/ActionEvent", "getSource", "()Ljava/lang/Object;"}):
 		stack.pop(swingAction)
 		if stack.bad || !clicking || !s.attached {

@@ -13,6 +13,8 @@ const checkboxLabel = document.querySelector("#java-checkbox-label");
 const sliderGroup=document.querySelector("#java-slider-group");
 const sliderInput=document.querySelector("#java-slider");
 const sliderValue=document.querySelector("#java-slider-value");
+const textFieldGroup=document.querySelector("#java-text-field-group");
+const textFieldInput=document.querySelector("#java-text-field");
 const x11 = document.querySelector("#java-x11");
 const x11Option = document.querySelector("#java-use-x11");
 const swingClose = document.querySelector("#java-swing-close");
@@ -89,6 +91,7 @@ function stop(session, message, output) {
   checkboxInput.checked=false;
   checkboxLabel.textContent="";
   sliderGroup.hidden=true; sliderInput.disabled=true; sliderGroup.removeAttribute("aria-busy"); sliderValue.textContent="";
+  textFieldGroup.hidden=true; textFieldGroup.removeAttribute("aria-busy"); textFieldInput.disabled=true; textFieldInput.readOnly=false; textFieldInput.value="";
   x11.hidden = true;
   x11.setAttribute("role","button");
   x11.removeAttribute("aria-checked");
@@ -138,6 +141,28 @@ sliderInput.addEventListener("change",event=>{
   wait(active);
   active.worker.postMessage({kind:"slider",value});
 });
+// Preserve the input and selection during asynchronous commits. Enter is a
+// distinct action; blur only commits changed text and never fires listeners.
+const validFieldText = text => typeof text === "string" && new TextEncoder().encode(text).length <= 160 &&
+  !/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/u.test(text);
+function sendFieldText(submit) {
+  const session=active;
+  if(!session?.textField || session.x11 || session.textPending || textFieldInput.disabled) return;
+  const text=textFieldInput.value;
+  if(!validFieldText(text)) { textFieldInput.value=session.textCommitted; return; }
+  if(!submit && text===session.textCommitted) return;
+  session.textPending=true;
+  textFieldInput.readOnly=true;
+  textFieldGroup.setAttribute("aria-busy","true");
+  wait(session);
+  session.worker.postMessage({kind:"textField", text, submit});
+}
+textFieldInput.addEventListener("keydown", e => {
+  if(e.key!=="Enter" || !e.isTrusted || e.isComposing || e.repeat) return;
+  e.preventDefault();
+  sendFieldText(true);
+});
+textFieldInput.addEventListener("change",e=>{ if(e.isTrusted)sendFieldText(false); });
 function sendX11(kind,x=0,y=0) {
   if (!active?.x11) return;
   active.worker.postMessage({kind,x,y});
@@ -205,6 +230,7 @@ form.addEventListener("submit", event => {
       swingButton.hidden = true;
       checkboxGroup.hidden = true;
       sliderGroup.hidden = true;
+      textFieldGroup.hidden = true;
       swing.hidden = false;
       swing.style.width = "";
       swing.style.minHeight = "";
@@ -214,9 +240,9 @@ form.addEventListener("submit", event => {
     }
     if (data.x11idle) return;
     if (data.swing) {
-      const {title, button, interactive, width, height, checkbox=false, selected=false,slider=false, minimum=0, maximum=0,value=0} = data.swing;
+      const {title, button, interactive, width, height, checkbox=false, selected=false,slider=false, minimum=0, maximum=0,value=0,textField=false,text="",columns=0} = data.swing;
       if (typeof title !== "string" || typeof button !== "string" || title.length > 160 || button.length > 160 ||
-          typeof interactive !== "boolean" || typeof checkbox !== "boolean" || typeof selected !== "boolean" || (!checkbox && selected) || typeof slider !== "boolean" || (slider && (checkbox || !interactive || ![minimum,maximum,value].every(n=>Number.isInteger(n)&&n>=-2147483648&&n<=2147483647) || minimum>value || value>maximum || maximum-minimum>2147483647)) || !Number.isInteger(width) || !Number.isInteger(height) ||
+          typeof textField!=="boolean" || (textField ? (!interactive || checkbox || slider || !validFieldText(text) || !Number.isInteger(columns) || columns<0 || columns>80) : (text!=="" || columns!==0)) || typeof interactive !== "boolean" || typeof checkbox !== "boolean" || typeof selected !== "boolean" || (!checkbox && selected) || typeof slider !== "boolean" || (slider && (checkbox || !interactive || ![minimum,maximum,value].every(n=>Number.isInteger(n)&&n>=-2147483648&&n<=2147483647) || minimum>value || value>maximum || maximum-minimum>2147483647)) || !Number.isInteger(width) || !Number.isInteger(height) ||
           width < 0 || height < 0 || width > 1024 || height > 1024) {
         stop(session, "Ventana Java inválida.");
         return;
@@ -224,8 +250,8 @@ form.addEventListener("submit", event => {
       clearTimeout(session.timer);
       session.swing = true;
       swingTitle.textContent = title;
-      swingButton.hidden = checkbox||slider;
-      swingButton.textContent = checkbox||slider?"":button;
+      swingButton.hidden = checkbox||slider||textField;
+      swingButton.textContent = checkbox||slider||textField?"":button;
       checkboxGroup.hidden=!checkbox;
       checkboxGroup.removeAttribute("aria-busy");
       session.checkboxPending=false;
@@ -233,12 +259,20 @@ form.addEventListener("submit", event => {
       checkboxInput.checked=checkbox&&selected;
       checkboxInput.disabled=!checkbox||!interactive;
       swing.hidden = false;
-      swingButton.disabled = checkbox||slider||!interactive;
+      swingButton.disabled = checkbox||slider||textField||!interactive;
       sliderGroup.hidden=!slider;
       sliderGroup.removeAttribute("aria-busy");
       session.slider=slider; session.sliderPending=false; session.sliderCommitted=value;
       if(slider) { sliderInput.min=String(minimum); sliderInput.max=String(maximum); sliderInput.value=String(value); sliderValue.textContent=String(value); }
       sliderInput.disabled=!slider||!interactive;
+      textFieldGroup.hidden=!textField; textFieldGroup.removeAttribute("aria-busy");
+      session.textField=textField; session.textPending=false; session.textCommitted=text;
+      if(textField) {
+        // Avoid replacing the DOM control or caret when the text did not change.
+        if(textFieldInput.value!==text)textFieldInput.value=text;
+        textFieldInput.size=columns||20;
+      }
+      textFieldInput.disabled=!textField||!interactive; textFieldInput.readOnly=false;
       swing.style.width = width ? width+"px" : "";
       swing.style.minHeight = height ? height+"px" : "";
       run.disabled = false;

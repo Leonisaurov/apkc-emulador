@@ -262,6 +262,9 @@ type Session struct {
 // New opens an in-process X11 client and display server. The server has no
 // browser fetch or socket integration and never sees the Java JAR.
 func New(vm *javase.SwingSession, v javase.SwingView) (*Session, Frame, error) {
+	if v.TextField {
+		return nil, Frame{}, errors.New("JTextField is supported in HTML preview only")
+	}
 	if v.Slider && (!v.Interactive || v.Checkbox || v.Minimum > v.Value || v.Value > v.Maximum || int64(v.Maximum)-int64(v.Minimum) > 2147483647) {
 		return nil, Frame{}, errors.New("invalid JSlider X11 preview range")
 	}

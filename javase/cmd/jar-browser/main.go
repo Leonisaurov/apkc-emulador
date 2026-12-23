@@ -12,7 +12,7 @@ import (
 )
 
 func view(v javase.SwingView) map[string]any {
-	return map[string]any{"title": v.Title, "button": v.Button, "interactive": v.Interactive, "checkbox": v.Checkbox, "selected": v.Selected, "slider": v.Slider, "minimum": int(v.Minimum), "maximum": int(v.Maximum), "value": int(v.Value), "width": int(v.Width), "height": int(v.Height)}
+	return map[string]any{"title": v.Title, "button": v.Button, "interactive": v.Interactive, "checkbox": v.Checkbox, "selected": v.Selected, "slider": v.Slider, "textField": v.TextField, "text": v.Text, "columns": int(v.Columns), "minimum": int(v.Minimum), "maximum": int(v.Maximum), "value": int(v.Value), "width": int(v.Width), "height": int(v.Height)}
 }
 
 func x11view(v browserx11.Frame) map[string]any {
@@ -90,7 +90,9 @@ func main() {
 		}
 		var snapshot javase.SwingView
 		var err error
-		if len(args) == 1 && args[0].Type() == js.TypeNumber {
+		if len(args) == 2 && args[0].Type() == js.TypeString && args[1].Type() == js.TypeBoolean {
+			snapshot, err = session.EditText(args[0].String(), args[1].Bool())
+		} else if len(args) == 1 && args[0].Type() == js.TypeNumber {
 			n := args[0].Float()
 			if n < -2147483648 || n > 2147483647 || n != float64(int32(n)) {
 				return map[string]any{"error": "Valor JSlider inválido."}

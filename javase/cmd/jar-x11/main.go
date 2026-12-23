@@ -36,6 +36,9 @@ func run() error {
 		if err != nil {
 			return err
 		}
+		if view.TextField {
+			return errors.New("JTextField is supported in HTML preview only")
+		}
 		if view.Slider {
 			return errors.New("JSlider is supported in the browser preview only")
 		}
