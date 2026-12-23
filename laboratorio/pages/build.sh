@@ -77,7 +77,7 @@ adapt(lab/'index.html', out/'android/index.html', [
 adapt(lab/'java-preview.html', out/'java/index.html', [
     ('<a href="./index.html">← Emulador Android</a>', '<a data-pages-nav href="../#java">← APKC Emulador</a>'),
     ('<script type="module" src="./java-preview.js"></script>', '<script type="module" src="./java-preview.js"></script><script type="module" src="./panel-link.js"></script>'),
-    ('Ejecuta un JAR Java 8 compatible. El archivo no sale de tu navegador. Admite consola, una imagen simple y una ventana Swing experimental con un botón. El modo X11 experimental abre una pantalla local sin servidor externo. No admite Swing completo ni bibliotecas nativas.',
+    ('Ejecuta un JAR Java 8 compatible. El archivo no sale de tu navegador. Admite consola, una imagen simple y una ventana Swing experimental con un control. El modo X11 experimental abre una pantalla local sin servidor externo. No admite Swing completo ni bibliotecas nativas.',
      'Abre un archivo JAR Java 8 compatible. Se ejecuta dentro del navegador y no se sube. El modo gráfico es una demostración; no es OpenJDK de escritorio.'),
     ('Usar pantalla X11 local', 'Usar pantalla gráfica experimental'),
 ])
