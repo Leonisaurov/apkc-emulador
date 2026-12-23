@@ -49,7 +49,7 @@ const ESPACIADOS_POR_LADO = ["padding", "layout_margin"].flatMap((base) =>
   LADOS.map(([sufijo, lado, eje]) => ({
     nombre: "android:" + base + sufijo,
     etiqueta: (base === "padding" ? "Relleno " : "Margen ") + lado,
-    tipo: "medida", ayuda: "8dp, 12dp…", soloHijo: base === "layout_margin",
+    tipo: "medida", ayuda: "8dp, 12dp o @dimen/nombre", soloHijo: base === "layout_margin",
     bloqueos: [base, base + eje, ...(eje === "Horizontal" ? [base + "Start", base + "End"] : [])]
       .map((atributo) => "android:" + atributo),
   })));
@@ -62,7 +62,20 @@ const ESPACIADOS_RELATIVOS = ["padding", "layout_margin"].flatMap((base) =>
     soloHijo: base === "layout_margin", direccionRelativa: true,
     bloqueos: [base, base + "Horizontal"].map(atributo => "android:" + atributo),
   })));
-const BLOQUEOS_POR_LADO = new Map([...ESPACIADOS_POR_LADO, ...ESPACIADOS_RELATIVOS].map(({nombre, bloqueos}) => [nombre, bloqueos]));
+// Los dos atajos por eje ya tienen un consumidor en el modelo. Solo
+// habilitamos nuevas escrituras si no compiten con el atajo general ni con
+// declaraciones del mismo eje. La precedencia del modelo legado no se
+// certifica como Android nativo cuando hay atributos superpuestos.
+const ESPACIADOS_POR_EJE = ["padding", "layout_margin"].flatMap(base =>
+  [["Horizontal","horizontal",["Left","Right","Start","End"]],
+    ["Vertical","vertical",["Top","Bottom"]]].map(([eje,etiqueta,lados])=>({
+    nombre:"android:"+base+eje,
+    etiqueta:(base==="padding"?"Relleno ":"Margen ")+etiqueta,
+    tipo:"medida", ayuda:"8dp, 12dp o @dimen/nombre",
+    soloHijo:base==="layout_margin", ejeEspaciado:true,
+    bloqueos:[base,...lados.map(lado=>base+lado)].map(a=>"android:"+a),
+  })));
+const BLOQUEOS_POR_LADO = new Map([...ESPACIADOS_POR_LADO, ...ESPACIADOS_RELATIVOS, ...ESPACIADOS_POR_EJE].map(({nombre, bloqueos}) => [nombre, bloqueos]));
 
 const PROPIEDADES = [
   { nombre: "android:id", etiqueta: "id", tipo: "id", ayuda: "nombre del recurso: nuevo → @+id/nuevo" },
@@ -82,8 +95,9 @@ const PROPIEDADES = [
   { nombre: "android:layout_height", etiqueta: "Alto", tipo: "dimension", ayuda: "match_parent, wrap_content o 48dp" },
   { nombre: "android:gravity", etiqueta: "Gravedad", tipo: "gravedad", ayuda: "center, top|left, center_horizontal…" },
   { nombre: "android:layout_gravity", etiqueta: "Gravedad en el padre", tipo: "gravedad", ayuda: "center, bottom|right…", soloHijo: true },
-  { nombre: "android:padding", etiqueta: "Padding", tipo: "medida", ayuda: "8dp, 12dp…" },
-  { nombre: "android:layout_margin", etiqueta: "Margen", tipo: "medida", ayuda: "8dp, 12dp…", soloHijo: true },
+  { nombre: "android:padding", etiqueta: "Padding", tipo: "medida", ayuda: "8dp, 12dp o @dimen/nombre" },
+  { nombre: "android:layout_margin", etiqueta: "Margen", tipo: "medida", ayuda: "8dp, 12dp o @dimen/nombre", soloHijo: true },
+  ...ESPACIADOS_POR_EJE.map(({bloqueos, ...def}) => def),
   ...ESPACIADOS_POR_LADO.map(({bloqueos, ...def}) => def),
   { nombre: "android:layoutDirection", etiqueta: "Dirección del layout", tipo: "direccion", ayuda: "ltr, rtl o inherit; el manifiesto determina la compatibilidad" },
   ...ESPACIADOS_RELATIVOS.map(({bloqueos, ...def}) => def),
@@ -644,7 +658,7 @@ function normalizarDimension(valor) {
 
 function normalizarMedida(valor) {
   const v = String(valor == null ? "" : valor).trim();
-  if (!v) return "";
+  if (!v || /^@dimen\/[A-Za-z_][A-Za-z0-9_]*$/.test(v)) return v;
   if (/^\d+(?:\.\d+)?\s*(dp|dip|sp|px)$/.test(v)) return v.replace(/\s+/g, "");
   return null;
 }
@@ -794,8 +808,17 @@ export function leerPropiedades(xml, ruta) {
     id: valores["android:id"],
     raiz,
     valores,
-    propiedades: propiedadesDisponibles({ tipo: nodo.nombre, raiz })
-      .filter((def) => !bloqueoLado(leido.raiz, ruta, nodo, def)),
+    propiedades: propiedadesDisponibles({ tipo: nodo.nombre, raiz }).flatMap(def=>{
+      const bloqueo=bloqueoLado(leido.raiz,ruta,nodo,def);
+      if(!bloqueo)return [def];
+      const clave=nombreAndroidEnRuta(leido.raiz,ruta,def.nombre);
+      // Un XML importado puede tener un eje en conflicto. Mostrar sólo
+      // ese atributo existente para que se pueda retirar, no prometer que
+      // editarlo cambiaría la geometría.
+      return def.ejeEspaciado&&clave&&Object.hasOwn(nodo.atributos||{},clave)
+        ? [{...def,soloQuitar:true,ayuda:"Vacío quita este atajo. "+bloqueo}]
+        : [];
+    }),
   };
 }
 
@@ -814,12 +837,17 @@ export function escribirPropiedad(xml, ruta, nombre, valor) {
   if(def.soloTipografia && !CON_TIPOGRAFIA.test(String(nodo.nombre).replace(/^.*\./,"")))
     return {ok:false, propiedad:def.nombre, error:"La tipografía no está disponible en esta vista."};
   const bloqueo = bloqueoLado(leido.raiz, ruta, nodo, def);
-  if (bloqueo) return { ok: false, propiedad: def.nombre, error: "No se puede editar: " + bloqueo };
   const clave = nombreAndroidEnRuta(leido.raiz, ruta, def.nombre);
   if (!clave) return { ok: false, error: "el prefijo android pertenece a otro espacio de nombres" };
   const actual = nodo.atributos && Object.prototype.hasOwnProperty.call(nodo.atributos, clave)
     ? nodo.atributos[clave] : undefined;
-  if (actual !== undefined && String(valor == null ? "" : valor) === actual &&
+  const entrada=String(valor??"");
+  const ejeExistente=def.ejeEspaciado&&actual!==undefined&&
+    (!def.soloHijo||Array.isArray(ruta)&&ruta.length>0);
+  const retirarEje=ejeExistente&&!entrada.trim();
+  const ejeSinCambio=ejeExistente&&entrada===actual&&entrada!=="";
+  if (bloqueo&&!retirarEje&&!ejeSinCambio) return { ok: false, propiedad: def.nombre, error: "No se puede editar: " + bloqueo };
+  if (!retirarEje&&actual !== undefined && String(valor == null ? "" : valor) === actual &&
       (actual !== "" || def.tipo !== "dimension")) {
     return { ok: true, xml: fuente, cambio: false, valor: actual };
   }
@@ -827,7 +855,7 @@ export function escribirPropiedad(xml, ruta, nombre, valor) {
   if (normalizado === "" && def.tipo === "dimension") {
     return { ok: false, propiedad: def.nombre, error: "La dimensión no puede quedar vacía: " + def.ayuda };
   }
-  if (normalizado === actual) return { ok: true, xml: fuente, cambio: false, valor: normalizado };
+  if (!retirarEje&&normalizado === actual) return { ok: true, xml: fuente, cambio: false, valor: normalizado };
   if (normalizado === null) {
     return {
       ok: false,

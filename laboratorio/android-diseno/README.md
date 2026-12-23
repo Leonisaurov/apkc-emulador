@@ -27,13 +27,34 @@ como escribible una propiedad runtime sin un origen XML inequívoco.
 
 ### Espaciado por lado
 
-La ficha ofrece los cuatro lados físicos de `padding` y, solo en hijos, de
-`layout_margin`. Una escritura cambia exclusivamente el atributo solicitado;
-una entrada vacía lo quita. Si el nodo declara un atajo global, del eje
-correspondiente, Start/End en el eje horizontal o un estilo que la vista previa
-no resuelve, la ficha oculta el lado afectado y el mutador rechaza el cambio sin
-tocar el XML. No convierte el layout a LTR ni descompone los atajos existentes.
-Los atributos de espaciado del espacio `tools:` no se aplican al modelo.
+La ficha ofrece los cuatro lados físicos y los atajos horizontal/vertical
+de `padding` y, solo en hijos, de `layout_margin`. El valor general,
+por eje o por lado admite medidas no negativas y referencias locales
+`@dimen/nombre`. El anfitrión debe suministrar el mapa base de medidas
+literales del proyecto; un nombre no resuelto no certifica el resultado.
+La ficha no ofrece ni acepta nuevas referencias a dimen del framework;
+conserva atributos importados sin reescribirlos automáticamente.
+
+Una escritura cambia exclusivamente el atributo solicitado; una entrada
+vacía lo quita. Si el nodo declara un atajo global, del eje correspondiente,
+Start/End en el eje horizontal o un estilo que la vista previa no resuelve,
+la ficha oculta el lado físico afectado y el mutador rechaza el cambio sin
+tocar el XML. Un eje nuevo tampoco se ofrece cuando un atajo general, un
+lado del mismo eje o un estilo puede competir con él. Si ese eje ya existe
+en un XML importado ambiguo, `leerPropiedades` devuelve `soloQuitar: true`
+con el motivo: el mutador permite retirar exclusivamente su atributo o
+conservarlo intacto, no cambiarlo ni reescribir los afectados. Los valores
+generales existentes conservan su comportamiento previo. Los atributos de
+espaciado del espacio `tools:` no se aplican al modelo.
+
+El contrato de precedencia heredado del modelo estático coincide con el
+modelo compilado en su fixture de espaciado anterior, pero no demuestra
+equivalencia con Android nativo cuando se superponen atajos o estilos.
+Esta ficha no cambia esa precedencia, no convierte el layout a LTR ni
+descompone atajos. Las medidas negativas de margen físico/eje siguen sin
+ofrecerse: el modelo estático todavía las limita y no se afirma fidelidad.
+Los tests nuevos comparan XML, rectángulos y cajas editadas con sus
+equivalentes literales en el renderer compartido, sin un dispositivo Android.
 
 ### Bolsas de estilos propios (API pura y geometría opt-in)
 
