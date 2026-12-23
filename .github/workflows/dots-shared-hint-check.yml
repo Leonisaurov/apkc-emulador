@@ -1,0 +1,33 @@
+name: APKC shared EditText theme check
+on:
+  push:
+    branches: [work/dots/a6-shared-edittext-hint-ci]
+permissions:
+  contents: read
+jobs:
+  theme:
+    if: github.repository == 'Leonisaurov/apkc-emulador'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Set up pinned Chromium driver
+        run: |
+          set -euo pipefail
+          prefix="$RUNNER_TEMP/hint-node"
+          npm install --prefix "$prefix" --no-save --ignore-scripts --no-audit --no-fund --registry=https://registry.npmjs.org playwright@1.62.0
+          "$prefix/node_modules/.bin/playwright" install --with-deps chromium
+      - name: Verify identical shipped CSS on desktop and touch
+        run: |
+          set -euo pipefail
+          export NODE_PATH="$RUNNER_TEMP/hint-node/node_modules"
+          out="$RUNNER_TEMP/android-css"
+          mkdir -p "$out/vendor"
+          cp laboratorio/{style.css,campo-editable.js} "$out/"
+          cp laboratorio/vendor/{vista-previa.js,lienzo.js} "$out/vendor/"
+          cmp laboratorio/style.css "$out/style.css"
+          node laboratorio/pages/test-campo-tema.cjs "$out/vendor" "$out/campo-editable.js"
+          node laboratorio/pages/test-lista-estilo.cjs "$out/vendor"
+          node laboratorio/pages/test-imagen-fit-center.cjs "$out/vendor"
