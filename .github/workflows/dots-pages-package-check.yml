@@ -1,0 +1,37 @@
+name: APKC Pages package check (no deploy)
+on:
+  push:
+    branches: [work/dots/pages-java-intro-fix-ci]
+permissions:
+  contents: read
+jobs:
+  package:
+    if: github.repository == 'Leonisaurov/apkc-emulador'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: Leonisaurov/apkc-web
+          ref: c4bf75ac322aebd5e45c5da8fe8194d8c7c5e4a5
+          path: web-pages-build
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version: '1.24.4'
+          cache: false
+      - name: Build both exact runtimes and package without upload
+        run: |
+          set -euo pipefail
+          bash -n laboratorio/pages/build.sh
+          bash laboratorio/pages/build.sh web-pages-build "$RUNNER_TEMP/apkc-emulador"
+          test -s "$RUNNER_TEMP/apkc-emulador/android/index.html"
+          test -s "$RUNNER_TEMP/apkc-emulador/java/index.html"
+          grep -F 'Abre un archivo JAR Java 8 compatible.' "$RUNNER_TEMP/apkc-emulador/java/index.html"
+          test -z "$(find "$RUNNER_TEMP/apkc-emulador" -type f -iname '*.apk' -print -quit)"
+          echo APKC_PAGES_PACKAGE_JAVA_INTRO_OK
+      - name: Exercise shared Android preview package
+        run: node --experimental-default-type=module laboratorio/pages/test-android-diseno.mjs
