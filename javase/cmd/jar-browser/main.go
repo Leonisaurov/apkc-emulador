@@ -12,7 +12,17 @@ import (
 )
 
 func view(v javase.SwingView) map[string]any {
-	return map[string]any{"title": v.Title, "button": v.Button, "interactive": v.Interactive, "checkbox": v.Checkbox, "selected": v.Selected, "slider": v.Slider, "textField": v.TextField, "text": v.Text, "columns": int(v.Columns), "minimum": int(v.Minimum), "maximum": int(v.Maximum), "value": int(v.Value), "width": int(v.Width), "height": int(v.Height)}
+	out := map[string]any{"title": v.Title, "button": v.Button, "interactive": v.Interactive, "checkbox": v.Checkbox, "selected": v.Selected, "slider": v.Slider, "textField": v.TextField, "text": v.Text, "columns": int(v.Columns), "minimum": int(v.Minimum), "maximum": int(v.Maximum), "value": int(v.Value), "width": int(v.Width), "height": int(v.Height)}
+	if v.Combo {
+		items := make([]any, int(v.ComboCount))
+		for i := range items {
+			items[i] = v.ComboItems[i]
+		}
+		out["combo"] = true
+		out["comboItems"] = items
+		out["comboIndex"] = int(v.ComboIndex)
+	}
+	return out
 }
 
 func x11view(v browserx11.Frame) map[string]any {
@@ -112,7 +122,13 @@ func main() {
 		}
 		var snapshot javase.SwingView
 		var err error
-		if len(args) == 2 && args[0].Type() == js.TypeString && args[1].Type() == js.TypeBoolean {
+		if len(args) == 2 && args[0].Type() == js.TypeString && args[0].String() == "combo" && args[1].Type() == js.TypeNumber {
+			n := args[1].Float()
+			if n < -1 || n >= 16 || n != float64(int32(n)) {
+				return map[string]any{"error": "Índice JComboBox inválido."}
+			}
+			snapshot, err = session.SelectCombo(int32(n))
+		} else if len(args) == 2 && args[0].Type() == js.TypeString && args[1].Type() == js.TypeBoolean {
 			snapshot, err = session.EditText(args[0].String(), args[1].Bool())
 		} else if len(args) == 1 && args[0].Type() == js.TypeNumber {
 			n := args[0].Float()

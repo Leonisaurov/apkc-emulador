@@ -297,6 +297,9 @@ type Session struct {
 // New opens an in-process X11 client and display server. The server has no
 // browser fetch or socket integration and never sees the Java JAR.
 func New(vm *javase.SwingSession, v javase.SwingView) (*Session, Frame, error) {
+	if v.Combo {
+		return nil, Frame{}, errors.New("JComboBox is supported in HTML preview only")
+	}
 	if v.TextField && (!v.Interactive || v.Checkbox || v.Slider || v.Columns < 0 || v.Columns > 80 || !javase.ValidSwingFieldText(v.Text)) {
 		return nil, Frame{}, errors.New("invalid JTextField X11 preview")
 	}

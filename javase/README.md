@@ -286,3 +286,40 @@ sh laboratorio/preparar-java.sh "$lab/dist"
 node laboratorio/fixtures/prueba-java-textfield-chrome.cjs "$lab/dist" "$CHROME" \
   "$lab/JavaPreviewTextField.jar" "$lab/JavaPreviewTextFieldPlain.jar" "$lab/JavaPreviewTextFieldRollback.jar"
 ```
+
+### JComboBox de cadenas (HTML local)
+
+La regla JVM `java/lang/String.equals(Ljava/lang/Object;)Z` se comparte
+entre los perfiles: compara valores String y devuelve false frente a otra
+referencia modelada; rechaza operandos primitivos. El cast a String también
+usa el tipo del operando, no el nombre de la aplicación. El modelo aún no
+representa objetos null ni todas las operaciones de String.
+
+El perfil acotado admite un JFrame con un JComboBox no editable:
+constructor sin argumentos, hasta 16 opciones String de una línea (160 bytes
+UTF-8 por opción), `addItem` antes del listener y de adjuntar el control,
+`getItemCount`, `getSelectedIndex`, `setSelectedIndex`, y lectura de
+`getSelectedItem`/`getItemAt` cuando existe el elemento. El estado vacío
+tiene índice −1; se puede quitar la selección por código. No se modelan
+objetos arbitrarios, null devuelto por una lectura sin selección, edición,
+renderizadores ni cambios del modelo después de adjuntarlo. Se admite un
+ActionListener estático sin capturas. La selección del usuario se confirma
+tras ejecutar bytecode; un fallo revierte el cambio. `setSelectedIndex`
+programático vuelve a notificar incluso el mismo índice, pero un cambio
+anidado dentro del ActionListener cambia el modelo sin notificación
+recursiva. Cadenas repetidas devuelven el primer índice igual, tal como
+OpenJDK. El selector HTML nativo conserva foco y no publica valores
+especulativos; X11 privado y externo rechazan este control todavía.
+
+```sh
+lab=$(mktemp -d)
+javac --release 8 -d "$lab" laboratorio/fixtures/JavaPreviewCombo*.java
+java -Djava.awt.headless=true -cp "$lab" JavaPreviewComboReference
+for name in JavaPreviewCombo JavaPreviewComboPlain JavaPreviewComboRollback; do
+  jar cfe "$lab/$name.jar" "$name" -C "$lab" "$name.class"
+done
+(cd javase && APKC_COMBO_JARS="$lab" go test ./...)
+sh laboratorio/preparar-java.sh "$lab/dist"
+node laboratorio/fixtures/prueba-java-combo-chrome.cjs "$lab/dist" "$CHROME" \
+  "$lab/JavaPreviewCombo.jar" "$lab/JavaPreviewComboPlain.jar" "$lab/JavaPreviewComboRollback.jar"
+```

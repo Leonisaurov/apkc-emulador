@@ -10,6 +10,7 @@ const (
 	jButton            = "javax/swing/JButton"
 	jSlider            = "javax/swing/JSlider"
 	jTextField         = "javax/swing/JTextField"
+	jCombo             = "javax/swing/JComboBox"
 	changeDescriptor   = "(Ljavax/swing/event/ChangeEvent;)V"
 	jCheckbox          = "javax/swing/JCheckBox"
 	actionDescriptor   = "(Ljava/awt/event/ActionEvent;)V"
@@ -23,20 +24,24 @@ const (
 var ErrNotSwing = errors.New("no Swing JFrame in the entry class")
 
 type SwingView struct {
-	Title       string `json:"title"`
-	Button      string `json:"button"`
-	Interactive bool   `json:"interactive"`
-	Checkbox    bool   `json:"checkbox"`
-	Slider      bool   `json:"slider"`
-	TextField   bool   `json:"textField"`
-	Text        string `json:"text"`
-	Columns     int32  `json:"columns"`
-	Minimum     int32  `json:"minimum"`
-	Maximum     int32  `json:"maximum"`
-	Value       int32  `json:"value"`
-	Selected    bool   `json:"selected"`
-	Width       int32  `json:"width"`
-	Height      int32  `json:"height"`
+	Title       string                `json:"title"`
+	Button      string                `json:"button"`
+	Interactive bool                  `json:"interactive"`
+	Checkbox    bool                  `json:"checkbox"`
+	Slider      bool                  `json:"slider"`
+	TextField   bool                  `json:"textField"`
+	Combo       bool                  `json:"combo"`
+	ComboItems  [maxComboItems]string `json:"comboItems"`
+	ComboCount  int32                 `json:"comboCount"`
+	ComboIndex  int32                 `json:"comboIndex"`
+	Text        string                `json:"text"`
+	Columns     int32                 `json:"columns"`
+	Minimum     int32                 `json:"minimum"`
+	Maximum     int32                 `json:"maximum"`
+	Value       int32                 `json:"value"`
+	Selected    bool                  `json:"selected"`
+	Width       int32                 `json:"width"`
+	Height      int32                 `json:"height"`
 }
 
 // DisplayLabel is the fixed-font X11 presentation, separate from Java getText.
@@ -62,6 +67,8 @@ type swingState struct {
 	changeBudget                                        int
 	changeOnEDT                                         bool
 	actionText                                          string
+	comboFiring                                         bool
+	comboOnEDT                                          bool
 }
 
 func StartSwing(r io.ReaderAt, size int64) (*SwingSession, SwingView, error) {
@@ -90,7 +97,7 @@ func StartSwing(r io.ReaderAt, size int64) (*SwingSession, SwingView, error) {
 		}
 	}
 	if !s.state.visible || !s.state.attached {
-		return nil, SwingView{}, errors.New("expected a visible Swing JFrame with one JButton, JCheckBox, horizontal JSlider or JTextField")
+		return nil, SwingView{}, errors.New("expected a visible Swing JFrame with one JButton, JCheckBox, horizontal JSlider, JTextField or JComboBox")
 	}
 	return s, s.state.SwingView, nil
 }
@@ -99,7 +106,7 @@ func StartSwing(r io.ReaderAt, size int64) (*SwingSession, SwingView, error) {
 // publish any partial view, and the host can discard the session on error.
 func (s *SwingSession) Click() (SwingView, error) {
 	draft := s.state
-	if !draft.Interactive || draft.Slider || draft.TextField {
+	if !draft.Interactive || draft.Slider || draft.TextField || draft.Combo {
 		return SwingView{}, errors.New("no interactive Swing control")
 	}
 	if draft.Checkbox {
@@ -208,16 +215,17 @@ func (s *swingState) allocate(owner string) (int, error) {
 			s.windowAllocated = true
 			return swingWindow, nil
 		}
-	case jButton, jCheckbox, jSlider, jTextField:
+	case jButton, jCheckbox, jSlider, jTextField, jCombo:
 		if !s.buttonAllocated {
 			s.buttonAllocated = true
 			s.Checkbox = owner == jCheckbox
 			s.Slider = owner == jSlider
 			s.TextField = owner == jTextField
+			s.Combo = owner == jCombo
 			return s.controlKind(), nil
 		}
 	}
-	return invalid, errors.New("only one JFrame and one JButton, JCheckBox, horizontal JSlider or JTextField supported")
+	return invalid, errors.New("only one JFrame and one JButton, JCheckBox, horizontal JSlider, JTextField or JComboBox supported")
 }
 
 func (s *swingState) controlKind() int {
@@ -226,6 +234,9 @@ func (s *swingState) controlKind() int {
 	}
 	if s.TextField {
 		return swingTextField
+	}
+	if s.Combo {
+		return swingCombo
 	}
 	if s.Checkbox {
 		return swingCheckbox
@@ -292,7 +303,7 @@ func (s *swingState) callStatic(ref symbol, stack *operandStack, origin int) err
 		s.startup = task
 	case (symbol{swingUtilities, "isEventDispatchThread", "()Z"}):
 		n := int32(0)
-		if origin == swingStartup || origin == swingAction || origin == swingChange && s.changeOnEDT {
+		if origin == swingStartup || origin == swingAction && (!s.Combo || s.comboOnEDT) || origin == swingChange && s.changeOnEDT {
 			n = 1
 		}
 		stack.push(value{kind: integer, num: n})
@@ -304,10 +315,49 @@ func (s *swingState) callStatic(ref symbol, stack *operandStack, origin int) err
 
 func (s *swingState) call(ref symbol, stack *operandStack, clicking bool) (bool, error) {
 	fail := errors.New("invalid call for the Swing preview window or action")
-	if (ref.owner == jButton && (s.Checkbox || s.Slider || s.TextField)) || (ref.owner == jCheckbox && !s.Checkbox) || (ref.owner == jSlider && !s.Slider) || (ref.owner == jTextField && !s.TextField) {
+	if (ref.owner == jButton && (s.Checkbox || s.Slider || s.TextField || s.Combo)) || (ref.owner == jCheckbox && !s.Checkbox) || (ref.owner == jSlider && !s.Slider) || (ref.owner == jTextField && !s.TextField) || (ref.owner == jCombo && !s.Combo) {
 		return true, fail
 	}
 	switch ref {
+	case (symbol{jCombo, "addItem", "(Ljava/lang/Object;)V"}):
+		item := stack.pop(stringValue).text
+		stack.pop(swingCombo)
+		if stack.bad || clicking || !s.buttonReady || s.listener != nil || s.attached || !s.addComboItem(item) {
+			return true, fail
+		}
+	case (symbol{jCombo, "getItemCount", "()I"}), (symbol{jCombo, "getSelectedIndex", "()I"}):
+		stack.pop(swingCombo)
+		if stack.bad || !s.buttonReady {
+			return true, fail
+		}
+		n := s.ComboCount
+		if ref.name == "getSelectedIndex" {
+			n = s.ComboIndex
+		}
+		stack.push(value{kind: integer, num: n})
+	case (symbol{jCombo, "getItemAt", "(I)Ljava/lang/Object;"}), (symbol{jCombo, "getSelectedItem", "()Ljava/lang/Object;"}):
+		n := s.ComboIndex
+		if ref.name == "getItemAt" {
+			n = stack.pop(integer).num
+		}
+		stack.pop(swingCombo)
+		// The console profile does not model null object values yet.
+		if stack.bad || !s.buttonReady || n < 0 || n >= s.ComboCount {
+			return true, fail
+		}
+		stack.push(value{kind: stringValue, text: s.ComboItems[n]})
+	case (symbol{jCombo, "setSelectedIndex", "(I)V"}):
+		n := stack.pop(integer).num
+		stack.pop(swingCombo)
+		if stack.bad || !s.buttonReady {
+			return true, fail
+		}
+		if !s.comboFiring {
+			s.comboOnEDT = s.changeOnEDT
+		}
+		if err := s.setComboIndex(n); err != nil {
+			return true, err
+		}
 	case (symbol{jFrame, "setDefaultCloseOperation", "(I)V"}):
 		mode := stack.pop(integer).num
 		stack.pop(swingWindow)
@@ -342,7 +392,7 @@ func (s *swingState) call(ref symbol, stack *operandStack, clicking bool) (bool,
 			return true, fail
 		}
 		s.visible = true
-	case (symbol{jButton, "addActionListener", "(Ljava/awt/event/ActionListener;)V"}), (symbol{jCheckbox, "addActionListener", "(Ljava/awt/event/ActionListener;)V"}), (symbol{jTextField, "addActionListener", "(Ljava/awt/event/ActionListener;)V"}):
+	case (symbol{jButton, "addActionListener", "(Ljava/awt/event/ActionListener;)V"}), (symbol{jCheckbox, "addActionListener", "(Ljava/awt/event/ActionListener;)V"}), (symbol{jTextField, "addActionListener", "(Ljava/awt/event/ActionListener;)V"}), (symbol{jCombo, "addActionListener", "(Ljava/awt/event/ActionListener;)V"}):
 		listener := stack.pop(swingListener).callback
 		stack.pop(s.controlKind())
 		if clicking || stack.bad || !s.buttonReady || s.listener != nil || listener == nil {
@@ -437,10 +487,14 @@ func (s *swingState) call(ref symbol, stack *operandStack, clicking bool) (bool,
 		stack.push(value{kind: integer, num: s.Columns})
 	case (symbol{"java/awt/event/ActionEvent", "getActionCommand", "()Ljava/lang/String;"}):
 		stack.pop(swingAction)
-		if stack.bad || !clicking || !s.TextField {
+		if stack.bad || !clicking || (!s.TextField && !s.Combo) {
 			return true, fail
 		}
-		stack.push(value{kind: stringValue, text: s.actionText})
+		command := s.actionText
+		if s.Combo {
+			command = "comboBoxChanged"
+		}
+		stack.push(value{kind: stringValue, text: command})
 	case (symbol{"java/awt/event/ActionEvent", "getSource", "()Ljava/lang/Object;"}):
 		stack.pop(swingAction)
 		if stack.bad || !clicking || !s.attached {

@@ -61,3 +61,29 @@ func TestRunConsoleJar(t *testing.T) {
 		t.Fatalf("%q %v", out, err)
 	}
 }
+
+// The same String.equals descriptor works in a non-Swing execution,
+// comparing values rather than constant-pool identity and rejecting a
+// malformed primitive operand.
+func TestConsoleStringEquals(t *testing.T) {
+	m := &mainCode{instructions: []byte{0xb2, 0, 6, 0x12, 9, 0x12, 11, 0xb6, 0, 15, 0xb6, 0, 21, 0xb1}, stack: 3, locals: 1, pool: []constant{
+		{},
+		{tag: 1, text: "java/lang/System"}, {tag: 7, index: 1},
+		{tag: 1, text: "out"}, {tag: 1, text: "Ljava/io/PrintStream;"}, {tag: 12, index: 3, second: 4}, {tag: 9, index: 2, second: 5},
+		{tag: 1, text: "java/lang/String"}, {tag: 1, text: "uno"}, {tag: 8, index: 8}, {tag: 1, text: "uno"}, {tag: 8, index: 10},
+		{tag: 7, index: 7}, {tag: 1, text: "equals"}, {tag: 12, index: 13, second: 16}, {tag: 10, index: 12, second: 14},
+		{tag: 1, text: "(Ljava/lang/Object;)Z"},
+		{tag: 1, text: "java/io/PrintStream"}, {tag: 7, index: 17}, {tag: 1, text: "println"}, {tag: 12, index: 19, second: 22}, {tag: 10, index: 18, second: 20}, {tag: 1, text: "(I)V"},
+	}}
+	if got, err := execute(m, 100); err != nil || got != "1\n" {
+		t.Fatalf("equal %q %v", got, err)
+	}
+	m.pool[10].text = "dos"
+	if got, err := execute(m, 100); err != nil || got != "0\n" {
+		t.Fatalf("unequal %q %v", got, err)
+	}
+	m.pool[11] = constant{tag: 3, word: 7}
+	if got, err := execute(m, 100); err == nil || got != "" {
+		t.Fatalf("primitive accepted %q %v", got, err)
+	}
+}
