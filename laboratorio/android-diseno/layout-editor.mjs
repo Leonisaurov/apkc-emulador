@@ -519,32 +519,48 @@ export function moverEnMarco(xml, ruta, posicion) {
 // contar el que se mueve. Mover es cambiar el orden del XML, que es lo que hace el layout lineal.
 export function reordenarHijo(xml, ruta, indice) {
   const fuente = String(xml == null ? "" : xml);
-  const leido = analizar(fuente);
-  if (!leido.ok) return leido;
   if (!Array.isArray(ruta) || !ruta.length) return { ok: false, error: "la raíz no se mueve" };
-  const rutaPadre = ruta.slice(0, -1);
-  const padre = nodoEnRuta(leido.raiz, rutaPadre);
-  if (!padre) return { ok: false, error: "el padre del nodo no está en el layout" };
-  const hijos = hijosElemento(padre);
-  const actual = ruta[ruta.length - 1];
-  const nodo = hijos[actual];
-  if (!nodo) return { ok: false, error: "el nodo no está en el layout" };
-  const otros = hijos.filter((_, i) => i !== actual);
-  const destino = Math.max(0, Math.min(otros.length, Math.round(Number(indice) || 0)));
-  if (destino === actual) return { ok: true, xml: fuente, ruta, cambio: false };
+  if (ruta.some(i=>!Number.isSafeInteger(i)||i<0)||!Number.isSafeInteger(indice)||indice<0)
+    return {ok:false,error:"ruta o posición de hermano inválida"};
+  // A permutation must be reversible. Reject ambiguous source instead of
+  // selecting offsets from the approximation used to preview incomplete XML.
+  let raiz;
+  try { raiz=analizarXml(fuente,{estricto:true}); }
+  catch(e){return {ok:false,error:String(e?.message??e)};}
+  const rutaPadre=ruta.slice(0,-1);
+  let padre=raiz, espacio=raiz.atributos.xmlns??"";
+  for(const i of rutaPadre){
+    if(espacio||!tipoDeContenedor(padre.nombre))
+      return {ok:false,error:"la ruta atraviesa un elemento que no es contenedor admitido"};
+    padre=hijosElemento(padre)[i];
+    if(!padre)return {ok:false,error:"el padre del nodo no está en el layout"};
+    espacio=padre.atributos.xmlns??espacio;
+  }
+  if(espacio||tipoDeContenedor(padre.nombre)!=="lineal")
+    return {ok:false,error:"el padre no es un contenedor lineal admitido"};
+  if(padre.hijos.some(h=>h.nombre==="#texto"))
+    return {ok:false,error:"el contenedor tiene contenido mixto"};
+  const hijos=hijosElemento(padre), actual=ruta.at(-1);
+  if(actual>=hijos.length||indice>=hijos.length)
+    return {ok:false,error:"el nodo o la posición no está en el layout"};
+  if(indice===actual)return {ok:true,xml:fuente,ruta:ruta.slice(),cambio:false};
 
-  const bloque = bloqueDe(fuente, nodo);
-  const sin = fuente.slice(0, bloque.desde) + fuente.slice(bloque.hasta);
-  const cierre = inicioCierre(fuente, padre);
-  let pos = destino >= otros.length ? cierre.pos : bloqueDe(fuente, otros[destino]).desde;
-  if (pos < 0) return { ok: false, error: "el padre no cierra con una etiqueta" };
-  if (pos >= bloque.hasta) pos -= bloque.hasta - bloque.desde;
-  else if (pos > bloque.desde) pos = bloque.desde;
-  const sangria = sangriaDe(fuente, nodo.desde);
-  const texto = bloque.texto.replace(/^[ \t]+/, "");
-  const insertar = /\n$/.test(texto) ? texto : texto + "\n";
-  const nuevo = sin.slice(0, pos) + sangria + insertar + sin.slice(pos);
-  return { ok: true, xml: nuevo, ruta: [...rutaPadre, destino], cambio: true };
+  // Permute only the exact element spans. Every separator (comments,
+  // whitespace, CRLF or nothing) stays at its original slot; nested
+  // subtree text, namespace declarations and quote styles move untouched.
+  const primero=Math.min(actual,indice), ultimo=Math.max(actual,indice);
+  const orden=hijos.slice(primero,ultimo+1);
+  const [movido]=orden.splice(actual-primero,1);
+  orden.splice(indice-primero,0,movido);
+  const partes=[fuente.slice(0,hijos[primero].desde)];
+  for(let i=primero;i<=ultimo;i++){
+    const otro=orden[i-primero];
+    partes.push(fuente.slice(otro.desde,otro.fin));
+    if(i<ultimo)partes.push(fuente.slice(hijos[i].fin,hijos[i+1].desde));
+  }
+  partes.push(fuente.slice(hijos[ultimo].fin));
+  const nuevo=partes.join("");
+  return {ok:true,xml:nuevo,ruta:[...rutaPadre,indice],cambio:nuevo!==fuente};
 }
 
 // Quita el nodo con su línea entera. La raíz no se borra: `setContentView` necesita una vista.

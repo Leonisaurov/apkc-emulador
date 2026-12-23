@@ -1,3 +1,4 @@
+import "./test-reordenar-hijo.mjs";
 import "./test-inspector-espaciado.mjs";
 import "./test-inspector-texto.mjs";
 import assert from "node:assert/strict";
