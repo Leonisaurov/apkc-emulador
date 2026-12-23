@@ -28,7 +28,9 @@ misma vista a una JVM en el invitado preparado con PTY.
   Ctrl/Mayúsculas con flechas, Inicio, Fin, AvPág, RePág, Insert o Supr
   conserva el modificador con los códigos de xterm/terminfo (incluso en
   modo de cursor de aplicación). Alt y Meta siguen siendo del navegador.
-  Mayúsculas + Escape libera el foco. Si un programa activa
+  Mayúsculas + Escape libera el foco. En la vista Java local devuelve el foco
+  al control visible de consola/ventana o ampliación de terminal, sin enviar
+  Escape al invitado. La terminal independiente conserva la salida de foco. Si un programa activa
   [FocusIn/FocusOut](https://invisible-island.net/xterm/ctlseqs/ctlseqs.html#h3-FocusIn-FocusOut)
   (terminfo extendido `fe`/`fd`, modo 1004), el PTY recibe `CSI I` al
   entrar a la superficie de entrada y `CSI O` al salir. No notifica el

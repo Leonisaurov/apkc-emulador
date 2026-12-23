@@ -621,7 +621,12 @@ function attachTerminal(run, mountTerminal, createTerminalWire) {
       run.ready = true;
       run.startup?.close();
       run.terminalView = mountTerminal(terminalSurface,{rows,cols,directTyping:true,
-        onInput:bytes=>wire.input(bytes),onResize:geometry=>wire.resize(geometry)});
+        onInput:bytes=>wire.input(bytes),onResize:geometry=>wire.resize(geometry),
+        onReleaseFocus:()=>{
+          if(active!==run||run.closing||run.graphical)return;
+          const control=expandedTerminal===run||mixedToggle.hidden?terminalExpand:mixedToggle;
+          if(!control.hidden&&!control.disabled)control.focus({preventScroll:true});
+        }});
       terminalSize.value = "normal";
       terminalArea.hidden = terminalInput.hidden = false;
       syncTerminalWorkspace();

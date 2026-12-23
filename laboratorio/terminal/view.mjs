@@ -196,7 +196,7 @@ export function terminalReplyBudget(now){
   };
 }
 
-export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()=>{},directTyping=false}={}){
+export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()=>{},directTyping=false,onReleaseFocus=null}={}){
   const doc=target.ownerDocument;
   const win=doc.defaultView;
   const bounded=(c,r)=>[boundedSize(c,16,240),boundedSize(r,8,80)];
@@ -207,7 +207,8 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
   screen.tabIndex=0;
   screen.setAttribute("role","region");
   screen.setAttribute("aria-label","Terminal Java");
-  screen.setAttribute("aria-description","Con el foco, el teclado se envía a la terminal. Ctrl+Mayús+C copia la selección. Ctrl+Mayús+V pega. Mayúsculas+Escape sale del foco.");
+  screen.setAttribute("aria-description","Con el foco, el teclado se envía a la terminal. Ctrl+Mayús+C copia la selección. Ctrl+Mayús+V pega. "+
+    (typeof onReleaseFocus==="function"?"Mayúsculas+Escape devuelve el foco a los controles.":"Mayúsculas+Escape sale del foco."));
   const display=doc.createElement("pre");
   display.className="apkc-terminal-grid";
   const images=doc.createElement("div");
@@ -609,7 +610,15 @@ export function mountTerminal(target,{cols=80,rows=24,onInput=()=>{},onResize=()
     const bytes=encodeKey(event,model.applicationCursor,model.applicationKeypad,model.newLineMode,model.backarrowSendsBs,model.vt52Mode,model.keyboardFlags);
     if(!bytes)return;
     // Tab continues the terminal's own interaction; Escape provides a focus exit via Shift+Escape.
-    if(event.key==="Escape"&&event.shiftKey){doc.activeElement.blur();return;}
+    if(event.key==="Escape"&&event.shiftKey){
+      event.preventDefault();
+      // The standalone terminal retains its blur-only contract. In a
+      // hosted view, a trusted release can restore a visible host control
+      // instead of leaving keyboard navigation at BODY (notably a dialog).
+      if(event.isTrusted&&typeof onReleaseFocus==="function")onReleaseFocus();
+      if(ownsKeyboard())doc.activeElement.blur();
+      return;
+    }
     event.preventDefault();
     if(onInput(bytes)!==false&&event.target===editor&&event.key==="Enter")editorSubmitted=true;
   }

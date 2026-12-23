@@ -38,7 +38,7 @@ Solo usa JAR de confianza en esta vista experimental.</p>
 <noscript>Activa JavaScript para usar este modo local.</noscript>
 <div class="session-actions">
 <button id="stop-jar" type="button" hidden>Cerrar sesión</button>
-<button id="toggle-mixed-view" type="button" aria-controls="guest-terminal" hidden>Ver consola</button>
+<button id="toggle-mixed-view" type="button" title="Mayús+Esc desde la consola devuelve el foco aquí" aria-controls="guest-terminal" hidden>Ver consola</button>
 <button id="refresh-frame" type="button" hidden>Actualizar pantalla</button>
 </div>
 <label id="gamepad-label" hidden><input type="checkbox" id="gamepad-enable" autocomplete="off"> Usar mando (flechas, A: Enter, B: Esc)</label>
@@ -82,7 +82,7 @@ Solo usa JAR de confianza en esta vista experimental.</p>
 </form>
 <section id="guest-terminal" aria-label="Consola de la aplicación" hidden>
 <div class="terminal-workspace-bar" role="group" aria-label="Vista de la terminal">
-<button id="terminal-expand" type="button" aria-pressed="false" aria-label="Ampliar terminal" hidden>Ampliar terminal</button>
+<button id="terminal-expand" type="button" title="Mayús+Esc desde la consola devuelve el foco a los controles" aria-pressed="false" aria-label="Ampliar terminal" hidden>Ampliar terminal</button>
 <button id="terminal-workspace-window" type="button" aria-label="Ver ventana X11" hidden>Ventana</button>
 <button id="terminal-workspace-fit" type="button" aria-label="Ajustar ancho de terminal" hidden>Ancho</button>
 <button id="terminal-workspace-more" type="button" aria-expanded="false" aria-controls="terminal-input" aria-label="Mostrar más teclas y opciones" hidden>Más</button>
