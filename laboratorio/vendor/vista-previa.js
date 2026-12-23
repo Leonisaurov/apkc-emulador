@@ -720,7 +720,9 @@ export function aparienciaDe(nodo, tema) {
   };
   const tamanoDp = dpDeValor(nodo?.tamTexto) ||
     escalaEstilo(atributoDeTexto(nodo, "textAppearance")) || escalaEstilo(nodo?.estilo) || TEXTO_DP;
-  const peso = /bold/i.test(String(nodo?.estiloTexto || "")) ? 700 : (boton ? 500 : 400);
+  const estilos = String(nodo?.estiloTexto || "").split("|").map(v=>v.trim());
+  const peso = estilos.includes("bold") ? 700 : (boton ? 500 : 400);
+  const cursiva = estilos.includes("italic");
   const pad = nodo?.padding && typeof nodo.padding === "object" ? nodo.padding : {};
   // apkc escribe `arr`/`aba`; el modelo del editor (vista-xml.js) escribe `arriba`/`abajo`.
   const alias = { izq: "izq", der: "der", arr: "arriba", aba: "abajo" };
@@ -749,7 +751,7 @@ export function aparienciaDe(nodo, tema) {
   const colorTexto = declarado
     ? colorParaPintar(declarado, temaNodo.texto)
     : ((boton && !fondo) ? TEMA_APARATO.texto : (temaNodo.texto || TEMA_APARATO.texto));
-  return { boton, tamanoDp, peso,
+  return { boton, tamanoDp, peso, cursiva,
     mayusculas: boton && !esItemDeMenu(nodo && nodo.id), relleno, fondo, colorTexto };
 }
 
@@ -759,10 +761,10 @@ export function medirEtiquetaDelLayout(nodo) {
       !nodo.texto || /[\r\n]/.test(nodo.texto)) return null;
   const ctx = contextoDeMedida();
   if (!ctx) return null;
-  const { tamanoDp, peso } = aparienciaDe(nodo);
+  const { tamanoDp, peso, cursiva } = aparienciaDe(nodo);
   ctx.save();
   try {
-    ctx.font = peso + " " + tamanoDp + "px " + FUENTE_APP;
+    ctx.font = (cursiva ? "italic " : "") + peso + " " + tamanoDp + "px " + FUENTE_APP;
     ctx.textAlign = "left";
     ctx.textBaseline = "alphabetic";
     const m = ctx.measureText(nodo.texto);
@@ -1572,7 +1574,7 @@ export function modeloConLineas(ctx, modelo, ancho, alto) {
       : Math.max(0, anchoDp * unidad - (relleno.izq + relleno.der) * unidad);
     const hueco = Number.isFinite(huecoBase) ? Math.max(0, huecoBase - huecoMarca) : huecoBase;
     const medida = partirTextoEnLineas(medidor, visibleTexto,
-      apariencia.tamanoDp * unidad, hueco, apariencia.peso, FUENTE_APP,
+      apariencia.tamanoDp * unidad, hueco, apariencia.cursiva ? "italic " + apariencia.peso : apariencia.peso, FUENTE_APP,
       { ...opcionesDeTexto(nodo), boton: filasConNombre.has(nodo) || esItemDeMenu(nodo.id), densidad: dpr,
         minPx: nodo.medidaHoja ? apariencia.tamanoDp * unidad :
           esItemDeMenu(nodo.id) ? 8 : PX_APARATO_LEGIBLES / dpr });
@@ -1903,6 +1905,7 @@ export function rectsEscalados(modelo, ancho, alto, tema, desplazamiento = 0, de
       fondoCabecera: botonesCabecera.has(nodo) && !(modelo.paquete === "com.martinmimigames.simplefileexplorer" && ["id/back_button","id/menu_button"].includes(nodo.id)),
       tamanoDp: apariencia.tamanoDp,
       peso: apariencia.peso,
+      cursiva: apariencia.cursiva,
       mayusculas: apariencia.mayusculas,
       relleno: apariencia.relleno,
       // `apkc preview` publica el alto declarado (`wrap_content` cuando la vista crece con
@@ -2959,7 +2962,7 @@ export function pintarModelo(canvas, modelo, medir) {
               elipsizado: false, partido: false, interlineado: r.tamanoDp * escalaTexto,
               lineas: [{ texto: visible, ancho: null }] }
           : partirTextoEnLineas(ctx, visible, r.tamanoDp * escalaTexto, hueco,
-            r.peso, FUENTE_APP, { ...r.opcionesTexto, boton: !!r.boton,
+            r.cursiva ? "italic " + r.peso : r.peso, FUENTE_APP, { ...r.opcionesTexto, boton: !!r.boton,
               densidad: dpr, minPx: r.medidaHoja ? r.tamanoDp * escalaTexto :
                 esItemDeMenu(r.id) ? 6 : PX_APARATO_LEGIBLES / dpr });
       }
@@ -3110,7 +3113,7 @@ export function pintarModelo(canvas, modelo, medir) {
       const esPista = !r.texto && !!r.pista;
       // El sp del APK (o el 14sp del tema, o el estilo Large de 22sp) llega al lienzo con la misma
       // escala y la misma métrica de fuente de siempre; aquí solo cambia la caja donde se centra.
-      ctx.font = r.peso + " " + Math.round(medida.px * 100) / 100 + "px " + FUENTE_APP;
+      ctx.font = (r.cursiva ? "italic " : "") + r.peso + " " + Math.round(medida.px * 100) / 100 + "px " + FUENTE_APP;
       // Lo que el nodo declaró gana siempre; la pista, en cambio, se lee por contraste con el
       // campo que la contiene y no por la tinta del tema de la app.
       const enLista = enListaPintada(r);

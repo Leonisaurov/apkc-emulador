@@ -1,3 +1,4 @@
+import "./test-inspector-texto.mjs";
 import assert from "node:assert/strict";
 import * as render from "../vendor/vista-previa.js";
 import * as diseno from "../android-diseno/index.mjs";

@@ -68,6 +68,9 @@ const PROPIEDADES = [
   { nombre: "android:id", etiqueta: "id", tipo: "id", ayuda: "nombre del recurso: nuevo → @+id/nuevo" },
   { nombre: "android:text", etiqueta: "Texto", tipo: "texto", ayuda: "texto literal o @string/nombre", soloTexto: true },
   { nombre: "android:textColor", etiqueta: "Color del texto", tipo: "color", ayuda: "#RRGGBB o @color/nombre", soloTexto: true },
+  { nombre: "android:textSize", etiqueta: "Tamaño del texto", tipo: "tamanoTexto", ayuda: "18sp, 18dp o @dimen/nombre", soloTipografia: true },
+  { nombre: "android:textStyle", etiqueta: "Estilo del texto", tipo: "estiloTexto", ayuda: "normal, bold, italic o bold|italic", soloTipografia: true },
+  { nombre: "android:visibility", etiqueta: "Visibilidad", tipo: "visibilidad", ayuda: "visible, invisible o gone" },
   { nombre: "android:hint", etiqueta: "Pista", tipo: "texto", ayuda: "texto literal o @string/nombre del campo vacío", soloPista: true },
   { nombre: "android:textColorHint", etiqueta: "Color de la pista", tipo: "color", ayuda: "#RRGGBB o @color/nombre", soloPista: true },
   { nombre: "android:src", etiqueta: "Imagen", tipo: "imagen", ayuda: "@drawable/nombre o @android:drawable/ic_delete", soloImagen: true },
@@ -196,6 +199,7 @@ const TIPOS = {
 const CON_TEXTO = /^(TextView|EditText|AutoCompleteTextView|CheckedTextView|TextInputEditText|Button|ImageButton|MaterialButton|AppCompatButton|CheckBox|RadioButton|Switch)$/;
 // Los campos de entrada con pista. `preview.go:2694` publica `android:hint` como `pista` y el pintor
 // ya lee `nodo.pista`; `textColorHint` se publica por separado como colorPista (vista-xml.mjs).
+const CON_TIPOGRAFIA = /^(TextView|MaterialTextView|AppCompatTextView|EditText|AutoCompleteTextView|MultiAutoCompleteTextView|CheckedTextView|TextInputEditText|Button|MaterialButton|AppCompatButton|CheckBox|RadioButton|Switch)$/;
 const CON_PISTA = /^(EditText|TextInputEditText|AutoCompleteTextView)$/;
 // Las vistas que admiten una imagen: `android:src`. La descripción accesible NO se ofrece: nadie
 // la consume en el pintor ni en el emulador (O7).
@@ -279,6 +283,7 @@ export function propiedadesDisponibles(opciones) {
   return PROPIEDADES.filter((p) => {
     if (p.inactiva) return false;
     if (p.soloTexto && !CON_TEXTO.test(tipo)) return false;
+    if (p.soloTipografia && !CON_TIPOGRAFIA.test(tipo)) return false;
     if (p.soloPista && !CON_PISTA.test(tipo)) return false;
     if (p.soloImagen && !CON_IMAGEN.test(tipo)) return false;
     if (p.soloHijo && raiz) return false;
@@ -698,6 +703,22 @@ function normalizarPropiedad(def, valor) {
     case "imagen": return normalizarImagen(valor);
     case "dimension": return normalizarDimension(valor);
     case "medida": return normalizarMedida(valor);
+    case "tamanoTexto": {
+      const v = String(valor ?? "").trim();
+      if (!v || /^@dimen\/[A-Za-z_][A-Za-z0-9_]*$/.test(v)) return v;
+      return normalizarMedida(v);
+    }
+    case "estiloTexto": {
+      const v = String(valor ?? "").trim();
+      const partes = v.split("|").map(p=>p.trim());
+      if (["", "normal", "bold", "italic"].includes(v)) return v;
+      return partes.length===2 && new Set(partes).size===2 &&
+        partes.every(p=>p==="bold"||p==="italic") ? partes.join("|") : null;
+    }
+    case "visibilidad": {
+      const v = String(valor ?? "").trim();
+      return ["", "visible", "invisible", "gone"].includes(v) ? v : null;
+    }
     case "rellenoRelativo":
     case "margenRelativo": {
       const v = String(valor ?? "").trim();
@@ -790,6 +811,8 @@ export function escribirPropiedad(xml, ruta, nombre, valor) {
   if (!nodo) return { ok: false, error: "el nodo no está en el layout" };
   if (def.soloTextoDireccional && !propiedadesDisponibles({tipo:nodo.nombre, raiz:!Array.isArray(ruta)||!ruta.length}).some(p=>p.nombre===def.nombre))
     return {ok:false, propiedad:def.nombre, error:"La dirección/alineación textual no está disponible en esta vista."};
+  if(def.soloTipografia && !CON_TIPOGRAFIA.test(String(nodo.nombre).replace(/^.*\./,"")))
+    return {ok:false, propiedad:def.nombre, error:"La tipografía no está disponible en esta vista."};
   const bloqueo = bloqueoLado(leido.raiz, ruta, nodo, def);
   if (bloqueo) return { ok: false, propiedad: def.nombre, error: "No se puede editar: " + bloqueo };
   const clave = nombreAndroidEnRuta(leido.raiz, ruta, def.nombre);

@@ -645,6 +645,12 @@ function tamanoTextoDeclarado(valor, dimenes) {
   return vistos.size ? dp + "dp" : v;
 }
 
+function estiloTextoDeclarado(valor) {
+  const partes=String(valor??"").trim().split("|").map(p=>p.trim());
+  if(partes.length===1&&["bold","italic"].includes(partes[0]))return partes[0];
+  return partes.length===2&&partes.includes("bold")&&partes.includes("italic")?"bold|italic":"";
+}
+
 function crearNodo(elemento, resolucion, strings, colores, dimenes, medirHoja, heredados, dirPadre="") {
   const { prefijos, propios } = resolverEspaciado(elemento.atributos, heredados);
   const datosEstilo = atributosAndroidConEstilo(elemento.atributos, resolucion.catalogoEstilos, heredados);
@@ -690,7 +696,9 @@ function crearNodo(elemento, resolucion, strings, colores, dimenes, medirHoja, h
     // falta cae al tema del aparato (texto de 14sp, botón gris, relleno del botón).
     tamTexto: tamanoTextoDeclarado(efectivosTexto.get("textSize"), dimenes),
     estilo: String(elemento.atributos.style || local(elemento.atributos, "style") || "").trim(),
-    estiloTexto: String(local(elemento.atributos, "textStyle") || "").trim(),
+    // Explicit Android attributes override the verified own style, never tools:.
+    // The compiled model uses a canonical order for its two bit flags.
+    estiloTexto: estiloTextoDeclarado(efectivosTexto.get("textStyle")),
     // El panel puede pasar `dimenes` junto a `strings` y `colores` para resolver `@dimen/…`.
     dimenes: dimenes || {},
     // `android:src` tal cual (`@drawable/foto`, `@android:drawable/ic_delete`): el panel lee el PNG
