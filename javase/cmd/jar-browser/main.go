@@ -13,6 +13,15 @@ import (
 
 func view(v javase.SwingView) map[string]any {
 	out := map[string]any{"title": v.Title, "button": v.Button, "interactive": v.Interactive, "checkbox": v.Checkbox, "selected": v.Selected, "slider": v.Slider, "textField": v.TextField, "text": v.Text, "columns": int(v.Columns), "minimum": int(v.Minimum), "maximum": int(v.Maximum), "value": int(v.Value), "width": int(v.Width), "height": int(v.Height)}
+	if v.List {
+		items := make([]any, int(v.ListCount))
+		for i := range items {
+			items[i] = v.ListItems[i]
+		}
+		out["list"] = true
+		out["listItems"] = items
+		out["listIndex"] = int(v.ListIndex)
+	}
 	if v.Combo {
 		items := make([]any, int(v.ComboCount))
 		for i := range items {
@@ -145,7 +154,13 @@ func main() {
 		}
 		var snapshot javase.SwingView
 		var err error
-		if len(args) == 2 && args[0].Type() == js.TypeString && args[0].String() == "combo" && args[1].Type() == js.TypeNumber {
+		if len(args) == 2 && args[0].Type() == js.TypeString && args[0].String() == "list" && args[1].Type() == js.TypeNumber {
+			n := args[1].Float()
+			if n < 0 || n >= 16 || n != float64(int32(n)) {
+				return map[string]any{"error": "Índice JList inválido."}
+			}
+			snapshot, err = session.SelectList(int32(n))
+		} else if len(args) == 2 && args[0].Type() == js.TypeString && args[0].String() == "combo" && args[1].Type() == js.TypeNumber {
 			n := args[1].Float()
 			if n < -1 || n >= 16 || n != float64(int32(n)) {
 				return map[string]any{"error": "Índice JComboBox inválido."}

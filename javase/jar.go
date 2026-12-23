@@ -325,7 +325,7 @@ func parseMain(data []byte, expected string) (*mainCode, error) {
 			meta.access = access
 		}
 		target := meta
-		callback := (desc == actionDescriptor || desc == changeDescriptor || desc == runnableDescriptor) && access&0x0008 != 0 && access&^0x100f == 0 && name != "<init>" && name != "<clinit>"
+		callback := (desc == actionDescriptor || desc == changeDescriptor || desc == listDescriptor || desc == runnableDescriptor) && access&0x0008 != 0 && access&^0x100f == 0 && name != "<init>" && name != "<clinit>"
 		if callback {
 			key := name + desc
 			if _, exists := meta.callbacks[key]; exists {

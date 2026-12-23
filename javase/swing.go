@@ -10,6 +10,8 @@ const (
 	jButton            = "javax/swing/JButton"
 	jSlider            = "javax/swing/JSlider"
 	jTextField         = "javax/swing/JTextField"
+	jList              = "javax/swing/JList"
+	listDescriptor     = "(Ljavax/swing/event/ListSelectionEvent;)V"
 	jCombo             = "javax/swing/JComboBox"
 	changeDescriptor   = "(Ljavax/swing/event/ChangeEvent;)V"
 	jCheckbox          = "javax/swing/JCheckBox"
@@ -30,6 +32,10 @@ type SwingView struct {
 	Checkbox    bool                  `json:"checkbox"`
 	Slider      bool                  `json:"slider"`
 	TextField   bool                  `json:"textField"`
+	List        bool                  `json:"list"`
+	ListItems   [maxComboItems]string `json:"listItems"`
+	ListCount   int32                 `json:"listCount"`
+	ListIndex   int32                 `json:"listIndex"`
 	Combo       bool                  `json:"combo"`
 	ComboItems  [maxComboItems]string `json:"comboItems"`
 	ComboCount  int32                 `json:"comboCount"`
@@ -69,6 +75,9 @@ type swingState struct {
 	actionText                                          string
 	comboFiring                                         bool
 	comboOnEDT                                          bool
+	arrayAllocated, listSingle, listOnEDT               bool
+	listAnchor                                          int32
+	listBudget                                          int
 }
 
 func StartSwing(r io.ReaderAt, size int64) (*SwingSession, SwingView, error) {
@@ -86,7 +95,7 @@ func StartSwing(r io.ReaderAt, size int64) (*SwingSession, SwingView, error) {
 	if !foundWindow {
 		return nil, SwingView{}, ErrNotSwing
 	}
-	s := &SwingSession{state: swingState{changeBudget: 8}}
+	s := &SwingSession{state: swingState{changeBudget: 8, listBudget: 8}}
 	if _, err := executeJava(m, maxSteps, nil, &s.state, value{kind: arguments}); err != nil {
 		return nil, SwingView{}, err
 	}
@@ -96,8 +105,8 @@ func StartSwing(r io.ReaderAt, size int64) (*SwingSession, SwingView, error) {
 			return nil, SwingView{}, err
 		}
 	}
-	if !s.state.visible || !s.state.attached {
-		return nil, SwingView{}, errors.New("expected a visible Swing JFrame with one JButton, JCheckBox, horizontal JSlider, JTextField or JComboBox")
+	if !s.state.visible || !s.state.attached || s.state.List && !s.state.listSingle {
+		return nil, SwingView{}, errors.New("expected a visible Swing JFrame with one JButton, JCheckBox, horizontal JSlider, JTextField or JComboBox or single-selection JList")
 	}
 	return s, s.state.SwingView, nil
 }
@@ -106,7 +115,7 @@ func StartSwing(r io.ReaderAt, size int64) (*SwingSession, SwingView, error) {
 // publish any partial view, and the host can discard the session on error.
 func (s *SwingSession) Click() (SwingView, error) {
 	draft := s.state
-	if !draft.Interactive || draft.Slider || draft.TextField || draft.Combo {
+	if !draft.Interactive || draft.Slider || draft.TextField || draft.Combo || draft.List {
 		return SwingView{}, errors.New("no interactive Swing control")
 	}
 	if draft.Checkbox {
@@ -178,6 +187,8 @@ func resolveSwingTask(m *mainCode, i uint16, constantAt func(uint16) constant, u
 	switch {
 	case utf(sam.index) == "actionPerformed" && utf(sam.second) == "()Ljava/awt/event/ActionListener;":
 		descriptor, kind = actionDescriptor, swingListener
+	case utf(sam.index) == "valueChanged" && utf(sam.second) == "()Ljavax/swing/event/ListSelectionListener;":
+		descriptor, kind = listDescriptor, swingListListener
 	case utf(sam.index) == "stateChanged" && utf(sam.second) == "()Ljavax/swing/event/ChangeListener;":
 		descriptor, kind = changeDescriptor, swingChangeListener
 	case utf(sam.index) == "run" && utf(sam.second) == "()Ljava/lang/Runnable;":
@@ -215,13 +226,14 @@ func (s *swingState) allocate(owner string) (int, error) {
 			s.windowAllocated = true
 			return swingWindow, nil
 		}
-	case jButton, jCheckbox, jSlider, jTextField, jCombo:
+	case jButton, jCheckbox, jSlider, jTextField, jCombo, jList:
 		if !s.buttonAllocated {
 			s.buttonAllocated = true
 			s.Checkbox = owner == jCheckbox
 			s.Slider = owner == jSlider
 			s.TextField = owner == jTextField
 			s.Combo = owner == jCombo
+			s.List = owner == jList
 			return s.controlKind(), nil
 		}
 	}
@@ -229,6 +241,9 @@ func (s *swingState) allocate(owner string) (int, error) {
 }
 
 func (s *swingState) controlKind() int {
+	if s.List {
+		return swingList
+	}
 	if s.Slider {
 		return swingSlider
 	}
@@ -303,7 +318,7 @@ func (s *swingState) callStatic(ref symbol, stack *operandStack, origin int) err
 		s.startup = task
 	case (symbol{swingUtilities, "isEventDispatchThread", "()Z"}):
 		n := int32(0)
-		if origin == swingStartup || origin == swingAction && (!s.Combo || s.comboOnEDT) || origin == swingChange && s.changeOnEDT {
+		if origin == swingStartup || origin == swingAction && (!s.Combo || s.comboOnEDT) || origin == swingChange && s.changeOnEDT || origin == swingListEvent && s.listOnEDT {
 			n = 1
 		}
 		stack.push(value{kind: integer, num: n})
@@ -315,8 +330,11 @@ func (s *swingState) callStatic(ref symbol, stack *operandStack, origin int) err
 
 func (s *swingState) call(ref symbol, stack *operandStack, clicking bool) (bool, error) {
 	fail := errors.New("invalid call for the Swing preview window or action")
-	if (ref.owner == jButton && (s.Checkbox || s.Slider || s.TextField || s.Combo)) || (ref.owner == jCheckbox && !s.Checkbox) || (ref.owner == jSlider && !s.Slider) || (ref.owner == jTextField && !s.TextField) || (ref.owner == jCombo && !s.Combo) {
+	if (ref.owner == jButton && (s.Checkbox || s.Slider || s.TextField || s.Combo || s.List)) || (ref.owner == jCheckbox && !s.Checkbox) || (ref.owner == jSlider && !s.Slider) || (ref.owner == jTextField && !s.TextField) || (ref.owner == jCombo && !s.Combo) || (ref.owner == jList && !s.List) {
 		return true, fail
+	}
+	if handled, err := s.callList(ref, stack, clicking); handled {
+		return true, err
 	}
 	switch ref {
 	case (symbol{jCombo, "addItem", "(Ljava/lang/Object;)V"}):

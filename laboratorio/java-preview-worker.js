@@ -19,8 +19,9 @@ self.onmessage = async ({data}) => {
       const result = execute(bytes, useX11 === true);
       if (result.swing?.interactive) {
         self.onmessage = ({data}) => {
-          if (data === "click" && !result.swing.slider && !result.swing.textField && !result.swing.combo) self.postMessage(click());
+          if (data === "click" && !result.swing.slider && !result.swing.textField && !result.swing.combo && !result.swing.list) self.postMessage(click());
           if (result.swing.textField && data?.kind === "textField" && typeof data.text === "string" && typeof data.submit === "boolean" && new TextEncoder().encode(data.text).length <= 160) self.postMessage(click(data.text,data.submit));
+          if(result.swing.list && data?.kind==="list" && Number.isInteger(data.value) && data.value>=0 && data.value<16) self.postMessage(click("list",data.value));
           if(result.swing.combo && data?.kind==="combo" && Number.isInteger(data.value) && data.value>=-1 && data.value<16) self.postMessage(click("combo",data.value));
           if (result.swing.slider && data?.kind === "slider" && Number.isInteger(data.value) && data.value >= -2147483648 && data.value <= 2147483647) self.postMessage(click(data.value));
         };

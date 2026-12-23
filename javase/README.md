@@ -362,3 +362,25 @@ python3 laboratorio/fixtures/mutate-mutf8-fixture.py "$lab/JavaPreviewModifiedUT
 sh laboratorio/preparar-java.sh "$lab/dist"
 node laboratorio/fixtures/prueba-java-mutf8-chrome.cjs "$lab/dist" "$CHROME" "$lab"
 ```
+
+### JList de cadenas, selección simple (HTML)
+
+El mismo perfil Java SE acotado permite un `JList<String>` con constructor
+`JList(new String[]{...})`, hasta 16 cadenas válidas, y selección explícita
+`ListSelectionModel.SINGLE_SELECTION` antes de adjuntar a JFrame. Solo una
+matriz String de inicialización por ejecución, sin elementos null, y sin
+mutaciones posteriores a la construcción. No hay soporte general de arrays,
+ListModel, renderer personalizado, selección múltiple, JScrollPane o X.Org/X11
+para JList. El compositor X11 privado rechaza este control explícitamente.
+El selector HTML presenta filas visibles y no deduplica cadenas iguales.
+
+Los métodos getSelectedIndex, getSelectedValue (solo selección no nula),
+setSelectedIndex, clearSelection y un ListSelectionListener sin captura forman
+el contrato. La re-selección del mismo índice no dispara evento; los índices
+duplicados siguen siendo distintos. El rango del evento refleja selección
+anterior y nueva: clearSelection conserva el anchor previo, como OpenJDK.
+getValueIsAdjusting devuelve false para las transacciones completas; se
+comprueban getSource, getFirstIndex, getLastIndex y ejecución EDT. La vista
+solo publica una transacción completada; un callback rechazado revierte la
+selección. No se modelan gestos de ajuste intermedio, null de retorno ni
+excepciones Java completas.

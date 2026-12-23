@@ -159,7 +159,7 @@ const validFieldText = text => typeof text === "string" && new TextEncoder().enc
 // while the Worker is pending without replacing the DOM control or focus.
 comboInput.addEventListener("change",event=>{
   const session=active;
-  if(!event.isTrusted || !session?.combo || comboInput.disabled)return;
+  if(!event.isTrusted || !(session?.combo||session?.list) || comboInput.disabled)return;
   if(session.comboPending){comboInput.selectedIndex=session.comboCommitted;return;}
   const value=comboInput.selectedIndex;
   comboInput.selectedIndex=session.comboCommitted;
@@ -167,7 +167,7 @@ comboInput.addEventListener("change",event=>{
   session.comboPending=true;
   comboGroup.setAttribute("aria-busy","true");
   wait(session);
-  session.worker.postMessage({kind:"combo",value});
+  session.worker.postMessage({kind:session.list?"list":"combo",value});
 });
 comboInput.addEventListener("focus",()=>{if(active?.x11&&active.combo)sendX11("focus");});
 comboInput.addEventListener("blur",()=>{if(active?.x11&&active.combo)sendX11("blur");});
@@ -244,9 +244,11 @@ function placeX11TextField(data,session) {
 function validComboOptions(items,index) {
   return Array.isArray(items)&&items.length<=16&&items.every(validFieldText)&&Number.isInteger(index)&&index>=-1&&index<items.length;
 }
-function updateCombo(session,combo,items,index,interactive) {
+function updateCombo(session,combo,items,index,interactive,list=false) {
+  session.list=list;comboInput.size=list?Math.max(2,Math.min(8,items.length)):1;
+  comboInput.setAttribute("aria-label",list?"Lista de selección Java":"Lista Java");
   comboGroup.hidden=!combo;comboGroup.removeAttribute("aria-busy");
-  session.combo=combo;session.comboPending=false;session.comboCommitted=index;
+  session.combo=combo&&!list;session.comboPending=false;session.comboCommitted=index;
   if(combo){
     if(comboInput.options.length!==items.length||items.some((v,i)=>comboInput.options[i]?.textContent!==v)){
       comboInput.replaceChildren(...items.map(v=>{const o=document.createElement("option");o.textContent=v;return o;}));
@@ -315,9 +317,9 @@ form.addEventListener("submit", event => {
     }
     if (data.x11idle) return;
     if (data.swing) {
-      const {title, button, interactive, width, height, checkbox=false, selected=false,slider=false, minimum=0, maximum=0,value=0,textField=false,text="",columns=0,combo=false,comboItems=[],comboIndex=0} = data.swing;
+      const {title, button, interactive, width, height, checkbox=false, selected=false,slider=false, minimum=0, maximum=0,value=0,textField=false,text="",columns=0,combo=false,comboItems=[],comboIndex=0,list=false,listItems=[],listIndex=0} = data.swing;
       if (typeof title !== "string" || typeof button !== "string" || title.length > 160 || button.length > 160 ||
-          typeof combo!=="boolean" || (combo ? (!interactive||checkbox||slider||textField||!validComboOptions(comboItems,comboIndex)) : (comboIndex!==0||!Array.isArray(comboItems)||comboItems.length!==0)) || typeof textField!=="boolean" || (textField ? (!interactive || checkbox || slider || !validFieldText(text) || !Number.isInteger(columns) || columns<0 || columns>80) : (text!=="" || columns!==0)) || typeof interactive !== "boolean" || typeof checkbox !== "boolean" || typeof selected !== "boolean" || (!checkbox && selected) || typeof slider !== "boolean" || (slider && (checkbox || !interactive || ![minimum,maximum,value].every(n=>Number.isInteger(n)&&n>=-2147483648&&n<=2147483647) || minimum>value || value>maximum || maximum-minimum>2147483647)) || !Number.isInteger(width) || !Number.isInteger(height) ||
+          typeof list!=="boolean" || (list ? (!interactive||combo||checkbox||slider||textField||!validComboOptions(listItems,listIndex)):(listIndex!==0||!Array.isArray(listItems)||listItems.length!==0)) || typeof combo!=="boolean" || (combo ? (!interactive||checkbox||slider||textField||!validComboOptions(comboItems,comboIndex)) : (comboIndex!==0||!Array.isArray(comboItems)||comboItems.length!==0)) || typeof textField!=="boolean" || (textField ? (!interactive || checkbox || slider || !validFieldText(text) || !Number.isInteger(columns) || columns<0 || columns>80) : (text!=="" || columns!==0)) || typeof interactive !== "boolean" || typeof checkbox !== "boolean" || typeof selected !== "boolean" || (!checkbox && selected) || typeof slider !== "boolean" || (slider && (checkbox || !interactive || ![minimum,maximum,value].every(n=>Number.isInteger(n)&&n>=-2147483648&&n<=2147483647) || minimum>value || value>maximum || maximum-minimum>2147483647)) || !Number.isInteger(width) || !Number.isInteger(height) ||
           width < 0 || height < 0 || width > 1024 || height > 1024) {
         stop(session, "Ventana Java inválida.");
         return;
@@ -325,8 +327,8 @@ form.addEventListener("submit", event => {
       clearTimeout(session.timer);
       session.swing = true;
       swingTitle.textContent = title;
-      swingButton.hidden = checkbox||slider||textField||combo;
-      swingButton.textContent = checkbox||slider||textField||combo?"":button;
+      swingButton.hidden = checkbox||slider||textField||combo||list;
+      swingButton.textContent = checkbox||slider||textField||combo||list?"":button;
       checkboxGroup.hidden=!checkbox;
       checkboxGroup.removeAttribute("aria-busy");
       session.checkboxPending=false;
@@ -334,13 +336,13 @@ form.addEventListener("submit", event => {
       checkboxInput.checked=checkbox&&selected;
       checkboxInput.disabled=!checkbox||!interactive;
       swing.hidden = false;
-      swingButton.disabled = checkbox||slider||textField||combo||!interactive;
+      swingButton.disabled = checkbox||slider||textField||combo||list||!interactive;
       sliderGroup.hidden=!slider;
       sliderGroup.removeAttribute("aria-busy");
       session.slider=slider; session.sliderPending=false; session.sliderCommitted=value;
       if(slider) { sliderInput.min=String(minimum); sliderInput.max=String(maximum); sliderInput.value=String(value); sliderValue.textContent=String(value); }
       sliderInput.disabled=!slider||!interactive;
-      updateCombo(session,combo,comboItems,comboIndex,interactive);
+      updateCombo(session,combo||list,list?listItems:comboItems,list?listIndex:comboIndex,interactive,list);
       textFieldGroup.hidden=!textField; textFieldGroup.removeAttribute("aria-busy");
       session.textField=textField; session.textPending=false; session.textCommitted=text;
       if(textField) {

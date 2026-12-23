@@ -36,6 +36,9 @@ func run() error {
 		if err != nil {
 			return err
 		}
+		if view.List {
+			return errors.New("JList is supported in HTML preview only")
+		}
 		if view.Combo {
 			return errors.New("JComboBox is supported in HTML preview only")
 		}

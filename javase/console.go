@@ -60,6 +60,10 @@ const (
 	swingRunnable
 	swingTextField
 	swingCombo
+	swingList
+	swingListListener
+	swingListEvent
+	stringArray
 )
 
 type builder struct {
@@ -70,16 +74,18 @@ type builder struct {
 func accepts(kind, have int) bool {
 	return have != invalid && (kind == invalid || kind == have ||
 		kind == imageReference && (have == imageValue || have == graphicsValue || have == colorValue ||
-			have == swingWindow || have == swingButton || have == swingCheckbox || have == swingSlider || have == swingTextField || have == swingCombo || have == swingChange || have == swingChangeListener || have == swingAction || have == swingListener || have == swingRunnable))
+			have == swingWindow || have == swingButton || have == swingCheckbox || have == swingSlider || have == swingTextField || have == swingCombo || have == swingList || have == swingListListener || have == swingListEvent || have == stringArray || have == swingChange || have == swingChangeListener || have == swingAction || have == swingListener || have == swingRunnable))
 }
 
 type value struct {
-	kind     int
-	num      int32
-	text     string
-	builder  *builder
-	color    *previewColor
-	callback *mainCode
+	kind      int
+	num       int32
+	text      string
+	builder   *builder
+	color     *previewColor
+	callback  *mainCode
+	array     *boundedStringArray
+	eventLast int32
 }
 
 type operandStack struct {
@@ -118,11 +124,11 @@ func instructionSize(op byte) int {
 		return 3
 	}
 	switch op {
-	case 0x57, 0x59, 0x60, 0x64, 0x68, 0xb1:
+	case 0x53, 0x57, 0x59, 0x60, 0x64, 0x68, 0xb1:
 		return 1
 	case 0x10, 0x12, 0x15, 0x19, 0x36, 0x3a:
 		return 2
-	case 0x11, 0x13, 0x84, 0xa7, 0xb2, 0xb6, 0xb7, 0xb8, 0xbb, 0xc0:
+	case 0x11, 0x13, 0x84, 0xa7, 0xb2, 0xb6, 0xb7, 0xb8, 0xbb, 0xbd, 0xc0:
 		return 3
 	}
 	if op == 0xba {
@@ -326,11 +332,11 @@ func executeJava(m *mainCode, budget int, frame *Frame, ui *swingState, first va
 					return "", err
 				}
 			case 0xba:
-				if ui == nil || (first.kind == swingAction || first.kind == swingChange) || code[pc+3] != 0 || code[pc+4] != 0 {
+				if ui == nil || (first.kind == swingAction || first.kind == swingChange || first.kind == swingListEvent) || code[pc+3] != 0 || code[pc+4] != 0 {
 					return "", errors.New("invokedynamic outside Swing listener profile")
 				}
 				callback := resolveSwingTask(m, word(pc+1), constantAt, utf, member)
-				if callback.kind == invalid || first.kind == swingStartup && callback.kind != swingListener && callback.kind != swingChangeListener {
+				if callback.kind == invalid || first.kind == swingStartup && callback.kind != swingListener && callback.kind != swingChangeListener && callback.kind != swingListListener {
 					return "", errors.New("unsupported Swing task bootstrap or callback")
 				}
 				stack.push(callback)
@@ -354,6 +360,8 @@ func executeJava(m *mainCode, budget int, frame *Frame, ui *swingState, first va
 					stack.push(stack.pop(swingTextField))
 				case jCombo:
 					stack.push(stack.pop(swingCombo))
+				case jList:
+					stack.push(stack.pop(swingList))
 				default:
 					return "", errors.New("cast outside Swing profile")
 				}
@@ -386,12 +394,28 @@ func executeJava(m *mainCode, budget int, frame *Frame, ui *swingState, first va
 					return "", errors.New("field access outside console profile")
 				}
 				stack.push(value{kind: outputStream})
+			case 0xbd:
+				n := stack.pop(integer).num
+				if ui == nil || first.kind == swingAction || first.kind == swingChange || first.kind == swingListEvent || name(word(pc+1)) != "java/lang/String" || n < 0 || n > maxComboItems || ui.arrayAllocated || stack.bad {
+					return "", errors.New("String array outside bounded Swing setup")
+				}
+				ui.arrayAllocated = true
+				stack.push(value{kind: stringArray, array: &boundedStringArray{length: n}})
+			case 0x53:
+				item := stack.pop(stringValue).text
+				i := stack.pop(integer).num
+				arr := stack.pop(stringArray).array
+				if stack.bad || arr == nil || arr.sealed || i < 0 || i >= arr.length || !ValidSwingFieldText(item) {
+					return "", errors.New("invalid bounded String array store")
+				}
+				arr.items[i] = item
+				arr.present[i] = true
 			case 0xbb:
 				switch name(word(pc + 1)) {
 				case "java/lang/StringBuilder":
 					stack.push(value{kind: stringBuilder, builder: &builder{}})
-				case jFrame, jButton, jCheckbox, jSlider, jTextField, jCombo:
-					if ui == nil || (first.kind == swingAction || first.kind == swingChange) || first.kind == arguments && ui.startup != nil {
+				case jFrame, jButton, jCheckbox, jSlider, jTextField, jCombo, jList:
+					if ui == nil || (first.kind == swingAction || first.kind == swingChange || first.kind == swingListEvent) || first.kind == arguments && ui.startup != nil {
 						return "", errors.New("Swing allocation outside window setup")
 					}
 					kind, err := ui.allocate(name(word(pc + 1)))
@@ -416,8 +440,17 @@ func executeJava(m *mainCode, budget int, frame *Frame, ui *swingState, first va
 				}
 			case 0xb7:
 				ref := member(word(pc+1), 10)
+				if ref.owner == jList && ref.name == "<init>" {
+					if ui == nil || first.kind == swingAction || first.kind == swingChange || first.kind == swingListEvent || first.kind == arguments && ui.startup != nil {
+						return "", errors.New("Swing constructor outside preview")
+					}
+					if err := ui.initializeList(ref.descriptor, &stack); err != nil {
+						return "", err
+					}
+					break
+				}
 				if ref.owner == jCombo && ref.name == "<init>" {
-					if ui == nil || first.kind == swingAction || first.kind == swingChange || first.kind == arguments && ui.startup != nil {
+					if ui == nil || first.kind == swingAction || first.kind == swingChange || first.kind == swingListEvent || first.kind == arguments && ui.startup != nil {
 						return "", errors.New("Swing constructor outside preview")
 					}
 					if err := ui.initializeCombo(ref.descriptor, &stack); err != nil {
@@ -426,7 +459,7 @@ func executeJava(m *mainCode, budget int, frame *Frame, ui *swingState, first va
 					break
 				}
 				if ref.owner == jTextField && ref.name == "<init>" {
-					if ui == nil || (first.kind == swingAction || first.kind == swingChange) || first.kind == arguments && ui.startup != nil {
+					if ui == nil || (first.kind == swingAction || first.kind == swingChange || first.kind == swingListEvent) || first.kind == arguments && ui.startup != nil {
 						return "", errors.New("Swing constructor outside preview")
 					}
 					if err := ui.initializeTextField(ref.descriptor, &stack); err != nil {
@@ -435,7 +468,7 @@ func executeJava(m *mainCode, budget int, frame *Frame, ui *swingState, first va
 					break
 				}
 				if ref.owner == jSlider && ref.name == "<init>" {
-					if ui == nil || (first.kind == swingAction || first.kind == swingChange) || first.kind == arguments && ui.startup != nil {
+					if ui == nil || (first.kind == swingAction || first.kind == swingChange || first.kind == swingListEvent) || first.kind == arguments && ui.startup != nil {
 						return "", errors.New("Swing constructor outside preview")
 					}
 					if err := ui.initializeSlider(ref.descriptor, &stack); err != nil {
@@ -444,7 +477,7 @@ func executeJava(m *mainCode, budget int, frame *Frame, ui *swingState, first va
 					break
 				}
 				if ref == (symbol{jFrame, "<init>", "(Ljava/lang/String;)V"}) || ref == (symbol{jButton, "<init>", "(Ljava/lang/String;)V"}) || ref == (symbol{jCheckbox, "<init>", "(Ljava/lang/String;)V"}) || ref == (symbol{jCheckbox, "<init>", "(Ljava/lang/String;Z)V"}) {
-					if ui == nil || (first.kind == swingAction || first.kind == swingChange) || first.kind == arguments && ui.startup != nil {
+					if ui == nil || (first.kind == swingAction || first.kind == swingChange || first.kind == swingListEvent) || first.kind == arguments && ui.startup != nil {
 						return "", errors.New("Swing constructor outside preview")
 					}
 					if err := ui.initialize(ref.owner, ref.descriptor == "(Ljava/lang/String;Z)V", &stack); err != nil {
@@ -481,7 +514,7 @@ func executeJava(m *mainCode, budget int, frame *Frame, ui *swingState, first va
 			case 0xb6:
 				ref := member(word(pc+1), 10)
 				if ui != nil {
-					handled, err := ui.call(ref, &stack, (first.kind == swingAction || first.kind == swingChange))
+					handled, err := ui.call(ref, &stack, (first.kind == swingAction || first.kind == swingChange || first.kind == swingListEvent))
 					if err != nil {
 						return "", err
 					}

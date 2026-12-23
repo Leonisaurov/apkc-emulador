@@ -297,6 +297,9 @@ type Session struct {
 // New opens an in-process X11 client and display server. The server has no
 // browser fetch or socket integration and never sees the Java JAR.
 func New(vm *javase.SwingSession, v javase.SwingView) (*Session, Frame, error) {
+	if v.List {
+		return nil, Frame{}, errors.New("JList is supported in HTML preview only")
+	}
 	if v.Combo && !validComboView(v) {
 		return nil, Frame{}, errors.New("invalid JComboBox X11 preview")
 	}
