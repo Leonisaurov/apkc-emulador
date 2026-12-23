@@ -53,11 +53,24 @@ function rects(xml){
 }
 assert.deepEqual(rects(base),[[0,0,20,10],[0,10,30,18],[0,28,40,13]]);
 assert.deepEqual(rects(movido.xml),[[0,0,30,18],[0,18,40,13],[0,31,20,10]]);
+// The API already reordered framed layouts before the preservation fix. They
+// may overlap without changing positions: element order/identity still matters.
+for(const tipo of ["FrameLayout","RelativeLayout"]){
+ const marco=(a,b,c)=>formato(a,b,c).replace("<LinearLayout","<"+tipo).replace(fin,"</"+tipo+">");
+ const antes=marco(uno,dos,tres), despues=marco(dos,tres,uno);
+ comprobar(antes,[0],2,despues);
+ const m1=motor.modeloDeLayout(antes).modelo,m2=motor.modeloDeLayout(despues).modelo;
+ assert.deepEqual(m1.raiz.hijos.map(n=>n.id),["id/uno","id/dos","id/tres"]);
+ assert.deepEqual(m2.raiz.hijos.map(n=>n.id),["id/dos","id/tres","id/uno"]);
+ assert.deepEqual(rects(antes),[[0,0,20,10],[0,0,30,18],[0,0,40,13]]);
+ assert.deepEqual(rects(despues),[[0,0,30,18],[0,0,40,13],[0,0,20,10]]);
+ const marcoAnidado=(a,b)=>raiz+'<'+tipo+' a:layout_width="120dp" a:layout_height="60dp">'+a+g1+b+'</'+tipo+'>'+tres+fin;
+ comprobar(marcoAnidado(uno,dos),[0,0],1,marcoAnidado(dos,uno));
+}
 for(const [xml,ruta,destino] of [
  [base,[],0],[base,[3],0],[base,[0],3],[base,[0],-1],[base,[0],1.4],[base,[0],NaN],
  [base,["0"],1],[base,[0,-1],0],[base,[0,0],1],
  [base.replace("<LinearLayout","<TextView").replace(fin,"</TextView>"),[0],1],
- [base.replace("<LinearLayout","<FrameLayout").replace(fin,"</FrameLayout>"),[0],1],
  [base.replace(g1,"texto"),[0],2],
  [nested(uno,tres).replace(/^<LinearLayout/, "<TextView").replace(/<\/LinearLayout>$/, "</TextView>"),[1,0],1],
  [base.replace("<LinearLayout","<LinearLayout xmlns=\"urn:other\""),[0],1],

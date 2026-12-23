@@ -28,7 +28,8 @@ como escribible una propiedad runtime sin un origen XML inequívoco.
 ### Orden de hermanos
 
 `reordenarHijo(xml, ruta, indice)` mueve un elemento a un índice final entero
-dentro de **su mismo padre lineal**. No cambia de contenedor ni traslada las
+dentro de **su mismo contenedor admitido** (lineal o marco). No cambia de
+contenedor ni traslada las
 reglas de layout. Se permutan exclusivamente los tramos de elemento; los
 separadores (comentarios entre hermanos, espacios, CRLF, etiquetas contiguas)
 permanecen en su posición del documento. Un comentario dentro del subárbol sí
@@ -36,14 +37,16 @@ viaja con él. Aplicar la ruta devuelta al índice original restaura la fuente
 exacta; si dos tramos son idénticos, no se inventa un cambio. El anfitrión
 continúa siendo responsable de validar la revisión, aplicar y registrar el undo.
 
-Se rechazan raíz, rutas/índices fuera de rango o no enteros, padres no lineales,
+Se rechazan raíz, rutas/índices fuera de rango o no enteros, padres sin soporte de contenedor,
 rutas que atraviesen elementos sin soporte de contenedor, espacio de nombres
 por defecto ajeno, contenido mixto del padre y XML rechazado por el parser
 estricto compartido. La clasificación de contenedores sigue la aproximación
 del diseñador, no una prueba de herencia Android de clases personalizadas.
 La prueba `test-reordenar-hijo.mjs` verifica fuentes compactas, BOM/CRLF,
 comentarios, atributos y namespaces preservados, permutaciones inversas y
-rectángulos antes/después de dos contenedores lineales anidados.
+rectángulos antes/después de dos contenedores lineales anidados y marcos
+superpuestos. La API conserva la reordenación de marcos; el editor Studio
+puede limitar las acciones de su jerarquía a los padres lineales.
 
 ### Espaciado por lado
 

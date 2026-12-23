@@ -13,8 +13,8 @@
 //     es una clase del proyecto;
 //   - mover un hijo de un marco (`FrameLayout` y cualquier contenedor que no sea lineal) con
 //     `layout_marginLeft`/`layout_marginTop` —la gravedad se quita para que el margen mande—;
-//   - reordenar un hijo de un `LinearLayout` (un layout lineal no tiene posición libre: mover es
-//     cambiar el orden de los hijos);
+//   - reordenar hermanos de un contenedor admitido (en un layout lineal cambia la posición y
+//     en un marco puede cambiar el orden de superposición);
 //   - leer y escribir las propiedades de un nodo (incluida la raíz) atributo a atributo;
 //   - cambiar el tipo del layout raíz entre `LinearLayout` y `FrameLayout`;
 //   - borrar un elemento.
@@ -515,8 +515,8 @@ export function moverEnMarco(xml, ruta, posicion) {
   return { ok: true, xml: nuevo, ruta, cambio: nuevo !== fuente };
 }
 
-// Reordena un hijo dentro de su `LinearLayout`: `indice` es la posición entre los hermanos, sin
-// contar el que se mueve. Mover es cambiar el orden del XML, que es lo que hace el layout lineal.
+// Reordena un hijo dentro de su mismo contenedor: `indice` es la posición final entre hermanos,
+// sin contar el que se mueve. El orden XML también importa para la superposición en un marco.
 export function reordenarHijo(xml, ruta, indice) {
   const fuente = String(xml == null ? "" : xml);
   if (!Array.isArray(ruta) || !ruta.length) return { ok: false, error: "la raíz no se mueve" };
@@ -536,8 +536,8 @@ export function reordenarHijo(xml, ruta, indice) {
     if(!padre)return {ok:false,error:"el padre del nodo no está en el layout"};
     espacio=padre.atributos.xmlns??espacio;
   }
-  if(espacio||tipoDeContenedor(padre.nombre)!=="lineal")
-    return {ok:false,error:"el padre no es un contenedor lineal admitido"};
+  if(espacio||!tipoDeContenedor(padre.nombre))
+    return {ok:false,error:"el padre no es un contenedor admitido"};
   if(padre.hijos.some(h=>h.nombre==="#texto"))
     return {ok:false,error:"el contenedor tiene contenido mixto"};
   const hijos=hijosElemento(padre), actual=ruta.at(-1);
