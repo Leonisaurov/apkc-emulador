@@ -54,12 +54,8 @@ const server=http.createServer((q,r)=>{
    assert.equal(result.design.rows[5].color,"#123456");
    if(runtime){
     assert.deepEqual(result.design.rows,result.runtime.rows);
-    if(result.delta.length){
-      // Known glyph raster boundary discrepancy. Not parity; report exact pixels.
-      const x=edge?0:8;
-      assert.deepEqual(result.delta,[[x,210],[x,211],[x,255],[x,256]]);
-      assert.notEqual(result.design.sha256,result.runtime.sha256);
-    }else assert.equal(result.design.sha256,result.runtime.sha256);
+    assert.deepEqual(result.delta,[],"ningún píxel puede diferir");
+    assert.equal(result.design.sha256,result.runtime.sha256);
    }
    console.log(JSON.stringify({touch,...result}));
    await ctx.close();

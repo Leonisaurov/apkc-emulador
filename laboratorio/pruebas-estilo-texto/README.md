@@ -33,22 +33,20 @@ CHROMIUM=/ruta/chromium node laboratorio/pages/test-estilo-texto.cjs laboratorio
 El último comando compara los resultados del pintor y cada píxel de
 XML Design contra el modelo de APK compilado, con Chromium de escritorio
 y táctil. Sin JSON independiente únicamente se comprueba XML Design.
-La discrepancia de raster conocida se informa explícitamente abajo.
+Se conserva una prueba de regresión del recorte del glifo, descrita abajo.
 
 El fixture por defecto desplaza las vistas 8dp a la derecha; el caso
-complementario sin ese relleno permite distinguir la frontera del
-widget de la frontera global del canvas. Ambas comparaciones con el
-modelo AAPT2 en Chromium 151.0.7922.34 registraron cuatro píxeles
-diferentes: `(x,210), (x,211), (x,255), (x,256)`, donde x=8 o x=0
-respectivamente. No son una prueba de equivalencia de raster general.
-La discrepancia acompaña el borde izquierdo del widget, no el borde de
-la pantalla. Los rectángulos, colores, tamaño de texto y pista son
-idénticos; también se inspeccionaron las seis llamadas fillText
-(texto, coordenadas, fuente, alineación, baseline, dirección).
-El origen exacto de esos píxeles todavía no se ha determinado.
-Repetir el flujo de compilación/modelo/pintura con
-`APKC_TEXTSTYLE_EDGE=1` tanto al compilar como al ejecutar el navegador.
-El arnés reporta todos los píxeles diferentes hasta cinco, y sólo
-reconoce el defecto de cuatro coordenadas exactas o su desaparición;
-cualquier otra diferencia falla. Los primeros cuatro widgets no
-presentaron discrepancias de píxeles en ninguna variante.
+complementario sin ese relleno evalúa la frontera de la pantalla. Antes
+de corregir el recorte se observaron cuatro píxeles diferentes en
+`(x,210), (x,211), (x,255), (x,256)`, con x=8 o x=0. Se instrumentaron
+53 operaciones de Canvas por modelo: todas eran iguales salvo cinco
+rectángulos de recorte; Design usaba la caja completa, el compilado
+un borde ficticio de 1px en las etiquetas. La regla ahora usa los
+límites completos del widget textual sin adornos, independientemente
+de si el modelo trae la medida de hoja de Design; conserva las
+condiciones existentes para otros tipos de vista.
+El arnés exige igualdad exacta de los píxeles, metadata y SHA de captura
+en ambos perfiles del navegador. Repetir también con
+`APKC_TEXTSTYLE_EDGE=1` al compilar y al pintar.
+Esta prueba no afirma una paridad general de todos los drawables,
+fuentes o temas Android.

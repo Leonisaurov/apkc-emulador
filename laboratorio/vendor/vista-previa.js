@@ -3017,7 +3017,12 @@ export function pintarModelo(canvas, modelo, medir) {
     ctx.beginPath();
     // La caja del renglón no es una vista con borde: no le corresponde el margen de un píxel que
     // se aplica a los rectángulos reales, o el ascenso del glifo queda cortado en la primera fila.
-    if (sinAltura || r.medidaHoja) ctx.rect(r.x, r.y, r.ancho, altoTexto);
+    // Una etiqueta sin adornos tiene por límite su caja efectiva, no un
+    // borde ficticio de 1px. La medida en vivo (medidaHoja) sólo es una
+    // diferencia del origen del modelo; no puede determinar el recorte.
+    const etiquetaPura = !!visibleTexto && !r.boton && !marca &&
+      !r.imagen && !r.recurso && !r.iconoSistema;
+    if (sinAltura || r.medidaHoja || etiquetaPura) ctx.rect(r.x, r.y, r.ancho, altoTexto);
     else ctx.rect(r.x + 1, r.y + 1, Math.max(1, r.ancho - 2), Math.max(1, altoTexto - 2));
     ctx.clip();
     // Una vista con `android:src` pinta su drawable. El modelo publica los píxeles del recurso
