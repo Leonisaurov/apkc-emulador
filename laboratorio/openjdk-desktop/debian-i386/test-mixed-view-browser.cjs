@@ -405,10 +405,81 @@ const server=http.createServer((q,r)=>{
         assert.deepEqual((await packets()).slice(before.length),["solo","\r","seguir"].map(s=>Buffer.from(s).toString("base64")));
         // New unbroken double tap, with no intervening submit, still selects text.
         await page.waitForTimeout(650);
-        await tap(); await tap();
+        // Two independent locator.tap() calls can take seconds on a busy CI
+        // runner, so Chromium sees two unrelated clicks (detail 1 each).
+        // Deliver one physical gesture as a batch with valid touch timestamps.
+        // Confirm the browser's trusted double-click recognition before
+        // checking the native range; never manufacture the selection in JS.
+        const touchPair=async(gap,details)=>{
+          await grid.scrollIntoViewIfNeeded();
+          const hit=await grid.boundingBox();
+          assert(hit);
+          const client=await page.context().newCDPSession(page);
+          await grid.evaluate(el=>{
+            window.deliberateTerminalClicks=[];
+            window.deliberateTerminalPointers=[];
+            window.deliberateTerminalListener=new AbortController();
+            for(const type of ["pointerdown","pointerup","pointercancel"])
+              el.addEventListener(type,event=>window.deliberateTerminalPointers.push({
+                type,trusted:event.isTrusted,pointer:event.pointerType,time:event.timeStamp
+              }),{capture:true,signal:window.deliberateTerminalListener.signal});
+            el.addEventListener("click",event=>{
+              window.deliberateTerminalClicks.push({trusted:event.isTrusted,detail:event.detail,
+                pointer:event.pointerType,time:event.timeStamp});
+            },{capture:true,signal:window.deliberateTerminalListener.signal});
+          });
+          try{
+            const x=hit.x+16,y=hit.y+15,start=Date.now()/1000;
+            if(gap<.5){
+              await Promise.all([
+                client.send("Input.dispatchTouchEvent",{type:"touchStart",timestamp:start,touchPoints:[{x,y,id:1}]}),
+                client.send("Input.dispatchTouchEvent",{type:"touchEnd",timestamp:start+.025,touchPoints:[]}),
+                client.send("Input.dispatchTouchEvent",{type:"touchStart",timestamp:start+gap,touchPoints:[{x,y,id:1}]}),
+                client.send("Input.dispatchTouchEvent",{type:"touchEnd",timestamp:start+gap+.025,touchPoints:[]})
+              ]);
+            }else{
+              const single=async()=>{
+                // Preserve a short press even if the browser client is slow.
+                // The inter-tap pause below remains a real elapsed wait.
+                const t=Date.now()/1000;
+                await Promise.all([
+                  client.send("Input.dispatchTouchEvent",{type:"touchStart",timestamp:t,touchPoints:[{x,y,id:1}]}),
+                  client.send("Input.dispatchTouchEvent",{type:"touchEnd",timestamp:t+.025,touchPoints:[]})
+                ]);
+              };
+              await single();await page.waitForTimeout(gap*1000);await single();
+            }
+            await page.waitForFunction(()=>window.deliberateTerminalClicks.length>=2);
+            const {clicks,pointers}=await page.evaluate(()=>({
+              clicks:window.deliberateTerminalClicks,pointers:window.deliberateTerminalPointers
+            }));
+            assert.deepEqual(pointers.map(({type,trusted,pointer})=>({type,trusted,pointer})),
+              ["pointerdown","pointerup","pointerdown","pointerup"].map(type=>({type,trusted:true,pointer:"touch"})));
+            for(const i of [0,2])assert(Math.abs(pointers[i+1].time-pointers[i].time-25)<5,
+              "each physical touch is a short 25ms tap");
+            assert.deepEqual(clicks.map(({trusted,detail,pointer})=>({trusted,detail,pointer})),
+              details.map(detail=>({trusted:true,detail,pointer:"touch"})));
+            const intervalo=clicks[1].time-clicks[0].time;
+            assert(gap<.5?Math.abs(intervalo-gap*1000)<5:intervalo>=gap*1000-5,
+              "browser receives the intended separation between genuine touch clicks");
+            console.log("APKC_TERMINAL_TRUSTED_TOUCH_PAIR",JSON.stringify({clicks,pointers}));
+          }finally{
+            await client.detach();
+            await page.evaluate(()=>window.deliberateTerminalListener.abort());
+          }
+        };
+        await touchPair(.140,[1,2]);
         assert(await page.evaluate(()=>getSelection()?.toString()==="first"),"deliberate double tap may select a terminal word");
         assert.equal((await packets()).length,before.length+3);
         await page.evaluate(()=>getSelection().removeAllRanges());
+        // Negative control: identical coordinates, but separate taps. A
+        // distant pair must keep keyboard focus, not select a word or inject
+        // guest keys. Wait past the previous gesture's last timestamp.
+        await page.waitForTimeout(850);
+        await touchPair(.750,[1,1]);
+        assert(await page.evaluate(()=>getSelection()?.isCollapsed===true),"distant taps cannot select a word");
+        assert(await page.evaluate(()=>document.activeElement.matches(".apkc-terminal-ime")));
+        assert.deepEqual((await packets()).slice(before.length),["solo","\r","seguir"].map(s=>Buffer.from(s).toString("base64")));
         console.log("APKC_MOBILE_TERMINAL_CLIPBOARD_ENTER_RETAP_IME_AND_DELIBERATE_SELECTION_OK");
       }
       if(process.argv.includes("--enter-focus")){
