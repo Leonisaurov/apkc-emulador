@@ -9,6 +9,8 @@ const actual = process.argv[4] ? JSON.parse(fs.readFileSync(process.argv[4],'utf
 const assets = {'/vista-previa.js':path.join(vendor,'vista-previa.js'),'/lienzo.js':path.join(vendor,'lienzo.js'),'/campo-editable.js':field};
 const servidor = http.createServer((req,res)=>{
   if(req.url==='/') return res.writeHead(200, {'Content-Type':'text/html'}).end('<meta charset=utf-8><canvas></canvas><input><style>input::placeholder{color:var(--android-pista);opacity:1}</style>');
+  if(req.url==='/estilo-real') return res.writeHead(200, {'Content-Type':'text/html'}).end('<meta name=viewport content="width=device-width,initial-scale=1"><link rel=stylesheet href=/style.css><canvas></canvas><input id=texto><input class=apkc-campo-editable-compartido>');
+  if(req.url==='/style.css') return res.writeHead(200, {'Content-Type':'text/css'}).end(fs.readFileSync(path.join(path.dirname(field),'style.css')));
   if(!Object.hasOwn(assets,req.url)) return res.writeHead(404).end();
   res.writeHead(200,{'Content-Type':'text/javascript'}).end(fs.readFileSync(assets[req.url]));
 });
@@ -106,6 +108,47 @@ const servidor = http.createServer((req,res)=>{
         assert.equal(got.real.backdrop,'#333333');assert.equal(got.real.raya,null);
         assert.equal(got.real.tinta,'#bdbdbd');assert.ok(got.real.visible.focus);
       }
+      // Exercise the shipped host CSS, not an injected placeholder rule.
+      // Both real overlays must use the renderer-resolved hint, including
+      // the alpha-composited declared color and inherited contrast default.
+      await p.goto('http://127.0.0.1:'+servidor.address().port+'/estilo-real');
+      const host=await p.evaluate(async()=>{
+        const {pintarModelo}=await import('/vista-previa.js');
+        const {montarCampoEditable,posicionarCampoEditable}=await import('/campo-editable.js');
+        const canvas=document.querySelector('canvas'), rect={x:0,y:0,ancho:360,alto:640};
+        const fields=[
+          {fondo:'#333333',color:'#eeeeee',pista:'Dark'},
+          {fondo:'#eeeeee',color:'#333333',pista:'Light'},
+          {fondo:'#223344',color:'#eeeeee',colorPista:'#abc123',pista:'Declared'},
+          {fondo:'#223344',color:'#eeeeee',colorPista:'#99abcdef',pista:'Alpha'},
+        ];
+        const results=[];
+        for (const [i,n] of fields.entries()) {
+          const node={tipo:'EditText',id:'id/field',idRef:'0x7f020001',visible:true,
+            fondoCampoPropio:true,rect:{x:10,y:10,ancho:160,alto:35},...n};
+          const model={pantalla:rect,raiz:{tipo:'LinearLayout',rect,fondo:n.fondo,visible:true,hijos:[node]}};
+          const out=pintarModelo(canvas,model,{ancho:360,alto:640});
+          const r=out.rects.find(x=>x.id===node.id);
+          const colors=[];
+          const probe=document.createElement('span');probe.style.color=r.campoEditable.pista;document.body.append(probe);
+          const expected=getComputedStyle(probe).color;probe.remove();
+          for(const input of document.querySelectorAll('input')) {
+            const editor=montarCampoEditable(input,{activo:()=>!input.hidden});
+            if(!posicionarCampoEditable(input,canvas,out,{id:r.idRef,tipo:r.tipo,recurso:r.id}))throw Error('No geometry');
+            editor.abrir({valor:'',pista:r.pista,etiqueta:r.pista});
+            const computed=getComputedStyle(input,'::placeholder');
+            colors.push({color:computed.color,opacity:computed.opacity,focus:document.activeElement===input});
+            editor.cerrar();
+          }
+          results.push({case:i,expected,colors});
+        }
+        return results;
+      });
+      for(const row of host){
+        for(const color of row.colors)assert.deepEqual(color,{color:row.expected,opacity:'1',focus:true},JSON.stringify(host));
+      }
+      assert.deepEqual(host.map(r=>r.expected),['rgb(189, 189, 189)','rgb(98, 100, 107)','rgb(171, 193, 35)','rgb(116, 143, 171)']);
+      console.log('EDITTEXT_SHARED_HOST_HINT_OK touch='+hasTouch,JSON.stringify(host));
       console.log('EDITTEXT_ANDROID_THEME_OK touch='+hasTouch+(actual?' original APK fixture included':''));
       await ctx.close();
     }
