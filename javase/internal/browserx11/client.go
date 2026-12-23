@@ -50,7 +50,7 @@ func (c *client) init(v javase.SwingView) error {
 		return errors.New("X11 Swing requires bounded printable ASCII labels")
 	}
 	c.slider = v.Slider
-	c.field = v.TextField
+	c.field = v.TextField || v.Combo
 	c.w, c.h = int(v.Width), int(v.Height)
 	if c.w == 0 && c.h == 0 {
 		c.w, c.h = 320, 100
@@ -133,7 +133,7 @@ func (c *client) paint(v javase.SwingView) error {
 		return err
 	}
 	if c.field {
-		if err := c.paintTextField(); err != nil {
+		if err := c.paintNativeInput(); err != nil {
 			return err
 		}
 		return c.barrier()
@@ -177,7 +177,7 @@ func (c *client) paint(v javase.SwingView) error {
 // The field interior is decoded from the third X11 rectangle. The
 // compositor overlays its native UTF-8 input there; ImageText8 retains its
 // true ASCII semantics and is not misused as a Unicode drawing protocol.
-func (c *client) paintTextField() error {
+func (c *client) paintNativeInput() error {
 	if err := c.color(0x526070, 0x526070); err != nil {
 		return err
 	}
@@ -297,8 +297,8 @@ type Session struct {
 // New opens an in-process X11 client and display server. The server has no
 // browser fetch or socket integration and never sees the Java JAR.
 func New(vm *javase.SwingSession, v javase.SwingView) (*Session, Frame, error) {
-	if v.Combo {
-		return nil, Frame{}, errors.New("JComboBox is supported in HTML preview only")
+	if v.Combo && !validComboView(v) {
+		return nil, Frame{}, errors.New("invalid JComboBox X11 preview")
 	}
 	if v.TextField && (!v.Interactive || v.Checkbox || v.Slider || v.Columns < 0 || v.Columns > 80 || !javase.ValidSwingFieldText(v.Text)) {
 		return nil, Frame{}, errors.New("invalid JTextField X11 preview")
@@ -348,7 +348,7 @@ func (s *Session) Input(kind string, x, y int) (*Frame, error) {
 		s.client.key, s.client.armed = 0, false
 		return nil, nil
 	case "dn", "up":
-		if s.v.TextField {
+		if s.v.TextField || s.v.Combo {
 			return nil, nil
 		}
 		typ, detail = 4, 1
@@ -356,7 +356,7 @@ func (s *Session) Input(kind string, x, y int) (*Frame, error) {
 			typ = 5
 		}
 	case "enter-dn", "enter-up", "space-dn", "space-up":
-		if s.v.TextField || s.v.Slider || s.v.Checkbox && (kind == "enter-dn" || kind == "enter-up") {
+		if s.v.TextField || s.v.Combo || s.v.Slider || s.v.Checkbox && (kind == "enter-dn" || kind == "enter-up") {
 			return nil, nil
 		}
 		if !s.server.hasFocus {

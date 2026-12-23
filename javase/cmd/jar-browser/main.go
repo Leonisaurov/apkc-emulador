@@ -38,6 +38,20 @@ func x11view(v browserx11.Frame) map[string]any {
 func localX11View(s *browserx11.Session, f browserx11.Frame) map[string]any {
 	v := s.View()
 	out := map[string]any{"x11": x11view(f), "interactive": v.Interactive, "checkbox": v.Checkbox, "selected": v.Selected, "slider": v.Slider, "minimum": int(v.Minimum), "maximum": int(v.Maximum), "value": int(v.Value)}
+	if v.Combo {
+		r, ok := s.ComboBounds()
+		if !ok {
+			return map[string]any{"error": "invalid X11 combo geometry"}
+		}
+		items := make([]any, int(v.ComboCount))
+		for i := range items {
+			items[i] = v.ComboItems[i]
+		}
+		out["combo"] = true
+		out["comboItems"] = items
+		out["comboIndex"] = int(v.ComboIndex)
+		out["comboBounds"] = []any{r.X, r.Y, r.W, r.H}
+	}
 	if v.TextField {
 		r, ok := s.TextFieldBounds()
 		if !ok {
@@ -98,7 +112,13 @@ func main() {
 		if localX11 != nil {
 			var v *browserx11.Frame
 			var e error
-			if len(args) == 2 && args[0].Type() == js.TypeString && args[1].Type() == js.TypeBoolean {
+			if len(args) == 2 && args[0].Type() == js.TypeString && args[0].String() == "combo" && args[1].Type() == js.TypeNumber {
+				n := args[1].Float()
+				if n < 0 || n >= 16 || n != float64(int32(n)) {
+					return map[string]any{"error": "Índice JComboBox X11 inválido."}
+				}
+				v, e = localX11.ComboInput(int32(n))
+			} else if len(args) == 2 && args[0].Type() == js.TypeString && args[1].Type() == js.TypeBoolean {
 				v, e = localX11.TextInput(args[0].String(), args[1].Bool())
 			} else if len(args) == 3 && args[0].Type() == js.TypeString && args[1].Type() == js.TypeNumber && args[2].Type() == js.TypeNumber {
 				v, e = localX11.Input(args[0].String(), args[1].Int(), args[2].Int())
@@ -111,6 +131,9 @@ func main() {
 			}
 			if v == nil {
 				if len(args) == 2 {
+					if args[1].Type() == js.TypeNumber {
+						return map[string]any{"x11comboidle": true}
+					}
 					return map[string]any{"x11textidle": true}
 				}
 				return map[string]any{"x11idle": true}

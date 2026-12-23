@@ -100,8 +100,8 @@ function stop(session, message, output) {
   textFieldGroup.hidden=true; textFieldGroup.removeAttribute("aria-busy"); textFieldInput.disabled=true; textFieldInput.readOnly=false; textFieldInput.value="";
   x11.hidden = true; x11Surface.hidden=true;
   x11.tabIndex=0; x11.removeAttribute("aria-hidden");
-  textFieldGroup.removeAttribute("style");
-  swing.insertBefore(textFieldGroup,sliderGroup);
+  textFieldGroup.removeAttribute("style");comboGroup.removeAttribute("style");
+  swing.insertBefore(textFieldGroup,sliderGroup);swing.insertBefore(comboGroup,sliderGroup);
   x11.setAttribute("role","button");
   x11.removeAttribute("aria-checked");
   for(const attr of ["aria-valuemin","aria-valuemax","aria-valuenow"]) x11.removeAttribute(attr);
@@ -169,6 +169,8 @@ comboInput.addEventListener("change",event=>{
   wait(session);
   session.worker.postMessage({kind:"combo",value});
 });
+comboInput.addEventListener("focus",()=>{if(active?.x11&&active.combo)sendX11("focus");});
+comboInput.addEventListener("blur",()=>{if(active?.x11&&active.combo)sendX11("blur");});
 function sendFieldText(submit) {
   const session=active;
   if(!session?.textField || session.textPending || session.composing || textFieldInput.disabled) return;
@@ -196,7 +198,7 @@ function sendX11(kind,x=0,y=0) {
   active.worker.postMessage({kind,x,y});
 }
 function pointerX11(e,kind) {
-  if (!active?.x11 || active.textField || !e.isTrusted || !e.isPrimary || e.button !== 0) return;
+  if (!active?.x11 || active.textField || active.combo || !e.isTrusted || !e.isPrimary || e.button !== 0) return;
   const r = x11.getBoundingClientRect();
   const clamp = n => Math.max(-2048,Math.min(2048,n));
   const px = clamp(Math.floor((e.clientX-r.left)*x11.width/r.width));
@@ -210,11 +212,11 @@ function pointerX11(e,kind) {
 x11.addEventListener("pointerdown",e => pointerX11(e,"dn"));
 x11.addEventListener("pointerup",e => pointerX11(e,"up"));
 x11.addEventListener("pointercancel",() => sendX11("cancel"));
-x11.addEventListener("focus",() => {if(!active?.textField)sendX11("focus");});
-x11.addEventListener("blur",() => {if(!active?.textField)sendX11("blur");});
+x11.addEventListener("focus",() => {if(!active?.textField&&!active?.combo)sendX11("focus");});
+x11.addEventListener("blur",() => {if(!active?.textField&&!active?.combo)sendX11("blur");});
 for (const type of ["keydown","keyup"]) {
   x11.addEventListener(type,e => {
-    if (!active?.x11 || active.textField || !e.isTrusted || e.repeat) return;
+    if (!active?.x11 || active.textField || active.combo || !e.isTrusted || e.repeat) return;
     const keys=active.x11Slider ? {ArrowLeft:"left",ArrowRight:"right",Home:"home",End:"end"} : {Enter:"enter"," ":"space"};
     const k=keys[e.key];
     if(!Object.hasOwn(keys,e.key))return;
@@ -222,19 +224,41 @@ for (const type of ["keydown","keyup"]) {
     sendX11(k + (type==="keydown" ? "-dn" : "-up"));
   });
 }
-function placeX11TextField(data,session) {
-  const {text,columns,textBounds:bounds,x11:frame}=data;
-  if(data.checkbox||data.slider||!data.interactive||!validFieldText(text)||!Number.isInteger(columns)||columns<0||columns>80||
-      !Array.isArray(bounds)||bounds.length!==4||!bounds.every(Number.isInteger))throw new Error("Campo X11 inválido.");
+function placeNativeX11Input(group,bounds,frame) {
+  if(!Array.isArray(bounds)||bounds.length!==4||!bounds.every(Number.isInteger))throw new Error("Geometría X11 inválida.");
   const [x,y,w,h]=bounds;
   if(x<0||y<0||w<=0||h<=0||x+w>frame.width||y+h>frame.height||
       frame.rects.length!==3||!frame.rects[2].slice(0,4).every((n,i)=>n===bounds[i]))throw new Error("Geometría X11 inválida.");
-  if(textFieldGroup.parentElement!==x11Surface)x11Surface.appendChild(textFieldGroup);
-  Object.assign(textFieldGroup.style,{left:(100*x/frame.width)+"%",top:(100*y/frame.height)+"%",width:(100*w/frame.width)+"%",height:(100*h/frame.height)+"%"});
+  if(group.parentElement!==x11Surface)x11Surface.appendChild(group);
+  Object.assign(group.style,{left:(100*x/frame.width)+"%",top:(100*y/frame.height)+"%",width:(100*w/frame.width)+"%",height:(100*h/frame.height)+"%"});
+}
+function placeX11TextField(data,session) {
+  const {text,columns,textBounds:bounds,x11:frame}=data;
+  if(data.checkbox||data.slider||data.combo||!data.interactive||!validFieldText(text)||!Number.isInteger(columns)||columns<0||columns>80)throw new Error("Campo X11 inválido.");
+  placeNativeX11Input(textFieldGroup,bounds,frame);
   textFieldGroup.hidden=false;textFieldGroup.removeAttribute("aria-busy");
   session.textField=true;session.textPending=false;session.textCommitted=text;
   if(textFieldInput.value!==text)textFieldInput.value=text;
   textFieldInput.disabled=false;textFieldInput.readOnly=false;
+}
+function validComboOptions(items,index) {
+  return Array.isArray(items)&&items.length<=16&&items.every(validFieldText)&&Number.isInteger(index)&&index>=-1&&index<items.length;
+}
+function updateCombo(session,combo,items,index,interactive) {
+  comboGroup.hidden=!combo;comboGroup.removeAttribute("aria-busy");
+  session.combo=combo;session.comboPending=false;session.comboCommitted=index;
+  if(combo){
+    if(comboInput.options.length!==items.length||items.some((v,i)=>comboInput.options[i]?.textContent!==v)){
+      comboInput.replaceChildren(...items.map(v=>{const o=document.createElement("option");o.textContent=v;return o;}));
+    }
+    if(comboInput.selectedIndex!==index)comboInput.selectedIndex=index;
+  }
+  comboInput.disabled=!combo||!interactive||items.length===0;
+}
+function placeX11Combo(data,session) {
+  if(data.checkbox||data.slider||data.textField||!data.interactive||!validComboOptions(data.comboItems,data.comboIndex))throw new Error("Lista X11 inválida.");
+  placeNativeX11Input(comboGroup,data.comboBounds,data.x11);
+  updateCombo(session,true,data.comboItems,data.comboIndex,true);
 }
 form.addEventListener("submit", event => {
   event.preventDefault();
@@ -264,7 +288,7 @@ form.addEventListener("submit", event => {
   worker.onmessage = ({data}) => {
     if (active !== session) return;
     if (data.x11) {
-      try { drawX11(data.x11, data.interactive, data.checkbox, data.selected,data.slider,data.minimum,data.maximum,data.value,data.textField===true); if(data.textField===true)placeX11TextField(data,session); }
+      try { drawX11(data.x11, data.interactive, data.checkbox, data.selected,data.slider,data.minimum,data.maximum,data.value,data.textField===true||data.combo===true); if(data.textField===true)placeX11TextField(data,session); if(data.combo===true)placeX11Combo(data,session); }
       catch { stop(session,"No se pudo dibujar la pantalla X11."); return; }
       clearTimeout(session.timer);
       session.swing = session.x11 = true;
@@ -272,7 +296,7 @@ form.addEventListener("submit", event => {
       swingButton.hidden = true;
       checkboxGroup.hidden = true;
       sliderGroup.hidden = true;
-      comboGroup.hidden=true;
+      if(!data.combo)comboGroup.hidden=true;
       if(!data.textField)textFieldGroup.hidden=true;
       swing.hidden = false;
       swing.style.width = "";
@@ -285,11 +309,15 @@ form.addEventListener("submit", event => {
       if(session.textPending){clearTimeout(session.timer);session.textPending=false;textFieldInput.value=session.textCommitted;textFieldInput.readOnly=false;textFieldGroup.removeAttribute("aria-busy");}
       return;
     }
+    if(data.x11comboidle){
+      if(session.comboPending){clearTimeout(session.timer);session.comboPending=false;comboInput.selectedIndex=session.comboCommitted;comboGroup.removeAttribute("aria-busy");}
+      return;
+    }
     if (data.x11idle) return;
     if (data.swing) {
       const {title, button, interactive, width, height, checkbox=false, selected=false,slider=false, minimum=0, maximum=0,value=0,textField=false,text="",columns=0,combo=false,comboItems=[],comboIndex=0} = data.swing;
       if (typeof title !== "string" || typeof button !== "string" || title.length > 160 || button.length > 160 ||
-          typeof combo!=="boolean" || (combo ? (!interactive||checkbox||slider||textField||!Array.isArray(comboItems)||comboItems.length>16||!comboItems.every(validFieldText)||!Number.isInteger(comboIndex)||comboIndex< -1||comboIndex>=comboItems.length) : (comboIndex!==0||!Array.isArray(comboItems)||comboItems.length!==0)) || typeof textField!=="boolean" || (textField ? (!interactive || checkbox || slider || !validFieldText(text) || !Number.isInteger(columns) || columns<0 || columns>80) : (text!=="" || columns!==0)) || typeof interactive !== "boolean" || typeof checkbox !== "boolean" || typeof selected !== "boolean" || (!checkbox && selected) || typeof slider !== "boolean" || (slider && (checkbox || !interactive || ![minimum,maximum,value].every(n=>Number.isInteger(n)&&n>=-2147483648&&n<=2147483647) || minimum>value || value>maximum || maximum-minimum>2147483647)) || !Number.isInteger(width) || !Number.isInteger(height) ||
+          typeof combo!=="boolean" || (combo ? (!interactive||checkbox||slider||textField||!validComboOptions(comboItems,comboIndex)) : (comboIndex!==0||!Array.isArray(comboItems)||comboItems.length!==0)) || typeof textField!=="boolean" || (textField ? (!interactive || checkbox || slider || !validFieldText(text) || !Number.isInteger(columns) || columns<0 || columns>80) : (text!=="" || columns!==0)) || typeof interactive !== "boolean" || typeof checkbox !== "boolean" || typeof selected !== "boolean" || (!checkbox && selected) || typeof slider !== "boolean" || (slider && (checkbox || !interactive || ![minimum,maximum,value].every(n=>Number.isInteger(n)&&n>=-2147483648&&n<=2147483647) || minimum>value || value>maximum || maximum-minimum>2147483647)) || !Number.isInteger(width) || !Number.isInteger(height) ||
           width < 0 || height < 0 || width > 1024 || height > 1024) {
         stop(session, "Ventana Java inválida.");
         return;
@@ -312,15 +340,7 @@ form.addEventListener("submit", event => {
       session.slider=slider; session.sliderPending=false; session.sliderCommitted=value;
       if(slider) { sliderInput.min=String(minimum); sliderInput.max=String(maximum); sliderInput.value=String(value); sliderValue.textContent=String(value); }
       sliderInput.disabled=!slider||!interactive;
-      comboGroup.hidden=!combo;comboGroup.removeAttribute("aria-busy");
-      session.combo=combo;session.comboPending=false;session.comboCommitted=comboIndex;
-      if(combo){
-        if(comboInput.options.length!==comboItems.length||comboItems.some((v,i)=>comboInput.options[i]?.textContent!==v)){
-          comboInput.replaceChildren(...comboItems.map(v=>{const o=document.createElement("option");o.textContent=v;return o;}));
-        }
-        comboInput.selectedIndex=comboIndex;
-      }
-      comboInput.disabled=!combo||!interactive||comboItems.length===0;
+      updateCombo(session,combo,comboItems,comboIndex,interactive);
       textFieldGroup.hidden=!textField; textFieldGroup.removeAttribute("aria-busy");
       session.textField=textField; session.textPending=false; session.textCommitted=text;
       if(textField) {

@@ -8,7 +8,14 @@ import (
 // TextFieldBounds exposes only geometry that the local X11 server decoded
 // from the rectangle requests. No user text or Java object is in the server.
 func (s *Session) TextFieldBounds() (Rect, bool) {
-	if !s.v.TextField || len(s.server.frame.Rects) != 3 {
+	if !s.v.TextField {
+		return Rect{}, false
+	}
+	return s.nativeInputBounds()
+}
+
+func (s *Session) nativeInputBounds() (Rect, bool) {
+	if len(s.server.frame.Rects) != 3 {
 		return Rect{}, false
 	}
 	r := s.server.frame.Rects[2]

@@ -287,7 +287,7 @@ node laboratorio/fixtures/prueba-java-textfield-chrome.cjs "$lab/dist" "$CHROME"
   "$lab/JavaPreviewTextField.jar" "$lab/JavaPreviewTextFieldPlain.jar" "$lab/JavaPreviewTextFieldRollback.jar"
 ```
 
-### JComboBox de cadenas (HTML local)
+### JComboBox de cadenas (HTML y X11 privado local)
 
 La regla JVM `java/lang/String.equals(Ljava/lang/Object;)Z` se comparte
 entre los perfiles: compara valores String y devuelve false frente a otra
@@ -308,18 +308,28 @@ tras ejecutar bytecode; un fallo revierte el cambio. `setSelectedIndex`
 programático vuelve a notificar incluso el mismo índice, pero un cambio
 anidado dentro del ActionListener cambia el modelo sin notificación
 recursiva. Cadenas repetidas devuelven el primer índice igual, tal como
-OpenJDK. El selector HTML nativo conserva foco y no publica valores
-especulativos; X11 privado y externo rechazan este control todavía.
+OpenJDK. El selector nativo conserva foco y no publica valores especulativos.
+En X11 privado, los rectángulos y la barrera del protocolo dibujan el
+interior; el select nativo se ancla a esa geometría decodificada. El popup
+y las etiquetas Unicode pertenecen al compositor local del navegador;
+el cambio de selección completado viaja por un puente explícito de índice
+acotado y solo con foco. No se inventan registros X11 de rueda, ratón o
+teclado para una selección del picker. Gestos crudos del canvas y una
+selección del mismo índice son no-op de usuario; un setSelectedIndex
+programático en Java sí puede notificar. La frontera de modelo admite UTF-8, pero el cargador actual de literales
+JVM solo acepta ASCII: el JAR con literales no ASCII se rechaza explícitamente.
+No se afirma XIM ni compatibilidad
+con un servidor X.Org externo, que todavía rechaza este control.
 
 ```sh
 lab=$(mktemp -d)
 javac --release 8 -d "$lab" laboratorio/fixtures/JavaPreviewCombo*.java
 java -Djava.awt.headless=true -cp "$lab" JavaPreviewComboReference
-for name in JavaPreviewCombo JavaPreviewComboPlain JavaPreviewComboRollback; do
+for name in JavaPreviewCombo JavaPreviewComboPlain JavaPreviewComboRollback JavaPreviewComboUnicode; do
   jar cfe "$lab/$name.jar" "$name" -C "$lab" "$name.class"
 done
 (cd javase && APKC_COMBO_JARS="$lab" go test ./...)
 sh laboratorio/preparar-java.sh "$lab/dist"
 node laboratorio/fixtures/prueba-java-combo-chrome.cjs "$lab/dist" "$CHROME" \
-  "$lab/JavaPreviewCombo.jar" "$lab/JavaPreviewComboPlain.jar" "$lab/JavaPreviewComboRollback.jar"
+  "$lab/JavaPreviewCombo.jar" "$lab/JavaPreviewComboPlain.jar" "$lab/JavaPreviewComboRollback.jar" "$lab/JavaPreviewComboUnicode.jar"
 ```

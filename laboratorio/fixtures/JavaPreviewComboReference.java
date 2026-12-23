@@ -23,13 +23,13 @@ public final class JavaPreviewComboReference {
             try {combo.setSelectedIndex(3);} catch(IllegalArgumentException e){rejected=true;}
             if(!rejected)throw new AssertionError("invalid index");
             JComboBox<String> repeated=new JComboBox<>();
-            repeated.addItem("A");repeated.addItem("B");repeated.addItem("A");
+            repeated.addItem("Árbol");repeated.addItem("日本語");repeated.addItem("Árbol");
             int[] duplicateCount={0};repeated.addActionListener(e->duplicateCount[0]++);
             repeated.setSelectedIndex(2);
             if(repeated.getSelectedIndex()!=0 || duplicateCount[0]!=1)throw new AssertionError("duplicate index");
             repeated.setSelectedIndex(1);
             repeated.setSelectedIndex(2);
-            if(repeated.getSelectedIndex()!=0 || duplicateCount[0]!=3)throw new AssertionError("duplicate selection");
+            if(repeated.getSelectedIndex()!=0 || !"Árbol".equals(repeated.getSelectedItem()) || !"日本語".equals(repeated.getItemAt(1)) || duplicateCount[0]!=3)throw new AssertionError("duplicate selection");
             System.out.println("duplicate canonical index="+repeated.getSelectedIndex()+":"+duplicateCount[0]);
             System.out.println("JAVA_JCOMBOBOX_JDK_ORACLE_OK");
         });
