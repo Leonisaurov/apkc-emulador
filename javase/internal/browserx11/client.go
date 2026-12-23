@@ -206,6 +206,9 @@ type Session struct {
 // New opens an in-process X11 client and display server. The server has no
 // browser fetch or socket integration and never sees the Java JAR.
 func New(vm *javase.SwingSession, v javase.SwingView) (*Session, Frame, error) {
+	if v.Slider {
+		return nil, Frame{}, errors.New("JSlider is supported in HTML preview only")
+	}
 	s := &server{}
 	c := &client{send: s.packet}
 	hello := make([]byte, 12)

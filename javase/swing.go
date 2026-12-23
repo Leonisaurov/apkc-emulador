@@ -8,6 +8,8 @@ import (
 const (
 	jFrame             = "javax/swing/JFrame"
 	jButton            = "javax/swing/JButton"
+	jSlider            = "javax/swing/JSlider"
+	changeDescriptor   = "(Ljavax/swing/event/ChangeEvent;)V"
 	jCheckbox          = "javax/swing/JCheckBox"
 	actionDescriptor   = "(Ljava/awt/event/ActionEvent;)V"
 	runnableDescriptor = "()V"
@@ -24,6 +26,10 @@ type SwingView struct {
 	Button      string `json:"button"`
 	Interactive bool   `json:"interactive"`
 	Checkbox    bool   `json:"checkbox"`
+	Slider      bool   `json:"slider"`
+	Minimum     int32  `json:"minimum"`
+	Maximum     int32  `json:"maximum"`
+	Value       int32  `json:"value"`
 	Selected    bool   `json:"selected"`
 	Width       int32  `json:"width"`
 	Height      int32  `json:"height"`
@@ -49,6 +55,8 @@ type swingState struct {
 	windowAllocated, buttonAllocated                    bool
 	windowReady, buttonReady, attached, packed, visible bool
 	listener, startup                                   *mainCode
+	changeBudget                                        int
+	changeOnEDT                                         bool
 }
 
 func StartSwing(r io.ReaderAt, size int64) (*SwingSession, SwingView, error) {
@@ -66,17 +74,18 @@ func StartSwing(r io.ReaderAt, size int64) (*SwingSession, SwingView, error) {
 	if !foundWindow {
 		return nil, SwingView{}, ErrNotSwing
 	}
-	s := &SwingSession{}
+	s := &SwingSession{state: swingState{changeBudget: 8}}
 	if _, err := executeJava(m, maxSteps, nil, &s.state, value{kind: arguments}); err != nil {
 		return nil, SwingView{}, err
 	}
 	if s.state.startup != nil {
+		s.state.changeOnEDT = true
 		if _, err := executeJava(s.state.startup, maxSteps, nil, &s.state, value{kind: swingStartup}); err != nil {
 			return nil, SwingView{}, err
 		}
 	}
 	if !s.state.visible || !s.state.attached {
-		return nil, SwingView{}, errors.New("expected a visible Swing JFrame with one JButton or JCheckBox")
+		return nil, SwingView{}, errors.New("expected a visible Swing JFrame with one JButton, JCheckBox or horizontal JSlider")
 	}
 	return s, s.state.SwingView, nil
 }
@@ -85,7 +94,7 @@ func StartSwing(r io.ReaderAt, size int64) (*SwingSession, SwingView, error) {
 // publish any partial view, and the host can discard the session on error.
 func (s *SwingSession) Click() (SwingView, error) {
 	draft := s.state
-	if !draft.Interactive {
+	if !draft.Interactive || draft.Slider {
 		return SwingView{}, errors.New("no interactive Swing control")
 	}
 	if draft.Checkbox {
@@ -98,6 +107,45 @@ func (s *SwingSession) Click() (SwingView, error) {
 	}
 	s.state = draft
 	return draft.SwingView, nil
+}
+
+// SetValue applies one complete user change to a draft, including any
+// synchronous nested ChangeListener calls. No partial model can escape.
+func (s *SwingSession) SetValue(n int32) (SwingView, error) {
+	draft := s.state
+	if !draft.Slider || !draft.Interactive {
+		return SwingView{}, errors.New("no interactive JSlider")
+	}
+	draft.changeBudget = 8
+	draft.changeOnEDT = true
+	if err := draft.setSliderValue(n); err != nil {
+		return SwingView{}, err
+	}
+	s.state = draft
+	return draft.SwingView, nil
+}
+
+func (s *swingState) setSliderValue(n int32) error {
+	if n < s.Minimum {
+		n = s.Minimum
+	}
+	if n > s.Maximum {
+		n = s.Maximum
+	}
+	if n == s.Value {
+		return nil
+	}
+	s.Value = n
+	if s.listener != nil {
+		if s.changeBudget <= 0 {
+			return errors.New("Swing change callback budget exceeded")
+		}
+		s.changeBudget--
+		if _, err := executeJava(s.listener, maxSteps, nil, s, value{kind: swingChange}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func resolveSwingTask(m *mainCode, i uint16, constantAt func(uint16) constant, utf func(uint16) string, member func(uint16, byte) symbol) value {
@@ -118,6 +166,8 @@ func resolveSwingTask(m *mainCode, i uint16, constantAt func(uint16) constant, u
 	switch {
 	case utf(sam.index) == "actionPerformed" && utf(sam.second) == "()Ljava/awt/event/ActionListener;":
 		descriptor, kind = actionDescriptor, swingListener
+	case utf(sam.index) == "stateChanged" && utf(sam.second) == "()Ljavax/swing/event/ChangeListener;":
+		descriptor, kind = changeDescriptor, swingChangeListener
 	case utf(sam.index) == "run" && utf(sam.second) == "()Ljava/lang/Runnable;":
 		descriptor, kind = runnableDescriptor, swingRunnable
 	default:
@@ -153,17 +203,21 @@ func (s *swingState) allocate(owner string) (int, error) {
 			s.windowAllocated = true
 			return swingWindow, nil
 		}
-	case jButton, jCheckbox:
+	case jButton, jCheckbox, jSlider:
 		if !s.buttonAllocated {
 			s.buttonAllocated = true
 			s.Checkbox = owner == jCheckbox
+			s.Slider = owner == jSlider
 			return s.controlKind(), nil
 		}
 	}
-	return invalid, errors.New("only one JFrame and one JButton or JCheckBox supported")
+	return invalid, errors.New("only one JFrame and one JButton, JCheckBox or horizontal JSlider supported")
 }
 
 func (s *swingState) controlKind() int {
+	if s.Slider {
+		return swingSlider
+	}
 	if s.Checkbox {
 		return swingCheckbox
 	}
@@ -198,6 +252,27 @@ func (s *swingState) initialize(owner string, selected bool, stack *operandStack
 	return nil
 }
 
+func (s *swingState) initializeSlider(desc string, stack *operandStack) error {
+	min, max, n := int32(0), int32(100), int32(50)
+	switch desc {
+	case "()V":
+	case "(II)V":
+		max, min = stack.pop(integer).num, stack.pop(integer).num
+		n = (min + max) / 2
+	case "(III)V":
+		n, max, min = stack.pop(integer).num, stack.pop(integer).num, stack.pop(integer).num
+	default:
+		return errors.New("unsupported JSlider constructor")
+	}
+	stack.pop(swingSlider)
+	if stack.bad || s.buttonReady || min > max || int64(max)-int64(min) > 2147483647 || n < min || n > max {
+		return errors.New("invalid JSlider initialization")
+	}
+	s.Minimum, s.Maximum, s.Value = min, max, n
+	s.buttonReady, s.Interactive = true, true
+	return nil
+}
+
 func (s *swingState) callStatic(ref symbol, stack *operandStack, origin int) error {
 	switch ref {
 	case (symbol{swingUtilities, "invokeLater", "(Ljava/lang/Runnable;)V"}):
@@ -208,7 +283,7 @@ func (s *swingState) callStatic(ref symbol, stack *operandStack, origin int) err
 		s.startup = task
 	case (symbol{swingUtilities, "isEventDispatchThread", "()Z"}):
 		n := int32(0)
-		if origin == swingStartup || origin == swingAction {
+		if origin == swingStartup || origin == swingAction || origin == swingChange && s.changeOnEDT {
 			n = 1
 		}
 		stack.push(value{kind: integer, num: n})
@@ -220,7 +295,7 @@ func (s *swingState) callStatic(ref symbol, stack *operandStack, origin int) err
 
 func (s *swingState) call(ref symbol, stack *operandStack, clicking bool) (bool, error) {
 	fail := errors.New("invalid call for the Swing preview window or action")
-	if (ref.owner == jButton && s.Checkbox) || (ref.owner == jCheckbox && !s.Checkbox) {
+	if (ref.owner == jButton && (s.Checkbox || s.Slider)) || (ref.owner == jCheckbox && !s.Checkbox) || (ref.owner == jSlider && !s.Slider) {
 		return true, fail
 	}
 	switch ref {
@@ -295,6 +370,43 @@ func (s *swingState) call(ref symbol, stack *operandStack, clicking bool) (bool,
 			return true, fail
 		}
 		s.Selected = on == 1
+	case (symbol{jSlider, "addChangeListener", "(Ljavax/swing/event/ChangeListener;)V"}):
+		listener := stack.pop(swingChangeListener).callback
+		stack.pop(swingSlider)
+		if clicking || stack.bad || !s.buttonReady || s.listener != nil || listener == nil {
+			return true, fail
+		}
+		s.listener = listener
+	case (symbol{jSlider, "getValue", "()I"}), (symbol{jSlider, "getMinimum", "()I"}), (symbol{jSlider, "getMaximum", "()I"}), (symbol{jSlider, "getValueIsAdjusting", "()Z"}):
+		stack.pop(swingSlider)
+		if stack.bad || !s.buttonReady {
+			return true, fail
+		}
+		var n int32
+		switch ref.name {
+		case "getValue":
+			n = s.Value
+		case "getMinimum":
+			n = s.Minimum
+		case "getMaximum":
+			n = s.Maximum
+		}
+		stack.push(value{kind: integer, num: n})
+	case (symbol{jSlider, "setValue", "(I)V"}):
+		n := stack.pop(integer).num
+		stack.pop(swingSlider)
+		if stack.bad || !s.buttonReady {
+			return true, fail
+		}
+		if err := s.setSliderValue(n); err != nil {
+			return true, err
+		}
+	case (symbol{"javax/swing/event/ChangeEvent", "getSource", "()Ljava/lang/Object;"}):
+		stack.pop(swingChange)
+		if stack.bad || !clicking || !s.Slider {
+			return true, fail
+		}
+		stack.push(value{kind: swingSlider})
 	case (symbol{"java/awt/event/ActionEvent", "getSource", "()Ljava/lang/Object;"}):
 		stack.pop(swingAction)
 		if stack.bad || !clicking || !s.attached {

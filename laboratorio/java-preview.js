@@ -10,6 +10,9 @@ const swingButton = document.querySelector("#java-swing-button");
 const checkboxGroup = document.querySelector("#java-checkbox-group");
 const checkboxInput = document.querySelector("#java-checkbox");
 const checkboxLabel = document.querySelector("#java-checkbox-label");
+const sliderGroup=document.querySelector("#java-slider-group");
+const sliderInput=document.querySelector("#java-slider");
+const sliderValue=document.querySelector("#java-slider-value");
 const x11 = document.querySelector("#java-x11");
 const x11Option = document.querySelector("#java-use-x11");
 const swingClose = document.querySelector("#java-swing-close");
@@ -83,6 +86,7 @@ function stop(session, message, output) {
   checkboxInput.disabled=true;
   checkboxInput.checked=false;
   checkboxLabel.textContent="";
+  sliderGroup.hidden=true; sliderInput.disabled=true; sliderGroup.removeAttribute("aria-busy"); sliderValue.textContent="";
   x11.hidden = true;
   x11.setAttribute("role","button");
   x11.removeAttribute("aria-checked");
@@ -119,6 +123,17 @@ checkboxInput.addEventListener("click", event => {
   checkboxGroup.setAttribute("aria-busy","true");
   wait(active);
   active.worker.postMessage("click");
+});
+sliderInput.addEventListener("input",()=>{ if(active?.sliderPending) sliderInput.value=String(active.sliderCommitted); });
+sliderInput.addEventListener("change",event=>{
+  if(!event.isTrusted || !active?.swing || !active.slider || active.sliderPending) return;
+  const value=sliderInput.valueAsNumber;
+  sliderInput.value=String(active.sliderCommitted);
+  if (value===active.sliderCommitted) return;
+  active.sliderPending=true;
+  sliderGroup.setAttribute("aria-busy","true");
+  wait(active);
+  active.worker.postMessage({kind:"slider",value});
 });
 function sendX11(kind,x=0,y=0) {
   if (!active?.x11) return;
@@ -183,6 +198,7 @@ form.addEventListener("submit", event => {
       session.swing = session.x11 = true;
       swingButton.hidden = true;
       checkboxGroup.hidden = true;
+      sliderGroup.hidden = true;
       swing.hidden = false;
       swing.style.width = "";
       swing.style.minHeight = "";
@@ -192,9 +208,9 @@ form.addEventListener("submit", event => {
     }
     if (data.x11idle) return;
     if (data.swing) {
-      const {title, button, interactive, width, height, checkbox=false, selected=false} = data.swing;
+      const {title, button, interactive, width, height, checkbox=false, selected=false,slider=false, minimum=0, maximum=0,value=0} = data.swing;
       if (typeof title !== "string" || typeof button !== "string" || title.length > 160 || button.length > 160 ||
-          typeof interactive !== "boolean" || typeof checkbox !== "boolean" || typeof selected !== "boolean" || (!checkbox && selected) || !Number.isInteger(width) || !Number.isInteger(height) ||
+          typeof interactive !== "boolean" || typeof checkbox !== "boolean" || typeof selected !== "boolean" || (!checkbox && selected) || typeof slider !== "boolean" || (slider && (checkbox || !interactive || ![minimum,maximum,value].every(n=>Number.isInteger(n)&&n>=-2147483648&&n<=2147483647) || minimum>value || value>maximum || maximum-minimum>2147483647)) || !Number.isInteger(width) || !Number.isInteger(height) ||
           width < 0 || height < 0 || width > 1024 || height > 1024) {
         stop(session, "Ventana Java inválida.");
         return;
@@ -202,8 +218,8 @@ form.addEventListener("submit", event => {
       clearTimeout(session.timer);
       session.swing = true;
       swingTitle.textContent = title;
-      swingButton.hidden = checkbox;
-      swingButton.textContent = checkbox?"":button;
+      swingButton.hidden = checkbox||slider;
+      swingButton.textContent = checkbox||slider?"":button;
       checkboxGroup.hidden=!checkbox;
       checkboxGroup.removeAttribute("aria-busy");
       session.checkboxPending=false;
@@ -211,7 +227,12 @@ form.addEventListener("submit", event => {
       checkboxInput.checked=checkbox&&selected;
       checkboxInput.disabled=!checkbox||!interactive;
       swing.hidden = false;
-      swingButton.disabled = checkbox||!interactive;
+      swingButton.disabled = checkbox||slider||!interactive;
+      sliderGroup.hidden=!slider;
+      sliderGroup.removeAttribute("aria-busy");
+      session.slider=slider; session.sliderPending=false; session.sliderCommitted=value;
+      if(slider) { sliderInput.min=String(minimum); sliderInput.max=String(maximum); sliderInput.value=String(value); sliderValue.textContent=String(value); }
+      sliderInput.disabled=!slider||!interactive;
       swing.style.width = width ? width+"px" : "";
       swing.style.minHeight = height ? height+"px" : "";
       run.disabled = false;

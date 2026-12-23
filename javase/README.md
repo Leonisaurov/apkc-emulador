@@ -212,3 +212,37 @@ node laboratorio/fixtures/prueba-java-checkbox-transaccion.cjs laboratorio "$CHR
 Ese test usa un Worker simulado deliberadamente lento y comprueba que una
 segunda pulsación no se encola, que la casilla conserva su selección y
 foco y que sólo la respuesta confirmada cambia el valor.
+
+### JSlider horizontal acotado (HTML)
+
+El perfil Java Preview admite un único JFrame con un JSlider horizontal:
+constructores sin argumentos, mínimo/máximo y mínimo/máximo/valor (rango
+entero de amplitud hasta 2³¹−1). Incluye consulta de mínimo, máximo, valor,
+`getValueIsAdjusting()` (false: se confirman cambios completos), `setValue`
+con saturación y un ChangeListener sin capturas. Los cambios del usuario
+ejecutan el listener en el EDT modelado; las notificaciones síncronas
+anidadas tienen un límite de ocho en la misma transacción. Si se agota o
+falla el bytecode, no se publica ningún valor parcialmente modificado.
+No es Swing completo: no incluye el modelo de arrastre continuo, orientación
+vertical, etiquetas, ticks ni soporte JSlider en X11 privado/externo.
+
+Pruebas reproducibles (JDK 17, Go 1.24, Chromium con Playwright):
+
+```sh
+lab=$(mktemp -d)
+javac --release 8 -d "$lab" laboratorio/fixtures/JavaPreviewSlider*.java
+java -Djava.awt.headless=true -cp "$lab" JavaPreviewSliderReference
+for name in JavaPreviewSlider JavaPreviewSliderRollback; do
+  jar cfe "$lab/$name.jar" "$name" -C "$lab" "$name.class"
+done
+(cd javase && APKC_SLIDER_JARS="$lab" go test ./...)
+sh laboratorio/preparar-java.sh "$lab/dist"
+node laboratorio/fixtures/prueba-java-slider-chrome.cjs "$lab/dist" "$CHROME" \
+  "$lab/JavaPreviewSlider.jar" "$lab/JavaPreviewSliderRollback.jar"
+```
+
+El oráculo OpenJDK imprime valor y número acumulado de notificaciones:
+30:1, 80:3, 80:3, 79:4, 10:6, 10:6. Los tests de Go comparan los valores
+de los JARs, la saturación y la reversión ante recursión. Chromium prueba
+la interacción real con el motor Wasm en escritorio y viewport táctil,
+incluido el foco de teclado y el diagnóstico explícito de X11.
