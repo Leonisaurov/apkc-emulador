@@ -36,7 +36,7 @@ Focused interpreter changes:
 
 With the authenticated API34 jar and generated APK, the six existing focused
 DEX gates plus the real-APK state and route tests passed using the integrated
-Web preview source after exact materialization of all 51 `preview*.go` files.
+Web preview source after exact materialization of all 52 `preview*.go` files.
 The fixture tests exercise the preview entry point with actual DEX, verifying
 `Pulsos: 1`, rows 1–8, and the rendered route argument `Detalle 7`.
 
@@ -51,18 +51,42 @@ only `home`; preview selected that stale transition flow. Preferring the
 current back stack is the smallest synchronous preview fix. The new real-APK
 route test failed before the change and passes after it.
 
-The real DEX's `Volver` callback runs, but its `popBackStack()` leaves the
-rendered output on `details/7`. Trace shows Navigation's internal `backQueue`
-is empty in this synchronous path, even though `_currentBackStack` contains the
-graph, home, and detail entries. This remains a back-stack synchronization
-gap. The historical APK was unavailable in the authorized workspace, so its
-exact behavior remains unverified. No device/browser/full Compose claim is
-made.
+The real DEX's `Volver` callback runs, but `popBackStack()` leaves the rendered
+output on `details/7`. A same-session trace shows the captured callback
+NavController and its `backQueue` are the same objects across forward and pop.
+After forward navigation the Kotlin `ArrayDeque` has raw `size=3`, with
+`elementData[0..2]` holding the graph, `home`, and detail entries. The first
+pop does not take an empty-queue path. DEX execution proceeds through
+`NavHostController.popBackStack()Z`, `NavController.popBackStack()Z`,
+`NavController.popBackStack(IZZ)Z`, `NavController.popBackStackInternal(IZZ)Z`,
+`NavController.executePopOperations(Ljava/util/List;Landroidx/navigation/NavDestination;ZZ)Z`,
+and `NavController.popBackStackInternal(Landroidx/navigation/Navigator;Landroidx/navigation/NavBackStackEntry;ZLkotlin/jvm/functions/Function1;)V`.
+That calls the `Navigator.popBackStack(NavBackStackEntry,Z)V` implementation on
+`ComposeNavGraphNavigator`, which throws
+`IllegalStateException: popBackStack was called with androidx.navigation.NavBackStackEntry which does not exist in back stack java.util.ArrayList`.
+No queue removal follows that exception. This is an entry membership/identity
+mismatch inside the navigator's DEX state, not an empty controller deque. No
+safe repair was established in this bounded pass.
+
+The historical APK was unavailable in the authorized workspace, so its exact
+behavior remains unverified. No device/browser/full Compose claim is made.
 
 ## Next milestone
 
-Synchronize Navigation's real DEX `backQueue` with navigator state before
-qualifying `popBackStack`, without bypassing the app callback or injecting
-destination text. Add an actual-D8 regression for return to `home`. Re-run the
-historical APK only if its authorized artifact becomes available; keep broader
-device/browser qualification separate.
+Trace the `ComposeNavGraphNavigator` entry-list insertion and identify why the
+actual popped `NavBackStackEntry` is not in that DEX-owned list. Do not rebuild
+the list from StateFlow data. Add an actual-D8 regression for return to `home`
+only after the real membership fix is clear. Re-run the historical APK only if
+its authorized artifact becomes available; keep broader device/browser
+qualification separate.
+
+## Combined candidate
+
+`work/apkc-compose-string-split-integration` merges the Compose forward fix
+(`c236b306b8b652d5fa03abe16895d98103488e5d`) with the verified Java
+`String.split` line ending at `42c99bfec9185483e413f22536c8c2c634b8a0a0`.
+Their common emulator base is `6d7b6269b1b624a46d89f383ce590436468b9619`.
+The edits to `previewinterprete.go` are in separate regions; the merge was
+clean. The combined candidate passes six existing Compose DEX gates, both
+real-APK state/route gates, and the synthetic plus four D8-decoded String.split
+cases. It remains an isolated candidate, not a pin change or merge to main.
