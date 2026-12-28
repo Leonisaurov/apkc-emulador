@@ -64,21 +64,38 @@ and `NavController.popBackStackInternal(Landroidx/navigation/Navigator;Landroidx
 That calls the `Navigator.popBackStack(NavBackStackEntry,Z)V` implementation on
 `ComposeNavGraphNavigator`, which throws
 `IllegalStateException: popBackStack was called with androidx.navigation.NavBackStackEntry which does not exist in back stack java.util.ArrayList`.
-No queue removal follows that exception. This is an entry membership/identity
-mismatch inside the navigator's DEX state, not an empty controller deque. No
-safe repair was established in this bounded pass.
+No queue removal follows that exception. The provider maps `navigation` to
+`ComposeNavGraphNavigator` and `composable` to `ComposeNavigator`; both have a
+`NavControllerNavigatorState`. After forward navigation, the controller's
+current stack contains graph/home/detail, the graph navigator state's list
+contains the graph entry, and the Compose navigator state's list contains
+home/detail. The failure therefore occurs during navigator-owned membership,
+not because the controller deque is empty.
+
+A temporary trace confirmed that the failing path calls `List.contains` on an
+`ArrayList`-backed state list with a distinct `NavBackStackEntry` reference.
+The interpreter's old contains stub compared map-key representations, which
+can use identity rather than the guest `List.equals` contract. A trial change
+made `List.contains` delegate to the guest `indexOf` implementation (identity,
+then guest `equals(Object)`); the actual same-session DEX sequence
+increment -> `Detalle 7` -> `Volver` still threw the same exception and rendered
+`[Detalle 7, Volver]`. The change was reverted because it did not establish a
+repair. The exact entry object/equals result at the failing membership call
+remains unproven, so no safe fix or return-to-home pass is claimed.
 
 The historical APK was unavailable in the authorized workspace, so its exact
 behavior remains unverified. No device/browser/full Compose claim is made.
 
 ## Next milestone
 
-Trace the `ComposeNavGraphNavigator` entry-list insertion and identify why the
-actual popped `NavBackStackEntry` is not in that DEX-owned list. Do not rebuild
-the list from StateFlow data. Add an actual-D8 regression for return to `home`
-only after the real membership fix is clear. Re-run the historical APK only if
-its authorized artifact becomes available; keep broader device/browser
-qualification separate.
+Trace the exact `NavBackStackEntry` passed into `ComposeNavGraphNavigator`'s
+membership check, the navigator-owned list contents, and the invoked DEX
+`equals(Object)` path. Identify the first mismatch before changing semantics.
+Do not rebuild the list from StateFlow data. Keep the same-session return-to-home
+regression as a diagnostic until that membership fix is demonstrated; require
+`Compose fixture`, `Pulsos: 1`, and absence of `Detalle 7`/`Volver` after pop.
+Re-run the historical APK only if its authorized artifact becomes available;
+keep broader device/browser qualification separate.
 
 ## Combined candidate
 
