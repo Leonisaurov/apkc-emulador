@@ -24211,7 +24211,7 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 				}
 				limite = int(n)
 			}
-			re, err := regexp.Compile(patron)
+			re, err := compilaRegexJava(patron, 0)
 			if err != nil {
 				return nil, true, fmt.Errorf("split con el patrón %q: %w", patron, err)
 			}
@@ -24221,7 +24221,13 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			}
 			partes := []string{}
 			inicio := 0
-			for _, hueco := range huecos {
+			for i, hueco := range huecos {
+				// Java String.split omits the initial empty field only when the first
+				// delimiter match is zero-width at the beginning. A positive-width match
+				// there still produces the leading empty field.
+				if i == 0 && hueco[0] == 0 && hueco[1] == 0 {
+					continue
+				}
 				partes = append(partes, s[inicio:hueco[0]])
 				inicio = hueco[1]
 			}
