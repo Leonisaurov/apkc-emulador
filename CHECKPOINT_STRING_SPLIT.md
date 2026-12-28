@@ -20,7 +20,8 @@ The stub now compiles with the existing Java-regex translator and skips only an 
 - Regex coverage is limited to the cases exercised and the existing Java-regex translator subset; this change does not claim complete `java.util.regex.Pattern` compatibility. Lookbehind, backreferences, and other unsupported Java regex features remain outside this checkpoint.
 - `go test -count=1 -run '^(TestStringSplitMatchesJavaLeadingZeroWidthAndQuotedPatterns|TestCompose)' .` passed. Compose APK and SDK-backed cases skipped because their real APK/Android SDK inputs are absent; these skips do not qualify Compose, browser, OPFS, or device behavior.
 - Added `.github/workflows/dalvik-string-split.yml`: branch-scoped, read-only, nonpublishing CI that pins the Web source, hashes the SDK downloads, builds the fixture, checks the OpenJDK oracle, and runs only the two split tests. No production secrets are requested.
+- CI run `52224244918` passed on source SHA `2f898156ca03bfccdddcdd5582de5e4aa68e2f52`; evidence artifact `18021138564` (2,261 bytes, retained through 2027-01-04 UTC).
 
 ## Next milestone
 
-Push only this branch and let its narrow CI run qualify the exact commit. Keep D21.28 candidate and PR #1 coordination separate.
+Keep the fixture as the gate for these exact `String.split` cases. Add any broader regex behavior only with a separate OpenJDK + D8 oracle and tests that identify the supported subset. Keep D21.28 candidate and PR #1 coordination separate.
