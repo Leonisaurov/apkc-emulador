@@ -3,10 +3,31 @@ package main
 import (
 	"archive/zip"
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
 	"math"
 	"os"
+	"strings"
 	"testing"
 )
+
+const sha256ComposeNavigationFixture = "fe55cf2d3f473064996bcbcf172758e283233acd124d34457d12b9721b5d1284"
+
+func verificaHashFixtureCompose(datos []byte) error {
+	actual := sha256.Sum256(datos)
+	if got := hex.EncodeToString(actual[:]); got != sha256ComposeNavigationFixture {
+		return fmt.Errorf("APKC_COMPOSE_APK SHA-256 = %s; se esperaba la fixture histórica %s", got, sha256ComposeNavigationFixture)
+	}
+	return nil
+}
+
+func TestComposeNavigationFixtureRechazaUnAPKDistintoDelHistorico(t *testing.T) {
+	err := verificaHashFixtureCompose([]byte("fixture equivocada"))
+	if err == nil || !strings.Contains(err.Error(), sha256ComposeNavigationFixture) {
+		t.Fatalf("el control negativo debe identificar el hash histórico esperado, error = %v", err)
+	}
+}
 
 func TestEncodedSignedStaticValuesSignExtendFromPayloadWidth(t *testing.T) {
 	casos := []struct {
@@ -39,6 +60,9 @@ func TestComposeNavigationFixtureReal(t *testing.T) {
 	}
 	contenido, err := os.ReadFile(ruta)
 	if err != nil {
+		t.Fatal(err)
+	}
+	if err := verificaHashFixtureCompose(contenido); err != nil {
 		t.Fatal(err)
 	}
 	z, err := zip.NewReader(bytes.NewReader(contenido), int64(len(contenido)))
