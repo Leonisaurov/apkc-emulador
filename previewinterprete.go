@@ -2317,6 +2317,16 @@ func elementosDeColeccionFramework(v any) ([]any, bool) {
 		return append([]any(nil), arr.datos...), true
 	}
 	if obj, ok := v.(*objetoDalvik); ok && obj != nil {
+		// Kotlin's EmptyList and the JDK's Collections.emptyList() store no backing slice.
+		// Treat only these known empty implementations as an empty source collection; an
+		// unknown collection remains unmodeled rather than silently losing its contents.
+		for _, clase := range []string{obj.clase, obj.claseConcreta} {
+			switch clase {
+			case "Lkotlin/collections/EmptyList;", "Lkotlin/collections/EmptySet;",
+				"Ljava/util/Collections$EmptyList;", "Ljava/util/Collections$EmptySet;":
+				return []any{}, true
+			}
+		}
 		if view, ok := obj.campos["identityView.D217"].(*identityViewD217); ok {
 			return view.data.keys(), true
 		}
@@ -5239,6 +5249,26 @@ func textoDe(v any) string {
 		return x.tipo
 	}
 	return fmt.Sprint(v)
+}
+
+// textoJavaValueOf follows the wrapper's toString for values that Kotlin boxes
+// before StringBuilder.append(Object), such as a nullable Bundle.getInt result.
+// Other guest objects retain the existing descriptive fallback.
+func textoJavaValueOf(v any) string {
+	obj, ok := v.(*objetoDalvik)
+	if !ok || obj == nil {
+		return textoDe(v)
+	}
+	clase := obj.clase
+	if obj.claseConcreta != "" {
+		clase = obj.claseConcreta
+	}
+	if strings.HasSuffix(clase, "Ljava/lang/Integer;") {
+		if n, ok := obj.campos["Ljava/lang/Integer;.value"].(int32); ok {
+			return strconv.FormatInt(int64(n), 10)
+		}
+	}
+	return textoDe(v)
 }
 
 // claveDeMapa es la clave con la que el mapa modelado guarda una entrada. Para un `Class` se usa
@@ -20967,6 +20997,33 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 		}
 
 	case "addAll":
+		// Kotlin's Set.plus builds a LinkedHashSet from an existing Collection.
+		// Copy only elements present in the source, preserving Set.add's modeled equality.
+		if obj != nil && len(vals) == 1 && proto == "(Ljava/util/Collection;)Z" &&
+			es("Ljava/util/Set;", "Ljava/util/HashSet;", "Ljava/util/LinkedHashSet;", "Ljava/util/TreeSet;", "Ljava/util/AbstractSet;") {
+			if esNuloDalvikRef(vals[0]) {
+				return nil, true, nuevaExcepcion("Ljava/lang/NullPointerException;", "collection")
+			}
+			elements, modeled := elementosDeColeccionFramework(vals[0])
+			if !modeled {
+				return nil, true, fmt.Errorf("Set.addAll: collection without modeled elements")
+			}
+			changed := false
+			for _, element := range elements {
+				duplicate := false
+				for _, previous := range obj.conjunto {
+					if textoDe(previous) == textoDe(element) {
+						duplicate = true
+						break
+					}
+				}
+				if !duplicate {
+					obj.conjunto = append(obj.conjunto, element)
+					changed = true
+				}
+			}
+			return boolAInt(changed), true, nil
+		}
 		// ArrayList copies the actual source collection, including for self-insertion.
 		if esLista() && ((proto == "(Ljava/util/Collection;)Z" && len(vals) == 1) || (proto == "(ILjava/util/Collection;)Z" && len(vals) == 2)) {
 			if boolDe(obj.campos["lista.inmutable"]) {
@@ -20989,7 +21046,14 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			}
 			elems, ok := elementosDeColeccionFramework(src)
 			if !ok {
-				return nil, true, fmt.Errorf("ArrayList.addAll: collection without modeled elements")
+				clase := fmt.Sprintf("%T", src)
+				if coleccion, yes := src.(*objetoDalvik); yes && coleccion != nil {
+					clase = coleccion.clase
+					if coleccion.claseConcreta != "" {
+						clase += " (concreta " + coleccion.claseConcreta + ")"
+					}
+				}
+				return nil, true, fmt.Errorf("ArrayList.addAll: collection %s without modeled elements", clase)
 			}
 			if len(elems) == 0 {
 				return int32(0), true, nil
@@ -21189,6 +21253,11 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 		// campos del objeto. Sin entrada sembrada el valor es `null`, que es lo que devuelve el
 		// framework y no el cero inventado que antes disparaba el aviso de stub ausente.
 		if esMapa() && len(vals) == 1 {
+			if datos := datosDelMapa(obj); datos != nil {
+				if valor, existe := datos[claveDeMapa(vals[0])]; existe {
+					return valor, true, nil
+				}
+			}
 			clave := "mapa." + textoDe(vals[0])
 			if v, ok := obj.campos[clave]; ok {
 				return v, true, nil
@@ -21505,6 +21574,8 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 					return nil, true, err
 				}
 				obj.cadena.WriteRune(rune(uint16(v)))
+			} else if strings.HasPrefix(proto, "(Ljava/lang/Object;)") {
+				obj.cadena.WriteString(textoJavaValueOf(vals[0]))
 			} else {
 				obj.cadena.WriteString(textoDe(vals[0]))
 			}
@@ -23116,6 +23187,9 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 		}
 	case "isEmpty":
 		if len(vals) == 0 {
+			if obj != nil && esMapa() {
+				return boolAInt(len(datosDelMapa(obj)) == 0), true, nil
+			}
 			if esPropiedades() {
 				return boolAInt(len(propiedadesDe()) == 0), true, nil
 			}
@@ -23124,6 +23198,9 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			}
 			if esLista() {
 				return boolAInt(len(obj.lista) == 0), true, nil
+			}
+			if obj != nil && es("Ljava/util/Set;", "Ljava/util/HashSet;", "Ljava/util/LinkedHashSet;", "Ljava/util/TreeSet;", "Ljava/util/AbstractSet;") {
+				return boolAInt(len(obj.conjunto) == 0), true, nil
 			}
 			if esConjunto() {
 				return boolAInt(len(obj.conjunto) == 0), true, nil

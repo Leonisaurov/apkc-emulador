@@ -29,6 +29,37 @@ func TestComposeNavigationFixtureRechazaUnAPKDistintoDelHistorico(t *testing.T) 
 	}
 }
 
+func TestArrayListAddAllReconoceEmptyListDeKotlinSinInventarElementos(t *testing.T) {
+	for _, clase := range []string{
+		"Lkotlin/collections/EmptyList;",
+		"Ljava/util/Collections$EmptyList;",
+		"Ljava/util/Collections$EmptySet;",
+	} {
+		got, ok := elementosDeColeccionFramework(&objetoDalvik{clase: clase, campos: map[string]any{}})
+		if !ok || len(got) != 0 {
+			t.Errorf("%s = (%v, %v), want an explicitly modeled empty collection", clase, got, ok)
+		}
+	}
+	if _, ok := elementosDeColeccionFramework(&objetoDalvik{
+		clase: "Lcom/fixture/UnknownCollection;", campos: map[string]any{},
+	}); ok {
+		t.Fatal("an unknown collection must remain unmodeled")
+	}
+}
+
+func TestStringBuilderAppendObjectFormateaIntegerBoxeado(t *testing.T) {
+	entero := &objetoDalvik{clase: "Ljava/lang/Integer;", campos: map[string]any{
+		"Ljava/lang/Integer;.value": int32(7),
+	}}
+	if got := textoJavaValueOf(entero); got != "7" {
+		t.Fatalf("StringBuilder.append(Object) Integer = %q; want 7", got)
+	}
+	otro := &objetoDalvik{clase: "Lcom/fixture/Unknown;", campos: map[string]any{}}
+	if got := textoJavaValueOf(otro); got != "com.fixture.Unknown" {
+		t.Fatalf("unknown object fallback = %q; want its qualified class label", got)
+	}
+}
+
 func TestEncodedSignedStaticValuesSignExtendFromPayloadWidth(t *testing.T) {
 	casos := []struct {
 		tipo  byte
@@ -82,6 +113,13 @@ func TestComposeNavigationFixtureReal(t *testing.T) {
 	if res.Error != "" {
 		t.Fatalf("onCreate error: %s", res.Error)
 	}
+	for _, d := range res.Diagnosticos {
+		if d.Categoria == "api-no-soportada" &&
+			(d.Origen == "java.util.Map.isEmpty()Z" ||
+				d.Origen == "java.util.LinkedHashSet.addAll(Ljava/util/Collection;)Z") {
+			t.Fatalf("Navigation touched a collection method without its model: %+v", d)
+		}
+	}
 	if !contieneTextoCompose(comp.emitidos, "Compose fixture") ||
 		!contieneTextoCompose(comp.emitidos, "Pulsos: 0") ||
 		!contieneTextoCompose(comp.emitidos, "Incrementar estado") ||
@@ -103,6 +141,47 @@ func TestComposeNavigationFixtureReal(t *testing.T) {
 	}
 	if !contieneTextoCompose(comp.emitidos, "Detalle 7") || !contieneTextoCompose(comp.emitidos, "Volver") {
 		t.Fatalf("la ruta details/7 no publicó su destino con el argumento itemId=7: %v", comp.emitidos)
+	}
+}
+
+// TestComposeNavigationReproFixtureReal runs the separate, pinned Kotlin/Compose D8 APK
+// through the same activity and interaction entry points. It must never stand in for the
+// historical APK checked by TestComposeNavigationFixtureReal.
+func TestComposeNavigationReproFixtureReal(t *testing.T) {
+	ruta := os.Getenv("APKC_COMPOSE_REPRO_APK")
+	if ruta == "" {
+		t.Skip("exporta APKC_COMPOSE_REPRO_APK con la fixture Kotlin/Compose reproducible")
+	}
+	contenido, err := os.ReadFile(ruta)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Exercise the same model entry point used by `apkc preview --pulsar`.
+	modelo, err := modeloVistaDeAPKConPulsos(contenido, "", true, []string{"0xfd000001"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if modelo.Ejecucion == nil || modelo.Ejecucion.Error != "" {
+		t.Fatalf("preview execution error: %+v", modelo.Ejecucion)
+	}
+	var textos []string
+	var visita func(*nodoVista)
+	visita = func(n *nodoVista) {
+		if n == nil {
+			return
+		}
+		if n.Texto != "" {
+			textos = append(textos, n.Texto)
+		}
+		for _, hijo := range n.Hijos {
+			visita(hijo)
+		}
+	}
+	visita(modelo.Raiz)
+	for _, esperado := range []string{"Compose fixture", "Pulsos: 1", "Incrementar estado", "Elemento 1", "Elemento 8", "Abrir detalle"} {
+		if !contieneTextoCompose(textos, esperado) {
+			t.Fatalf("preview real perdió %q tras el clic: %v", esperado, textos)
+		}
 	}
 }
 
