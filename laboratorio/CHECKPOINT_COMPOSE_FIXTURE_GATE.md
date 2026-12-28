@@ -35,26 +35,34 @@ Focused interpreter changes:
 ## Evidence and limits
 
 With the authenticated API34 jar and generated APK, the six existing focused
-DEX gates plus `TestComposeNavigationReproFixtureReal` passed using the
-integrated Web preview source after exact materialization of all 51
-`preview*.go` files. The new fixture test exercises the preview entry point
-with the actual DEX and one Compose state click, verifying `Pulsos: 1`, rows
-1–8, and the Navigation button in the rendered model.
+DEX gates plus the real-APK state and route tests passed using the integrated
+Web preview source after exact materialization of all 51 `preview*.go` files.
+The fixture tests exercise the preview entry point with actual DEX, verifying
+`Pulsos: 1`, rows 1–8, and the rendered route argument `Detalle 7`.
 
 Negative mutation control: removing the known-empty singleton model makes the
 same APK test fail in the observed Navigation path at
 `LinkedHashSet.addAll` with `Set.addAll: collection without modeled elements`.
 Restoring the model makes the focused suite pass.
 
-A two-click CLI run records both pulsations, but the final rendered content
-remains at `home`; `details/7` is not published. Navigation is therefore not
-qualified. The historical APK was unavailable in the authorized workspace,
-so its exact behavior remains unverified. No device/browser/full Compose claim
-is made.
+A two-click CLI run now renders `details/7`. Before the fix, `_currentBackStack`
+already held the `details/{itemId}` entry while `_visibleEntries` still held
+only `home`; preview selected that stale transition flow. Preferring the
+current back stack is the smallest synchronous preview fix. The new real-APK
+route test failed before the change and passes after it.
+
+The real DEX's `Volver` callback runs, but its `popBackStack()` leaves the
+rendered output on `details/7`. Trace shows Navigation's internal `backQueue`
+is empty in this synchronous path, even though `_currentBackStack` contains the
+graph, home, and detail entries. This remains a back-stack synchronization
+gap. The historical APK was unavailable in the authorized workspace, so its
+exact behavior remains unverified. No device/browser/full Compose claim is
+made.
 
 ## Next milestone
 
-Trace the second click through Navigation Compose 2.8.2 and identify the first
-state transition the preview fails to publish. Add an actual-D8 regression for
-that transition. Re-run the historical APK only if its authorized artifact
-becomes available; keep broader device/browser qualification separate.
+Synchronize Navigation's real DEX `backQueue` with navigator state before
+qualifying `popBackStack`, without bypassing the app callback or injecting
+destination text. Add an actual-D8 regression for return to `home`. Re-run the
+historical APK only if its authorized artifact becomes available; keep broader
+device/browser qualification separate.

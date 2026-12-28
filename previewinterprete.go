@@ -7196,9 +7196,9 @@ func (m *maquinaDalvik) pulsa(id uint32) bool {
 	return false
 }
 
-// entradaVisibleNavCompose obtiene la última entrada visible que publicó en su StateFlow un
-// NavController capturado por un callback Compose. La entrada y sus argumentos vienen del DEX y
-// del back stack real de Navigation; el preview no inventa rutas ni destinos.
+// entradaVisibleNavCompose obtiene el destino actual publicado por Navigation. En el preview no
+// hay colector ni scheduler que avance `visibleEntries` durante AnimatedContent; por eso el
+// back stack actual es la fuente síncrona del target. La entrada y sus argumentos vienen del DEX.
 func (m *maquinaDalvik) entradaVisibleNavCompose() *objetoDalvik {
 	comp := m.composicion
 	if comp == nil {
@@ -7240,9 +7240,9 @@ func (m *maquinaDalvik) entradaVisibleNavCompose() *objetoDalvik {
 					strings.HasSuffix(controlador.claseConcreta, "NavHostController;")) {
 				continue
 			}
-			entradas := leeListaFlujo(controlador.campos["Landroidx/navigation/NavController;.visibleEntries"])
+			entradas := leeListaFlujo(controlador.campos["Landroidx/navigation/NavController;._currentBackStack"])
 			if len(entradas) == 0 {
-				entradas = leeListaFlujo(controlador.campos["Landroidx/navigation/NavController;._currentBackStack"])
+				entradas = leeListaFlujo(controlador.campos["Landroidx/navigation/NavController;.visibleEntries"])
 			}
 			for i := len(entradas) - 1; i >= 0; i-- {
 				entrada, ok := entradas[i].(*objetoDalvik)

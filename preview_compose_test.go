@@ -185,6 +185,52 @@ func TestComposeNavigationReproFixtureReal(t *testing.T) {
 	}
 }
 
+func TestComposeNavigationReproFixturePublishesTypedRoute(t *testing.T) {
+	ruta := os.Getenv("APKC_COMPOSE_REPRO_APK")
+	if ruta == "" {
+		t.Skip("exporta APKC_COMPOSE_REPRO_APK con la fixture Kotlin/Compose reproducible")
+	}
+	contenido, err := os.ReadFile(ruta)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	detail, err := modeloVistaDeAPKConPulsos(contenido, "", true, []string{"0xfd000002"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if detail.Ejecucion == nil || detail.Ejecucion.Error != "" {
+		t.Fatalf("preview execution error: %+v", detail.Ejecucion)
+	}
+
+	var nodos []*nodoVista
+	var visita func(*nodoVista)
+	visita = func(n *nodoVista) {
+		if n == nil {
+			return
+		}
+		nodos = append(nodos, n)
+		for _, hijo := range n.Hijos {
+			visita(hijo)
+		}
+	}
+	visita(detail.Raiz)
+	if !contieneTextoCompose(textosDeNodosCompose(nodos), "Detalle 7") ||
+		!contieneTextoCompose(textosDeNodosCompose(nodos), "Volver") {
+		t.Fatalf("Navigation click did not render details/7: %v", textosDeNodosCompose(nodos))
+	}
+}
+
+func textosDeNodosCompose(nodos []*nodoVista) []string {
+	var textos []string
+	for _, n := range nodos {
+		if n != nil && n.Texto != "" {
+			textos = append(textos, n.Texto)
+		}
+	}
+	return textos
+}
+
 func contieneTextoCompose(textos []string, buscado string) bool {
 	for _, texto := range textos {
 		if texto == buscado {

@@ -23,13 +23,15 @@ sh laboratorio/materializar-preview.sh /path/to/apkc-emulador /path/to/apkc-web
 cd /path/to/apkc-web/apkc
 APKC_ANDROID_JAR=/path/to/android-stub-34-full.jar \
 APKC_COMPOSE_REPRO_APK=/path/to/compose-navigation-repro/app/build/outputs/apk/debug/app-debug.apk \
-go test -count=1 -run '^TestComposeNavigationReproFixtureReal$' .
+go test -count=1 -run '^TestComposeNavigationReproFixture(Real|PublishesTypedRoute)$' .
 ```
 
 The test runs the APK through the same preview model entry point used by
 `apkc preview --pulsar`. The fixture covers initial Compose text, eight
 lazy-list rows, a remembered counter click, and a Navigation button with
-integer route argument 7. The counter click passes. A two-click CLI run
-currently remains on `home` instead of rendering `details/7`, so this fixture
-does not qualify Navigation. It also does not establish general Compose
-compatibility, Android ART equivalence, scroll geometry or animation fidelity.
+integer route argument 7. The counter click and `home` → `details/7` transition
+pass. `Volver` renders, but its `popBackStack` click does not return to `home`
+yet: this preview path leaves Navigation's internal `backQueue` empty.
+Navigation is only partially qualified. This fixture also does not establish
+general Compose compatibility, Android ART equivalence, scroll geometry or
+animation fidelity.
