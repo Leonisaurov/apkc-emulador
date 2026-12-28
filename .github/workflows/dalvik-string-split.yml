@@ -7,6 +7,7 @@ on:
       - '.github/workflows/dalvik-string-split.yml'
       - 'previewinterprete.go'
       - 'preview_split_test.go'
+      - 'CHECKPOINT_STRING_SPLIT.md'
       - 'laboratorio/preview-inventory.txt'
       - 'laboratorio/fixtures/string-split/**'
   workflow_dispatch:

@@ -6,9 +6,9 @@
 
 ## Fault and change
 
-The Dalvik `String.split` stub used Go's regex compiler and always emitted an empty prefix when the first delimiter match was zero-width at offset 0. Java omits that prefix for a zero-width initial match, while retaining it for a positive-width match. Java also accepts `\\Q...\\E` literal quoting, which the Go regex compiler rejected.
+The Dalvik `String.split` stub used Go's regex engine and always emitted an empty prefix when the first delimiter match was zero-width at offset 0. Java omits that prefix for a zero-width initial match, while retaining it for a positive-width match. The fixture also checks Java's `\\Q...\\E` literal quoting and positive split limits.
 
-The stub now compiles with the existing Java-regex translator and skips only an initial zero-width delimiter. Positive-width delimiters and positive split limits keep their previous behavior. No native, framework, gitlink, or shared API changes.
+The stub now compiles with the existing Java-regex translator and skips only an initial zero-width delimiter. Positive-width delimiters and positive split limits keep their previous behavior. The quoted-literal case was already accepted before the change; it remains a regression check for the shared translator. No native, framework, gitlink, or shared API changes.
 
 ## Evidence
 
