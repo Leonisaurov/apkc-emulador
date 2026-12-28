@@ -1,0 +1,79 @@
+name: Dalvik String.split DEX regression
+
+on:
+  push:
+    branches: [work/dalvik-string-split-java]
+    paths:
+      - '.github/workflows/dalvik-string-split.yml'
+      - 'previewinterprete.go'
+      - 'preview_split_test.go'
+      - 'laboratorio/preview-inventory.txt'
+      - 'laboratorio/fixtures/string-split/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  d8-fixture:
+    if: github.ref == 'refs/heads/work/dalvik-string-split-java'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: Leonisaurov/apkc-web
+          ref: c4bf75ac322aebd5e45c5da8fe8194d8c7c5e4a5
+          path: web
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version: '1.24.4'
+          cache: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Install verified Android compile tools
+        run: |
+          set -euo pipefail
+          export ANDROID_HOME="$RUNNER_TEMP/apkc-sdk34"
+          mkdir -p "$ANDROID_HOME/platforms" "$ANDROID_HOME/build-tools" "$RUNNER_TEMP/apkc-sdk-downloads"
+          curl -fsSL --retry 2 https://dl.google.com/android/repository/platform-34-ext7_r03.zip -o "$RUNNER_TEMP/apkc-sdk-downloads/platform34.zip"
+          echo '16fdb74c55e59ae3ef52def135aec713508467bd56d7dabcd8c9be31fa8b20f3  '"$RUNNER_TEMP/apkc-sdk-downloads/platform34.zip" | sha256sum -c -
+          curl -fsSL --retry 2 https://dl.google.com/android/repository/build-tools_r34-linux.zip -o "$RUNNER_TEMP/apkc-sdk-downloads/build-tools34.zip"
+          echo 'e858c4b60069d0431051b225d384413b1643e1289b00a4825aed347f25bd510f  '"$RUNNER_TEMP/apkc-sdk-downloads/build-tools34.zip" | sha256sum -c -
+          unzip -q "$RUNNER_TEMP/apkc-sdk-downloads/platform34.zip" -d "$ANDROID_HOME/platforms"
+          unzip -q "$RUNNER_TEMP/apkc-sdk-downloads/build-tools34.zip" -d "$RUNNER_TEMP/apkc-sdk-build-tools"
+          mv "$RUNNER_TEMP/apkc-sdk-build-tools/android-14" "$ANDROID_HOME/build-tools/34.0.0"
+          chmod +x "$ANDROID_HOME/build-tools/34.0.0/d8"
+          echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
+      - name: Materialize exact Dalvik source and build the DEX fixture
+        run: |
+          set -euo pipefail
+          sh laboratorio/materializar-preview.sh "$GITHUB_WORKSPACE" "$GITHUB_WORKSPACE/web"
+          mkdir -p evidence
+          laboratorio/fixtures/string-split/build.sh "$GITHUB_WORKSPACE/evidence/string-split-classes.dex" | tee evidence/dex-build.log
+          sha256sum evidence/string-split-classes.dex | tee evidence/dex-sha256.txt
+          "$ANDROID_HOME/build-tools/34.0.0/d8" --version | tee evidence/d8-version.txt
+          java laboratorio/fixtures/string-split/OpenJdkOracle.java | tee evidence/openjdk-oracle.log
+          printf '[abc]\n[, bc]\n[a, b]\n[a, b.c]\n' > evidence/openjdk-expected.log
+          diff -u evidence/openjdk-expected.log evidence/openjdk-oracle.log
+      - name: Run only the Java and decoded DEX regression
+        working-directory: web/apkc
+        env:
+          APKC_SPLIT_DEX: ${{ runner.temp }}/apkc-string-split-evidence/string-split-classes.dex
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/apkc-string-split-evidence"
+          cp "$GITHUB_WORKSPACE/evidence/string-split-classes.dex" "$APKC_SPLIT_DEX"
+          go test -count=1 -run '^(TestStringSplitMatchesJavaLeadingZeroWidthAndQuotedPatterns|TestStringSplitMatchesJavaFromD8Dex)$' -v . | tee "$GITHUB_WORKSPACE/evidence/go-test.log"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: dalvik-string-split-evidence
+          path: evidence/
+          retention-days: 7
