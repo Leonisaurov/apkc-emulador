@@ -138,6 +138,15 @@ public class FalloApp extends Exception {
 }
 `
 
+const fuenteFalloRuntimeApp = `package com.hola.contador;
+
+public class FalloRuntimeApp extends RuntimeException {
+    FalloRuntimeApp(String m) {
+        super(m);
+    }
+}
+`
+
 // fuenteCapturaPropia lanza y captura una MiExcepcion: el `getMessage` del catch tiene que devolver el
 // texto que recibió el constructor.
 const fuenteCapturaPropia = `package com.hola.contador;
@@ -163,8 +172,8 @@ public class CapturaPropia extends Activity {
 }
 `
 
-// fuenteSueltaPropia lanza una FalloApp que nadie captura: el error del modelo tiene que llevar su
-// tipo y su mensaje.
+// fuenteSueltaPropia conserva el caso inválido: Activity.onCreate no puede lanzar una excepción
+// comprobada que no capture ni declare.
 const fuenteSueltaPropia = `package com.hola.contador;
 
 import android.app.Activity;
@@ -179,18 +188,39 @@ public class SueltaPropia extends Activity {
 }
 `
 
+const fuenteSueltaRuntime = `package com.hola.contador;
+
+import android.app.Activity;
+import android.os.Bundle;
+
+public class SueltaRuntime extends Activity {
+    @Override
+    public void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        throw new FalloRuntimeApp("boomcustom");
+    }
+}
+`
+
 // TestElInterpreteConservaElMensajeDeUnaExcepcionPropia mide la jerarquía real y no el sufijo: una
-// excepción del proyecto que hereda de `Exception` se reconoce por su cadena de padres, guarda el
-// mensaje de su constructor y lo devuelve en `getMessage()`, y también lo enseña cuando nadie la
-// captura. Con la decisión por sufijo, las dos mitades se quedaban sin `boomcustom` y además salía el
-// aviso de que `getMessage` no estaba en los stubs.
+// excepción comprobada capturada conserva su mensaje; la no capturada que se ejecuta en onCreate es
+// no comprobada. La variante que lanza FalloApp directamente se conserva como control inválido.
 func TestElInterpreteConservaElMensajeDeUnaExcepcionPropia(t *testing.T) {
+	_, err := compilarProyectoJava([]fuenteJava{
+		{nombre: "R.java", contenido: rContador(t)},
+		{nombre: "FalloApp.java", contenido: fuenteFalloApp},
+		{nombre: "SueltaPropia.java", contenido: fuenteSueltaPropia},
+	}, jarDelSDK(t))
+	if err == nil || !strings.Contains(err.Error(), "excepción comprobada") || !strings.Contains(err.Error(), "FalloApp") {
+		t.Fatalf("el control Java inválido debía rechazar la excepción comprobada no capturada; error=%v", err)
+	}
 	d, err := readDex(dexDeFuentes(t,
 		fuenteJava{nombre: "R.java", contenido: rContador(t)},
 		fuenteJava{nombre: "MiExcepcion.java", contenido: fuenteMiExcepcion},
 		fuenteJava{nombre: "FalloApp.java", contenido: fuenteFalloApp},
+		fuenteJava{nombre: "FalloRuntimeApp.java", contenido: fuenteFalloRuntimeApp},
 		fuenteJava{nombre: "CapturaPropia.java", contenido: fuenteCapturaPropia},
-		fuenteJava{nombre: "SueltaPropia.java", contenido: fuenteSueltaPropia}))
+		fuenteJava{nombre: "SueltaRuntime.java", contenido: fuenteSueltaRuntime}))
 	if err != nil {
 		t.Fatalf("el dex de las excepciones propias no se relee: %v", err)
 	}
@@ -212,11 +242,11 @@ func TestElInterpreteConservaElMensajeDeUnaExcepcionPropia(t *testing.T) {
 	}
 
 	// sin captura: el error del modelo nombra el tipo y el mensaje
-	res, _ = ejecutaOnCreate(d, nil, "Lcom/hola/contador/SueltaPropia;")
+	res, _ = ejecutaOnCreate(d, nil, "Lcom/hola/contador/SueltaRuntime;")
 	if res.Error == "" {
 		t.Fatal("el onCreate lanza FalloApp y la ejecución no falló")
 	}
-	for _, parte := range []string{"FalloApp", "boomcustom"} {
+	for _, parte := range []string{"FalloRuntimeApp", "boomcustom"} {
 		if !strings.Contains(res.Error, parte) {
 			t.Errorf("el error %q no nombra %q", res.Error, parte)
 		}
