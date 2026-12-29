@@ -13,6 +13,7 @@ import (
 )
 
 const sha256ComposeNavigationFixture = "fe55cf2d3f473064996bcbcf172758e283233acd124d34457d12b9721b5d1284"
+const sha256ComposeNavigationReproFixture = "bb31c50b762aea3587a719abfd6aed28f4a7cb86951ce20712e04d9e51a00bb2"
 
 func verificaHashFixtureCompose(datos []byte) error {
 	actual := sha256.Sum256(datos)
@@ -218,6 +219,47 @@ func TestComposeNavigationReproFixturePublishesTypedRoute(t *testing.T) {
 	if !contieneTextoCompose(textosDeNodosCompose(nodos), "Detalle 7") ||
 		!contieneTextoCompose(textosDeNodosCompose(nodos), "Volver") {
 		t.Fatalf("Navigation click did not render details/7: %v", textosDeNodosCompose(nodos))
+	}
+}
+
+func TestComposeNavigationReproFixtureReturnsHomeAfterRealPop(t *testing.T) {
+	ruta := os.Getenv("APKC_COMPOSE_REPRO_APK")
+	if ruta == "" {
+		t.Skip("exporta APKC_COMPOSE_REPRO_APK con la fixture Kotlin/Compose reproducible")
+	}
+	contenido, err := os.ReadFile(ruta)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := fmt.Sprintf("%x", sha256.Sum256(contenido)); got != sha256ComposeNavigationReproFixture {
+		t.Fatalf("repro fixture SHA-256 = %s, want %s", got, sha256ComposeNavigationReproFixture)
+	}
+	modelo, err := modeloVistaDeAPKConPulsos(contenido, "", true,
+		[]string{"0xfd000001", "0xfd000002", "0xfd000001"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if modelo.Ejecucion == nil || modelo.Ejecucion.Error != "" {
+		t.Fatalf("preview execution error: %+v", modelo.Ejecucion)
+	}
+	var textos []string
+	var visita func(*nodoVista)
+	visita = func(n *nodoVista) {
+		if n == nil {
+			return
+		}
+		if n.Texto != "" {
+			textos = append(textos, n.Texto)
+		}
+		for _, hijo := range n.Hijos {
+			visita(hijo)
+		}
+	}
+	visita(modelo.Raiz)
+	if !contieneTextoCompose(textos, "Compose fixture") || !contieneTextoCompose(textos, "Pulsos: 1") ||
+		contieneTextoCompose(textos, "Detalle 7") || contieneTextoCompose(textos, "Volver") {
+		t.Fatalf("increment -> details/7 -> real pop did not return home with Pulsos: 1: clicks=%v texts=%v",
+			modelo.Ejecucion.Pulsaciones, textos)
 	}
 }
 

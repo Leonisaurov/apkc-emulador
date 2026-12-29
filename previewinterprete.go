@@ -11175,6 +11175,16 @@ func (m *maquinaDalvik) invoca(op byte, d *dexFile, idx uint32, palabras []int, 
 		tipos = append(tipos, p)
 		pos += anchoDe(p)
 	}
+	// Kotlin's `Iterable.reversed()` returns a new list in reverse iteration order. Navigation's
+	// DEX calls it on a modeled `ArrayDeque`; use the live contents so it processes the top
+	// back-stack entry first. Unknown collection implementations continue through their DEX body.
+	if esEstatico && ref.owner == "Lkotlin/collections/CollectionsKt;" && ref.name == "reversed" &&
+		proto == "(Ljava/lang/Iterable;)Ljava/util/List;" && len(vals) == 1 {
+		if elementos, modelada := elementosDeColeccionFramework(vals[0]); modelada {
+			slices.Reverse(elementos)
+			return &objetoDalvik{clase: "Ljava/util/ArrayList;", campos: map[string]any{}, lista: elementos}, nil
+		}
+	}
 	if !esEstatico && ref.name != "" && len(vals) == 0 {
 		if annotation, ok := receptor.(*objetoDalvik); ok && annotation != nil &&
 			annotation.campos["reflection.annotation"] == true {

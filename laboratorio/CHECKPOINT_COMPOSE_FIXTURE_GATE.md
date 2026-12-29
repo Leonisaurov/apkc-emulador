@@ -51,51 +51,43 @@ only `home`; preview selected that stale transition flow. Preferring the
 current back stack is the smallest synchronous preview fix. The new real-APK
 route test failed before the change and passes after it.
 
-The real DEX's `Volver` callback runs, but `popBackStack()` leaves the rendered
-output on `details/7`. A same-session trace shows the captured callback
-NavController and its `backQueue` are the same objects across forward and pop.
-After forward navigation the Kotlin `ArrayDeque` has raw `size=3`, with
-`elementData[0..2]` holding the graph, `home`, and detail entries. The first
-pop does not take an empty-queue path. DEX execution proceeds through
-`NavHostController.popBackStack()Z`, `NavController.popBackStack()Z`,
-`NavController.popBackStack(IZZ)Z`, `NavController.popBackStackInternal(IZZ)Z`,
-`NavController.executePopOperations(Ljava/util/List;Landroidx/navigation/NavDestination;ZZ)Z`,
-and `NavController.popBackStackInternal(Landroidx/navigation/Navigator;Landroidx/navigation/NavBackStackEntry;ZLkotlin/jvm/functions/Function1;)V`.
-That calls the `Navigator.popBackStack(NavBackStackEntry,Z)V` implementation on
-`ComposeNavGraphNavigator`, which throws
-`IllegalStateException: popBackStack was called with androidx.navigation.NavBackStackEntry which does not exist in back stack java.util.ArrayList`.
-No queue removal follows that exception. The provider maps `navigation` to
-`ComposeNavGraphNavigator` and `composable` to `ComposeNavigator`; both have a
-`NavControllerNavigatorState`. After forward navigation, the controller's
-current stack contains graph/home/detail, the graph navigator state's list
-contains the graph entry, and the Compose navigator state's list contains
-home/detail. The failure therefore occurs during navigator-owned membership,
-not because the controller deque is empty.
+The real DEX's `Volver` callback now returns to home in the same session. The
+trace narrowed the previous exception to reversed queue processing. Before the
+fix, `NavController.popBackStackInternal(IZZ)Z` saw the live Kotlin `ArrayDeque`
+in graph/home/detail order and called the DEX method
+`kotlin.collections.CollectionsKt.reversed(Iterable): List`. Its returned list
+still had graph/home/detail order. The method then built navigator operations
+`[ComposeNavGraphNavigator, ComposeNavigator, ComposeNavigator]` and passed the
+top detail entry (`details/{itemId}`, navigator `composable`) with the first,
+graph navigator to `executePopOperations`. That navigator's DEX state only
+owned the graph entry, so `List.contains(detailEntry)` threw the observed
+`IllegalStateException`.
 
-A temporary trace confirmed that the failing path calls `List.contains` on an
-`ArrayList`-backed state list with a distinct `NavBackStackEntry` reference.
-The interpreter's old contains stub compared map-key representations, which
-can use identity rather than the guest `List.equals` contract. A trial change
-made `List.contains` delegate to the guest `indexOf` implementation (identity,
-then guest `equals(Object)`); the actual same-session DEX sequence
-increment -> `Detalle 7` -> `Volver` still threw the same exception and rendered
-`[Detalle 7, Volver]`. The change was reverted because it did not establish a
-repair. The exact entry object/equals result at the failing membership call
-remains unproven, so no safe fix or return-to-home pass is claimed.
+A temporary trace also confirmed provider lookups themselves were correct:
+`navigation` returned `ComposeNavGraphNavigator`, and `composable` returned
+`ComposeNavigator`. The controller queue was not empty and the failure was not
+an entry-equality defect. A generic `List.contains`/`indexOf` trial did not
+change the failing result and was reverted. The narrow production fix now
+implements Kotlin `CollectionsKt.reversed(Iterable): List` over modeled
+collections by copying their live elements and reversing that copy; unknown
+collections continue through the existing DEX path. This preserves the
+collection contents and order contract without rebuilding navigation state.
+
+Regression evidence: before the fix, the new pinned-APK test failed on the
+same-session sequence increment -> `Detalle 7` -> `Volver`, leaving
+`[Detalle 7, Volver]`. After the fix it passes and asserts home, `Pulsos: 1`,
+and no `Detalle 7` or `Volver`. The APK SHA-256 is
+`bb31c50b762aea3587a719abfd6aed28f4a7cb86951ce20712e04d9e51a00bb2`.
 
 The historical APK was unavailable in the authorized workspace, so its exact
 behavior remains unverified. No device/browser/full Compose claim is made.
 
 ## Next milestone
 
-Trace the exact `NavBackStackEntry` passed into `ComposeNavGraphNavigator`'s
-membership check, the navigator-owned list contents, and the invoked DEX
-`equals(Object)` path. Identify the first mismatch before changing semantics.
-Do not rebuild the list from StateFlow data. Keep the same-session return-to-home
-regression as a diagnostic until that membership fix is demonstrated; require
-`Compose fixture`, `Pulsos: 1`, and absence of `Detalle 7`/`Volver` after pop.
-Re-run the historical APK only if its authorized artifact becomes available;
-keep broader device/browser qualification separate.
+The locally focused DEX/preview gate now covers the same-session return path.
+The historical APK artifact is still unavailable, and this does not qualify a
+browser or Android device. Keep Studio/Web pins unchanged until those separate
+integration gates are run against this source.
 
 ## Combined candidate
 
@@ -104,6 +96,9 @@ keep broader device/browser qualification separate.
 `String.split` line ending at `42c99bfec9185483e413f22536c8c2c634b8a0a0`.
 Their common emulator base is `6d7b6269b1b624a46d89f383ce590436468b9619`.
 The edits to `previewinterprete.go` are in separate regions; the merge was
-clean. The combined candidate passes six existing Compose DEX gates, both
-real-APK state/route gates, and the synthetic plus four D8-decoded String.split
-cases. It remains an isolated candidate, not a pin change or merge to main.
+clean. The combined candidate passes six existing Compose DEX gates, real-APK state,
+route, and same-session pop gates, and the synthetic plus four D8-decoded
+String.split cases from DEX SHA-256
+`9f6b163285dd5e9f5a57e332cadc387f655e27e4a63231e6673d0f1a1070aa49` (see
+`CHECKPOINT_STRING_SPLIT.md`). It remains an isolated candidate, not a pin
+change or merge to main.
