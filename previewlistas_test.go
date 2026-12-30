@@ -370,6 +370,31 @@ func TestElPreviewPintaUnaListaConSuAdaptador(t *testing.T) {
 	}
 }
 
+// TestMetadataImportacionNoEjecutaElAPK asegura que la ficha del registro sale de los mismos bytes
+// sin llamar a onCreate: paquete, etiqueta y versión están disponibles antes de abrir la aplicación.
+func TestMetadataImportacionNoEjecutaElAPK(t *testing.T) {
+	apk := apkDeListas(t)
+	modelo, err := modeloVistaDeAPKConOpciones(apk, opcionesPreview{sinEjecutar: true})
+	if err != nil {
+		t.Fatalf("el parseo de metadata falló: %v", err)
+	}
+	if modelo.Paquete != "com.hola.listas" || modelo.Nombre != "Listas" ||
+		modelo.Ejecucion != nil {
+		t.Fatalf("metadata previa a ejecutar incorrecta: paquete=%q nombre=%q ejecución=%+v",
+			modelo.Paquete, modelo.Nombre, modelo.Ejecucion)
+	}
+	if modelo.VersionCode != 0 {
+		t.Errorf("versionCode=%d; la fixture no declara versionCode y se esperaba el valor por defecto", modelo.VersionCode)
+	}
+	conEjecucion, err := modeloVistaDeAPKConOpciones(apk, opcionesPreview{})
+	if err != nil {
+		t.Fatalf("el preview normal falló: %v", err)
+	}
+	if conEjecucion.Nombre != "" {
+		t.Errorf("el campo extra de importación apareció en preview normal: %q", conEjecucion.Nombre)
+	}
+}
+
 // fuenteMainNotas es el esqueleto del bloc de notas de la plantilla: el adaptador se reconstruye
 // con una copia del arreglo en cada cambio, y el primer `redibujar` recibe un String[0]. Ese arreglo
 // vacío es el que dejaba `elementos` nulo y hacía fallar al getCount del framework (§335).

@@ -12,13 +12,10 @@ import (
 )
 
 func TestVolcadoConservaLasAppsDeLaRom(t *testing.T) {
-	apps := []appRomJSON{
-		{Paquete: "org.ejemplo.notas", Etiqueta: "Notas reales", Actividad: ".NotasActivity"},
-		{Paquete: "org.ejemplo.galeria", Etiqueta: "Galería real", Actividad: ".GaleriaActivity"},
-	}
+	apps, bytesPorRuta := appsDePruebaConBytes("org.ejemplo.notas", "org.ejemplo.galeria")
 
 	t.Run("dos apps de la página sobreviven al volcado", func(t *testing.T) {
-		rom, err := cargaRom(ficheroRomDePrueba(t, romJSONConApps(t, apps, true)), nil, "")
+		rom, err := cargarRomConBytesDePrueba(t, apps, bytesPorRuta)
 		if err != nil {
 			t.Fatalf("cargaRom con apps: %v", err)
 		}

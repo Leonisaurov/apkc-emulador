@@ -32,9 +32,11 @@ import (
 	"archive/zip"
 	"bytes"
 	"compress/zlib"
+	"crypto/sha256"
 	"debug/elf"
 	"encoding/base64"
 	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -356,16 +358,20 @@ func (n *nodoVista) estaGone() bool { return n.visibilidad == vistaGone }
 // modeloVista es el JSON que sale por stdout. `aproximado` viaja en verdadero siempre: los
 // rectángulos son una estimación y el consumidor no tiene que adivinarlo.
 type modeloVista struct {
-	ContratoVersion int                   `json:"contractVersion"`
-	Paquete         string                `json:"paquete"`
-	Version         string                `json:"version,omitempty"`
-	Actividad       string                `json:"actividad,omitempty"`
-	Layout          string                `json:"layout"`
-	Pantalla        rectVista             `json:"pantalla"`
-	Configuracion   *configuracionPreview `json:"configuracion,omitempty"`
-	Aproximado      bool                  `json:"aproximado"`
-	Nodos           int                   `json:"nodos"`
-	Ejecucion       *resultadoEjecucion   `json:"ejecucion,omitempty"`
+	ContratoVersion int    `json:"contractVersion"`
+	Paquete         string `json:"paquete"`
+	Version         string `json:"version,omitempty"`
+	// Nombre y VersionCode solo se publican en --sin-ejecutar. La importación usa esa salida
+	// para registrar metadata del APK antes de la primera ejecución de onCreate.
+	Nombre        string                `json:"nombre,omitempty"`
+	VersionCode   int32                 `json:"versionCode,omitempty"`
+	Actividad     string                `json:"actividad,omitempty"`
+	Layout        string                `json:"layout"`
+	Pantalla      rectVista             `json:"pantalla"`
+	Configuracion *configuracionPreview `json:"configuracion,omitempty"`
+	Aproximado    bool                  `json:"aproximado"`
+	Nodos         int                   `json:"nodos"`
+	Ejecucion     *resultadoEjecucion   `json:"ejecucion,omitempty"`
 	// DexCargados contiene las entradas DEX que el lector abrió y parseó correctamente, en el orden
 	// numérico de ART. No significa que todas sus instrucciones se hayan ejecutado.
 	DexCargados []string `json:"dexCargados,omitempty"`
@@ -1008,9 +1014,39 @@ type romEntrada struct {
 // `actividad` se conserva con la fila para quien abra la app desde el PackageManager; el emulador
 // actual solo necesita el paquete y la etiqueta para poblar `getInstalledPackages`.
 type appRomJSON struct {
-	Paquete   string `json:"paquete"`
-	Etiqueta  string `json:"etiqueta"`
-	Actividad string `json:"actividad"`
+	Paquete     string `json:"paquete"`
+	Etiqueta    string `json:"etiqueta"`
+	Actividad   string `json:"actividad"`
+	Version     string `json:"version,omitempty"`
+	VersionCode int32  `json:"versionCode,omitempty"`
+	Ruta        string `json:"ruta"`
+	SHA256      string `json:"sha256"`
+}
+
+func paqueteAndroidValido(paquete string) bool {
+	partes := strings.Split(paquete, ".")
+	if len(partes) < 2 {
+		return false
+	}
+	for _, parte := range partes {
+		if parte == "" {
+			return false
+		}
+		for i, r := range parte {
+			if !(r == '_' || r >= 'A' && r <= 'Z' || r >= 'a' && r <= 'z' || i > 0 && r >= '0' && r <= '9') {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func regexpSHA256(valor string) bool {
+	if len(valor) != 64 {
+		return false
+	}
+	_, err := hex.DecodeString(valor)
+	return err == nil
 }
 
 // romJSON es el formato versionable de rom.json.
@@ -1190,6 +1226,13 @@ func (m *maquinaDalvik) cargaRespuestasRed() {
 // sembrada: los campos que la página omite (versión, usuario, almacenamiento, reglas, árbol)
 // conservan su valor canónico, así que una ROM parcial con solo `apps` sigue siendo ejecutable.
 func cargaRom(ruta string, permisos []string, guardar string) (*romDalvik, error) {
+	return cargaRomConLector(ruta, permisos, guardar, os.ReadFile)
+}
+
+// cargaRomConLector deja falsable la lectura de APKs instalados sin escribir fuera del árbol de
+// pruebas. En producción `cargaRom` usa el filesystem del worker, que apunta a OPFS.
+func cargaRomConLector(ruta string, permisos []string, guardar string,
+	leerAPK func(string) ([]byte, error)) (*romDalvik, error) {
 	// La sembrada es la base en los dos caminos. json.Unmarshal no toca los campos ausentes del
 	// JSON que se lee a continuación, por eso deserializar el fichero encima deja lo canónico intacto.
 	var j romJSON
@@ -1249,8 +1292,33 @@ func cargaRom(ruta string, permisos []string, guardar string) (*romDalvik, error
 	if j.Apps != nil {
 		r.appsDefinidas = true
 		for _, a := range *j.Apps {
+			if !paqueteAndroidValido(a.Paquete) || strings.TrimSpace(a.Etiqueta) == "" {
+				return nil, fmt.Errorf("la ROM contiene metadata de paquete/etiqueta vacía o inválida")
+			}
+			if a.Ruta == "" || path.Clean(a.Ruta) != a.Ruta ||
+				!strings.HasPrefix(a.Ruta, "/sdk/instaladas/") ||
+				!regexpSHA256(a.SHA256) {
+				return nil, fmt.Errorf("la ROM no trae ruta y SHA-256 verificables para %q", a.Paquete)
+			}
+			apk, err := leerAPK(a.Ruta)
+			if err != nil {
+				return nil, fmt.Errorf("la ROM no puede leer el APK de %q: %w", a.Paquete, err)
+			}
+			suma := sha256.Sum256(apk)
+			if fmt.Sprintf("%x", suma) != strings.ToLower(a.SHA256) {
+				return nil, fmt.Errorf("los bytes del APK de %q no coinciden con la ROM", a.Paquete)
+			}
+			guest := "/data/app/" + a.Paquete + "/base.apk"
+			for dir := path.Dir(guest); dir != "." && dir != "/"; dir = path.Dir(dir) {
+				if r.arbol[dir] == nil {
+					r.pone(dir, true, "")
+				}
+			}
+			r.poneBinario(guest, apk)
 			r.apps = append(r.apps, appInstaladaSembrada{
 				paquete: a.Paquete, etiqueta: a.Etiqueta, actividad: a.Actividad,
+				version: a.Version, versionCode: a.VersionCode, apkRuta: guest,
+				ruta: a.Ruta, sha256: strings.ToLower(a.SHA256),
 			})
 		}
 	}
@@ -1518,6 +1586,8 @@ func (r *romDalvik) volcado() []byte {
 		for _, a := range r.apps {
 			apps = append(apps, appRomJSON{
 				Paquete: a.paquete, Etiqueta: a.etiqueta, Actividad: a.actividad,
+				Version: a.version, VersionCode: a.versionCode,
+				Ruta: a.ruta, SHA256: a.sha256,
 			})
 		}
 		j.Apps = &apps
@@ -2185,6 +2255,10 @@ func modeloVistaDeAPKConOpciones(datos []byte, o opcionesPreview) (*modeloVista,
 		modelo.Actividad = nombreActividad
 	}
 	etiquetaApp := etiquetaDeLaApp(arbolManifiesto, ctxManifiesto)
+	if o.sinEjecutar {
+		modelo.Nombre = etiquetaApp
+		modelo.VersionCode = versionCode
+	}
 	temaManifiesto := temaDelManifiesto(arbolManifiesto, nombreActividad, modelo.Paquete, ctxManifiesto)
 	if tabla != nil {
 		tabla.temaManifiesto = temaManifiesto

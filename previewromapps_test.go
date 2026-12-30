@@ -6,13 +6,42 @@ package main
 // vacío se respeta como respuesta legítima. Sin el campo se mantiene la lista sembrada antigua.
 
 import (
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
 )
+
+func appsDePruebaConBytes(paquetes ...string) ([]appRomJSON, map[string][]byte) {
+	apps := make([]appRomJSON, 0, len(paquetes))
+	bytesPorRuta := make(map[string][]byte, len(paquetes))
+	for i, paquete := range paquetes {
+		apk := []byte("APK de prueba " + paquete)
+		ruta := fmt.Sprintf("/sdk/instaladas/test/apps/%d.apk", i)
+		suma := sha256.Sum256(apk)
+		apps = append(apps, appRomJSON{Paquete: paquete, Etiqueta: "Etiqueta " + paquete,
+			Actividad: ".MainActivity", Version: "1.2", VersionCode: 12,
+			Ruta: ruta, SHA256: fmt.Sprintf("%x", suma)})
+		bytesPorRuta[ruta] = apk
+	}
+	return apps, bytesPorRuta
+}
+
+func cargarRomConBytesDePrueba(t *testing.T, apps []appRomJSON, bytesPorRuta map[string][]byte) (*romDalvik, error) {
+	t.Helper()
+	return cargaRomConLector(ficheroRomDePrueba(t, romJSONConApps(t, apps, true)), nil, "",
+		func(ruta string) ([]byte, error) {
+			bytes, ok := bytesPorRuta[ruta]
+			if !ok {
+				return nil, fmt.Errorf("falta fixture: %s", ruta)
+			}
+			return append([]byte(nil), bytes...), nil
+		})
+}
 
 // ficheroRomDePrueba escribe una ROM pequeña en disco, nunca en /tmp: el escritorio tiene una
 // tmpfs con cuota y un cat de un kilobyte puede fallar con `disk quota exceeded`.
@@ -84,11 +113,8 @@ func paquetesDelPackageManager(t *testing.T, m *maquinaDalvik) []*objetoDalvik {
 }
 
 func TestAppsDelJsonAlimentanAlPackageManager(t *testing.T) {
-	apps := []appRomJSON{
-		{Paquete: "org.ejemplo.notas", Etiqueta: "Notas reales", Actividad: ".NotasActivity"},
-		{Paquete: "org.ejemplo.galeria", Etiqueta: "Galería real", Actividad: ".GaleriaActivity"},
-	}
-	rom, err := cargaRom(ficheroRomDePrueba(t, romJSONConApps(t, apps, true)), nil, "")
+	apps, bytesPorRuta := appsDePruebaConBytes("org.ejemplo.notas", "org.ejemplo.galeria")
+	rom, err := cargarRomConBytesDePrueba(t, apps, bytesPorRuta)
 	if err != nil {
 		t.Fatalf("cargaRom con apps: %v", err)
 	}
@@ -99,6 +125,13 @@ func TestAppsDelJsonAlimentanAlPackageManager(t *testing.T) {
 	if rom.apps[1].actividad != apps[1].Actividad {
 		t.Errorf("la actividad de la segunda app es %q y se esperaba %q",
 			rom.apps[1].actividad, apps[1].Actividad)
+	}
+	for _, app := range apps {
+		guest := "/data/app/" + app.Paquete + "/base.apk"
+		nodo := rom.arbol[guest]
+		if nodo == nil || !nodo.binario || string(nodo.bytes) != string(bytesPorRuta[app.Ruta]) {
+			t.Errorf("sourceDir %q no expone los mismos bytes que %q: %#v", guest, app.Ruta, nodo)
+		}
 	}
 
 	m := maquinaDeStubs()
@@ -219,6 +252,19 @@ func TestRomSinAppsConservaLaListaSembrada(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestAppsRegistradasRechazanBytesAusentesYCambiados(t *testing.T) {
+	apps, bytesPorRuta := appsDePruebaConBytes("org.ejemplo.instalada")
+	if _, err := cargarRomConBytesDePrueba(t, apps, map[string][]byte{}); err == nil ||
+		!strings.Contains(err.Error(), "no puede leer el APK") {
+		t.Fatalf("bytes ausentes debían fallar cerrados, err=%v", err)
+	}
+	bytesPorRuta[apps[0].Ruta] = []byte("bytes alterados")
+	if _, err := cargarRomConBytesDePrueba(t, apps, bytesPorRuta); err == nil ||
+		!strings.Contains(err.Error(), "no coinciden") {
+		t.Fatalf("bytes cambiados debían fallar por SHA-256, err=%v", err)
 	}
 }
 

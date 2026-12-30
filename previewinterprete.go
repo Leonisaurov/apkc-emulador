@@ -1798,9 +1798,14 @@ const codigoPeticionHelper int32 = -1
 // campo `apps` del JSON cuando la ROM lo trae (las apps instaladas reales de la página); sin ese
 // campo se usa la lista sembrada de compatibilidad, que es contenido literal del oráculo del cell.
 type appInstaladaSembrada struct {
-	paquete   string
-	etiqueta  string
-	actividad string
+	paquete     string
+	etiqueta    string
+	actividad   string
+	version     string
+	versionCode int32
+	apkRuta     string
+	ruta        string
+	sha256      string
 }
 
 // appsSembradas son las seis apps de la ROM sin `apps`, conservadas para las pruebas antiguas y para
@@ -1828,18 +1833,27 @@ func appsDelPackageManager(m *maquinaDalvik) []appInstaladaSembrada {
 // paqueteSembrado arma el `PackageInfo` y su `ApplicationInfo` con las claves de campo que el dex
 // lee por `iget`: el paquete, la etiqueta y una ruta con forma de apk, sin tocar ningún fichero.
 func paqueteSembrado(app appInstaladaSembrada) *objetoDalvik {
-	ruta := "/data/app/" + app.paquete + "/base.apk"
+	ruta := app.apkRuta
+	if ruta == "" {
+		ruta = "/data/app/" + app.paquete + "/base.apk"
+	}
 	info := applicationInfoSembrada(app)
 	return &objetoDalvik{clase: "Landroid/content/pm/PackageInfo;", campos: map[string]any{
 		"Landroid/content/pm/PackageInfo;.packageName":     cadenaObjeto(app.paquete),
 		"Landroid/content/pm/PackageInfo;.applicationInfo": info,
+		"Landroid/content/pm/PackageInfo;.versionName":     cadenaObjeto(app.version),
+		"Landroid/content/pm/PackageInfo;.versionCode":     app.versionCode,
+		"Landroid/content/pm/PackageInfo;.longVersionCode": int64(app.versionCode),
 		"Landroid/content/pm/PackageInfo;.sourceDir":       cadenaObjeto(ruta),
 		"app.actividad": cadenaObjeto(app.actividad),
 	}}
 }
 
 func applicationInfoSembrada(app appInstaladaSembrada) *objetoDalvik {
-	ruta := "/data/app/" + app.paquete + "/base.apk"
+	ruta := app.apkRuta
+	if ruta == "" {
+		ruta = "/data/app/" + app.paquete + "/base.apk"
+	}
 	return &objetoDalvik{clase: "Landroid/content/pm/ApplicationInfo;", campos: map[string]any{
 		"app.etiqueta": app.etiqueta,
 		"Landroid/content/pm/ApplicationInfo;.packageName":     cadenaObjeto(app.paquete),
@@ -18560,7 +18574,11 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 		if len(vals) >= 1 && obj != nil && es("Landroid/content/pm/PackageManager;") {
 			ruta := textoDe(vals[0])
 			for _, instalada := range appsDelPackageManager(m) {
-				if ruta == "/data/app/"+instalada.paquete+"/base.apk" {
+				apkRuta := instalada.apkRuta
+				if apkRuta == "" {
+					apkRuta = "/data/app/" + instalada.paquete + "/base.apk"
+				}
+				if ruta == apkRuta {
 					return paqueteSembrado(instalada), true, nil
 				}
 			}
