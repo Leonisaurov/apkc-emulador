@@ -1829,17 +1829,22 @@ func appsDelPackageManager(m *maquinaDalvik) []appInstaladaSembrada {
 // lee por `iget`: el paquete, la etiqueta y una ruta con forma de apk, sin tocar ningún fichero.
 func paqueteSembrado(app appInstaladaSembrada) *objetoDalvik {
 	ruta := "/data/app/" + app.paquete + "/base.apk"
-	info := &objetoDalvik{clase: "Landroid/content/pm/ApplicationInfo;", campos: map[string]any{
-		"app.etiqueta": app.etiqueta,
-		"Landroid/content/pm/ApplicationInfo;.packageName":     cadenaObjeto(app.paquete),
-		"Landroid/content/pm/ApplicationInfo;.sourceDir":       cadenaObjeto(ruta),
-		"Landroid/content/pm/ApplicationInfo;.publicSourceDir": cadenaObjeto(ruta),
-	}}
+	info := applicationInfoSembrada(app)
 	return &objetoDalvik{clase: "Landroid/content/pm/PackageInfo;", campos: map[string]any{
 		"Landroid/content/pm/PackageInfo;.packageName":     cadenaObjeto(app.paquete),
 		"Landroid/content/pm/PackageInfo;.applicationInfo": info,
 		"Landroid/content/pm/PackageInfo;.sourceDir":       cadenaObjeto(ruta),
 		"app.actividad": cadenaObjeto(app.actividad),
+	}}
+}
+
+func applicationInfoSembrada(app appInstaladaSembrada) *objetoDalvik {
+	ruta := "/data/app/" + app.paquete + "/base.apk"
+	return &objetoDalvik{clase: "Landroid/content/pm/ApplicationInfo;", campos: map[string]any{
+		"app.etiqueta": app.etiqueta,
+		"Landroid/content/pm/ApplicationInfo;.packageName":     cadenaObjeto(app.paquete),
+		"Landroid/content/pm/ApplicationInfo;.sourceDir":       cadenaObjeto(ruta),
+		"Landroid/content/pm/ApplicationInfo;.publicSourceDir": cadenaObjeto(ruta),
 	}}
 }
 
@@ -18006,11 +18011,20 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			}
 		}
 		if len(vals) == 2 && obj != nil && es("Landroid/content/pm/PackageManager;") &&
-			proto == "(Ljava/lang/String;I)Landroid/content/pm/ApplicationInfo;" &&
-			textoDe(vals[0]) == m.apkPackage {
-			if info := applicationInfoDelApk(m); info != nil {
-				return info, true, nil
+			proto == "(Ljava/lang/String;I)Landroid/content/pm/ApplicationInfo;" {
+			paquete := textoDe(vals[0])
+			if paquete == m.apkPackage {
+				if info := applicationInfoDelApk(m); info != nil {
+					return info, true, nil
+				}
 			}
+			for _, instalada := range appsDelPackageManager(m) {
+				if instalada.paquete == paquete {
+					return applicationInfoSembrada(instalada), true, nil
+				}
+			}
+			return nil, true, nuevaExcepcion("Landroid/content/pm/PackageManager$NameNotFoundException;",
+				"Package %s was not found", paquete)
 		}
 	case "getPackageInfo":
 		if len(vals) == 2 && obj != nil && es("Landroid/content/pm/PackageManager;") &&
@@ -18498,6 +18512,19 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 				lista: make([]any, 0, len(apps))}
 			for _, instalada := range apps {
 				lista.lista = append(lista.lista, paqueteSembrado(instalada))
+			}
+			return lista, true, nil
+		}
+	case "getInstalledApplications":
+		// La misma instantánea explícita de la ROM alimenta getInstalledPackages y
+		// getInstalledApplications. No consulta el host ni rellena `apps: []` con paquetes de ejemplo.
+		if len(vals) == 1 && obj != nil && es("Landroid/content/pm/PackageManager;") &&
+			proto == "(I)Ljava/util/List;" {
+			apps := appsDelPackageManager(m)
+			lista := &objetoDalvik{clase: "Ljava/util/ArrayList;", campos: map[string]any{},
+				lista: make([]any, 0, len(apps))}
+			for _, instalada := range apps {
+				lista.lista = append(lista.lista, applicationInfoSembrada(instalada))
 			}
 			return lista, true, nil
 		}

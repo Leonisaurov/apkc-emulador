@@ -128,6 +128,34 @@ func TestAppsDelJsonAlimentanAlPackageManager(t *testing.T) {
 			t.Errorf("la etiqueta de la fila %d es %v (ok=%v, err=%v) y se esperaba %q",
 				i, rotulo, ok, err, apps[i].Etiqueta)
 		}
+		infoDirecta, ok, err := m.intentaStub([]string{"Landroid/content/pm/PackageManager;"},
+			"getApplicationInfo", "(Ljava/lang/String;I)Landroid/content/pm/ApplicationInfo;",
+			[]any{cadenaObjeto(apps[i].Paquete), int32(0)}, pm)
+		infoAplicacion, esInfo := infoDirecta.(*objetoDalvik)
+		if err != nil || !ok || !esInfo || textoDe(infoAplicacion.campos["Landroid/content/pm/ApplicationInfo;.packageName"]) != apps[i].Paquete {
+			t.Errorf("getApplicationInfo(%q) no devolvió la fila registrada: info=%v ok=%v err=%v",
+				apps[i].Paquete, infoDirecta, ok, err)
+		}
+	}
+	instaladas, ok, err := m.intentaStub([]string{"Landroid/content/pm/PackageManager;"},
+		"getInstalledApplications", "(I)Ljava/util/List;", []any{int32(0)}, pm)
+	listaInstaladas, esLista := instaladas.(*objetoDalvik)
+	if err != nil || !ok || !esLista || len(listaInstaladas.lista) != len(apps) {
+		t.Fatalf("getInstalledApplications: filas=%v ok=%v err=%v", instaladas, ok, err)
+	}
+	for i, valor := range listaInstaladas.lista {
+		info, esInfo := valor.(*objetoDalvik)
+		if !esInfo || textoDe(info.campos["Landroid/content/pm/ApplicationInfo;.packageName"]) != apps[i].Paquete ||
+			textoDe(info.campos["Landroid/content/pm/ApplicationInfo;.sourceDir"]) !=
+				"/data/app/"+apps[i].Paquete+"/base.apk" {
+			t.Errorf("getInstalledApplications fila %d no conserva paquete/ruta: %v", i, valor)
+		}
+	}
+	if _, ok, err := m.intentaStub([]string{"Landroid/content/pm/PackageManager;"},
+		"getApplicationInfo", "(Ljava/lang/String;I)Landroid/content/pm/ApplicationInfo;",
+		[]any{cadenaObjeto("org.inexistente.app"), int32(0)}, pm); !ok || err == nil {
+		t.Errorf("getApplicationInfo de un paquete ausente debía devolver NameNotFoundException: ok=%v err=%v",
+			ok, err)
 	}
 
 	// Falsación: ninguna de las seis apps inventadas puede colarse en la lista de la página.
