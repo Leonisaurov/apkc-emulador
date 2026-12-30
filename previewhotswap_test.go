@@ -458,6 +458,95 @@ func TestElHotSwapInterpretaElCuerpoNuevoContraSuPropioDex(t *testing.T) {
 	}
 }
 
+// TestElHotSwapDeClaseResuelveMethodIdsContraElDexNuevo cubre el intercambio de clase completa
+// cuando cambia el orden de method_ids. El dex viejo antepone una clase con métodos; el nuevo solo
+// declara Etiqueta. `eco()` llama a `texto()` por un method_idx del dex nuevo y ambos cuerpos usan
+// su propio string pool. Una sesión que reutilice índices del dex viejo devuelve la cadena errónea
+// o rechaza el método antes de publicar el intercambio.
+func TestElHotSwapDeClaseResuelveMethodIdsContraElDexNuevo(t *testing.T) {
+	const clase = "Lcom/hola/Etiqueta;"
+	const protoTexto = "()Ljava/lang/String;"
+	const fuenteAntes = `package com.hola;
+public class Antes {
+    public int primero() { return 7; }
+    public int segundo() { return primero() + 1; }
+}
+`
+	const fuenteVieja = `package com.hola;
+public class Etiqueta {
+    public String texto() { return "viejo"; }
+    public String eco() { return texto(); }
+}
+`
+	const fuenteNueva = `package com.hola;
+public class Etiqueta {
+    public String texto() { return "nuevo"; }
+    public String eco() { return texto(); }
+}
+`
+	d1, err := readDex(dexDeFuentes(t,
+		fuenteJava{nombre: "Antes.java", contenido: fuenteAntes},
+		fuenteJava{nombre: "Etiqueta.java", contenido: fuenteVieja},
+	))
+	if err != nil {
+		t.Fatalf("el dex de sesión no se lee: %v", err)
+	}
+	d2, err := readDex(dexDeFuentes(t,
+		fuenteJava{nombre: "Etiqueta.java", contenido: fuenteNueva},
+	))
+	if err != nil {
+		t.Fatalf("el dex nuevo no se lee: %v", err)
+	}
+	if err := d1.Integrity(); err != nil {
+		t.Fatalf("el dex de sesión no conserva sus sellos: %v", err)
+	}
+	if err := d2.Integrity(); err != nil {
+		t.Fatalf("el dex nuevo no conserva sus sellos: %v", err)
+	}
+	idx := func(d *dexFile, nombre, proto string) uint32 {
+		t.Helper()
+		cds, err := d.methodsDeCadaClase()
+		if err != nil {
+			t.Fatalf("class_data inválido: %v", err)
+		}
+		for _, em := range append(append([]encodedMethod{}, cds[clase].directs...), cds[clase].virtuals...) {
+			ref := d.methods[em.methodIdx]
+			if ref.name == nombre && descDeProto(ref.proto) == proto {
+				return em.methodIdx
+			}
+		}
+		t.Fatalf("no aparece %s%s en method_ids del dex", nombre, proto)
+		return 0
+	}
+	if antes, nuevo := idx(d1, "texto", protoTexto), idx(d2, "texto", protoTexto); antes == nuevo {
+		t.Fatalf("la fixture no cambia el method_idx: ambos dex usan %d", antes)
+	}
+	prog, err := cargaPrograma(d1)
+	if err != nil {
+		t.Fatalf("el programa de sesión no carga: %v", err)
+	}
+	m := nuevaMaquina(prog, nil)
+	o := &objetoDalvik{clase: clase, campos: map[string]any{}}
+	llama := func(nombre string) any {
+		t.Helper()
+		return llamaProyecto(t, m, clase, nombre, protoTexto, o)
+	}
+	if got := llama("eco"); got != "viejo" {
+		t.Fatalf("antes del swap eco() = %v, se esperaba viejo", got)
+	}
+	resultados, err := m.intercambiaClase(d2, clase)
+	if err != nil {
+		t.Fatalf("el swap completo rechazó índices válidos del dex nuevo: %v", err)
+	}
+	if len(resultados) != 3 { // constructor, texto y eco
+		t.Fatalf("el swap completo instaló %d métodos, se esperaban 3: %+v", len(resultados), resultados)
+	}
+	if got := llama("eco"); got != "nuevo" {
+		t.Fatalf("después del swap eco() = %v, se esperaba nuevo; referencias de método/string cruzadas entre dexes", got)
+	}
+	t.Logf("method_idx texto: %d -> %d; swap de clase completa conservó referencias y devolvió nuevo", idx(d1, "texto", protoTexto), idx(d2, "texto", protoTexto))
+}
+
 // offsetDeCodeItem da la posición del code_item de un método en el fichero, que es lo que hay que
 // tocar para fabricar un módulo roto sin inventarse bytes.
 func offsetDeCodeItem(t *testing.T, d *dexFile, clase, nombre, proto string) uint32 {
