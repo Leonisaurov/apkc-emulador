@@ -191,7 +191,9 @@ func (f filesystemVirtualDalvik) WriteProcessFile(ruta string, data []byte, mode
 		nodo.modo = mode & 0o777
 	}
 	nodo.binario = true
-	nodo.bytes = append(nodo.bytes[:0], data...)
+	// Published ROM bytes can be leased by an active share offer. Replace
+	// backing storage on every write, even when the file has the same size.
+	nodo.bytes = append([]byte(nil), data...)
 	nodo.contenido = ""
 	rom.modificada = true
 	return nil

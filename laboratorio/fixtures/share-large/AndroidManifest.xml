@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="org.apkc.fixture.share">
+  <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="28"/>
+  <application android:label="Synthetic Android file share" android:theme="@android:style/Theme.Material.Light.NoActionBar">
+    <activity android:name=".Entry" android:exported="true">
+      <intent-filter>
+        <action android:name="android.intent.action.MAIN"/>
+        <category android:name="android.intent.category.LAUNCHER"/>
+      </intent-filter>
+    </activity>
+    <provider android:name="android.support.v4.content.FileProvider"
+              android:authorities="org.apkc.fixture.share.fixtureprovider"
+              android:exported="false" android:grantUriPermissions="true">
+      <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/paths"/>
+    </provider>
+  </application>
+</manifest>

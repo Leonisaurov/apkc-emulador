@@ -8,11 +8,15 @@ import (
 	"path"
 	"strconv"
 	"strings"
+	"time"
 	"unicode"
 )
 
 const (
-	maxArchivoCompartido     = 4 << 20
+	maxArchivoCompartido     = 16 << 20
+	maxBytesOfertasVentana   = 2 * maxArchivoCompartido
+	maxIntentosOfertaVentana = 32
+	ventanaOfertas           = 5 * time.Second
 	maxBloqueCompartido      = 256 << 10
 	leerArchivoCompartido    = "--leer-archivo-compartido"
 	retirarArchivoCompartido = "--retirar-archivo-compartido"
@@ -24,18 +28,45 @@ type archivoCompartidoVista struct {
 	Nombre string `json:"nombre"`
 	Tipo   string `json:"tipo"`
 	Bytes  int    `json:"bytes"`
-	SHA256 string `json:"sha256"`
+	SHA256 string `json:"sha256,omitempty"`
 }
 type bloqueCompartidoVista struct {
 	ID     string `json:"id"`
 	Offset int    `json:"offset"`
 	Datos  []byte `json:"datos"`
 	Fin    bool   `json:"fin"`
+	SHA256 string `json:"sha256,omitempty"`
 }
 
 type archivoCompartidoInvitado struct {
 	vista     archivoCompartidoVista
 	contenido []byte
+	texto     string
+	huella    string
+}
+
+// Recovered from 7938515: bound even repeated rejected SENDs and large
+// digest operations in a single live ROM. Guest code cannot reset this quota.
+type presupuestoArchivosCompartidos struct {
+	inicio          time.Time
+	bytes, intentos int
+}
+
+func (p *presupuestoArchivosCompartidos) reserva(now time.Time, n int, intento bool) bool {
+	if n < 0 || n > maxArchivoCompartido {
+		return false
+	}
+	if p.inicio.IsZero() || now.Sub(p.inicio) >= ventanaOfertas {
+		*p = presupuestoArchivosCompartidos{inicio: now}
+	}
+	if n > maxBytesOfertasVentana-p.bytes || intento && p.intentos >= maxIntentosOfertaVentana {
+		return false
+	}
+	p.bytes += n
+	if intento {
+		p.intentos++
+	}
+	return true
 }
 
 func (m *maquinaDalvik) retiraArchivoCompartido() {
@@ -143,6 +174,9 @@ func (m *maquinaDalvik) preparaArchivoCompartido(uri *uriExportacionDalvik, mime
 		return false
 	}
 	r := m.romActiva()
+	if r == nil {
+		return false
+	}
 	// Requiring exact canonical equality also excludes aliases and all
 	// intermediate/final symbolic links, even links to another app-owned file.
 	canon, err := m.rutaCanonicaFile(uri.ruta)
@@ -157,22 +191,26 @@ func (m *maquinaDalvik) preparaArchivoCompartido(uri *uriExportacionDalvik, mime
 	}
 
 	var contenido []byte
-	paquete := ""
+	var contenidoTexto string
+	paquete, shaAPK := "", ""
 	if mime == mimeApkCompartido || strings.HasSuffix(strings.ToLower(nombre), ".apk") {
 		if mime != mimeApkCompartido || !strings.HasSuffix(strings.ToLower(nombre), ".apk") {
 			return false
 		}
-		p, sha, size, ok := m.exportacionApkPreparada(uri.ruta)
-		if !ok || size > maxArchivoCompartido {
+		// APK provenance has to be checked before advertising a registered revision.
+		// Charge both exact-byte digest passes, with the same ROM budget as lazy reads.
+		size := r.apkPreparada.tamano
+		if size <= 0 || size > maxArchivoCompartido ||
+			!r.presupuestoArchivosCompartidos.reserva(time.Now(), size, false) ||
+			!r.presupuestoArchivosCompartidos.reserva(time.Now(), size, false) {
 			return false
 		}
-		// The immutable bytes must still belong to the active registered revision.
-		app, bytesAPK, ok := m.fuenteAPKCompartir()
-		if !ok || app.paquete != p || sha256.Sum256(bytesAPK) != sha || len(bytesAPK) != size {
+		p, sha, bytesAPK, ok := m.exportacionApkPreparada(uri.ruta)
+		if !ok || len(bytesAPK) != size {
 			return false
 		}
 		contenido = bytesAPK
-		paquete = p
+		paquete, shaAPK = p, hex.EncodeToString(sha[:])
 	} else {
 		n := r.arbol[canon]
 		if n == nil || n.directorio || n.enlace != "" {
@@ -181,24 +219,22 @@ func (m *maquinaDalvik) preparaArchivoCompartido(uri *uriExportacionDalvik, mime
 		if n.binario {
 			contenido = n.bytes
 		} else {
-			if len(n.contenido) > maxArchivoCompartido {
-				return false
-			}
-			contenido = []byte(n.contenido)
+			contenidoTexto = n.contenido
 		}
 	}
-	if len(contenido) > maxArchivoCompartido {
+	tamano := len(contenido) + len(contenidoTexto)
+	if tamano > maxArchivoCompartido {
 		return false
 	}
 	var cap [16]byte
 	if _, err := rand.Read(cap[:]); err != nil {
 		return false
 	}
-	copia := make([]byte, len(contenido))
-	copy(copia, contenido)
-	huella := sha256.Sum256(copia)
-	v := archivoCompartidoVista{ID: hex.EncodeToString(cap[:]), Nombre: nombre, Tipo: mime, Bytes: len(copia), SHA256: hex.EncodeToString(huella[:])}
-	m.archivoCompartido = &archivoCompartidoInvitado{vista: v, contenido: copia}
+	// ROM writers replace backing slices instead of modifying them in place.
+	// Lease this revision of a binary file or immutable Go string. No generic
+	// content is read, copied or hashed until the first explicit host read.
+	v := archivoCompartidoVista{ID: hex.EncodeToString(cap[:]), Nombre: nombre, Tipo: mime, Bytes: tamano, SHA256: shaAPK}
+	m.archivoCompartido = &archivoCompartidoInvitado{vista: v, contenido: contenido, texto: contenidoTexto}
 	if paquete != "" {
 		m.reciboExportacion = &reciboExportacionVista{Paquete: paquete, SHA256: v.SHA256, Bytes: v.Bytes}
 	}
@@ -226,11 +262,43 @@ func (m *maquinaDalvik) ordenArchivoCompartido(argv []string) (any, error) {
 			return nil, falla
 		}
 		i, err := strconv.Atoi(argv[2])
-		if err != nil || i < 0 || i > len(a.contenido) || strconv.Itoa(i) != argv[2] {
+		if err != nil || i < 0 || i > a.vista.Bytes || strconv.Itoa(i) != argv[2] {
 			return nil, falla
 		}
-		j := min(i+maxBloqueCompartido, len(a.contenido))
-		return map[string]bloqueCompartidoVista{"archivoCompartidoBloque": {ID: a.vista.ID, Offset: i, Datos: a.contenido[i:j], Fin: j == len(a.contenido)}}, nil
+		if a.vista.SHA256 == "" && a.huella == "" {
+			r := m.romActiva()
+			if i != 0 || r == nil || !r.presupuestoArchivosCompartidos.reserva(time.Now(), a.vista.Bytes, false) {
+				return nil, falla
+			}
+			h := sha256.New()
+			if a.contenido != nil {
+				_, _ = h.Write(a.contenido)
+			} else {
+				var scratch [16 << 10]byte
+				for j := 0; j < len(a.texto); {
+					n := copy(scratch[:], a.texto[j:])
+					_, _ = h.Write(scratch[:n])
+					j += n
+				}
+			}
+			a.huella = hex.EncodeToString(h.Sum(nil))
+		}
+		huella := ""
+		if i == 0 {
+			huella = a.huella
+			if huella == "" {
+				huella = a.vista.SHA256
+			}
+		}
+		j := min(i+maxBloqueCompartido, a.vista.Bytes)
+		var datos []byte
+		if a.contenido != nil {
+			datos = a.contenido[i:j]
+		} else {
+			datos = make([]byte, j-i)
+			copy(datos, a.texto[i:j])
+		}
+		return map[string]bloqueCompartidoVista{"archivoCompartidoBloque": {ID: a.vista.ID, Offset: i, Datos: datos, Fin: j == a.vista.Bytes, SHA256: huella}}, nil
 	}
 	return nil, falla
 }

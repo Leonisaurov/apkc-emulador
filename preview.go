@@ -1101,7 +1101,8 @@ type romDalvik struct {
 	declarados  map[string]bool
 	apps        []appInstaladaSembrada
 	// Preparación efímera, ligada a los bytes de la APK actualmente instalada; nunca contiene rutas del host.
-	apkPreparada apkPreparadaCompartir
+	apkPreparada                   apkPreparadaCompartir
+	presupuestoArchivosCompartidos presupuestoArchivosCompartidos
 	// appsDefinidas distingue «la ROM trae apps» de «el campo no está». Un array vacío es una
 	// respuesta legítima (la página no tiene apps instaladas) y no debe caer en las seis sembradas.
 	appsDefinidas bool
@@ -1404,7 +1405,8 @@ func (r *romDalvik) poneBinario(ruta string, contenido []byte) {
 	r.pone(ruta, false, "")
 	if n := r.arbol[r.canonica(ruta)]; n != nil {
 		n.binario = true
-		n.bytes = append(n.bytes[:0], contenido...)
+		// Share offers can retain the immutable previous revision.
+		n.bytes = append([]byte(nil), contenido...)
 		n.contenido = ""
 	}
 }

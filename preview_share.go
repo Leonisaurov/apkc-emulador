@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"path"
 	"strings"
+	"time"
 )
 
 const pathsMetadata = "android.support.FILE_PROVIDER_PATHS"
@@ -362,6 +363,12 @@ func (m *maquinaDalvik) startChooserExportacion(o *objetoDalvik) (bool, error) {
 	falla := func() (bool, error) {
 		return true, nuevaExcepcion("Landroid/content/ActivityNotFoundException;", "se requiere un archivo propio verificado y un Intent de compartir implícito")
 	}
+	// Charge one recognized SEND/chooser attempt before provider work,
+	// including invalid requests. One nested chooser is not charged twice.
+	r := m.romActiva()
+	if r == nil || !r.presupuestoArchivosCompartidos.reserva(time.Now(), 0, true) {
+		return falla()
+	}
 	if o.intentClase != "" || o.campos["intent.share.explicito"] == true || o.campos["intent.share.conflicto"] == true {
 		return falla()
 	}
@@ -390,18 +397,18 @@ func (m *maquinaDalvik) startChooserExportacion(o *objetoDalvik) (bool, error) {
 	return true, nil
 }
 
+// Read-only backing of a verified APK source/destination. No callers mutate
+// the returned slice; all ROM writers replace storage. Refuse aliases/links.
 func bytesNodoCompartir(r *romDalvik, ruta string) []byte {
-	if r == nil {
+	if r == nil || !path.IsAbs(ruta) || path.Clean(ruta) != ruta || r.canonica(ruta) != ruta ||
+		!archivoRomSinEnlaces(r, ruta) {
 		return nil
 	}
-	n := r.arbol[r.canonica(ruta)]
-	if n == nil || n.directorio {
+	n := r.arbol[ruta]
+	if n == nil || n.directorio || !n.binario {
 		return nil
 	}
-	if n.binario {
-		return append([]byte(nil), n.bytes...)
-	}
-	return []byte(n.contenido)
+	return n.bytes
 }
 
 func (m *maquinaDalvik) destinoExportacionCompartir(ruta string) bool {
@@ -462,19 +469,19 @@ func (m *maquinaDalvik) guardaPreparacionCompartir(ruta string, data []byte) boo
 	return true
 }
 
-func (m *maquinaDalvik) exportacionApkPreparada(ruta string) (string, [32]byte, int, bool) {
+func (m *maquinaDalvik) exportacionApkPreparada(ruta string) (string, [32]byte, []byte, bool) {
 	r := m.romActiva()
 	if r == nil {
-		return "", [32]byte{}, 0, false
+		return "", [32]byte{}, nil, false
 	}
 	p := r.apkPreparada
 	if p.duenio != m.apkPackage || p.ruta != ruta || !m.destinoExportacionCompartir(ruta) {
-		return "", [32]byte{}, 0, false
+		return "", [32]byte{}, nil, false
 	}
 	data := bytesNodoCompartir(r, ruta)
 	app, original, ok := m.fuenteAPKCompartir()
 	if !ok || app.paquete != p.duenio || len(data) != p.tamano || sha256.Sum256(data) != p.sha || !bytes.Equal(data, original) {
-		return "", [32]byte{}, 0, false
+		return "", [32]byte{}, nil, false
 	}
-	return app.paquete, p.sha, len(data), true
+	return app.paquete, p.sha, original, true
 }
