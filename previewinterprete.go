@@ -7586,6 +7586,23 @@ func (m *maquinaDalvik) pulsaFila(id uint32, posicion int) bool {
 	return false
 }
 
+// tieneOyenteItem solo marca como interactiva la lista que registró un
+// AdapterView.OnItemClickListener. Las filas del adaptador publican su idRef
+// posicional en el modelo; el lienzo usa esta marca para entregar ese mismo
+// idRef al comando --pulsar.
+func (m *maquinaDalvik) tieneOyenteItem(id uint32) bool {
+	if m == nil || id == 0 {
+		return false
+	}
+	for _, reg := range m.oyentesItem {
+		lista, ok := reg.vista.(*objetoDalvik)
+		if ok && lista.id == id {
+			return true
+		}
+	}
+	return false
+}
+
 // pulsaHijoContenedor entrega el clic al `OnClickListener` del hijo que la app añadió por código a
 // un contenedor sin `OnItemClickListener`. El gestor de archivos crea un botón por fichero, le pone el
 // listener y lo añade a `id/drive_list` sin id: la posición de `id/contenedor:N` se resuelve contra

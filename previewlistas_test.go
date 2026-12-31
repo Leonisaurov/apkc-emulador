@@ -11,6 +11,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -343,6 +344,12 @@ func TestElPreviewPintaUnaListaConSuAdaptador(t *testing.T) {
 		if fila.Rect.Alto <= 0 || fila.Rect.Ancho <= 0 {
 			t.Errorf("la fila %d no se midió: %+v", i, fila.Rect)
 		}
+		if fila.IDRef != fmt.Sprintf("id/lista:%d", i) {
+			t.Errorf("la fila %d publicó idRef %q, se esperaba la identidad posicional del ListView", i, fila.IDRef)
+		}
+		if !fila.Oyente {
+			t.Errorf("la fila %d no se publicó como interactiva aunque su ListView registró OnItemClickListener", i)
+		}
 	}
 	if reposo.Raiz.Hijos[1].TextoDinamico != "" {
 		t.Errorf("sin clics el pie ya dice %q", reposo.Raiz.Hijos[1].TextoDinamico)
@@ -367,6 +374,22 @@ func TestElPreviewPintaUnaListaConSuAdaptador(t *testing.T) {
 	}
 	if len(conClic.Raiz.Hijos[0].Hijos) != 3 {
 		t.Errorf("tras el clic la lista tiene %d filas", len(conClic.Raiz.Hijos[0].Hijos))
+	}
+}
+
+func TestTieneOyenteItemSoloEnLaListaRegistrada(t *testing.T) {
+	const listaID = uint32(0x7f010000)
+	m := &maquinaDalvik{oyentesItem: []oyenteItemRegistrado{{
+		vista: &objetoDalvik{clase: "Landroid/widget/ListView;", id: listaID},
+	}}}
+	if !m.tieneOyenteItem(listaID) {
+		t.Fatal("la lista que registró OnItemClickListener no quedó interactiva")
+	}
+	if m.tieneOyenteItem(listaID + 1) {
+		t.Fatal("se marcó interactiva otra lista sin listener")
+	}
+	if (*maquinaDalvik)(nil).tieneOyenteItem(listaID) {
+		t.Fatal("una máquina nil no puede publicar lista interactiva")
 	}
 }
 

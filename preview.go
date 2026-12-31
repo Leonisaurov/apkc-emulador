@@ -2947,8 +2947,18 @@ func expandeListas(raiz *nodoVista, ejecucion *resultadoEjecucion, tabla *tablaR
 			continue
 		}
 		n.Hijos = nil
-		for _, fila := range lista.Filas {
-			n.Hijos = append(n.Hijos, nodoDeFila(fila, tabla, zr))
+		for posicion, fila := range lista.Filas {
+			filaNodo := nodoDeFila(fila, tabla, zr)
+			filaNodo.IDRef = fmt.Sprintf("%#08x:%d", lista.ID, posicion)
+			if tabla != nil {
+				if tipo, clave, ok := tabla.nombreDeId(lista.ID); ok {
+					filaNodo.IDRef = fmt.Sprintf("%s/%s:%d", tipo, clave, posicion)
+				}
+			}
+			if ejecucion != nil && ejecucion.maquina != nil {
+				filaNodo.Oyente = ejecucion.maquina.tieneOyenteItem(lista.ID)
+			}
+			n.Hijos = append(n.Hijos, filaNodo)
 		}
 		// Si el adaptador todavía no entregó filas, la lista no se queda vacía a ciegas: la ejecución
 		// pudo escribir un mensaje (el de carga de un diálogo inflado en código) sobre una vista que
