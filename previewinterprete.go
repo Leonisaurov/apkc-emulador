@@ -19020,14 +19020,14 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 		if obj != nil && es("Ljava/io/FileInputStream;") && len(vals) == 1 &&
 			(proto == "(Ljava/lang/String;)V" || proto == "(Ljava/io/File;)V") {
 			ruta := ""
-			if archivo, ok := vals[0].(*objetoDalvik); ok && archivo != nil {
+			if archivo, ok := vals[0].(*objetoDalvik); proto == "(Ljava/io/File;)V" && ok && archivo != nil {
 				ruta = m.rutaDeFichero(archivo)
 			} else {
 				ruta = textoDe(vals[0])
 			}
 			rom := m.romActiva()
 			privado := m.esRutaPrivadaPropia(ruta)
-			if !privado && !m.archivoExternoPropioDeStream(ruta) && !rom.accesoPermitido(ruta, "android.permission.READ_EXTERNAL_STORAGE") {
+			if !privado && !m.archivoExternoPropioDeStream(ruta) && !m.lecturaAPKInstaladaPropia(ruta) && !rom.accesoPermitido(ruta, "android.permission.READ_EXTERNAL_STORAGE") {
 				return nil, true, nuevaExcepcion("Ljava/io/FileNotFoundException;", "%s (Permission denied)", ruta)
 			}
 			canonica := rom.canonica(ruta)
@@ -24376,7 +24376,14 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 		// se entrega como File, nunca como una ruta del FS del dispositivo.
 		if esContexto() {
 			rom := m.romActiva()
-			base := rom.almacen + "/Android/data/" + paqueteDeLaApp(m) + "/files"
+			// El paquete instalado del manifiesto es la autoridad. El primer
+			// descriptor del DEX puede pertenecer a una dependencia, p. ej.
+			// android.support.v4; no se le concede el directorio de la app.
+			paquete := m.apkPackage
+			if paquete == "" {
+				paquete = paqueteDeLaApp(m)
+			}
+			base := rom.almacen + "/Android/data/" + paquete + "/files"
 			rom.pone(base, true, "")
 			if nombre == "getExternalFilesDirs" {
 				return &arregloDalvik{tipo: "[Ljava/io/File;", datos: []any{objetoDeRuta(base)}}, true, nil

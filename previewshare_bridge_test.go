@@ -197,3 +197,61 @@ func TestPuenteCompartirFlujosExternosConfinados(t *testing.T) {
 		t.Fatal("ruta no absoluta")
 	}
 }
+
+// El DEX de una app real puede comenzar por las clases de una biblioteca
+// incluida, pero Context siempre abre el almacenamiento de su manifiesto.
+func TestExternalFilesDirRespetaPaqueteDelManifiesto(t *testing.T) {
+	m := maquinaExportacionPrueba(t, "android.support.v4.content.FileProvider", 1)
+	m.prog = &programaDalvik{clases: map[string]*claseDalvik{
+		"Landroid/support/v4/content/FileProvider;": {}, "Lorg/ejemplo/exportador/MainActivity;": {},
+	}}
+	ctx := objDe("Landroid/content/Context;")
+	v, ok, err := m.intentaStub([]string{"Landroid/content/Context;"}, "getExternalFilesDir", "(Ljava/lang/String;)Ljava/io/File;", []any{nil}, ctx)
+	if err != nil || !ok {
+		t.Fatalf("Context.getExternalFilesDir: %v %v", ok, err)
+	}
+	f, _ := v.(*objetoDalvik)
+	ruta := m.rutaDeFichero(f)
+	propia := m.romActiva().almacen + "/Android/data/" + m.apkPackage + "/files"
+	if ruta != propia {
+		t.Fatalf("almacenamiento ajeno: %q, esperaba %q", ruta, propia)
+	}
+	p := m.providerLocal("org.ejemplo.alias")
+	if _, e := m.uriExportacion(p, ruta+"/app.apk"); e != nil {
+		t.Fatalf("URI de archivo propio: %v", e)
+	}
+	if _, e := m.uriExportacion(p, m.romActiva().almacen+"/Android/data/android.support.v4.content/files/app.apk"); e == nil {
+		t.Fatal("se autorizó el paquete de la dependencia")
+	}
+}
+
+func TestLeeSourceDirPropioVerificadoSinPermisoGlobal(t *testing.T) {
+	m := maquinaExportacionPrueba(t, "android.support.v4.content.FileProvider", 1)
+	r := m.romActiva()
+	apk := []byte("fixture APK")
+	ruta := "/data/app/" + m.apkPackage + "/base.apk"
+	r.poneBinario(ruta, apk)
+	hash := sha256.Sum256(apk)
+	r.apps = []appInstaladaSembrada{{paquete: m.apkPackage, apkRuta: ruta, sha256: hex.EncodeToString(hash[:])}}
+	lector := objDe("Ljava/io/FileInputStream;")
+	_, ok, err := m.intentaStub([]string{"Ljava/io/FileInputStream;"}, "<init>", "(Ljava/lang/String;)V", []any{cadenaObjeto(ruta)}, lector)
+	if !ok || err != nil || !bytes.Equal(bytesDeStreamVirtual(lector), apk) {
+		t.Fatalf("sourceDir propio: %v %v", ok, err)
+	}
+	lectorFile := objDe("Ljava/io/FileInputStream;")
+	_, ok, err = m.intentaStub([]string{"Ljava/io/FileInputStream;"}, "<init>", "(Ljava/io/File;)V", []any{objetoDeRuta(ruta)}, lectorFile)
+	if !ok || err != nil || !bytes.Equal(bytesDeStreamVirtual(lectorFile), apk) {
+		t.Fatalf("sourceDir File propio: %v %v", ok, err)
+	}
+	ajena := "/data/app/org.otro/base.apk"
+	r.poneBinario(ajena, apk)
+	for _, no := range []string{ajena, ruta + "/../base.apk"} {
+		if m.lecturaAPKInstaladaPropia(no) {
+			t.Fatalf("ruta no autorizada: %s", no)
+		}
+	}
+	r.poneBinario(ruta, []byte("modificado"))
+	if m.lecturaAPKInstaladaPropia(ruta) {
+		t.Fatal("aceptó APK adulterado")
+	}
+}

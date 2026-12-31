@@ -103,6 +103,19 @@ func (m *maquinaDalvik) archivoExternoPropioDeStream(ruta string) bool {
 	return parent != nil && parent.directorio && archivoRomSinEnlaces(r, ruta)
 }
 
+// ApplicationInfo.sourceDir es legible para la propia aplicación sin
+// permisos de almacenamiento externo. Sólo se admite la revisión real del
+// APK registrado, sin enlaces ni alias; no abre /data/app en su conjunto.
+func (m *maquinaDalvik) lecturaAPKInstaladaPropia(ruta string) bool {
+	r := m.romActiva()
+	if r == nil || !path.IsAbs(ruta) || path.Clean(ruta) != ruta || r.canonica(ruta) != ruta ||
+		!archivoRomSinEnlaces(r, ruta) {
+		return false
+	}
+	app, _, ok := m.fuenteAPKCompartir()
+	return ok && app.apkRuta == ruta
+}
+
 func archivoRomSinEnlaces(r *romDalvik, ruta string) bool {
 	if r == nil || !path.IsAbs(ruta) {
 		return false
