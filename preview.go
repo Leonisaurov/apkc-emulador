@@ -3279,7 +3279,36 @@ func nodoDeFila(fila filaPintada, tabla *tablaRecursos, zr *zip.Reader) *nodoVis
 		n.srcRef = fila.RecursoID
 	}
 	cargaImagenes(n, zr, tabla)
+	aplicaImagenesExternasDeFila(n, fila.ImagenesExternas)
 	return n
+}
+
+// El raster queda ligado al nodo ImageView de la fila en que se pidió.
+func aplicaImagenesExternasDeFila(n *nodoVista, imagenes map[uint32]*imagenVista) {
+	if len(imagenes) == 0 {
+		return
+	}
+	vistos := map[uint32]bool{}
+	var walk func(*nodoVista)
+	walk = func(v *nodoVista) {
+		if v == nil {
+			return
+		}
+		if v.Tipo == "ImageView" || v.Tipo == "ImageButton" {
+			id, err := strconv.ParseUint(strings.TrimPrefix(strings.ToLower(v.IDRef), "0x"), 16, 32)
+			if err == nil && !vistos[uint32(id)] {
+				if img := imagenes[uint32(id)]; img != nil {
+					vistos[uint32(id)] = true
+					v.Recurso, v.srcRef = "", 0
+					v.Imagen, v.imagenAncho, v.imagenAlto = img, img.Ancho, img.Alto
+				}
+			}
+		}
+		for _, h := range v.Hijos {
+			walk(h)
+		}
+	}
+	walk(n)
 }
 
 // aplicaTextosDeFila copia a cada nodo el texto que el getView escribió en la vista de su id. Es el

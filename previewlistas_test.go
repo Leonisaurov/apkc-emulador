@@ -681,3 +681,24 @@ func TestGetAdapterEntregaElAdaptadorDeLaLista(t *testing.T) {
 		t.Errorf("sobre View getAdapter devolvió v=%v ok=%v err=%v", v, ok, err)
 	}
 }
+
+func TestImagenExternaConservadaPorInstanciaDeFila(t *testing.T) {
+	m := maquinaDeStubs()
+	a := &imagenVista{Ancho: 1, Alto: 1, Pixeles: []string{"#ff0000"}, Nombre: "a"}
+	b := &imagenVista{Ancho: 1, Alto: 1, Pixeles: []string{"#00ff00"}, Nombre: "b"}
+	const id uint32 = 0x7f020003
+	uno, dos := objDe("Landroid/widget/ImageView;"), objDe("Landroid/widget/ImageView;")
+	uno.id, dos.id = id, id
+	m.imagenesExternas = map[*objetoDalvik]*imagenVista{uno: a, dos: b}
+	for _, caso := range []struct {
+		o   *objetoDalvik
+		img *imagenVista
+	}{{uno, a}, {dos, b}} {
+		fila := filaPintadaDe(caso.o, m)
+		n := &nodoVista{Tipo: "ImageView", IDRef: "0x7f020003"}
+		aplicaImagenesExternasDeFila(n, fila.ImagenesExternas)
+		if n.Imagen != caso.img {
+			t.Fatalf("la fila pierde o comparte el icono: %+v", n.Imagen)
+		}
+	}
+}

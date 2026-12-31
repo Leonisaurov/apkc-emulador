@@ -235,11 +235,18 @@ type campoDialogoVista struct {
 	Pista string `json:"pista,omitempty"`
 }
 
+type contenidoDialogoVista struct {
+	Ancho int        `json:"ancho"`
+	Alto  int        `json:"alto"`
+	Raiz  *nodoVista `json:"raiz"`
+}
+
 type dialogoVista struct {
-	Campos  []campoDialogoVista `json:"campos,omitempty"`
-	Titulo  string              `json:"titulo,omitempty"`
-	Mensaje string              `json:"mensaje,omitempty"`
-	Botones []botonDialogo      `json:"botones,omitempty"`
+	Contenido *contenidoDialogoVista `json:"contenido,omitempty"`
+	Campos    []campoDialogoVista    `json:"campos,omitempty"`
+	Titulo    string                 `json:"titulo,omitempty"`
+	Mensaje   string                 `json:"mensaje,omitempty"`
+	Botones   []botonDialogo         `json:"botones,omitempty"`
 }
 
 // botonDialogo es un botón de un diálogo: su papel (`positivo`, `negativo` o `neutro`, que es el
@@ -291,6 +298,8 @@ type filaPintada struct {
 	Tipo      string
 	Texto     string
 	Textos    map[uint32]string
+	// Identidad por instancia de fila; nunca usar un ID global para dos filas.
+	ImagenesExternas map[uint32]*imagenVista
 }
 
 // listaPintada es una lista del modelo con sus filas ya ejecutadas, en el orden del adaptador.
@@ -3361,10 +3370,16 @@ func (m *maquinaDalvik) recursosDeVista() []recursoVista {
 	}
 	pares := make([]par, 0, len(m.recursos)+len(m.bitmaps))
 	for v, d := range m.recursos {
+		if v.campos["dialogo.vistaPropia"] == true {
+			continue
+		}
 		pares = append(pares, par{vista: v, drawable: d, imagen: m.vectorImageForStatesD217(d, drawableStateD17(v)),
 			clave: fmt.Sprintf("recurso/%08x", d)})
 	}
 	for v, bitmap := range m.bitmaps {
+		if v.campos["dialogo.vistaPropia"] == true {
+			continue
+		}
 		imagen := imagenDesdeBitmapNativo(bitmap)
 		if imagen == nil {
 			continue
@@ -3374,6 +3389,9 @@ func (m *maquinaDalvik) recursosDeVista() []recursoVista {
 		pares = append(pares, par{vista: v, imagen: imagen, clave: clave})
 	}
 	for v, imagen := range m.imagenesExternas {
+		if v.campos["dialogo.vistaPropia"] == true {
+			continue
+		}
 		if imagen == nil {
 			continue
 		}
@@ -3381,6 +3399,9 @@ func (m *maquinaDalvik) recursosDeVista() []recursoVista {
 			clave: fmt.Sprintf("imagen-externa/%s/%d/%d", imagen.Nombre, imagen.Ancho, imagen.Alto)})
 	}
 	for v := range m.imagenActualizada {
+		if v.campos["dialogo.vistaPropia"] == true {
+			continue
+		}
 		if bmp := bitmapRasterD18(v.campos["vista.bitmapD18"]); bmp != nil {
 			pares = append(pares, par{vista: v, imagen: imageRasterD18(bmp), clave: "bitmap/managed"})
 			continue
@@ -5177,6 +5198,9 @@ func (m *maquinaDalvik) captura(origen string, obj *objetoDalvik, texto string) 
 	if obj != nil {
 		obj.texto = texto
 		obj.textoEscrito = true
+		if obj.campos["dialogo.vistaPropia"] == true {
+			c.Origen = "dialogo." + origen
+		}
 		if obj.id != 0 {
 			c.IDRef = fmt.Sprintf("%#08x", obj.id)
 			if m.tabla != nil {
@@ -7842,6 +7866,18 @@ func filaPintadaDe(v any, m *maquinaDalvik) filaPintada {
 			return
 		}
 		seen[v] = true
+		// Recuperación de d8f7064: la fila conserva la imagen asignada a
+		// esta instancia. El nuevo puente almacena el raster en imagenesExternas.
+		if v.id != 0 && v.id != 0xffffffff && len(f.ImagenesExternas) < 4 {
+			if img := m.imagenesExternas[v]; img != nil {
+				if f.ImagenesExternas == nil {
+					f.ImagenesExternas = map[uint32]*imagenVista{}
+				}
+				if f.ImagenesExternas[v.id] == nil {
+					f.ImagenesExternas[v.id] = img
+				}
+			}
+		}
 		if v.id != 0 && v.id != 0xffffffff && (v.textoEscrito || v.texto != "") {
 			f.Textos[v.id] = v.texto
 		}
@@ -7975,7 +8011,23 @@ func (m *maquinaDalvik) inflaDialogo(d *objetoDalvik, id uint32) {
 			if strings.Contains(tipo, ".") {
 				clase = "L" + strings.ReplaceAll(tipo, ".", "/") + ";"
 			}
-			v := &objetoDalvik{clase: clase, id: a.datos, campos: map[string]any{}, texto: ctx.textoDeAtributo(e, uriDeRecursos, "text"), pista: ctx.textoDeAtributo(e, uriDeRecursos, "hint")}
+			v := &objetoDalvik{clase: clase, id: a.datos, campos: map[string]any{"dialogo.vistaPropia": true}, texto: ctx.textoDeAtributo(e, uriDeRecursos, "text"), pista: ctx.textoDeAtributo(e, uriDeRecursos, "hint")}
+			if tipo == "ImageView" || tipo == "ImageButton" {
+				etiqueta := ctx.textoDeAtributo(e, uriDeRecursos, "contentDescription")
+				if etiqueta == "" {
+					_, clave, _ := tabla.nombreDeId(a.datos)
+					if src, ok := e.atributo(uriDeRecursos, "src"); ok && src.tipo == tipoReferencia {
+						if _, nombre, conocido := tabla.nombreDeId(src.datos); conocido {
+							clave = nombre
+						}
+					}
+					etiqueta = strings.ReplaceAll(clave, "_", " ")
+				}
+				v.campos["dialogo.accion"] = etiqueta
+			}
+			if vis, ok := e.atributo(uriDeRecursos, "visibility"); ok && vis.tipo == tipoEnteroDec && (vis.datos == 1 || vis.datos == 2) {
+				v.campos["vista.visibilidad"] = int32(vis.datos * 4)
+			}
 			d.vistas[a.datos] = v
 			orden = append(orden, a.datos)
 		}
@@ -7985,6 +8037,7 @@ func (m *maquinaDalvik) inflaDialogo(d *objetoDalvik, id uint32) {
 	}
 	recorre(raiz)
 	d.campos["dialogo.ids"] = orden
+	d.campos["dialogo.layoutID"] = id
 }
 func (m *maquinaDalvik) controlDialogo(clave string) *objetoDalvik {
 	if len(m.dialogos) == 0 {
@@ -8022,13 +8075,93 @@ func dialogoDeObjeto(d *objetoDalvik) dialogoVista {
 				clave := fmt.Sprintf("vista-%08x", id)
 				if admiteTecleo(tipoDeVista(c.clase)) {
 					v.Campos = append(v.Campos, campoDialogoVista{ID: "dialogo-campo-" + clave, Texto: c.texto, Pista: c.pista})
-				} else if c.oyente != nil && c.texto != "" {
-					v.Botones = append(v.Botones, botonDialogo{Tipo: clave, Texto: c.texto})
+				} else if c.oyente != nil && enabledD17(c) {
+					texto := c.texto
+					if texto == "" {
+						texto, _ = c.campos["dialogo.accion"].(string)
+					}
+					if texto != "" {
+						v.Botones = append(v.Botones, botonDialogo{Tipo: clave, Texto: texto})
+					}
 				}
 			}
 		}
 	}
 	return v
+}
+
+// contenidoDeDialogo mide el XML custom en su propia ventana, sin prestarle
+// los colores de la raíz de la actividad ni convertir un ImageView en un botón textual.
+func (m *maquinaDalvik) contenidoDeDialogo(d *objetoDalvik) *contenidoDialogoVista {
+	id, ok := d.campos["dialogo.layoutID"].(uint32)
+	if !ok || id == 0 || m.apk == nil || m.tabla == nil {
+		return nil
+	}
+	tabla := m.tabla
+	if m.tablaInflado != nil {
+		tabla = m.tablaInflado
+	}
+	ruta, err := rutaDeLayoutPorId(tabla, id)
+	if err != nil {
+		return nil
+	}
+	datos, err := entradaDeZip(m.apk, ruta)
+	if err != nil {
+		return nil
+	}
+	axml, err := leeAXML(datos)
+	if err != nil {
+		return nil
+	}
+	ctx := &contextoVista{axml: axml, tabla: tabla}
+	arbol, err := ctx.arbol()
+	if err != nil {
+		return nil
+	}
+	raiz := ctx.nodoDe(arbol)
+	if raiz == nil || contarNodos(raiz) > 160 {
+		return nil
+	}
+	cargaImagenes(raiz, m.apk, tabla)
+	anotaVisibilidadConIndice(raiz, d.vistas)
+	var preparar func(*nodoVista)
+	preparar = func(n *nodoVista) {
+		id, _ := strconv.ParseUint(strings.TrimPrefix(n.IDRef, "0x"), 16, 32)
+		if vista := d.vistas[uint32(id)]; vista != nil {
+			n.Texto = vista.texto
+			n.Pista = vista.pista
+			n.Oyente = vista.oyente != nil && enabledD17(vista)
+			if m.imagenActualizada[vista] {
+				n.Imagen, n.Recurso, n.srcRef = nil, "", 0
+				n.imagenAncho, n.imagenAlto = 0, 0
+				if img := m.imagenesExternas[vista]; img != nil {
+					n.Imagen, n.imagenAncho, n.imagenAlto = img, img.Ancho, img.Alto
+				} else if bitmap := bitmapRasterD18(vista.campos["vista.bitmapD18"]); bitmap != nil {
+					n.Imagen = imageRasterD18(bitmap)
+					n.imagenAncho, n.imagenAlto = bitmap.Bounds().Dx(), bitmap.Bounds().Dy()
+				} else if id := m.recursos[vista]; id != 0 {
+					n.srcRef = id
+					n.Recurso = fmt.Sprintf("%#08x", id)
+					cargaImagenes(n, m.apk, tabla)
+				}
+			}
+		}
+		for _, hijo := range n.Hijos {
+			preparar(hijo)
+		}
+	}
+	preparar(raiz)
+	// Las ventanas flotantes acotan el ancho del contenido y miden su alto
+	// al contenido (hasta el límite disponible); no ocupan todo el teléfono.
+	ancho, tope := 300, 448
+	raiz.declAlto = medidaWrap
+	raiz.medir(espec{tam: ancho, limita: true, exacto: true}, espec{tam: tope, limita: true})
+	alto := min(raiz.medAlto, tope)
+	if alto <= 0 {
+		return nil
+	}
+	raiz.colocar(0, 0)
+	return &contenidoDialogoVista{Ancho: ancho, Alto: alto, Raiz: raiz}
 }
 
 // dialogosDeVista publica la pila de diálogos de la pantalla actual, en orden.
@@ -8038,7 +8171,9 @@ func (m *maquinaDalvik) dialogosDeVista() []dialogoVista {
 	}
 	salida := make([]dialogoVista, 0, len(m.dialogos))
 	for _, d := range m.dialogos {
-		salida = append(salida, dialogoDeObjeto(d))
+		v := dialogoDeObjeto(d)
+		v.Contenido = m.contenidoDeDialogo(d)
+		salida = append(salida, v)
 	}
 	return salida
 }
@@ -15315,7 +15450,7 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			"Landroid/widget/EditText;", "Landroid/widget/CheckBox;", "Landroid/widget/Switch;",
 			"Landroid/widget/RadioButton;", "Landroid/widget/CompoundButton;",
 			"Landroid/widget/ToggleButton;", "Landroid/widget/CheckedTextView;",
-			"Landroid/widget/ImageView;", "Landroid/widget/LinearLayout;",
+			"Landroid/widget/ImageView;", "Landroid/widget/ImageButton;", "Landroid/widget/ListView;", "Landroid/widget/LinearLayout;",
 			"Landroid/widget/FrameLayout;", "Landroid/widget/RelativeLayout;", "Landroid/widget/TableLayout;", "Landroid/widget/TableRow;")
 	}
 	// esMarcable es el subconjunto de vistas con estado de marcado: el CompoundButton y sus hijos
