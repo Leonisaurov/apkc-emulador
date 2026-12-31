@@ -23878,7 +23878,6 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 				Y2:        flotanteDeDibujo(vals[3]),
 				Color:     colorDeArgumento(vals[4]),
 				Grosor:    grosorDeArgumento(vals[4]),
-				Estilo:    estiloDePaint(vals[4]),
 			})
 			return nil, true, nil
 		}
@@ -23892,6 +23891,7 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 				Y2:        flotanteDeDibujo(vals[3]),
 				Color:     colorDeArgumento(vals[4]),
 				Grosor:    grosorDeArgumento(vals[4]),
+				Estilo:    estiloDePaint(vals[4]),
 			})
 			return nil, true, nil
 		}
