@@ -577,6 +577,45 @@ func compruebaIconoReal(t *testing.T, m *modeloVista, id, nombre string) {
 	}
 }
 
+// El fallback sym_def_app_icon de API 34 es un AdaptiveIconDrawable: el bitmap 108×108 no es un
+// icono cuadrado completo. Android muestra la ventana central 72×72, filtra la reducción y recorta
+// con config_icon_mask. Este test fija esa ruta solo para el fallback del sistema.
+func TestIconoPredeterminadoAndroidRespetaViewportMascaraYFiltro(t *testing.T) {
+	img := imagenDefaultAndroidAPI34()
+	if img == nil {
+		t.Fatal("no se pudo rasterizar sym_def_app_icon de API 34")
+	}
+	if img.Ancho != 108 || img.Alto != 108 || img.MuestraAncho != 64 || img.MuestraAlto != 64 ||
+		img.Nombre != "android:mipmap/sym_def_app_icon" || len(img.Pixeles) != 64*64 {
+		t.Fatalf("metadatos/rejilla del fallback adaptativo inesperados: %+v, pixels=%d", img, len(img.Pixeles))
+	}
+	alpha := func(x, y int) int {
+		p := img.Pixeles[y*img.MuestraAncho+x]
+		if len(p) != 9 {
+			t.Fatalf("píxel inválido en %d,%d: %q", x, y, p)
+		}
+		a, err := strconv.ParseUint(p[7:9], 16, 8)
+		if err != nil {
+			t.Fatalf("alfa inválido en %d,%d: %q", x, y, p)
+		}
+		return int(a)
+	}
+	if alpha(0, 0) != 0 || alpha(63, 0) != 0 || alpha(0, 63) != 0 || alpha(63, 63) != 0 {
+		t.Fatalf("la máscara AOSP debe dejar transparentes las cuatro esquinas: %d %d %d %d",
+			alpha(0, 0), alpha(63, 0), alpha(0, 63), alpha(63, 63))
+	}
+	if alpha(32, 32) != 255 {
+		t.Fatalf("la parte central del icono debe permanecer opaca: alpha=%d", alpha(32, 32))
+	}
+	unicos := make(map[string]struct{})
+	for _, pixel := range img.Pixeles {
+		unicos[pixel] = struct{}{}
+	}
+	if len(unicos) < 100 {
+		t.Fatalf("el filtro de área perdió el detalle del icono: solo %d píxeles distintos", len(unicos))
+	}
+}
+
 // TestFidelidadIconosGestor comprueba que los ids capturados en ejecución llegan a las dos filas del
 // gestor: `setImageResource` gana sobre la deducción por extensión, y en la APK real la segunda fila
 // pide `file` (0x7f020002), no `unknown`. El valor erróneo venía de que `String.hashCode()` no estaba

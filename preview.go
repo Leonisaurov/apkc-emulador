@@ -43,6 +43,7 @@ import (
 	"flag"
 	"fmt"
 	"image"
+	"image/color"
 	"image/jpeg"
 	"image/png"
 	"io"
@@ -3716,6 +3717,90 @@ func iconoDelManifiesto(arbol *elementoLeido, ctx *contextoVista, zr *zip.Reader
 	return salida
 }
 
+// dentroMascaraAdaptativaAPI34 evalúa la máscara simétrica con esquinas redondeadas que declara
+// config_icon_mask en Android 14. Las esquinas usan radio 8/100, la curva circular de la ruta AOSP.
+func dentroMascaraAdaptativaAPI34(x, y float64) bool {
+	const radio = 8.0
+	dx, dy := 0.0, 0.0
+	if x < radio {
+		dx = radio - x
+	} else if x > 100-radio {
+		dx = x - (100 - radio)
+	}
+	if y < radio {
+		dy = radio - y
+	} else if y > 100-radio {
+		dy = y - (100 - radio)
+	}
+	return dx*dx+dy*dy <= radio*radio
+}
+
+// rasterizaIconoAdaptativoAPI34 toma la ventana visible de 72dp centrada en el drawable 108dp y
+// aplica la config_icon_mask de Android 14. Cada píxel de salida integra el área de origen; no toma
+// un único vecino, que aliasaba la cuadrícula fina del icono al reducirla a 24dp en las filas.
+func rasterizaIconoAdaptativoAPI34(src image.Image, sw, sh int) *image.NRGBA {
+	if src == nil || sw <= 0 || sh <= 0 {
+		return nil
+	}
+	const (
+		inset         = 18.0
+		view          = 72.0
+		mask          = 100.0
+		supersampling = 8
+	)
+	b := src.Bounds()
+	out := image.NewNRGBA(image.Rect(0, 0, sw, sh))
+	for y := 0; y < sh; y++ {
+		sy0 := float64(b.Min.Y) + inset + float64(y)*view/float64(sh)
+		sy1 := float64(b.Min.Y) + inset + float64(y+1)*view/float64(sh)
+		for x := 0; x < sw; x++ {
+			sx0 := float64(b.Min.X) + inset + float64(x)*view/float64(sw)
+			sx1 := float64(b.Min.X) + inset + float64(x+1)*view/float64(sw)
+			var red, green, blue, alpha, area float64
+			for py := int(math.Floor(sy0)); py < int(math.Ceil(sy1)); py++ {
+				wy := math.Min(sy1, float64(py+1)) - math.Max(sy0, float64(py))
+				if wy <= 0 {
+					continue
+				}
+				for px := int(math.Floor(sx0)); px < int(math.Ceil(sx1)); px++ {
+					wx := math.Min(sx1, float64(px+1)) - math.Max(sx0, float64(px))
+					weight := wx * wy
+					if weight <= 0 {
+						continue
+					}
+					c := color.NRGBAModel.Convert(src.At(px, py)).(color.NRGBA)
+					red += float64(c.R) * weight
+					green += float64(c.G) * weight
+					blue += float64(c.B) * weight
+					alpha += float64(c.A) * weight
+					area += weight
+				}
+			}
+			if area <= 0 {
+				continue
+			}
+			covered := 0
+			for my := 0; my < supersampling; my++ {
+				for mx := 0; mx < supersampling; mx++ {
+					maskX := (float64(x) + (float64(mx)+0.5)/supersampling) * mask / float64(sw)
+					maskY := (float64(y) + (float64(my)+0.5)/supersampling) * mask / float64(sh)
+					if dentroMascaraAdaptativaAPI34(maskX, maskY) {
+						covered++
+					}
+				}
+			}
+			coverage := float64(covered) / float64(supersampling*supersampling)
+			out.SetNRGBA(x, y, color.NRGBA{
+				R: uint8(math.Round(red / area)),
+				G: uint8(math.Round(green / area)),
+				B: uint8(math.Round(blue / area)),
+				A: uint8(math.Round(alpha / area * coverage)),
+			})
+		}
+	}
+	return out
+}
+
 func imagenDefaultAndroidAPI34() *imagenVista {
 	img, _, err := image.Decode(bytes.NewReader(iconoAndroidDefaultPNG))
 	if err != nil || img == nil {
@@ -3727,18 +3812,19 @@ func imagenDefaultAndroidAPI34() *imagenVista {
 		return nil
 	}
 	sw, sh := dimensionesMuestreoImagen(w, h)
+	icono := rasterizaIconoAdaptativoAPI34(img, sw, sh)
+	if icono == nil {
+		return nil
+	}
 	salida := &imagenVista{Ancho: w, Alto: h, Nombre: "android:mipmap/sym_def_app_icon"}
 	if sw != w || sh != h {
 		salida.MuestraAncho, salida.MuestraAlto = sw, sh
 	}
 	salida.Pixeles = make([]string, 0, sw*sh)
 	for y := 0; y < sh; y++ {
-		py := b.Min.Y + int(math.Round((float64(y)+0.5)*float64(h)/float64(sh)-0.5))
 		for x := 0; x < sw; x++ {
-			px := b.Min.X + int(math.Round((float64(x)+0.5)*float64(w)/float64(sw)-0.5))
-			r, g, bl, a := img.At(px, py).RGBA()
-			salida.Pixeles = append(salida.Pixeles, fmt.Sprintf("#%02x%02x%02x%02x",
-				uint8(r>>8), uint8(g>>8), uint8(bl>>8), uint8(a>>8)))
+			c := icono.NRGBAAt(x, y)
+			salida.Pixeles = append(salida.Pixeles, fmt.Sprintf("#%02x%02x%02x%02x", c.R, c.G, c.B, c.A))
 		}
 	}
 	return salida
