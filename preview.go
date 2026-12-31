@@ -114,6 +114,7 @@ const (
 	idVistaBackground = 0x010100d4
 	idVistaVisibility = 0x010100dc
 	idVistaSrc        = 0x01010119
+	idVistaScaleType  = 0x0101011d
 	idVistaMinAncho   = 0x0101013f
 	idVistaMinAlto    = 0x01010140
 	idVistaPadding    = 0x010100d5
@@ -140,6 +141,7 @@ const (
 	idAtributoTextoTema    = 0x01010036 // textColorPrimary
 	idAtributoFondoTema    = 0x01010031 // colorBackground
 	idAtributoFondoVentana = 0x01010054 // windowBackground
+	idAtributoBarraEstado  = 0x01010451 // statusBarColor
 	// los colores del framework que el enlazador escribe como referencia y no viven en la tabla del apk
 	idColorBlanco       = 0x0106000b
 	idColorNegro        = 0x0106000c
@@ -281,14 +283,15 @@ type nodoVista struct {
 	// Visible es la visibilidad medida por la ejecución. False cuando la app retiró la vista con
 	// removeView/removeAllViews o llamó a setVisibility con GONE/INVISIBLE: esas filas no se publican.
 	// El campo viaja en los nodos que quedan, sin filtrar cadenas de texto.
-	Visible     bool         `json:"visible"`
-	TamTexto    string       `json:"tamTexto,omitempty"`
-	Color       string       `json:"color,omitempty"`
-	EstiloTexto string       `json:"estiloTexto,omitempty"`
-	Fondo       string       `json:"fondo,omitempty"`
-	Imagen      *imagenVista `json:"imagen,omitempty"`
-	ScaleX      *float32     `json:"scaleX,omitempty"`
-	ScaleY      *float32     `json:"scaleY,omitempty"`
+	Visible      bool         `json:"visible"`
+	TamTexto     string       `json:"tamTexto,omitempty"`
+	Color        string       `json:"color,omitempty"`
+	EstiloTexto  string       `json:"estiloTexto,omitempty"`
+	Fondo        string       `json:"fondo,omitempty"`
+	Imagen       *imagenVista `json:"imagen,omitempty"`
+	ImagenAjuste string       `json:"imagenAjuste,omitempty"`
+	ScaleX       *float32     `json:"scaleX,omitempty"`
+	ScaleY       *float32     `json:"scaleY,omitempty"`
 	// Recurso es el id del drawable que la vista puso con setImageResource, leído del resources.arsc
 	// del APK y publicado en hexadecimal. El pintor de la pestaña ya consume este campo. No se
 	// escribe a mano: si la tabla no trae la clave, el campo queda vacío.
@@ -349,14 +352,14 @@ type referenciaRelativa struct {
 	ref    string
 }
 
-// coloresTema son los colores que el tema de la app aporta a la pantalla. No se publican como un
-// campo nuevo del JSON: se copian a `color` y `fondo`, que el modelo ya traía para lo declarado en el
-// layout y en un `@style` propio. El tema es el defecto; lo que la vista declara gana siempre.
+// Los colores de la actividad se copian a color y fondo; el estilo declarado por la vista gana.
+// La banda simulada del sistema se publica por separado, sin colorear nodos.
 type coloresTema struct {
-	Texto string // foreground: el color de las vistas que muestran texto
-	Fondo string // background: el fondo de la pantalla
-	Boton string // buttonBackground: el fondo de los botones
-	Barra string // topbarbg: el fondo de la barra superior
+	Texto       string // foreground: el color de las vistas que muestran texto
+	Fondo       string // background: el fondo de la pantalla
+	Boton       string // buttonBackground: el fondo de los botones
+	Barra       string // topbarbg: el fondo de la barra superior
+	BarraEstado string // fondo opaco de la banda de estado simulada
 }
 
 // estaOculta: `gone` no se mide ni se coloca; `invisible` sí ocupa su sitio.
@@ -385,7 +388,8 @@ type modeloVista struct {
 	// Dialogo es la capa que la app dejó encima de la pantalla con un `AlertDialog` propio: título,
 	// mensaje y botones. Es el mismo dato que `ejecucion.dialogos`, en la forma que el consumidor
 	// necesita para pintarlo sobre la actividad.
-	Dialogo *dialogoVista `json:"dialogo,omitempty"`
+	Dialogo     *dialogoVista `json:"dialogo,omitempty"`
+	BarraEstado string        `json:"barraEstado,omitempty"`
 	// Icono es el drawable o mipmap que `<application android:icon>` declara, resuelto contra la
 	// tabla de recursos del APK con la densidad del modelo. Es un dato de la app, no una pantalla
 	// inventada: sobrevive incluso cuando la actividad no tiene layout XML.
@@ -2275,6 +2279,7 @@ func modeloVistaDeAPKConOpciones(datos []byte, o opcionesPreview) (*modeloVista,
 		tabla.temaManifiesto = temaManifiesto
 	}
 	coloresTema := ctxManifiesto.coloresDelTema(temaManifiesto)
+	modelo.BarraEstado = coloresTema.BarraEstado
 	// La portada se decide en un solo sitio, compartido con la sesión viva. Aquí todavía no hay
 	// ejecución: esto fija el icono y deja cubierto el arranque sin dex; tras ejecutar se vuelve a
 	// llamar con el resultado para que la composición pueda tomar la pantalla.
@@ -2344,6 +2349,7 @@ func modeloVistaDeAPKConOpciones(datos []byte, o opcionesPreview) (*modeloVista,
 			if modelo.Ejecucion != nil && modelo.Ejecucion.maquina != nil && modelo.Ejecucion.maquina.actividad != nil {
 				if id, err := aInt32(modelo.Ejecucion.maquina.actividad.campos["tema.id"]); err == nil && id != 0 {
 					coloresTema = ctxManifiesto.coloresDelTema(uint32(id))
+					modelo.BarraEstado = coloresTema.BarraEstado
 				}
 			}
 			if modelo.Ejecucion != nil && len(modelo.Ejecucion.Dialogos) > 0 {
@@ -4692,6 +4698,13 @@ func (c *contextoVista) nodoDe(e *elementoLeido) *nodoVista {
 	if src, ok := valorDeVista(e, estilo, "src", idVistaSrc); ok && src.tipo == tipoReferencia {
 		n.srcRef = src.datos
 	}
+	// FIT_CENTER explícito permite ampliar el drawable al área interior manteniendo la proporción.
+	if ajuste, ok := valorDeVista(e, estilo, "scaleType", idVistaScaleType); ok {
+		if v, entero := enteroDeValor(ajuste); entero && v == 3 ||
+			ajuste.tipo == tipoCadena && c.axml != nil && c.texto(ajuste) == "fitCenter" {
+			n.ImagenAjuste = "fitCenter"
+		}
+	}
 	if peso, ok := e.atributo(uriDeRecursos, "layout_weight"); ok {
 		n.Peso = c.numeroDe(peso)
 	}
@@ -5019,6 +5032,12 @@ func (c *contextoVista) coloresDelTema(id uint32) coloresTema {
 	if salida.Fondo == "" {
 		if v, ok := items[idAtributoFondoVentana]; ok {
 			salida.Fondo = colorDeItem(v, 0)
+		}
+	}
+	if v, ok := items[idAtributoBarraEstado]; ok {
+		// Only the existing simulated band is colored; transparent edge-to-edge is not emulated.
+		if col := colorDeItem(v, 0); len(col) == 7 && col[0] == '#' {
+			salida.BarraEstado = col
 		}
 	}
 	return salida

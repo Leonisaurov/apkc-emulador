@@ -2618,3 +2618,126 @@ func TestD215RecyclerViewBrowserModel(t *testing.T) {
 
 	t.Log("six original rows -> 3..8 -> six original rows, all visible identities and viewport clipping verified")
 }
+func TestImagenConAjusteCentradoExplicito(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		val  *atributoEscribir
+		want bool
+	}{
+		{"fitCenter", &atributoEscribir{ns: "android", nombre: "scaleType", id: 0x0101011d, tipo: tipoEnteroDec, datos: 3}, true},
+		{"fitCenter textual", &atributoEscribir{ns: "android", nombre: "scaleType", id: 0x0101011d, tipo: tipoCadena, texto: "fitCenter"}, true},
+		{"centerInside", &atributoEscribir{ns: "android", nombre: "scaleType", id: 0x0101011d, tipo: tipoEnteroDec, datos: 7}, false},
+		{"omitted", nil, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			el := &elementoEscribir{nombre: "ImageView", linea: 1}
+			if tc.val != nil {
+				el.attrs = append(el.attrs, *tc.val)
+			}
+			compilado, err := escribeAXML(documentoAXML{ns: []declaracionNS{{prefijo: "android", uri: uriAndroid, linea: 1}}, raiz: el})
+			if err != nil {
+				t.Fatal(err)
+			}
+			ax, err := leeAXML(compilado)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx := &contextoVista{axml: ax}
+			arbol, err := ctx.arbol()
+			if err != nil {
+				t.Fatal(err)
+			}
+			body, err := json.Marshal(ctx.nodoDe(arbol))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := bytes.Contains(body, []byte(`"imagenAjuste":"fitCenter"`)); got != tc.want {
+				t.Fatalf("explicit ImageView scaling selection: got %t, want %t (%s)", got, tc.want, body)
+			}
+		})
+	}
+}
+
+func TestBarraDeEstadoOpacaDeclarada(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		item *valorEscribir
+		want string
+	}{
+		{"referencia local", &valorEscribir{tipo: tipoReferencia, datos: 0x7f030000}, "#123456"},
+		{"literal opaco", &valorEscribir{tipo: tipoColor, datos: 0xffd8e7f0}, "#d8e7f0"},
+		{"translúcido queda sin aproximar", &valorEscribir{tipo: tipoColor, datos: 0x77d8e7f0}, ""},
+		{"no declarado", nil, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tabla := tablaDeListasConTema()
+			if tc.item != nil {
+				estilo := &tabla.tipos[3].bloques[0].entradas[0]
+				estilo.registros = append(estilo.registros, registroEscribir{nombre: 0x01010451, valor: *tc.item})
+			}
+			man, err := escribeAXML(manifiestoDeListasConTema())
+			if err != nil {
+				t.Fatal(err)
+			}
+			lyt, err := escribeAXML(layoutDeLaLista())
+			if err != nil {
+				t.Fatal(err)
+			}
+			arsc, err := escribeTablaRecursos(tabla)
+			if err != nil {
+				t.Fatal(err)
+			}
+			apk := zipDeEntradas(t, map[string][]byte{"AndroidManifest.xml": man, "res/layout/main.xml": lyt, "resources.arsc": arsc})
+			m, err := modeloVistaDeAPKConPulsos(apk, "main", false, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			jsonModelo, err := json.Marshal(m)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var barra struct {
+				BarraEstado string `json:"barraEstado"`
+			}
+			if err := json.Unmarshal(jsonModelo, &barra); err != nil || barra.BarraEstado != tc.want {
+				t.Fatalf("statusBarColor en modelo: %q, se esperaba %q; err=%v", barra.BarraEstado, tc.want, err)
+			}
+			if m.Raiz.Fondo != "#ffffff" {
+				t.Fatalf("fondo de ventana no debe ser el color de la banda: %q", m.Raiz.Fondo)
+			}
+			// Verify the same resources in a runnable APK and after a live guest input.
+			fila, err := escribeAXML(layoutDeLaFila())
+			if err != nil {
+				t.Fatal(err)
+			}
+			r, err := rDeTabla(tabla)
+			if err != nil {
+				t.Fatal(err)
+			}
+			apkVivo := zipDeEntradas(t, map[string][]byte{
+				"AndroidManifest.xml": man, "res/layout/main.xml": lyt,
+				"res/layout/fila.xml": fila, "resources.arsc": arsc,
+				"classes.dex": dexDeFuentes(t, fuenteJava{nombre: "R.java", contenido: r},
+					fuenteJava{nombre: "MainActivity.java", contenido: fuenteMainListas},
+					fuenteJava{nombre: "Adaptador.java", contenido: fuenteAdaptador}),
+			})
+			sesion, err := nuevaSesionPreview(apkVivo, "", "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			vivo, err := sesion.modeloConResultado()
+			if err != nil || vivo.BarraEstado != tc.want {
+				t.Fatalf("la sesión viva perdió statusBarColor: %+v, err=%v", vivo, err)
+			}
+			var jsonVivo string
+			if code := sesion.ejecutaOrden("barra", []string{"--pulsar", "id/lista:1"}, func(line string) { jsonVivo = line }); code != 0 {
+				t.Fatalf("la pulsación falló: %d", code)
+			}
+			barra.BarraEstado = ""
+			if err := json.Unmarshal([]byte(jsonVivo), &barra); err != nil || barra.BarraEstado != tc.want {
+				t.Fatalf("statusBarColor después de la pulsación: %q, want %q; err=%v", barra.BarraEstado, tc.want, err)
+			}
+
+		})
+	}
+}

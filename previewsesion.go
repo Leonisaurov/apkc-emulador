@@ -764,10 +764,21 @@ func (s *sesionPreview) modeloConLayoutD20(dispatch bool) (*modeloVista, error) 
 	// por actividad exacta y es fail-closed, así que sobre una portada Compose (raíz Column) no
 	// añade nada: ahí la fidelidad del cell ya la aplica `portadaDelApk` → `publicaCompose`.
 	actividadCel := s.paquete + "." + strings.TrimPrefix(nombreActividad, ".")
+	// Recompute the real activity theme for each publication, including a resource hot swap.
+	coloresTema := coloresTema{}
+	if arbolManifiesto != nil {
+		idTema := temaDelManifiesto(arbolManifiesto, actividad, s.paquete, ctxManifiesto)
+		if s.m.actividad != nil {
+			if id, err := aInt32(s.m.actividad.campos["tema.id"]); err == nil && id != 0 {
+				idTema = uint32(id)
+			}
+		}
+		coloresTema = ctxManifiesto.coloresDelTema(idTema)
+	}
 	modeloPortada := &modeloVista{Aproximado: true, Paquete: s.paquete,
 		Pantalla:      rectVista{Ancho: dpPantallaAncho, Alto: dpPantallaAlto},
 		Configuracion: configuracionPreviewDeMaquina(rectVista{Ancho: dpPantallaAncho, Alto: dpPantallaAlto}, s.locale, s.m),
-		Actividad:     actividad, Ejecucion: res, Nativos: nativos}
+		Actividad:     actividad, Ejecucion: res, Nativos: nativos, BarraEstado: coloresTema.BarraEstado}
 	if portadaDelApk(modeloPortada, arbolManifiesto, ctxManifiesto, zr, nombreActividad, res) {
 		barraCelEjemplo(modeloPortada.Raiz, actividadCel, etiquetaDeLaApkEnZip(zr, tabla))
 		publicaAvisoNativos(modeloPortada)
@@ -793,7 +804,7 @@ func (s *sesionPreview) modeloConLayoutD20(dispatch bool) (*modeloVista, error) 
 			Pantalla:      rectVista{Ancho: dpPantallaAncho, Alto: dpPantallaAlto},
 			Configuracion: configuracionPreviewDeMaquina(rectVista{Ancho: dpPantallaAncho, Alto: dpPantallaAlto}, s.locale, s.m),
 			Actividad:     actividad, Layout: "", Raiz: raiz, Icono: icono, Ejecucion: &copia,
-			Nodos: contarNodos(raiz), Nativos: nativos}
+			Nodos: contarNodos(raiz), Nativos: nativos, BarraEstado: coloresTema.BarraEstado}
 		publicaAvisoNativos(modelo)
 		return modelo, nil
 	}
@@ -832,16 +843,7 @@ func (s *sesionPreview) modeloConLayoutD20(dispatch bool) (*modeloVista, error) 
 	// texto. El manifiesto ya se leyó arriba para la portada, así que se reutiliza el mismo árbol
 	// de la APK que la sesión tiene en este momento (el hot swap de recursos puede haberla
 	// sustituido), igual que en el camino de una sola pasada.
-	if arbolManifiesto != nil {
-		idTema := temaDelManifiesto(arbolManifiesto, actividad, s.paquete, ctxManifiesto)
-		if s.m.actividad != nil {
-			if id, err := aInt32(s.m.actividad.campos["tema.id"]); err == nil && id != 0 {
-				idTema = uint32(id)
-			}
-		}
-		coloresTema := ctxManifiesto.coloresDelTema(idTema)
-		aplicaColoresDelTema(raiz, coloresTema, true)
-	}
+	aplicaColoresDelTema(raiz, coloresTema, true)
 	// Igual que en la pasada única: la franja se inserta tras el tema y antes de medir y contar,
 	// para que su rect tenga la altura medida y el contador vea el nodo nuevo (§458).
 	barraCelEjemplo(raiz, actividadCel, etiquetaDeLaApkEnZip(zr, tabla))
@@ -863,7 +865,7 @@ func (s *sesionPreview) modeloConLayoutD20(dispatch bool) (*modeloVista, error) 
 		Pantalla:      rectVista{Ancho: dpPantallaAncho, Alto: dpPantallaAlto},
 		Configuracion: configuracionPreviewDeMaquina(rectVista{Ancho: dpPantallaAncho, Alto: dpPantallaAlto}, s.locale, s.m),
 		Actividad:     s.res.Actividad, Layout: ruta, Raiz: raiz, Icono: icono, Ejecucion: s.res,
-		Nodos: contarNodos(raiz), Nativos: nativos}
+		Nodos: contarNodos(raiz), Nativos: nativos, BarraEstado: coloresTema.BarraEstado}
 	publicaAvisoNativos(modelo)
 	if len(s.res.Dialogos) > 0 {
 		capa := s.res.Dialogos[len(s.res.Dialogos)-1]
