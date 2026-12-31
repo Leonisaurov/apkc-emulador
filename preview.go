@@ -34,6 +34,7 @@ import (
 	"compress/zlib"
 	"crypto/sha256"
 	"debug/elf"
+	_ "embed"
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/hex"
@@ -55,6 +56,12 @@ import (
 
 	"github.com/ajinasokan/apkc/nativearm64"
 )
+
+// La imagen procede del recurso sym_def_app_icon del framework API 34; véase LICENSES/
+// android-default-app-icon.txt para las fuentes AOSP y la variante de color rasterizada.
+//
+//go:embed assets/android-default-app-icon-api34.png
+var iconoAndroidDefaultPNG []byte
 
 // Medidas de la aproximación, en dp. La pantalla es la de un teléfono corriente de 360x640 dp y el
 // alto de cada view sale de su tipo, no de un tema: es la parte declarada como aproximada.
@@ -3703,6 +3710,11 @@ func iconoDelManifiesto(arbol *elementoLeido, ctx *contextoVista, zr *zip.Reader
 	}
 	img, _, _ := imagenDeRecurso(zr, ctx.tabla, id)
 	if img == nil {
+		// VectorDrawable es una imagen real del APK aunque no sea un PNG/JPEG del zip.
+		maquina := &maquinaDalvik{apk: zr, tabla: ctx.tabla}
+		img = maquina.vectorImageD18(id)
+	}
+	if img == nil {
 		return nil
 	}
 	salida := &recursoImagenVista{Recurso: fmt.Sprintf("%#08x", id),
@@ -3711,6 +3723,64 @@ func iconoDelManifiesto(arbol *elementoLeido, ctx *contextoVista, zr *zip.Reader
 		salida.Nombre = tipo + "/" + clave
 	}
 	return salida
+}
+
+func imagenDefaultAndroidAPI34() *imagenVista {
+	img, _, err := image.Decode(bytes.NewReader(iconoAndroidDefaultPNG))
+	if err != nil || img == nil {
+		return nil
+	}
+	b := img.Bounds()
+	w, h := b.Dx(), b.Dy()
+	if w <= 0 || h <= 0 {
+		return nil
+	}
+	sw, sh := dimensionesMuestreoImagen(w, h)
+	salida := &imagenVista{Ancho: w, Alto: h, Nombre: "android:mipmap/sym_def_app_icon"}
+	if sw != w || sh != h {
+		salida.MuestraAncho, salida.MuestraAlto = sw, sh
+	}
+	salida.Pixeles = make([]string, 0, sw*sh)
+	for y := 0; y < sh; y++ {
+		py := b.Min.Y + int(math.Round((float64(y)+0.5)*float64(h)/float64(sh)-0.5))
+		for x := 0; x < sw; x++ {
+			px := b.Min.X + int(math.Round((float64(x)+0.5)*float64(w)/float64(sw)-0.5))
+			r, g, bl, a := img.At(px, py).RGBA()
+			salida.Pixeles = append(salida.Pixeles, fmt.Sprintf("#%02x%02x%02x%02x",
+				uint8(r>>8), uint8(g>>8), uint8(bl>>8), uint8(a>>8)))
+		}
+	}
+	return salida
+}
+
+// iconoDeAPKInstalada resuelve el icono desde los bytes del APK registrado. No usa la tabla de
+// recursos de la app que está ejecutándose: cada ApplicationInfo puede pertenecer a otro APK.
+func iconoDeAPKInstalada(datos []byte) *recursoImagenVista {
+	zr, err := zip.NewReader(bytes.NewReader(datos), int64(len(datos)))
+	if err != nil {
+		return nil
+	}
+	manifestBytes, err := entradaDeZip(zr, "AndroidManifest.xml")
+	if err != nil {
+		return nil
+	}
+	ax, err := leeAXML(manifestBytes)
+	if err != nil {
+		return nil
+	}
+	var tabla *tablaRecursos
+	if arsc, err := entradaDeZip(zr, "resources.arsc"); err == nil {
+		tabla, err = leeTabla(arsc)
+		if err != nil {
+			return nil
+		}
+	}
+	ctx := &contextoVista{axml: ax, tabla: tabla}
+	root, err := ctx.arbol()
+	if err != nil {
+		return nil
+	}
+	return iconoDelManifiesto(root, ctx, zr)
 }
 
 // raizSinLayout es el marco que se publica cuando la actividad no tiene layout XML: lleva la

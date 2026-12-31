@@ -1526,6 +1526,9 @@ type maquinaDalvik struct {
 	// bitmaps guarda el último Bitmap nativo que la app puso en cada ImageView. La identidad de la
 	// vista permite que un setImageBitmap posterior sustituya el drawable anterior sin mezclar filas.
 	bitmaps map[*objetoDalvik]*nativearm64.GuestBitmap
+	// imagenesExternas conserva iconos rasterizados desde la APK propietaria del ApplicationInfo.
+	// Sus ids no se resuelven contra la tabla de recursos de la app activa.
+	imagenesExternas map[*objetoDalvik]*imagenVista
 	// imagenActualizada conserva incluso el reemplazo vacío de setImageBitmap(null),
 	// setImageResource(0) o setImageDrawable: el layout no debe resucitar un android:src anterior.
 	imagenActualizada map[*objetoDalvik]bool
@@ -3370,6 +3373,13 @@ func (m *maquinaDalvik) recursosDeVista() []recursoVista {
 			strings.Join(imagen.Pixeles, ","))
 		pares = append(pares, par{vista: v, imagen: imagen, clave: clave})
 	}
+	for v, imagen := range m.imagenesExternas {
+		if imagen == nil {
+			continue
+		}
+		pares = append(pares, par{vista: v, imagen: imagen,
+			clave: fmt.Sprintf("imagen-externa/%s/%d/%d", imagen.Nombre, imagen.Ancho, imagen.Alto)})
+	}
 	for v := range m.imagenActualizada {
 		if bmp := bitmapRasterD18(v.campos["vista.bitmapD18"]); bmp != nil {
 			pares = append(pares, par{vista: v, imagen: imageRasterD18(bmp), clave: "bitmap/managed"})
@@ -3379,6 +3389,9 @@ func (m *maquinaDalvik) recursosDeVista() []recursoVista {
 			continue
 		}
 		if _, ok := m.bitmaps[v]; ok {
+			continue
+		}
+		if _, ok := m.imagenesExternas[v]; ok {
 			continue
 		}
 		pares = append(pares, par{vista: v, clave: "reemplazo/vacio"})
@@ -18588,11 +18601,26 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 		}
 		return cadenaObjeto(etiquetaDeAplicacion(info)), true, nil
 	case "loadIcon":
-		// el icono es un Drawable opaco: ApkShare solo lo pasa a `setImageDrawable`, y el modelo
-		// no pinta la imagen desde el dex. No se inventa ningún recurso gráfico.
+		// El id y los píxeles pertenecen al APK de ApplicationInfo, no necesariamente al APK activo.
 		if len(vals) == 1 && obj != nil && es("Landroid/content/pm/ApplicationInfo;") {
-			return &objetoDalvik{clase: "Landroid/graphics/drawable/Drawable;",
-				campos: map[string]any{}}, true, nil
+			drawable := &objetoDalvik{clase: "Landroid/graphics/drawable/Drawable;",
+				campos: map[string]any{}}
+			if ruta := textoDe(obj.campos["Landroid/content/pm/ApplicationInfo;.sourceDir"]); ruta != "" {
+				_, n, err := m.nodoRom(ruta, true)
+				if err == nil && n != nil && n.binario {
+					if icono := iconoDeAPKInstalada(n.bytes); icono != nil && icono.Imagen != nil {
+						drawable.campos["drawable.imagenD17"] = icono.Imagen
+						drawable.campos["drawable.nombreD17"] = icono.Nombre
+					}
+				}
+			}
+			if drawable.campos["drawable.imagenD17"] == nil {
+				// Sin icono del manifiesto se devuelve el recurso de sistema API 34, no un dibujo
+				// ad-hoc del pintor de Studio. El PNG rasterizado lleva su procedencia AOSP.
+				drawable.campos["drawable.imagenD17"] = imagenDefaultAndroidAPI34()
+				drawable.campos["drawable.nombreD17"] = "android:mipmap/sym_def_app_icon"
+			}
+			return drawable, true, nil
 		}
 	case "getPackageArchiveInfo":
 		// la ruta no es un fichero real, pero el constructor de `Apk` espera un `PackageInfo` no
@@ -18622,8 +18650,8 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			return nil, true, nil
 		}
 	case "setImageDrawable":
-		// Un Drawable opaco aún no se puede rasterizar, pero la llamada sí sustituye el contenido
-		// anterior del ImageView. Se acepta sin fingir que la imagen quedó pintada.
+		// El icono cargado desde ApplicationInfo conserva sus píxeles y sustituye el src anterior.
+		// Otros Drawables siguen sustituyendo el src sin publicar una imagen inventada.
 		if len(vals) == 1 && obj != nil &&
 			(es("Landroid/widget/ImageView;", "Landroid/view/View;") || esVista()) {
 			if m.imagenActualizada == nil {
@@ -18633,7 +18661,14 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			delete(obj.campos, "vista.bitmapD18")
 			delete(m.recursos, obj)
 			delete(m.bitmaps, obj)
+			delete(m.imagenesExternas, obj)
 			if d, _ := vals[0].(*objetoDalvik); d != nil {
+				if imagen, ok := d.campos["drawable.imagenD17"].(*imagenVista); ok && imagen != nil {
+					if m.imagenesExternas == nil {
+						m.imagenesExternas = map[*objetoDalvik]*imagenVista{}
+					}
+					m.imagenesExternas[obj] = imagen
+				}
 				if id, ok := d.campos["drawable.resourceD17"].(uint32); ok && id != 0 {
 					if m.recursos == nil {
 						m.recursos = map[*objetoDalvik]uint32{}
@@ -21569,6 +21604,7 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			m.imagenActualizada[obj] = true
 			delete(obj.campos, "vista.bitmapD18")
 			delete(m.bitmaps, obj)
+			delete(m.imagenesExternas, obj)
 			if n == 0 {
 				delete(m.recursos, obj)
 			} else {
@@ -21586,6 +21622,7 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			m.imagenActualizada[obj] = true
 			delete(obj.campos, "vista.bitmapD18")
 			delete(m.recursos, obj)
+			delete(m.imagenesExternas, obj)
 			bitmap, _ := vals[0].(*objetoDalvik)
 			if bitmapRasterD18(bitmap) != nil {
 				obj.campos["vista.bitmapD18"] = bitmap

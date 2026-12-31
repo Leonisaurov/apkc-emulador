@@ -1,0 +1,18 @@
+Android 14 framework default application icon asset
+
+Source repository: https://android.googlesource.com/platform/frameworks/base
+Source revision: android-14.0.0_r1
+
+Files used:
+- core/res/res/mipmap-mdpi/sym_def_app_icon_foreground.png
+- core/res/res/drawable/sym_def_app_icon_background.xml
+- core/res/res/drawable/sym_def_app_icon.xml
+- core/res/res/values/colors_device_defaults.xml (accent_device_default_light)
+- core/res/res/values/colors.xml (system_accent1_600)
+
+The PNG in assets/android-default-app-icon-api34.png is a 108x108 mdpi
+rasterization of those framework resources with the API 34 AOSP default
+system accent color (#00668b). Device overlays may select a different accent.
+
+These Android Open Source Project files are licensed under the Apache License,
+Version 2.0. The complete license text is adjacent as LICENSES/Apache-2.0.txt.
