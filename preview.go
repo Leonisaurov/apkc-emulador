@@ -1093,6 +1093,8 @@ type romDalvik struct {
 	concedidos  map[string]bool
 	declarados  map[string]bool
 	apps        []appInstaladaSembrada
+	// Preparación efímera, ligada a los bytes de la APK actualmente instalada; nunca contiene rutas del host.
+	apkPreparada apkPreparadaCompartir
 	// appsDefinidas distingue «la ROM trae apps» de «el campo no está». Un array vacío es una
 	// respuesta legítima (la página no tiene apps instaladas) y no debe caer en las seis sembradas.
 	appsDefinidas bool

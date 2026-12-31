@@ -365,6 +365,9 @@ type resultadoEjecucion struct {
 	// PeticionesRed son las intenciones de red que la app registró. Sin ninguna llamada de red el
 	// campo se omite, para no añadir ruido a los JSON que el banco ya compara.
 	PeticionesRed []intencionRedWisp `json:"peticiones_red,omitempty"`
+	// ExportacionPreparada confirma solo que el guest preparó bytes verificados localmente; no entrega nada al host.
+	ExportacionPreparada *reciboExportacionVista `json:"exportacionPreparada,omitempty"`
+	ArchivoCompartido    *archivoCompartidoVista `json:"archivoCompartido,omitempty"`
 	// SolicitudesPermisos es el disparador no lossy para la página: qué pidió la app y con qué
 	// resultados se entregó. Se publica donde se emite el aviso, sin parsear su texto.
 	SolicitudesPermisos []solicitudPermisoVista `json:"solicitudesPermisos,omitempty"`
@@ -1434,6 +1437,8 @@ type maquinaDalvik struct {
 	apkApplicationFlags int32
 	apkCertificate      []byte
 	manifest            *contextoVista
+	reciboExportacion   *reciboExportacionVista
+	archivoCompartido   *archivoCompartidoInvitado
 	recursosRawAbiertos []string
 	elementosSAX        int
 	intentosSAX         int
@@ -6077,6 +6082,7 @@ func ejecutaOnCreateConEventosConRom(dxs []*dexFile, tabla *tablaRecursos, activ
 			res.Cortes = append(res.Cortes, m.cortes...)
 			res.Diagnosticos = append(res.Diagnosticos, m.diagnosticos...)
 			res.IntentosNativos = append(res.IntentosNativos, m.intentosNativos...)
+			res.ExportacionPreparada = m.reciboExportacion
 			res.Marcas = m.marcasDeVista()
 			res.Pistas = m.pistasDeVista()
 			res.Recursos = m.recursosDeVista()
@@ -6394,6 +6400,7 @@ func ejecutaOnCreateConEventosConRom(dxs []*dexFile, tabla *tablaRecursos, activ
 	res.Preferencias = m.almacen.volcado()
 	// la máquina que quedó delante es la que sabe qué listas tienen adaptador: el modelo se la
 	// pide para ejecutar cada `getView` cuando ya se entregaron los clics
+	res.ExportacionPreparada = m.reciboExportacion
 	res.maquina = m
 	// la capa de diálogos y el último aviso efímero son los de la pantalla que quedó delante
 	res.Dialogos = m.dialogosDeVista()
@@ -11210,6 +11217,9 @@ func (m *maquinaDalvik) invoca(op byte, d *dexFile, idx uint32, palabras []int, 
 		vals = append(vals, regs[palabras[pos]])
 		tipos = append(tipos, p)
 		pos += anchoDe(p)
+	}
+	if v, ok, err := m.atiendeExportacion(&ref, receptor, vals); ok || err != nil {
+		return v, err
 	}
 	// Kotlin's `Iterable.reversed()` returns a new list in reverse iteration order. Navigation's
 	// DEX calls it on a modeled `ArrayDeque`; use the live contents so it processes the top
@@ -18668,6 +18678,11 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 		}
 	case "startActivity":
 		if len(vals) == 1 && obj != nil && obj == m.actividad {
+			if intent, ok := vals[0].(*objetoDalvik); ok {
+				if atendido, err := m.startChooserExportacion(intent); atendido {
+					return nil, true, err
+				}
+			}
 			if o, ok := vals[0].(*objetoDalvik); ok && o.clase == "Landroid/content/Intent;" && o.intentClase != "" {
 				m.pendiente = o.intentClase
 				m.intentoSaliente = o
@@ -18842,7 +18857,7 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			}
 			rom := m.romActiva()
 			privado := m.esRutaPrivadaPropia(ruta)
-			if !privado && !rom.accesoPermitido(ruta, "android.permission.READ_EXTERNAL_STORAGE") {
+			if !privado && !m.archivoExternoPropioDeStream(ruta) && !rom.accesoPermitido(ruta, "android.permission.READ_EXTERNAL_STORAGE") {
 				return nil, true, nuevaExcepcion("Ljava/io/FileNotFoundException;", "%s (Permission denied)", ruta)
 			}
 			canonica := rom.canonica(ruta)
@@ -18873,7 +18888,7 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			}
 			rom := m.romActiva()
 			privado := m.esRutaPrivadaPropia(ruta)
-			if !privado && !rom.accesoPermitido(ruta, "android.permission.WRITE_EXTERNAL_STORAGE") {
+			if !privado && !m.archivoExternoPropioDeStream(ruta) && !rom.accesoPermitido(ruta, "android.permission.WRITE_EXTERNAL_STORAGE") {
 				return nil, true, nuevaExcepcion("Ljava/io/FileNotFoundException;", "%s (Permission denied)", ruta)
 			}
 			canonica := rom.canonica(ruta)
@@ -18906,6 +18921,9 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 				}
 			}
 			obj.campos["fileOutput.path"] = canonica
+			if strings.HasSuffix(strings.ToLower(canonica), ".apk") {
+				rom.apkPreparada = apkPreparadaCompartir{}
+			}
 			obj.campos["fileOutput.append"] = appendModo
 			if !appendModo {
 				obj.campos["fileOutput.bytes"] = &arregloDalvik{tipo: "[B", bytes: []byte{}}
@@ -24627,6 +24645,9 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			}
 			m.romActiva().poneBinario(ruta, bytesSalida)
 			m.romActiva().modificada = true
+			if strings.HasSuffix(strings.ToLower(ruta), ".apk") {
+				m.guardaPreparacionCompartir(ruta, bytesSalida)
+			}
 			obj.campos["fileOutput.closed"] = true
 			return nil, true, nil
 		}

@@ -617,6 +617,12 @@ func (s *sesionPreview) actualizaRes() {
 	res.Cortes = append(res.Cortes[:0], m.cortes...)
 	res.Diagnosticos = append(res.Diagnosticos[:0], m.diagnosticos...)
 	res.IntentosNativos = append(res.IntentosNativos[:0], s.intentosNativos...)
+	res.ExportacionPreparada = m.reciboExportacion
+	res.ArchivoCompartido = nil
+	if m.archivoCompartido != nil {
+		vista := m.archivoCompartido.vista
+		res.ArchivoCompartido = &vista
+	}
 	s.actualizaTerminales()
 	res.Reloj = m.ahora()
 	res.RelojPendiente = len(m.cola) > 0 && !m.cortada
@@ -920,6 +926,22 @@ func (s *sesionPreview) ejecutaOrden(id any, argv []string, escribir func(string
 		escribir(string(datos))
 		publica(2)
 		return 2
+	}
+	if len(argv) > 0 && (argv[0] == leerArchivoCompartido || argv[0] == retirarArchivoCompartido) {
+		resultado, err := s.m.ordenArchivoCompartido(argv)
+		if err != nil {
+			return falla(err.Error())
+		}
+		datos, err := json.Marshal(resultado)
+		if err != nil {
+			return falla(err.Error())
+		}
+		if argv[0] == retirarArchivoCompartido && s.res != nil {
+			s.res.ArchivoCompartido, s.res.ExportacionPreparada = nil, nil
+		}
+		escribir(string(datos))
+		publica(0)
+		return 0
 	}
 	argvSinPTY, eventosPTY, errPTY := extraeOrdenesPTY(argv)
 	argvLimpio, recursos, errRecursos := extraeIntercambiarRecursos(argvSinPTY)
