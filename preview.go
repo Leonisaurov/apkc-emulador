@@ -6132,6 +6132,15 @@ func (n *nodoVista) medirLineal(vertical bool, espAncho, espAlto espec) {
 		espAlto  espec
 	}
 	conPeso := []hijoConPeso{}
+	hayPesoHorizontal := false
+	if !vertical && espAncho.limita {
+		for _, h := range n.Hijos {
+			if !h.estaGone() && h.Peso > 0 {
+				hayPesoHorizontal = true
+				break
+			}
+		}
+	}
 	for _, h := range n.Hijos {
 		if h.estaGone() {
 			continue
@@ -6146,6 +6155,19 @@ func (n *nodoVista) medirLineal(vertical bool, espAncho, espAlto espec) {
 			espHijoAlto = espec{limita: false}
 		}
 		h.medir(espHijoAncho, espHijoAlto)
+		// Recuperado de b619efd: el mínimo implícito de Button Material
+		// se mide antes de distribuir el espacio al vecino ponderado.
+		if hayPesoHorizontal && h.Tipo == "Button" && h.Peso <= 0 &&
+			h.declAncho == medidaWrap && h.minAncho == 0 && h.Fondo == "" && h.fondoRef == 0 &&
+			!espHijoAncho.exacto {
+			piso := 88
+			if espHijoAncho.limita {
+				piso = min(piso, espHijoAncho.tam)
+			}
+			if piso > h.medAncho {
+				h.medir(espec{tam: piso, limita: true, exacto: true}, espHijoAlto)
+			}
+		}
 		if vertical {
 			total += h.medAlto + h.margen.vertical()
 		} else {

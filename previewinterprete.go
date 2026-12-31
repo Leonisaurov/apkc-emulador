@@ -242,11 +242,12 @@ type contenidoDialogoVista struct {
 }
 
 type dialogoVista struct {
-	Contenido *contenidoDialogoVista `json:"contenido,omitempty"`
-	Campos    []campoDialogoVista    `json:"campos,omitempty"`
-	Titulo    string                 `json:"titulo,omitempty"`
-	Mensaje   string                 `json:"mensaje,omitempty"`
-	Botones   []botonDialogo         `json:"botones,omitempty"`
+	CancelarFuera string                 `json:"cancelarFuera,omitempty"`
+	Contenido     *contenidoDialogoVista `json:"contenido,omitempty"`
+	Campos        []campoDialogoVista    `json:"campos,omitempty"`
+	Titulo        string                 `json:"titulo,omitempty"`
+	Mensaje       string                 `json:"mensaje,omitempty"`
+	Botones       []botonDialogo         `json:"botones,omitempty"`
 }
 
 // botonDialogo es un botón de un diálogo: su papel (`positivo`, `negativo` o `neutro`, que es el
@@ -1588,7 +1589,8 @@ type maquinaDalvik struct {
 	bundleInicial *objetoDalvik
 	// dialogos es la pila de `AlertDialog` propios abiertos en esta pantalla, del más antiguo al
 	// que está delante; pulsar un botón cierra el de arriba, como el framework
-	dialogos []*objetoDalvik
+	dialogos      []*objetoDalvik
+	serialDialogo uint64
 	// menu es el menú de opciones que `onCreateOptionsMenu` construyó para esta pantalla; nil hasta
 	// que el guion pide abrirlo. `menuAbierto` es si quedó desplegado y `menuSeleccionado`, el id del
 	// último ítem que se pulsó (ya cerrado).
@@ -7731,6 +7733,7 @@ func creaDialogo(b *objetoDalvik) *objetoDalvik {
 	for k, v := range b.campos {
 		d.campos[k] = v
 	}
+	d.campos["dialogo.fuera"] = dialogoCancelable(d)
 	return d
 }
 
@@ -7957,6 +7960,11 @@ func (m *maquinaDalvik) apilaDialogo(d *objetoDalvik) {
 	if m.dialogoAbierto(d) {
 		return
 	}
+	if d.campos == nil {
+		d.campos = map[string]any{}
+	}
+	m.serialDialogo++
+	d.campos["dialogo.serial"] = m.serialDialogo
 	m.dialogos = append(m.dialogos, d)
 }
 
@@ -8173,6 +8181,7 @@ func (m *maquinaDalvik) dialogosDeVista() []dialogoVista {
 	for _, d := range m.dialogos {
 		v := dialogoDeObjeto(d)
 		v.Contenido = m.contenidoDeDialogo(d)
+		v.CancelarFuera = m.accionFueraDialogo(d)
 		salida = append(salida, v)
 	}
 	return salida
@@ -8184,6 +8193,21 @@ func (m *maquinaDalvik) dialogosDeVista() []dialogoVista {
 // de su papel.
 func (m *maquinaDalvik) pulsaBotonDeDialogo(pedido string) error {
 	tipo := strings.TrimPrefix(strings.TrimSpace(pedido), "dialogo/")
+	if strings.HasPrefix(tipo, "afuera-") {
+		if len(m.dialogos) == 0 {
+			return fmt.Errorf("no hay ningún diálogo abierto")
+		}
+		d := m.dialogos[len(m.dialogos)-1]
+		if pedido != m.accionFueraDialogo(d) {
+			return fmt.Errorf("el diálogo actual no admite esta cancelación")
+		}
+		base := m.pasosBase
+		m.pasosBase = m.pasos
+		defer func() { m.pasosBase = base }()
+		m.interaccion++
+		m.cancelaDialogo(d)
+		return nil
+	}
 	if strings.HasPrefix(tipo, "vista-") {
 		v := m.controlDialogo(tipo)
 		if v == nil || v.oyente == nil {
@@ -18935,6 +18959,15 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			return obj, true, nil
 		}
 	case "<init>":
+		if obj != nil && es("Landroid/app/Dialog;", "Landroid/app/AlertDialog;") &&
+			(proto == "(Landroid/content/Context;)V" || proto == "(Landroid/content/Context;I)V") && len(vals) >= 1 {
+			obj.campos["dialogo.contexto"] = vals[0]
+			if len(vals) == 2 {
+				tema, _ := aInt32(vals[1])
+				obj.campos["dialogo.tema"] = uint32(tema)
+			}
+			return nil, true, nil
+		}
 		if obj != nil && es("Landroid/view/ViewGroup$LayoutParams;", "Landroid/view/ViewGroup$MarginLayoutParams;", "Landroid/widget/LinearLayout$LayoutParams;", "Landroid/widget/FrameLayout$LayoutParams;", "Landroid/widget/RelativeLayout$LayoutParams;", "Landroid/widget/TableRow$LayoutParams;", "Landroid/widget/TableLayout$LayoutParams;") && (proto == "(II)V" || proto == "(IIF)V") && len(vals) >= 2 {
 			w, e := aInt32(vals[0])
 			if e != nil {
@@ -22571,28 +22604,36 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			return m.rechaza(candidatos, nombre, proto,
 				"la reflexión no está en el subconjunto", "")
 		}
-	case "setView", "setCancelable":
-		// los dos devuelven el propio builder en el framework: sin esto, la cadena
-		// `builder.setView(...).setCancelable(...).create().show()` recibía el cero y la app se
-		// paraba. La vista del `setView` se guarda y `setCancelable` solo se acepta: ni una ni otra
-		// cambian el título, el mensaje o los botones que publica el modelo.
+	case "setView", "setCancelable", "setCanceledOnTouchOutside", "setOnCancelListener":
 		if len(vals) == 1 && obj != nil && es("Landroid/app/AlertDialog$Builder;") {
-			if nombre == "setView" {
+			switch nombre {
+			case "setView":
 				obj.campos["dialogo.vista"] = vals[0]
+			case "setCancelable":
+				obj.campos["dialogo.cancelable"] = boolDe(vals[0])
+			case "setOnCancelListener":
+				obj.campos["dialogo.oyenteCancelacion"] = vals[0]
 			}
-			return obj, true, nil
+			if nombre != "setCanceledOnTouchOutside" {
+				return obj, true, nil
+			}
 		}
-		// `Dialog.setCancelable(boolean)` es void y se llama sobre el diálogo ya creado, no sobre
-		// el builder: se acepta sin devolver el receptor.
-		if nombre == "setCancelable" && len(vals) == 1 && obj != nil && es("Landroid/app/Dialog;") {
-			return nil, true, nil
-		}
-	case "setOnCancelListener":
-		// el oyente de cancelación se guarda en el diálogo: el modelo no tiene cancelación
-		// externa, pero la app necesita que la llamada exista y devuelva void.
-		if len(vals) == 1 && obj != nil && es("Landroid/app/Dialog;") {
-			obj.campos["dialogo.oyenteCancelacion"] = vals[0]
-			return nil, true, nil
+		if len(vals) == 1 && obj != nil && es("Landroid/app/Dialog;", "Landroid/app/AlertDialog;", "Landroid/app/ProgressDialog;") {
+			switch nombre {
+			case "setCancelable":
+				obj.campos["dialogo.cancelable"] = boolDe(vals[0])
+			case "setCanceledOnTouchOutside":
+				fuera := boolDe(vals[0])
+				obj.campos["dialogo.fuera"] = fuera
+				if fuera {
+					obj.campos["dialogo.cancelable"] = true
+				}
+			case "setOnCancelListener":
+				obj.campos["dialogo.oyenteCancelacion"] = vals[0]
+			}
+			if nombre != "setView" {
+				return nil, true, nil
+			}
 		}
 	case "setItems":
 		if obj != nil && es("Landroid/app/AlertDialog$Builder;") && len(vals) == 2 && (proto == "(ILandroid/content/DialogInterface$OnClickListener;)Landroid/app/AlertDialog$Builder;" || proto == "([Ljava/lang/CharSequence;Landroid/content/DialogInterface$OnClickListener;)Landroid/app/AlertDialog$Builder;") {
@@ -22768,6 +22809,8 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 		if len(vals) == 0 && obj != nil && es("Landroid/app/AlertDialog;", "Landroid/app/Dialog;", "Landroid/app/ProgressDialog;") {
 			if nombre == "hide" {
 				m.cierraDialogo(obj)
+			} else if nombre == "cancel" {
+				m.cancelaDialogo(obj)
 			} else {
 				m.dismissDialogoD213(obj)
 			}
