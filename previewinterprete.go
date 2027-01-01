@@ -1644,6 +1644,10 @@ type maquinaDalvik struct {
 	// cola son las tareas diferidas que esta pantalla posteó. Al cubrir una actividad sus tareas
 	// dejan de correr, como el Handler de una pantalla que ya no está delante.
 	cola []tareaReloj
+	// Registros efímeros de descubrimiento asociados únicamente a esta máquina.
+	radioReceptores []radioReceptorVirtual
+	radioScanId     uint64
+	radioEscaneando bool
 	// uiDiferidos es una pila de los Runnable que `Activity.runOnUiThread` posteó dentro de cada
 	// cuerpo en ejecución. En el aparato ese método no corre el Runnable en el acto cuando lo llama
 	// un hilo de trabajo: lo deja en la cola del hilo de la interfaz, que lo despacha cuando el cuerpo
@@ -15423,6 +15427,9 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 		}
 	}
 	if stubsFrameworkActivos && radioVirtualDisponible() {
+		if v, atendido, err := m.intentaDescubrimientoVirtual(candidatos, nombre, proto, vals, receptor); atendido || err != nil {
+			return v, atendido, err
+		}
 		if v, atendido, err := m.intentaRadioVirtual(candidatos, nombre, proto, vals, receptor); atendido || err != nil {
 			return v, atendido, err
 		}
@@ -30470,14 +30477,17 @@ func resultadoRadioVirtual(op string, args map[string]any) (radioVirtualResultad
 	return r, err
 }
 
-func dispositivosRadioVirtual() ([]radioVirtualDispositivo, error) {
-	b, e := radioVirtualInvocar("vinculados", nil)
+func dispositivosRadioVirtualPor(op string) ([]radioVirtualDispositivo, error) {
+	b, e := radioVirtualInvocar(op, nil)
 	var lista []radioVirtualDispositivo
 	if e == nil {
 		e = json.Unmarshal(b, &lista)
 	}
 	if e != nil {
 		return nil, e
+	}
+	if len(lista) > 32 {
+		return nil, fmt.Errorf("respuesta-invalida")
 	}
 	for _, p := range lista {
 		if !p.Virtual || !direccionRadioVirtual.MatchString(p.Direccion) {
@@ -30489,6 +30499,210 @@ func dispositivosRadioVirtual() ([]radioVirtualDispositivo, error) {
 
 func objetoDispositivoRadioVirtual(p radioVirtualDispositivo) *objetoDalvik {
 	return objetoRadioVirtual("Landroid/bluetooth/BluetoothDevice;", map[string]any{"radio.direccion": p.Direccion, "radio.nombre": p.Nombre})
+}
+
+// Descubrimiento clásico virtual, acotado a los broadcasts del coordinador.
+// No registra receptores del sistema, no acepta broadcasts del huésped y no usa
+// dispositivos físicos. La cola lógica entrega cada evento después del método
+// que inició la búsqueda, no de forma reentrante dentro de startDiscovery.
+const radioAccionEncontrado = "android.bluetooth.device.action.FOUND"
+const radioAccionInicio = "android.bluetooth.adapter.action.DISCOVERY_STARTED"
+const radioAccionFin = "android.bluetooth.adapter.action.DISCOVERY_FINISHED"
+const radioExtraDispositivo = "android.bluetooth.device.extra.DEVICE"
+
+type radioReceptorVirtual struct {
+	receptor, contexto *objetoDalvik
+	acciones           []string
+}
+
+func accionEscaneoVirtual(a string) bool {
+	return a == radioAccionEncontrado || a == radioAccionInicio || a == radioAccionFin
+}
+func (m *maquinaDalvik) escaneoAutorizado() bool {
+	if !m.permisoRadioVirtual("SCAN") {
+		return false
+	}
+	estado, err := resultadoRadioVirtual("estado", nil)
+	return err == nil && estado.Radio && estado.Permisos["scan"]
+}
+func (m *maquinaDalvik) entregaEscaneoVirtual(id uint64, accion string, dispositivo *objetoDalvik) error {
+	// La app puede cancelar o desregistrar desde onReceive. No reutilizar una
+	// instantánea de permisos ni entregar a registros que ya no existen.
+	for _, r := range append([]radioReceptorVirtual(nil), m.radioReceptores...) {
+		if id != m.radioScanId || !m.escaneoAutorizado() {
+			return nil
+		}
+		if !slices.Contains(r.acciones, accion) {
+			continue
+		}
+		vigente := false
+		for _, actual := range m.radioReceptores {
+			if actual.receptor == r.receptor && actual.contexto == r.contexto && slices.Contains(actual.acciones, accion) {
+				vigente = true
+				break
+			}
+		}
+		if !vigente {
+			continue
+		}
+		intent := objetoRadioVirtual("Landroid/content/Intent;", map[string]any{"intent.accion": accion, "radio.evento": true})
+		if dispositivo != nil {
+			intent.campos["intent.extras"] = &objetoDalvik{clase: "Landroid/os/Bundle;", campos: map[string]any{}, bundle: map[string]any{radioExtraDispositivo: dispositivo}}
+		}
+		met := m.buscaMetodo(r.receptor.clase, "onReceive", "(Landroid/content/Context;Landroid/content/Intent;)V")
+		if met == nil {
+			continue
+		}
+		if _, err := m.ejecutaCuerpo(r.receptor.clase, met, []any{r.receptor, r.contexto, intent}, []string{r.receptor.clase}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (m *maquinaDalvik) intentaDescubrimientoVirtual(candidatos []string, nombre, proto string, vals []any, receptor any) (any, bool, error) {
+	obj, _ := receptor.(*objetoDalvik)
+	es := func(c string) bool { return slices.Contains(candidatos, c) }
+	if obj != nil && es("Landroid/content/IntentFilter;") {
+		if (nombre == "<init>" && (proto == "()V" || proto == "(Ljava/lang/String;)V")) || (nombre == "addAction" && proto == "(Ljava/lang/String;)V") {
+			if len(vals) == 1 {
+				acciones, _ := obj.campos["radio.filtro"].([]string)
+				a := textoDe(vals[0])
+				if !slices.Contains(acciones, a) {
+					if len(acciones) >= 32 {
+						return nil, true, nuevaExcepcion("Ljava/lang/IllegalStateException;", "Demasiadas acciones")
+					}
+					obj.campos["radio.filtro"] = append(acciones, a)
+				}
+			}
+			return nil, true, nil
+		}
+	}
+	if obj != nil && (es("Landroid/content/Context;") || es("Landroid/content/ContextWrapper;") || es("Landroid/app/Activity;") || m.esDe(obj, "Landroid/content/Context;")) {
+		if nombre == "registerReceiver" && (proto == "(Landroid/content/BroadcastReceiver;Landroid/content/IntentFilter;)Landroid/content/Intent;" || proto == "(Landroid/content/BroadcastReceiver;Landroid/content/IntentFilter;I)Landroid/content/Intent;") && len(vals) >= 2 {
+			receptor, _ := vals[0].(*objetoDalvik)
+			filtro, _ := vals[1].(*objetoDalvik)
+			if receptor == nil || filtro == nil || filtro.clase != "Landroid/content/IntentFilter;" {
+				return nil, false, nil
+			}
+			acciones, _ := filtro.campos["radio.filtro"].([]string)
+			var radio []string
+			for _, a := range acciones {
+				if accionEscaneoVirtual(a) {
+					radio = append(radio, a)
+				}
+			}
+			if len(radio) == 0 {
+				return nil, false, nil
+			}
+			if !m.esDe(receptor, "Landroid/content/BroadcastReceiver;") {
+				return nil, true, nuevaExcepcion("Ljava/lang/IllegalArgumentException;", "Receptor inválido")
+			}
+			for i, r := range m.radioReceptores {
+				if r.receptor == receptor && r.contexto == obj {
+					for _, a := range radio {
+						if !slices.Contains(r.acciones, a) {
+							r.acciones = append(r.acciones, a)
+						}
+					}
+					m.radioReceptores[i] = r
+					return nil, true, nil
+				}
+			}
+			if len(m.radioReceptores) >= 16 {
+				return nil, true, nuevaExcepcion("Ljava/lang/IllegalStateException;", "Demasiados receptores virtuales")
+			}
+			m.radioReceptores = append(m.radioReceptores, radioReceptorVirtual{receptor, obj, radio})
+			return nil, true, nil
+		}
+		if nombre == "unregisterReceiver" && proto == "(Landroid/content/BroadcastReceiver;)V" && len(vals) == 1 {
+			receptor, _ := vals[0].(*objetoDalvik)
+			for i, r := range m.radioReceptores {
+				if r.receptor == receptor && r.contexto == obj {
+					m.radioReceptores = append(m.radioReceptores[:i], m.radioReceptores[i+1:]...)
+					return nil, true, nil
+				}
+			}
+		}
+	}
+	if obj != nil && es("Landroid/content/Intent;") && obj.campos["radio.evento"] == true && nombre == "getParcelableExtra" {
+		if (proto == "(Ljava/lang/String;)Landroid/os/Parcelable;" && len(vals) == 1 || proto == "(Ljava/lang/String;Ljava/lang/Class;)Ljava/lang/Object;" && len(vals) == 2) && textoDe(vals[0]) == radioExtraDispositivo {
+			if len(vals) == 2 && claseDeLiteral(vals[1]) != "Landroid/bluetooth/BluetoothDevice;" {
+				return nil, true, nil
+			}
+			if b, ok := obj.campos["intent.extras"].(*objetoDalvik); ok {
+				return b.bundle[radioExtraDispositivo], true, nil
+			}
+			return nil, true, nil
+		}
+	}
+	if obj == nil || !es("Landroid/bluetooth/BluetoothAdapter;") || proto != "()Z" || len(vals) != 0 {
+		return nil, false, nil
+	}
+	switch nombre {
+	case "startDiscovery":
+		if !m.escaneoAutorizado() || m.radioEscaneando {
+			return boolAInt(false), true, nil
+		}
+		m.radioScanId++
+		id := m.radioScanId
+		m.radioEscaneando = true
+		m.programa(m.ahora(), "Bluetooth.discovery", nil, func() error {
+			if id != m.radioScanId {
+				return nil
+			}
+			defer func() {
+				if id == m.radioScanId {
+					m.radioEscaneando = false
+				}
+			}()
+			if !m.escaneoAutorizado() {
+				return nil
+			}
+			if err := m.entregaEscaneoVirtual(id, radioAccionInicio, nil); err != nil {
+				return err
+			}
+			if id != m.radioScanId || !m.escaneoAutorizado() {
+				return nil
+			}
+			lista, err := dispositivosRadioVirtualPor("descubrir")
+			if err != nil {
+				return errorRadioVirtual(err)
+			}
+			vistos := map[string]bool{}
+			for _, p := range lista {
+				if id != m.radioScanId || !m.escaneoAutorizado() {
+					return nil
+				}
+				if vistos[p.Direccion] {
+					continue
+				}
+				vistos[p.Direccion] = true
+				if err := m.entregaEscaneoVirtual(id, radioAccionEncontrado, objetoDispositivoRadioVirtual(p)); err != nil {
+					return err
+				}
+			}
+			if id != m.radioScanId {
+				return nil
+			}
+			m.radioEscaneando = false
+			return m.entregaEscaneoVirtual(id, radioAccionFin, nil)
+		})
+		return boolAInt(true), true, nil
+	case "isDiscovering":
+		return boolAInt(m.radioEscaneando && m.escaneoAutorizado()), true, nil
+	case "cancelDiscovery":
+		if !m.escaneoAutorizado() {
+			return boolAInt(false), true, nil
+		}
+		if m.radioEscaneando {
+			m.radioScanId++
+			id := m.radioScanId
+			m.radioEscaneando = false
+			m.programa(m.ahora(), "Bluetooth.discovery.cancel", nil, func() error { return m.entregaEscaneoVirtual(id, radioAccionFin, nil) })
+		}
+		return boolAInt(true), true, nil
+	}
+	return nil, false, nil
 }
 
 func (m *maquinaDalvik) intentaRadioVirtual(candidatos []string, nombre, proto string, vals []any, receptor any) (any, bool, error) {
@@ -30572,7 +30786,7 @@ func (m *maquinaDalvik) intentaRadioVirtual(candidatos []string, nombre, proto s
 			if err := conectar(); err != nil {
 				return nil, true, err
 			}
-			lista, err := dispositivosRadioVirtual()
+			lista, err := dispositivosRadioVirtualPor("vinculados")
 			if err != nil {
 				return nil, true, errorRadioVirtual(err)
 			}
@@ -30616,10 +30830,16 @@ func (m *maquinaDalvik) intentaRadioVirtual(candidatos []string, nombre, proto s
 		switch nombre {
 		case "getName":
 			if len(vals) == 0 && proto == "()Ljava/lang/String;" {
+				if estado, err := resultadoRadioVirtual("estado", nil); err != nil || !estado.Radio || !estado.Permisos["connect"] {
+					return nil, true, errorRadioVirtual(fmt.Errorf("permiso-denegado"))
+				}
 				return cadenaObjeto(textoDe(obj.campos["radio.nombre"])), true, nil
 			}
 		case "getAddress":
 			if len(vals) == 0 && proto == "()Ljava/lang/String;" {
+				if estado, err := resultadoRadioVirtual("estado", nil); err != nil || !estado.Radio || !estado.Permisos["connect"] {
+					return nil, true, errorRadioVirtual(fmt.Errorf("permiso-denegado"))
+				}
 				return cadenaObjeto(dir), true, nil
 			}
 		case "createRfcommSocketToServiceRecord":
