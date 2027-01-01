@@ -3209,9 +3209,37 @@ func recursoDeFila(nombre string, tabla *tablaRecursos) string {
 // nodoDeFila arma el nodo de una fila a partir del layout que el getView infló, con los textos que
 // ese getView escribió en sus vistas con id. Sin layout (una vista creada en código) el nodo es la
 // vista tal cual: su tipo, su texto y el drawable que le corresponde por la extensión del nombre.
+// layoutSimpleListItem1D17 describe únicamente el recurso público medido en
+// android.jar API 34 (aapt2 dump xmltree). Los atributos del tema siguen siendo
+// referencias del framework; no se sustituyen por colores o dimensiones inventados.
+const layoutSimpleListItem1D17 uint32 = 0x01090003
+
+func layoutFrameworkD17(id uint32) (*elementoLeido, *contextoVista) {
+	if id != layoutSimpleListItem1D17 {
+		return nil, nil
+	}
+	attr := func(name string, rid uint32, kind byte, data uint32) atributoLeido {
+		return atributoLeido{ns: uriDeRecursos, nombre: name, id: rid, valor: valor{tipo: kind, datos: data}}
+	}
+	return &elementoLeido{nombre: "TextView", attrs: []atributoLeido{
+		attr("textAppearance", 0x01010034, tipoAtributo, 0x0101039f),
+		attr("gravity", 0x010100af, tipoEnteroHex, 0x10),
+		attr("id", 0x010100d0, tipoReferencia, 0x01020014),
+		attr("layout_width", 0x010100f4, tipoEnteroDec, 0xffffffff),
+		attr("layout_height", 0x010100f5, tipoEnteroDec, 0xfffffffe),
+		attr("minHeight", 0x01010140, tipoAtributo, 0x01010387),
+		attr("paddingStart", 0x010103b3, tipoAtributo, 0x010103bd),
+		attr("paddingEnd", 0x010103b4, tipoAtributo, 0x010103be),
+	}}, &contextoVista{axml: &axml{}}
+}
+
 func nodoDeFila(fila filaPintada, tabla *tablaRecursos, zr *zip.Reader) *nodoVista {
 	var n *nodoVista
-	if fila.LayoutID != 0 && tabla != nil && zr != nil {
+	if arbol, c := layoutFrameworkD17(fila.LayoutID); arbol != nil {
+		n = c.nodoDe(arbol)
+		aplicaTextosDeFila(n, fila.Textos)
+	}
+	if n == nil && fila.LayoutID != 0 && tabla != nil && zr != nil {
 		if ruta, err := rutaDeLayoutPorId(tabla, fila.LayoutID); err == nil {
 			if datos, err := entradaDeZip(zr, ruta); err == nil {
 				if axml, err := leeAXML(datos); err == nil {

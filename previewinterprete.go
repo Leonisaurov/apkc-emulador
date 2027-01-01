@@ -7769,6 +7769,21 @@ func (m *maquinaDalvik) ejecutaDelAdaptador(adaptador *objetoDalvik, nombre, pro
 		append([]string{adaptador.clase}, tipos...))
 }
 
+// elementosDeAdaptador conserva la identidad de la lista recibida por el
+// constructor; las mutaciones del objeto List deben verse en las filas.
+func elementosDeAdaptador(obj *objetoDalvik) []any {
+	if obj == nil {
+		return nil
+	}
+	if lista, ok := obj.campos["adapter.list"].(*objetoDalvik); ok && lista != nil {
+		if lista.lista == nil {
+			return []any{}
+		}
+		return lista.lista
+	}
+	return obj.elementos
+}
+
 // cuentaDelAdaptador pregunta cuántas filas hay. Un getCount negativo es un adaptador roto y se
 // avisa en vez de recortarlo a cero como si fuera una lista vacía.
 func (m *maquinaDalvik) cuentaDelAdaptador(adaptador any) (int, error) {
@@ -7780,7 +7795,7 @@ func (m *maquinaDalvik) cuentaDelAdaptador(adaptador any) (int, error) {
 	// también cuando son cero: el respaldo es del adaptador, no de un método del dex (§335).
 	if m.buscaMetodo(obj.clase, "getCount", "()I") == nil &&
 		m.esDe(obj, "Landroid/widget/ArrayAdapter;") {
-		return len(obj.elementos), nil
+		return len(elementosDeAdaptador(obj)), nil
 	}
 	v, err := m.ejecutaDelAdaptador(obj, "getCount", "()I", nil, nil)
 	if err != nil {
@@ -7815,13 +7830,13 @@ func (m *maquinaDalvik) elementoDelAdaptador(adaptador any, posicion int, lista 
 			[]string{obj.clase, "I", "Landroid/view/View;", "Landroid/view/ViewGroup;"})
 	}
 	// sin getView propio, el ArrayAdapter del framework pinta el elemento con una fila de texto
-	if obj.elementos != nil {
-		if posicion < 0 || posicion >= len(obj.elementos) {
+	if elementos := elementosDeAdaptador(obj); elementos != nil {
+		if posicion < 0 || posicion >= len(elementos) {
 			return nil, fmt.Errorf("la fila %d está fuera de las %d del adaptador", posicion,
-				len(obj.elementos))
+				len(elementos))
 		}
 		return &objetoDalvik{clase: "Landroid/widget/TextView;", campos: map[string]any{},
-			texto: textoDe(obj.elementos[posicion])}, nil
+			texto: textoDe(elementos[posicion])}, nil
 	}
 	return nil, fmt.Errorf("%s no tiene getView para la fila %d", claseCorta(obj.clase), posicion)
 }
@@ -19343,6 +19358,12 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 		// vacío es el estado inicial de una lista (§335): `append` sobre nil devolvería nil y
 		// entonces getCount no tendría respaldo; `make` deja una lista vacía NO nula.
 		if obj != nil && es("Landroid/widget/ArrayAdapter;") {
+			if (proto == "(Landroid/content/Context;ILjava/util/List;)V" && len(vals) == 3) ||
+				(proto == "(Landroid/content/Context;IILjava/util/List;)V" && len(vals) == 4) {
+				if list, ok := vals[len(vals)-1].(*objetoDalvik); ok && list != nil && (list.clase == "Ljava/util/ArrayList;" || list.claseConcreta == "Ljava/util/ArrayList;" || list.clase == "Ljava/util/concurrent/CopyOnWriteArrayList;" || list.claseConcreta == "Ljava/util/concurrent/CopyOnWriteArrayList;") {
+					obj.campos["adapter.list"] = list
+				}
+			}
 			for _, v := range vals {
 				if arr, ok := v.(*arregloDalvik); ok {
 					elementos := make([]any, len(arr.datos))
@@ -20228,8 +20249,8 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 	case "getCount":
 		// solo el respaldo del ArrayAdapter del framework: una subclase del proyecto que lo
 		// reescriba ya lo ejecutó el despacho normal
-		if len(vals) == 0 && obj != nil && obj.elementos != nil {
-			return int32(len(obj.elementos)), true, nil
+		if len(vals) == 0 && elementosDeAdaptador(obj) != nil {
+			return int32(len(elementosDeAdaptador(obj))), true, nil
 		}
 	case "getItem":
 		if len(vals) == 1 && obj != nil && es("Landroid/view/Menu;", "Landroid/view/SubMenu;") {
@@ -20243,22 +20264,22 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			}
 			return obj.menuItems[int(i)], true, nil
 		}
-		if len(vals) == 1 && obj != nil && obj.elementos != nil {
+		if len(vals) == 1 && elementosDeAdaptador(obj) != nil {
 			i, err := aInt32(vals[0])
 			if err != nil {
 				return nil, true, err
 			}
-			if i < 0 || int(i) >= len(obj.elementos) {
+			if i < 0 || int(i) >= len(elementosDeAdaptador(obj)) {
 				return nil, true, fmt.Errorf("getItem(%d) fuera de las %d filas del adaptador",
-					i, len(obj.elementos))
+					i, len(elementosDeAdaptador(obj)))
 			}
-			return obj.elementos[i], true, nil
+			return elementosDeAdaptador(obj)[i], true, nil
 		}
 	case "getItemId":
 		if len(vals) == 0 && obj != nil && es("Landroid/view/MenuItem;") {
 			return obj.itemID, true, nil
 		}
-		if len(vals) == 1 && obj != nil && obj.elementos != nil {
+		if len(vals) == 1 && elementosDeAdaptador(obj) != nil {
 			i, err := aInt32(vals[0])
 			if err != nil {
 				return nil, true, err
@@ -25875,6 +25896,14 @@ func (m *maquinaDalvik) inflateD17(layout uint32, ctx any, parent *objetoDalvik,
 		}
 		active[id] = true
 		defer delete(active, id)
+		if root, c := layoutFrameworkD17(id); root != nil {
+			v, err := build(root, c, p, att)
+			if err != nil {
+				return nil, err
+			}
+			v.layoutID = id
+			return v, nil
+		}
 		route, e := rutaDeLayoutPorId(t, id)
 		if e != nil || route == "" {
 			return nil, nuevaExcepcion("Landroid/content/res/Resources$NotFoundException;", "layout %#x", id)

@@ -696,3 +696,102 @@ func TestImagenExternaConservadaPorInstanciaDeFila(t *testing.T) {
 		}
 	}
 }
+
+// Verifica el List de respaldo (no una instantánea de su contenido) y el ID de
+// la fila de framework medido en API34. Ninguna dependencia de una app externa.
+func TestArrayAdapterListaVivaYFilaFramework(t *testing.T) {
+	const main = `package com.hola.listas;
+import android.app.*;
+import android.os.*;
+import android.view.*;
+import android.widget.*;
+import java.util.ArrayList;
+public class MainActivity extends Activity {
+    private final ArrayList<String> lines = new ArrayList<String>();
+    public void onCreate(Bundle state) {
+        super.onCreate(state);
+        setContentView(R.layout.main);
+        final ListView view = (ListView) findViewById(R.id.lista);
+        final Adaptador adapter = new Adaptador(this, lines);
+        view.setAdapter(adapter);
+        lines.add("north");
+        lines.add("south");
+        adapter.notifyDataSetChanged();
+        view.setOnItemClickListener(new AdapterView.OnItemClickListener() {
+            public void onItemClick(AdapterView parent, View row, int position, long id) {
+                TextView footer = (TextView) findViewById(R.id.pie);
+                footer.setText((String) adapter.getItem(position));
+                lines.clear();
+                lines.add("east");
+                adapter.notifyDataSetChanged();
+            }
+        });
+    }
+}`
+	const adapter = `package com.hola.listas;
+import android.app.*;
+import android.view.*;
+import android.widget.*;
+import java.util.ArrayList;
+public class Adaptador extends ArrayAdapter<String> {
+    private Activity activity;
+    public Adaptador(Activity a, ArrayList<String> values) {
+        super(a, android.R.layout.simple_list_item_1, values);
+        activity = a;
+    }
+    public View getView(int position, View old, ViewGroup parent) {
+        View row = activity.getLayoutInflater().inflate(android.R.layout.simple_list_item_1, parent, false);
+        TextView text = (TextView) row.findViewById(android.R.id.text1);
+        text.setText((String) getItem(position));
+        return row;
+    }
+}`
+	manifest, err := escribeAXML(manifiestoDeListas())
+	if err != nil {
+		t.Fatal(err)
+	}
+	layout, err := escribeAXML(layoutDeLaLista())
+	if err != nil {
+		t.Fatal(err)
+	}
+	table, err := escribeTablaRecursos(tablaDeListas())
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := rDeTabla(tablaDeListas())
+	if err != nil {
+		t.Fatal(err)
+	}
+	apk := zipDeEntradas(t, map[string][]byte{
+		"AndroidManifest.xml": manifest, "resources.arsc": table, "res/layout/main.xml": layout,
+		"classes.dex": dexDeFuentes(t, fuenteJava{nombre: "R.java", contenido: r}, fuenteJava{nombre: "MainActivity.java", contenido: main}, fuenteJava{nombre: "Adaptador.java", contenido: adapter}),
+	})
+	for _, sc := range []struct {
+		clicks []string
+		rows   []string
+		footer string
+	}{
+		{nil, []string{"north", "south"}, ""},
+		{[]string{"id/lista:1"}, []string{"east"}, "south"},
+	} {
+		v, err := modeloVistaDeAPKConPulsos(apk, "", true, sc.clicks)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if v.Ejecucion == nil || v.Ejecucion.Error != "" || len(v.Ejecucion.Avisos) != 0 {
+			t.Fatalf("runtime: %+v", v.Ejecucion)
+		}
+		list := v.Raiz.Hijos[0]
+		if len(list.Hijos) != len(sc.rows) {
+			t.Fatalf("rows %d want %v", len(list.Hijos), sc.rows)
+		}
+		for i, row := range list.Hijos {
+			if row.Tipo != "TextView" || textoDeLaFila(row) != sc.rows[i] || row.Rect.Alto <= 0 || !row.Oyente || row.IDRef != fmt.Sprintf("id/lista:%d", i) {
+				t.Fatalf("row %d: %+v", i, row)
+			}
+		}
+		if got := v.Raiz.Hijos[1].TextoDinamico; got != sc.footer {
+			t.Fatalf("footer %q want %q", got, sc.footer)
+		}
+	}
+}
