@@ -111,3 +111,58 @@ func bucleSesionJS(s *sesionPreview) {
 		})
 	}
 }
+
+// Una sesión virtual recibe el puerto del anfitrión antes de cargar WASM.
+// La espera cede al event loop de JavaScript (sin bucle ocupado), y el cliente
+// cancela todo el puerto cuando el resultado es incierto o se agota el plazo.
+func init() {
+	radioVirtualDisponible = func() bool {
+		v := js.Global().Get("apkcRadioVirtual")
+		return os.Getenv("APKC_SESION_ID") != "" && !v.IsUndefined() && !v.IsNull() && v.Get("rpc").Type() == js.TypeFunction
+	}
+	radioVirtualInvocar = func(op string, args map[string]any) (json.RawMessage, error) {
+		if !radioVirtualDisponible() {
+			return nil, fmt.Errorf("radio-cerrada")
+		}
+		if args == nil {
+			args = map[string]any{}
+		}
+		b, e := json.Marshal(args)
+		if e != nil {
+			return nil, e
+		}
+		type respuesta struct {
+			texto string
+			err   error
+		}
+		c := make(chan respuesta, 1)
+		bien := js.FuncOf(func(_ js.Value, a []js.Value) any {
+			if len(a) != 1 || a[0].Type() != js.TypeString {
+				c <- respuesta{err: fmt.Errorf("respuesta-invalida")}
+			} else {
+				c <- respuesta{texto: a[0].String()}
+			}
+			return nil
+		})
+		mal := js.FuncOf(func(_ js.Value, _ []js.Value) any { c <- respuesta{err: fmt.Errorf("radio-cerrada")}; return nil })
+		defer bien.Release()
+		defer mal.Release()
+		js.Global().Get("apkcRadioVirtual").Call("rpc", op, string(b)).Call("then", bien, mal)
+		r := <-c
+		if r.err != nil {
+			return nil, r.err
+		}
+		var envoltorio struct {
+			Ok        bool            `json:"ok"`
+			Codigo    string          `json:"codigo"`
+			Resultado json.RawMessage `json:"resultado"`
+		}
+		if e := json.Unmarshal([]byte(r.texto), &envoltorio); e != nil {
+			return nil, fmt.Errorf("respuesta-invalida")
+		}
+		if !envoltorio.Ok {
+			return nil, fmt.Errorf("%s", envoltorio.Codigo)
+		}
+		return envoltorio.Resultado, nil
+	}
+}

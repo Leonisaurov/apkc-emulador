@@ -47,6 +47,7 @@ import (
 	"crypto/sha256"
 	"crypto/sha512"
 	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"image"
 	"image/color"
@@ -64,6 +65,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 	"unicode"
 	"unicode/utf16"
 
@@ -15420,6 +15422,11 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			return nil, false, nil
 		}
 	}
+	if stubsFrameworkActivos && radioVirtualDisponible() {
+		if v, atendido, err := m.intentaRadioVirtual(candidatos, nombre, proto, vals, receptor); atendido || err != nil {
+			return v, atendido, err
+		}
+	}
 	es := func(sufijos ...string) bool {
 		for _, c := range candidatos {
 			for _, s := range sufijos {
@@ -18394,6 +18401,11 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			return nil, true, nuevaExcepcion("Ljava/lang/NullPointerException;", "metrics")
 		}
 	case "getSystemService":
+		if radioVirtualDisponible() && esContexto() && len(vals) == 1 &&
+			((proto == "(Ljava/lang/String;)Ljava/lang/Object;" && textoDe(vals[0]) == "bluetooth") ||
+				(proto == "(Ljava/lang/Class;)Ljava/lang/Object;" && claseDeLiteral(vals[0]) == "Landroid/bluetooth/BluetoothManager;")) {
+			return objetoRadioVirtual("Landroid/bluetooth/BluetoothManager;", map[string]any{"radio.manager": true}), true, nil
+		}
 		if len(vals) == 1 && obj != nil && esContexto() && stubsFrameworkActivos && proto == "(Ljava/lang/Class;)Ljava/lang/Object;" && claseDeLiteral(vals[0]) == "Landroid/app/NotificationManager;" {
 			return m.intentaStub(candidatos, nombre, "(Ljava/lang/String;)Ljava/lang/Object;", []any{"notification"}, receptor)
 		}
@@ -30382,6 +30394,490 @@ func sparseArrayD213(o *objetoDalvik, name, proto string, vals []any) (any, bool
 			data[k] = vals[1]
 			return nil, true, nil
 		}
+	}
+	return nil, false, nil
+}
+
+// Radio RFCOMM virtual opt-in. En nativo y en una sesión sin puerto, todos los
+// stubs históricos siguen exactamente su ruta anterior. El transporte del
+// anfitrión aplica además sus propios permisos y enlaces; una app no puede
+// concederse permisos ni inventar direcciones desde este puente.
+var radioVirtualDisponible = func() bool { return false }
+var radioVirtualInvocar = func(op string, args map[string]any) (json.RawMessage, error) {
+	return nil, fmt.Errorf("radio-cerrada")
+}
+
+type radioVirtualDispositivo struct {
+	Direccion string `json:"direccion"`
+	Nombre    string `json:"nombre"`
+	Virtual   bool   `json:"virtual"`
+}
+
+type radioVirtualResultado struct {
+	Permisos    map[string]bool         `json:"permisos"`
+	Disponibles int                     `json:"disponibles"`
+	Radio       bool                    `json:"radio"`
+	Estado      string                  `json:"estado"`
+	Enlace      string                  `json:"enlace"`
+	Datos       []int                   `json:"datos"`
+	Escritos    int                     `json:"escritos"`
+	Remoto      radioVirtualDispositivo `json:"remoto"`
+}
+
+var uuidRadioVirtual = regexp.MustCompile(`(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+var direccionRadioVirtual = regexp.MustCompile(`(?i)^(?:[0-9a-f]{2}:){5}[0-9a-f]{2}$`)
+
+func objetoRadioVirtual(clase string, campos map[string]any) *objetoDalvik {
+	if campos == nil {
+		campos = map[string]any{}
+	}
+	return &objetoDalvik{clase: clase, campos: campos}
+}
+
+func (m *maquinaDalvik) permisoRadioVirtual(tipo string) bool {
+	r := m.romActiva()
+	if r == nil {
+		return false
+	}
+	p := "android.permission.BLUETOOTH_" + tipo
+	if r.declarados[p] && r.concedido(p) {
+		return true
+	}
+	// Sólo el perfil de Android anterior a 12 puede usar los permisos legacy.
+	if r.targetSdk <= 0 || r.targetSdk > 30 {
+		return false
+	}
+	legacy := "android.permission.BLUETOOTH"
+	if tipo == "SCAN" || tipo == "ADVERTISE" {
+		legacy = "android.permission.BLUETOOTH_ADMIN"
+	}
+	return r.declarados[legacy] && r.concedido(legacy)
+}
+
+func errorRadioVirtual(err error) error {
+	if err.Error() == "permiso-denegado" {
+		return nuevaExcepcion("Ljava/lang/SecurityException;", "Bluetooth virtual: permiso denegado")
+	}
+	return nuevaExcepcion("Ljava/io/IOException;", "Bluetooth virtual: %s", err.Error())
+}
+
+func resultadoRadioVirtual(op string, args map[string]any) (radioVirtualResultado, error) {
+	var r radioVirtualResultado
+	b, err := radioVirtualInvocar(op, args)
+	if err == nil {
+		err = json.Unmarshal(b, &r)
+	}
+	return r, err
+}
+
+func dispositivosRadioVirtual() ([]radioVirtualDispositivo, error) {
+	b, e := radioVirtualInvocar("vinculados", nil)
+	var lista []radioVirtualDispositivo
+	if e == nil {
+		e = json.Unmarshal(b, &lista)
+	}
+	if e != nil {
+		return nil, e
+	}
+	for _, p := range lista {
+		if !p.Virtual || !direccionRadioVirtual.MatchString(p.Direccion) {
+			return nil, fmt.Errorf("respuesta-invalida")
+		}
+	}
+	return lista, nil
+}
+
+func objetoDispositivoRadioVirtual(p radioVirtualDispositivo) *objetoDalvik {
+	return objetoRadioVirtual("Landroid/bluetooth/BluetoothDevice;", map[string]any{"radio.direccion": p.Direccion, "radio.nombre": p.Nombre})
+}
+
+func (m *maquinaDalvik) intentaRadioVirtual(candidatos []string, nombre, proto string, vals []any, receptor any) (any, bool, error) {
+	es := func(c string) bool { return slices.Contains(candidatos, c) }
+	obj, _ := receptor.(*objetoDalvik)
+	conectar := func() error {
+		if !m.permisoRadioVirtual("CONNECT") {
+			return nuevaExcepcion("Ljava/lang/SecurityException;", "Bluetooth CONNECT no concedido")
+		}
+		return nil
+	}
+	rpc := func(op string, args map[string]any) (radioVirtualResultado, error) {
+		if err := conectar(); err != nil {
+			return radioVirtualResultado{}, err
+		}
+		r, err := resultadoRadioVirtual(op, args)
+		if err != nil {
+			return r, errorRadioVirtual(err)
+		}
+		return r, nil
+	}
+	uuidDe := func(v any) (string, bool) {
+		u, ok := v.(*objetoDalvik)
+		if !ok || u == nil || u.clase != "Ljava/util/UUID;" {
+			return "", false
+		}
+		s, ok := u.campos["radio.uuid"].(string)
+		return s, ok && uuidRadioVirtual.MatchString(s)
+	}
+	sockDe := func(o *objetoDalvik) *objetoDalvik {
+		if o == nil {
+			return nil
+		}
+		if o.clase == "Landroid/bluetooth/BluetoothSocket;" {
+			return o
+		}
+		s, _ := o.campos["radio.socket"].(*objetoDalvik)
+		return s
+	}
+	handle := func(s *objetoDalvik) (string, error) {
+		if s == nil || s.campos["radio.cerrado"] == true {
+			return "", nuevaExcepcion("Ljava/io/IOException;", "Bluetooth socket cerrado")
+		}
+		h, _ := s.campos["radio.enlace"].(string)
+		if h == "" {
+			return "", nuevaExcepcion("Ljava/io/IOException;", "Bluetooth socket no conectado")
+		}
+		return h, nil
+	}
+	socket := func(dir, uuid, h string) *objetoDalvik {
+		return objetoRadioVirtual("Landroid/bluetooth/BluetoothSocket;", map[string]any{"radio.direccion": dir, "radio.uuid": uuid, "radio.enlace": h})
+	}
+	if es("Ljava/util/UUID;") && nombre == "fromString" && proto == "(Ljava/lang/String;)Ljava/util/UUID;" && len(vals) == 1 {
+		s := textoDe(vals[0])
+		if !uuidRadioVirtual.MatchString(s) {
+			return nil, true, nuevaExcepcion("Ljava/lang/IllegalArgumentException;", "UUID inválido")
+		}
+		return objetoRadioVirtual("Ljava/util/UUID;", map[string]any{"radio.uuid": strings.ToLower(s)}), true, nil
+	}
+	if es("Landroid/bluetooth/BluetoothManager;") && obj != nil && nombre == "getAdapter" && proto == "()Landroid/bluetooth/BluetoothAdapter;" && len(vals) == 0 && obj.campos["radio.manager"] == true {
+		return m.intentaRadioVirtual([]string{"Landroid/bluetooth/BluetoothAdapter;"}, "getDefaultAdapter", proto, nil, nil)
+	}
+	if es("Landroid/bluetooth/BluetoothAdapter;") {
+		switch nombre {
+		case "getDefaultAdapter", "isEnabled":
+			if len(vals) != 0 {
+				return nil, false, nil
+			}
+			activo := false
+			if m.permisoRadioVirtual("CONNECT") {
+				estado, e := resultadoRadioVirtual("estado", nil)
+				activo = e == nil && estado.Radio && estado.Permisos["connect"]
+			}
+			if nombre == "getDefaultAdapter" && proto == "()Landroid/bluetooth/BluetoothAdapter;" {
+				return &objetoDalvik{clase: "Landroid/bluetooth/BluetoothAdapter;", campos: map[string]any{}, bluetoothActivo: activo}, true, nil
+			}
+			if nombre == "isEnabled" && proto == "()Z" {
+				return boolAInt(activo), true, nil
+			}
+		case "getBondedDevices", "getRemoteDevice":
+			if err := conectar(); err != nil {
+				return nil, true, err
+			}
+			lista, err := dispositivosRadioVirtual()
+			if err != nil {
+				return nil, true, errorRadioVirtual(err)
+			}
+			if nombre == "getBondedDevices" && len(vals) == 0 && proto == "()Ljava/util/Set;" {
+				conjunto := make([]any, 0, len(lista))
+				for _, p := range lista {
+					conjunto = append(conjunto, objetoDispositivoRadioVirtual(p))
+				}
+				return &objetoDalvik{clase: "Ljava/util/Set;", campos: map[string]any{}, conjunto: conjunto}, true, nil
+			}
+			if nombre == "getRemoteDevice" && len(vals) == 1 && proto == "(Ljava/lang/String;)Landroid/bluetooth/BluetoothDevice;" {
+				d := strings.ToUpper(textoDe(vals[0]))
+				for _, p := range lista {
+					if strings.EqualFold(p.Direccion, d) {
+						return objetoDispositivoRadioVirtual(p), true, nil
+					}
+				}
+				return nil, true, nuevaExcepcion("Ljava/lang/IllegalArgumentException;", "Dispositivo virtual no vinculado")
+			}
+		case "listenUsingRfcommWithServiceRecord":
+			if proto == "(Ljava/lang/String;Ljava/util/UUID;)Landroid/bluetooth/BluetoothServerSocket;" && len(vals) == 2 {
+				u, ok := uuidDe(vals[1])
+				if !ok {
+					return nil, true, nuevaExcepcion("Ljava/lang/IllegalArgumentException;", "UUID inválido")
+				}
+				if _, err := rpc("escuchar", map[string]any{"servicio": u}); err != nil {
+					return nil, true, err
+				}
+				return objetoRadioVirtual("Landroid/bluetooth/BluetoothServerSocket;", map[string]any{"radio.uuid": u}), true, nil
+			}
+		}
+	}
+	if obj != nil && es("Landroid/bluetooth/BluetoothDevice;") {
+		dir, ok := obj.campos["radio.direccion"].(string)
+		if !ok {
+			return nil, false, nil
+		}
+		if err := conectar(); err != nil {
+			return nil, true, err
+		}
+		switch nombre {
+		case "getName":
+			if len(vals) == 0 && proto == "()Ljava/lang/String;" {
+				return cadenaObjeto(textoDe(obj.campos["radio.nombre"])), true, nil
+			}
+		case "getAddress":
+			if len(vals) == 0 && proto == "()Ljava/lang/String;" {
+				return cadenaObjeto(dir), true, nil
+			}
+		case "createRfcommSocketToServiceRecord":
+			if len(vals) == 1 && proto == "(Ljava/util/UUID;)Landroid/bluetooth/BluetoothSocket;" {
+				u, ok := uuidDe(vals[0])
+				if !ok {
+					return nil, true, nuevaExcepcion("Ljava/lang/IllegalArgumentException;", "UUID inválido")
+				}
+				return socket(dir, u, ""), true, nil
+			}
+		}
+	}
+	if obj != nil && es("Landroid/bluetooth/BluetoothServerSocket;") {
+		u, ok := obj.campos["radio.uuid"].(string)
+		if !ok {
+			return nil, false, nil
+		}
+		switch nombre {
+		case "accept":
+			if len(vals) != 0 || proto != "()Landroid/bluetooth/BluetoothSocket;" {
+				return nil, false, nil
+			}
+			if obj.campos["radio.cerrado"] == true {
+				return nil, true, nuevaExcepcion("Ljava/io/IOException;", "Listener cerrado")
+			}
+			limite := time.Now().Add(5 * time.Second)
+			for {
+				r, e := rpc("aceptar", map[string]any{"servicio": u})
+				if e != nil {
+					return nil, true, e
+				}
+				if r.Estado == "conectado" && r.Enlace != "" && r.Remoto.Virtual {
+					return socket(r.Remoto.Direccion, u, r.Enlace), true, nil
+				}
+				if r.Estado != "espera" {
+					return nil, true, nuevaExcepcion("Ljava/io/IOException;", "Respuesta de radio inválida")
+				}
+				if time.Now().After(limite) {
+					return nil, true, nuevaExcepcion("Ljava/io/IOException;", "Tiempo de espera virtual agotado")
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+		case "close":
+			if len(vals) == 0 && proto == "()V" {
+				if obj.campos["radio.cerrado"] == true {
+					return nil, true, nil
+				}
+				obj.campos["radio.cerrado"] = true
+				_, e := rpc("dejarDeEscuchar", map[string]any{"servicio": u})
+				return nil, true, e
+			}
+		}
+	}
+	if obj != nil && es("Landroid/bluetooth/BluetoothSocket;") {
+		switch nombre {
+		case "connect":
+			if len(vals) == 0 && proto == "()V" {
+				if obj.campos["radio.cerrado"] == true || obj.campos["radio.enlace"] != "" {
+					return nil, true, nuevaExcepcion("Ljava/io/IOException;", "Socket no disponible")
+				}
+				r, e := rpc("conectar", map[string]any{"destino": obj.campos["radio.direccion"], "servicio": obj.campos["radio.uuid"]})
+				if e != nil {
+					return nil, true, e
+				}
+				if r.Enlace == "" {
+					return nil, true, nuevaExcepcion("Ljava/io/IOException;", "Enlace virtual ausente")
+				}
+				obj.campos["radio.enlace"] = r.Enlace
+				return nil, true, nil
+			}
+		case "getInputStream", "getOutputStream":
+			if len(vals) == 0 && (proto == "()Ljava/io/InputStream;" || proto == "()Ljava/io/OutputStream;") {
+				if _, e := handle(obj); e != nil {
+					return nil, true, e
+				}
+				clase := "Ljava/io/InputStream;"
+				if nombre == "getOutputStream" {
+					clase = "Ljava/io/OutputStream;"
+				}
+				return objetoRadioVirtual(clase, map[string]any{"radio.socket": obj}), true, nil
+			}
+		}
+	}
+	if obj == nil {
+		return nil, false, nil
+	}
+	s := sockDe(obj)
+	if s == nil {
+		return nil, false, nil
+	}
+	// Los flujos pertenecen al socket real virtual; el invitado no recibe IDs
+	// del host en sus objetos Java visibles. Cerrar cualquiera cierra el socket.
+	if nombre == "close" && len(vals) == 0 && proto == "()V" {
+		if s.campos["radio.cerrado"] == true {
+			return nil, true, nil
+		}
+		s.campos["radio.cerrado"] = true
+		h, _ := s.campos["radio.enlace"].(string)
+		if h == "" {
+			return nil, true, nil
+		}
+		_, e := rpc("cerrar", map[string]any{"enlace": h})
+		return nil, true, e
+	}
+	if nombre == "flush" && es("Ljava/io/OutputStream;") && len(vals) == 0 && proto == "()V" {
+		_, e := handle(s)
+		return nil, true, e
+	}
+	if nombre == "available" && es("Ljava/io/InputStream;") && len(vals) == 0 && proto == "()I" {
+		h, e := handle(s)
+		if e != nil {
+			return nil, true, e
+		}
+		r, e := rpc("disponibles", map[string]any{"enlace": h})
+		if e != nil {
+			return nil, true, e
+		}
+		if r.Disponibles < 0 || r.Disponibles > 1024*1024 {
+			return nil, true, nuevaExcepcion("Ljava/io/IOException;", "Cantidad inválida de radio")
+		}
+		return int32(r.Disponibles), true, nil
+	}
+	if nombre == "read" && es("Ljava/io/InputStream;") {
+		h, e := handle(s)
+		if e != nil {
+			return nil, true, e
+		}
+		var b *arregloDalvik
+		inicio, cuenta := int32(0), int32(1)
+		solo := len(vals) == 0 && proto == "()I"
+		if !solo {
+			if (len(vals) != 1 || proto != "([B)I") && (len(vals) != 3 || proto != "([BII)I") {
+				return nil, false, nil
+			}
+			b, _ = vals[0].(*arregloDalvik)
+			if b == nil || b.tipo != "[B" {
+				return nil, true, nuevaExcepcion("Ljava/lang/NullPointerException;", "buffer")
+			}
+			cuenta = int32(longitudArregloDalvik(b))
+			if len(vals) == 3 {
+				inicio, e = aInt32(vals[1])
+				if e != nil {
+					return nil, true, e
+				}
+				cuenta, e = aInt32(vals[2])
+				if e != nil {
+					return nil, true, e
+				}
+			}
+			if inicio < 0 || cuenta < 0 || int64(inicio)+int64(cuenta) > int64(longitudArregloDalvik(b)) {
+				return nil, true, nuevaExcepcion("Ljava/lang/IndexOutOfBoundsException;", "buffer")
+			}
+			if cuenta == 0 {
+				return int32(0), true, nil
+			}
+		}
+		limite := time.Now().Add(5 * time.Second)
+		for {
+			r, err := rpc("leer", map[string]any{"enlace": h, "maximo": int(min(cuenta, 16384))})
+			if err != nil {
+				return nil, true, err
+			}
+			if r.Estado == "fin" {
+				return int32(-1), true, nil
+			}
+			if r.Estado == "datos" && len(r.Datos) > 0 && len(r.Datos) <= int(cuenta) {
+				for i, n := range r.Datos {
+					if n < 0 || n > 255 {
+						return nil, true, nuevaExcepcion("Ljava/io/IOException;", "Byte inválido")
+					}
+					if !solo {
+						if b.bytes != nil {
+							b.bytes[int(inicio)+i] = byte(n)
+						} else {
+							b.datos[int(inicio)+i] = int32(int8(n))
+						}
+					}
+				}
+				if solo {
+					return int32(r.Datos[0]), true, nil
+				}
+				return int32(len(r.Datos)), true, nil
+			}
+			if r.Estado != "espera" {
+				return nil, true, nuevaExcepcion("Ljava/io/IOException;", "Respuesta radio inválida")
+			}
+			if time.Now().After(limite) {
+				return nil, true, nuevaExcepcion("Ljava/io/IOException;", "Tiempo de espera virtual agotado")
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	if nombre == "write" && es("Ljava/io/OutputStream;") {
+		h, e := handle(s)
+		if e != nil {
+			return nil, true, e
+		}
+		var datos []byte
+		if len(vals) == 1 && proto == "(I)V" {
+			n, e := aInt32(vals[0])
+			if e != nil {
+				return nil, true, e
+			}
+			datos = []byte{byte(n)}
+		} else {
+			if (len(vals) != 1 || proto != "([B)V") && (len(vals) != 3 || proto != "([BII)V") {
+				return nil, false, nil
+			}
+			b, _ := vals[0].(*arregloDalvik)
+			if b == nil || b.tipo != "[B" {
+				return nil, true, nuevaExcepcion("Ljava/lang/NullPointerException;", "buffer")
+			}
+			datos, e = bytesDeArregloDalvik(b)
+			if e != nil {
+				return nil, true, e
+			}
+			if len(vals) == 3 {
+				inicio, e := aInt32(vals[1])
+				if e != nil {
+					return nil, true, e
+				}
+				cuenta, e := aInt32(vals[2])
+				if e != nil {
+					return nil, true, e
+				}
+				if inicio < 0 || cuenta < 0 || int64(inicio)+int64(cuenta) > int64(len(datos)) {
+					return nil, true, nuevaExcepcion("Ljava/lang/IndexOutOfBoundsException;", "buffer")
+				}
+				datos = datos[inicio : inicio+cuenta]
+			}
+		}
+		for len(datos) > 0 {
+			n := min(len(datos), 16384)
+			lista := make([]int, n)
+			for i, b := range datos[:n] {
+				lista[i] = int(b)
+			}
+			limite := time.Now().Add(5 * time.Second)
+			for {
+				// Sólo se reintenta la negativa explícita de backpressure (cero bytes aceptados).
+				if err := conectar(); err != nil {
+					return nil, true, err
+				}
+				r, err := resultadoRadioVirtual("escribir", map[string]any{"enlace": h, "datos": lista})
+				if err == nil {
+					if r.Escritos != n {
+						return nil, true, nuevaExcepcion("Ljava/io/IOException;", "Escritura parcial no verificada")
+					}
+					break
+				}
+				if err.Error() != "cola-llena" || time.Now().After(limite) {
+					return nil, true, errorRadioVirtual(err)
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+			datos = datos[n:]
+		}
+		return nil, true, nil
 	}
 	return nil, false, nil
 }
