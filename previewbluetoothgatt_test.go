@@ -100,6 +100,12 @@ func TestServidorGattVirtualRespuestaYRevocacion(t *testing.T) {
 			if args["solicitud"] != handle || args["estado"] != int32(0) {
 				t.Fatalf("respuesta: %v", args)
 			}
+			if respuestas == 2 {
+				if _, ok := args["datos"]; ok {
+					t.Fatal("respuesta de escritura contiene datos")
+				}
+				return json.Marshal(map[string]any{"respondida": true})
+			}
 			want := []int{0, 255, 7}
 			got, ok := args["datos"].([]int)
 			if !ok || len(got) != 3 || got[0] != want[0] || got[1] != want[1] || got[2] != want[2] {
@@ -151,6 +157,18 @@ func TestServidorGattVirtualRespuestaYRevocacion(t *testing.T) {
 	}
 	if call("sendResponse", proto, d, int32(1), int32(0), int32(0), datos) != boolAInt(false) || respuestas != 1 {
 		t.Fatal("replay")
+	}
+	// En DEX un null de byte[] llega como const/4 0, no como nil de Go.
+	q.Tipo = "escribir"
+	q.Datos = []int{7, 0, 255}
+	if e := m.entregaSolicitudGatt(s, q); e != nil {
+		t.Fatal(e)
+	}
+	if call("sendResponse", proto, d, int32(2), int32(0), int32(0), int32(7)) != boolAInt(false) || respuestas != 1 {
+		t.Fatal("referencia no nula inválida")
+	}
+	if call("sendResponse", proto, d, int32(2), int32(0), int32(0), int32(0)) != boolAInt(true) || respuestas != 2 || len(s.pendientes) != 0 {
+		t.Fatal("null DEX de respuesta de escritura")
 	}
 	// Una revocación del permiso Android retira los servicios del host.
 	m.rom.concedidos[p] = false

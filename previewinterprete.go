@@ -31547,7 +31547,7 @@ func (m *maquinaDalvik) intentaServidorGattVirtual(candidatos []string, nombre, 
 				return boolAInt(false), true, nil
 			}
 			args["datos"] = bytesGattRPC(datos)
-		} else if vals[4] != nil {
+		} else if !esNuloDalvikRef(vals[4]) {
 			b, _ := vals[4].(*arregloDalvik)
 			if b == nil || longitudArregloDalvik(b) != 0 {
 				return boolAInt(false), true, nil
