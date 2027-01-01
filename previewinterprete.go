@@ -15420,6 +15420,100 @@ func (m *maquinaDalvik) booleanD217(value bool) *objetoDalvik {
 	return m.prog.booleanBoxesD217[idx]
 }
 
+// ByteArrayOutputStream tiene un buffer propio: close no lo invalida, y
+// toByteArray entrega una copia independiente. El límite es del preview, no de Java.
+const maxByteArrayOutputPreview = 16 << 20
+
+func byteArrayOutputD17(obj *objetoDalvik, nombre, proto string, vals []any) (any, bool, error) {
+	if obj == nil {
+		return nil, false, nil
+	}
+	if nombre == "<init>" && ((proto == "()V" && len(vals) == 0) || (proto == "(I)V" && len(vals) == 1)) {
+		if len(vals) == 1 {
+			n, err := aInt32(vals[0])
+			if err != nil {
+				return nil, true, err
+			}
+			if n < 0 {
+				return nil, true, nuevaExcepcion("Ljava/lang/IllegalArgumentException;", "Negative initial size")
+			}
+			if n > maxByteArrayOutputPreview {
+				return nil, true, nuevaExcepcion("Ljava/lang/OutOfMemoryError;", "preview byte buffer limit")
+			}
+		}
+		if obj.campos == nil {
+			obj.campos = map[string]any{}
+		}
+		obj.campos["baos.buffer"] = []byte{}
+		return nil, true, nil
+	}
+	buf, modeled := obj.campos["baos.buffer"].([]byte)
+	if !modeled {
+		return nil, false, nil
+	}
+	switch nombre {
+	case "close", "flush":
+		if proto == "()V" && len(vals) == 0 {
+			return nil, true, nil
+		}
+	case "size":
+		if proto == "()I" && len(vals) == 0 {
+			return int32(len(buf)), true, nil
+		}
+	case "reset":
+		if proto == "()V" && len(vals) == 0 {
+			obj.campos["baos.buffer"] = []byte{}
+			return nil, true, nil
+		}
+	case "toByteArray":
+		if proto == "()[B" && len(vals) == 0 {
+			return &arregloDalvik{tipo: "[B", bytes: append([]byte{}, buf...)}, true, nil
+		}
+	case "write":
+		var add []byte
+		switch {
+		case proto == "(I)V" && len(vals) == 1:
+			n, err := aInt32(vals[0])
+			if err != nil {
+				return nil, true, err
+			}
+			add = []byte{byte(n)}
+		case (proto == "([B)V" && len(vals) == 1) || (proto == "([BII)V" && len(vals) == 3):
+			a, _ := vals[0].(*arregloDalvik)
+			if a == nil {
+				return nil, true, nuevaExcepcion("Ljava/lang/NullPointerException;", "buffer")
+			}
+			data, err := vistaBytesDeArregloDalvik(a)
+			if err != nil {
+				return nil, true, err
+			}
+			add = data
+			if len(vals) == 3 {
+				off, e := aInt32(vals[1])
+				if e != nil {
+					return nil, true, e
+				}
+				n, e := aInt32(vals[2])
+				if e != nil {
+					return nil, true, e
+				}
+				if off < 0 || n < 0 || int64(off)+int64(n) > int64(len(data)) {
+					return nil, true, nuevaExcepcion("Ljava/lang/IndexOutOfBoundsException;", "offset=%d length=%d", off, n)
+				}
+				add = data[off : off+n]
+			}
+		default:
+			return nil, false, nil
+		}
+		if len(add) > maxByteArrayOutputPreview-len(buf) {
+			return nil, true, nuevaExcepcion("Ljava/lang/OutOfMemoryError;", "preview byte buffer limit")
+		}
+		obj.campos["baos.buffer"] = append(buf, add...)
+		return nil, true, nil
+	}
+	return nil, false, nil
+}
+
 func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, vals []any, receptor any) (any, bool, error) {
 	if v, ok, err := m.identityCollectionsD217(candidatos, nombre, proto, vals, receptor); ok || err != nil {
 		return v, ok, err
@@ -15473,6 +15567,38 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			}
 		}
 		return false
+	}
+	if es("Ljava/io/ByteArrayOutputStream;") {
+		o, _ := receptor.(*objetoDalvik)
+		if v, ok, e := byteArrayOutputD17(o, nombre, proto, vals); ok || e != nil {
+			return v, ok, e
+		}
+	}
+	if es("Ljava/lang/String;") && nombre == "getBytes" && proto == "()[B" && len(vals) == 0 {
+		if str, ok := cadenaDe(receptor); ok {
+			if len(str) > maxByteArrayOutputPreview {
+				return nil, true, nuevaExcepcion("Ljava/lang/OutOfMemoryError;", "preview byte buffer limit")
+			}
+			return &arregloDalvik{tipo: "[B", bytes: []byte(str)}, true, nil
+		}
+	}
+	if es("Ljava/lang/Integer;") && receptor == nil && proto == "(I)Ljava/lang/String;" && len(vals) == 1 {
+		base := 0
+		switch nombre {
+		case "toBinaryString":
+			base = 2
+		case "toOctalString":
+			base = 8
+		case "toHexString":
+			base = 16
+		}
+		if base != 0 {
+			n, e := aInt32(vals[0])
+			if e != nil {
+				return nil, true, e
+			}
+			return cadenaObjeto(strconv.FormatUint(uint64(uint32(n)), base)), true, nil
+		}
 	}
 	if valor, atendido, err := m.intentaRuntimeUnsafe(candidatos, nombre, proto, vals, receptor); atendido || err != nil {
 		return valor, atendido, err
@@ -16398,6 +16524,45 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 		}
 		if es(handlerD16) && obj != nil {
 			switch nombre {
+			case "obtainMessage":
+				campos := map[string]any{"message.target": obj}
+				var ints, arg int
+				switch proto {
+				case "()Landroid/os/Message;":
+					ints, arg = 0, -1
+				case "(I)Landroid/os/Message;":
+					ints, arg = 1, -1
+				case "(ILjava/lang/Object;)Landroid/os/Message;":
+					ints, arg = 1, 1
+				case "(III)Landroid/os/Message;":
+					ints, arg = 3, -1
+				case "(IIILjava/lang/Object;)Landroid/os/Message;":
+					ints, arg = 3, 3
+				default:
+					return nil, false, nil
+				}
+				n := ints
+				if arg >= 0 {
+					n++
+				}
+				if len(vals) != n {
+					return nil, false, nil
+				}
+				for i, name := range []string{"what", "arg1", "arg2"} {
+					var value int32
+					if i < ints {
+						v, e := aInt32(vals[i])
+						if e != nil {
+							return nil, true, e
+						}
+						value = v
+					}
+					campos["Landroid/os/Message;."+name] = value
+				}
+				if arg >= 0 {
+					campos["Landroid/os/Message;.obj"] = vals[arg]
+				}
+				return &objetoDalvik{clase: "Landroid/os/Message;", campos: campos}, true, nil
 			case "sendEmptyMessage", "sendEmptyMessageDelayed":
 				if (proto == "(I)Z" && len(vals) == 1) || (proto == "(IJ)Z" && len(vals) == 2) {
 					what, e := aInt32(vals[0])

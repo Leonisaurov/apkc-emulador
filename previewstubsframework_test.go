@@ -9169,3 +9169,82 @@ func TestD214RecyclerViewOriginalMeasure(t *testing.T) {
 	}
 	t.Logf("%d original AndroidX measurement combinations executed; %d DEX steps", count, m.pasos)
 }
+
+// Los bytes y la cola de mensajes son operaciones independientes del proyecto
+// que las usa. Probar copia, signo, UTF-8, límites y recepción por identidad.
+func TestByteArrayOutputYHandlerObtain(t *testing.T) {
+	m := maquinaDeStubs()
+	baos := objDe("Ljava/io/ByteArrayOutputStream;")
+	call := func(o *objetoDalvik, name, sig string, args ...any) any {
+		t.Helper()
+		v, ok, e := m.intentaStub([]string{o.clase}, name, sig, args, o)
+		if !ok || e != nil {
+			t.Fatalf("%s %s: %v %v", name, sig, ok, e)
+		}
+		return v
+	}
+	call(baos, "<init>", "(I)V", int32(1))
+	call(baos, "write", "(I)V", int32(-1))
+	str := cadenaObjeto("Aé🌱")
+	x := call(str, "getBytes", "()[B").(*arregloDalvik)
+	want := []byte{65, 195, 169, 240, 159, 140, 177}
+	b, e := bytesDeArregloDalvik(x)
+	if e != nil || !bytes.Equal(b, want) {
+		t.Fatalf("UTF-8 %v %v", b, e)
+	}
+	call(baos, "write", "([BII)V", x, int32(1), int32(2))
+	call(baos, "close", "()V")
+	call(baos, "write", "([B)V", &arregloDalvik{tipo: "[B", bytes: []byte{0, 128}})
+	got := call(baos, "toByteArray", "()[B").(*arregloDalvik)
+	if !bytes.Equal(got.bytes, []byte{255, 195, 169, 0, 128}) {
+		t.Fatalf("payload %v", got.bytes)
+	}
+	got.bytes[0] = 0
+	again := call(baos, "toByteArray", "()[B").(*arregloDalvik)
+	if again.bytes[0] != 255 || call(baos, "size", "()I") != int32(5) {
+		t.Fatal("copy or size")
+	}
+	for _, tc := range []struct {
+		sig  string
+		args []any
+		typ  string
+	}{
+		{"([B)V", []any{nil}, "Ljava/lang/NullPointerException;"},
+		{"([BII)V", []any{x, int32(-1), int32(1)}, "Ljava/lang/IndexOutOfBoundsException;"},
+		{"([BII)V", []any{x, int32(1), int32(2147483647)}, "Ljava/lang/IndexOutOfBoundsException;"},
+	} {
+		_, ok, e := m.intentaStub([]string{baos.clase}, "write", tc.sig, tc.args, baos)
+		if ex := excepcionDe(e); !ok || ex == nil || ex.tipo != tc.typ {
+			t.Fatalf("%s %v %v", tc.sig, ok, e)
+		}
+	}
+	if call(baos, "size", "()I") != int32(5) {
+		t.Fatal("failed write mutated buffer")
+	}
+	call(baos, "reset", "()V")
+	if call(baos, "size", "()I") != int32(0) || len(again.bytes) != 5 {
+		t.Fatal("reset corrupted snapshot")
+	}
+	h := objDe("Landroid/os/Handler;")
+	msg := call(h, "obtainMessage", "(IIILjava/lang/Object;)Landroid/os/Message;", int32(17), int32(3), int32(-1), x).(*objetoDalvik)
+	if msg.campos["message.target"] != h || msg.campos["Landroid/os/Message;.what"] != int32(17) || msg.campos["Landroid/os/Message;.arg1"] != int32(3) || msg.campos["Landroid/os/Message;.arg2"] != int32(-1) || msg.campos["Landroid/os/Message;.obj"] != x {
+		t.Fatal("message fields")
+	}
+	call(msg, "sendToTarget", "()V")
+	if len(m.cola) != 1 || m.cola[0].handler != h || m.cola[0].message != msg {
+		t.Fatal("message target queue")
+	}
+	if _, _, e := m.intentaStub([]string{msg.clase}, "sendToTarget", "()V", nil, msg); e == nil {
+		t.Fatal("duplicate queue accepted")
+	}
+	for _, tc := range []struct {
+		name string
+		in   int32
+		want string
+	}{{"toBinaryString", -1, "11111111111111111111111111111111"}, {"toBinaryString", 65, "1000001"}, {"toHexString", -1, "ffffffff"}, {"toOctalString", -1, "37777777777"}, {"toBinaryString", 0, "0"}} {
+		v, ok, e := m.intentaStub([]string{"Ljava/lang/Integer;"}, tc.name, "(I)Ljava/lang/String;", []any{tc.in}, nil)
+		if !ok || e != nil || textoDe(v) != tc.want {
+			t.Fatalf("%s(%d) = %v %v %v", tc.name, tc.in, v, ok, e)
+		}
+	}
+}
