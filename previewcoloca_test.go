@@ -462,7 +462,7 @@ func TestPreviewDiceLoMismoQueAapt2(t *testing.T) {
 	if err := os.WriteFile(ruta, apk, 0o644); err != nil {
 		t.Fatalf("el apk temporal: %v", err)
 	}
-	salida, err := exec.Command(aapt2, "dump", "xmltree", ruta, "--file", "res/layout/main.xml").Output()
+	salida, err := ejecutarOraculoSDK(t, aapt2, false, "dump", "xmltree", ruta, "--file", "res/layout/main.xml")
 	if err != nil {
 		t.Fatalf("aapt2 dump xmltree: %v", err)
 	}
