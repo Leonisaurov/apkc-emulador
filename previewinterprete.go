@@ -1645,9 +1645,12 @@ type maquinaDalvik struct {
 	// dejan de correr, como el Handler de una pantalla que ya no está delante.
 	cola []tareaReloj
 	// Registros efímeros de descubrimiento asociados únicamente a esta máquina.
-	radioReceptores []radioReceptorVirtual
-	radioScanId     uint64
-	radioEscaneando bool
+	radioReceptores             []radioReceptorVirtual
+	radioScanId                 uint64
+	radioEscaneando             bool
+	gattServidor                *servidorGattVirtual
+	gattClientes                int
+	gattEscaner, gattAnunciante *objetoDalvik
 	// uiDiferidos es una pila de los Runnable que `Activity.runOnUiThread` posteó dentro de cada
 	// cuerpo en ejecución. En el aparato ese método no corre el Runnable en el acto cuando lo llama
 	// un hilo de trabajo: lo deja en la cola del hilo de la interfaz, que lo despacha cuando el cuerpo
@@ -15427,6 +15430,18 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 		}
 	}
 	if stubsFrameworkActivos && radioVirtualDisponible() {
+		if v, atendido, err := m.intentaDescubrimientoGattVirtual(candidatos, nombre, proto, vals, receptor); atendido || err != nil {
+			return v, atendido, err
+		}
+		if v, atendido, err := m.intentaClienteGattVirtual(candidatos, nombre, proto, vals, receptor); atendido || err != nil {
+			return v, atendido, err
+		}
+		if v, atendido, err := m.intentaServidorGattVirtual(candidatos, nombre, proto, vals, receptor); atendido || err != nil {
+			return v, atendido, err
+		}
+		if v, atendido, err := m.intentaModeloGattVirtual(candidatos, nombre, proto, vals, receptor); atendido || err != nil {
+			return v, atendido, err
+		}
 		if v, atendido, err := m.intentaDescubrimientoVirtual(candidatos, nombre, proto, vals, receptor); atendido || err != nil {
 			return v, atendido, err
 		}
@@ -30422,6 +30437,7 @@ type radioVirtualDispositivo struct {
 
 type radioVirtualResultado struct {
 	Permisos    map[string]bool         `json:"permisos"`
+	Gatt        bool                    `json:"gatt"`
 	Disponibles int                     `json:"disponibles"`
 	Radio       bool                    `json:"radio"`
 	Estado      string                  `json:"estado"`
@@ -31098,6 +31114,985 @@ func (m *maquinaDalvik) intentaRadioVirtual(candidatos []string, nombre, proto s
 			datos = datos[n:]
 		}
 		return nil, true, nil
+	}
+	return nil, false, nil
+}
+
+// Modelo local de atributos GATT. Los objetos Java no otorgan capacidades:
+// publicar, conectar y operar posteriormente exige el puerto y permisos.
+// Mantiene únicamente las características explícitas de lectura/escritura
+// con respuesta. No afirma soporte de notificaciones, descriptores ni MTU.
+func uuidGattVirtual(v any) (string, bool) {
+	u, ok := v.(*objetoDalvik)
+	if !ok || u == nil || u.clase != "Ljava/util/UUID;" {
+		return "", false
+	}
+	s, ok := u.campos["radio.uuid"].(string)
+	return s, ok && uuidRadioVirtual.MatchString(s)
+}
+func listaGattVirtual(v []any) *objetoDalvik {
+	return &objetoDalvik{clase: "Ljava/util/ArrayList;", campos: map[string]any{}, lista: append([]any(nil), v...)}
+}
+func atributoGattVirtual(v any, clase string) *objetoDalvik {
+	o, _ := v.(*objetoDalvik)
+	if o == nil || o.clase != clase || o.campos["gatt.uuid"] == nil {
+		return nil
+	}
+	return o
+}
+func buscarAtributoGattVirtual(lista []any, uuid any) *objetoDalvik {
+	id, valido := uuidGattVirtual(uuid)
+	if !valido {
+		return nil
+	}
+	for _, v := range lista {
+		a, _ := v.(*objetoDalvik)
+		if a != nil && a.campos["gatt.uuid"] == id {
+			return a
+		}
+	}
+	return nil
+}
+func (m *maquinaDalvik) intentaModeloGattVirtual(candidatos []string, nombre, proto string, vals []any, receptor any) (any, bool, error) {
+	const servicio = "Landroid/bluetooth/BluetoothGattService;"
+	const caracteristica = "Landroid/bluetooth/BluetoothGattCharacteristic;"
+	obj, _ := receptor.(*objetoDalvik)
+	if obj == nil || (obj.clase != servicio && obj.clase != caracteristica) || !slices.Contains(candidatos, obj.clase) {
+		return nil, false, nil
+	}
+	if nombre == "<init>" {
+		if obj.clase == servicio && proto != "(Ljava/util/UUID;I)V" || obj.clase == caracteristica && proto != "(Ljava/util/UUID;II)V" {
+			return nil, false, nil
+		}
+		if len(vals) != 2 && obj.clase == servicio || len(vals) != 3 && obj.clase == caracteristica {
+			return nil, false, nil
+		}
+		// No introducir stubs BLE en las sesiones clásicas o sin una concesión.
+		r, err := resultadoRadioVirtual("estado", nil)
+		if err != nil || !r.Gatt {
+			return nil, false, nil
+		}
+		uuid, ok := uuidGattVirtual(vals[0])
+		tipo, err := aInt32(vals[1])
+		if !ok || err != nil {
+			return nil, true, nuevaExcepcion("Ljava/lang/IllegalArgumentException;", "Atributo GATT inválido")
+		}
+		if obj.campos == nil {
+			obj.campos = map[string]any{}
+		}
+		if obj.clase == servicio {
+			// Android SERVICE_TYPE_PRIMARY=0. No simular inclusiones/secundarios.
+			if tipo != 0 {
+				return nil, true, nuevaExcepcion("Ljava/lang/UnsupportedOperationException;", "Sólo GATT primary service")
+			}
+			obj.campos["gatt.tipo"] = tipo
+			obj.campos["gatt.caracteristicas"] = []any{}
+		} else {
+			permiso, e := aInt32(vals[2])
+			// PROPERTY_READ=2, PROPERTY_WRITE=8; PERMISSION_READ=1, WRITE=16.
+			if e != nil || tipo == 0 || tipo & ^int32(10) != 0 || permiso & ^int32(17) != 0 ||
+				(tipo&2 != 0) != (permiso&1 != 0) || (tipo&8 != 0) != (permiso&16 != 0) {
+				return nil, true, nuevaExcepcion("Ljava/lang/UnsupportedOperationException;", "Propiedad o permiso GATT no implementado")
+			}
+			obj.campos["gatt.propiedades"] = tipo
+			obj.campos["gatt.permisos"] = permiso
+			obj.campos["gatt.valor"] = []byte{}
+		}
+		obj.campos["gatt.uuid"] = uuid
+		obj.campos["gatt.objetoUUID"] = vals[0]
+		return nil, true, nil
+	}
+	if obj.campos["gatt.uuid"] == nil {
+		return nil, false, nil
+	}
+	if nombre == "getUuid" && proto == "()Ljava/util/UUID;" && len(vals) == 0 {
+		return obj.campos["gatt.objetoUUID"], true, nil
+	}
+	if obj.clase == servicio {
+		cs, _ := obj.campos["gatt.caracteristicas"].([]any)
+		switch {
+		case nombre == "getType" && proto == "()I" && len(vals) == 0:
+			return obj.campos["gatt.tipo"], true, nil
+		case nombre == "getCharacteristics" && proto == "()Ljava/util/List;" && len(vals) == 0:
+			return listaGattVirtual(cs), true, nil
+		case nombre == "getCharacteristic" && proto == "(Ljava/util/UUID;)Landroid/bluetooth/BluetoothGattCharacteristic;" && len(vals) == 1:
+			if a := buscarAtributoGattVirtual(cs, vals[0]); a != nil {
+				return a, true, nil
+			}
+			return nil, true, nil
+		case nombre == "addCharacteristic" && proto == "(Landroid/bluetooth/BluetoothGattCharacteristic;)Z" && len(vals) == 1:
+			c := atributoGattVirtual(vals[0], caracteristica)
+			if c == nil || c.campos["gatt.servicio"] != nil || obj.campos["gatt.publicado"] == true || len(cs) >= 16 ||
+				buscarAtributoGattVirtual(cs, c.campos["gatt.objetoUUID"]) != nil {
+				return boolAInt(false), true, nil
+			}
+			c.campos["gatt.servicio"] = obj
+			obj.campos["gatt.caracteristicas"] = append(cs, c)
+			return boolAInt(true), true, nil
+		}
+	} else {
+		switch {
+		case nombre == "getProperties" && proto == "()I" && len(vals) == 0:
+			return obj.campos["gatt.propiedades"], true, nil
+		case nombre == "getPermissions" && proto == "()I" && len(vals) == 0:
+			return obj.campos["gatt.permisos"], true, nil
+		case nombre == "getService" && proto == "()Landroid/bluetooth/BluetoothGattService;" && len(vals) == 0:
+			return obj.campos["gatt.servicio"], true, nil
+		case nombre == "getValue" && proto == "()[B" && len(vals) == 0:
+			b, _ := obj.campos["gatt.valor"].([]byte)
+			return arregloBytesDalvik(b), true, nil
+		case nombre == "setValue" && proto == "([B)Z" && len(vals) == 1:
+			a, _ := vals[0].(*arregloDalvik)
+			if a == nil || longitudArregloDalvik(a) > 512 {
+				return boolAInt(false), true, nil
+			}
+			b, e := bytesDeArregloDalvik(a)
+			if e != nil {
+				return boolAInt(false), true, nil
+			}
+			obj.campos["gatt.valor"] = b
+			return boolAInt(true), true, nil
+		}
+	}
+	return nil, false, nil
+}
+
+// Adaptador del servidor: las peticiones identificadas por el host sólo
+// existen en este servidor. Nunca lee el valor cacheado del coordinador.
+const claseServidorGatt = "Landroid/bluetooth/BluetoothGattServer;"
+const claseServicioGatt = "Landroid/bluetooth/BluetoothGattService;"
+const claseCaracteristicaGatt = "Landroid/bluetooth/BluetoothGattCharacteristic;"
+const claseDispositivoGatt = "Landroid/bluetooth/BluetoothDevice;"
+const claseCallbackServidorGatt = "Landroid/bluetooth/BluetoothGattServerCallback;"
+
+type solicitudServidorGatt struct {
+	handle, tipo, direccion string
+	vence                   time.Time
+}
+type servidorGattVirtual struct {
+	objeto, callback  *objetoDalvik
+	servicios         []any
+	pendientes        map[int32]solicitudServidorGatt
+	siguiente         int32
+	cerrado, encolado bool
+}
+type mensajeGattVirtual struct {
+	Estado         string                  `json:"estado"`
+	Solicitud      string                  `json:"solicitud"`
+	Tipo           string                  `json:"tipo"`
+	Servicio       string                  `json:"servicio"`
+	Caracteristica string                  `json:"caracteristica"`
+	Remoto         radioVirtualDispositivo `json:"remoto"`
+	Datos          []int                   `json:"datos"`
+	Respondida     bool                    `json:"respondida"`
+	Activo         *bool                   `json:"activo"`
+	Cerrado        bool                    `json:"cerrado"`
+}
+
+func bytesGattRPC(datos []byte) []int {
+	r := make([]int, len(datos))
+	for i, b := range datos {
+		r[i] = int(b)
+	}
+	return r
+}
+func bytesGattRespuesta(datos []int) ([]byte, bool) {
+	if len(datos) > 512 {
+		return nil, false
+	}
+	b := make([]byte, len(datos))
+	for i, n := range datos {
+		if n < 0 || n > 255 {
+			return nil, false
+		}
+		b[i] = byte(n)
+	}
+	return b, true
+}
+func rpcGattVirtual(op string, args map[string]any) (mensajeGattVirtual, error) {
+	var r mensajeGattVirtual
+	b, e := radioVirtualInvocar(op, args)
+	if e == nil {
+		e = json.Unmarshal(b, &r)
+	}
+	return r, e
+}
+func (m *maquinaDalvik) autorizaGattVirtual(tipo string) bool {
+	if !m.permisoRadioVirtual(tipo) {
+		return false
+	}
+	r, e := resultadoRadioVirtual("estado", nil)
+	return e == nil && r.Gatt && r.Radio && r.Permisos[strings.ToLower(tipo)]
+}
+func (m *maquinaDalvik) callbackGattVirtual(cb *objetoDalvik, nombre, proto string, args ...any) error {
+	if cb == nil {
+		return nil
+	}
+	cl := cb.claseConcreta
+	if cl == "" {
+		cl = cb.clase
+	}
+	met := m.buscaMetodo(cl, nombre, proto)
+	if met == nil {
+		return nil
+	} // override opcional de Android
+	_, e := m.ejecutaCuerpo(cl, met, append([]any{cb}, args...), append([]string{cl}, camposDelProto(proto)...))
+	return e
+}
+func (s *servidorGattVirtual) purga() {
+	for id, q := range s.pendientes {
+		if time.Now().After(q.vence) {
+			delete(s.pendientes, id)
+		}
+	}
+}
+func (m *maquinaDalvik) programaServidorGatt(s *servidorGattVirtual) {
+	if s.cerrado || s.encolado || len(s.servicios) == 0 {
+		return
+	}
+	s.encolado = true
+	m.programa(m.ahora()+100, "BluetoothGattServer.request", nil, func() error {
+		s.encolado = false
+		if s.cerrado || m.gattServidor != s || len(s.servicios) == 0 {
+			return nil
+		}
+		if !m.autorizaGattVirtual("CONNECT") {
+			// Retirar incluso cuando se revocó el permiso Android pero el
+			// host aún permite la operación de limpieza.
+			return m.cierraServidorGatt(s)
+		}
+		if m.gattAnunciante != nil && m.gattAnunciante.campos["gatt.anuncio"] != nil && !m.autorizaGattVirtual("ADVERTISE") {
+			// Si sólo se revocó Android, retirar el anuncio del host; si
+			// también se revocó el host, éste ya lo ha invalidado.
+			r, e := resultadoRadioVirtual("estado", nil)
+			if e == nil && r.Radio && r.Permisos["advertise"] {
+				if _, e = rpcGattVirtual("gattAnunciar", map[string]any{"activo": false}); e != nil {
+					return errorRadioVirtual(e)
+				}
+			}
+			delete(m.gattAnunciante.campos, "gatt.anuncio")
+		}
+		s.purga()
+		// Un RPC por evento lógico, ningún bucle que bloquee otro huésped.
+		if len(s.pendientes) < 16 {
+			q, e := rpcGattVirtual("gattSolicitud", nil)
+			if e != nil {
+				return nil
+			}
+			if q.Estado == "solicitud" {
+				if e = m.entregaSolicitudGatt(s, q); e != nil {
+					return e
+				}
+			} else if q.Estado != "espera" {
+				return fmt.Errorf("estado GATT inesperado")
+			}
+		}
+		m.programaServidorGatt(s)
+		return nil
+	})
+}
+func (m *maquinaDalvik) entregaSolicitudGatt(s *servidorGattVirtual, q mensajeGattVirtual) error {
+	if !uuidRadioVirtual.MatchString(q.Solicitud) || !q.Remoto.Virtual || !direccionRadioVirtual.MatchString(q.Remoto.Direccion) ||
+		(q.Tipo != "leer" && q.Tipo != "escribir") {
+		return fmt.Errorf("solicitud GATT inválida")
+	}
+	var c *objetoDalvik
+	for _, v := range s.servicios {
+		a, _ := v.(*objetoDalvik)
+		if a == nil || a.campos["gatt.uuid"] != q.Servicio {
+			continue
+		}
+		cs, _ := a.campos["gatt.caracteristicas"].([]any)
+		for _, v := range cs {
+			b, _ := v.(*objetoDalvik)
+			if b != nil && b.campos["gatt.uuid"] == q.Caracteristica {
+				c = b
+				break
+			}
+		}
+	}
+	if c == nil || s.siguiente == math.MaxInt32 {
+		return fmt.Errorf("atributo GATT inexistente o ids agotados")
+	}
+	data, ok := bytesGattRespuesta(q.Datos)
+	if !ok {
+		return fmt.Errorf("bytes GATT inválidos")
+	}
+	if q.Tipo == "leer" && len(data) != 0 {
+		return fmt.Errorf("lectura GATT con bytes de escritura")
+	}
+	s.siguiente++
+	id := s.siguiente
+	s.pendientes[id] = solicitudServidorGatt{q.Solicitud, q.Tipo, q.Remoto.Direccion, time.Now().Add(6 * time.Second)}
+	d := objetoDispositivoRadioVirtual(q.Remoto)
+	if q.Tipo == "leer" {
+		return m.callbackGattVirtual(s.callback, "onCharacteristicReadRequest", "(Landroid/bluetooth/BluetoothDevice;IILandroid/bluetooth/BluetoothGattCharacteristic;)V", d, id, int32(0), c)
+	}
+	return m.callbackGattVirtual(s.callback, "onCharacteristicWriteRequest", "(Landroid/bluetooth/BluetoothDevice;ILandroid/bluetooth/BluetoothGattCharacteristic;ZZI[B)V", d, id, c, boolAInt(false), boolAInt(true), int32(0), arregloBytesDalvik(data))
+}
+func (m *maquinaDalvik) cierraServidorGatt(s *servidorGattVirtual) error {
+	for len(s.servicios) > 0 {
+		a := s.servicios[0].(*objetoDalvik)
+		if _, e := rpcGattVirtual("gattRetirar", map[string]any{"servicio": a.campos["gatt.uuid"]}); e != nil {
+			// Sólo "servicio-inactivo" confirma retirada previa. Ante un
+			// error de transporte no afirmar que quedó limpio.
+			r, estadoErr := resultadoRadioVirtual("estado", nil)
+			if e.Error() != "servicio-inactivo" && (estadoErr != nil || (r.Radio && r.Permisos["connect"])) {
+				return errorRadioVirtual(e)
+			}
+		}
+		a.campos["gatt.publicado"] = false
+		s.servicios = s.servicios[1:]
+	}
+	clear(s.pendientes)
+	if m.gattAnunciante != nil {
+		delete(m.gattAnunciante.campos, "gatt.anuncio")
+	}
+	s.cerrado = true
+	return nil
+}
+func (m *maquinaDalvik) intentaServidorGattVirtual(candidatos []string, nombre, proto string, vals []any, receptor any) (any, bool, error) {
+	obj, _ := receptor.(*objetoDalvik)
+	if nombre == "<init>" && proto == "()V" && len(vals) == 0 && slices.Contains(candidatos, claseCallbackServidorGatt) {
+		r, e := resultadoRadioVirtual("estado", nil)
+		return nil, e == nil && r.Gatt, nil
+	}
+	if obj != nil && slices.Contains(candidatos, "Landroid/bluetooth/BluetoothManager;") && obj.campos["radio.manager"] == true && nombre == "openGattServer" && proto == "(Landroid/content/Context;Landroid/bluetooth/BluetoothGattServerCallback;)Landroid/bluetooth/BluetoothGattServer;" && len(vals) == 2 {
+		r, e := resultadoRadioVirtual("estado", nil)
+		if e != nil || !r.Gatt {
+			return nil, false, nil
+		}
+		if !m.autorizaGattVirtual("CONNECT") {
+			return nil, true, nuevaExcepcion("Ljava/lang/SecurityException;", "Bluetooth CONNECT no concedido")
+		}
+		cb, _ := vals[1].(*objetoDalvik)
+		if cb == nil || !m.esDe(cb, claseCallbackServidorGatt) || vals[0] == nil {
+			return nil, true, nuevaExcepcion("Ljava/lang/IllegalArgumentException;", "callback/context GATT inválido")
+		}
+		if m.gattServidor != nil && !m.gattServidor.cerrado {
+			return nil, true, nil
+		}
+		o := objetoRadioVirtual(claseServidorGatt, nil)
+		s := &servidorGattVirtual{objeto: o, callback: cb, pendientes: make(map[int32]solicitudServidorGatt)}
+		m.gattServidor = s
+		return o, true, nil
+	}
+	s := m.gattServidor
+	if s == nil || obj != s.objeto || !slices.Contains(candidatos, claseServidorGatt) {
+		return nil, false, nil
+	}
+	if nombre == "close" && proto == "()V" && len(vals) == 0 {
+		if s.cerrado {
+			return nil, true, nil
+		}
+		return nil, true, m.cierraServidorGatt(s)
+	}
+	if s.cerrado || !m.autorizaGattVirtual("CONNECT") {
+		return nil, true, nuevaExcepcion("Ljava/lang/SecurityException;", "Servidor GATT cerrado o sin permiso")
+	}
+	switch {
+	case nombre == "addService" && proto == "(Landroid/bluetooth/BluetoothGattService;)Z" && len(vals) == 1:
+		a := atributoGattVirtual(vals[0], claseServicioGatt)
+		if a == nil || a.campos["gatt.publicado"] == true || len(s.servicios) >= 8 ||
+			(m.gattAnunciante != nil && m.gattAnunciante.campos["gatt.anuncio"] != nil) {
+			return boolAInt(false), true, nil
+		}
+		cs, _ := a.campos["gatt.caracteristicas"].([]any)
+		if len(cs) == 0 {
+			return boolAInt(false), true, nil
+		}
+		attrs := make([]map[string]any, 0, len(cs))
+		for _, v := range cs {
+			c := v.(*objetoDalvik)
+			p, _ := c.campos["gatt.propiedades"].(int32)
+			b, _ := c.campos["gatt.valor"].([]byte)
+			attrs = append(attrs, map[string]any{"uuid": c.campos["gatt.uuid"], "lectura": p&2 != 0, "escritura": p&8 != 0, "datos": bytesGattRPC(b)})
+		}
+		r, e := rpcGattVirtual("gattPublicar", map[string]any{"servicio": a.campos["gatt.uuid"], "caracteristicas": attrs})
+		if e != nil || r.Servicio != a.campos["gatt.uuid"] {
+			return boolAInt(false), true, nil
+		}
+		a.campos["gatt.publicado"] = true
+		s.servicios = append(s.servicios, a)
+		m.programa(m.ahora(), "BluetoothGattServer.serviceAdded", nil, func() error {
+			if s.cerrado || !m.autorizaGattVirtual("CONNECT") {
+				return nil
+			}
+			return m.callbackGattVirtual(s.callback, "onServiceAdded", "(ILandroid/bluetooth/BluetoothGattService;)V", int32(0), a)
+		})
+		m.programaServidorGatt(s)
+		return boolAInt(true), true, nil
+	case nombre == "getServices" && proto == "()Ljava/util/List;" && len(vals) == 0:
+		return listaGattVirtual(s.servicios), true, nil
+	case nombre == "getService" && proto == "(Ljava/util/UUID;)Landroid/bluetooth/BluetoothGattService;" && len(vals) == 1:
+		if a := buscarAtributoGattVirtual(s.servicios, vals[0]); a != nil {
+			return a, true, nil
+		}
+		return nil, true, nil
+	case nombre == "sendResponse" && proto == "(Landroid/bluetooth/BluetoothDevice;III[B)Z" && len(vals) == 5:
+		d, _ := vals[0].(*objetoDalvik)
+		id, e1 := aInt32(vals[1])
+		estado, e2 := aInt32(vals[2])
+		offset, e3 := aInt32(vals[3])
+		s.purga()
+		q, ok := s.pendientes[id]
+		if d == nil || d.clase != claseDispositivoGatt || !ok || d.campos["radio.direccion"] != q.direccion || e1 != nil || e2 != nil || e3 != nil || offset != 0 || estado < 0 || estado > 255 {
+			return boolAInt(false), true, nil
+		}
+		args := map[string]any{"solicitud": q.handle, "estado": estado}
+		if q.tipo == "leer" && estado == 0 {
+			b, _ := vals[4].(*arregloDalvik)
+			datos, e := bytesDeArregloDalvik(b)
+			if e != nil || len(datos) > 512 {
+				return boolAInt(false), true, nil
+			}
+			args["datos"] = bytesGattRPC(datos)
+		} else if vals[4] != nil {
+			b, _ := vals[4].(*arregloDalvik)
+			if b == nil || longitudArregloDalvik(b) != 0 {
+				return boolAInt(false), true, nil
+			}
+		}
+		r, e := rpcGattVirtual("gattResponder", args)
+		delete(s.pendientes, id) // éxito o respuesta incierta: nunca repetir
+		return boolAInt(e == nil && r.Respondida), true, nil
+	}
+	return nil, false, nil
+}
+
+const claseClienteGatt = "Landroid/bluetooth/BluetoothGatt;"
+const claseCallbackClienteGatt = "Landroid/bluetooth/BluetoothGattCallback;"
+
+type clienteGattVirtual struct {
+	objeto, callback, dispositivo *objetoDalvik
+	enlace                        string
+	servicios                     []any
+	pendiente                     string
+	cerrado                       bool
+}
+type servicioRemotoGatt struct {
+	UUID            string `json:"uuid"`
+	Caracteristicas []struct {
+		UUID      string `json:"uuid"`
+		Lectura   bool   `json:"lectura"`
+		Escritura bool   `json:"escritura"`
+	} `json:"caracteristicas"`
+}
+
+func uuidObjetoGatt(id string) *objetoDalvik {
+	return objetoRadioVirtual("Ljava/util/UUID;", map[string]any{"radio.uuid": id})
+}
+func serviciosRemotosGatt(enlace string) ([]any, error) {
+	b, e := radioVirtualInvocar("gattServicios", map[string]any{"enlace": enlace})
+	if e != nil {
+		return nil, e
+	}
+	var lista []servicioRemotoGatt
+	if e = json.Unmarshal(b, &lista); e != nil {
+		return nil, e
+	}
+	if len(lista) > 8 {
+		return nil, fmt.Errorf("demasiados servicios GATT")
+	}
+	var res []any
+	vistos := map[string]bool{}
+	for _, s := range lista {
+		if !uuidRadioVirtual.MatchString(s.UUID) || vistos[s.UUID] || len(s.Caracteristicas) > 16 || len(s.Caracteristicas) == 0 {
+			return nil, fmt.Errorf("servicio remoto inválido")
+		}
+		vistos[s.UUID] = true
+		a := objetoRadioVirtual(claseServicioGatt, map[string]any{"gatt.uuid": s.UUID, "gatt.objetoUUID": uuidObjetoGatt(s.UUID), "gatt.tipo": int32(0), "gatt.publicado": true})
+		var cs []any
+		ids := map[string]bool{}
+		for _, c := range s.Caracteristicas {
+			if !uuidRadioVirtual.MatchString(c.UUID) || ids[c.UUID] || (!c.Lectura && !c.Escritura) {
+				return nil, fmt.Errorf("característica remota inválida")
+			}
+			ids[c.UUID] = true
+			var prop, perm int32
+			if c.Lectura {
+				prop |= 2
+				perm |= 1
+			}
+			if c.Escritura {
+				prop |= 8
+				perm |= 16
+			}
+			cs = append(cs, objetoRadioVirtual(claseCaracteristicaGatt, map[string]any{"gatt.uuid": c.UUID, "gatt.objetoUUID": uuidObjetoGatt(c.UUID), "gatt.propiedades": prop, "gatt.permisos": perm, "gatt.valor": []byte{}, "gatt.servicio": a}))
+		}
+		a.campos["gatt.caracteristicas"] = cs
+		res = append(res, a)
+	}
+	return res, nil
+}
+func (c *clienteGattVirtual) contiene(a *objetoDalvik) bool {
+	for _, s := range c.servicios {
+		cs, _ := s.(*objetoDalvik).campos["gatt.caracteristicas"].([]any)
+		for _, v := range cs {
+			if v == a {
+				return true
+			}
+		}
+	}
+	return false
+}
+func (m *maquinaDalvik) cierraClienteGatt(c *clienteGattVirtual) error {
+	if c.cerrado {
+		return nil
+	}
+	_, e := rpcGattVirtual("gattCerrar", map[string]any{"enlace": c.enlace})
+	c.cerrado = true
+	c.pendiente = ""
+	c.servicios = nil
+	m.gattClientes--
+	if e != nil && e.Error() != "gatt-invalido" && m.autorizaGattVirtual("CONNECT") {
+		return errorRadioVirtual(e)
+	}
+	return nil
+}
+func (m *maquinaDalvik) terminaOperacionGatt(c *clienteGattVirtual, a *objetoDalvik, tipo string, estado int32, datos []byte) error {
+	c.pendiente = ""
+	if tipo == "escribir" {
+		return m.callbackGattVirtual(c.callback, "onCharacteristicWrite", "(Landroid/bluetooth/BluetoothGatt;Landroid/bluetooth/BluetoothGattCharacteristic;I)V", c.objeto, a, estado)
+	}
+	if estado == 0 {
+		a.campos["gatt.valor"] = append([]byte(nil), datos...)
+	}
+	proto := "(Landroid/bluetooth/BluetoothGatt;Landroid/bluetooth/BluetoothGattCharacteristic;[BI)V"
+	cl := c.callback.claseConcreta
+	if cl == "" {
+		cl = c.callback.clase
+	}
+	if m.buscaMetodo(cl, "onCharacteristicRead", proto) != nil {
+		return m.callbackGattVirtual(c.callback, "onCharacteristicRead", proto, c.objeto, a, arregloBytesDalvik(datos), estado)
+	}
+	return m.callbackGattVirtual(c.callback, "onCharacteristicRead", "(Landroid/bluetooth/BluetoothGatt;Landroid/bluetooth/BluetoothGattCharacteristic;I)V", c.objeto, a, estado)
+}
+func (m *maquinaDalvik) esperaResultadoGatt(c *clienteGattVirtual, a *objetoDalvik, tipo, id string, intentos int) {
+	m.programa(m.ahora()+100, "BluetoothGatt.response", nil, func() error {
+		if c.cerrado || c.pendiente != id {
+			return nil
+		}
+		if !m.autorizaGattVirtual("CONNECT") {
+			return m.cierraClienteGatt(c)
+		}
+		args := map[string]any{"enlace": c.enlace, "solicitud": id}
+		b, e := radioVirtualInvocar("gattResultado", args)
+		var r struct {
+			Estado     string `json:"estado"`
+			EstadoGatt *int32 `json:"estadoGatt"`
+			Datos      *[]int `json:"datos"`
+		}
+		if e == nil {
+			e = json.Unmarshal(b, &r)
+		}
+		if e == nil && r.Estado == "espera" && intentos < 60 {
+			m.esperaResultadoGatt(c, a, tipo, id, intentos+1)
+			return nil
+		}
+		if e == nil && r.Estado == "respuesta" && r.EstadoGatt != nil && *r.EstadoGatt >= 0 && *r.EstadoGatt <= 255 {
+			var d []byte
+			ok := true
+			if r.Datos != nil {
+				d, ok = bytesGattRespuesta(*r.Datos)
+			}
+			if ok && ((tipo == "leer" && *r.EstadoGatt == 0 && r.Datos != nil) || (r.Datos == nil && (tipo == "escribir" || *r.EstadoGatt != 0))) {
+				return m.terminaOperacionGatt(c, a, tipo, *r.EstadoGatt, d)
+			}
+		}
+		if e == nil && r.Estado == "espera" {
+			_, _ = radioVirtualInvocar("gattCancelar", args)
+		}
+		return m.terminaOperacionGatt(c, a, tipo, 257, nil)
+	})
+}
+func (m *maquinaDalvik) intentaClienteGattVirtual(candidatos []string, nombre, proto string, vals []any, receptor any) (any, bool, error) {
+	obj, _ := receptor.(*objetoDalvik)
+	if nombre == "<init>" && proto == "()V" && len(vals) == 0 && slices.Contains(candidatos, claseCallbackClienteGatt) {
+		r, e := resultadoRadioVirtual("estado", nil)
+		return nil, e == nil && r.Gatt, nil
+	}
+	if obj != nil && slices.Contains(candidatos, claseDispositivoGatt) && nombre == "connectGatt" &&
+		(proto == "(Landroid/content/Context;ZLandroid/bluetooth/BluetoothGattCallback;)Landroid/bluetooth/BluetoothGatt;" || proto == "(Landroid/content/Context;ZLandroid/bluetooth/BluetoothGattCallback;I)Landroid/bluetooth/BluetoothGatt;") && (len(vals) == 3 || len(vals) == 4) {
+		r, e := resultadoRadioVirtual("estado", nil)
+		if e != nil || !r.Gatt {
+			return nil, false, nil
+		}
+		if !m.autorizaGattVirtual("CONNECT") {
+			return nil, true, nuevaExcepcion("Ljava/lang/SecurityException;", "Bluetooth CONNECT no concedido")
+		}
+		cb, _ := vals[2].(*objetoDalvik)
+		auto, e := aInt32(vals[1])
+		dir, _ := obj.campos["radio.direccion"].(string)
+		if cb == nil || !m.esDe(cb, claseCallbackClienteGatt) || vals[0] == nil || e != nil || auto != 0 || !direccionRadioVirtual.MatchString(dir) || m.gattClientes >= 16 {
+			return nil, true, nil
+		}
+		if len(vals) == 4 {
+			trans, e := aInt32(vals[3])
+			if e != nil || (trans != 0 && trans != 2) {
+				return nil, true, nil
+			}
+		}
+		b, e := radioVirtualInvocar("gattConectar", map[string]any{"destino": dir})
+		var link struct {
+			Enlace string                  `json:"enlace"`
+			Remoto radioVirtualDispositivo `json:"remoto"`
+		}
+		if e != nil || json.Unmarshal(b, &link) != nil || !uuidRadioVirtual.MatchString(link.Enlace) || !link.Remoto.Virtual || link.Remoto.Direccion != dir {
+			return nil, true, nil
+		}
+		o := objetoRadioVirtual(claseClienteGatt, nil)
+		c := &clienteGattVirtual{objeto: o, callback: cb, dispositivo: obj, enlace: link.Enlace}
+		o.campos["gatt.cliente"] = c
+		m.gattClientes++
+		m.programa(m.ahora(), "BluetoothGatt.connected", nil, func() error {
+			if c.cerrado {
+				return nil
+			}
+			if !m.autorizaGattVirtual("CONNECT") {
+				return m.cierraClienteGatt(c)
+			}
+			if _, e := serviciosRemotosGatt(c.enlace); e != nil {
+				_ = m.cierraClienteGatt(c)
+				return m.callbackGattVirtual(cb, "onConnectionStateChange", "(Landroid/bluetooth/BluetoothGatt;II)V", o, int32(257), int32(0))
+			}
+			return m.callbackGattVirtual(cb, "onConnectionStateChange", "(Landroid/bluetooth/BluetoothGatt;II)V", o, int32(0), int32(2))
+		})
+		return o, true, nil
+	}
+	if obj == nil || !slices.Contains(candidatos, claseClienteGatt) {
+		return nil, false, nil
+	}
+	c, _ := obj.campos["gatt.cliente"].(*clienteGattVirtual)
+	if c == nil || c.objeto != obj {
+		return nil, false, nil
+	}
+	if nombre == "close" && proto == "()V" && len(vals) == 0 {
+		return nil, true, m.cierraClienteGatt(c)
+	}
+	if nombre == "disconnect" && proto == "()V" && len(vals) == 0 {
+		if c.cerrado {
+			return nil, true, nil
+		}
+		e := m.cierraClienteGatt(c)
+		if e != nil {
+			return nil, true, e
+		}
+		m.programa(m.ahora(), "BluetoothGatt.disconnected", nil, func() error {
+			if !m.autorizaGattVirtual("CONNECT") {
+				return nil
+			}
+			return m.callbackGattVirtual(c.callback, "onConnectionStateChange", "(Landroid/bluetooth/BluetoothGatt;II)V", obj, int32(0), int32(0))
+		})
+		return nil, true, nil
+	}
+	if c.cerrado || !m.autorizaGattVirtual("CONNECT") {
+		return nil, true, nuevaExcepcion("Ljava/lang/SecurityException;", "Cliente GATT cerrado o sin permiso")
+	}
+	switch {
+	case nombre == "getDevice" && proto == "()Landroid/bluetooth/BluetoothDevice;" && len(vals) == 0:
+		return c.dispositivo, true, nil
+	case nombre == "discoverServices" && proto == "()Z" && len(vals) == 0:
+		if c.pendiente != "" {
+			return boolAInt(false), true, nil
+		}
+		c.pendiente = "descubrir"
+		m.programa(m.ahora(), "BluetoothGatt.services", nil, func() error {
+			if c.cerrado {
+				return nil
+			}
+			if !m.autorizaGattVirtual("CONNECT") {
+				return m.cierraClienteGatt(c)
+			}
+			s, e := serviciosRemotosGatt(c.enlace)
+			c.pendiente = ""
+			estado := int32(257)
+			if e == nil {
+				c.servicios = s
+				estado = 0
+			} else {
+				c.servicios = nil
+			}
+			return m.callbackGattVirtual(c.callback, "onServicesDiscovered", "(Landroid/bluetooth/BluetoothGatt;I)V", obj, estado)
+		})
+		return boolAInt(true), true, nil
+	case nombre == "getServices" && proto == "()Ljava/util/List;" && len(vals) == 0:
+		return listaGattVirtual(c.servicios), true, nil
+	case nombre == "getService" && proto == "(Ljava/util/UUID;)Landroid/bluetooth/BluetoothGattService;" && len(vals) == 1:
+		if a := buscarAtributoGattVirtual(c.servicios, vals[0]); a != nil {
+			return a, true, nil
+		}
+		return nil, true, nil
+	case (nombre == "readCharacteristic" || nombre == "writeCharacteristic") && proto == "(Landroid/bluetooth/BluetoothGattCharacteristic;)Z" && len(vals) == 1:
+		a := atributoGattVirtual(vals[0], claseCaracteristicaGatt)
+		if a == nil || !c.contiene(a) || c.pendiente != "" {
+			return boolAInt(false), true, nil
+		}
+		s := a.campos["gatt.servicio"].(*objetoDalvik)
+		p, _ := a.campos["gatt.propiedades"].(int32)
+		tipo := "leer"
+		args := map[string]any{"enlace": c.enlace, "servicio": s.campos["gatt.uuid"], "caracteristica": a.campos["gatt.uuid"]}
+		if nombre == "writeCharacteristic" {
+			if p&8 == 0 {
+				return boolAInt(false), true, nil
+			}
+			tipo = "escribir"
+			b, _ := a.campos["gatt.valor"].([]byte)
+			args["datos"] = bytesGattRPC(b)
+		} else if p&2 == 0 {
+			return boolAInt(false), true, nil
+		}
+		args["tipo"] = tipo
+		r, e := rpcGattVirtual("gattSolicitar", args)
+		if e != nil || !uuidRadioVirtual.MatchString(r.Solicitud) {
+			return boolAInt(false), true, nil
+		}
+		c.pendiente = r.Solicitud
+		m.esperaResultadoGatt(c, a, tipo, r.Solicitud, 0)
+		return boolAInt(true), true, nil
+	}
+	return nil, false, nil
+}
+
+const claseEscanerGatt = "Landroid/bluetooth/le/BluetoothLeScanner;"
+const claseAnuncianteGatt = "Landroid/bluetooth/le/BluetoothLeAdvertiser;"
+const claseCallbackEscanerGatt = "Landroid/bluetooth/le/ScanCallback;"
+const claseCallbackAnuncianteGatt = "Landroid/bluetooth/le/AdvertiseCallback;"
+const claseScanResultGatt = "Landroid/bluetooth/le/ScanResult;"
+const claseScanRecordGatt = "Landroid/bluetooth/le/ScanRecord;"
+const claseAdvertiseSettingsGatt = "Landroid/bluetooth/le/AdvertiseSettings;"
+const claseAdvertiseDataGatt = "Landroid/bluetooth/le/AdvertiseData;"
+const claseParcelUuidGatt = "Landroid/os/ParcelUuid;"
+
+func parcelUuidGatt(id string) *objetoDalvik {
+	return objetoRadioVirtual(claseParcelUuidGatt, map[string]any{"gatt.parcelUuid": uuidObjetoGatt(id)})
+}
+func (m *maquinaDalvik) escaneaGattVirtual(o, cb *objetoDalvik, generacion int, vistos map[string]bool, intentos int) {
+	m.programa(m.ahora()+100, "BluetoothLeScanner.scan", nil, func() error {
+		if o.campos["gatt.scan"] != cb || o.campos["gatt.generacion"] != generacion {
+			return nil
+		}
+		if !m.autorizaGattVirtual("SCAN") {
+			delete(o.campos, "gatt.scan")
+			return nil
+		}
+		b, e := radioVirtualInvocar("gattDescubrir", nil)
+		var lista []struct {
+			radioVirtualDispositivo
+			Servicios []string `json:"servicios"`
+		}
+		if e != nil || json.Unmarshal(b, &lista) != nil || len(lista) > 8 {
+			delete(o.campos, "gatt.scan")
+			return m.callbackGattVirtual(cb, "onScanFailed", "(I)V", int32(3))
+		}
+		for _, p := range lista {
+			if !p.Virtual || !direccionRadioVirtual.MatchString(p.Direccion) || len(p.Servicios) > 8 {
+				continue
+			}
+			if vistos[p.Direccion] {
+				continue
+			}
+			var uuids []any
+			for _, id := range p.Servicios {
+				if uuidRadioVirtual.MatchString(id) {
+					uuids = append(uuids, parcelUuidGatt(id))
+				}
+			}
+			if len(uuids) == 0 {
+				continue
+			}
+			vistos[p.Direccion] = true
+			record := objetoRadioVirtual(claseScanRecordGatt, map[string]any{"gatt.uuids": uuids})
+			result := objetoRadioVirtual(claseScanResultGatt, map[string]any{"gatt.dispositivo": objetoDispositivoRadioVirtual(p.radioVirtualDispositivo), "gatt.record": record})
+			if e := m.callbackGattVirtual(cb, "onScanResult", "(ILandroid/bluetooth/le/ScanResult;)V", int32(1), result); e != nil {
+				return e
+			}
+			if o.campos["gatt.scan"] != cb || o.campos["gatt.generacion"] != generacion {
+				return nil
+			}
+		}
+		if intentos < 300 {
+			m.escaneaGattVirtual(o, cb, generacion, vistos, intentos+1)
+		} else {
+			delete(o.campos, "gatt.scan")
+		}
+		return nil
+	})
+}
+func (m *maquinaDalvik) intentaDescubrimientoGattVirtual(candidatos []string, nombre, proto string, vals []any, receptor any) (any, bool, error) {
+	obj, _ := receptor.(*objetoDalvik)
+	es := func(c string) bool { return slices.Contains(candidatos, c) }
+	habilitado := func() bool { r, e := resultadoRadioVirtual("estado", nil); return e == nil && r.Gatt }
+	if nombre == "<init>" && proto == "()V" && len(vals) == 0 && (es(claseCallbackEscanerGatt) || es(claseCallbackAnuncianteGatt)) {
+		return nil, habilitado(), nil
+	}
+	if obj != nil && es("Landroid/bluetooth/BluetoothAdapter;") && len(vals) == 0 {
+		if nombre == "getBluetoothLeScanner" && proto == "()Landroid/bluetooth/le/BluetoothLeScanner;" && habilitado() {
+			if !m.autorizaGattVirtual("SCAN") {
+				return nil, true, nil
+			}
+			if m.gattEscaner == nil {
+				m.gattEscaner = objetoRadioVirtual(claseEscanerGatt, nil)
+			}
+			return m.gattEscaner, true, nil
+		}
+		if nombre == "getBluetoothLeAdvertiser" && proto == "()Landroid/bluetooth/le/BluetoothLeAdvertiser;" && habilitado() {
+			if !m.autorizaGattVirtual("ADVERTISE") {
+				return nil, true, nil
+			}
+			if m.gattAnunciante == nil {
+				m.gattAnunciante = objetoRadioVirtual(claseAnuncianteGatt, nil)
+			}
+			return m.gattAnunciante, true, nil
+		}
+	}
+	if obj != nil && es(claseParcelUuidGatt) && nombre == "<init>" && proto == "(Ljava/util/UUID;)V" && len(vals) == 1 && habilitado() {
+		if _, ok := uuidGattVirtual(vals[0]); !ok {
+			return nil, true, nuevaExcepcion("Ljava/lang/IllegalArgumentException;", "ParcelUuid inválido")
+		}
+		obj.campos["gatt.parcelUuid"] = vals[0]
+		return nil, true, nil
+	}
+	if es(claseParcelUuidGatt) && nombre == "fromString" && proto == "(Ljava/lang/String;)Landroid/os/ParcelUuid;" && len(vals) == 1 && habilitado() {
+		id := strings.ToLower(textoDe(vals[0]))
+		if !uuidRadioVirtual.MatchString(id) {
+			return nil, true, nuevaExcepcion("Ljava/lang/IllegalArgumentException;", "ParcelUuid inválido")
+		}
+		return parcelUuidGatt(id), true, nil
+	}
+	if obj == nil {
+		return nil, false, nil
+	}
+	if es(claseParcelUuidGatt) && obj.campos["gatt.parcelUuid"] != nil && nombre == "getUuid" && proto == "()Ljava/util/UUID;" && len(vals) == 0 {
+		return obj.campos["gatt.parcelUuid"], true, nil
+	}
+	const sb = "Landroid/bluetooth/le/AdvertiseSettings$Builder;"
+	const db = "Landroid/bluetooth/le/AdvertiseData$Builder;"
+	if (es(sb) || es(db)) && nombre == "<init>" && proto == "()V" && len(vals) == 0 && habilitado() {
+		obj.campos["gatt.builder"] = true
+		obj.campos["gatt.connectable"] = true
+		return nil, true, nil
+	}
+	if es(sb) && obj.campos["gatt.builder"] == true {
+		if nombre == "setConnectable" && proto == "(Z)"+sb && len(vals) == 1 {
+			v, e := aInt32(vals[0])
+			if e != nil {
+				return nil, true, e
+			}
+			obj.campos["gatt.connectable"] = v != 0
+			return obj, true, nil
+		}
+		if nombre == "build" && proto == "()"+claseAdvertiseSettingsGatt && len(vals) == 0 {
+			return objetoRadioVirtual(claseAdvertiseSettingsGatt, map[string]any{"gatt.connectable": obj.campos["gatt.connectable"]}), true, nil
+		}
+	}
+	if es(db) && obj.campos["gatt.builder"] == true {
+		if nombre == "addServiceUuid" && proto == "("+claseParcelUuidGatt+")"+db && len(vals) == 1 {
+			p, _ := vals[0].(*objetoDalvik)
+			if p == nil {
+				return nil, true, nuevaExcepcion("Ljava/lang/IllegalArgumentException;", "UUID inválido")
+			}
+			id, ok := uuidGattVirtual(p.campos["gatt.parcelUuid"])
+			ids, _ := obj.campos["gatt.ids"].([]string)
+			if !ok || len(ids) >= 8 || slices.Contains(ids, id) {
+				return nil, true, nuevaExcepcion("Ljava/lang/IllegalArgumentException;", "UUID repetido o inválido")
+			}
+			obj.campos["gatt.ids"] = append(ids, id)
+			return obj, true, nil
+		}
+		if nombre == "build" && proto == "()"+claseAdvertiseDataGatt && len(vals) == 0 {
+			ids, _ := obj.campos["gatt.ids"].([]string)
+			return objetoRadioVirtual(claseAdvertiseDataGatt, map[string]any{"gatt.ids": append([]string(nil), ids...)}), true, nil
+		}
+	}
+	if obj == m.gattEscaner && es(claseEscanerGatt) && len(vals) == 1 && proto == "("+claseCallbackEscanerGatt+")V" {
+		cb, _ := vals[0].(*objetoDalvik)
+		if cb == nil || !m.esDe(cb, claseCallbackEscanerGatt) {
+			return nil, true, nuevaExcepcion("Ljava/lang/IllegalArgumentException;", "ScanCallback inválido")
+		}
+		if nombre == "stopScan" {
+			if obj.campos["gatt.scan"] == cb {
+				delete(obj.campos, "gatt.scan")
+			}
+			return nil, true, nil
+		}
+		if nombre == "startScan" {
+			if !m.autorizaGattVirtual("SCAN") {
+				return nil, true, nuevaExcepcion("Ljava/lang/SecurityException;", "Bluetooth SCAN no concedido")
+			}
+			if obj.campos["gatt.scan"] != nil {
+				return nil, true, nuevaExcepcion("Ljava/lang/IllegalStateException;", "Escaneo BLE ya activo")
+			}
+			g, _ := obj.campos["gatt.generacion"].(int)
+			g++
+			obj.campos["gatt.generacion"] = g
+			obj.campos["gatt.scan"] = cb
+			m.escaneaGattVirtual(obj, cb, g, map[string]bool{}, 0)
+			return nil, true, nil
+		}
+	}
+	if obj == m.gattAnunciante && es(claseAnuncianteGatt) {
+		if nombre == "startAdvertising" && proto == "("+claseAdvertiseSettingsGatt+claseAdvertiseDataGatt+claseCallbackAnuncianteGatt+")V" && len(vals) == 3 {
+			if !m.autorizaGattVirtual("ADVERTISE") || !m.autorizaGattVirtual("CONNECT") {
+				return nil, true, nuevaExcepcion("Ljava/lang/SecurityException;", "Bluetooth ADVERTISE/CONNECT no concedidos")
+			}
+			cfg, _ := vals[0].(*objetoDalvik)
+			data, _ := vals[1].(*objetoDalvik)
+			cb, _ := vals[2].(*objetoDalvik)
+			if cfg == nil || data == nil || cb == nil || !m.esDe(cb, claseCallbackAnuncianteGatt) {
+				return nil, true, nuevaExcepcion("Ljava/lang/IllegalArgumentException;", "Publicidad inválida")
+			}
+			ids, _ := data.campos["gatt.ids"].([]string)
+			s := m.gattServidor
+			ok := cfg.campos["gatt.connectable"] == true && s != nil && !s.cerrado && len(ids) > 0 && len(ids) == len(s.servicios) && obj.campos["gatt.anuncio"] == nil
+			if ok {
+				for _, v := range s.servicios {
+					if !slices.Contains(ids, v.(*objetoDalvik).campos["gatt.uuid"].(string)) {
+						ok = false
+						break
+					}
+				}
+			}
+			if ok {
+				r, e := rpcGattVirtual("gattAnunciar", map[string]any{"activo": true})
+				ok = e == nil && r.Activo != nil && *r.Activo
+			}
+			if ok {
+				obj.campos["gatt.anuncio"] = cb
+			}
+			m.programa(m.ahora(), "BluetoothLeAdvertiser.start", nil, func() error {
+				if ok && obj.campos["gatt.anuncio"] == cb && m.autorizaGattVirtual("ADVERTISE") {
+					return m.callbackGattVirtual(cb, "onStartSuccess", "("+claseAdvertiseSettingsGatt+")V", cfg)
+				}
+				return m.callbackGattVirtual(cb, "onStartFailure", "(I)V", int32(4))
+			})
+			return nil, true, nil
+		}
+		if nombre == "stopAdvertising" && proto == "("+claseCallbackAnuncianteGatt+")V" && len(vals) == 1 {
+			if obj.campos["gatt.anuncio"] == vals[0] {
+				r, e := rpcGattVirtual("gattAnunciar", map[string]any{"activo": false})
+				if e != nil {
+					return nil, true, errorRadioVirtual(e)
+				}
+				if r.Activo == nil || *r.Activo {
+					return nil, true, fmt.Errorf("anuncio GATT no retirado")
+				}
+				delete(obj.campos, "gatt.anuncio")
+			}
+			return nil, true, nil
+		}
+	}
+	if es(claseScanResultGatt) && obj.campos["gatt.dispositivo"] != nil && len(vals) == 0 {
+		if nombre == "getDevice" && proto == "()"+claseDispositivoGatt {
+			return obj.campos["gatt.dispositivo"], true, nil
+		}
+		if nombre == "getScanRecord" && proto == "()"+claseScanRecordGatt {
+			return obj.campos["gatt.record"], true, nil
+		}
+	}
+	if es(claseScanRecordGatt) && obj.campos["gatt.uuids"] != nil && nombre == "getServiceUuids" && proto == "()Ljava/util/List;" && len(vals) == 0 {
+		v, _ := obj.campos["gatt.uuids"].([]any)
+		return listaGattVirtual(v), true, nil
 	}
 	return nil, false, nil
 }
