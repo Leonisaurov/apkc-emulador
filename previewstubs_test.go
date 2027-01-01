@@ -512,7 +512,13 @@ public class Casos extends Activity {
         TextView total = (TextView) findViewById(R.id.total);
         BluetoothAdapter adaptador = BluetoothAdapter.getDefaultAdapter();
         UUID uuid = null;
-        BluetoothServerSocket servidor = adaptador.listenUsingRfcommWithServiceRecord("eco", uuid);
+        BluetoothServerSocket servidor;
+        try {
+            servidor = adaptador.listenUsingRfcommWithServiceRecord("eco", uuid);
+        } catch (java.io.IOException error) {
+            total.setText("IOException inesperada");
+            return;
+        }
         BluetoothDevice equipo = adaptador.getRemoteDevice("00:11:22:33:44:55");
         String texto = "";
         if (servidor == null) {
