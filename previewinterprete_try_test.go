@@ -255,3 +255,70 @@ func TestElInterpreteConservaElMensajeDeUnaExcepcionPropia(t *testing.T) {
 		t.Errorf("una excepción de la app no invalida los bytes del dex: %q", res.Error)
 	}
 }
+
+// TestInvokeNuloDEXCapturaTipo compara la semántica del receptor nulo tras compilar
+// Java a DEX: la excepción atraviesa invocaciones, selecciona el catch por tipo y
+// no afecta la ruta protegida ni al receptor válido. No usa una excepción a mano.
+func TestInvokeNuloDEXCapturaTipo(t *testing.T) {
+	datos := dexDeFuentes(t, fuenteJava{nombre: "Nulos.java", contenido: `package demostracion;
+public class Nulos {
+    static int leaf(String s) { return s.length(); }
+    public static int exact(String s) {
+        try { return leaf(s); } catch (NullPointerException e) { return 19; }
+    }
+    public static int parent(String s) {
+        try { return leaf(s); } catch (RuntimeException e) { return 23; }
+    }
+    public static int guard(String s) {
+        if (s == null) return 31;
+        return leaf(s);
+    }
+    public static int wrong(String s) {
+        try { return leaf(s); } catch (IllegalArgumentException e) { return 41; }
+    }
+    public static int direct(String s) { return s.length(); }
+}`})
+	d, err := readDex(datos)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := cargaPrograma(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	clase := "Ldemostracion/Nulos;"
+	for _, c := range []struct {
+		nombre    string
+		valor     any
+		esperado  int32
+		excepcion bool
+	}{
+		{"exact", nil, 19, false}, {"parent", nil, 23, false}, {"guard", nil, 31, false},
+		{"wrong", nil, 0, true}, {"direct", nil, 0, true},
+		{"exact", cadenaObjeto("abc"), 3, false}, {"parent", cadenaObjeto("abc"), 3, false},
+		{"guard", cadenaObjeto("abc"), 3, false},
+	} {
+		nombre := c.nombre + "_valido"
+		if c.valor == nil {
+			nombre = c.nombre + "_nulo"
+		}
+		t.Run(nombre, func(t *testing.T) {
+			m := nuevaMaquina(p, nil)
+			metodo := p.clases[clase].metodos[c.nombre+"(Ljava/lang/String;)I"]
+			if metodo == nil {
+				t.Fatalf("falta %s en DEX", c.nombre)
+			}
+			v, err := m.ejecutaCuerpo(clase, metodo, []any{c.valor}, []string{"Ljava/lang/String;"})
+			if c.excepcion {
+				ex := excepcionDe(err)
+				if ex == nil || ex.tipo != "Ljava/lang/NullPointerException;" || !strings.Contains(err.Error(), "String.length sobre un objeto nulo") {
+					t.Fatalf("excepción no capturada: valor=%v error=%v", v, err)
+				}
+				return
+			}
+			if err != nil || v != c.esperado {
+				t.Fatalf("DEX devolvió %v, error=%v, esperado=%d", v, err, c.esperado)
+			}
+		})
+	}
+}

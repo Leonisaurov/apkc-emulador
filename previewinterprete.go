@@ -11499,7 +11499,8 @@ func (m *maquinaDalvik) invoca(op byte, d *dexFile, idx uint32, palabras []int, 
 				m.avisa("String.hashCode: el receptor es nulo; se devuelve 0 (aproximación)")
 				return int32(0), nil
 			}
-			return nil, fmt.Errorf("se llamó a %s.%s sobre un objeto nulo", claseCorta(ref.owner), ref.name)
+			// Un receptor realmente nulo lanza la excepción del invitado, que los handlers DEX pueden capturar.
+			return nil, nuevaExcepcion("Ljava/lang/NullPointerException;", "se llamó a %s.%s sobre un objeto nulo", claseCorta(ref.owner), ref.name)
 		}
 		base = 1
 	}

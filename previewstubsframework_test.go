@@ -6498,8 +6498,8 @@ func TestViewTreeObserverReceptorNuloSigueCortando(t *testing.T) {
 		t.Fatal("addOnGlobalLayoutListener con receptor nulo no devolvió error")
 	}
 	esperado := "se llamó a android.view.ViewTreeObserver.addOnGlobalLayoutListener sobre un objeto nulo"
-	if err.Error() != esperado {
-		t.Errorf("el error fue %q y se esperaba %q", err, esperado)
+	if ex := excepcionDe(err); ex == nil || ex.tipo != "Ljava/lang/NullPointerException;" || err.Error() != "java.lang.NullPointerException: "+esperado {
+		t.Errorf("el error fue %q; se esperaba NullPointerException con el mensaje exacto %q", err, esperado)
 	}
 }
 
@@ -6585,8 +6585,8 @@ func TestAudioAttributesReceptorNuloSigueCortando(t *testing.T) {
 		t.Fatal("setUsage con receptor nulo no devolvió error")
 	}
 	esperado := "se llamó a android.media.AudioAttributes$Builder.setUsage sobre un objeto nulo"
-	if err.Error() != esperado {
-		t.Errorf("el error fue %q y se esperaba %q", err, esperado)
+	if ex := excepcionDe(err); ex == nil || ex.tipo != "Ljava/lang/NullPointerException;" || err.Error() != "java.lang.NullPointerException: "+esperado {
+		t.Errorf("el error fue %q; se esperaba NullPointerException con el mensaje exacto %q", err, esperado)
 	}
 }
 
@@ -6701,8 +6701,8 @@ func TestSoundPoolReceptorNuloSigueCortando(t *testing.T) {
 		t.Fatal("setAudioAttributes con receptor nulo no devolvió error")
 	}
 	esperado := "se llamó a android.media.SoundPool$Builder.setAudioAttributes sobre un objeto nulo"
-	if err.Error() != esperado {
-		t.Errorf("el error fue %q y se esperaba %q", err, esperado)
+	if ex := excepcionDe(err); ex == nil || ex.tipo != "Ljava/lang/NullPointerException;" || err.Error() != "java.lang.NullPointerException: "+esperado {
+		t.Errorf("el error fue %q; se esperaba NullPointerException con el mensaje exacto %q", err, esperado)
 	}
 }
 
@@ -6904,8 +6904,8 @@ func TestAccesibilidadReceptorNuloSigueCortando(t *testing.T) {
 	}
 	esperado := "se llamó a android.view.accessibility.AccessibilityManager.isEnabled " +
 		"sobre un objeto nulo"
-	if err.Error() != esperado {
-		t.Errorf("el error fue %q y se esperaba %q", err, esperado)
+	if ex := excepcionDe(err); ex == nil || ex.tipo != "Ljava/lang/NullPointerException;" || err.Error() != "java.lang.NullPointerException: "+esperado {
+		t.Errorf("el error fue %q; se esperaba NullPointerException con el mensaje exacto %q", err, esperado)
 	}
 }
 
