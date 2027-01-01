@@ -2,6 +2,7 @@ import { modeloDeSalida, pintarModelo, nodosAplanados, maxDesplazamiento,
   modeloConMinimos } from './vendor/vista-previa.js';
 import { oyenteEnPunto, editableEnPunto, textoEditableDe, controlDialogoEnPunto } from './interaccion.js';
 import { crearHost } from './host.js';
+import { crearControlMetodoExacto } from './metodo-exacto.js';
 
 const $ = id => document.getElementById(id);
 const canvas = $('vista-previa'), marco = $('marco'), estado = $('estado'), registro = $('registro');
@@ -27,6 +28,79 @@ function comandosEntrada() {
 function log(s) { registro.textContent = (registro.textContent + '\n' + String(s)).slice(-16000); }
 function status(s) { estado.textContent = s; log(s); }
 const host = crearHost(log);
+let deshacerExacto = null;
+const botonDeshacerExacto = $('deshacerMetodoExacto');
+function fichaMetodoExacto(anterior) {
+  const paquete = modelo?.paquete;
+  const instancia = Number(canvas.dataset.instanciasSesion);
+  if (!paquete || !ultimo || !host.activo() || !Number.isSafeInteger(instancia) || instancia < 1) return null;
+  const ficha = {sesion, paquete, instancia, archivo: ultimo, generacion: host.generacion()};
+  if (anterior && Object.keys(ficha).some(k => anterior[k] !== ficha[k])) return null;
+  return ficha;
+}
+const metodoExacto = crearControlMetodoExacto($('config-metodo-exacto'),
+  anterior => ocupado && !anterior ? null : fichaMetodoExacto(anterior), cambiarMetodoExacto);
+async function cambiarMetodoExacto(ficha, firma, archivo) {
+  if (!fichaMetodoExacto(ficha)) { status('La sesión de la app cambió.'); return; }
+  await trabajo(async turno => {
+    if (!fichaMetodoExacto(ficha)) return;
+    try {
+      if (!/\.dex$/i.test(archivo.name) || archivo.size === 0 || archivo.size > 2 * 1024 * 1024)
+        throw Error('Selecciona un archivo .dex de hasta 2 MiB.');
+      if (!firma.startsWith('L' + ficha.paquete.replaceAll('.', '/') + '/') ||
+          !/^L[^;]+;\/[^(/]+\([^)]*\).+$/.test(firma))
+        throw Error('Indica la firma DEX completa de un método de esta app.');
+      const datos = await archivo.arrayBuffer();
+      vigente(turno);
+      if (!fichaMetodoExacto(ficha)) throw Error('La sesión de la app cambió.');
+      const r = await host.pedir({tipo:'metodo-exacto-local', sesion:ficha.sesion,
+        instancia:ficha.instancia, paquete:ficha.paquete, firma, datos});
+      vigente(turno);
+      const nuevo = modeloDeSalida(r.consola);
+      if (r.codigo !== 0 || nuevo?.paquete !== ficha.paquete ||
+          r.instanciasSesion !== ficha.instancia || !fichaMetodoExacto(ficha)) {
+        let detalle = '';
+        try {
+          const lineas = String(r.consola || '').trim().split('\n');
+          const fallo = JSON.parse(lineas.at(-1));
+          detalle = fallo.ejecucion?.error || fallo.error;
+        } catch {}
+        throw Error(detalle || 'El emulador no confirmó el cambio en la misma sesión.');
+      }
+      presentar(nuevo, true);
+      deshacerExacto = {ficha, firma};
+      status('Método actualizado en esta sesión. Tu APK no cambió.');
+    } catch (e) {
+      if (turno === epoca) status('No se cambió el método: ' + e.message);
+    }
+  });
+}
+
+botonDeshacerExacto.addEventListener('click', async e => {
+  if (!e.isTrusted || ocupado || !deshacerExacto) return;
+  const revision = deshacerExacto;
+  if (!fichaMetodoExacto(revision.ficha)) { deshacerExacto = null; controles(); return; }
+  await trabajo(async turno => {
+    const {ficha, firma} = revision;
+    if (deshacerExacto !== revision || !fichaMetodoExacto(ficha)) return;
+    try {
+      const r = await host.pedir({tipo:'metodo-exacto-deshacer', sesion:ficha.sesion,
+        instancia:ficha.instancia, paquete:ficha.paquete, firma});
+      vigente(turno);
+      const nuevo = modeloDeSalida(r.consola);
+      if (r.codigo !== 0 || nuevo?.paquete !== ficha.paquete || r.instanciasSesion !== ficha.instancia || !fichaMetodoExacto(ficha)) {
+        let detalle='';
+        try { const fallo=JSON.parse(String(r.consola||'').trim().split('\n').at(-1)); detalle=fallo.ejecucion?.error || fallo.error; } catch {}
+        throw Error(detalle || 'El emulador no confirmó la revisión vigente.');
+      }
+      presentar(nuevo, true);
+      deshacerExacto = null;
+      status('Código anterior restaurado; se conserva el estado actual de la app.');
+    } catch (e) {
+      if (turno === epoca) { deshacerExacto=null; status('No se deshizo el método: '+e.message); }
+    }
+  });
+});
 function controles() {
   $('abrir').disabled = ocupado;
   $('permisoAlmacen').disabled = ocupado || !!ultimo;
@@ -34,6 +108,10 @@ function controles() {
   // No se permite una segunda carga durante el arranque; apagar sí cancela el worker.
   $('cerrar').disabled = !ocupado && !ultimo && !modelo;
   canvas.setAttribute('aria-busy', String(ocupado));
+  metodoExacto.actualizar();
+  if (deshacerExacto && !fichaMetodoExacto(deshacerExacto.ficha)) deshacerExacto=null;
+  botonDeshacerExacto.disabled=ocupado || !deshacerExacto;
+  botonDeshacerExacto.title=deshacerExacto ? deshacerExacto.firma : "No hay cambio de código pendiente de deshacer";
 }
 function negro() {
   const d = Math.min(2, devicePixelRatio || 1);

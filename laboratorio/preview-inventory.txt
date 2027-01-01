@@ -7,6 +7,8 @@ preview_locale_test.go
 preview_native_test.go
 preview_regex.go
 preview_regex_test.go
+preview_share.go
+preview_share_test.go
 preview_split_test.go
 preview_test.go
 preview_uri.go
@@ -16,6 +18,8 @@ previewargumentos_test.go
 previewcapturas_test.go
 previewcoloca_test.go
 previewcoroutines.go
+previewdialogofuera.go
+previewdialogofuera_test.go
 previewdialogos_cual_test.go
 previewdialogos_test.go
 previewdibujo.go
@@ -33,6 +37,8 @@ previewinterprete_try_test.go
 previewlienzo_toques_test.go
 previewlistas_test.go
 previewmenu_test.go
+previewmetodoexacto.go
+previewmetodoexacto_test.go
 previewnavega_test.go
 previewreloj_test.go
 previewromapps_test.go
@@ -43,6 +49,8 @@ previewsesion_js.go
 previewsesion_locale_test.go
 previewsesion_nojs.go
 previewsesion_test.go
+previewshare_bridge.go
+previewshare_bridge_test.go
 previewstubs_test.go
 previewstubsframework_test.go
 previewstubspermisos_test.go

@@ -42,7 +42,8 @@ type sesionPreview struct {
 	terminalSnapshots     map[ptySessionKey]terminalVista
 	// base es el dex contra el que se calcula el SIGUIENTE delta. Solo se cambia cuando aplicaDelta
 	// terminó bien; en un fallo la sesión sigue interpretando el dex anterior.
-	base *dexFile
+	base               *dexFile
+	ultimoMetodoExacto *revisionMetodoExacto
 	// salir y publica se inyectan: el wrapper pone os.Exit y el publicador del wasm; las pruebas
 	// ponen contadores y comprueban que salir nunca se llama por una orden.
 	salir   func(int)
@@ -944,6 +945,9 @@ func (s *sesionPreview) ejecutaOrden(id any, argv []string, escribir func(string
 		escribir(string(datos))
 		publica(0)
 		return 0
+	}
+	if esOrdenMetodoExacto(argv) {
+		return s.ejecutaMetodoExacto(argv, escribir, publica, falla)
 	}
 	argvSinPTY, eventosPTY, errPTY := extraeOrdenesPTY(argv)
 	argvLimpio, recursos, errRecursos := extraeIntercambiarRecursos(argvSinPTY)
