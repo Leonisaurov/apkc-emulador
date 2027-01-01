@@ -322,3 +322,38 @@ public class Nulos {
 		})
 	}
 }
+
+// TestListenerNuloCapturaYActualizaContador reproduce el fixture real de Pages.
+func TestListenerNuloCapturaYActualizaContador(t *testing.T) {
+	fuentes := fuentesDelContador(t)
+	const reemplazo = "try { String receptorNulo = null; receptorNulo.length(); pulsos = -1000; } catch (NullPointerException e) { if ((pulsos != 0 && 1 / pulsos >= 0) || pulsos == 0) { pulsos = pulsos + 1; } }"
+	if strings.Count(fuentes[1].contenido, "pulsos = pulsos + 1;") != 1 {
+		t.Fatal("fixture inesperado")
+	}
+	fuentes[1].contenido = strings.Replace(fuentes[1].contenido, "pulsos = pulsos + 1;", reemplazo, 1)
+	apk := apkDelContador(t, fuentes...)
+	m, err := modeloVistaDeAPKConPulsos(apk, "", true, []string{"id/pulsar", "id/pulsar"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.Ejecucion == nil || m.Ejecucion.Error != "" || m.Raiz == nil || len(m.Raiz.Hijos) == 0 || m.Raiz.Hijos[0].TextoDinamico != "Pulsos: 2" {
+		t.Fatalf("captura APK real: ejecucion=%+v; raiz=%+v", m.Ejecucion, m.Raiz)
+	}
+	t.Logf("captura listener DEX: %s", m.Raiz.Hijos[0].TextoDinamico)
+}
+
+// TestInvokeReceptorCeroEsNulo comprueba la frontera referencial del opcode; el cero
+// como argumento primitivo no se normaliza globalmente.
+func TestInvokeReceptorCeroEsNulo(t *testing.T) {
+	m := maquinaDeStubs()
+	d := &dexFile{methods: []dexMethod{{owner: "Ljava/lang/String;", name: "length", proto: dexProto{returnType: "I"}}}}
+	for _, valor := range []any{nil, int32(0), int64(0)} {
+		_, err := m.invoca(0x6e, d, 0, []int{0}, []any{valor}, "Ldemostracion/Nulos;")
+		if ex := excepcionDe(err); ex == nil || ex.tipo != "Ljava/lang/NullPointerException;" {
+			t.Fatalf("receptor %T(%v) no lanzó NPE: %v", valor, valor, err)
+		}
+	}
+	if got := normalizaNuloDalvik(int32(0)); got != int32(0) {
+		t.Fatalf("el cero primitivo se cambió a %v", got)
+	}
+}

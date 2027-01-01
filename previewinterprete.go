@@ -11386,6 +11386,11 @@ func (m *maquinaDalvik) invoca(op byte, d *dexFile, idx uint32, palabras []int, 
 			return nil, fmt.Errorf("invoke-virtual de %s.%s sin registros", claseCorta(ref.owner), ref.name)
 		}
 		receptor = normalizaNuloDalvik(regs[palabras[0]])
+		// En un invoke no estático este registro es una referencia: const/4 0
+		// representa null, no el entero que pudiera recibir un método estático.
+		if esNuloDalvikRef(receptor) {
+			receptor = nil
+		}
 		// El corte de reentrancia de `ComposableLambdaImpl.invoke` se aplica más abajo, con el resto
 		// de los parches de la tabla, una vez validados los registros; no mira la aridad: aplica a
 		// `invoke` con cualquier número de argumentos, igual que antes de consolidar la tabla.
