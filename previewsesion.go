@@ -22,12 +22,14 @@ import (
 
 // sesionPreview es el estado que sobrevive a todas las órdenes de una instancia.
 type sesionPreview struct {
-	datos   []byte
-	layout  string
-	locale  string
-	paquete string
-	res     *resultadoEjecucion
-	m       *maquinaDalvik
+	radioCooperativa bool
+	radioCerrada     bool
+	datos            []byte
+	layout           string
+	locale           string
+	paquete          string
+	res              *resultadoEjecucion
+	m                *maquinaDalvik
 	// pila guarda las actividades cubiertas por un `startActivity`, en orden, para que un
 	// `finish()` pueda volver a la que quedó detrás conservando su máquina y su estado.
 	pila []*maquinaDalvik
@@ -258,6 +260,42 @@ func nuevaSesionPreviewConOpciones(datos []byte, o opcionesPreview) (*sesionPrev
 	return s, nil
 }
 
+// Explicit experimental profile. It is enabled after the initial activity
+// has booted; Thread.start during onCreate retains the legacy scheduler.
+func (s *sesionPreview) habilitaRadioCooperativa() {
+	s.radioCooperativa = true
+	s.m.habilitaTurnosRadioPrueba()
+}
+func (s *sesionPreview) radioConPendientes() bool {
+	for _, m := range append(append([]*maquinaDalvik(nil), s.pila...), s.m) {
+		if m != nil && m.turnosRadio != nil && m.turnosRadio.Pendientes() > 0 {
+			return true
+		}
+	}
+	return false
+}
+func (s *sesionPreview) cerrarRadioCooperativa() {
+	for _, m := range append(append([]*maquinaDalvik(nil), s.pila...), s.m) {
+		if m != nil {
+			m.retiraTurnosRadio()
+		}
+	}
+	s.radioCerrada = true
+}
+func (s *sesionPreview) pasoRadioCooperativa() error {
+	if !s.radioCooperativa || s.radioCerrada {
+		return fmt.Errorf("perfil RFCOMM cooperativo no activo")
+	}
+	if err := s.m.pasoTurnosRadio(); err != nil {
+		return err
+	}
+	s.estabilizaSesion()
+	for s.m.vence(s.m.ahora()) {
+		s.estabilizaSesion()
+	}
+	return nil
+}
+
 func (s *sesionPreview) acumulaIntentoNativo(intento intentoCargaNativa) {
 	if s.intentosNativosVistos == nil {
 		s.intentosNativosVistos = map[intentoCargaNativa]bool{}
@@ -357,6 +395,7 @@ func (s *sesionPreview) estabilizaSesion() {
 				m.avisa("startActivity a %s: no está declarada en el manifiesto", claseCorta(destino))
 				continue
 			}
+			m.retiraTurnosRadio()
 			m.pausa()
 			nueva := nuevaMaquina(m.prog, m.tabla)
 			nueva.declaradas = m.declaradas
@@ -371,15 +410,22 @@ func (s *sesionPreview) estabilizaSesion() {
 			if err := nueva.abreActividad(destino, s.preparadorSesion(), true); err != nil {
 				m.avisa("la actividad %s no arrancó: %v", claseCorta(destino), err)
 				m.reanuda()
+				if s.radioCooperativa && !s.radioCerrada {
+					m.habilitaTurnosRadioPrueba()
+				}
 				continue
 			}
 			s.pila = append(s.pila, m)
 			s.m = nueva
+			if s.radioCooperativa && !s.radioCerrada {
+				nueva.habilitaTurnosRadioPrueba()
+			}
 			s.pantallas = append(s.pantallas, claseCorta(destino))
 			continue
 		}
 		if m.terminada {
 			m.terminada = false
+			m.retiraTurnosRadio()
 			m.cierra()
 			if len(s.pila) > 0 {
 				anterior := s.pila[len(s.pila)-1]
@@ -387,6 +433,9 @@ func (s *sesionPreview) estabilizaSesion() {
 				s.m = anterior
 				anterior.resultadoActividadD20(m)
 				anterior.reanuda()
+				if s.radioCooperativa && !s.radioCerrada {
+					anterior.habilitaTurnosRadioPrueba()
+				}
 				s.pantallas = append(s.pantallas, claseCorta(anterior.actividad.clase))
 				continue
 			}
@@ -399,6 +448,13 @@ func (s *sesionPreview) estabilizaSesion() {
 // aplicaEvento entrega UNA orden a la máquina viva. El intercambio pasa siempre por deltaDeDexes
 // y aplicaDelta; el dex base solo se sustituye después de un éxito.
 func (s *sesionPreview) aplicaEvento(ev eventoUsuario) error {
+	if s.radioCerrada {
+		return fmt.Errorf("sesión RFCOMM cerrada")
+	}
+	if (ev.Tipo == ordenIntercambiarTipo || ev.Tipo == ordenIntercambiarRecursosTipo) && s.radioConPendientes() {
+		return fmt.Errorf("HotSwap rechazado: existen pilas RFCOMM suspendidas")
+	}
+
 	if ev.Tipo == ordenEscribirPTYTipo || ev.Tipo == ordenRedimensionarPTYTipo {
 		if s.m == nil || s.m.prog == nil || s.m.prog.nativeGuest == nil {
 			return fmt.Errorf("la sesión no tiene un guest nativo activo")
@@ -534,6 +590,7 @@ func (s *sesionPreview) aplicaEvento(ev eventoUsuario) error {
 			return fmt.Errorf("recrear sin actividad")
 		}
 		s.acumulaIntentosNativos(m)
+		m.retiraTurnosRadio()
 		bundle := m.despideParaRecrear()
 		nueva := nuevaMaquina(m.prog, m.tabla)
 		nueva.declaradas = m.declaradas
@@ -560,6 +617,9 @@ func (s *sesionPreview) aplicaEvento(ev eventoUsuario) error {
 		}
 		nueva.enArranque = false
 		s.m = nueva
+		if s.radioCooperativa && !s.radioCerrada {
+			nueva.habilitaTurnosRadioPrueba()
+		}
 		s.pantallas = append(s.pantallas, claseCorta(nueva.claseActividad()))
 	}
 	s.acumulaIntentosNativos(s.m)
@@ -602,7 +662,15 @@ func (s *sesionPreview) actualizaRes() {
 	res.Marcas = m.marcasDeVista()
 	res.Pistas = m.pistasDeVista()
 	res.Recursos = m.recursosDeVista()
-	res.Pasos = m.pasos
+	res.Pasos = m.pasos + m.pasosRadio
+	res.RadioTurnosPendientes = nil
+	if s.radioCooperativa {
+		n := 0
+		if m.turnosRadio != nil {
+			n = m.turnosRadio.Pendientes()
+		}
+		res.RadioTurnosPendientes = &n
+	}
 	res.Interacciones = m.interaccion
 	res.Tareas = m.tareas
 	res.Consola = append([]lineaConsola(nil), m.consola...)
@@ -930,6 +998,33 @@ func (s *sesionPreview) ejecutaOrden(id any, argv []string, escribir func(string
 		publica(2)
 		return 2
 	}
+	if len(argv) == 1 && (argv[0] == "--radio-cooperativo-paso" || argv[0] == "--radio-cooperativo-cerrar") {
+		if !s.radioCooperativa || s.radioCerrada {
+			return falla("perfil RFCOMM cooperativo no activo")
+		}
+		if argv[0] == "--radio-cooperativo-paso" {
+			if err := s.pasoRadioCooperativa(); err != nil {
+				return falla(err.Error())
+			}
+		} else {
+			s.cerrarRadioCooperativa()
+		}
+		s.actualizaRes()
+		modelo, err := s.modeloConResultado()
+		if err != nil {
+			return falla(err.Error())
+		}
+		datos, err := json.Marshal(modelo)
+		if err != nil {
+			return falla(err.Error())
+		}
+		escribir(string(datos))
+		publica(0)
+		return 0
+	}
+	if s.radioCerrada {
+		return falla("sesión RFCOMM cerrada")
+	}
 	if len(argv) > 0 && (argv[0] == leerArchivoCompartido || argv[0] == retirarArchivoCompartido) {
 		resultado, err := s.m.ordenArchivoCompartido(argv)
 		if err != nil {
@@ -947,6 +1042,9 @@ func (s *sesionPreview) ejecutaOrden(id any, argv []string, escribir func(string
 		return 0
 	}
 	if esOrdenMetodoExacto(argv) {
+		if s.radioConPendientes() {
+			return falla("HotSwap rechazado: existen pilas RFCOMM suspendidas")
+		}
 		return s.ejecutaMetodoExacto(argv, escribir, publica, falla)
 	}
 	argvSinPTY, eventosPTY, errPTY := extraeOrdenesPTY(argv)

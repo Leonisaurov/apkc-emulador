@@ -65,6 +65,9 @@ func previewSesion() {
 	// sustituye a la anterior aunque llegue vacía. Conceder A y luego arrancar sin permisos tiene
 	// que denegar A; usar la misma primitiva que la orden viva evita acumular concesiones.
 	aplicaPermisos(s.m.romActiva(), permisos)
+	if os.Getenv("APKC_SESION_RADIO_COOPERATIVO") == "1" && radioVirtualDisponible() {
+		s.habilitaRadioCooperativa()
+	}
 	s.salir = os.Exit
 	s.publica = func(id any, codigo int) {
 		js.Global().Call("postMessage", map[string]any{

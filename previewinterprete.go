@@ -69,6 +69,7 @@ import (
 	"unicode"
 	"unicode/utf16"
 
+	"github.com/ajinasokan/apkc/internal/turnos"
 	"github.com/ajinasokan/apkc/nativearm64"
 )
 
@@ -350,14 +351,15 @@ type terminalVista struct {
 // intérprete sigue siendo útil, y el consumidor tiene que poder distinguir «no hay clases.dex» de
 // «el onCreate falló».
 type resultadoEjecucion struct {
-	Actividad     string         `json:"actividad,omitempty"`
-	Metodo        string         `json:"metodo,omitempty"`
-	Pasos         int            `json:"pasos"`
-	Interacciones int            `json:"interacciones,omitempty"`
-	Capturas      []capturaTexto `json:"capturas,omitempty"`
-	Consola       []lineaConsola `json:"consola,omitempty"`
-	Oyentes       []oyenteVista  `json:"oyentes,omitempty"`
-	Pulsaciones   []string       `json:"pulsaciones,omitempty"`
+	Actividad             string         `json:"actividad,omitempty"`
+	Metodo                string         `json:"metodo,omitempty"`
+	Pasos                 int            `json:"pasos"`
+	RadioTurnosPendientes *int           `json:"radioTurnosPendientes,omitempty"`
+	Interacciones         int            `json:"interacciones,omitempty"`
+	Capturas              []capturaTexto `json:"capturas,omitempty"`
+	Consola               []lineaConsola `json:"consola,omitempty"`
+	Oyentes               []oyenteVista  `json:"oyentes,omitempty"`
+	Pulsaciones           []string       `json:"pulsaciones,omitempty"`
 	// Escrituras es el guion de `--escribir` entregado, en orden; Marcas y Pistas son el estado que
 	// dejó en las vistas que lo declaran o lo tocaron, para que el modelo y el render lo enseñen.
 	Escrituras []string       `json:"escrituras,omitempty"`
@@ -1424,7 +1426,26 @@ func (m *maquinaDalvik) guardaTrazaDalvik(obj *objetoDalvik) {
 	}
 }
 
+// Contexto experimental: scopes del stack, nunca el heap de Java. El modo
+// no se habilita en la sesión ni en la CLI hasta calificar ciclo de vida,
+// reloj, HotSwap, cancelación y publicación de modelo.
+type contextoRadioCooperativo struct {
+	marcos                                    []marcoTrazaDalvik
+	metodo, origen, sitio                     string
+	profundidad, pasos, base, presupuesto, pc int
+	monitor                                   int
+	ui                                        [][]*objetoDalvik
+	enWorker, enArranque                      bool
+	turno                                     *turnos.Turno
+}
+
 type maquinaDalvik struct {
+	radioCooperativo bool
+	monitorRadio     int
+	turnosRadio      *turnos.Planificador[contextoRadioCooperativo]
+	turnoRadio       *turnos.Turno
+	pasosRadio       int
+
 	marcosTraza      []marcoTrazaDalvik
 	charsetUTF8      *objetoDalvik
 	clasesPrimitivas map[string]*objetoDalvik
@@ -2907,6 +2928,91 @@ func (m *maquinaDalvik) quitaTareas(r *objetoDalvik) {
 	m.cola = quedan
 }
 
+// habilitaTurnosRadioPrueba no se llama desde producción. Permite calificar
+// la frontera real del intérprete antes de modificar la sesión o el host.
+func (m *maquinaDalvik) habilitaTurnosRadioPrueba() {
+	m.radioCooperativo = true
+	if m.turnosRadio != nil {
+		return
+	}
+	inicio := 0
+	m.turnosRadio = turnos.Nuevo(8, func(n contextoRadioCooperativo) contextoRadioCooperativo {
+		comp := m.composicionDe()
+		if comp.activa || m.dibujo != nil {
+			panic("frontera de ejecución no suspendible")
+		}
+		viejo := contextoRadioCooperativo{marcos: m.marcosTraza, metodo: m.metodoActual, origen: m.origenAPIActual, sitio: comp.sitioIdentidad, pc: comp.pcActual, profundidad: m.profundidad, monitor: m.monitorRadio, pasos: m.pasos, base: m.pasosBase, presupuesto: m.presupuestoPasos, ui: m.uiDiferidos, enWorker: m.enWorkerJava, enArranque: m.enArranque, turno: m.turnoRadio}
+		if viejo.turno != nil {
+			m.pasosRadio += viejo.pasos - inicio
+		}
+		m.marcosTraza = n.marcos
+		m.metodoActual = n.metodo
+		m.origenAPIActual = n.origen
+		comp.sitioIdentidad = n.sitio
+		comp.pcActual = n.pc
+		m.profundidad = n.profundidad
+		m.monitorRadio = n.monitor
+		m.pasos = n.pasos
+		m.pasosBase = n.base
+		m.presupuestoPasos = n.presupuesto
+		m.uiDiferidos = n.ui
+		m.enWorkerJava = n.enWorker
+		m.enArranque = n.enArranque
+		m.turnoRadio = n.turno
+		inicio = n.pasos
+		return viejo
+	})
+}
+
+// The interpreter has no monitor contention, JNI reentrancy or active
+// Compose transaction scheduling. Fail closed at these boundaries rather
+// than parking a live synchronization or initialization stack.
+func (m *maquinaDalvik) puedeSuspenderRadio() bool {
+	if m.turnoRadio == nil || m.monitorRadio > 0 || m.composicionDe().activa || m.dibujo != nil ||
+		m.prog == nil || m.prog.nativeGuest != nil {
+		return false
+	}
+	for _, f := range m.marcosTraza {
+		if f.metodo == "<clinit>" {
+			return false
+		}
+	}
+	return true
+}
+
+// pasoTurnosRadio resumes a fixed snapshot, preserving deterministic FIFO
+// round-robin across driver calls. It never starts a host timer itself.
+func (m *maquinaDalvik) pasoTurnosRadio() error {
+	if m.turnosRadio == nil {
+		return nil
+	}
+	if m.profundidad != 0 || m.monitorRadio != 0 || m.turnoRadio != nil || m.composicionDe().activa || m.dibujo != nil {
+		return fmt.Errorf("radio: frontera no suspendible")
+	}
+	for _, id := range m.turnosRadio.IDs() {
+		ev, e := m.turnosRadio.Reanudar(id)
+		if e != nil {
+			return e
+		}
+		if ev.Err != nil {
+			m.avisa("turno RFCOMM %d: %v", ev.ID, ev.Err)
+		}
+	}
+	return nil
+}
+
+func (m *maquinaDalvik) retiraTurnosRadio() {
+	if m.turnosRadio == nil {
+		return
+	}
+	for _, ev := range m.turnosRadio.Cerrar() {
+		if ev.Err != nil {
+			m.avisa("cierre turno RFCOMM %d: %v", ev.ID, ev.Err)
+		}
+	}
+	m.turnosRadio = nil
+}
+
 // vence ejecuta, si hay alguna, la tarea que toca de las que vencen hasta `limite`: la de menor
 // instante y, entre las del mismo instante, la que se encoló antes. Mientras corre, el reloj vale el
 // instante de la tarea —no el destino del avance—, porque es la hora que la app lee si vuelve a
@@ -2948,6 +3054,20 @@ func (m *maquinaDalvik) vence(limite int64) bool {
 		*m.reloj = t.instante
 	}
 	m.tareas++
+	if t.origen == "Thread.start" && m.turnosRadio != nil && m.profundidad == 0 && m.monitorRadio == 0 &&
+		!m.composicionDe().activa && m.dibujo == nil && t.ejecuta != nil {
+		evento, err := m.turnosRadio.Iniciar(contextoRadioCooperativo{enWorker: true, presupuesto: pasosMaximosWorker}, func(turno *turnos.Turno) error {
+			m.turnoRadio = turno
+			return t.ejecuta()
+		})
+		if err != nil {
+			m.avisa("la tarea de %s no se admitió: %v", t.origen, err)
+		}
+		if evento.Err != nil {
+			m.avisa("la tarea de %s falló: %v", t.origen, evento.Err)
+		}
+		return true
+	}
 	// cada tarea tiene su propio presupuesto de pasos: el contador es acumulado para publicarlo, pero
 	// el límite se mide desde el arranque de esta tarea, así que una cola larga no agota el
 	// presupuesto de las siguientes ni deja tics sin ejecutar
@@ -8995,6 +9115,18 @@ func (m *maquinaDalvik) ejecutaCuerpo(clase string, met *metodoDalvik, args []an
 	if met == nil {
 		return nil, fmt.Errorf("%s: método sin cuerpo que ejecutar", claseCorta(clase))
 	}
+	monitorAnterior := m.monitorRadio
+	monitorMinimo := monitorAnterior
+	if m.radioCooperativo {
+		// ACC_SYNCHRONIZED / ACC_DECLARED_SYNCHRONIZED. A monitor in any
+		// enclosing frame also prevents suspension, even if this method
+		// itself is ordinary.
+		if met.acceso&(0x0020|0x20000) != 0 {
+			m.monitorRadio++
+		}
+		monitorMinimo = m.monitorRadio
+		defer func() { m.monitorRadio = monitorAnterior }()
+	}
 	metodoAnterior := m.metodoActual
 	m.metodoActual = claseCorta(clase) + "." + met.nombre + met.proto
 	defer func() { m.metodoActual = metodoAnterior }()
@@ -9165,6 +9297,13 @@ func (m *maquinaDalvik) ejecutaCuerpo(clase string, met *metodoDalvik, args []an
 			case 0x1d, 0x1e: // monitor-enter / monitor-exit (11x)
 				if esNuloDalvikRef(regs[aa]) {
 					return nil, nuevaExcepcion("Ljava/lang/NullPointerException;", "monitor nulo")
+				}
+				if m.radioCooperativo {
+					if op == 0x1d {
+						m.monitorRadio++
+					} else if m.monitorRadio > monitorMinimo {
+						m.monitorRadio--
+					}
 				}
 				pc++
 
@@ -31206,6 +31345,13 @@ func (m *maquinaDalvik) intentaRadioVirtual(candidatos []string, nombre, proto s
 				return int32(0), true, nil
 			}
 		}
+		// Only the experimental Android RFCOMM profile maps terminal socket
+		// read to IOException (Android API 34 BluetoothSocket.read, lines 676-682).
+		// The existing virtual profile intentionally retains its published -1
+		// contract; generic InputStream implementations never reach this handler.
+		if m.radioCooperativo && s.campos["radio.finLectura"] == true {
+			return nil, true, nuevaExcepcion("Ljava/io/IOException;", "El flujo RFCOMM remoto terminó")
+		}
 		limite := time.Now().Add(5 * time.Second)
 		for {
 			r, err := rpc("leer", map[string]any{"enlace": h, "maximo": int(min(cuenta, 16384))})
@@ -31213,6 +31359,10 @@ func (m *maquinaDalvik) intentaRadioVirtual(candidatos []string, nombre, proto s
 				return nil, true, err
 			}
 			if r.Estado == "fin" {
+				if m.radioCooperativo {
+					s.campos["radio.finLectura"] = true
+					return nil, true, nuevaExcepcion("Ljava/io/IOException;", "El flujo RFCOMM remoto terminó")
+				}
 				return int32(-1), true, nil
 			}
 			if r.Estado == "datos" && len(r.Datos) > 0 && len(r.Datos) <= int(cuenta) {
@@ -31235,6 +31385,22 @@ func (m *maquinaDalvik) intentaRadioVirtual(candidatos []string, nombre, proto s
 			}
 			if r.Estado != "espera" {
 				return nil, true, nuevaExcepcion("Ljava/io/IOException;", "Respuesta radio inválida")
+			}
+			if m.turnoRadio != nil {
+				if !m.puedeSuspenderRadio() {
+					return nil, true, nuevaExcepcion("Ljava/io/IOException;", "Lectura RFCOMM en frontera no suspendible")
+				}
+				if e := m.turnoRadio.Ceder(); e != nil {
+					return nil, true, errorRadioVirtual(e)
+				}
+				actual, e := handle(s)
+				if e != nil {
+					return nil, true, e
+				}
+				if actual != h {
+					return nil, true, nuevaExcepcion("Ljava/io/IOException;", "El enlace cambió durante la espera")
+				}
+				continue
 			}
 			if time.Now().After(limite) {
 				return nil, true, nuevaExcepcion("Ljava/io/IOException;", "Tiempo de espera virtual agotado")
