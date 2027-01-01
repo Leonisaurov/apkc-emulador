@@ -1503,9 +1503,6 @@ type maquinaDalvik struct {
 	respuestasRed map[string]respuestaRedWisp
 	// redCargada evita releer el entorno en cada uno de los nueve métodos de la familia 5.
 	redCargada bool
-	// redConEntrada distingue «la página no dio ninguna respuesta» (seguimos con el valor de siempre)
-	// de «dio respuestas pero no para esta URL» (no se inventa el 200: se devuelve 0 y se avisa).
-	redConEntrada bool
 	// leeRed es el punto de inyección de la capa de lectura del entorno, en preview.go. Con nil se
 	// usa el entorno real; una prueba puede hacerlo fallar sin traer red al intérprete.
 	leeRed lectorRed
@@ -16881,8 +16878,8 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 	// Familia 5: las dos APIs de red que la app puede tocar se atienden sin abrir conexión. No hay
 	// transporte, socket ni llamada al navegador detrás: cada método deja el aviso de siempre
 	// `red-sin-peticion: <metodo>` y, además, registra la intención (método, URL y clase) para que
-	// la página sepa qué pedir. Sin entorno entregado el valor sigue siendo el de siempre; con
-	// entorno presente pero sin respuesta para esa URL se avisa y no se inventa el 200.
+	// la página sepa qué pedir. Si no hay respuesta para esa URL, incluso cuando el entorno
+	// está ausente, se avisa y no se inventa un código de éxito.
 	esConexionHTTP := func() bool {
 		for _, c := range candidatos {
 			if strings.HasSuffix(c, "URLConnection;") {
@@ -16933,9 +16930,6 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 		}
 		m.peticionesRed = append(m.peticionesRed, intencionRedWisp{Metodo: nombre, URL: url, Clase: clase})
 		m.avisa("red-sin-peticion: %s", nombre)
-		if !m.redConEntrada {
-			return nil
-		}
 		r, ok := m.respuestasRed[url]
 		if !ok {
 			m.avisa("red-sin-respuesta: %s %s", nombre, url)
@@ -25118,12 +25112,9 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			if r := sinRed(obj); r != nil {
 				return int32(r.Codigo), true, nil
 			}
-			// Con entorno entregado pero sin respuesta para esta URL, cero: el 200 de antes era
-			// inventado y una app podía creer que la petición había salido bien.
-			if m.redConEntrada {
-				return int32(0), true, nil
-			}
-			return int32(200), true, nil
+			// Cero es el centinela de respuesta ausente de esta vista previa, no un estado HTTP.
+			// Nunca se devuelve 200 si el anfitrión no entregó una respuesta para la URL exacta.
+			return int32(0), true, nil
 		}
 	case "getHeaderField":
 		if esConexionHTTP() && obj != nil {

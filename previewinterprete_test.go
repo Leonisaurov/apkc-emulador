@@ -80,6 +80,56 @@ public class Prueba {
 	}
 }
 
+// TestConexionRedRealDEX recorre el compilador Java, el dex y el despacho de una
+// HttpURLConnection desde código de invitado. Las respuestas son entradas del
+// anfitrión; la prueba no usa red ni afirma que exista conectividad continua.
+func TestConexionRedRealDEX(t *testing.T) {
+	const direccion = "https://ejemplo.invalid/datos"
+	dex := dexDeFuentes(t, fuenteJava{nombre: "Red.java", contenido: `package demostracion;
+public class Red {
+    public static int run() throws java.io.IOException {
+        java.net.URL target = new java.net.URL("https://ejemplo.invalid/datos");
+        java.net.HttpURLConnection connection = (java.net.HttpURLConnection) target.openConnection();
+        return connection.getResponseCode();
+    }
+}`})
+	d, err := readDex(dex)
+	if err != nil {
+		t.Fatal(err)
+	}
+	programa, err := cargaPrograma(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	clase := "Ldemostracion/Red;"
+	metodo := programa.clases[clase].metodos["run()I"]
+	if metodo == nil {
+		t.Fatal("run()I no está en el DEX")
+	}
+	for _, caso := range []struct {
+		nombre, entrada string
+		presente        bool
+		esperado        int32
+	}{
+		{"sin_conexion", "", false, 0},
+		{"respuesta_ajena", `[{"url":"https://otra.invalid/","codigo":200}]`, true, 0},
+		{"respuesta_entregada", `[{"url":"https://ejemplo.invalid/datos","codigo":201,"cuerpo":"OK"}]`, true, 201},
+	} {
+		t.Run(caso.nombre, func(t *testing.T) {
+			m := nuevaMaquina(programa, nil)
+			m.leeRed = func(string) (string, bool, error) { return caso.entrada, caso.presente, nil }
+			v, err := m.ejecutaCuerpo(clase, metodo, nil, nil)
+			if err != nil || v != caso.esperado {
+				t.Fatalf("DEX devuelve %v; err=%v; esperado=%d", v, err, caso.esperado)
+			}
+			if len(m.peticionesRed) != 1 || m.peticionesRed[0].URL != direccion || m.peticionesRed[0].Metodo != "getResponseCode" {
+				t.Fatalf("intenciones: %v", m.peticionesRed)
+			}
+			t.Logf("DEX HttpURLConnection: estado=%v, intención=%s", v, direccion)
+		})
+	}
+}
+
 // tablaDelContador es la tabla de recursos de la plantilla Contador: los dos ids del layout y el
 // layout, con la ruta en el pool global, que es lo que resuelve un id de `R.layout`.
 func tablaDelContador() tablaEscribir {

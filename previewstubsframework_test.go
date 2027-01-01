@@ -1586,8 +1586,8 @@ func casosRedSinPeticion() []casoRedSinPeticion {
 		{"connect", []string{"Ljava/net/HttpURLConnection;"}, "()V", nil, conexion, esperaNulo},
 		{"getResponseCode", []string{"Ljava/net/HttpURLConnection;"}, "()I", nil, conexion,
 			func(t *testing.T, v any) {
-				if v != int32(200) {
-					t.Errorf("getResponseCode devolvió %v y se esperaba 200", v)
+				if v != int32(0) {
+					t.Errorf("getResponseCode devolvió %v sin respuesta; se esperaba 0", v)
 				}
 			}},
 		{"getHeaderField", []string{"Ljava/net/URLConnection;"},
@@ -7196,11 +7196,10 @@ func TestRedWispEntregaCuerpoReal(t *testing.T) {
 	}
 }
 
-// TestRedSinVariableMantieneComportamientoLegado falsifica la rama en que el hospedador no entregó
-// APKC_RED_RESPUESTAS: el 200 de siempre se conserva y no se inventa el aviso de respuesta ausente,
-// pero la intención sí se registra. No usa t.Setenv: deja la variable ausente a propósito y restaura
-// cualquier valor previo al terminar, para no depender del entorno de quien corra la suite.
-func TestRedSinVariableMantieneComportamientoLegado(t *testing.T) {
+// TestRedSinVariableRegistraFaltaDeRespuesta falsifica la rama en que el hospedador no entregó
+// APKC_RED_RESPUESTAS: se registra la intención, la ausencia de respuesta y el código 0.
+// Deja la variable ausente a propósito y restaura cualquier valor previo al terminar.
+func TestRedSinVariableRegistraFaltaDeRespuesta(t *testing.T) {
 	const direccion = "https://ejemplo.invalid/legado"
 	anterior, habia := os.LookupEnv("APKC_RED_RESPUESTAS")
 	if err := os.Unsetenv("APKC_RED_RESPUESTAS"); err != nil {
@@ -7220,20 +7219,62 @@ func TestRedSinVariableMantieneComportamientoLegado(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("getResponseCode: ok=%v err=%v", ok, err)
 	}
-	if v != int32(200) {
-		t.Errorf("getResponseCode devolvió %v sin variable de entorno; se esperaba el 200 legado", v)
+	if v != int32(0) {
+		t.Errorf("getResponseCode devolvió %v sin variable de entorno; se esperaba 0", v)
 	}
 	if !contieneTexto(m.avisos, "red-sin-peticion: getResponseCode") {
 		t.Errorf("desapareció el aviso de siempre; avisos=%v", m.avisos)
 	}
-	for _, aviso := range m.avisos {
-		if strings.HasPrefix(aviso, "red-sin-respuesta:") {
-			t.Errorf("se avisó de respuesta ausente sin entorno entregado: %s", aviso)
-		}
+	if !contieneTexto(m.avisos, "red-sin-respuesta: getResponseCode "+direccion) {
+		t.Errorf("no se avisó de la respuesta ausente sin entorno entregado: %v", m.avisos)
 	}
 	espera := intencionRedWisp{Metodo: "getResponseCode", URL: direccion, Clase: "Ljava/net/URLConnection;"}
 	if len(m.peticionesRed) != 1 || m.peticionesRed[0] != espera {
 		t.Errorf("intenciones=%v; se esperaba solo %v", m.peticionesRed, espera)
+	}
+}
+
+// TestRedWispSinRespuestaNoFabrica200 falsifica el resultado de una conexión real declarada
+// por el invitado cuando el anfitrión no ha entregado una respuesta para esa URL.
+func TestRedWispSinRespuestaNoFabrica200(t *testing.T) {
+	const direccion = "https://ejemplo.invalid/datos"
+	casos := []struct {
+		nombre   string
+		entrada  string
+		presente bool
+	}{
+		{"sin_entorno", "", false},
+		{"entorno_vacio", "", true},
+		{"lista_vacia", "[]", true},
+		{"mapa_vacio", "{}", true},
+		{"json_invalido", "{", true},
+		{"otra_url", `[{"url":"https://otra.invalid/","codigo":200,"cuerpo":"ajeno"}]`, true},
+	}
+	for _, caso := range casos {
+		t.Run(caso.nombre, func(t *testing.T) {
+			m, _, conn := redWispMaquinaConUrl(t, direccion)
+			m.leeRed = func(clave string) (string, bool, error) {
+				if clave != "APKC_RED_RESPUESTAS" {
+					t.Fatalf("clave inesperada %q", clave)
+				}
+				return caso.entrada, caso.presente, nil
+			}
+			v, ok, err := m.intentaStub([]string{"Ljava/net/HttpURLConnection;"}, "getResponseCode", "()I", nil, conn)
+			if err != nil || !ok || v != int32(0) {
+				t.Fatalf("código sin respuesta: %v; ok=%v err=%v; se esperaba 0", v, ok, err)
+			}
+			if !contieneTexto(m.avisos, "red-sin-respuesta: getResponseCode "+direccion) {
+				t.Fatalf("falta aviso de respuesta ausente: %v", m.avisos)
+			}
+			if len(m.peticionesRed) != 1 || m.peticionesRed[0].URL != direccion {
+				t.Fatalf("intenciones incorrectas: %v", m.peticionesRed)
+			}
+			v, ok, err = m.intentaStub([]string{"Ljava/net/HttpURLConnection;"}, "getInputStream", "()Ljava/io/InputStream;", nil, conn)
+			stream, esStream := v.(*objetoDalvik)
+			if err != nil || !ok || !esStream || len(stream.lista) != 0 {
+				t.Fatalf("cuerpo ajeno o fabricado: %v; ok=%v err=%v", v, ok, err)
+			}
+		})
 	}
 }
 

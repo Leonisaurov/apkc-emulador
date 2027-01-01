@@ -1201,16 +1201,13 @@ func (m *maquinaDalvik) cargaRespuestasRed() {
 	}
 	crudo, existe, errLectura := lee("APKC_RED_RESPUESTAS")
 	if errLectura != nil {
-		// Hubo lectura pero falló: no se inventa un éxito. Se marca la entrada como presente para
-		// que la familia 5 avise de la respuesta ausente y devuelva cero en vez del 200 viejo.
-		m.redConEntrada = true
+		// Hubo lectura pero falló: se conserva el diagnóstico y no se fabrica una respuesta.
 		m.avisa("red-respuestas-no-legibles: %v", errLectura)
 		return
 	}
 	if !existe || strings.TrimSpace(crudo) == "" {
 		return
 	}
-	m.redConEntrada = true
 	m.respuestasRed = map[string]respuestaRedWisp{}
 	var lista []respuestaRedWisp
 	if err := json.Unmarshal([]byte(crudo), &lista); err == nil {
