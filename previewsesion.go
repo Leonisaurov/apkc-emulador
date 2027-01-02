@@ -1142,3 +1142,23 @@ func (s *sesionPreview) ejecutaOrden(id any, argv []string, escribir func(string
 	publica(0)
 	return 0
 }
+
+// Lista cerrada de eventos que no leen ni escriben rutas host. La ejecución,
+// validación de identificadores y semántica viven en la sesión compartida.
+func ordenNativaValida(argv []string) bool {
+	if len(argv) == 0 {
+		return true
+	}
+	switch argv[0] {
+	case "--pulsar", "--escribir", "--avanzar", "--marcar", "--desmarcar", "--menu-item", "--arrastrar":
+		return len(argv) == 2
+	case "--menu", "--recrear":
+		return len(argv) == 1
+	case leerArchivoCompartido:
+		return len(argv) == 3
+	case retirarArchivoCompartido:
+		return len(argv) == 2
+	default:
+		return false
+	}
+}

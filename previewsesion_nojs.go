@@ -72,19 +72,7 @@ func previewSesion() {
 		}
 		// Las órdenes del escritorio solo entregan eventos y bloques del puente;
 		// no pueden cargar rutas del host, reemplazar dex ni escribir ROM.
-		valida := len(orden.Argv) == 0
-		if len(orden.Argv) > 0 {
-			switch orden.Argv[0] {
-			case "--pulsar", "--escribir", "--avanzar", "--marcar", "--desmarcar":
-				valida = len(orden.Argv) == 2
-			case "--menu":
-				valida = len(orden.Argv) == 1
-			case leerArchivoCompartido:
-				valida = len(orden.Argv) == 3
-			case retirarArchivoCompartido:
-				valida = len(orden.Argv) == 2
-			}
-		}
+		valida := ordenNativaValida(orden.Argv)
 		var salida json.RawMessage
 		codigo := 2
 		if valida {

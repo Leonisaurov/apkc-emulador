@@ -1467,3 +1467,16 @@ func TestD6PersistenciaRomSesion(t *testing.T) {
 		t.Fatal("no reabrió la carpeta")
 	}
 }
+
+func TestOrdenNativaEventosDeParidad(t *testing.T) {
+	for _, args := range [][]string{{"--menu-item", "menu/0"}, {"--recrear"}, {"--arrastrar", "id/vista:10:20"}, {"--pulsar", "id/vista"}, {"--menu"}} {
+		if !ordenNativaValida(args) {
+			t.Fatalf("evento rechazado: %v", args)
+		}
+	}
+	for _, args := range [][]string{{"--menu-item", "menu/0", "--rom"}, {"--recrear", "archivo"}, {"--intercambiar", "a=b"}, {"--rom", "/etc/passwd"}, {"--guardar-rom", "/tmp/archivo"}, {"--arrastrar"}, {"--menu", "--permiso"}} {
+		if ordenNativaValida(args) {
+			t.Fatalf("orden inesperadamente permitida: %v", args)
+		}
+	}
+}
