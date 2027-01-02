@@ -1056,6 +1056,26 @@ func (s *sesionPreview) ejecutaOrden(id any, argv []string, escribir func(string
 		publica(0)
 		return 0
 	}
+	if len(argv) > 0 && argv[0] == banderaListarMetodosExactos {
+		if len(argv) != 3 || argv[1] != s.paquete || s.paquete == "" {
+			return falla("inventario DEX fuera de la aplicación viva")
+		}
+		raw, err := decodificaDexExactoNativo(argv[2])
+		if err != nil {
+			return falla(err.Error())
+		}
+		firmas, err := listaMetodosExactosDeDex(raw, s.paquete)
+		if err != nil {
+			return falla(err.Error())
+		}
+		datos, err := json.Marshal(map[string]any{"paquete": s.paquete, "metodos": firmas})
+		if err != nil {
+			return falla(err.Error())
+		}
+		escribir(string(datos))
+		publica(0)
+		return 0
+	}
 	if esOrdenMetodoExacto(argv) {
 		if s.radioConPendientes() {
 			return falla("HotSwap rechazado: existen pilas RFCOMM suspendidas")
@@ -1164,11 +1184,103 @@ func (s *sesionPreview) ejecutaOrden(id any, argv []string, escribir func(string
 
 // Lista cerrada de eventos que no leen ni escriben rutas host. La ejecución,
 // validación de identificadores y semántica viven en la sesión compartida.
+// El inventario del selector nativo entrega bytes locales acotados, nunca rutas
+// ni eventos del guest. Se reutiliza el lector DEX del núcleo.
+const banderaListarMetodosExactos = "--listar-metodos-exactos-v1"
+
+func decodificaDexExactoNativo(b64 string) ([]byte, error) {
+	if len(b64) == 0 || len(b64) > base64.StdEncoding.EncodedLen(maxDexMetodoExacto) || strings.ContainsAny(b64, "\r\n") {
+		return nil, fmt.Errorf("DEX demasiado grande o codificación inválida")
+	}
+	raw, err := base64.StdEncoding.Strict().DecodeString(b64)
+	if err != nil || len(raw) < 112 || len(raw) > maxDexMetodoExacto || !bytes.HasPrefix(raw, []byte("dex\n")) {
+		return nil, fmt.Errorf("DEX demasiado grande o cabecera/codificación inválida")
+	}
+	return raw, nil
+}
+
+func selectorExactoNativoValido(v string) bool {
+	if len(v) > 2048 || strings.ContainsAny(v, "\x00\r\n") {
+		return false
+	}
+	pkg, firma, ok := strings.Cut(v, ":")
+	clase, metodo, proto, err := parteFirmaDeIntercambio(firma)
+	return ok && pkg != "" && err == nil && proto != "" && !strings.HasPrefix(metodo, "<") &&
+		strings.HasPrefix(clase, "L"+strings.ReplaceAll(pkg, ".", "/")+"/")
+}
+
+func listaMetodosExactosDeDex(raw []byte, pkg string) ([]string, error) {
+	d, err := readDex(raw)
+	if err != nil {
+		return nil, err
+	}
+	porClase, err := d.methodsDeCadaClase()
+	if err != nil {
+		return nil, err
+	}
+	prefijo := "L" + strings.ReplaceAll(pkg, ".", "/") + "/"
+	seen := map[string]bool{}
+	lista := []string{}
+	total := 0
+	for _, c := range d.classes {
+		if !strings.HasPrefix(c.name, prefijo) || !strings.HasSuffix(c.name, ";") {
+			continue
+		}
+		cd := porClase[c.name]
+		for _, grupo := range [][]encodedMethod{cd.directs, cd.virtuals} {
+			for _, m := range grupo {
+				if uint64(m.methodIdx) >= uint64(len(d.methods)) || d.methods[m.methodIdx].owner != c.name {
+					return nil, fmt.Errorf("declaración DEX fuera de su clase")
+				}
+				if m.codeOff == 0 || m.accessFlags&(0x100|0x400|0x10000) != 0 {
+					continue
+				}
+				ref := d.methods[m.methodIdx]
+				if strings.HasPrefix(ref.name, "<") {
+					continue
+				}
+				if m.codeOff%4 != 0 || rangoDex(raw, m.codeOff, 16, "cuerpo DEX") != nil {
+					return nil, fmt.Errorf("cuerpo DEX inválido")
+				}
+				firma := c.name + "/" + ref.name + descDeProto(ref.proto)
+				if len(firma) > 1600 || !selectorExactoNativoValido(pkg+":"+firma) {
+					continue
+				}
+				if seen[firma] {
+					return nil, fmt.Errorf("declaración DEX duplicada")
+				}
+				seen[firma] = true
+				lista = append(lista, firma)
+				total += len(firma)
+				if len(lista) > 20000 || total > 8<<20 {
+					return nil, fmt.Errorf("inventario DEX demasiado grande")
+				}
+			}
+		}
+	}
+	sort.Strings(lista)
+	return lista, nil
+}
+
 func ordenNativaValida(argv []string) bool {
 	if len(argv) == 0 {
 		return true
 	}
 	switch argv[0] {
+	case banderaListarMetodosExactos:
+		if len(argv) != 3 || len(argv[1]) == 0 || len(argv[1]) > 240 || strings.ContainsAny(argv[1], "\x00\r\n:/") {
+			return false
+		}
+		_, err := decodificaDexExactoNativo(argv[2])
+		return err == nil
+	case banderaMetodoExacto:
+		if len(argv) != 3 || !selectorExactoNativoValido(argv[1]) {
+			return false
+		}
+		_, err := decodificaDexExactoNativo(argv[2])
+		return err == nil
+	case banderaDeshacerMetodoExacto:
+		return len(argv) == 2 && selectorExactoNativoValido(argv[1])
 	case "--pulsar", "--escribir", "--avanzar", "--marcar", "--desmarcar", "--menu-item", "--arrastrar", "--pty-escribir", "--pty-redimensionar":
 		return len(argv) == 2
 	case "--menu", "--recrear":

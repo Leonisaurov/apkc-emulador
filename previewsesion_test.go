@@ -1521,3 +1521,52 @@ func TestLaSesionPublicaErrorInicialUnaVez(t *testing.T) {
 		t.Fatal(linea)
 	}
 }
+
+func TestInventarioMetodosExactosNative(t *testing.T) {
+	s := sesionDelContador(t)
+	raw := dexDelContadorCon(t, "5")
+	datos := base64.StdEncoding.EncodeToString(raw)
+	listar := []string{banderaListarMetodosExactos, "com.hola.contador", datos}
+	firma := "com.hola.contador:" + claseListenerContador + "/onClick(Landroid/view/View;)V"
+	if !ordenNativaValida(listar) || !ordenNativaValida([]string{banderaMetodoExacto, firma, datos}) ||
+		!ordenNativaValida([]string{banderaDeshacerMetodoExacto, firma}) {
+		t.Fatal("acciones exactas válidas rechazadas")
+	}
+	for _, argv := range [][]string{
+		{banderaMetodoExacto, firma, "/etc/passwd"}, {banderaMetodoExacto, firma, datos, "--menu"},
+		{banderaMetodoExacto, "com.hola.contador:Landroid/app/Activity;/onCreate()V", datos},
+		{banderaMetodoExacto, "com.hola.contador:" + claseListenerContador + "/onClick", datos},
+		{banderaDeshacerMetodoExacto, firma, "--menu"}, {banderaListarMetodosExactos, "com.hola.contador", datos + "\n"},
+		{banderaListarMetodosExactos, "../", datos}, {banderaListarMetodosExactos, "com.hola.contador", strings.Repeat("A", base64.StdEncoding.EncodedLen(maxDexMetodoExacto)+4)},
+	} {
+		if ordenNativaValida(argv) {
+			t.Fatalf("acción fuera del contrato aceptada: %s", argv[0])
+		}
+	}
+	base, maquina, actividad := s.base, s.m, s.m.actividad
+	previo := len(s.res.Intercambios)
+	salida, rc := entrega(t, s, "inventario", listar)
+	var inv struct {
+		Paquete string
+		Metodos []string
+	}
+	if rc != 0 || json.Unmarshal([]byte(salida), &inv) != nil || inv.Paquete != "com.hola.contador" {
+		t.Fatalf("inventario inválido %d: %s", rc, salida)
+	}
+	encontrado := false
+	for _, m := range inv.Metodos {
+		if m == strings.TrimPrefix(firma, "com.hola.contador:") {
+			encontrado = true
+		}
+		if strings.Contains(m, "/<") {
+			t.Fatal("constructor listado", m)
+		}
+	}
+	if !encontrado || s.base != base || s.m != maquina || s.m.actividad != actividad || len(s.res.Intercambios) != previo {
+		t.Fatalf("inventario no puro o incompleto: %v", inv.Metodos)
+	}
+	if _, rc := entrega(t, s, "paquete ajeno", []string{banderaListarMetodosExactos, "otro.paquete", datos}); rc != 2 {
+		t.Fatal("inventario ajeno no rechazado")
+	}
+	t.Log("NATIVE_EXACT_INVENTORY_BOUNDED_NO_MUTATION")
+}

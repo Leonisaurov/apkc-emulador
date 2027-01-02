@@ -61,7 +61,9 @@ func previewSesion() {
 	}
 	aplicaPermisos(s.m.romActiva(), permisos)
 	scanner := bufio.NewScanner(os.Stdin)
-	scanner.Buffer(make([]byte, 4096), 2<<20)
+	// Un DEX de 2 MiB ocupa hasta 2.67 MiB en base64. El techo de 3 MiB
+	// admite solo estas órdenes nuevas; las demás conservan su límite anterior.
+	scanner.Buffer(make([]byte, 4096), 3<<20)
 	enc := json.NewEncoder(os.Stdout)
 	for scanner.Scan() {
 		var orden struct {
@@ -75,6 +77,9 @@ func previewSesion() {
 		// Las órdenes del escritorio solo entregan eventos y bloques del puente;
 		// no pueden cargar rutas arbitrarias del host ni escribir ROM.
 		valida := ordenNativaValida(orden.Argv)
+		if len(scanner.Bytes()) >= 2<<20 && (len(orden.Argv) == 0 || (orden.Argv[0] != banderaMetodoExacto && orden.Argv[0] != banderaListarMetodosExactos)) {
+			valida = false
+		}
 		if len(orden.Argv) > 0 && (orden.Argv[0] == "--intercambiar" || orden.Argv[0] == "--intercambiar-recursos") && os.Getenv("APKC_INTERCAMBIOS_ROOT") == "" {
 			valida = false
 		}
