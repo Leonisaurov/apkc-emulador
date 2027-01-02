@@ -30836,16 +30836,16 @@ func (m *maquinaDalvik) intentaSocketLANVirtual(candidatos []string, nombre, pro
 			}
 		case "isConnected", "isClosed", "isBound":
 			if proto == "()Z" && len(vals) == 0 {
-				h, _ := o.campos["lan.enlace"].(string)
+				conectado, _ := o.campos["lan.conectado"].(bool)
+				ligado, _ := o.campos["lan.bound"].(bool)
 				cerrado, _ := o.campos["lan.cerrado"].(bool)
-				conectado := h != "" && !cerrado
 				switch nombre {
 				case "isConnected":
 					return conectado, true, nil
 				case "isClosed":
 					return cerrado, true, nil
 				default:
-					return conectado, true, nil
+					return ligado, true, nil
 				}
 			}
 		case "close":
@@ -30853,6 +30853,11 @@ func (m *maquinaDalvik) intentaSocketLANVirtual(candidatos []string, nombre, pro
 				h, _ := o.campos["lan.enlace"].(string)
 				if h == "" {
 					crearCampos()
+					o.campos["lan.cerrado"] = true
+					return nil, true, nil
+				}
+				if !redLocalVirtualDisponible() {
+					o.campos["lan.enlace"] = ""
 					o.campos["lan.cerrado"] = true
 					return nil, true, nil
 				}
@@ -30877,7 +30882,7 @@ func (m *maquinaDalvik) intentaSocketLANVirtual(candidatos []string, nombre, pro
 		}
 	}
 	objetoSocket := func(enlace string) *objetoDalvik {
-		return &objetoDalvik{clase: "Ljava/net/Socket;", campos: map[string]any{"lan.enlace": enlace}}
+		return &objetoDalvik{clase: "Ljava/net/Socket;", campos: map[string]any{"lan.enlace": enlace, "lan.conectado": true, "lan.bound": true}}
 	}
 	llamar := func(op string, args map[string]any) (resultadoSocketLAN, error) { return rpcSocketLAN(op, args) }
 	if o != nil && es("Ljava/net/ServerSocket;") {
@@ -30954,6 +30959,8 @@ func (m *maquinaDalvik) intentaSocketLANVirtual(candidatos []string, nombre, pro
 				}
 				crearCampos()
 				o.campos["lan.enlace"] = r.Enlace
+				o.campos["lan.conectado"] = true
+				o.campos["lan.bound"] = true
 				return nil, true, nil
 			}
 		case "connect":

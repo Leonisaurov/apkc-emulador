@@ -53,4 +53,16 @@ func TestUnconnectedSocketLifecycleDoesNotRequireInternetOrLAN(t *testing.T) {
 	if !atendido || err != nil || got != true {
 		t.Fatalf("closed unconnected Socket.isClosed must be true, got %v handled=%v err=%v", got, atendido, err)
 	}
+	connected := &objetoDalvik{clase: "Ljava/net/Socket;", campos: map[string]any{
+		"lan.enlace": "retired-handle", "lan.conectado": true, "lan.bound": true,
+	}}
+	if _, atendido, err := m.intentaSocketLANVirtual([]string{"Ljava/net/Socket;"}, "close", "()V", nil, connected); !atendido || err != nil {
+		t.Fatalf("close remains harmless after its LAN is detached, handled=%v err=%v", atendido, err)
+	}
+	for method, want := range map[string]bool{"isConnected": true, "isBound": true, "isClosed": true} {
+		got, atendido, err := m.intentaSocketLANVirtual([]string{"Ljava/net/Socket;"}, method, "()Z", nil, connected)
+		if !atendido || err != nil || got != want {
+			t.Fatalf("Socket.%s after close = %v handled=%v err=%v, want %v", method, got, atendido, err, want)
+		}
+	}
 }
