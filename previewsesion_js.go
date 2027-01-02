@@ -15,6 +15,8 @@ import (
 	"syscall/js"
 )
 
+func leerAPKInstalado(ruta string) ([]byte, error) { return os.ReadFile(ruta) }
+
 type ordenSesionJS struct {
 	// el hospedador numera las órdenes con `++siguienteOrden` (hospedador.js:202), así que el id
 	// llega como número; se conserva tal cual para que fin-orden devuelva la misma clave.

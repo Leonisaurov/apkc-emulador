@@ -1241,7 +1241,7 @@ func (m *maquinaDalvik) cargaRespuestasRed() {
 // sembrada: los campos que la página omite (versión, usuario, almacenamiento, reglas, árbol)
 // conservan su valor canónico, así que una ROM parcial con solo `apps` sigue siendo ejecutable.
 func cargaRom(ruta string, permisos []string, guardar string) (*romDalvik, error) {
-	return cargaRomConLector(ruta, permisos, guardar, os.ReadFile)
+	return cargaRomConLector(ruta, permisos, guardar, leerAPKInstalado)
 }
 
 // cargaRomConLector deja falsable la lectura de APKs instalados sin escribir fuera del árbol de
