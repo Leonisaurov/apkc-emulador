@@ -181,6 +181,16 @@ type tareaReloj struct {
 	ejecuta          func() error
 }
 
+// tareaVirtualPendienteVista is the read-only public shape of work that is
+// still in the logical-clock queue. It deliberately contains no function,
+// stack, or host-thread details: those are not available as a stable guest API.
+type tareaVirtualPendienteVista struct {
+	Orden           int    `json:"orden"`
+	Instante        int64  `json:"instanteMs"`
+	Origen           string `json:"origen"`
+	ClaseEjecutable string `json:"claseEjecutable,omitempty"`
+}
+
 // capturaTexto es una escritura que el intérprete pudo ver: qué stub la recibió, sobre qué view (si
 // es una view con id de recurso) y con qué texto.
 type capturaTexto struct {
@@ -415,6 +425,9 @@ type resultadoEjecucion struct {
 	// ejecutó la cola. Los dos son deterministas: salen del guion, no de un reloj de pared.
 	Reloj  int64 `json:"reloj,omitempty"`
 	Tareas int   `json:"tareas,omitempty"`
+	// TareasVirtualesPendientes is a per-session snapshot of logical-clock work.
+	// These are cooperative guest tasks, not Android or browser OS threads.
+	TareasVirtualesPendientes []tareaVirtualPendienteVista `json:"tareasVirtualesPendientes,omitempty"`
 	// Solo la sesión viva publica que su máquina delantera tiene trabajo encolado.
 	// El hospedador puede avanzar el reloj lógico sin inspeccionar textos de una app.
 	RelojPendiente bool `json:"relojPendiente,omitempty"`
@@ -2896,6 +2909,26 @@ func (m *maquinaDalvik) avanza(ms int64) error {
 	}
 	*m.reloj += ms
 	return nil
+}
+
+// tareasVirtualesPendientesVista only copies metadata from the queue. In
+// particular, it must never call `vence`, inspect a Runnable's mutable fields,
+// or execute a queued callback while building the inspector snapshot.
+func (m *maquinaDalvik) tareasVirtualesPendientesVista() []tareaVirtualPendienteVista {
+	if m == nil || len(m.cola) == 0 {
+		return nil
+	}
+	out := make([]tareaVirtualPendienteVista, 0, len(m.cola))
+	for _, t := range m.cola {
+		vista := tareaVirtualPendienteVista{
+			Orden: t.orden, Instante: t.instante, Origen: t.origen,
+		}
+		if t.runnable != nil && t.runnable.clase != "" {
+			vista.ClaseEjecutable = claseCorta(t.runnable.clase)
+		}
+		out = append(out, vista)
+	}
+	return out
 }
 
 // programa encola una tarea para un instante del reloj lógico. No la ejecuta: la cola se drena en

@@ -1,0 +1,75 @@
+name: Pending virtual task snapshot review
+
+on:
+  push:
+    branches: [work/task-inspector-snapshot-20270103]
+    paths:
+      - '.github/workflows/task-inspector-snapshot-review.yml'
+      - 'previewinterprete.go'
+      - 'previewsesion.go'
+      - 'previewtasksnapshot_test.go'
+      - 'laboratorio/preview-inventory.txt'
+      - 'laboratorio/fixtures/task-snapshot/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  signed-apk-session:
+    if: github.ref == 'refs/heads/work/task-inspector-snapshot-20270103'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: Leonisaurov/apkc-web
+          ref: 9656216604e617766a9079a48e917d8b30e4c8c0
+          path: web
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version: '1.24.0'
+          cache: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Install checksum-pinned Android API 34 tools
+        run: |
+          set -euo pipefail
+          export ANDROID_HOME="$RUNNER_TEMP/apkc-sdk34"
+          mkdir -p "$ANDROID_HOME/platforms" "$ANDROID_HOME/build-tools" "$RUNNER_TEMP/apkc-sdk-downloads"
+          curl -fsSL --retry 2 https://dl.google.com/android/repository/platform-34-ext7_r03.zip -o "$RUNNER_TEMP/apkc-sdk-downloads/platform34.zip"
+          echo '16fdb74c55e59ae3ef52def135aec713508467bd56d7dabcd8c9be31fa8b20f3  '"$RUNNER_TEMP/apkc-sdk-downloads/platform34.zip" | sha256sum -c -
+          curl -fsSL --retry 2 https://dl.google.com/android/repository/build-tools_r34-linux.zip -o "$RUNNER_TEMP/apkc-sdk-downloads/build-tools34.zip"
+          echo 'e858c4b60069d0431051b225d384413b1643e1289b00a4825aed347f25bd510f  '"$RUNNER_TEMP/apkc-sdk-downloads/build-tools34.zip" | sha256sum -c -
+          unzip -q "$RUNNER_TEMP/apkc-sdk-downloads/platform34.zip" -d "$ANDROID_HOME/platforms"
+          unzip -q "$RUNNER_TEMP/apkc-sdk-downloads/build-tools34.zip" -d "$RUNNER_TEMP/apkc-sdk-build-tools"
+          mv "$RUNNER_TEMP/apkc-sdk-build-tools/android-14" "$ANDROID_HOME/build-tools/34.0.0"
+          chmod +x "$ANDROID_HOME/build-tools/34.0.0/"{aapt2,d8,apksigner}
+          echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
+      - name: Materialize pinned interpreter and build signed first-party APK
+        run: |
+          set -euo pipefail
+          sh laboratorio/materializar-preview.sh "$GITHUB_WORKSPACE" "$GITHUB_WORKSPACE/web"
+          mkdir -p evidence
+          JAVA_HOME="$JAVA_HOME" ANDROID_HOME="$ANDROID_HOME" laboratorio/fixtures/task-snapshot/build-signed.sh "$GITHUB_WORKSPACE/evidence/task-snapshot.apk" | tee evidence/apk-build.log
+          sha256sum evidence/task-snapshot.apk | tee evidence/apk-sha256.txt
+      - name: Run real DEX queue snapshot oracle
+        working-directory: web/apkc
+        env:
+          APKC_TASK_SNAPSHOT_APK: ${{ github.workspace }}/evidence/task-snapshot.apk
+        run: |
+          set -euo pipefail
+          go version | tee "$GITHUB_WORKSPACE/evidence/go-version.txt"
+          go test -count=1 -run '^(TestTareasVirtualesPendientesDesdeAPKFirmada|TestPreviewElRelojLogicoYElRemoveCallbacks|TestThreadStartEncolaRunDelDexEnElRelojVirtual|TestHandlerPostDevuelveTrueAlEncolarRunnable|TestD16HandlerQueueIdentity|TestElPreviewAvanzaElRelojLogico)$' -v . | tee "$GITHUB_WORKSPACE/evidence/go-test.log"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: task-snapshot-review-evidence
+          path: evidence/
+          retention-days: 7

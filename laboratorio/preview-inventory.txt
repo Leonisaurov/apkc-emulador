@@ -15,6 +15,7 @@ preview_uri.go
 preview_uri_test.go
 preview_viewtree_test.go
 previewargumentos_test.go
+previewbluetoothgatt_test.go
 previewcapturas_test.go
 previewcoloca_test.go
 previewcoroutines.go
@@ -32,6 +33,7 @@ previewfirma_test.go
 previewhotswap.go
 previewhotswap_test.go
 previewinterprete.go
+previewinterprete_lan_exception_test.go
 previewinterprete_test.go
 previewinterprete_try_test.go
 previewlienzo_toques_test.go
@@ -54,6 +56,7 @@ previewshare_bridge_test.go
 previewstubs_test.go
 previewstubsframework_test.go
 previewstubspermisos_test.go
+previewtasksnapshot_test.go
 previewunsafe.go
 previewvirtualfs.go
 previewvisual_test.go
