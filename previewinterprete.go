@@ -2778,6 +2778,41 @@ func (m *maquinaDalvik) registraPeticionHelper(permiso string) {
 	})
 }
 
+// The developer emulator already has a structured permission helper. A guest
+// explicitly opening its own storage Settings may ask that same helper; it
+// never opens host Settings, grants MANAGE_EXTERNAL_STORAGE, or changes a
+// permission. The owner must decide in the web or native frontend.
+func (m *maquinaDalvik) atiendeAjustesAlmacenVirtual(intent *objetoDalvik) bool {
+	if intent == nil || intent.clase != "Landroid/content/Intent;" || intent.intentClase != "" || m.apkPackage == "" {
+		return false
+	}
+	accion, _ := intent.campos["intent.accion"].(string)
+	if accion != "android.settings.MANAGE_ALL_FILES_ACCESS_PERMISSION" && accion != "android.settings.MANAGE_APP_ALL_FILES_ACCESS_PERMISSION" && accion != "android.settings.APPLICATION_DETAILS_SETTINGS" {
+		return false
+	}
+	u, _ := intent.campos["intent.data.local"].(*objetoDalvik)
+	if u == nil || u.clase != "Landroid/net/Uri;" || u.campos["uri.raw"] != "package:"+m.apkPackage {
+		return false
+	}
+	rom := m.romActiva()
+	if rom == nil {
+		return false
+	}
+	for _, perm := range []string{"android.permission.READ_EXTERNAL_STORAGE", "android.permission.WRITE_EXTERNAL_STORAGE"} {
+		if !rom.declarados[perm] || rom.concedido(perm) {
+			continue
+		}
+		for _, r := range rom.reglas[perm] {
+			if r.Conceder {
+				m.registraPeticionHelper(perm)
+				break
+			}
+		}
+	}
+	m.avisa("ajustes-almacenamiento-virtual: decisión del helper del emulador; sin permisos del anfitrión")
+	return true
+}
+
 // paqueteDeLaApp saca el paquete del primer descriptor propio del dex, para sembrar el directorio
 // de ficheros externos sin inventar un nombre de app. NO es el nombre de la app: el diálogo de
 // permisos debe usar el `paquete` del manifiesto (ver solicitudesPermisosPublicadasConPaquete).
@@ -8243,9 +8278,65 @@ func dialogoDeObjeto(d *objetoDalvik) dialogoVista {
 	return v
 }
 
+// Registers actual View instances for a programmatic Dialog, including NO_ID
+// controls via tokens confined to the current dialog. Android IDs themselves
+// are not modified. Rebuild on each publication for dynamic children.
+func (m *maquinaDalvik) registraVistasDialogoProgramatico(d, root *objetoDalvik) map[*objetoDalvik]uint32 {
+	d.vistas = map[uint32]*objetoDalvik{}
+	ids := map[*objetoDalvik]uint32{}
+	var ordered []*objetoDalvik
+	seen := map[*objetoDalvik]bool{}
+	var walk func(*objetoDalvik)
+	walk = func(v *objetoDalvik) {
+		if v == nil || seen[v] || len(ordered) >= 160 {
+			return
+		}
+		seen[v] = true
+		ordered = append(ordered, v)
+		if v.campos == nil {
+			v.campos = map[string]any{}
+		}
+		v.campos["dialogo.vistaPropia"] = true
+		if v.id != 0 && v.id != 0xffffffff && d.vistas[v.id] == nil {
+			d.vistas[v.id] = v
+			ids[v] = v.id
+		}
+		for _, h := range v.hijosCodigo {
+			walk(h)
+		}
+	}
+	walk(root)
+	next := uint32(0x6f000000)
+	order := []uint32{}
+	for _, v := range ordered {
+		id := ids[v]
+		if id == 0 {
+			for d.vistas[next] != nil {
+				next++
+			}
+			id = next
+			next++
+			ids[v] = id
+			d.vistas[id] = v
+		}
+		order = append(order, id)
+	}
+	d.campos["dialogo.ids"] = order
+	return ids
+}
+
 // contenidoDeDialogo mide el XML custom en su propia ventana, sin prestarle
 // los colores de la raíz de la actividad ni convertir un ImageView en un botón textual.
 func (m *maquinaDalvik) contenidoDeDialogo(d *objetoDalvik) *contenidoDialogoVista {
+	if raiz, _ := d.campos["dialogo.vista"].(*objetoDalvik); raiz != nil {
+		ids := m.registraVistasDialogoProgramatico(d, raiz)
+		modelo := &modeloVista{Paquete: m.apkPackage}
+		publicaContenidoProgramaticoMedido(modelo, m, raiz, 300, 448, ids)
+		if modelo.Raiz == nil {
+			return nil
+		}
+		return &contenidoDialogoVista{Ancho: modelo.Raiz.Rect.Ancho, Alto: modelo.Raiz.Rect.Alto, Raiz: modelo.Raiz}
+	}
 	id, ok := d.campos["dialogo.layoutID"].(uint32)
 	if !ok || id == 0 || m.apk == nil || m.tabla == nil {
 		return nil
@@ -8324,8 +8415,9 @@ func (m *maquinaDalvik) dialogosDeVista() []dialogoVista {
 	}
 	salida := make([]dialogoVista, 0, len(m.dialogos))
 	for _, d := range m.dialogos {
+		contenido := m.contenidoDeDialogo(d)
 		v := dialogoDeObjeto(d)
-		v.Contenido = m.contenidoDeDialogo(d)
+		v.Contenido = contenido
 		v.CancelarFuera = m.accionFueraDialogo(d)
 		v.CancelarAtras = m.accionAtrasDialogo(d)
 		salida = append(salida, v)
@@ -17865,8 +17957,9 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 		// resolvieron los id del layout. Sin tabla no hay nombre que inventar: se devuelve una
 		// cadena vacía, pero no el cero, porque el framework nunca devuelve null aquí.
 		if len(vals) == 0 && (esContexto() || es("Landroid/content/Context;")) {
-			paquete := ""
-			if m.tabla != nil {
+			// Prefer the manifest identity; a valid resource-free APK has no table package.
+			paquete := m.apkPackage
+			if paquete == "" && m.tabla != nil {
 				paquete = m.tabla.nombrePaquete
 			}
 			return cadenaObjeto(paquete), true, nil
@@ -19232,6 +19325,9 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 	case "startActivity":
 		if len(vals) == 1 && obj != nil && obj == m.actividad {
 			if intent, ok := vals[0].(*objetoDalvik); ok {
+				if m.atiendeAjustesAlmacenVirtual(intent) {
+					return nil, true, nil
+				}
 				if atendido, err := m.startChooserExportacion(intent); atendido {
 					return nil, true, err
 				}
@@ -20101,6 +20197,9 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 					if id, err := aInt32(vals[0]); err == nil {
 						m.inflaDialogo(obj, uint32(id))
 					}
+				} else if root, ok := vals[0].(*objetoDalvik); ok && root != nil {
+					delete(obj.campos, "dialogo.layoutID")
+					m.registraVistasDialogoProgramatico(obj, root)
 				}
 				return nil, true, nil
 			}
@@ -20174,8 +20273,16 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			}
 			// dentro de una vista inflada, el findViewById es el de esa instancia: dos filas del
 			// mismo layout no comparten sus vistas, como no las comparten en el aparato
-			if obj != nil && es("Landroid/app/Dialog;") && obj.vistas != nil {
-				return obj.vistas[uint32(id)], true, nil
+			if obj != nil && es("Landroid/app/Dialog;", "Landroid/app/AlertDialog;") {
+				if raiz, _ := obj.campos["dialogo.vista"].(*objetoDalvik); raiz != nil {
+					if id <= 0 {
+						return nil, true, nil
+					}
+					return buscaVistaPorId(raiz, uint32(id), map[*objetoDalvik]bool{}), true, nil
+				}
+				if obj.vistas != nil {
+					return obj.vistas[uint32(id)], true, nil
+				}
 			}
 			if obj != nil && obj.campos["vista.infladaD17"] == true {
 				if id == -1 {

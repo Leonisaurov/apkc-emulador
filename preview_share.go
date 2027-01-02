@@ -325,6 +325,9 @@ func (m *maquinaDalvik) atiendeExportacion(ref *dexMethod, receptor any, vals []
 		if nombre == "setClipData" {
 			return nil, true, nil
 		}
+		// Preserve the URI value for local, explicitly supported Intent handlers.
+		// Still mark conflict above so sharing never accepts a second data source.
+		o.campos["intent.data.local"] = vals[0]
 		return o, true, nil
 	case (nombre == "addFlags" || nombre == "setFlags") && proto == "(I)"+intent && len(vals) == 1:
 		flags, err := aInt32(vals[0])

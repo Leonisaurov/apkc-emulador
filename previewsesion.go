@@ -699,6 +699,13 @@ func (s *sesionPreview) actualizaRes() {
 	if m.registro != nil {
 		res.Ciclo = append([]string(nil), *m.registro...)
 	}
+	// Live sessions must publish the same request contract as one-shot preview.
+	// A request triggered by a click or Activity transition is otherwise lost.
+	res.SolicitudesPermisos = nil
+	for _, covered := range s.pila {
+		res.SolicitudesPermisos = append(res.SolicitudesPermisos, solicitudesPermisosPublicadasConPaquete(covered, s.paquete)...)
+	}
+	res.SolicitudesPermisos = append(res.SolicitudesPermisos, solicitudesPermisosPublicadasConPaquete(m, s.paquete)...)
 	res.Dialogos = m.dialogosDeVista()
 	res.Menu = m.menuVista()
 	res.Toast = m.toast

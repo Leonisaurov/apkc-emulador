@@ -4315,6 +4315,13 @@ func portadaDelApk(modelo *modeloVista, manifiesto *elementoLeido, ctx *contexto
 // publicaContenidoProgramatico dibuja las instancias entregadas por la APK, sin inflar XML
 // inexistente ni reconstruir objetos cuyo constructor ya se ejecutó.
 func publicaContenidoProgramatico(modelo *modeloVista, m *maquinaDalvik, v *objetoDalvik) {
+	publicaContenidoProgramaticoMedido(modelo, m, v, dpPantallaAncho, dpPantallaAlto, nil)
+}
+
+// Same traversal for Activity and a Dialog with a programmatic View.
+// The Dialog map assigns interaction tokens to its actual instances rather than
+// projecting an unrelated Activity or inventing text/buttons.
+func publicaContenidoProgramaticoMedido(modelo *modeloVista, m *maquinaDalvik, v *objetoDalvik, ancho, alto int, ids map[*objetoDalvik]uint32) {
 	vistos := map[*objetoDalvik]bool{}
 	objetos := map[*nodoVista]*objetoDalvik{}
 	var arbol func(*objetoDalvik, string) *nodoVista
@@ -4330,6 +4337,15 @@ func publicaContenidoProgramatico(modelo *modeloVista, m *maquinaDalvik, v *obje
 		tipo := claseCorta(desc)
 		tipo = strings.TrimPrefix(strings.TrimPrefix(tipo, "android.widget."), "android.view.")
 		n := &nodoVista{Tipo: tipo, IDRef: ruta, Visible: visibilidadMedidaDeVista(v, m), Oyente: v.oyente != nil || m.tactilD217(v), Tactil: m.tactilD217(v), Texto: v.texto, Pista: v.pista, declAncho: medidaWrap, declAlto: medidaWrap, layoutGravity: -1}
+		if ids != nil {
+			if id := ids[v]; id != 0 {
+				n.IDRef = fmt.Sprintf("0x%08x", id)
+			}
+			n.Oyente = v.oyente != nil && enabledD17(v)
+		}
+		if v.id != 0 && v.id != 0xffffffff {
+			n.ID = fmt.Sprintf("0x%08x", v.id)
+		}
 		aplicaColoresVistaD17(n, v)
 		if bits, ok := bitsDeVisibilidad(v.campos["vista.visibilidad"]); ok {
 			n.visibilidad = bits
@@ -4345,6 +4361,50 @@ func publicaContenidoProgramatico(modelo *modeloVista, m *maquinaDalvik, v *obje
 			if a, err := aInt32(p.campos[campoLayoutParamsAlto]); err == nil && a >= -2 {
 				n.declAlto = int(a)
 			}
+			// Reuse the XML RelativeLayout resolver for real addRule calls.
+			reglas, _ := p.campos["layoutParams.reglas"].([]string)
+			for _, regla := range reglas {
+				verb, value, ok := strings.Cut(regla, "=")
+				if !ok {
+					continue
+				}
+				k, err := strconv.Atoi(verb)
+				if err != nil {
+					continue
+				}
+				dst, err := strconv.ParseInt(value, 10, 32)
+				if err != nil {
+					continue
+				}
+				var ref referenciaRelativa
+				if dst > 0 {
+					ref = referenciaRelativa{nombre: fmt.Sprintf("0x%08x", uint32(dst))}
+				}
+				switch k {
+				case 0:
+					n.regIzquierda = ref
+				case 1:
+					n.regDerecha = ref
+				case 2:
+					n.regArriba = ref
+				case 3:
+					n.regAbajo = ref
+				case 11:
+					n.regPadreDer = dst != 0
+				case 12:
+					n.regPadreAbajo = dst != 0
+				case 13:
+					n.regCentroPadre = dst != 0
+				}
+			}
+			if margins, ok := p.campos["layoutParams.margenes"].([]any); ok && len(margins) == 4 {
+				vals := [4]int{}
+				for i, v := range margins {
+					q, _ := aInt32(v)
+					vals[i] = int(q)
+				}
+				n.margen = ladosVista{Izq: vals[0], Arr: vals[1], Der: vals[2], Aba: vals[3]}
+			}
 		}
 		n.contenedor, n.orientacion = claseBaseContenedor(tipo, modelo.Paquete, m)
 		if o := orientacionDeVista(v); o != "" {
@@ -4359,9 +4419,28 @@ func publicaContenidoProgramatico(modelo *modeloVista, m *maquinaDalvik, v *obje
 		return n
 	}
 	raiz := arbol(v, "vista-codigo-0")
+	if raiz == nil {
+		return
+	}
 	raiz.declAncho = medidaMatch
-	raiz.declAlto = medidaMatch
-	coloca(raiz, 0, 0, dpPantallaAncho, dpPantallaAlto)
+	if ids == nil {
+		raiz.declAlto = medidaMatch
+		coloca(raiz, 0, 0, ancho, alto)
+	} else {
+		raiz.declAlto = medidaWrap
+		raiz.medir(espec{tam: ancho, limita: true, exacto: true}, espec{tam: alto, limita: true})
+		raiz.colocar(0, 0)
+		// The relative solver may place a wrapped child below another child.
+		// Size the dialog to their actual extents, then resolve once more.
+		bottom := raiz.medAlto
+		for _, child := range raiz.Hijos {
+			if !child.estaGone() {
+				bottom = max(bottom, child.Rect.Y+child.Rect.Alto+child.margen.Aba)
+			}
+		}
+		raiz.medAlto = max(1, min(alto, bottom))
+		raiz.colocar(0, 0)
+	}
 	// Explicit Android layout coordinates belong to the parent, not to the synthetic layout.
 	// Keep approximate layout only for views the application has not laid out.
 	var project func(*nodoVista, int, int, int, int, *rectVista)

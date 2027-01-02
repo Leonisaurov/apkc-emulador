@@ -16,6 +16,15 @@ func (m *maquinaDalvik) atiendeURI(ref *dexMethod, receptor any, vals []any) (an
 		proto == "(Ljava/lang/String;)Ljava/lang/String;" && len(vals) == 1 {
 		return cadenaObjeto(uriDecode(textoDe(vals[0]))), true, nil
 	}
+	if ref.owner == "Landroid/net/Uri;" && ref.name == "fromParts" && proto == "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Landroid/net/Uri;" && len(vals) == 3 {
+		scheme, part := textoDe(vals[0]), textoDe(vals[1])
+		// Android's opaque URI construction; no host I/O.
+		raw := scheme + ":" + url.PathEscape(part)
+		if !esNuloDalvikRef(vals[2]) {
+			raw += "#" + url.PathEscape(textoDe(vals[2]))
+		}
+		return &objetoDalvik{clase: ref.owner, campos: map[string]any{"uri.raw": raw}}, true, nil
+	}
 	if ref.owner == "Landroid/net/Uri;" && ref.name == "parse" &&
 		proto == "(Ljava/lang/String;)Landroid/net/Uri;" && len(vals) == 1 {
 		return &objetoDalvik{clase: ref.owner, campos: map[string]any{
