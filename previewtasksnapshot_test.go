@@ -53,6 +53,9 @@ func TestTareasVirtualesPendientesDesdeAPKFirmada(t *testing.T) {
 	guestA, guestB := newSession(), newSession()
 	guestA.actualizaRes()
 	guestB.actualizaRes()
+	// Thread.start is due at logical time zero, so the existing startup drain
+	// runs it before the first externally visible snapshot. The test records
+	// that real callback and only exposes work still pending after startup.
 	if !hasConsoleText(guestA, "thread:ran") || hasConsoleText(guestA, "handler:ran") {
 		t.Fatalf("startup Thread callback / delayed Handler boundary is wrong: %v", consoleTexts(guestA))
 	}
@@ -61,7 +64,7 @@ func TestTareasVirtualesPendientesDesdeAPKFirmada(t *testing.T) {
 	}
 
 	beforeA := guestA.m.tareasVirtualesPendientesVista()
-	if len(beforeA) != 1 || beforeA[0].Origen != "postDelayed" || beforeA[0].Instante != 100 || beforeA[0].ClaseEjecutable == "" {
+	if len(beforeA) != 1 || beforeA[0].Origen != "Handler.dispatchMessage" || beforeA[0].Instante != 100 || beforeA[0].ClaseEjecutable == "" {
 		t.Fatalf("unexpected pending guest A queue: %+v", beforeA)
 	}
 	if len(guestA.m.cola) != 1 || guestA.m.cola[0].orden != beforeA[0].Orden {
