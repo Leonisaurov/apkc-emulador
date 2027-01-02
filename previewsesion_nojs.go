@@ -42,8 +42,9 @@ func previewSesion() {
 	rom := set.String("rom", "", "ROM con registro de APK")
 	locale := set.String("locale", "", "idioma")
 	perfilSistema := set.String("perfil-sistema", "", "perfil ZIP del sistema Android")
-	var permisos []string
+	var permisos, caracteristicas []string
 	set.Var(listaDePermisos{destino: &permisos}, "permiso", "permiso concedido")
+	set.Var(listaDeCaracteristicas{destino: &caracteristicas}, "caracteristica", "función virtual declarada")
 	if err := set.Parse(os.Args[2:]); err != nil || *id == "" || *id != os.Getenv("APKC_SESION_ID") || set.NArg() != 1 {
 		fmt.Fprintln(os.Stderr, "preview --sesion: id o argumentos inválidos")
 		os.Exit(2)
@@ -53,7 +54,7 @@ func previewSesion() {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(2)
 	}
-	s, err := nuevaSesionPreviewDelEntornoConOpciones(datos, opcionesPreview{rom: *rom, locale: *locale, perfilSistema: *perfilSistema, permisos: permisos})
+	s, err := nuevaSesionPreviewDelEntornoConOpciones(datos, opcionesPreview{rom: *rom, locale: *locale, perfilSistema: *perfilSistema, permisos: permisos, caracteristicas: caracteristicas})
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(2)

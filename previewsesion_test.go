@@ -1469,7 +1469,7 @@ func TestD6PersistenciaRomSesion(t *testing.T) {
 }
 
 func TestOrdenNativaEventosDeParidad(t *testing.T) {
-	for _, args := range [][]string{{"--menu-item", "menu/0"}, {"--recrear"}, {"--arrastrar", "id/vista:10:20"}, {"--pulsar", "id/vista"}, {"--menu"}} {
+	for _, args := range [][]string{{"--menu-item", "menu/0"}, {"--recrear"}, {"--arrastrar", "id/vista:10:20"}, {"--pulsar", "id/vista"}, {"--menu"}, {"--pty-escribir", "64:1000:YQ=="}, {"--pty-redimensionar", "64:1000:24:80:640:384"}} {
 		if !ordenNativaValida(args) {
 			t.Fatalf("evento rechazado: %v", args)
 		}
