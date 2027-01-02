@@ -8897,6 +8897,8 @@ var padresDeExcepcion = map[string]string{
 	"Ljava/lang/SecurityException;":                     "Ljava/lang/RuntimeException;",
 	"Ljava/lang/RuntimeException;":                      "Ljava/lang/Exception;",
 	"Ljava/io/IOException;":                             "Ljava/lang/Exception;",
+	"Ljava/net/SocketException;":                        "Ljava/io/IOException;",
+	"Ljava/net/ConnectException;":                       "Ljava/net/SocketException;",
 	"Ljava/io/FileNotFoundException;":                   "Ljava/io/IOException;",
 	"Ljava/lang/InterruptedException;":                  "Ljava/lang/Exception;",
 	"Ljava/lang/ReflectiveOperationException;":          "Ljava/lang/Exception;",
@@ -15697,6 +15699,11 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			return v, atendido, err
 		}
 		if v, atendido, err := m.intentaRadioVirtual(candidatos, nombre, proto, vals, receptor); atendido || err != nil {
+			return v, atendido, err
+		}
+	}
+	if stubsFrameworkActivos && redLocalVirtualDisponible() {
+		if v, atendido, err := m.intentaSocketLANVirtual(candidatos, nombre, proto, vals, receptor); atendido || err != nil {
 			return v, atendido, err
 		}
 	}
@@ -30757,6 +30764,305 @@ func sparseArrayD213(o *objetoDalvik, name, proto string, vals []any) (any, bool
 var radioVirtualDisponible = func() bool { return false }
 var radioVirtualInvocar = func(op string, args map[string]any) (json.RawMessage, error) {
 	return nil, fmt.Errorf("radio-cerrada")
+}
+var redLocalVirtualDisponible = func() bool { return false }
+var redLocalVirtualInvocar = func(op string, args map[string]any) (json.RawMessage, error) {
+	return nil, fmt.Errorf("red-cerrada")
+}
+
+type resultadoSocketLAN struct {
+	Estado      string `json:"estado"`
+	IP          string `json:"ip"`
+	Listener    string `json:"listener"`
+	Enlace      string `json:"enlace"`
+	Disponibles int    `json:"disponibles"`
+	Escritos    int    `json:"escritos"`
+	Datos       []int  `json:"datos"`
+}
+
+func rpcSocketLAN(op string, args map[string]any) (resultadoSocketLAN, error) {
+	var r resultadoSocketLAN
+	b, e := redLocalVirtualInvocar(op, args)
+	if e != nil {
+		return r, errorRedLocalVirtual(e)
+	}
+	if e = json.Unmarshal(b, &r); e != nil {
+		return r, nuevaExcepcion("Ljava/io/IOException;", "Respuesta LAN virtual inválida")
+	}
+	return r, nil
+}
+
+func errorRedLocalVirtual(e error) error {
+	if e == nil {
+		return nil
+	}
+	s := e.Error()
+	if s == "host-no-encontrado" || s == "conexion-rechazada" || s == "destino-invalido" {
+		return nuevaExcepcion("Ljava/net/ConnectException;", "%s", "Conexión LAN virtual rechazada: "+s)
+	}
+	return nuevaExcepcion("Ljava/io/IOException;", "%s", "LAN virtual: "+s)
+}
+
+// Socket/ServerSocket deliberately route only through an explicitly mounted
+// LAN object. They never reach host networking, DNS, WISP, or a browser fetch.
+func (m *maquinaDalvik) intentaSocketLANVirtual(candidatos []string, nombre, proto string, vals []any, receptor any) (any, bool, error) {
+	es := func(c string) bool { return slices.Contains(candidatos, c) }
+	o, _ := receptor.(*objetoDalvik)
+	crearCampos := func() {
+		if o != nil && o.campos == nil {
+			o.campos = map[string]any{}
+		}
+	}
+	objetoSocket := func(enlace string) *objetoDalvik {
+		return &objetoDalvik{clase: "Ljava/net/Socket;", campos: map[string]any{"lan.enlace": enlace}}
+	}
+	llamar := func(op string, args map[string]any) (resultadoSocketLAN, error) { return rpcSocketLAN(op, args) }
+	if o != nil && es("Ljava/net/ServerSocket;") {
+		switch nombre {
+		case "<init>":
+			if proto == "(I)V" && len(vals) == 1 {
+				p, e := aInt32(vals[0])
+				if e != nil {
+					return nil, true, e
+				}
+				if p < 1 || p > 65535 {
+					return nil, true, nuevaExcepcion("Ljava/lang/IllegalArgumentException;", "Puerto inválido")
+				}
+				r, e := llamar("escuchar", map[string]any{"puerto": int(p)})
+				if e != nil {
+					return nil, true, e
+				}
+				crearCampos()
+				o.campos["lan.listener"] = r.Listener
+				o.campos["lan.puerto"] = p
+				return nil, true, nil
+			}
+		case "accept":
+			if proto == "()Ljava/net/Socket;" && len(vals) == 0 {
+				listener, _ := o.campos["lan.listener"].(string)
+				if listener == "" {
+					return nil, true, nuevaExcepcion("Ljava/io/IOException;", "ServerSocket cerrado")
+				}
+				limite := time.Now().Add(5 * time.Second)
+				for {
+					r, e := llamar("aceptar", map[string]any{"listener": listener})
+					if e != nil {
+						return nil, true, e
+					}
+					if r.Estado == "conectado" && r.Enlace != "" {
+						return objetoSocket(r.Enlace), true, nil
+					}
+					if r.Estado != "espera" {
+						return nil, true, nuevaExcepcion("Ljava/io/IOException;", "Respuesta LAN inválida")
+					}
+					if time.Now().After(limite) {
+						return nil, true, nuevaExcepcion("Ljava/io/IOException;", "Tiempo de espera LAN agotado")
+					}
+					time.Sleep(10 * time.Millisecond)
+				}
+			}
+		case "close":
+			if proto == "()V" && len(vals) == 0 {
+				listener, _ := o.campos["lan.listener"].(string)
+				if listener == "" {
+					return nil, true, nil
+				}
+				o.campos["lan.listener"] = ""
+				_, e := llamar("dejarDeEscuchar", map[string]any{"listener": listener})
+				return nil, true, e
+			}
+		}
+	}
+	if o != nil && es("Ljava/net/Socket;") {
+		switch nombre {
+		case "<init>":
+			if proto == "(Ljava/lang/String;I)V" && len(vals) == 2 {
+				host := textoDe(vals[0])
+				p, e := aInt32(vals[1])
+				if e != nil {
+					return nil, true, e
+				}
+				if p < 1 || p > 65535 {
+					return nil, true, nuevaExcepcion("Ljava/lang/IllegalArgumentException;", "Puerto inválido")
+				}
+				r, e := llamar("conectar", map[string]any{"host": host, "puerto": int(p)})
+				if e != nil {
+					return nil, true, e
+				}
+				crearCampos()
+				o.campos["lan.enlace"] = r.Enlace
+				return nil, true, nil
+			}
+		case "connect":
+			if proto == "(Ljava/net/SocketAddress;)V" && len(vals) == 1 {
+				return nil, true, nuevaExcepcion("Ljava/net/SocketException;", "SocketAddress no implementado; use host IPv4 explícito")
+			}
+		case "getInputStream", "getOutputStream":
+			if len(vals) == 0 && (proto == "()Ljava/io/InputStream;" || proto == "()Ljava/io/OutputStream;") {
+				h, _ := o.campos["lan.enlace"].(string)
+				if h == "" {
+					return nil, true, nuevaExcepcion("Ljava/net/SocketException;", "Socket cerrado")
+				}
+				c := "Ljava/io/InputStream;"
+				if nombre == "getOutputStream" {
+					c = "Ljava/io/OutputStream;"
+				}
+				return &objetoDalvik{clase: c, campos: map[string]any{"lan.socket": o}}, true, nil
+			}
+		case "close":
+			if len(vals) == 0 && proto == "()V" {
+				h, _ := o.campos["lan.enlace"].(string)
+				if h == "" {
+					return nil, true, nil
+				}
+				o.campos["lan.enlace"] = ""
+				_, e := llamar("cerrar", map[string]any{"enlace": h})
+				return nil, true, e
+			}
+		}
+	}
+	if o == nil {
+		return nil, false, nil
+	}
+	s, ok := o.campos["lan.socket"].(*objetoDalvik)
+	if !ok || s == nil {
+		return nil, false, nil
+	}
+	h, _ := s.campos["lan.enlace"].(string)
+	if h == "" {
+		return nil, true, nuevaExcepcion("Ljava/io/IOException;", "Socket cerrado")
+	}
+	if nombre == "close" && len(vals) == 0 && proto == "()V" {
+		s.campos["lan.enlace"] = ""
+		_, e := llamar("cerrar", map[string]any{"enlace": h})
+		return nil, true, e
+	}
+	if nombre == "available" && es("Ljava/io/InputStream;") && len(vals) == 0 && proto == "()I" {
+		r, e := llamar("disponibles", map[string]any{"enlace": h})
+		return int32(r.Disponibles), true, e
+	}
+	if nombre == "read" && es("Ljava/io/InputStream;") {
+		solo := len(vals) == 0 && proto == "()I"
+		var b *arregloDalvik
+		inicio, cuenta := int32(0), int32(1)
+		if !solo {
+			if (len(vals) != 1 || proto != "([B)I") && (len(vals) != 3 || proto != "([BII)I") {
+				return nil, false, nil
+			}
+			b, _ = vals[0].(*arregloDalvik)
+			if b == nil || b.tipo != "[B" {
+				return nil, true, nuevaExcepcion("Ljava/lang/NullPointerException;", "buffer")
+			}
+			cuenta = int32(longitudArregloDalvik(b))
+			if len(vals) == 3 {
+				var e error
+				inicio, e = aInt32(vals[1])
+				if e != nil {
+					return nil, true, e
+				}
+				cuenta, e = aInt32(vals[2])
+				if e != nil {
+					return nil, true, e
+				}
+			}
+			if inicio < 0 || cuenta < 0 || int64(inicio)+int64(cuenta) > int64(longitudArregloDalvik(b)) {
+				return nil, true, nuevaExcepcion("Ljava/lang/IndexOutOfBoundsException;", "buffer")
+			}
+			if cuenta == 0 {
+				return int32(0), true, nil
+			}
+		}
+		limite := time.Now().Add(5 * time.Second)
+		for {
+			r, e := llamar("leer", map[string]any{"enlace": h, "maximo": int(min(cuenta, 16384))})
+			if e != nil {
+				return nil, true, e
+			}
+			if r.Estado == "fin" {
+				return int32(-1), true, nil
+			}
+			if r.Estado == "datos" && len(r.Datos) > 0 && len(r.Datos) <= int(cuenta) {
+				for i, n := range r.Datos {
+					if n < 0 || n > 255 {
+						return nil, true, nuevaExcepcion("Ljava/io/IOException;", "Byte LAN inválido")
+					}
+					if solo {
+						return int32(n), true, nil
+					}
+					if b.bytes != nil {
+						b.bytes[int(inicio)+i] = byte(n)
+					} else {
+						b.datos[int(inicio)+i] = int32(int8(n))
+					}
+				}
+				return int32(len(r.Datos)), true, nil
+			}
+			if r.Estado != "espera" {
+				return nil, true, nuevaExcepcion("Ljava/io/IOException;", "Respuesta LAN inválida")
+			}
+			if time.Now().After(limite) {
+				return nil, true, nuevaExcepcion("Ljava/io/IOException;", "Tiempo de espera LAN agotado")
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	if nombre == "write" && es("Ljava/io/OutputStream;") {
+		var data []byte
+		if len(vals) == 1 && proto == "(I)V" {
+			n, e := aInt32(vals[0])
+			if e != nil {
+				return nil, true, e
+			}
+			data = []byte{byte(n)}
+		} else {
+			if (len(vals) != 1 || proto != "([B)V") && (len(vals) != 3 || proto != "([BII)V") {
+				return nil, false, nil
+			}
+			b, _ := vals[0].(*arregloDalvik)
+			if b == nil || b.tipo != "[B" {
+				return nil, true, nuevaExcepcion("Ljava/lang/NullPointerException;", "buffer")
+			}
+			var e error
+			data, e = bytesDeArregloDalvik(b)
+			if e != nil {
+				return nil, true, e
+			}
+			if len(vals) == 3 {
+				start, e := aInt32(vals[1])
+				if e != nil {
+					return nil, true, e
+				}
+				count, e := aInt32(vals[2])
+				if e != nil {
+					return nil, true, e
+				}
+				if start < 0 || count < 0 || int64(start)+int64(count) > int64(len(data)) {
+					return nil, true, nuevaExcepcion("Ljava/lang/IndexOutOfBoundsException;", "buffer")
+				}
+				data = data[start : start+count]
+			}
+		}
+		for len(data) > 0 {
+			n := min(len(data), 16384)
+			chunk := make([]int, n)
+			for i, x := range data[:n] {
+				chunk[i] = int(x)
+			}
+			r, e := llamar("escribir", map[string]any{"enlace": h, "datos": chunk})
+			if e != nil {
+				return nil, true, e
+			}
+			if r.Escritos != n {
+				return nil, true, nuevaExcepcion("Ljava/io/IOException;", "Escritura LAN incompleta")
+			}
+			data = data[n:]
+		}
+		return nil, true, nil
+	}
+	if nombre == "flush" && es("Ljava/io/OutputStream;") && len(vals) == 0 && proto == "()V" {
+		return nil, true, nil
+	}
+	return nil, false, nil
 }
 
 type radioVirtualDispositivo struct {

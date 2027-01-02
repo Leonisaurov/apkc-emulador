@@ -123,9 +123,18 @@ func init() {
 		v := js.Global().Get("apkcRadioVirtual")
 		return os.Getenv("APKC_SESION_ID") != "" && !v.IsUndefined() && !v.IsNull() && v.Get("rpc").Type() == js.TypeFunction
 	}
-	radioVirtualInvocar = func(op string, args map[string]any) (json.RawMessage, error) {
-		if !radioVirtualDisponible() {
-			return nil, fmt.Errorf("radio-cerrada")
+	radioVirtualInvocar = crearInvocadorRPCJS("apkcRadioVirtual", radioVirtualDisponible, "radio-cerrada")
+	redLocalVirtualDisponible = func() bool {
+		v := js.Global().Get("apkcRedLocalVirtual")
+		return os.Getenv("APKC_SESION_ID") != "" && !v.IsUndefined() && !v.IsNull() && v.Get("rpc").Type() == js.TypeFunction
+	}
+	redLocalVirtualInvocar = crearInvocadorRPCJS("apkcRedLocalVirtual", redLocalVirtualDisponible, "red-cerrada")
+}
+
+func crearInvocadorRPCJS(nombre string, disponible func() bool, cerrado string) func(string, map[string]any) (json.RawMessage, error) {
+	return func(op string, args map[string]any) (json.RawMessage, error) {
+		if !disponible() {
+			return nil, fmt.Errorf("%s", cerrado)
 		}
 		if args == nil {
 			args = map[string]any{}
@@ -147,10 +156,10 @@ func init() {
 			}
 			return nil
 		})
-		mal := js.FuncOf(func(_ js.Value, _ []js.Value) any { c <- respuesta{err: fmt.Errorf("radio-cerrada")}; return nil })
+		mal := js.FuncOf(func(_ js.Value, _ []js.Value) any { c <- respuesta{err: fmt.Errorf("%s", cerrado)}; return nil })
 		defer bien.Release()
 		defer mal.Release()
-		js.Global().Get("apkcRadioVirtual").Call("rpc", op, string(b)).Call("then", bien, mal)
+		js.Global().Get(nombre).Call("rpc", op, string(b)).Call("then", bien, mal)
 		r := <-c
 		if r.err != nil {
 			return nil, r.err
