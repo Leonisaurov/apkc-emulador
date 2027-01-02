@@ -293,16 +293,20 @@ type oyenteVista struct {
 // listenerEventoVista es una descripción de solo lectura de un callback efectivo. La ubicación
 // solo se publica cuando se deriva del método DEX resuelto y de su debug_info_item.
 type listenerEventoVista struct {
-	ID          string `json:"id,omitempty"`
-	IDRef       string `json:"idRef"`
-	Evento      string `json:"evento"`
-	Origen      string `json:"origen"`
-	ClaseOyente string `json:"claseOyente,omitempty"`
-	Clase       string `json:"clase,omitempty"`
-	Metodo      string `json:"metodo,omitempty"`
-	Proto       string `json:"proto,omitempty"`
-	Archivo     string `json:"archivo,omitempty"`
-	Linea       int32  `json:"linea,omitempty"`
+	ID                string `json:"id,omitempty"`
+	IDRef             string `json:"idRef,omitempty"`
+	InstanciaVista    uint64 `json:"instanciaVista"`
+	Evento            string `json:"evento"`
+	Origen            string `json:"origen"`
+	ClaseOyente       string `json:"claseOyente,omitempty"`
+	Clase             string `json:"clase,omitempty"`
+	Metodo            string `json:"metodo,omitempty"`
+	Proto             string `json:"proto,omitempty"`
+	Archivo           string `json:"archivo,omitempty"`
+	Linea             int32  `json:"linea,omitempty"`
+	DestinoSeleccion  string `json:"destinoSeleccion,omitempty"`
+	Seleccionable     bool   `json:"seleccionable"`
+	MotivoNoSeleccion string `json:"motivoNoSeleccion,omitempty"`
 }
 
 // filaPintada es una fila que devolvió el `getView` del adaptador del proyecto: el layout del que
@@ -571,7 +575,9 @@ type objetoDalvik struct {
 	claseConcreta string
 	campos        map[string]any
 	id            uint32
-	texto         string
+	// instanciaVista separa objetos View reales que comparten un resource id o no tienen id.
+	instanciaVista uint64
+	texto          string
 	// textoEscrito dice que alguien llamó a `setText`/`append` sobre esta vista: con eso la siembra
 	// del layout no pisa un texto vacío que la app escribió a propósito
 	textoEscrito bool
@@ -1529,10 +1535,13 @@ type maquinaDalvik struct {
 	// avisosRecortados cuenta los avisos distintos que NO cupieron en `avisosMaximos`. El modelo
 	// publica al final un marcador sintético con este número: sin él, un registro recortado
 	// parecería completo y una aproximación podría confundirse con una ejecución cubierta.
-	avisosRecortados  int
-	layoutID          uint32
-	oyentes           []oyenteRegistrado
-	generacionOyentes uint64
+	avisosRecortados    int
+	layoutID            uint32
+	oyentes             []oyenteRegistrado
+	generacionOyentes   uint64
+	serialVista         uint64
+	idsLayout           map[uint32]bool
+	idsLayoutDuplicados map[uint32]bool
 	// conexiones son los ServiceConnection activos de esta actividad. El servicio y su binder viven
 	// en programaDalvik; esta lista solo conserva el dueño del callback para `unbindService`.
 	conexiones []*objetoDalvik
@@ -3949,6 +3958,50 @@ func (m *maquinaDalvik) vistaDeInstancia(padre *objetoDalvik, id uint32) *objeto
 	m.siembraVisibilidad(v)
 	padre.vistas[id] = v
 	return v
+}
+
+func (m *maquinaDalvik) identificaVista(vista *objetoDalvik) uint64 {
+	if m == nil || vista == nil {
+		return 0
+	}
+	if vista.instanciaVista == 0 {
+		m.serialVista++
+		vista.instanciaVista = m.serialVista
+	}
+	return vista.instanciaVista
+}
+
+func (m *maquinaDalvik) rutaVistaCodigoDeInstancia(objetivo *objetoDalvik) (string, bool) {
+	raiz := m.contenidoProgramatico()
+	if raiz == nil || objetivo == nil {
+		return "", false
+	}
+	if raiz == objetivo {
+		return "vista-codigo-0", true
+	}
+	type marco struct {
+		vista *objetoDalvik
+		ruta  string
+	}
+	pila := []marco{{vista: raiz, ruta: "vista-codigo-0"}}
+	visitados := map[*objetoDalvik]bool{}
+	for len(pila) > 0 {
+		ultimo := len(pila) - 1
+		actual := pila[ultimo]
+		pila = pila[:ultimo]
+		if actual.vista == nil || visitados[actual.vista] {
+			continue
+		}
+		visitados[actual.vista] = true
+		for indice, hijo := range actual.vista.hijosCodigo {
+			ruta := fmt.Sprintf("%s.%d", actual.ruta, indice)
+			if hijo == objetivo {
+				return ruta, true
+			}
+			pila = append(pila, marco{vista: hijo, ruta: ruta})
+		}
+	}
+	return "", false
 }
 
 func (m *maquinaDalvik) avisa(formato string, args ...any) bool {
@@ -7238,19 +7291,25 @@ func (m *maquinaDalvik) guardaEstado() *objetoDalvik {
 // oyentesDeVista resume los listeners registrados con un id de recurso, sin repetir: es la lista con
 // la que la pestaña sabe qué se puede pulsar y con qué nombre pedirlo.
 func (m *maquinaDalvik) oyentesDeVista() []oyenteVista {
-	oídos := make(map[uint32]bool, len(m.oyentes))
+	duplicados := m.idsDeVistaListenerDuplicados()
 	salida := []oyenteVista{}
 	for _, reg := range m.oyentes {
 		vista, ok := reg.vista.(*objetoDalvik)
-		if !ok || vista.id == 0 || esNuloDalvikRef(reg.oyente) || oídos[vista.id] {
+		if !ok || esNuloDalvikRef(reg.oyente) {
 			continue
 		}
-		oídos[vista.id] = true
-		o := oyenteVista{IDRef: fmt.Sprintf("%#08x", vista.id)}
+		destino, seleccionable, _ := m.destinoDeVistaListener(vista, duplicados)
+		if !seleccionable {
+			continue
+		}
+		o := oyenteVista{IDRef: destino}
 		if m.tabla != nil {
 			if tipo, clave, ok := m.tabla.nombreDeId(vista.id); ok {
 				o.ID = tipo + "/" + clave
 			}
+		}
+		if vista.id == 0 {
+			o.ID = destino
 		}
 		salida = append(salida, o)
 	}
@@ -7262,16 +7321,72 @@ func (m *maquinaDalvik) oyentesDeVista() []oyenteVista {
 	return salida
 }
 
+func (m *maquinaDalvik) idsDeVistaListenerDuplicados() map[uint32]bool {
+	instancias := map[uint32]map[*objetoDalvik]bool{}
+	agrega := func(vista *objetoDalvik) {
+		if vista == nil || vista.id == 0 {
+			return
+		}
+		if instancias[vista.id] == nil {
+			instancias[vista.id] = map[*objetoDalvik]bool{}
+		}
+		instancias[vista.id][vista] = true
+	}
+	for _, reg := range m.oyentes {
+		if vista, ok := reg.vista.(*objetoDalvik); ok && !esNuloDalvikRef(reg.oyente) {
+			agrega(vista)
+		}
+	}
+	for _, vista := range m.vistas {
+		if vista != nil && len(vista.vigilantesTexto) > 0 {
+			agrega(vista)
+		}
+	}
+	duplicados := map[uint32]bool{}
+	for id, vistas := range instancias {
+		if len(vistas) > 1 || m.idsLayoutDuplicados[id] {
+			duplicados[id] = true
+		}
+	}
+	for id := range m.idsLayoutDuplicados {
+		duplicados[id] = true
+	}
+	return duplicados
+}
+
+func (m *maquinaDalvik) destinoDeVistaListener(vista *objetoDalvik, duplicados map[uint32]bool) (string, bool, string) {
+	if vista == nil {
+		return "", false, "vista-ausente"
+	}
+	if ruta, ok := m.rutaVistaCodigoDeInstancia(vista); ok {
+		return ruta, true, ""
+	}
+	if vista.id == 0 {
+		return "", false, "vista-sin-id-ni-ruta-activa"
+	}
+	if duplicados[vista.id] {
+		return "", false, "id-de-vista-duplicado-sin-ruta-de-instancia"
+	}
+	// `ejecutaOnCreate` puede ejecutarse sin un APK ni XML de layout. En ese caso el registro real
+	// del listener sí basta para conservar el contrato histórico de pulsación por id; cuando el
+	// mapa existe, en cambio, se exige que el XML actual demuestre que la vista está adjunta.
+	if m.idsLayout == nil || m.idsLayout[vista.id] {
+		return fmt.Sprintf("%#08x", vista.id), true, ""
+	}
+	return "", false, "vista-sin-ruta-activa"
+}
+
 // oyentesEventoDeVista publica solo las instancias efectivas que el modelo puede demostrar. No
 // ejecuta callbacks; la clase, firma y ubicación vienen del método DEX que el despacho resolvería.
 func (m *maquinaDalvik) oyentesEventoDeVista() []listenerEventoVista {
 	if m == nil {
 		return nil
 	}
+	duplicados := m.idsDeVistaListenerDuplicados()
 	salida := []listenerEventoVista{}
 	for _, reg := range m.oyentes {
 		vista, ok := reg.vista.(*objetoDalvik)
-		if !ok || vista.id == 0 || esNuloDalvikRef(reg.oyente) {
+		if !ok || esNuloDalvikRef(reg.oyente) {
 			continue
 		}
 		claseOyente, clase, metodo, proto, evento, origen := "", "", "", "", "click", "setOnClickListener"
@@ -7295,10 +7410,10 @@ func (m *maquinaDalvik) oyentesEventoDeVista() []listenerEventoVista {
 		if met == nil || met.item == nil {
 			continue
 		}
-		salida = append(salida, m.filaListener(vista, evento, origen, claseOyente, met))
+		salida = append(salida, m.filaListener(vista, evento, origen, claseOyente, met, duplicados))
 	}
 	for _, vista := range m.vistas {
-		if vista == nil || vista.id == 0 {
+		if vista == nil {
 			continue
 		}
 		for _, valor := range vista.vigilantesTexto {
@@ -7316,7 +7431,7 @@ func (m *maquinaDalvik) oyentesEventoDeVista() []listenerEventoVista {
 				{"afterTextChanged", "afterTextChanged", "(Landroid/text/Editable;)V"},
 			} {
 				if met := m.buscaMetodo(claseOyente, cb.metodo, cb.proto); met != nil && met.item != nil {
-					salida = append(salida, m.filaListener(vista, cb.evento, "addTextChangedListener", claseOyente, met))
+					salida = append(salida, m.filaListener(vista, cb.evento, "addTextChangedListener", claseOyente, met, duplicados))
 				}
 			}
 		}
@@ -7331,15 +7446,23 @@ func (m *maquinaDalvik) oyentesEventoDeVista() []listenerEventoVista {
 		if salida[i].Clase != salida[j].Clase {
 			return salida[i].Clase < salida[j].Clase
 		}
+		if salida[i].InstanciaVista != salida[j].InstanciaVista {
+			return salida[i].InstanciaVista < salida[j].InstanciaVista
+		}
 		return salida[i].Metodo < salida[j].Metodo
 	})
 	return salida
 }
 
-func (m *maquinaDalvik) filaListener(vista *objetoDalvik, evento, origen, claseOyente string, met *metodoDalvik) listenerEventoVista {
-	fila := listenerEventoVista{IDRef: fmt.Sprintf("%#08x", vista.id), Evento: evento, Origen: origen,
+func (m *maquinaDalvik) filaListener(vista *objetoDalvik, evento, origen, claseOyente string, met *metodoDalvik, duplicados map[uint32]bool) listenerEventoVista {
+	fila := listenerEventoVista{Evento: evento, Origen: origen,
 		ClaseOyente: claseOyente, Clase: met.declarante, Metodo: met.nombre, Proto: met.proto}
-	if m.tabla != nil {
+	if vista.id != 0 {
+		fila.IDRef = fmt.Sprintf("%#08x", vista.id)
+	}
+	fila.InstanciaVista = vista.instanciaVista
+	fila.DestinoSeleccion, fila.Seleccionable, fila.MotivoNoSeleccion = m.destinoDeVistaListener(vista, duplicados)
+	if vista.id != 0 && m.tabla != nil {
 		if tipo, clave, ok := m.tabla.nombreDeId(vista.id); ok {
 			fila.ID = tipo + "/" + clave
 		}
@@ -8708,13 +8831,25 @@ func (m *maquinaDalvik) menuVista() *menuVista {
 // registraOnClickDeclarativo enlaza el `android:onClick="sumar"` del layout, como hace el inflado
 // del framework: el receptor es la actividad (el contexto de la vista) y el método se busca por
 // nombre con la firma `(View)V`. Devuelve el motivo cuando no se puede enlazar, y "" cuando sí.
+func (m *maquinaDalvik) validaOnClickDeclarativo(nombre string) (*metodoDalvik, string) {
+	clase := m.claseActividad()
+	met := m.buscaMetodo(clase, nombre, "(Landroid/view/View;)V")
+	if met == nil {
+		return nil, fmt.Sprintf("android:onClick=%q y %s no tiene %s(View)", nombre,
+			claseCorta(clase), nombre)
+	}
+	if met.acceso&0x0001 == 0 || met.acceso&0x0008 != 0 || met.retorno != "V" || met.item == nil {
+		return nil, fmt.Sprintf("android:onClick=%q debe resolver a un método public void %s(View)", nombre, nombre)
+	}
+	return met, ""
+}
+
 func (m *maquinaDalvik) registraOnClickDeclarativo(id uint32, nombre string) string {
 	if m.actividad == nil {
 		return fmt.Sprintf("android:onClick=%q no tiene actividad donde buscar el método", nombre)
 	}
-	if m.buscaMetodo(m.claseActividad(), nombre, "(Landroid/view/View;)V") == nil {
-		return fmt.Sprintf("android:onClick=%q y %s no tiene %s(View)", nombre,
-			claseCorta(m.claseActividad()), nombre)
+	if _, motivo := m.validaOnClickDeclarativo(nombre); motivo != "" {
+		return motivo
 	}
 	// Precedencia de Android: si la app llamó setOnClickListener, incluso con null, el enlace XML
 	// queda sustituido. Un null explícito no debe hacer reaparecer android:onClick.
@@ -8730,9 +8865,66 @@ func (m *maquinaDalvik) registraOnClickDeclarativo(id uint32, nombre string) str
 		}
 	}
 	vista := m.vista(id)
+	m.identificaVista(vista)
 	m.oyentes = append(m.oyentes, oyenteRegistrado{oyente: m.actividad, vista: vista, metodo: nombre})
 	m.generacionOyentes++
 	return ""
+}
+
+// reemplazaOnClicksDelLayout publica de forma atómica las declaraciones XML del layout nuevo.
+// Solo modifica el enlace XML de cada View; las llamadas explícitas a setOnClickListener (también
+// setOnClickListener(null)) conservan la precedencia que Android les da.
+func (m *maquinaDalvik) reemplazaOnClicksDelLayout(declaraciones []declaracionOnClickLayout, ids, duplicados map[uint32]bool) {
+	if m == nil || m.contenidoProgramatico() != nil {
+		return
+	}
+	nuevas := make(map[uint32]string, len(declaraciones))
+	for _, d := range declaraciones {
+		if d.id != 0 && d.metodo != "" {
+			nuevas[d.id] = d.metodo
+		}
+	}
+	antes := make(map[uint32]string)
+	for _, reg := range m.oyentes {
+		if reg.metodo != "" {
+			if vista, ok := reg.vista.(*objetoDalvik); ok {
+				antes[vista.id] = reg.metodo
+			}
+		}
+	}
+	filtrados := m.oyentes[:0]
+	for _, reg := range m.oyentes {
+		if reg.metodo == "" {
+			filtrados = append(filtrados, reg)
+		}
+	}
+	m.oyentes = filtrados
+	idsOrdenados := make([]uint32, 0, len(nuevas))
+	for id := range nuevas {
+		idsOrdenados = append(idsOrdenados, id)
+	}
+	sort.Slice(idsOrdenados, func(i, j int) bool { return idsOrdenados[i] < idsOrdenados[j] })
+	for _, id := range idsOrdenados {
+		vista := m.vista(id)
+		if vista.oyenteProgramatico {
+			continue
+		}
+		m.identificaVista(vista)
+		m.oyentes = append(m.oyentes, oyenteRegistrado{oyente: m.actividad, vista: vista, metodo: nuevas[id]})
+	}
+	m.idsLayout, m.idsLayoutDuplicados = ids, duplicados
+	for id, metodo := range nuevas {
+		if antes[id] != metodo {
+			m.generacionOyentes++
+			return
+		}
+	}
+	for id := range antes {
+		if _, ok := nuevas[id]; !ok {
+			m.generacionOyentes++
+			return
+		}
+	}
 }
 
 // eligeClaseLanzadora busca a quién ejecutar: primero la actividad del manifiesto si tiene un punto
@@ -20913,6 +21105,7 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 	case "setOnClickListener":
 		if len(vals) == 1 {
 			if o := obj; o != nil {
+				m.identificaVista(o)
 				nulo := esNuloDalvikRef(vals[0])
 				if nulo {
 					o.oyente = nil
@@ -20922,13 +21115,7 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 				o.oyenteProgramatico = true
 				m.oyentes = slices.DeleteFunc(m.oyentes, func(reg oyenteRegistrado) bool {
 					vista, ok := reg.vista.(*objetoDalvik)
-					if !ok {
-						return false
-					}
-					if o.id != 0 {
-						return vista.id == o.id
-					}
-					return vista == o
+					return ok && vista == o
 				})
 				if !nulo {
 					m.oyentes = append(m.oyentes, oyenteRegistrado{oyente: vals[0], vista: o})
@@ -22216,6 +22403,7 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 		// veces, que es lo que hace el framework con una lista de listeners
 		if len(vals) == 1 && obj != nil && esVista() {
 			obj.vigilantesTexto = append(obj.vigilantesTexto, vals[0])
+			m.identificaVista(obj)
 			m.generacionOyentes++
 			return nil, true, nil
 		}

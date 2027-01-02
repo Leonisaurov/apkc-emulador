@@ -483,29 +483,40 @@ func (s *sesionPreview) aplicaEvento(ev eventoUsuario) error {
 		return nil
 	}
 	if ev.Tipo == ordenIntercambiarRecursosTipo {
-		// Validar antes de mutar: un zip válido sin el layout de esta actividad también es un apk
-		// irrepresentable, y basta con mirar el zip para no verlo. Se construye el modelo contra
-		// una copia de la sesión con los bytes candidatos; solo si se resuelve y lee el AXML se
-		// sustituye `s.datos`. No hay caché que invalidar: modeloConResultado abre `s.datos` y
-		// re-parsea resources.arsc y el layout en CADA orden. La máquina (y su contador) no se toca.
+		// Validar el layout y cada android:onClick contra el DEX vivo antes de mutar. Un callback
+		// ausente o inválido deja intactos APK, listener y estado de la sesión.
 		candidata := *s
 		candidata.datos = ev.Dex
-		if _, err := candidata.modeloConResultado(); err != nil {
-			return fmt.Errorf("--%s: el apk nuevo no sirve para esta sesión: %w",
-				banderaIntercambiarRecursos, err)
+		if s.res != nil {
+			resCandidato := *s.res
+			candidata.res = &resCandidato
 		}
 		zr, err := zip.NewReader(bytes.NewReader(ev.Dex), int64(len(ev.Dex)))
 		if err != nil {
-			return err
+			return fmt.Errorf("--%s: %w", banderaIntercambiarRecursos, err)
 		}
 		var tabla *tablaRecursos
 		if arsc, err := entradaDeZip(zr, "resources.arsc"); err == nil {
 			tabla, err = leeTabla(arsc)
 			if err != nil {
-				return err
+				return fmt.Errorf("--%s: %w", banderaIntercambiarRecursos, err)
 			}
 			tabla.locale = s.locale
 		}
+		actividad := ""
+		if s.res != nil {
+			actividad = s.res.Actividad
+		}
+		declaraciones, idsLayout, idsDuplicados, err := analizaOnClicksDelLayout(s.m, zr, tabla, s.layout, actividad)
+		if err != nil {
+			return fmt.Errorf("--%s: el APK nuevo no sirve para esta sesión: %w",
+				banderaIntercambiarRecursos, err)
+		}
+		if _, err := candidata.modeloConLayoutD20(false); err != nil {
+			return fmt.Errorf("--%s: el apk nuevo no sirve para esta sesión: %w",
+				banderaIntercambiarRecursos, err)
+		}
+		s.m.reemplazaOnClicksDelLayout(declaraciones, idsLayout, idsDuplicados)
 		// Las vistas existentes conservan sus referencias. Los inflados posteriores
 		// leen el APK nuevo, sin cambiar las tablas usadas por el bytecode vivo.
 		for _, m := range append(append([]*maquinaDalvik(nil), s.pila...), s.m) {

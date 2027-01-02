@@ -525,6 +525,160 @@ func TestElHotSwapDeRecursosRepintaElLayoutSinReiniciar(t *testing.T) {
 	}
 }
 
+// Fixture first-party reproducible para el rebind XML: conserva el mismo DEX y cambia solo
+// android:onClick. Es un equivalente nuevo, separado del APK histórico cuyo hash no está disponible.
+const fuenteRebindOnClick = `package com.hola.contador;
+import android.app.*;
+import android.os.*;
+import android.view.*;
+import android.widget.*;
+public class MainActivity extends Activity {
+    int pulsos = 0;
+    TextView total;
+    public void onCreate(Bundle state) {
+        super.onCreate(state);
+        setContentView(R.layout.main);
+        total = (TextView) findViewById(R.id.total);
+    }
+    public void sumar(View v) { pulsos = pulsos + 1; total.setText("Pulsos: " + pulsos); }
+    public void sumarDiez(View v) { pulsos = pulsos + 10; total.setText("Pulsos: " + pulsos); }
+}
+`
+
+func apkDeRebindOnClick(t *testing.T, metodo string, fuente string, dex []byte) []byte {
+	t.Helper()
+	manifiesto, err := escribeAXML(manifiestoConActividad(".MainActivity"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	layout := layoutDelContador()
+	if metodo != "" {
+		layout.raiz.hijos[1].attrs = append(layout.raiz.hijos[1].attrs, atributoEscribir{
+			ns: "android", nombre: "onClick", id: 0x0101026f, tipo: tipoCadena, texto: metodo,
+		})
+	}
+	layoutBytes, err := escribeAXML(layout)
+	if err != nil {
+		t.Fatal(err)
+	}
+	arsc, err := escribeTablaRecursos(tablaDelContador())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return zipDeEntradas(t, map[string][]byte{
+		"AndroidManifest.xml": manifiesto,
+		"resources.arsc":      arsc,
+		"res/layout/main.xml": layoutBytes,
+		"classes.dex":         dex,
+	})
+}
+
+func ordenSwapSoloRecursos(t *testing.T, apk []byte) []string {
+	t.Helper()
+	ruta := filepath.Join(t.TempDir(), "recursos.apk")
+	if err := os.WriteFile(ruta, apk, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return []string{"--intercambiar-recursos", ruta}
+}
+
+func TestHotSwapRecursosReenlazaOnClickXMLEnSesionViva(t *testing.T) {
+	dex := dexDeFuentes(t,
+		fuenteJava{nombre: "R.java", contenido: rContador(t)},
+		fuenteJava{nombre: "MainActivity.java", contenido: fuenteRebindOnClick},
+	)
+	inicial := apkDeRebindOnClick(t, "sumar", fuenteRebindOnClick, dex)
+	s, err := nuevaSesionPreview(inicial, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := totalDe(t, mustLinea(t, s, "before", []string{"--pulsar", "id/pulsar"})); got != "Pulsos: 1" {
+		t.Fatalf("callback XML inicial: %q", got)
+	}
+
+	actualizado := apkDeRebindOnClick(t, "sumarDiez", fuenteRebindOnClick, dex)
+	if _, code := entrega(t, s, "rebind", ordenSwapSoloRecursos(t, actualizado)); code != 0 {
+		t.Fatalf("el rebind válido devolvió %d", code)
+	}
+	if got := totalDe(t, mustLinea(t, s, "after-rebind", []string{"--pulsar", "id/pulsar"})); got != "Pulsos: 11" {
+		t.Fatalf("el callback XML no cambió en la sesión viva: %q, se esperaba Pulsos: 11", got)
+	}
+	if len(s.res.OyentesEvento) != 1 || s.res.OyentesEvento[0].Origen != "android:onClick" ||
+		s.res.OyentesEvento[0].Metodo != "sumarDiez" {
+		t.Fatalf("el inspector no refleja el callback XML efectivo: %+v", s.res.OyentesEvento)
+	}
+
+	quitado := apkDeRebindOnClick(t, "", fuenteRebindOnClick, dex)
+	if _, code := entrega(t, s, "remove-xml", ordenSwapSoloRecursos(t, quitado)); code != 0 {
+		t.Fatalf("quitar android:onClick devolvió %d", code)
+	}
+	if len(s.res.OyentesEvento) != 0 || len(s.res.Oyentes) != 0 {
+		t.Fatalf("el callback XML retirado aún se anuncia: %+v / %+v", s.res.OyentesEvento, s.res.Oyentes)
+	}
+	linea, code := entrega(t, s, "click-without-listener", []string{"--pulsar", "id/pulsar"})
+	if code == 0 || strings.Contains(linea, "Pulsos: 12") || totalDe(t, linea) != "Pulsos: 11" {
+		t.Fatalf("el clic posterior a quitar XML no debe invocar el callback anterior: code=%d %s", code, linea)
+	}
+}
+
+func TestHotSwapRecursosPreservaOverrideProgramaticoYNulidadExplicita(t *testing.T) {
+	for _, tc := range []struct{ nombre, setter string }{
+		{"programatico", `findViewById(R.id.pulsar).setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { total.setText("Programatico"); }
+        });`},
+		{"null", `findViewById(R.id.pulsar).setOnClickListener(null);`},
+	} {
+		t.Run(tc.nombre, func(t *testing.T) {
+			fuente := strings.Replace(fuenteRebindOnClick, "        total = (TextView) findViewById(R.id.total);",
+				"        total = (TextView) findViewById(R.id.total);\n        "+tc.setter, 1)
+			dex := dexDeFuentes(t, fuenteJava{nombre: "R.java", contenido: rContador(t)},
+				fuenteJava{nombre: "MainActivity.java", contenido: fuente})
+			s, err := nuevaSesionPreview(apkDeRebindOnClick(t, "sumar", fuente, dex), "", "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			nuevo := apkDeRebindOnClick(t, "sumarDiez", fuente, dex)
+			if _, code := entrega(t, s, "rebind", ordenSwapSoloRecursos(t, nuevo)); code != 0 {
+				t.Fatalf("el swap válido devolvió %d", code)
+			}
+			linea, code := entrega(t, s, "click", []string{"--pulsar", "id/pulsar"})
+			if tc.nombre == "programatico" {
+				if code != 0 || !strings.Contains(linea, "Programatico") || strings.Contains(linea, "Pulsos: 10") {
+					t.Fatalf("el swap reemplazó el override programático: code=%d %s", code, linea)
+				}
+			} else if code != 2 || len(s.res.OyentesEvento) != 0 || strings.Contains(linea, "Pulsos: 10") {
+				t.Fatalf("setOnClickListener(null) no mantuvo el callback vacío: code=%d %s", code, linea)
+			}
+		})
+	}
+}
+
+func TestHotSwapRecursosInvalidoConservaCallbackYEstado(t *testing.T) {
+	dex := dexDeFuentes(t,
+		fuenteJava{nombre: "R.java", contenido: rContador(t)},
+		fuenteJava{nombre: "MainActivity.java", contenido: fuenteRebindOnClick},
+	)
+	s, err := nuevaSesionPreview(apkDeRebindOnClick(t, "sumar", fuenteRebindOnClick, dex), "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := totalDe(t, mustLinea(t, s, "before", []string{"--pulsar", "id/pulsar"})); got != "Pulsos: 1" {
+		t.Fatal(got)
+	}
+	antes := append([]byte(nil), s.datos...)
+	antesOyentes := append([]listenerEventoVista(nil), s.res.OyentesEvento...)
+	if _, code := entrega(t, s, "invalid", ordenSwapSoloRecursos(t, apkDeRebindOnClick(t, "noExiste", fuenteRebindOnClick, dex))); code != 2 {
+		t.Fatal("el callback XML inválido debe rechazar el swap")
+	}
+	if !bytes.Equal(s.datos, antes) || len(s.res.OyentesEvento) != len(antesOyentes) ||
+		s.res.OyentesEvento[0].Metodo != antesOyentes[0].Metodo {
+		t.Fatalf("el swap inválido cambió el estado/listener anterior: %+v", s.res.OyentesEvento)
+	}
+	if got := totalDe(t, mustLinea(t, s, "after-reject", []string{"--pulsar", "id/pulsar"})); got != "Pulsos: 2" {
+		t.Fatalf("se perdió la sesión tras rechazar el swap: %q", got)
+	}
+}
+
 // TestElHotSwapRechazaUnApkSinLayoutSinTocarLaInterfazViva es la falsación del defecto confirmado:
 // un zip válido sin `res/layout/main.xml` pasaba la comprobación de zip, se asignaba a `s.datos` y
 // la sesión quedaba apuntando a un apk que modeloConResultado no puede pintar. La orden tiene que

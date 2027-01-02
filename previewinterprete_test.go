@@ -4051,3 +4051,114 @@ public class MainActivity extends Activity {
 		t.Errorf("faltó diagnóstico del método XML inválido: %+v", modelo.Ejecucion.Avisos)
 	}
 }
+
+const fuenteDosVistasMismoID = `package com.hola.contador;
+import android.app.*;
+import android.os.*;
+import android.view.*;
+import android.widget.*;
+public class MainActivity extends Activity {
+    LinearLayout root;
+    public void onCreate(Bundle state) {
+        super.onCreate(state);
+        root = new LinearLayout(this);
+        root.setId(R.id.grupo);
+        Button primero = new Button(this);
+        primero.setId(R.id.enviar);
+        root.addView(primero);
+        Button segundo = new Button(this);
+        segundo.setId(R.id.enviar);
+        root.addView(segundo);
+        Button sinId = new Button(this);
+        root.addView(sinId);
+        setContentView(root);
+        primero.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { System.out.println("A"); }
+        });
+        segundo.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { System.out.println("B"); }
+        });
+        sinId.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { System.out.println("C"); }
+        });
+    }
+}
+`
+
+func apkDeVistasMismoID(t *testing.T, fuente string) []byte {
+	t.Helper()
+	manifiesto, err := escribeAXML(manifiestoConActividad(".MainActivity"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tabla := tablaDeEntrada()
+	arsc, err := escribeTablaRecursos(tabla)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := rDeTabla(tabla)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return zipDeEntradas(t, map[string][]byte{
+		"AndroidManifest.xml": manifiesto,
+		"resources.arsc":      arsc,
+		"classes.dex": dexDeFuentes(t,
+			fuenteJava{nombre: "R.java", contenido: r},
+			fuenteJava{nombre: "MainActivity.java", contenido: fuente}),
+	})
+}
+
+func TestListenersDistintasInstanciasNoSePisanPorResourceID(t *testing.T) {
+	apk := apkDeVistasMismoID(t, fuenteDosVistasMismoID)
+	eventos := []eventoUsuario{
+		{Tipo: "pulsar", Dato: "id/grupo:0"},
+		{Tipo: "pulsar", Dato: "id/grupo:1"},
+		{Tipo: "pulsar", Dato: "id/grupo:2"},
+	}
+	modelo, err := modeloVistaDeAPKConEventos(apk, "", true, eventos)
+	if err != nil {
+		t.Fatalf("no se entregaron los clics a sus vistas originales: %v", err)
+	}
+	consola := consolaDeEntrada(modelo.Ejecucion)
+	if !strings.Contains(consola, "A") || !strings.Contains(consola, "B") || !strings.Contains(consola, "C") {
+		t.Fatalf("los callbacks de vistas con id repetido o sin id se perdieron: %q", consola)
+	}
+	selecciones := map[string]bool{}
+	for _, row := range modelo.Ejecucion.OyentesEvento {
+		if row.Evento != "click" {
+			continue
+		}
+		if !row.Seleccionable || !strings.HasPrefix(row.DestinoSeleccion, "vista-codigo-0.") || row.InstanciaVista == 0 {
+			t.Errorf("la vista programática no tiene selección por identidad exacta: %+v", row)
+		}
+		selecciones[row.DestinoSeleccion] = true
+	}
+	if len(selecciones) != 3 {
+		t.Errorf("los tres objetos View no tienen tres destinos únicos: %v", selecciones)
+	}
+}
+
+func TestListenerDeVistaDesconectadaNoQuedaSeleccionable(t *testing.T) {
+	fuente := strings.Replace(fuenteDosVistasMismoID,
+		"        sinId.setOnClickListener(new View.OnClickListener() {",
+		"        root.removeView(primero);\n        sinId.setOnClickListener(new View.OnClickListener() {", 1)
+	modelo, err := modeloVistaDeAPKConEventos(apkDeVistasMismoID(t, fuente), "", true, nil)
+	if err != nil {
+		t.Fatalf("el APK con vista retirada no se ejecuta: %v", err)
+	}
+	retirada := 0
+	for _, row := range modelo.Ejecucion.OyentesEvento {
+		if row.Metodo == "onClick" && row.ClaseOyente != "" && !row.Seleccionable {
+			retirada++
+			if row.MotivoNoSeleccion != "vista-sin-ruta-activa" &&
+				row.MotivoNoSeleccion != "id-de-vista-duplicado-sin-ruta-de-instancia" {
+				t.Errorf("la vista retirada no explica la falta de destino: %+v", row)
+			}
+		}
+	}
+	if retirada != 1 {
+		t.Errorf("se esperó una fila informativa no seleccionable para la instancia retirada, hay %d: %+v",
+			retirada, modelo.Ejecucion.OyentesEvento)
+	}
+}

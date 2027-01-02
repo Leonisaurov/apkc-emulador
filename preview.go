@@ -2495,6 +2495,9 @@ func preparaVistasDelLayout(m *maquinaDalvik, zr *zip.Reader, tabla *tablaRecurs
 		return
 	}
 	textos := map[uint32]string{}
+	idsLayout := map[uint32]bool{}
+	idsLayoutDuplicados := map[uint32]bool{}
+	cuentasID := map[uint32]int{}
 	if m.attributeSetsDeLayout == nil {
 		m.attributeSetsDeLayout = map[uint32]*objetoDalvik{}
 	}
@@ -2528,6 +2531,13 @@ func preparaVistasDelLayout(m *maquinaDalvik, zr *zip.Reader, tabla *tablaRecurs
 		var vistaID uint32
 		if conID {
 			vistaID = id.datos
+			if vistaID != 0 {
+				cuentasID[vistaID]++
+				idsLayout[vistaID] = true
+				if cuentasID[vistaID] > 1 {
+					idsLayoutDuplicados[vistaID] = true
+				}
+			}
 		}
 		attributeSet := &objetoDalvik{clase: "Landroid/util/AttributeSet;", campos: camposAttributeSet, id: vistaID}
 		if conID && id.datos != 0 {
@@ -2582,6 +2592,8 @@ func preparaVistasDelLayout(m *maquinaDalvik, zr *zip.Reader, tabla *tablaRecurs
 		}
 	}
 	recorre(raiz)
+	m.idsLayout = idsLayout
+	m.idsLayoutDuplicados = idsLayoutDuplicados
 	m.siembraTextosDelLayout(textos)
 	tipos, marcas, grupos := estadoDeMarcasDelLayout(raiz)
 	m.siembraMarcas(marcas, grupos, tipos)
@@ -2590,6 +2602,88 @@ func preparaVistasDelLayout(m *maquinaDalvik, zr *zip.Reader, tabla *tablaRecurs
 // estadoDeMarcasDelLayout lee del layout lo que el inflado deja en las vistas marcables: el tipo de
 // cada vista con id —para poder rechazar por nombre una orden que no le corresponde—, el
 // `android:checked` de cada una y los RadioButton de cada RadioGroup, con su `android:checkedButton`.
+type declaracionOnClickLayout struct {
+	id     uint32
+	metodo string
+}
+
+// analizaOnClicksDelLayout valida en una copia lógica el conjunto completo de callbacks XML antes
+// de que un hot swap toque la sesión viva. También devuelve los ids duplicados: la ejecución puede
+// conservarlos, pero el inspector no debe afirmar que un id selecciona una instancia concreta.
+func analizaOnClicksDelLayout(m *maquinaDalvik, zr *zip.Reader, tabla *tablaRecursos, layout string, actividad string) ([]declaracionOnClickLayout, map[uint32]bool, map[uint32]bool, error) {
+	ids, duplicados := map[uint32]bool{}, map[uint32]bool{}
+	if m == nil || m.contenidoProgramatico() != nil {
+		return nil, ids, duplicados, nil
+	}
+	ruta, err := rutaDelLayoutDeLaActividad(tabla, zr, layout, m.layoutID, actividad)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	if ruta == "" {
+		return nil, nil, nil, fmt.Errorf("el APK nuevo no contiene el layout activo %q", layout)
+	}
+	datos, err := entradaDeZip(zr, ruta)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	axml, err := leeAXML(datos)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	ctx := &contextoVista{axml: axml, tabla: tabla}
+	raiz, err := ctx.arbol()
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	declaracionesPorID := map[uint32]string{}
+	cuentas := map[uint32]int{}
+	var recorre func(*elementoLeido) error
+	recorre = func(e *elementoLeido) error {
+		if id, ok := e.atributo(uriDeRecursos, "id"); ok && id.datos != 0 {
+			cuentas[id.datos]++
+			ids[id.datos] = true
+			if cuentas[id.datos] > 1 {
+				duplicados[id.datos] = true
+			}
+		}
+		if valor, ok := e.atributo(uriDeRecursos, "onClick"); ok {
+			metodo := strings.TrimSpace(ctx.texto(valor))
+			if metodo != "" {
+				id, tieneID := e.atributo(uriDeRecursos, "id")
+				if !tieneID || id.datos == 0 {
+					return fmt.Errorf("android:onClick=%q en un %s sin android:id", metodo, e.nombre)
+				}
+				if _, motivo := m.validaOnClickDeclarativo(metodo); motivo != "" {
+					return fmt.Errorf("%s", motivo)
+				}
+				if anterior, existe := declaracionesPorID[id.datos]; existe && anterior != metodo {
+					return fmt.Errorf("android:onClick en id %#08x tiene declaraciones duplicadas y distintas", id.datos)
+				}
+				declaracionesPorID[id.datos] = metodo
+			}
+		}
+		for _, hijo := range e.hijos {
+			if err := recorre(hijo); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	if err := recorre(raiz); err != nil {
+		return nil, nil, nil, err
+	}
+	declaraciones := make([]declaracionOnClickLayout, 0, len(declaracionesPorID))
+	idsClick := make([]uint32, 0, len(declaracionesPorID))
+	for id := range declaracionesPorID {
+		idsClick = append(idsClick, id)
+	}
+	sort.Slice(idsClick, func(i, j int) bool { return idsClick[i] < idsClick[j] })
+	for _, id := range idsClick {
+		declaraciones = append(declaraciones, declaracionOnClickLayout{id: id, metodo: declaracionesPorID[id]})
+	}
+	return declaraciones, ids, duplicados, nil
+}
+
 func estadoDeMarcasDelLayout(raiz *elementoLeido) (map[uint32]string, map[uint32]bool, map[uint32][]uint32) {
 	tipos := map[uint32]string{}
 	marcas := map[uint32]bool{}
