@@ -290,6 +290,21 @@ type oyenteVista struct {
 	IDRef string `json:"idRef,omitempty"`
 }
 
+// listenerEventoVista es una descripción de solo lectura de un callback efectivo. La ubicación
+// solo se publica cuando se deriva del método DEX resuelto y de su debug_info_item.
+type listenerEventoVista struct {
+	ID          string `json:"id,omitempty"`
+	IDRef       string `json:"idRef"`
+	Evento      string `json:"evento"`
+	Origen      string `json:"origen"`
+	ClaseOyente string `json:"claseOyente,omitempty"`
+	Clase       string `json:"clase,omitempty"`
+	Metodo      string `json:"metodo,omitempty"`
+	Proto       string `json:"proto,omitempty"`
+	Archivo     string `json:"archivo,omitempty"`
+	Linea       int32  `json:"linea,omitempty"`
+}
+
 // filaPintada es una fila que devolvió el `getView` del adaptador del proyecto: el layout del que
 // salió cuando lo infló (`layoutID`) o el tipo de la vista creada en código, y los textos que el
 // propio `getView` escribió en las vistas con id de la fila. El modelo arma con esto los hijos del
@@ -351,15 +366,17 @@ type terminalVista struct {
 // intérprete sigue siendo útil, y el consumidor tiene que poder distinguir «no hay clases.dex» de
 // «el onCreate falló».
 type resultadoEjecucion struct {
-	Actividad             string         `json:"actividad,omitempty"`
-	Metodo                string         `json:"metodo,omitempty"`
-	Pasos                 int            `json:"pasos"`
-	RadioTurnosPendientes *int           `json:"radioTurnosPendientes,omitempty"`
-	Interacciones         int            `json:"interacciones,omitempty"`
-	Capturas              []capturaTexto `json:"capturas,omitempty"`
-	Consola               []lineaConsola `json:"consola,omitempty"`
-	Oyentes               []oyenteVista  `json:"oyentes,omitempty"`
-	Pulsaciones           []string       `json:"pulsaciones,omitempty"`
+	Actividad             string                `json:"actividad,omitempty"`
+	Metodo                string                `json:"metodo,omitempty"`
+	Pasos                 int                   `json:"pasos"`
+	RadioTurnosPendientes *int                  `json:"radioTurnosPendientes,omitempty"`
+	Interacciones         int                   `json:"interacciones,omitempty"`
+	Capturas              []capturaTexto        `json:"capturas,omitempty"`
+	Consola               []lineaConsola        `json:"consola,omitempty"`
+	Oyentes               []oyenteVista         `json:"oyentes,omitempty"`
+	OyentesEvento         []listenerEventoVista `json:"oyentes_evento,omitempty"`
+	GeneracionOyentes     uint64                `json:"generacion_oyentes,omitempty"`
+	Pulsaciones           []string              `json:"pulsaciones,omitempty"`
 	// Escrituras es el guion de `--escribir` entregado, en orden; Marcas y Pistas son el estado que
 	// dejó en las vistas que lo declaran o lo tocaron, para que el modelo y el render lo enseñen.
 	Escrituras []string       `json:"escrituras,omitempty"`
@@ -563,6 +580,9 @@ type objetoDalvik struct {
 	tags   map[int32]any
 	cadena *strings.Builder
 	oyente any
+	// oyenteProgramatico registra que la app llamó setOnClickListener aunque pasara null. Android
+	// no vuelve entonces al android:onClick que había declarado el layout.
+	oyenteProgramatico bool
 	// marcado es el estado de un CompoundButton y `marcadoPuesto` recuerda si alguien lo fijó (la
 	// siembra del layout, un `setChecked` o un toque); sin ese segundo campo no se distingue un
 	// «sin marcar» de un «nadie dijo nada» a la hora de sembrar.
@@ -1509,9 +1529,10 @@ type maquinaDalvik struct {
 	// avisosRecortados cuenta los avisos distintos que NO cupieron en `avisosMaximos`. El modelo
 	// publica al final un marcador sintético con este número: sin él, un registro recortado
 	// parecería completo y una aproximación podría confundirse con una ejecución cubierta.
-	avisosRecortados int
-	layoutID         uint32
-	oyentes          []oyenteRegistrado
+	avisosRecortados  int
+	layoutID          uint32
+	oyentes           []oyenteRegistrado
+	generacionOyentes uint64
 	// conexiones son los ServiceConnection activos de esta actividad. El servicio y su binder viven
 	// en programaDalvik; esta lista solo conserva el dueño del callback para `unbindService`.
 	conexiones []*objetoDalvik
@@ -6511,6 +6532,8 @@ func ejecutaOnCreateConEventosConRom(dxs []*dexFile, tabla *tablaRecursos, activ
 	res.Actividad = claseCorta(m.claseActividad())
 	res.Capturas = m.capturas
 	res.Oyentes = m.oyentesDeVista()
+	res.OyentesEvento = m.oyentesEventoDeVista()
+	res.GeneracionOyentes = m.generacionOyentes
 	res.Marcas = m.marcasDeVista()
 	res.Pistas = m.pistasDeVista()
 	res.Recursos = m.recursosDeVista()
@@ -7219,7 +7242,7 @@ func (m *maquinaDalvik) oyentesDeVista() []oyenteVista {
 	salida := []oyenteVista{}
 	for _, reg := range m.oyentes {
 		vista, ok := reg.vista.(*objetoDalvik)
-		if !ok || vista.id == 0 || oídos[vista.id] {
+		if !ok || vista.id == 0 || esNuloDalvikRef(reg.oyente) || oídos[vista.id] {
 			continue
 		}
 		oídos[vista.id] = true
@@ -7237,6 +7260,97 @@ func (m *maquinaDalvik) oyentesDeVista() []oyenteVista {
 		}
 	}
 	return salida
+}
+
+// oyentesEventoDeVista publica solo las instancias efectivas que el modelo puede demostrar. No
+// ejecuta callbacks; la clase, firma y ubicación vienen del método DEX que el despacho resolvería.
+func (m *maquinaDalvik) oyentesEventoDeVista() []listenerEventoVista {
+	if m == nil {
+		return nil
+	}
+	salida := []listenerEventoVista{}
+	for _, reg := range m.oyentes {
+		vista, ok := reg.vista.(*objetoDalvik)
+		if !ok || vista.id == 0 || esNuloDalvikRef(reg.oyente) {
+			continue
+		}
+		claseOyente, clase, metodo, proto, evento, origen := "", "", "", "", "click", "setOnClickListener"
+		if reg.metodo != "" {
+			evento, origen = "click", "android:onClick"
+			claseOyente, clase = m.claseActividad(), m.claseActividad()
+			metodo, proto = reg.metodo, "(Landroid/view/View;)V"
+		} else {
+			obj, ok := reg.oyente.(*objetoDalvik)
+			if !ok {
+				continue
+			}
+			claseOyente = obj.claseConcreta
+			if claseOyente == "" {
+				claseOyente = obj.clase
+			}
+			clase = claseOyente
+			metodo, proto = "onClick", "(Landroid/view/View;)V"
+		}
+		met := m.buscaMetodo(clase, metodo, proto)
+		if met == nil || met.item == nil {
+			continue
+		}
+		salida = append(salida, m.filaListener(vista, evento, origen, claseOyente, met))
+	}
+	for _, vista := range m.vistas {
+		if vista == nil || vista.id == 0 {
+			continue
+		}
+		for _, valor := range vista.vigilantesTexto {
+			obj, ok := valor.(*objetoDalvik)
+			if !ok {
+				continue
+			}
+			claseOyente := obj.claseConcreta
+			if claseOyente == "" {
+				claseOyente = obj.clase
+			}
+			for _, cb := range []struct{ evento, metodo, proto string }{
+				{"beforeTextChanged", "beforeTextChanged", "(Ljava/lang/CharSequence;III)V"},
+				{"onTextChanged", "onTextChanged", "(Ljava/lang/CharSequence;III)V"},
+				{"afterTextChanged", "afterTextChanged", "(Landroid/text/Editable;)V"},
+			} {
+				if met := m.buscaMetodo(claseOyente, cb.metodo, cb.proto); met != nil && met.item != nil {
+					salida = append(salida, m.filaListener(vista, cb.evento, "addTextChangedListener", claseOyente, met))
+				}
+			}
+		}
+	}
+	sort.SliceStable(salida, func(i, j int) bool {
+		if salida[i].IDRef != salida[j].IDRef {
+			return salida[i].IDRef < salida[j].IDRef
+		}
+		if salida[i].Evento != salida[j].Evento {
+			return salida[i].Evento < salida[j].Evento
+		}
+		if salida[i].Clase != salida[j].Clase {
+			return salida[i].Clase < salida[j].Clase
+		}
+		return salida[i].Metodo < salida[j].Metodo
+	})
+	return salida
+}
+
+func (m *maquinaDalvik) filaListener(vista *objetoDalvik, evento, origen, claseOyente string, met *metodoDalvik) listenerEventoVista {
+	fila := listenerEventoVista{IDRef: fmt.Sprintf("%#08x", vista.id), Evento: evento, Origen: origen,
+		ClaseOyente: claseOyente, Clase: met.declarante, Metodo: met.nombre, Proto: met.proto}
+	if m.tabla != nil {
+		if tipo, clave, ok := m.tabla.nombreDeId(vista.id); ok {
+			fila.ID = tipo + "/" + clave
+		}
+	}
+	if met.dex != nil && met.item != nil {
+		archivo, ok := archivoFuenteDex(met.dex, met.declarante)
+		if linea, archivo, ok := posicionTrazaDalvik(met.dex, met.item, 0, archivo, ok); ok && linea > 0 {
+			fila.Archivo, fila.Linea = archivo, linea
+		}
+	}
+	return fila
 }
 
 // listaDeOyentes arma el final del mensaje de error con lo que sí se puede pulsar; sin nada, lo dice.
@@ -8602,10 +8716,11 @@ func (m *maquinaDalvik) registraOnClickDeclarativo(id uint32, nombre string) str
 		return fmt.Sprintf("android:onClick=%q y %s no tiene %s(View)", nombre,
 			claseCorta(m.claseActividad()), nombre)
 	}
-	// precedencia de Android: el inflado enlaza el `android:onClick` y el `setOnClickListener` que
-	// corre después en `onCreate` lo sustituye. Este enlace se hace con la actividad ya creada, así
-	// que un oyente programático sobre la misma vista es el que manda y el del XML no se enlaza
-	// (`metodo` vacío distingue el programático del declarativo).
+	// Precedencia de Android: si la app llamó setOnClickListener, incluso con null, el enlace XML
+	// queda sustituido. Un null explícito no debe hacer reaparecer android:onClick.
+	if vista := m.vista(id); vista.oyenteProgramatico {
+		return ""
+	}
 	for _, reg := range m.oyentes {
 		if reg.metodo != "" {
 			continue
@@ -8616,6 +8731,7 @@ func (m *maquinaDalvik) registraOnClickDeclarativo(id uint32, nombre string) str
 	}
 	vista := m.vista(id)
 	m.oyentes = append(m.oyentes, oyenteRegistrado{oyente: m.actividad, vista: vista, metodo: nombre})
+	m.generacionOyentes++
 	return ""
 }
 
@@ -20797,8 +20913,27 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 	case "setOnClickListener":
 		if len(vals) == 1 {
 			if o := obj; o != nil {
-				o.oyente = vals[0]
-				m.oyentes = append(m.oyentes, oyenteRegistrado{oyente: vals[0], vista: o})
+				nulo := esNuloDalvikRef(vals[0])
+				if nulo {
+					o.oyente = nil
+				} else {
+					o.oyente = vals[0]
+				}
+				o.oyenteProgramatico = true
+				m.oyentes = slices.DeleteFunc(m.oyentes, func(reg oyenteRegistrado) bool {
+					vista, ok := reg.vista.(*objetoDalvik)
+					if !ok {
+						return false
+					}
+					if o.id != 0 {
+						return vista.id == o.id
+					}
+					return vista == o
+				})
+				if !nulo {
+					m.oyentes = append(m.oyentes, oyenteRegistrado{oyente: vals[0], vista: o})
+				}
+				m.generacionOyentes++
 			}
 			return nil, true, nil
 		}
@@ -22081,6 +22216,18 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 		// veces, que es lo que hace el framework con una lista de listeners
 		if len(vals) == 1 && obj != nil && esVista() {
 			obj.vigilantesTexto = append(obj.vigilantesTexto, vals[0])
+			m.generacionOyentes++
+			return nil, true, nil
+		}
+	case "removeTextChangedListener":
+		if len(vals) == 1 && obj != nil && esVista() {
+			for i, listener := range obj.vigilantesTexto {
+				if listener == vals[0] {
+					obj.vigilantesTexto = append(obj.vigilantesTexto[:i], obj.vigilantesTexto[i+1:]...)
+					m.generacionOyentes++
+					break
+				}
+			}
 			return nil, true, nil
 		}
 	case "isChecked":

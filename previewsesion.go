@@ -659,6 +659,8 @@ func (s *sesionPreview) actualizaRes() {
 	res.Pantallas = append([]string(nil), s.pantallas...)
 	res.Capturas = append([]capturaTexto(nil), m.capturas...)
 	res.Oyentes = m.oyentesDeVista()
+	res.OyentesEvento = m.oyentesEventoDeVista()
+	res.GeneracionOyentes = m.generacionOyentes
 	res.Marcas = m.marcasDeVista()
 	res.Pistas = m.pistasDeVista()
 	res.Recursos = m.recursosDeVista()

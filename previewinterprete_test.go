@@ -1208,6 +1208,16 @@ func TestElPreviewEnlazaElOnClickDeclarativoDelLayout(t *testing.T) {
 		reposo.Ejecucion.Oyentes[0].IDRef != "0x7f010000" {
 		t.Fatalf("los oyentes declarativos son %+v y se esperaba id/pulsar", reposo.Ejecucion.Oyentes)
 	}
+	if len(reposo.Ejecucion.OyentesEvento) != 1 {
+		t.Fatalf("la inspección de evento no publica el callback XML efectivo: %+v", reposo.Ejecucion.OyentesEvento)
+	}
+	callback := reposo.Ejecucion.OyentesEvento[0]
+	if callback.ID != "id/pulsar" || callback.Evento != "click" || callback.Origen != "android:onClick" ||
+		callback.Metodo != "sumar" || callback.Proto != "(Landroid/view/View;)V" ||
+		callback.Clase != "Lcom/hola/contador/MainActivity;" || callback.ClaseOyente != callback.Clase ||
+		callback.Archivo != "MainActivity.java" || callback.Linea < 1 {
+		t.Errorf("la inspección perdió identidad DEX o ubicación XML: %+v", callback)
+	}
 	if len(reposo.Ejecucion.Avisos) != 0 {
 		t.Errorf("el enlace dejó avisos: %v", reposo.Ejecucion.Avisos)
 	}
@@ -1587,6 +1597,11 @@ public class MainActivity extends Activity {
         total = (TextView) findViewById(R.id.total);
         findViewById(R.id.pulsar).setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
+                total.setText("Primero");
+            }
+        });
+        findViewById(R.id.pulsar).setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
                 total.setText("Programatico");
             }
         });
@@ -1631,6 +1646,16 @@ func TestElPreviewOnClickProgramaticoGanaAlDelLayout(t *testing.T) {
 	if len(reposo.Ejecucion.Oyentes) != 1 || reposo.Ejecucion.Oyentes[0].ID != "id/pulsar" {
 		t.Fatalf("los oyentes publicados son %+v y se esperaba solo id/pulsar", reposo.Ejecucion.Oyentes)
 	}
+	if len(reposo.Ejecucion.OyentesEvento) != 1 {
+		t.Fatalf("la inspección no dejó solo el callback programático: %+v", reposo.Ejecucion.OyentesEvento)
+	}
+	callback := reposo.Ejecucion.OyentesEvento[0]
+	if callback.Origen != "setOnClickListener" || callback.Metodo != "onClick" ||
+		callback.Proto != "(Landroid/view/View;)V" || !strings.Contains(callback.Clase, "MainActivity$") ||
+		callback.ClaseOyente != callback.Clase ||
+		callback.Archivo != "MainActivity.java" || callback.Linea < 1 {
+		t.Errorf("la inspección del callback programático es incompleta: %+v", callback)
+	}
 	if avisos := reposo.Ejecucion.Avisos; len(avisos) != 0 {
 		t.Errorf("la precedencia dejó avisos: %v", avisos)
 	}
@@ -1644,6 +1669,59 @@ func TestElPreviewOnClickProgramaticoGanaAlDelLayout(t *testing.T) {
 	}
 	if uno.Ejecucion.Interacciones != 1 {
 		t.Errorf("las interacciones son %d y se entregó un solo clic", uno.Ejecucion.Interacciones)
+	}
+}
+
+func TestSetOnClickListenerNullQuitaElDeclarativoYNoSeInvoca(t *testing.T) {
+	const fuente = `package com.hola.contador;
+import android.app.*;
+import android.os.*;
+import android.view.*;
+import android.widget.*;
+public class MainActivity extends Activity {
+    TextView total;
+    public void onCreate(Bundle state) {
+        super.onCreate(state);
+        setContentView(R.layout.main);
+        total = (TextView) findViewById(R.id.total);
+        findViewById(R.id.pulsar).setOnClickListener(null);
+    }
+    public void sumar(View view) { total.setText("NO DEBE CORRER"); }
+}
+`
+	manifiesto, err := escribeAXML(manifiestoConActividad(".MainActivity"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	layout, err := escribeAXML(layoutConOnClickDeclarativo())
+	if err != nil {
+		t.Fatal(err)
+	}
+	arsc, err := escribeTablaRecursos(tablaDelContador())
+	if err != nil {
+		t.Fatal(err)
+	}
+	apk := zipDeEntradas(t, map[string][]byte{
+		"AndroidManifest.xml": manifiesto,
+		"resources.arsc":      arsc,
+		"res/layout/main.xml": layout,
+		"classes.dex": dexDeFuentes(t,
+			fuenteJava{nombre: "R.java", contenido: rContador(t)},
+			fuenteJava{nombre: "MainActivity.java", contenido: fuente}),
+	})
+	modelo, err := modeloVistaDeAPKConPulsos(apk, "", true, nil)
+	if err != nil {
+		t.Fatalf("el APK con listener null no se ejecuta: %v", err)
+	}
+	if modelo.Ejecucion == nil || len(modelo.Ejecucion.Oyentes) != 0 || len(modelo.Ejecucion.OyentesEvento) != 0 ||
+		modelo.Ejecucion.GeneracionOyentes == 0 {
+		t.Fatalf("el listener null dejó un callback efectivo: %+v", modelo.Ejecucion)
+	}
+	if got := modelo.Raiz.Hijos[0].TextoDinamico; got != "" {
+		t.Errorf("la declaración XML resurgió después de setOnClickListener(null): %q", got)
+	}
+	if strings.Contains(strings.Join(modelo.Ejecucion.Avisos, "\n"), "no es un objeto del dex") {
+		t.Errorf("se intentó invocar un listener null: %v", modelo.Ejecucion.Avisos)
 	}
 }
 
@@ -3813,5 +3891,163 @@ func TestD16HandlerQueueIdentity(t *testing.T) {
 	}
 	if _, _, e = m.asyncHandlerD16("("+looperD16+")"+handlerD16, []any{nil}); e == nil {
 		t.Fatal("null looper accepted")
+	}
+}
+
+const fuenteListenersDeTexto = `package com.hola.contador;
+import android.app.*;
+import android.os.*;
+import android.text.*;
+import android.view.*;
+import android.widget.*;
+public class MainActivity extends Activity {
+    EditText nombre;
+    TextWatcher primero;
+    TextWatcher segundo;
+    public void onCreate(Bundle state) {
+        super.onCreate(state);
+        setContentView(R.layout.main);
+        nombre = (EditText) findViewById(R.id.nombre);
+        primero = new TextWatcher() {
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) { System.out.println("A-before"); }
+            public void onTextChanged(CharSequence s, int start, int before, int count) { System.out.println("A-on"); }
+            public void afterTextChanged(Editable s) { System.out.println("A-after"); }
+        };
+        segundo = new TextWatcher() {
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) { System.out.println("B-before"); }
+            public void onTextChanged(CharSequence s, int start, int before, int count) { System.out.println("B-on"); }
+            public void afterTextChanged(Editable s) { System.out.println("B-after"); }
+        };
+        nombre.addTextChangedListener(primero);
+        nombre.addTextChangedListener(segundo);
+        nombre.removeTextChangedListener(primero);
+    }
+}
+`
+
+func TestListenerEventoEsSnapshotReadOnlyYQuitarTextWatcherEsEfectivo(t *testing.T) {
+	manifiesto, err := escribeAXML(manifiestoConActividad(".MainActivity"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	layout, err := escribeAXML(layoutDeEntrada())
+	if err != nil {
+		t.Fatal(err)
+	}
+	tabla := tablaDeEntrada()
+	arsc, err := escribeTablaRecursos(tabla)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := rDeTabla(tabla)
+	if err != nil {
+		t.Fatal(err)
+	}
+	apk := zipDeEntradas(t, map[string][]byte{
+		"AndroidManifest.xml": manifiesto,
+		"resources.arsc":      arsc,
+		"res/layout/main.xml": layout,
+		"classes.dex": dexDeFuentes(t,
+			fuenteJava{nombre: "R.java", contenido: r},
+			fuenteJava{nombre: "MainActivity.java", contenido: fuenteListenersDeTexto}),
+	})
+	reposo, err := modeloVistaDeAPKConEventos(apk, "", true, nil)
+	if err != nil {
+		t.Fatalf("el APK fixture no se ejecutó: %v", err)
+	}
+	if reposo.Ejecucion == nil {
+		t.Fatal("no hay resultado de ejecución")
+	}
+	var textEvents []listenerEventoVista
+	for _, row := range reposo.Ejecucion.OyentesEvento {
+		if row.ID == "id/nombre" {
+			textEvents = append(textEvents, row)
+		}
+	}
+	if len(textEvents) != 3 {
+		t.Fatalf("se esperaban solo los 3 métodos del watcher restante, hay %+v", textEvents)
+	}
+	for _, row := range textEvents {
+		if row.Origen != "addTextChangedListener" || !strings.Contains(row.Clase, "MainActivity$") ||
+			row.ClaseOyente != row.Clase ||
+			row.Archivo != "MainActivity.java" || row.Linea < 1 {
+			t.Errorf("fila de watcher sin clase DEX o ubicación exacta: %+v", row)
+		}
+	}
+	for _, want := range []string{"beforeTextChanged", "onTextChanged", "afterTextChanged"} {
+		found := false
+		for _, row := range textEvents {
+			if row.Metodo == want {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("no se publicó el método efectivo %s: %+v", want, textEvents)
+		}
+	}
+	antes := reposo.Ejecucion.GeneracionOyentes
+	conTeclado, err := modeloVistaDeAPKConEventos(apk, "", true, []eventoUsuario{{Tipo: "escribir", Dato: "id/nombre/hola"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if conTeclado.Ejecucion.GeneracionOyentes != antes {
+		t.Errorf("leer o entregar texto cambió la generación de registros: %d -> %d", antes, conTeclado.Ejecucion.GeneracionOyentes)
+	}
+	consola := consolaDeEntrada(conTeclado.Ejecucion)
+	if strings.Contains(consola, "A-") || !strings.Contains(consola, "B-before") ||
+		!strings.Contains(consola, "B-on") || !strings.Contains(consola, "B-after") {
+		t.Errorf("removeTextChangedListener no quitó solo A: %q", consola)
+	}
+	sesion, err := nuevaSesionPreview(apk, "", "")
+	if err != nil {
+		t.Fatalf("la sesión viva del APK fixture no inicia: %v", err)
+	}
+	sesion.actualizaRes()
+	primeraGeneracion, primeraCantidad := sesion.res.GeneracionOyentes, len(sesion.res.OyentesEvento)
+	sesion.actualizaRes()
+	if primeraCantidad != 3 || len(sesion.res.OyentesEvento) != primeraCantidad ||
+		sesion.res.GeneracionOyentes != primeraGeneracion {
+		t.Errorf("dos lecturas de una sesión cambiaron o duplicaron listeners: primero=%d/%d ahora=%d/%d",
+			primeraGeneracion, primeraCantidad, sesion.res.GeneracionOyentes, len(sesion.res.OyentesEvento))
+	}
+}
+
+func TestListenerEventoNoAnunciaAndroidOnClickSinMetodoResoluble(t *testing.T) {
+	const fuente = `package com.hola.contador;
+import android.app.*;
+import android.os.*;
+public class MainActivity extends Activity {
+    public void onCreate(Bundle state) { super.onCreate(state); setContentView(R.layout.main); }
+}
+`
+	manifiesto, err := escribeAXML(manifiestoConActividad(".MainActivity"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	layout, err := escribeAXML(layoutConOnClickDeclarativo())
+	if err != nil {
+		t.Fatal(err)
+	}
+	arsc, err := escribeTablaRecursos(tablaDelContador())
+	if err != nil {
+		t.Fatal(err)
+	}
+	apk := zipDeEntradas(t, map[string][]byte{
+		"AndroidManifest.xml": manifiesto,
+		"resources.arsc":      arsc,
+		"res/layout/main.xml": layout,
+		"classes.dex": dexDeFuentes(t,
+			fuenteJava{nombre: "R.java", contenido: rContador(t)},
+			fuenteJava{nombre: "MainActivity.java", contenido: fuente}),
+	})
+	modelo, err := modeloVistaDeAPKConPulsos(apk, "", true, nil)
+	if err != nil {
+		t.Fatalf("el APK con callback XML inválido no se inspecciona: %v", err)
+	}
+	if modelo.Ejecucion == nil || len(modelo.Ejecucion.OyentesEvento) != 0 || len(modelo.Ejecucion.Oyentes) != 0 {
+		t.Fatalf("se anunció un callback XML que no se resolvió: %+v", modelo.Ejecucion)
+	}
+	if len(modelo.Ejecucion.Avisos) == 0 || !strings.Contains(strings.Join(modelo.Ejecucion.Avisos, "\n"), "android:onClick") {
+		t.Errorf("faltó diagnóstico del método XML inválido: %+v", modelo.Ejecucion.Avisos)
 	}
 }
