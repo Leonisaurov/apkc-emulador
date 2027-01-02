@@ -1503,3 +1503,21 @@ func TestIntercambioNativoConfinado(t *testing.T) {
 		}
 	}
 }
+
+// The adapter's first empty model request must retain the boot result;
+// subsequent successful actions must not carry the old error forward.
+func TestLaSesionPublicaErrorInicialUnaVez(t *testing.T) {
+	s := sesionDelContador(t)
+	s.res.Error = "fallo de inicio publicado por el modelo"
+	linea, codigo := entrega(t, s, "inicio", nil)
+	if codigo != 0 || !strings.Contains(linea, "fallo de inicio publicado por el modelo") {
+		t.Fatal(codigo, linea)
+	}
+	linea, codigo = entrega(t, s, "clic", []string{"--pulsar", "id/pulsar"})
+	if codigo != 0 || strings.Contains(linea, "fallo de inicio publicado por el modelo") {
+		t.Fatal(codigo, linea)
+	}
+	if totalDe(t, linea) != "Pulsos: 1" {
+		t.Fatal(linea)
+	}
+}

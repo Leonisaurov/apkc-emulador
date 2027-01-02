@@ -23,6 +23,7 @@ import (
 
 // sesionPreview es el estado que sobrevive a todas las órdenes de una instancia.
 type sesionPreview struct {
+	publicadaInicial bool
 	radioCooperativa bool
 	radioCerrada     bool
 	datos            []byte
@@ -981,6 +982,12 @@ func clonaConcedidos(m map[string]bool) map[string]bool {
 // publica el fin de orden una sola vez, después de la línea para que consola.volcar() la vea.
 // Nunca llama a salir: el wrapper es el único que puede hacerlo.
 func (s *sesionPreview) ejecutaOrden(id any, argv []string, escribir func(string)) int {
+	// The first empty order publishes the result of onCreate/onResume; do
+	// not erase an initial guest error while constructing its visual model.
+	errorArranque := ""
+	if !s.publicadaInicial && len(argv) == 0 && s.res != nil {
+		errorArranque = s.res.Error
+	}
 	publica := func(codigo int) {
 		if s.publica != nil {
 			s.publica(id, codigo)
@@ -1138,10 +1145,14 @@ func (s *sesionPreview) ejecutaOrden(id any, argv []string, escribir func(string
 			}
 		}
 	}
+	if errorArranque != "" && modelo.Ejecucion != nil && modelo.Ejecucion.Error == "" {
+		modelo.Ejecucion.Error = errorArranque
+	}
 	datos, err := json.Marshal(modelo)
 	if err != nil {
 		return falla(err.Error())
 	}
+	s.publicadaInicial = true
 	escribir(string(datos))
 	if fallo != nil {
 		publica(2)
