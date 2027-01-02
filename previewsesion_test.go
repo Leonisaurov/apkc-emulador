@@ -1480,3 +1480,26 @@ func TestOrdenNativaEventosDeParidad(t *testing.T) {
 		}
 	}
 }
+
+func TestIntercambioNativoConfinado(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("APKC_INTERCAMBIOS_ROOT", dir)
+	id := "0123456789abcdef0123456789abcdef.dex"
+	if err := os.WriteFile(filepath.Join(dir, id), []byte("dex-fixture"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if !ordenNativaValida([]string{"--intercambiar", "Lx/y;=" + id}) {
+		t.Fatal("token válido rechazado")
+	}
+	if data, e := leeIntercambioAutorizado(id, ".dex"); e != nil || string(data) != "dex-fixture" {
+		t.Fatal(data, e)
+	}
+	for _, p := range []string{"/etc/passwd", "../" + id, "bad.dex", "0123456789abcdef0123456789abcdef.apk"} {
+		if ordenNativaValida([]string{"--intercambiar", "Lx/y;=" + p}) {
+			t.Fatal("ruta aceptada", p)
+		}
+		if _, e := leeIntercambioAutorizado(p, ".dex"); e == nil {
+			t.Fatal("ruta leída", p)
+		}
+	}
+}

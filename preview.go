@@ -374,15 +374,16 @@ type modeloVista struct {
 	Version         string `json:"version,omitempty"`
 	// Nombre y VersionCode solo se publican en --sin-ejecutar. La importación usa esa salida
 	// para registrar metadata del APK antes de la primera ejecución de onCreate.
-	Nombre        string                `json:"nombre,omitempty"`
-	VersionCode   int32                 `json:"versionCode,omitempty"`
-	Actividad     string                `json:"actividad,omitempty"`
-	Layout        string                `json:"layout"`
-	Pantalla      rectVista             `json:"pantalla"`
-	Configuracion *configuracionPreview `json:"configuracion,omitempty"`
-	Aproximado    bool                  `json:"aproximado"`
-	Nodos         int                   `json:"nodos"`
-	Ejecucion     *resultadoEjecucion   `json:"ejecucion,omitempty"`
+	Nombre             string                `json:"nombre,omitempty"`
+	VersionCode        int32                 `json:"versionCode,omitempty"`
+	PermisosDeclarados []string              `json:"permisosDeclarados,omitempty"`
+	Actividad          string                `json:"actividad,omitempty"`
+	Layout             string                `json:"layout"`
+	Pantalla           rectVista             `json:"pantalla"`
+	Configuracion      *configuracionPreview `json:"configuracion,omitempty"`
+	Aproximado         bool                  `json:"aproximado"`
+	Nodos              int                   `json:"nodos"`
+	Ejecucion          *resultadoEjecucion   `json:"ejecucion,omitempty"`
 	// DexCargados contiene las entradas DEX que el lector abrió y parseó correctamente, en el orden
 	// numérico de ART. No significa que todas sus instrucciones se hayan ejecutado.
 	DexCargados []string `json:"dexCargados,omitempty"`
@@ -1983,7 +1984,7 @@ func eventoDeIntercambio(valor string) (eventoUsuario, error) {
 	if err != nil {
 		return eventoUsuario{}, err
 	}
-	datos, err := os.ReadFile(ruta)
+	datos, err := leeIntercambioAutorizado(ruta, ".dex")
 	if err != nil {
 		return eventoUsuario{}, fmt.Errorf("--intercambiar: %w", err)
 	}
@@ -2274,6 +2275,10 @@ func modeloVistaDeAPKConOpciones(datos []byte, o opcionesPreview) (*modeloVista,
 	if o.sinEjecutar {
 		modelo.Nombre = etiquetaApp
 		modelo.VersionCode = versionCode
+		for nombre := range rom.declarados {
+			modelo.PermisosDeclarados = append(modelo.PermisosDeclarados, nombre)
+		}
+		sort.Strings(modelo.PermisosDeclarados)
 	}
 	temaManifiesto := temaDelManifiesto(arbolManifiesto, nombreActividad, modelo.Paquete, ctxManifiesto)
 	if tabla != nil {
@@ -4372,6 +4377,12 @@ func publicaContenidoProgramatico(modelo *modeloVista, m *maquinaDalvik, v *obje
 			if r >= l && b >= t {
 				n.Rect = rectVista{X: px + l, Y: py + t, Ancho: r - l, Alto: b - t}
 			}
+		}
+		// Publish the same measured geometry to the guest that is shown by the model.
+		// Programmatic views need this for touch dispatch, just like XML views.
+		if n.Visible && n.Rect.Ancho > 0 && n.Rect.Alto > 0 {
+			obj.anchoVista = int32(n.Rect.Ancho)
+			obj.altoVista = int32(n.Rect.Alto)
 		}
 		n.Clip = clip
 		childClip := clip

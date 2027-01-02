@@ -41,6 +41,7 @@ func previewSesion() {
 	id := set.String("sesion", "", "id de sesión")
 	rom := set.String("rom", "", "ROM con registro de APK")
 	locale := set.String("locale", "", "idioma")
+	perfilSistema := set.String("perfil-sistema", "", "perfil ZIP del sistema Android")
 	var permisos []string
 	set.Var(listaDePermisos{destino: &permisos}, "permiso", "permiso concedido")
 	if err := set.Parse(os.Args[2:]); err != nil || *id == "" || *id != os.Getenv("APKC_SESION_ID") || set.NArg() != 1 {
@@ -52,14 +53,14 @@ func previewSesion() {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(2)
 	}
-	s, err := nuevaSesionPreviewDelEntornoConOpciones(datos, opcionesPreview{rom: *rom, locale: *locale, permisos: permisos})
+	s, err := nuevaSesionPreviewDelEntornoConOpciones(datos, opcionesPreview{rom: *rom, locale: *locale, perfilSistema: *perfilSistema, permisos: permisos})
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(2)
 	}
 	aplicaPermisos(s.m.romActiva(), permisos)
 	scanner := bufio.NewScanner(os.Stdin)
-	scanner.Buffer(make([]byte, 4096), 256<<10)
+	scanner.Buffer(make([]byte, 4096), 2<<20)
 	enc := json.NewEncoder(os.Stdout)
 	for scanner.Scan() {
 		var orden struct {
@@ -71,8 +72,11 @@ func previewSesion() {
 			os.Exit(2)
 		}
 		// Las órdenes del escritorio solo entregan eventos y bloques del puente;
-		// no pueden cargar rutas del host, reemplazar dex ni escribir ROM.
+		// no pueden cargar rutas arbitrarias del host ni escribir ROM.
 		valida := ordenNativaValida(orden.Argv)
+		if len(orden.Argv) > 0 && (orden.Argv[0] == "--intercambiar" || orden.Argv[0] == "--intercambiar-recursos") && os.Getenv("APKC_INTERCAMBIOS_ROOT") == "" {
+			valida = false
+		}
 		var salida json.RawMessage
 		codigo := 2
 		if valida {

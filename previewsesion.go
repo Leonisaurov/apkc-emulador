@@ -11,6 +11,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"sort"
 	"strconv"
@@ -195,7 +196,7 @@ func extraeIntercambiarRecursos(argv []string) ([]string, []byte, error) {
 		if datos != nil {
 			return nil, nil, fmt.Errorf("--%s no se puede repetir en una misma orden", banderaIntercambiarRecursos)
 		}
-		leidos, err := os.ReadFile(valor)
+		leidos, err := leeIntercambioAutorizado(valor, ".apk")
 		if err != nil {
 			return nil, nil, fmt.Errorf("--%s: %w", banderaIntercambiarRecursos, err)
 		}
@@ -1150,7 +1151,7 @@ func ordenNativaValida(argv []string) bool {
 		return true
 	}
 	switch argv[0] {
-	case "--pulsar", "--escribir", "--avanzar", "--marcar", "--desmarcar", "--menu-item", "--arrastrar":
+	case "--pulsar", "--escribir", "--avanzar", "--marcar", "--desmarcar", "--menu-item", "--arrastrar", "--pty-escribir", "--pty-redimensionar":
 		return len(argv) == 2
 	case "--menu", "--recrear":
 		return len(argv) == 1
@@ -1158,7 +1159,72 @@ func ordenNativaValida(argv []string) bool {
 		return len(argv) == 3
 	case retirarArchivoCompartido:
 		return len(argv) == 2
+	case "--intercambiar":
+		if len(argv) != 2 && len(argv) != 4 {
+			return false
+		}
+		_, name, ok := strings.Cut(argv[1], "=")
+		if !ok || !nombreIntercambioSeguro(name, ".dex") {
+			return false
+		}
+		return len(argv) == 2 || argv[2] == "--intercambiar-recursos" && nombreIntercambioSeguro(argv[3], ".apk")
+	case "--intercambiar-recursos":
+		return len(argv) == 2 && nombreIntercambioSeguro(argv[1], ".apk")
 	default:
 		return false
 	}
+}
+
+// El escritorio sólo pasa identificadores de ficheros bajo un directorio
+// privado de la sesión. La CLI/Wasm conserva su ruta histórica cuando no hay
+// directorio de intercambio explícito.
+func nombreIntercambioSeguro(nombre, extension string) bool {
+	if len(nombre) != 32+len(extension) || !strings.HasSuffix(nombre, extension) {
+		return false
+	}
+	for _, c := range nombre[:32] {
+		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') {
+			return false
+		}
+	}
+	return true
+}
+func leeIntercambioAutorizado(nombre, extension string) ([]byte, error) {
+	raiz := os.Getenv("APKC_INTERCAMBIOS_ROOT")
+	if raiz == "" {
+		return os.ReadFile(nombre)
+	}
+	if !nombreIntercambioSeguro(nombre, extension) {
+		return nil, fmt.Errorf("intercambio fuera de staging privado")
+	}
+	root, err := os.OpenRoot(raiz)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	// El host sólo crea archivos regulares; no se siguen enlaces que salgan de root.
+	st, err := root.Stat(nombre)
+	if err != nil {
+		return nil, err
+	}
+	limite := int64(128 << 20)
+	if extension == ".dex" {
+		limite = 32 << 20
+	}
+	if !st.Mode().IsRegular() || st.Size() <= 0 || st.Size() > limite {
+		return nil, fmt.Errorf("intercambio inválido")
+	}
+	f, err := root.Open(nombre)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	datos, err := io.ReadAll(io.LimitReader(f, limite+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(datos)) != st.Size() || int64(len(datos)) > limite {
+		return nil, fmt.Errorf("intercambio alterado")
+	}
+	return datos, nil
 }
