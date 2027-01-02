@@ -15702,7 +15702,7 @@ func (m *maquinaDalvik) intentaStub(candidatos []string, nombre, proto string, v
 			return v, atendido, err
 		}
 	}
-	if stubsFrameworkActivos && redLocalVirtualDisponible() {
+	if stubsFrameworkActivos {
 		if v, atendido, err := m.intentaSocketLANVirtual(candidatos, nombre, proto, vals, receptor); atendido || err != nil {
 			return v, atendido, err
 		}
@@ -30808,6 +30808,27 @@ func errorRedLocalVirtual(e error) error {
 func (m *maquinaDalvik) intentaSocketLANVirtual(candidatos []string, nombre, proto string, vals []any, receptor any) (any, bool, error) {
 	es := func(c string) bool { return slices.Contains(candidatos, c) }
 	o, _ := receptor.(*objetoDalvik)
+	claseSocket := es("Ljava/net/Socket;")
+	claseServidor := es("Ljava/net/ServerSocket;")
+	streamSocket := false
+	if o != nil {
+		_, streamSocket = o.campos["lan.socket"]
+	}
+	if !claseSocket && !claseServidor && !streamSocket {
+		return nil, false, nil
+	}
+	if rom := m.romActiva(); rom == nil || !rom.declarados["android.permission.INTERNET"] {
+		return nil, true, nuevaExcepcion("Ljava/lang/SecurityException;", "Permission denied (missing INTERNET permission?)")
+	}
+	if !redLocalVirtualDisponible() {
+		if claseSocket && (nombre == "<init>" || nombre == "connect") {
+			return nil, true, nuevaExcepcion("Ljava/net/ConnectException;", "Network is unreachable (no LAN virtual attached)")
+		}
+		if claseServidor && nombre == "close" {
+			return nil, true, nil
+		}
+		return nil, true, nuevaExcepcion("Ljava/net/SocketException;", "No LAN virtual attached")
+	}
 	crearCampos := func() {
 		if o != nil && o.campos == nil {
 			o.campos = map[string]any{}
