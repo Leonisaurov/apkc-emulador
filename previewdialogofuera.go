@@ -6,6 +6,16 @@ func dialogoCancelable(d *objetoDalvik) bool {
 	return d.campos["dialogo.cancelable"] != false
 }
 
+// Atrás no depende de windowCloseOnTouchOutside. Publica un token de la
+// generación superior únicamente si Dialog.setCancelable lo permite.
+func (m *maquinaDalvik) accionAtrasDialogo(d *objetoDalvik) string {
+	serial, _ := d.campos["dialogo.serial"].(uint64)
+	if !dialogoCancelable(d) || serial == 0 {
+		return ""
+	}
+	return fmt.Sprintf("dialogo/atras-%d", serial)
+}
+
 // Android Dialog uses the window theme only starting at target API 11.
 // An explicit setCanceledOnTouchOutside or AlertDialog.Builder wins.
 func (m *maquinaDalvik) accionFueraDialogo(d *objetoDalvik) string {

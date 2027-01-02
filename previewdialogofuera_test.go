@@ -113,3 +113,25 @@ public class MainActivity extends Activity {
 		t.Fatalf("callbacks de cancelación, luego dismiss, una sola vez: %v", llamadas)
 	}
 }
+
+func TestDialogoAtrasIndependienteDeFuera(t *testing.T) {
+	m := &maquinaDalvik{apkTargetSDK: 33}
+	d := &objetoDalvik{campos: map[string]any{"dialogo.fuera": false}}
+	m.apilaDialogo(d)
+	token := m.accionAtrasDialogo(d)
+	if token == "" || m.accionFueraDialogo(d) != "" {
+		t.Fatal("Atrás no depende de toque fuera")
+	}
+	d.campos["dialogo.cancelable"] = false
+	if m.accionAtrasDialogo(d) != "" || m.pulsaBotonDeDialogo(token) == nil {
+		t.Fatal("cancelable=false debe bloquear Atrás")
+	}
+	d.campos["dialogo.cancelable"] = true
+	if err := m.pulsaBotonDeDialogo(token); err != nil || len(m.dialogos) != 0 {
+		t.Fatal(err)
+	}
+	m.apilaDialogo(d)
+	if m.pulsaBotonDeDialogo(token) == nil {
+		t.Fatal("token obsoleto aceptado")
+	}
+}

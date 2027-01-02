@@ -246,6 +246,7 @@ type contenidoDialogoVista struct {
 
 type dialogoVista struct {
 	CancelarFuera string                 `json:"cancelarFuera,omitempty"`
+	CancelarAtras string                 `json:"cancelarAtras,omitempty"`
 	Contenido     *contenidoDialogoVista `json:"contenido,omitempty"`
 	Campos        []campoDialogoVista    `json:"campos,omitempty"`
 	Titulo        string                 `json:"titulo,omitempty"`
@@ -8326,6 +8327,7 @@ func (m *maquinaDalvik) dialogosDeVista() []dialogoVista {
 		v := dialogoDeObjeto(d)
 		v.Contenido = m.contenidoDeDialogo(d)
 		v.CancelarFuera = m.accionFueraDialogo(d)
+		v.CancelarAtras = m.accionAtrasDialogo(d)
 		salida = append(salida, v)
 	}
 	return salida
@@ -8337,12 +8339,16 @@ func (m *maquinaDalvik) dialogosDeVista() []dialogoVista {
 // de su papel.
 func (m *maquinaDalvik) pulsaBotonDeDialogo(pedido string) error {
 	tipo := strings.TrimPrefix(strings.TrimSpace(pedido), "dialogo/")
-	if strings.HasPrefix(tipo, "afuera-") {
+	if strings.HasPrefix(tipo, "afuera-") || strings.HasPrefix(tipo, "atras-") {
 		if len(m.dialogos) == 0 {
 			return fmt.Errorf("no hay ningún diálogo abierto")
 		}
 		d := m.dialogos[len(m.dialogos)-1]
-		if pedido != m.accionFueraDialogo(d) {
+		permitida := m.accionFueraDialogo(d)
+		if strings.HasPrefix(tipo, "atras-") {
+			permitida = m.accionAtrasDialogo(d)
+		}
+		if pedido != permitida {
 			return fmt.Errorf("el diálogo actual no admite esta cancelación")
 		}
 		base := m.pasosBase
