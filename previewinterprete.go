@@ -30817,6 +30817,48 @@ func (m *maquinaDalvik) intentaSocketLANVirtual(candidatos []string, nombre, pro
 	if !claseSocket && !claseServidor && !streamSocket {
 		return nil, false, nil
 	}
+	// A no-argument Socket is only an unconnected Java object. Android does not
+	// need INTERNET or an attached LAN until an operation attempts networking.
+	// Keep its harmless lifecycle/introspection methods available without ever
+	// falling through to a generic native stub.
+	if o != nil && claseSocket {
+		crearCampos := func() {
+			if o.campos == nil {
+				o.campos = map[string]any{}
+			}
+		}
+		switch nombre {
+		case "<init>":
+			if proto == "()V" && len(vals) == 0 {
+				crearCampos()
+				o.campos["lan.unconnected"] = true
+				return nil, true, nil
+			}
+		case "isConnected", "isClosed", "isBound":
+			if proto == "()Z" && len(vals) == 0 {
+				h, _ := o.campos["lan.enlace"].(string)
+				cerrado, _ := o.campos["lan.cerrado"].(bool)
+				conectado := h != "" && !cerrado
+				switch nombre {
+				case "isConnected":
+					return conectado, true, nil
+				case "isClosed":
+					return cerrado, true, nil
+				default:
+					return conectado, true, nil
+				}
+			}
+		case "close":
+			if proto == "()V" && len(vals) == 0 {
+				h, _ := o.campos["lan.enlace"].(string)
+				if h == "" {
+					crearCampos()
+					o.campos["lan.cerrado"] = true
+					return nil, true, nil
+				}
+			}
+		}
+	}
 	if rom := m.romActiva(); rom == nil || !rom.declarados["android.permission.INTERNET"] {
 		return nil, true, nuevaExcepcion("Ljava/lang/SecurityException;", "Permission denied (missing INTERNET permission?)")
 	}
@@ -30937,6 +30979,7 @@ func (m *maquinaDalvik) intentaSocketLANVirtual(candidatos []string, nombre, pro
 					return nil, true, nil
 				}
 				o.campos["lan.enlace"] = ""
+				o.campos["lan.cerrado"] = true
 				_, e := llamar("cerrar", map[string]any{"enlace": h})
 				return nil, true, e
 			}
