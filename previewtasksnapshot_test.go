@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"os"
 	"strings"
 	"testing"
@@ -42,6 +43,24 @@ func consoleCount(s *sesionPreview, want string) int {
 	return n
 }
 
+func TestSnapshotTareasVirtualesPendientesTieneLimite(t *testing.T) {
+	m := &maquinaDalvik{}
+	for i := 0; i < limiteTareasVirtualesPendientesVista+16; i++ {
+		m.cola = append(m.cola, tareaReloj{instante: int64(limiteTareasVirtualesPendientesVista + 16 - i), orden: i + 1, origen: "test"})
+	}
+	pendientes := m.tareasVirtualesPendientesVista()
+	if len(pendientes) != limiteTareasVirtualesPendientesVista {
+		t.Fatalf("bounded snapshot count=%d, want %d", len(pendientes), limiteTareasVirtualesPendientesVista)
+	}
+	if pendientes[0].Instante != 1 || pendientes[len(pendientes)-1].Instante != limiteTareasVirtualesPendientesVista {
+		t.Fatalf("bounded snapshot has wrong due-time order: first=%+v last=%+v",
+			pendientes[0], pendientes[len(pendientes)-1])
+	}
+	if len(m.cola) != limiteTareasVirtualesPendientesVista+16 || m.cola[0].instante != limiteTareasVirtualesPendientesVista+16 {
+		t.Fatalf("bounded snapshot mutated the backing queue: count=%d first=%+v", len(m.cola), m.cola[0])
+	}
+}
+
 func TestTareasVirtualesPendientesDesdeAPKFirmada(t *testing.T) {
 	path := os.Getenv("APKC_TASK_SNAPSHOT_APK")
 	if path == "" {
@@ -63,6 +82,24 @@ func TestTareasVirtualesPendientesDesdeAPKFirmada(t *testing.T) {
 	guestA, guestB := newSession(), newSession()
 	guestA.actualizaRes()
 	guestB.actualizaRes()
+	if guestA.res.TareasVirtualesPendientesTotal != 4 || guestA.res.TareasVirtualesPendientesTruncadas ||
+		guestB.res.TareasVirtualesPendientesTotal != 4 || guestB.res.TareasVirtualesPendientesTruncadas {
+		t.Fatalf("per-guest queue totals are wrong: A=(%d,%v) B=(%d,%v)",
+			guestA.res.TareasVirtualesPendientesTotal, guestA.res.TareasVirtualesPendientesTruncadas,
+			guestB.res.TareasVirtualesPendientesTotal, guestB.res.TareasVirtualesPendientesTruncadas)
+	}
+	wire, err := json.Marshal(guestA.res)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wireSnapshot struct {
+		Pending []tareaVirtualPendienteVista `json:"tareasVirtualesPendientes"`
+		Total int `json:"tareasVirtualesPendientesTotal"`
+		Truncated bool `json:"tareasVirtualesPendientesTruncadas"`
+	}
+	if err := json.Unmarshal(wire, &wireSnapshot); err != nil || len(wireSnapshot.Pending) != 4 || wireSnapshot.Total != 4 || wireSnapshot.Truncated {
+		t.Fatalf("guest API JSON omitted its explicit bounded task snapshot: %+v err=%v json=%s", wireSnapshot, err, wire)
+	}
 	// Thread.start is due at logical time zero, so the existing startup drain
 	// runs it before the first externally visible snapshot. The test records
 	// that real callback and only exposes work still pending after startup.

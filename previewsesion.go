@@ -674,6 +674,8 @@ func (s *sesionPreview) actualizaRes() {
 	res.Interacciones = m.interaccion
 	res.Tareas = m.tareas
 	res.TareasVirtualesPendientes = m.tareasVirtualesPendientesVista()
+	res.TareasVirtualesPendientesTotal = len(m.cola)
+	res.TareasVirtualesPendientesTruncadas = len(m.cola) > limiteTareasVirtualesPendientesVista
 	res.Consola = append([]lineaConsola(nil), m.consola...)
 	for i := range res.Consola {
 		res.Consola[i].Secuencia = i + 1

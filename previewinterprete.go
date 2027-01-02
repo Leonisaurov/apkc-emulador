@@ -187,9 +187,11 @@ type tareaReloj struct {
 type tareaVirtualPendienteVista struct {
 	Orden           int    `json:"orden"`
 	Instante        int64  `json:"instanteMs"`
-	Origen           string `json:"origen"`
+	Origen          string `json:"origen"`
 	ClaseEjecutable string `json:"claseEjecutable,omitempty"`
 }
+
+const limiteTareasVirtualesPendientesVista = 256
 
 // capturaTexto es una escritura que el intérprete pudo ver: qué stub la recibió, sobre qué view (si
 // es una view con id de recurso) y con qué texto.
@@ -427,7 +429,9 @@ type resultadoEjecucion struct {
 	Tareas int   `json:"tareas,omitempty"`
 	// TareasVirtualesPendientes is a per-session snapshot of logical-clock work.
 	// These are cooperative guest tasks, not Android or browser OS threads.
-	TareasVirtualesPendientes []tareaVirtualPendienteVista `json:"tareasVirtualesPendientes,omitempty"`
+	TareasVirtualesPendientes          []tareaVirtualPendienteVista `json:"tareasVirtualesPendientes,omitempty"`
+	TareasVirtualesPendientesTotal     int                           `json:"tareasVirtualesPendientesTotal,omitempty"`
+	TareasVirtualesPendientesTruncadas bool `json:"tareasVirtualesPendientesTruncadas,omitempty"`
 	// Solo la sesión viva publica que su máquina delantera tiene trabajo encolado.
 	// El hospedador puede avanzar el reloj lógico sin inspeccionar textos de una app.
 	RelojPendiente bool `json:"relojPendiente,omitempty"`
@@ -2937,6 +2941,9 @@ func (m *maquinaDalvik) tareasVirtualesPendientesVista() []tareaVirtualPendiente
 		}
 		return out[i].Orden < out[j].Orden
 	})
+	if len(out) > limiteTareasVirtualesPendientesVista {
+		out = out[:limiteTareasVirtualesPendientesVista]
+	}
 	return out
 }
 
