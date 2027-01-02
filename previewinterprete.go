@@ -2928,6 +2928,15 @@ func (m *maquinaDalvik) tareasVirtualesPendientesVista() []tareaVirtualPendiente
 		}
 		out = append(out, vista)
 	}
+	// `vence` dispatches by due time and then enqueue order, not backing-slice
+	// order. Sort only the copied view so the inspector predicts dispatch while
+	// keeping the live queue and its cancellation identity untouched.
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Instante != out[j].Instante {
+			return out[i].Instante < out[j].Instante
+		}
+		return out[i].Orden < out[j].Orden
+	})
 	return out
 }
 
